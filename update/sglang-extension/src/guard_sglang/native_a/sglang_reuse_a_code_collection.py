@@ -142,6 +142,9 @@ def code_receipts_from_originals(plan,prepared,original,check,values,*,expected,
     from .sglang_reuse_a_code_schema import review_code_request_schemas
     schema_review=review_code_request_schemas(projection,version=plan.scope['version'])
     for value in results.values():value['current_request_schema_review']=deepcopy(schema_review)
+    from .sglang_reuse_a_code_feature import review_code_feature_projection
+    feature_review=review_code_feature_projection(projection,version=plan.scope['version'],scopes=scopes)
+    for value in results.values():value['current_effective_feature_review']=deepcopy(feature_review)
     return results
 
 

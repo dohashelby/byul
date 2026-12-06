@@ -52,4 +52,9 @@ class NativeResponseContentExecutor(ObservedResponseContentExecutor):
 
 def recipe_files():
     from .response_native_review import recipe_files as parent
-    return parent()|{Path(__file__)}
+    from . import response_startup, response_startup_agent, response_startup_execution
+    from .. import req13_launch
+
+    return parent() | {Path(module.__file__) for module in (
+        response_startup, response_startup_agent, response_startup_execution, req13_launch,
+    )} | {Path(__file__)}

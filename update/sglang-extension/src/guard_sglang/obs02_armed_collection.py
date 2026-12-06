@@ -1,6 +1,7 @@
 """Keep the separately bound exit reader open across approved shutdown control."""
 
 import base64
+from contextlib import ExitStack
 from pathlib import Path
 import re
 import subprocess
@@ -12,7 +13,7 @@ from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import AttachStream, KubernetesBindingError, KubernetesHTTP
 
-from .native_b import armed_exit
+from .native_b import armed_exit, worker_exit_cohort
 from .native_b.armed_exit_observation import PROCESS_SHA256
 from .obs02_exit_collection import verify_surviving_observer
 
@@ -57,17 +58,7 @@ def _collect_armed_locked(claim, env, target, observer, config, receipt, *, atte
 
     preserve("armed-input.json", recipe["stdin"])
     preserve("termination-receipt.json", canonical_json(receipt))
-    def launch(argv, **options):
-        options["stdin"] = subprocess.PIPE
-        return (popen or subprocess.Popen)(argv, **options)
-
-    timeout = watch["timeout_ms"] / 1000 + 12
-    source = _pinned_program(recipe["source"], recipe["source_sha256"], "__main__")
-    argv = [transport.binary, "--context=" + transport.binding["context"], f"--request-timeout={timeout:.3f}s",
-            *_observer_command(observer, source, stdin=True)]
-    stream = AttachStream(argv, cap=recipe["stdout_limit_bytes"], timeout=timeout, popen=launch)
-    feed = Thread(target=_feed, args=(stream, recipe["stdin"]), daemon=True)
-    feed.start()
+    stream, feed = _start_stream(transport, observer, watch, recipe, popen)
     line = arm_raw = review = None
     status = "OBS02_ARM_UNOBSERVED"
     try:
@@ -113,6 +104,152 @@ def _collect_armed_locked(claim, env, target, observer, config, receipt, *, atte
         preserve("termination-reader-original.jsonl", captured["stdout_bytes"])
 
     return _review_capture(transport, observer, path, recipe, binding, arm_raw, status, review, captured, preserve)
+
+
+def _start_stream(transport, observer, watch, recipe, popen):
+    def launch(argv, **options):
+        options["stdin"] = subprocess.PIPE
+        return (popen or subprocess.Popen)(argv, **options)
+
+    timeout = watch["timeout_ms"] / 1000 + 12
+    source = _pinned_program(recipe["source"], recipe["source_sha256"], "__main__")
+    argv = [transport.binary, "--context=" + transport.binding["context"], f"--request-timeout={timeout:.3f}s",
+            *_observer_command(observer, source, stdin=True)]
+    stream = AttachStream(argv, cap=recipe["stdout_limit_bytes"], timeout=timeout, popen=launch)
+    feed = Thread(target=_feed, args=(stream, recipe["stdin"]), daemon=True)
+    feed.start()
+    return stream, feed
+
+def collect_armed_cohort(store, plan_ref, env, target, observer, *, selected, tree_bundle, selected_contexts,
+                         receipt, attempt_id, directory, approved_control, timeout_ms, arm_validity_ms,
+                         runner=None, popen=None):
+    """Under the existing claim, retain every selected reader's original around one approved stop."""
+    plan = store.resolve(plan_ref)
+    if (plan.mode != Mode.update or plan.data_origin != DataOrigin.EXAMPLE or env.ref() not in plan.inputs.environments
+            or not plan.item("OBS-02").selected or plan.item("OBS-02").executor != "observation_state"
+            or type(attempt_id) is not str or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,87}", attempt_id) is None
+            or target.get("lab") is not True or not callable(approved_control)):
+        raise ValueError("SGLANG_OBS02_ARMED_ATTEMPT_INVALID")
+    cohort = worker_exit_cohort.prepare_worker_exit_cohort(
+        tree_bundle, selected_contexts, receipt, timeout_ms=timeout_ms, arm_validity_ms=arm_validity_ms,
+    )
+    transport = KubernetesHTTP(target, env, duration=60, runner=runner)
+    binding = sha256_hex(canonical_json(transport.binding))
+    scope = {"version": env.engine.version, "environment_sha256": env.ref().sha256,
+             "target_sha256": transport.target_sha256, "binding_sha256": binding,
+             "attempt_sha256": sha256_hex(attempt_id.encode())}
+    if cohort["data_origin"] != plan.data_origin.value or any(
+        cohort[key] != value or selected.get(key) != value for key, value in scope.items()
+    ):
+        raise ValueError("SGLANG_OBS02_ARMED_TARGET_CHANGED")
+    gate = worker_exit_cohort.WorkerExitCohortGate(cohort, tree_bundle, receipt)
+    with execution_lock(store.root, plan.id):
+        claim = store.root / "locks" / f"{plan.id}.{attempt_id}.{env.ref().sha256}.obs02-armed"
+        if claim.exists():
+            raise FileExistsError("SGLANG_OBS02_ARMED_CONTROL_ALREADY_CLAIMED")
+        transport._verify(require_ready=False)
+        verify_surviving_observer(transport, observer)
+        return _capture_cohort(transport, observer, gate, cohort, tree_bundle, receipt, directory, binding,
+                               claim, approved_control, popen)
+
+
+def _preserver(directory):
+    def save(name, raw):
+        with (directory / name).open("xb") as output:
+            output.write(raw)
+    return save
+
+
+def _finalize_peer(peer):
+    stream, feed = peer["stream"], peer["feed"]
+    try:
+        captured = stream.stop()
+    finally:
+        feed.join(timeout=0.25)
+    peer["captured"] = captured
+    peer["preserve"]("termination-reader-original.jsonl", captured["stdout_bytes"])
+
+
+def _capture_cohort(transport, observer, gate, cohort, tree_bundle, receipt, directory, binding,
+                    claim, approved_control, popen):
+    path = Path(directory)
+    path.mkdir(mode=0o700, exist_ok=False)
+    preserve = _preserver(path)
+    preserve("selected-cohort.json", canonical_json(cohort))
+    preserve("process-tree-original.json", canonical_json(tree_bundle))
+    preserve("termination-receipt.json", canonical_json(receipt))
+    peers = []
+    status = "OBS02_ARM_PRECONDITION_UNVERIFIED"
+    approval = None
+    try:
+        with ExitStack() as stack:
+            for index, row in enumerate(cohort["rows"]):
+                item = path / f"worker-{index:02d}"
+                item.mkdir(mode=0o700)
+                config = row["config"]
+                recipe = armed_exit.armed_exit_contract(config, receipt)
+                save = _preserver(item)
+                save("armed-input.json", recipe["stdin"])
+                stream, feed = _start_stream(transport, observer, config["watch"], recipe, popen)
+                peer = {"config": config, "recipe": recipe, "stream": stream, "feed": feed,
+                        "path": item, "preserve": save, "arm": None}
+                peers.append(peer)
+                stack.callback(_finalize_peer, peer)
+
+            for peer in peers:
+                raw = _first_line(peer["stream"])
+                if raw is not None:
+                    peer["arm"] = raw
+                    peer["preserve"]("arm-original.jsonl", raw)
+
+            def fresh():
+                arms = []
+                for peer in peers:
+                    transport._verify(require_ready=False)
+                    verify_surviving_observer(transport, observer)
+                    first = armed_exit._arm(peer["arm"], peer["config"])
+                    inspected = _inspect(transport, observer, peer["config"], first)
+                    recipe = peer["recipe"]
+                    arms.append({"arm_raw": peer["arm"], "source_before_sha256": recipe["source_sha256"],
+                                 "source_after_sha256": recipe["source_sha256"], "stdin_sha256": recipe["stdin_sha256"],
+                                 "binding_now_sha256": binding, **inspected, "stream_open": _open(peer["stream"]),
+                                 "arm_original_preserved": True, "transport_errors": list(peer["stream"].errors)})
+                return {"arms": arms, "checked_at_ns": arms[-1]["checked_at_ns"], "binding_now_sha256": binding}
+
+            def control():
+                nonlocal status
+                if not all(_open(peer["stream"]) for peer in peers):
+                    raise ValueError("SGLANG_OBS02_ARM_STREAM_CLOSED")
+                claim.touch(mode=0o600, exist_ok=False)
+                status = "OBS02_APPROVED_CONTROL_INVOKED"
+                approved_control()
+
+            try:
+                approval = gate.invoke(fresh, control)
+            except (OSError, RuntimeError, ValueError, KubernetesBindingError):
+                if status == "OBS02_APPROVED_CONTROL_INVOKED":
+                    status = "OBS02_APPROVED_CONTROL_ERROR"
+            for peer in peers:
+                _wait(peer["stream"])
+    except (OSError, RuntimeError, ValueError, KubernetesBindingError):
+        if status != "OBS02_ARM_PRECONDITION_UNVERIFIED":
+            status = "OBS02_COHORT_COLLECTION_ERROR"
+
+    envelopes = [None] * len(cohort["rows"])
+    for index, peer in enumerate(peers):
+        if "captured" not in peer:
+            continue
+        original = _review_capture(
+            transport, observer, peer["path"], peer["recipe"], binding, peer["arm"],
+            status, approval, peer["captured"], peer["preserve"],
+        )["envelope"]
+        if original is not None:
+            envelopes[index] = {**original, "arm_raw": peer["arm"]}
+    review = worker_exit_cohort.review_worker_exit_cohort(cohort, tree_bundle, receipt, envelopes)
+    saved = {key: value for key, value in review.items() if key != "termination_bundles"}
+    preserve("selected-cohort-review.json", canonical_json({"control_status": status, "review": saved}))
+    return {"control_status": status, "review": review, "original_directory": str(path)}
+
 
 
 def _review_capture(transport, observer, path, recipe, binding, arm_raw, status, review, captured, preserve):

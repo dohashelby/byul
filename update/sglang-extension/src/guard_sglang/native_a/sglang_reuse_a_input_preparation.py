@@ -45,6 +45,11 @@ def _assets(version, slot, session):
     if slot=='sup08':
         from guard.adapters.vllm_file_read_sensor import dependency
         assets['owned_a/sglang_reuse_a_code_schema.py']=dependency(Path(__file__).parent/'sglang_reuse_a_code_schema.py',None)
+        from .sglang_reuse_a_code_feature import CATALOG_SHA256
+        for name in ('sglang_reuse_a_code_feature.py','sglang_reuse_a_recording_context.py'):
+            assets['owned_a/'+name]=dependency(Path(__file__).parent/name,None)
+        assets['owned_a/assets/sglang_reuse_a_code_feature_sources.json']=dependency(
+            Path(__file__).parent/'assets/sglang_reuse_a_code_feature_sources.json',CATALOG_SHA256)
     directory = '/guard-lifecycle/data/' + session
     assets[Path(settings).name] = canonical_json({'schema': 'guard-native-lifecycle-settings/1',
         'session': session, 'output_dir': directory, 'control_path': directory + '/SEALED'})

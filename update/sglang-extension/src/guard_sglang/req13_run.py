@@ -43,8 +43,8 @@ class Req13Target:
     open_native: object = field(default=None, repr=False)
 
 
-def _selection(store, plan_ref, require_native):
-    if type(require_native) is not bool:
+def _selection(store, plan_ref, require_native, require_startup):
+    if type(require_native) is not bool or type(require_startup) is not bool or (require_startup and not require_native):
         raise ValueError("SGLANG_REQ13_NATIVE_SELECTION_INVALID")
     executors = {"response_content": NATIVE_IMPLEMENTATION if require_native else IMPLEMENTATION}
     environments = []
@@ -55,6 +55,7 @@ def _selection(store, plan_ref, require_native):
         sides[side] = {"response_content": {
             "environment_sha256": env.ref().sha256, "policy_sha256": policy.ref().sha256,
             "version": env.engine.version,
+            **({"require_startup": True} if require_startup else {}),
         }}
     if (plan.data_origin != DataOrigin.EXAMPLE or policy.data_origin != DataOrigin.EXAMPLE
             or {item.check_id for item in plan.items if item.selected} != {"REQ-13"}):
@@ -62,9 +63,9 @@ def _selection(store, plan_ref, require_native):
     return plan, policy, environments, {"adapter": {"name": "sglang"}, "executors": executors, "sides": sides}
 
 
-def prepare_req13_run(store_path, plan_ref, *, require_native=False):
+def prepare_req13_run(store_path, plan_ref, *, require_native=False, require_startup=False):
     store = Store(store_path)
-    plan, _, environments, raw = _selection(store, plan_ref, require_native)
+    plan, _, environments, raw = _selection(store, plan_ref, require_native, require_startup)
     if plan.inputs.execution_recipe_sha256 is None:
         plan = plan.model_copy(update={"id": new_id("PLAN"), "revision": 1, "created_at": utcnow()})
     sealed = bind_recipe(plan, raw, environments)
@@ -111,12 +112,13 @@ def _bind_target(chosen, env, plan, policy, attempt_id, temporary):
 
 
 class _SelectedResponseExecutor(ObservedResponseContentExecutor):
-    def __init__(self, config, chosen, collect, expected_capture, *, require_native):
+    def __init__(self, config, chosen, collect, expected_capture, *, require_native, require_startup):
         super().__init__(config, runner=chosen.runner, environ=chosen.environ)
         self.chosen = chosen
         self.collect = collect
         self.expected_capture = expected_capture
         self.require_native = require_native
+        self.require_startup = require_startup
 
     def run(self, check, env, values, adapter, workdir):
         _, _, _, prepared, _ = self.prepare(check, env, values)
@@ -131,14 +133,17 @@ class _SelectedResponseExecutor(ObservedResponseContentExecutor):
             raise ValueError("SGLANG_REQ13_SELECTED_SOURCE_METADATA_UNVERIFIED")
         source_summary = {**self.expected_capture, "raw_stdout_sha256": captured["raw_stdout_sha256"], "review": review}
         if self.require_native:
-            from .native_c.response_native_execution import NativeResponseContentExecutor
+            from .native_c.response_startup import StartupCollector
+            from .native_c.response_startup_execution import native_response_executor
 
             if not callable(self.chosen.open_native):
                 raise ValueError("SGLANG_REQ13_CURRENT_NATIVE_SESSION_REQUIRED")
             # Open the current process's protected session before dispatch. Its
             # collector closes and reads the same session after the case batch.
             with self.chosen.open_native(prepared) as collect_native:
-                executor = NativeResponseContentExecutor(
+                if self.require_startup and type(collect_native) is not StartupCollector:
+                    raise ValueError("SGLANG_REQ13_STARTUP_ORIGINAL_REQUIRED")
+                executor = native_response_executor(
                     self.config, collect_native=collect_native, runner=self.chosen.runner, environ=self.chosen.environ,
                 )
                 draft = executor.run(check, env, values, adapter, workdir)
@@ -150,13 +155,13 @@ class _SelectedResponseExecutor(ObservedResponseContentExecutor):
         return draft
 
 
-def execute_req13_run(store_path, plan_ref, *, attempt_id, open_target, require_native=False):
+def execute_req13_run(store_path, plan_ref, *, attempt_id, open_target, require_native=False, require_startup=False):
     """Dispatch the original cases only inside an already approved target context."""
     if (type(attempt_id) is not str or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,95}", attempt_id) is None
             or not callable(open_target)):
         raise ValueError("SGLANG_REQ13_RUN_INPUT_INVALID")
     store = Store(store_path)
-    plan, policy, environments, raw = _selection(store, plan_ref, require_native)
+    plan, policy, environments, raw = _selection(store, plan_ref, require_native, require_startup)
     if plan.inputs.execution_recipe_sha256 is None:
         raise ValueError("SGLANG_REQ13_EXECUTION_NOT_SEALED")
     bind_recipe(plan, raw, environments)
@@ -183,7 +188,9 @@ def execute_req13_run(store_path, plan_ref, *, attempt_id, open_target, require_
                         reader_context=chosen.reader_context, mount_namespace=chosen.mount_namespace,
                         input_kind="FIELD", runner=chosen.runner)
 
-                executor = _SelectedResponseExecutor(config, chosen, collect, expected, require_native=require_native)
+                executor = _SelectedResponseExecutor(
+                    config, chosen, collect, expected, require_native=require_native, require_startup=require_startup,
+                )
                 token = _SELECTED.set((raw["sides"][side.value]["response_content"], executor))
                 try:
                     evidence.extend(run_plan_locked(store, pack, plan, cfg, only_side=side))
@@ -193,6 +200,17 @@ def execute_req13_run(store_path, plan_ref, *, attempt_id, open_target, require_
         results = judge_plan_locked(store, pack, plan, timestamp, attempt_id=attempt_id, evidence=evidence)
         report = store.put(build_report(store, pack, plan, timestamp, attempt_id=attempt_id,
                                        evidence=evidence, judged=results))
-    return {"schema": "guard-sglang-req13-run-report/1", "plan": plan.ref().model_dump(mode="json"),
+    response = {"schema": "guard-sglang-req13-run-report/1", "plan": plan.ref().model_dump(mode="json"),
             "attempt_id": attempt_id, "evidence": [obj.ref().model_dump(mode="json") for obj in evidence],
             "results": [obj.ref().model_dump(mode="json") for obj in results], "report": report.model_dump(mode="json")}
+    if require_startup:
+        from .native_c.response_startup_execution import review_startup_native_response_report
+
+        supplements = {}
+        for original in evidence:
+            try:
+                supplements[original.side.value] = review_startup_native_response_report(store, report, original.ref())
+            except (OSError, ValueError):
+                supplements[original.side.value] = {"status": "STARTUP_ORIGINAL_UNVERIFIED"}
+        response["startup_supplements"] = supplements
+    return response

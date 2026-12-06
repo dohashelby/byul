@@ -7,7 +7,7 @@ from guard.models import DataOrigin, Mode, canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import KubernetesHTTP
 
 from .native_b.startup_inputs import prepare_startup_trial_inputs
-from .obs02_armed_collection import collect_armed_exit
+from .obs02_armed_collection import collect_armed_cohort, collect_armed_exit
 
 
 def prepare_selected_startup(store, plan_ref, env, target, *, normal_arguments, attempt_id, normal_launch):
@@ -46,6 +46,24 @@ def execute_selected_normal_stop(store, plan_ref, env, target, observer, config,
         raise ValueError("SGLANG_OBS02_SELECTED_STOP_ATTEMPT_CHANGED")
     return collect_armed_exit(store, plan_ref, env, target, observer, config, receipt, attempt_id=attempt_id,
                               directory=directory, approved_control=approved_control, runner=runner, popen=popen)
+
+
+def execute_selected_normal_cohort_stop(
+    store, plan_ref, env, target, observer, *, selected, normal_arguments, normal_launch, attempt_id,
+    directory, tree_bundle, selected_contexts, receipt, approved_control, timeout_ms, arm_validity_ms,
+    runner=None, popen=None,
+):
+    """Execute the selected stop through all currently armed worker readers."""
+    approved = prepare_selected_startup(store, plan_ref, env, target, normal_arguments=normal_arguments,
+                                        attempt_id=attempt_id, normal_launch=normal_launch)
+    if selected != approved:
+        raise ValueError("SGLANG_OBS02_SELECTED_STOP_ATTEMPT_CHANGED")
+    return collect_armed_cohort(
+        store, plan_ref, env, target, observer, selected=approved, tree_bundle=tree_bundle,
+        selected_contexts=selected_contexts, receipt=receipt, attempt_id=attempt_id, directory=directory,
+        approved_control=approved_control, timeout_ms=timeout_ms, arm_validity_ms=arm_validity_ms,
+        runner=runner, popen=popen,
+    )
 
 
 def retain_selected_normal_originals(store, plan_ref, env, target, *, selected, normal_arguments, normal_launch,

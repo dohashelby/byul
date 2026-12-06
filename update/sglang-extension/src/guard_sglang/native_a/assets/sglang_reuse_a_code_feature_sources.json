@@ -1,0 +1,87 @@
+{
+  "schema": "guard-sglang-code-feature-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/runtime_context.py": {
+          "sha256": "1b4e9cc6d9afa941d7d4619dab1f434a5b83072fe60f165008e68c3740e54aab",
+          "size": 84406
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+          "size": 176560
+        }
+      },
+      "site": {
+        "schema": "guard-sglang-code-feature-site/1",
+        "version": "0.5.22",
+        "runtime_source_sha256": "1b4e9cc6d9afa941d7d4619dab1f434a5b83072fe60f165008e68c3740e54aab",
+        "caller_source_sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+        "calls": [
+          [
+            12,
+            20
+          ],
+          [
+            1382,
+            1390
+          ],
+          [
+            1502,
+            1510
+          ]
+        ],
+        "returns": [
+          42
+        ],
+        "feature": "enable_custom_logit_processor",
+        "current_target_qualified": false,
+        "producer_authenticated": false
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/runtime_context.py": {
+          "sha256": "c36673ec3abb38e7f95c840fd6da8552de3b3f5e4ab5a498c22958e3988b4b1e",
+          "size": 84398
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+          "size": 177003
+        }
+      },
+      "site": {
+        "schema": "guard-sglang-code-feature-site/1",
+        "version": "0.5.23",
+        "runtime_source_sha256": "c36673ec3abb38e7f95c840fd6da8552de3b3f5e4ab5a498c22958e3988b4b1e",
+        "caller_source_sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+        "calls": [
+          [
+            12,
+            20
+          ],
+          [
+            1316,
+            1324
+          ],
+          [
+            1436,
+            1444
+          ]
+        ],
+        "returns": [
+          42
+        ],
+        "feature": "enable_custom_logit_processor",
+        "current_target_qualified": false,
+        "producer_authenticated": false
+      }
+    }
+  ]
+}

@@ -484,6 +484,18 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                         del active_scopes[context['scope_id']]
 
     class Writer(writer_parent):
+        def close(self,reason):
+            # The seal helper can close the sink without Observer.close().
+            # Release only this private writer's monitor, preserving the
+            # original sink close return/exception and all END semantics.
+            if slot=='sup08':
+                owner=vars(base).get('_OBSERVER')
+                if type(owner) is Observer and owner.writer is self:
+                    try:
+                        if owner.code_feature_monitor is not None:owner.code_feature_monitor.close()
+                    except Exception:pass
+            return super().close(reason)
+
         def write(self, event, payload):
             if event == 'START': payload = {**payload, 'slot': slot, 'key_sha256': key_sha, 'catalog_sha256': CATALOG_SHA256}
             result=super().write(event, payload)
@@ -510,6 +522,55 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
             super().__init__(config, config_sha)
             self.serial_pid, self.serial_number, self.serial_lock = os.getpid(), 0, threading.Lock()
             self.salt = os.urandom(32).hex()
+            self.code_feature_monitor=None
+            self.code_feature_failed_pid=None
+            self.code_feature_pid=os.getpid()
+            self.code_feature_lock=threading.Lock()
+
+        def close(self):
+            monitor=self.code_feature_monitor
+            try:
+                if monitor is not None:monitor.close()
+            except Exception:pass
+            return super().close()
+
+        def ensure_code_feature(self,original):
+            # Only armed by an admitted private SUP-08 cohort invocation.
+            # get_exec is never called by installation or this observer.
+            if self.code_feature_pid!=os.getpid():
+                self.code_feature_pid=os.getpid();self.code_feature_lock=threading.Lock()
+            with self.code_feature_lock:self._ensure_code_feature(original)
+
+        def _ensure_code_feature(self,original):
+            if (slot!='sup08' or self.code_feature_failed_pid==os.getpid() or not self.active()
+                    or vars(base).get('SESSION_SEALED') is True):return
+            current=self.code_feature_monitor
+            if current is not None and current.pid==os.getpid() and not current.closed:return
+            try:
+                from .sglang_reuse_a_code_feature import (RUNTIME,prepare_code_feature_site,
+                    feature_site_descriptor,SglangReuseACodeFeatureMonitor)
+                if TOKENIZER not in self.modules:raise ValueError
+                site=prepare_code_feature_site(sys.modules.get(RUNTIME),original,version=release['version'],
+                    dependency=helper._dependency,code_digest=base.code_digest)
+                tool=next((n for n in (3,4) if sys.monitoring.get_tool(n) is None),None)
+                if tool is None:raise ValueError
+                def binding(site,caller):
+                    if not self.active() or vars(base).get('SESSION_SEALED') is True:return None
+                    chain=_CHAIN.get();ctx=active_request_context.get()
+                    if (type(chain) is not dict or chain.get('closed') is not False
+                            or chain.get('pid')!=os.getpid() or type(ctx) is not dict
+                            or ctx.get('closed') is not False or ctx.get('pid')!=os.getpid()):return None
+                    value=chain.get('code_feature_binding')
+                    if (type(value) is not dict or value['asgi_request_hmac_sha256']!=ctx.get('request')
+                            or value['asgi_invocation_hmac_sha256']!=ctx.get('invocation')
+                            or value['scope_sha256']!=ctx.get('selection_scope_sha256')):return None
+                    return value
+                self.emit('SG_CODE_FEATURE_SITE',feature_site_descriptor(site))
+                self.code_feature_monitor=SglangReuseACodeFeatureMonitor(site,tool_id=tool,
+                    binding_provider=binding,emit=lambda e,p:self.emit('SG_'+e,p))
+            except Exception:
+                self.code_feature_failed_pid=os.getpid()
+                self.emit('SG_CODE_FEATURE_GAP',{'reason':'source_or_tool_unavailable'})
 
         def emit(self, event, payload):
             if event == 'MODULE' and payload.get('verified') is False: self.modules.pop(payload.get('module'), None)
@@ -761,6 +822,7 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                 except BaseException: pass
 
             def start(args, kwargs):
+                token=None
                 try:
                     frame = enter(args, kwargs)
                     if frame is None: return None, None
@@ -775,8 +837,21 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
                                             else (_CHAIN.get() or {}).get('model_forward_batch'),
                                         'model_forward_operation':frame[0]['operation'] if point == MODEL_FORWARD
                                             else (_CHAIN.get() or {}).get('model_forward_operation')})
+                    if (slot=='sup08' and point=='TokenizerManager._validate_one_request'
+                            and type(native_membership) is SglangReuseANativeMembershipCohort and frame[5] is not None):
+                        ctx=frame[5];digest=ctx.get('selection_scope_sha256')
+                        member=native_membership.by_scope.get(digest) if type(digest) is str else None
+                        physical=observer.writer.context
+                        if (member is not None and member.scope['context_sha256']==hashlib.sha256(
+                                SglangReuseANativeMembership.canonical(physical)).hexdigest()):
+                            _CHAIN.get()['code_feature_binding']=dict(scope_sha256=digest,
+                                operation=frame[0]['operation'],asgi_request_hmac_sha256=ctx['request'],
+                                asgi_invocation_hmac_sha256=ctx['invocation'],context=physical)
+                            observer.ensure_code_feature(original)
                     return frame, token
-                except BaseException: return None, None
+                except BaseException:
+                    if token is not None:_CHAIN.reset(token)
+                    return None, None
 
             if inspect.iscoroutinefunction(original):
                 @functools.wraps(original)

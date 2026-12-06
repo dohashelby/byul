@@ -111,6 +111,7 @@ def parse_recording(raw, prepared):
     previous, stamp, ended, context = '0' * 64, -1, False, None
     ready, rows, calls, pairs, asgi, invocations, gaps = set(), [], {}, [], [], {}, set()
     code_schemas=[];module_codes={}
+    code_feature_site=None;code_features=[]
     settings, filename = sensor.session_paths(prepared['slot'])
     for seq, line in enumerate(lines):
         r = strict_json(line, limit=16384)
@@ -149,6 +150,29 @@ def parse_recording(raw, prepared):
                 raise ValueError('SGLANG_CODE_SCHEMA_SOURCE_UNMATCHED')
             validate_code_request_schema(p,version=prepared['version'],source_sha256=sources[name])
             code_schemas.append(p)
+        elif event=='SG_CODE_FEATURE_GAP':
+            if prepared['slot']!='sup08' or p!={'reason':'source_or_tool_unavailable'}:
+                raise ValueError('SGLANG_CODE_FEATURE_GAP_INVALID')
+            gaps.add('code_feature_source_or_tool_unavailable')
+        elif event=='SG_CODE_FEATURE_SITE':
+            from .sglang_reuse_a_code_feature import validate_feature_site_descriptor
+            if prepared['slot']!='sup08' or sensor.TOKENIZER not in ready or code_feature_site is not None:
+                raise ValueError('SGLANG_CODE_FEATURE_SOURCE_UNMATCHED')
+            code_feature_site=validate_feature_site_descriptor(p,version=prepared['version'])
+        elif event=='SG_CODE_FEATURE_SNAPSHOT':
+            from .sglang_reuse_a_code_feature import review_code_feature_snapshots
+            if prepared['slot']!='sup08' or code_feature_site is None or sensor.TOKENIZER not in ready:
+                raise ValueError('SGLANG_CODE_FEATURE_SOURCE_UNMATCHED')
+            review_code_feature_snapshots([*code_features,p],code_feature_site,version=prepared['version'],scopes={str(n):s for n,s in enumerate(selections.values())})
+            call=calls.get(p['operation']);inv=invocations.get(p['asgi_invocation_hmac_sha256'])
+            if (p['context']!=context or not call or call['closed'] or not call['source'] or not call['active']
+                    or call['identity']['point']!='TokenizerManager._validate_one_request'
+                    or call['identity']['asgi_request_hmac_sha256']!=p['asgi_request_hmac_sha256']
+                    or call['identity']['asgi_invocation_hmac_sha256']!=p['asgi_invocation_hmac_sha256']
+                    or not inv or inv['closed'] or inv['selection_scope_sha256']!=p['scope_sha256']
+                    or not call['started_ns']<=p['monotonic_ns']<=stamp):
+                raise ValueError('SGLANG_CODE_FEATURE_REQUEST_UNMATCHED')
+            code_features.append(p)
         elif event == 'SG_IDENTITY_ASGI':
             status_event = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
             keys = {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256', 'more_body', 'output_delivery_verified'}
@@ -267,6 +291,7 @@ def parse_recording(raw, prepared):
     if any(not i['closed'] for i in invocations.values()): gaps.add('asgi_end_unobserved')
     return rows, {'schema': 'guard-sglang-input-path-summary/1', 'context': context, 'recording_closed': ended,
         'calls': pairs, 'asgi': asgi, 'code_request_schemas':code_schemas,
+        'code_feature_site':code_feature_site,'code_feature_snapshots':code_features,
         'gaps': sorted(gaps), 'physical_process_binding_verified': False,
         'producer_authenticated': False, 'token_values_observed': False, 'actual_worker_consumption_verified': False,
         'final_code_identity_verified': False, 'runtime_qualified': False, 'gpu_execution': False, 'whole_check_complete': False}

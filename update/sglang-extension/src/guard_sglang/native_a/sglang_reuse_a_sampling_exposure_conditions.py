@@ -11,6 +11,34 @@ from .sglang_reuse_a_send_wait import _hash
 FAILURE_PROFILE_SHA256='e04f685d992911b2463313c5d9de5b09c3e2c6671b8bcb77ba71d2216615ef85'
 
 
+def _seed_nonmaterialization_note(source,seed):
+    """Consume the actual normal-consumer structure, never a boolean grant.
+
+    The private current-case qualifier ran before this reducer. This note only
+    retains the known constructor/None-helper boundary with its capture hashes;
+    it does not establish non-use, unsupported/NA, a policy failure or a PASS.
+    """
+    if type(source) is not dict or type(seed) is not dict:return None
+    value=seed.get('source_nonmaterialization')
+    fixed={'reason':'configured_seed_present_native_seed_tensor_absent',
+        'observed_boundary':'source_qualified_native_sampling_info_return',
+        'unmet_runtime_condition':'native_enable_deterministic_true',
+        'policy_violation_verified':False,'device_impact_verified':False}
+    hashes={'constructor_metadata_sha256','protected_capture_sha256'}
+    if (type(value) is not dict or set(value)!=set(fixed)|hashes
+            or any(type(value[k]) is not type(v) or value[k]!=v for k,v in fixed.items())
+            or any(not _hash(value[k]) for k in hashes)
+            or value['protected_capture_sha256']!=source.get('protected_capture_sha256')
+            or seed.get('normalized_seed_corresponds') is not True
+            or seed.get('selected_constructor_seed_corresponds') is not True
+            or seed.get('seed_helper_none_argument_observed') is not True):return None
+    return dict(boundary='normalized_seed_source_nonmaterialization_and_actual_None_helper_argument',
+        constructor_metadata_sha256=value['constructor_metadata_sha256'],
+        protected_capture_sha256=value['protected_capture_sha256'],
+        unmet_runtime_condition=value['unmet_runtime_condition'],
+        support_or_policy_qualification_inferred=False,policy_violation_inferred=False)
+
+
 def review_sampling_exposed_conditions(plan,review,*,expected):
     from .sglang_reuse_a_sampling_trials import SglangReuseASamplingPlan
     from .sglang_reuse_a_sampling_conditions import review_sampling_required_conditions
@@ -51,11 +79,8 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
             if (not protected or type(seed) is not dict or seed.get('normalized_seed_corresponds') is not True
                     or seed.get('selected_constructor_seed_corresponds') is not True
                     or seed.get('sampler_seed_consumption_verified') is not True):missing_seed.append(name)
-            if (protected and type(seed) is dict and seed.get('source_nonmaterialization') is True
-                    and seed.get('seed_helper_none_argument_observed') is True):
-                result['runtime_support_notes'].append(dict(case_id=name,
-                    boundary='normalized_seed_source_nonmaterialization_and_actual_None_helper_argument',
-                    support_or_policy_qualification_inferred=False,policy_violation_inferred=False))
+            note=_seed_nonmaterialization_note(source,seed)
+            if note is not None:result['runtime_support_notes'].append(dict(case_id=name,**note))
         if 'stop' in body:
             stop=source.get('exposed_stop',{})
             if (not protected or type(stop) is not dict or stop.get('normalized_count_corresponds') is not True):

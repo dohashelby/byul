@@ -19,8 +19,8 @@ from tests.builders import policy as example_policy
 
 
 @pytest.mark.parametrize("damaged_side", [None, "baseline"])
-@pytest.mark.parametrize("require_native", [False, True])
-def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_path, monkeypatch, damaged_side, require_native):
+@pytest.mark.parametrize(("require_native", "require_startup"), [(False, False), (True, False), (True, True)])
+def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_path, monkeypatch, damaged_side, require_native, require_startup):
     store = Store(tmp_path / "store")
     attempt = "ATTEMPT-EXAMPLE-RESPONSE-PAIRED"
     versions = {"baseline": "0.5.22", "candidate": "0.5.23"}
@@ -44,7 +44,7 @@ def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_
     store.put_many([*envs.values(), policy, original])
     provider = get_provider("sglang")
     setup = provider.evidence_contract("sglang_owned_req13_run_preparation", store.root, original.ref(),
-                                       require_native=require_native)
+                                       require_native=require_native, require_startup=require_startup)
     plan_ref = Ref.model_validate(setup["plan"])
     assert plan_ref != original.ref()
     events = []
@@ -86,17 +86,19 @@ def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_
 
     monkeypatch.setattr(req13_run, "collect_selected_response_sources", collect)
     result = provider.evidence_contract("sglang_owned_req13_run", store.root, plan_ref,
-                                       attempt_id=attempt, open_target=open_target, require_native=require_native)
+                                       attempt_id=attempt, open_target=open_target, require_native=require_native, require_startup=require_startup)
     assert events == [("open", "candidate"), ("read", "candidate"), ("open", "baseline"), ("read", "baseline")]
     assert native_lifecycle == ([(phase, side) for side in ("candidate", "baseline") if side != damaged_side
-                                for phase in ("attach", "read")] if require_native else [])
+                                for phase in (("attach",) if require_startup else ("attach", "read"))] if require_native else [])
+    if require_startup:
+        assert result["startup_supplements"] == {side: {"status": "STARTUP_ORIGINAL_UNVERIFIED"} for side in versions}
     assert len(result["evidence"]) == len(result["results"]) == len(preserved) == 2
     for evidence in result["evidence"]:
         evd = store.resolve(Ref.model_validate(evidence))
         side = evd.side.value
         assert evd.execution.attempt_id == attempt and evd.plan == plan_ref
         artifacts = {art.name for art in evd.artifacts}
-        if side == damaged_side:
+        if side == damaged_side or require_startup:
             assert not worlds[side].calls and "sglang-response-installed-source-metadata.json" not in artifacts
         else:
             assert worlds[side].calls and "sglang-response-installed-source-metadata.json" in artifacts
@@ -109,4 +111,4 @@ def test_selected_guard_run_uses_the_same_plan_and_attempt_in_both_versions(tmp_
             assert not view["native_option_consumption_verified"] and not view["whole_check_verified"]
     with pytest.raises(FileExistsError):
         provider.evidence_contract("sglang_owned_req13_run", store.root, plan_ref,
-                                   attempt_id=attempt, open_target=open_target, require_native=require_native)
+                                   attempt_id=attempt, open_target=open_target, require_native=require_native, require_startup=require_startup)

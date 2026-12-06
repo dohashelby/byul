@@ -60,7 +60,12 @@ def test_missing_real_normalization_helper_receiver_or_phase_original_never_clos
     if damage=='seed':review['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['sampler_seed_consumption_verified']=False
     elif damage=='None-seed':
         seed=review['normal_source_consumption']['seed-normal-boundary']['exposed_seed']
-        seed.update(sampler_seed_consumption_verified=False,source_nonmaterialization=True,seed_helper_none_argument_observed=True)
+        seed.update(sampler_seed_consumption_verified=False,source_nonmaterialization=dict(
+            reason='configured_seed_present_native_seed_tensor_absent',
+            observed_boundary='source_qualified_native_sampling_info_return',
+            constructor_metadata_sha256='4'*64,protected_capture_sha256='3'*64,
+            unmet_runtime_condition='native_enable_deterministic_true',
+            policy_violation_verified=False,device_impact_verified=False),seed_helper_none_argument_observed=True)
     elif damage=='stop':review['normal_source_consumption']['stop-count-length-boundary']['exposed_stop']['actual_stop_consumer_verified']=False
     elif damage=='empty-stop':review['normal_source_consumption']['stop-empty-boundary']['source_argument_path_verified']=False
     elif damage=='health':review['health'].pop('stop')

@@ -32,7 +32,7 @@
 - 테스트 결과: `tests/test_engine_sensor_pair_inputs.py` 7건을 추가했다. 로컬 실행 금지 규칙에 따라 PR Linux CI 결과로 확인한다(미확인).
 - 다음 단계: AWS TP2 양쪽 기동에서 콜백 세션 하나씩 설치(`guard prepare-engine-callbacks --lab-kernel-checks`), target 발견 → 이 도구 → J02 설정 → `prepare-update` → `guard update` 실측. GPU 사용 순서는 Codex 순차 실측과 맞춘다.
 - 막힌 것: REQ-15 Gateway 입력. REQ-16 정책 값(기업 또는 EXAMPLE 모의 입력). REQ-21 L4 P2P 부재 시 통신기 비활성 UNKNOWN 가능성(`docs/dev-1/tp2-run-plan.md`).
-- AWS 양판본 시도 4회(2026-11-25, `/Users/doha/Desktop/Buyl/byul-claude-engine-sensor-20261125/aws*`): SUP-09 봉인 소스와 이 도구를 썼다. 0.30.0·0.31.0을 `v1-callback`(GPU 1장씩)으로 함께 띄우고 REQ-14·18(CONFIRMED)과 REQ-16(EXAMPLE)을 돌렸다. 매번 정리를 확인했다(stopped·g6.2xlarge 복원). 가동은 약 64분이다.
+- AWS 양판본 시도 4회(2026-11-25, `LOCAL_HOME/Desktop/Buyl/byul-claude-engine-sensor-20261125/aws*`): SUP-09 봉인 소스와 이 도구를 썼다. 0.30.0·0.31.0을 `v1-callback`(GPU 1장씩)으로 함께 띄우고 REQ-14·18(CONFIRMED)과 REQ-16(EXAMPLE)을 돌렸다. 매번 정리를 확인했다(stopped·g6.2xlarge 복원). 가동은 약 64분이다.
   1. `update_readiness`가 `executor.keys()`를 부르는데 `EngineSensorExecutor`에 이 메서드가 없었다. 그래서 엔진 센서 점검이 입력과 무관하게 준비 실패로 실행 범위에서 빠졌다. → `keys()`를 더하고 회귀 시험을 추가했다. 이 PR이다.
   2. 수정 뒤 세 점검이 처음으로 실행됐다. 기준은 정상 요청 200·위반 없음이었다. REQ-18은 `full_scope=true`까지 찼다. 그러나 콜백 페이지 읽기가 `CALLBACK_CHECKPOINT_UNAVAILABLE`(잘림)이었다. 기본 준비 자산의 옛 `Sink`는 체크포인트를 쓰지 않는데, 현재 페이지 읽기기는 `capture_id`가 있으면 체크포인트를 요구한다. 그 결과 기준이 ABORTED가 됐고, 후보는 `BASELINE_EXECUTION_FAILED`로 실행되지 않았다.
   3. `worker_shards` 모드는 기동 뒤 기록을 봉인해 같은 진단이 났다. `scoped_runner_consumption` 모드에서는 일부 프로세스(pid 1 포함)의 체크포인트 미응답과 `CALLBACK_CAPTURE_NOT_FINALIZED`가 남았다.
@@ -1380,7 +1380,7 @@
 
 - 한 일: v1(10사례)을 그대로 두고 `guard-plugin-runner/1` 계약과 실제 생산자·수집 도구를 만들었다. IO processor를 실제 `VllmConfig`·renderer·`get_io_processor`로 선택해 생성자 ModelConfig·요청·출력 효과를 결합하고, 허용 목록 차단·미설정 시 비승인 등록 함수 호출(사실)을 구분한다. 상세 `docs/dev-1/sup10-plugin-runner.md`.
 - 테스트 결과: 새 시험 19 통과. 실제 4사례 complete·위반 없음.
-- 사고: 처음 서빙 엔진 컨테이너 안에서 생산자를 돌려 메모리 상한을 넘겨 k3d lab 엔진 Pod `serving-engine-dev1-k3d-18`이 OOM 종료(Failed)됐다. 별도 생산자 Pod로 측정한 뒤 지웠다. 사용자 확인 뒤 같은 Pod 명세로 다시 띄워 Ready·정상 요청 200을 확인했다(새 Pod IP 10.42.0.77, 이전 target의 Pod 바인딩은 새로 만들어야 한다).
+- 사고: 처음 서빙 엔진 컨테이너 안에서 생산자를 돌려 메모리 상한을 넘겨 k3d lab 엔진 Pod `serving-engine-dev1-k3d-18`이 OOM 종료(Failed)됐다. 별도 생산자 Pod로 측정한 뒤 지웠다. 사용자 확인 뒤 같은 Pod 명세로 다시 띄워 Ready·정상 요청 200을 확인했다(새 Pod IP IP_ADDRESS, 이전 target의 Pod 바인딩은 새로 만들어야 한다).
 - 다음 단계: B 의존 반환 3~5·8, TP2(할당량 대기).
 - 막힌 것: AWS 할당량 승인.
 
@@ -2137,7 +2137,7 @@ INV-01~18 모두 `tests/invariants/test_inv_XX.py`에 있다. 엔진이 필요�
 - 막힌 것: 없음
 
 ## 5a Part B — Docker 실행 계층 (2026-10-19)
-- 한 일: `src/guard/runtime/docker.py` — 주입 가능한 명령 실행기, 모든 호출 timeout 필수, `guard-<run_id>-` 접두어 + `guard.run` 라벨, 포트는 `127.0.0.1::<포트>`만, 비밀은 `-e NAME`(값은 그 subprocess 환경에만), DOCKER_* 설정 금지, `cleanup()`은 라벨로 전부 삭제하고 단계 실패해도 계속, context manager에서 항상 실행
+- 한 일: `src/guard/runtime/docker.py` — 주입 가능한 명령 실행기, 모든 호출 timeout 필수, `guard-<run_id>-` 접두어 + `guard.run` 라벨, 포트는 `127.0.0.IP_ADDRESS<포트>`만, 비밀은 `-e NAME`(값은 그 subprocess 환경에만), DOCKER_* 설정 금지, `cleanup()`은 라벨로 전부 삭제하고 단계 실패해도 계속, context manager에서 항상 실행
 - 테스트 결과: `tests/test_docker_runtime.py` 14 passed (가짜 실행기). runtime은 adapters/·executors/에서만 import(정적 검사)
 - 막힌 것: 없음
 

@@ -1350,7 +1350,11 @@ def execute(args):
         checks = campaign.single_gpu_checks(pack)
         policy = campaign_policy(pack, checks, deadline)
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
-        approved, releases = stock.preflight(args.reference)
+        pair = getattr(args, "pair", None)
+        approved, releases = stock.preflight(args.reference, pair=pair)
+        # A non-MVP pair (2026-12-06 user decision) is recorded as such; the MVP table stays the official pair.
+        result["pair"] = {"baseline": releases["baseline"]["version"], "candidate": releases["candidate"]["version"],
+                          "mvp_pair": pair is None}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
         remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
@@ -2212,6 +2216,10 @@ if __name__ == "__main__":
     mode.add_argument("--preboot", action="store_true")
     # Producer re-qualification run (2026-12-04 decision): separate from measurement, no RES.
     mode.add_argument("--requalify", action="store_true")
+    # Campaign only: a non-MVP comparison pair of catalog releases, "BASELINE,CANDIDATE" (2026-12-06).
+    parser.add_argument("--pair", type=lambda value: tuple(value.split(",")))
     arguments = parser.parse_args()
+    if arguments.pair is not None and (arguments.preboot or arguments.requalify):
+        parser.error("--pair is for the campaign only")
     step = preboot if arguments.preboot else requalify if arguments.requalify else execute
     sys.exit(0 if step(arguments) else 1)

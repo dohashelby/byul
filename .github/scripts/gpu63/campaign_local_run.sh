@@ -41,11 +41,14 @@
 # `export/` folders are fetched (export-rN.tar.gz). Not a comparison, not a registration.
 # --release-variant campaign|stream (with --release only; default campaign): the lifecycle profile each
 # release boots with, its campaign composite or its stream variant (catalog releases only).
+# --pair BASE,CANDIDATE (campaign only; 2026-12-06 user decision): a non-MVP comparison pair of exact
+# catalog releases. Images not resident on the node are pulled first and removed after the run; the
+# MVP table stays the official pair and the result records `pair.mvp_pair: false`.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false mode=campaign release="" variant=campaign
+commit="" confirmed="" out="" estimate_only=false mode=campaign release="" variant=campaign pair=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -58,12 +61,18 @@ while [ $# -gt 0 ]; do
         --release) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }
             [ $# -ge 2 ] || { echo "CAMPAIGN_RELEASE_INVALID: missing value" >&2; exit 2; }
             mode=release; release=$2; shift 2;;
+        --pair) [ $# -ge 2 ] || { echo "CAMPAIGN_PAIR_INVALID: missing value" >&2; exit 2; }; pair=$2; shift 2;;
         --release-variant) [ $# -ge 2 ] && [[ "$2" =~ ^(campaign|stream)$ ]] || { echo "CAMPAIGN_RELEASE_VARIANT_INVALID" >&2; exit 2; }
             variant=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
 [ "$variant" = campaign ] || [ "$mode" = release ] || { echo "CAMPAIGN_RELEASE_VARIANT_WITHOUT_RELEASE" >&2; exit 2; }
+if [ -n "$pair" ]; then
+    [ "$mode" = campaign ] || { echo "CAMPAIGN_PAIR_WITHOUT_CAMPAIGN" >&2; exit 2; }
+    [[ "$pair" =~ ^[0-9]+\.[0-9]+\.[0-9]+,[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${pair%,*}" != "${pair#*,}" ] \
+        || { echo "CAMPAIGN_PAIR_INVALID: $pair" >&2; exit 2; }
+fi
 [ -f "$config" ] && [ "$(stat -f %Lp "$config" 2>/dev/null || stat -c %a "$config")" = 600 ] \
     || { echo "CAMPAIGN_PRIVATE_CONFIG_REQUIRED (0600): $config" >&2; exit 2; }
 # shellcheck disable=SC1090
@@ -107,9 +116,9 @@ fi
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
 images="-"
-if [ "$mode" = release ]; then
+if [ "$mode" = release ] || [ -n "$pair" ]; then
     images=""
-    for version in ${release//,/ }; do
+    for version in $(tr , " " <<<"${release:-$pair}"); do
         image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
             | jq -er --arg v "$version" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
         [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
@@ -263,6 +272,8 @@ case "$mode" in
     release) limit_minutes=$((release_count * 85)) session_minutes=$((release_count * 85 + 10));;
     *) limit_minutes=190 session_minutes=200;;
 esac
+# A pair run first pulls up to two images (20m each at most).
+if [ -n "$pair" ]; then limit_minutes=$((limit_minutes + 40)) session_minutes=$((session_minutes + 40)); fi
 runtime_max=$(( (limit_minutes + 15) * 60 ))
 unit="byul-$campaign"
 
@@ -299,7 +310,7 @@ start_status=1
 for attempt in 1 2 3; do
     start_status=0
     "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
-        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:--}" "$images" "$variant" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:-${pair:--}}" "$images" "$variant" \
         >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
 set -euo pipefail
 umask 077
@@ -376,6 +387,56 @@ done
 exit "$status"
 RELEASE
     workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images" "$variant")
+elif [ "$releases" != - ]; then
+    cat >"$stage/pair.sh" <<'PAIR'
+# A campaign over a non-MVP catalog pair (root, inside the transient unit; 2026-12-06 user decision).
+# Each exact image (linux/amd64 manifest digest) not resident is pulled first and removed again after
+# the front step, so the node keeps only its own images. One SIGTERM stops the pull or the front step
+# (its own namespace cleanup); the pulled images are still removed.
+set -u
+stage=$1 campaign=$2 model=$3 pair=$4 images=$5
+IFS=, read -r -a refs <<<"$images"
+if [ "${#refs[@]}" -ne 2 ]; then echo "PAIR_IMAGE_LIST_MISMATCH" >&2; exit 2; fi
+child="" stopping=0 status=0 pulled=()
+trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
+    local rc=0
+    "$@" &
+    child=$!
+    wait "$child" || rc=$?
+    while kill -0 "$child" 2>/dev/null; do
+        rc=0
+        wait "$child" || rc=$?
+    done
+    child=""
+    return "$rc"
+}
+for image in "${refs[@]}"; do
+    if [ "$stopping" -ne 0 ]; then status=143; break; fi
+    listed=$(ctr -n k8s.io images ls -q "name==$image") || { echo "PAIR_IMAGE_LIST_FAILED" >&2; status=5; break; }
+    grep -qxF "$image" <<<"$listed" && continue
+    avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
+    if ! [[ "$avail" =~ ^[0-9]+$ ]] || [ "$avail" -lt 40 ]; then
+        echo "PAIR_IMAGE_DISK_INSUFFICIENT ${avail}G" >&2; status=5; break
+    fi
+    pulled+=("$image")
+    if ! run_child timeout --signal=TERM 20m ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null; then
+        echo "PAIR_IMAGE_PULL_FAILED" >&2; status=5; break
+    fi
+done
+if [ "$status" -eq 0 ] && [ "$stopping" -eq 0 ]; then
+    echo "PAIR_CAMPAIGN_START $pair"
+    run_child "$stage/tree/update/.venv/bin/python" -B "$stage/tree/.github/scripts/gpu63/campaign_update.py" \
+        --root "/srv/byul-a/$campaign" --kubeconfig /etc/kubernetes/admin.conf \
+        --reference "$stage/model-reference.json" --model-root "$model" --pair "$pair" || status=$?
+    echo "PAIR_CAMPAIGN_EXIT $status"
+fi
+for image in ${pulled[@]+"${pulled[@]}"}; do
+    ctr -n k8s.io images rm "$image" >/dev/null 2>&1 || echo "PAIR_IMAGE_REMOVE_FAILED $image" >&2
+done
+exit "$status"
+PAIR
+    workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")
 else
     workload=("$stage/tree/update/.venv/bin/python" -B
         "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign"

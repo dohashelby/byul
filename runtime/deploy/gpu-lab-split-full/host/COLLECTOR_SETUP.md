@@ -55,9 +55,9 @@
    ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py check-host'
    ```
 
-   `check-host`는 네 서비스 active, 설치된 Tetragon 유닛의 `--engine-process-events`, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
+   `check-host`는 설치된 두 제한 토큰의 실제 만료까지 **각 3시간 이상** 남았는지, 네 서비스 active, 설치된 Tetragon 유닛의 `--engine-process-events`, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 토큰 값은 출력하지 않는다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
 
-5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커·W1을 기동한다. 제한 토큰 수명이 짧으면 제어 노드에서 새로 발급·교체한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
+5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커만 기동해 `check-host`에서 두 설치 토큰의 실제 남은 수명을 확인한다. 이번 116분 창에는 최소 3시간을 요구해 약 64분 여유를 둔다. 부족하면 제어 노드의 기존 발급 절차로 새 제한 토큰을 발급하고 `install --setup-only`를 다시 실행한 뒤 `check-host`를 재검증한다. 오래된 제한 자격은 보호 경로에서 지운다. 4시간 요청값은 API 서버가 줄일 수 있으므로 발급·설치·중간 게이트에서 실제 `exp`를 읽는다. 3시간을 넘는 장기 회차는 만료 전에 같은 범위의 토큰을 재발급·재설치하고 그때 생긴 관측 공백을 원장에 남긴다. 그다음 W1을 기동한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
 
    ```bash
    sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install \

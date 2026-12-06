@@ -22,6 +22,17 @@ spec.loader.exec_module(collector)
 
 
 class CollectorBootstrapTests(unittest.TestCase):
+    def test_installed_token_lifetime_gate_uses_both_actual_expirations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "limited.kubeconfig"
+            for hours, expected in ((4, True), (2, False)):
+                expiry = int((datetime.now(timezone.utc) + timedelta(hours=hours)).timestamp())
+                claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
+                path.write_text(json.dumps({"users": [{"user": {"token": f"header.{claims}.signature"}}]}))
+                okay, detail = collector.installed_token_lifetime(path, minimum_seconds=3 * 3600)
+                self.assertEqual(okay, expected)
+                self.assertNotIn("header.", detail)
+
     def test_admin_issuer_uses_existing_context_and_writes_limited_context(self):
         expiry = int((datetime.now(timezone.utc) + timedelta(hours=4)).timestamp())
         claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")

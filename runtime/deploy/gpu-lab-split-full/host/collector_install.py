@@ -266,6 +266,21 @@ def token_expiry(token: str) -> datetime:
         raise ValueError("issued token has no verifiable expiration") from error
 
 
+def installed_token_lifetime(path: Path, *, minimum_seconds: int = 3 * 3600) -> tuple[bool, str]:
+    """Check the installed collector token without disclosing its contents."""
+    try:
+        if path.is_symlink():
+            raise ValueError("symlink is not an installed credential")
+        users = json.loads(path.read_text(encoding="utf-8"))["users"]
+        if len(users) != 1:
+            raise ValueError("one collector identity required")
+        expiry = token_expiry(users[0]["user"]["token"])
+        remaining = (expiry - datetime.now(timezone.utc)).total_seconds()
+        return remaining >= minimum_seconds, f"expires={expiry.isoformat()}; remaining={int(remaining)}s; required>={minimum_seconds}s"
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, IndexError):
+        return False, "missing-or-invalid token expiration"
+
+
 def write_private(path: Path, content: bytes, uid: int, gid: int) -> None:
     temp = path.with_name("." + path.name + f".{os.getpid()}.new")
     fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -668,6 +683,9 @@ def gateway_gate_rows(args, started: datetime, matched_nodes: set, namespace: st
 
 def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
     rows: list[tuple[str, bool, str]] = []
+    for path in (OBS_CONFIG, STATUS_CONFIG):
+        okay, detail = installed_token_lifetime(path)
+        rows.append((path.name + " token lifetime", okay, detail))
     namespace = getattr(args, "engine_process_namespace", NAMESPACE)
     label = getattr(args, "engine_process_label", ENGINE_LABEL)
     label_key, _, label_value = label.partition("=")

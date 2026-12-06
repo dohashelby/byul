@@ -48,6 +48,6 @@ def test_runner_pair_mode_pulls_runs_the_front_with_the_pair_and_removes_pulled_
 
 def test_front_records_whether_the_pair_is_the_mvp_pair():
     front = (Path(__file__).parent / "campaign_update.py").read_text()
-    assert 'stock.preflight(args.reference, pair=pair)' in front
+    assert 'else stock.preflight(args.reference, pair=pair))' in front
     assert '"mvp_pair": pair is None' in front
     assert 'parser.error("--pair is for the campaign only")' in front

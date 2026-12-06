@@ -1351,7 +1351,9 @@ def execute(args):
         policy = campaign_policy(pack, checks, deadline)
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
         pair = getattr(args, "pair", None)
-        approved, releases = stock.preflight(args.reference, pair=pair)
+        # Without a pair the call is exactly the MVP one (the existing stand-ins take only the reference).
+        approved, releases = (stock.preflight(args.reference) if pair is None
+                              else stock.preflight(args.reference, pair=pair))
         # A non-MVP pair (2026-12-06 user decision) is recorded as such; the MVP table stays the official pair.
         result["pair"] = {"baseline": releases["baseline"]["version"], "candidate": releases["candidate"]["version"],
                           "mvp_pair": pair is None}

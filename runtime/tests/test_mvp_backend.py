@@ -254,7 +254,9 @@ class BackendConfigTests(unittest.TestCase):
             insecure = load_backend_config(file_path)
             self.assertEqual(insecure.credential_status, "insecure_file")
             credential.write_text("changed-secret", encoding="utf-8")
-            self.assertEqual(insecure.authorization, "Bearer file-secret")
+            self.assertIsNone(insecure.authorization)
+            credential.chmod(0o600)
+            self.assertEqual(load_backend_config(file_path).authorization, "Bearer changed-secret")
 
     def test_metrics_credential_is_separate_even_on_the_same_host(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -452,6 +454,27 @@ class ExternalBackendHttpTests(unittest.TestCase):
         for gateway in reversed(self.gateways):
             gateway.stop()
 
+    def _evidence_auth_config(self):
+        from serving_runtime.gateway.auth import token_digest
+        tokens = {"inference": "backend-fixture-inference", "viewer": "backend-fixture-viewer",
+                  "evidence_exporter": "backend-fixture-exporter"}
+        path = self.directory / "local-auth.json"
+        path.write_text(json.dumps({
+            "schema_version": "runtime-auth/1.0", "auth_ref": "backend-fixture",
+            "principals": [{"principal_id": role, "roles": [role], "token_sha256": token_digest(token)}
+                           for role, token in tokens.items()],
+            "route_roles": {"POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"],
+                            "GET /api/requests/*/evidence": ["evidence_exporter"]},
+        }))
+        return path
+
+    def _api_request(self, gateway, path):
+        headers = {}
+        if gateway.config.auth_config_path:
+            token = "backend-fixture-exporter" if path.endswith("/evidence") else "backend-fixture-viewer"
+            headers["Authorization"] = "Bearer " + token
+        return Request(self.url(gateway, path), headers=headers)
+
     def start_gateway(
         self,
         *,
@@ -459,6 +482,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         environ: dict[str, str] | None = None,
         data_dir: Path | None = None,
         collector_interval: float = 0.05,
+        evidence_auth: bool = False,
     ) -> GatewayApp:
         backend_path = self.directory / f"backend-{len(self.gateways)}.json"
         backend_path.write_text(
@@ -467,6 +491,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         )
         config = MVPConfig(
             gateway_port=0,
+            auth_config_path=str(self._evidence_auth_config()) if evidence_auth else None,
             backend="vllm",
             backend_config_path=str(backend_path),
             policy_path=str(POLICY),
@@ -494,6 +519,8 @@ class ExternalBackendHttpTests(unittest.TestCase):
         headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         request_headers = {"Content-Type": "application/json"}
+        if gateway.config.auth_config_path:
+            request_headers["Authorization"] = "Bearer backend-fixture-inference"
         request_headers.update(headers or {})
         request = Request(
             self.url(gateway, "/v1/chat/completions"),
@@ -509,7 +536,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
                 return error.code, dict(error.headers), error.read()
 
     def get_json(self, gateway: GatewayApp, path: str) -> dict[str, object]:
-        with urlopen(self.url(gateway, path), timeout=3) as response:
+        with urlopen(self._api_request(gateway, path), timeout=3) as response:
             result = json.loads(response.read())
         self.assertIsInstance(result, dict)
         return result
@@ -568,7 +595,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         )
 
     def test_named_chat_request_reaches_backend_without_recording_message_names(self) -> None:
-        gateway = self.start_gateway()
+        gateway = self.start_gateway(evidence_auth=True)
         synthetic_name = "fixture-private-participant-42"
         message = {"role": "user", "content": "hello", "name": synthetic_name}
         # Field sets mirror actual named OpenAI SSE and LangChain nonstream SDK requests.
@@ -778,7 +805,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         self.fake = FakeBackend(port=0, required_authorization=f"Bearer {secret}").start()
         self.addCleanup(self.fake.stop)
         document = backend_document(self.fake.base_url, credential={"env": "BACKEND_TOKEN"})
-        gateway = self.start_gateway(document=document, environ={"BACKEND_TOKEN": secret})
+        gateway = self.start_gateway(document=document, environ={"BACKEND_TOKEN": secret}, evidence_auth=True)
         status, headers, _ = self.request(gateway, chat_body())
         self.assertEqual(status, 200)
         self.assertTrue(self.fake.requests[-1]["authorization_present"])
@@ -790,7 +817,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
             f"/api/requests/{headers['X-Request-ID']}",
             f"/api/requests/{headers['X-Request-ID']}/evidence",
         ):
-            with urlopen(self.url(gateway, path), timeout=3) as response:
+            with urlopen(self._api_request(gateway, path), timeout=3) as response:
                 api_payloads.append(response.read())
         for path in (self.directory / "data").glob("*"):
             if path.is_file():

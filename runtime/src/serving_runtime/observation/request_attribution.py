@@ -755,18 +755,26 @@ def attribute_incident_window(
         max_read_bytes=opts.max_read_bytes,
     )
     audit_cov = audit_bundle[1] if audit_bundle is not None else None
+    if audit_cov is not None and clock_window is None:
+        audit_cov["incident_clock_unbounded"] = True
 
     projected = project_request_attribution(
         obs_rows,
         gw_adapter,
         late_clock=(
             lambda node, at: resolve_snapshot_clock(
-                clock_index, node=node, at=at, session=session if clock_snapshot_path is None else None
+                clock_index, node=node, at=at, session=session
             )
-        ) if session or clock_snapshot_path is not None else None,
+        ) if session else None,
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
     )
+    if clock_window is None:
+        for event in projected:
+            attribution = event.get("request_attribution")
+            request = attribution.get("request") if isinstance(attribution, dict) else None
+            if isinstance(request, dict) and (request.get("exclusivity") or {}).get("state") == "sole_in_flight":
+                request["exclusivity"] = {"state": "unknown", "reasons": ["incident_clock_unbounded"]}
     return {
         "window": {
             "start_at": gw_start.isoformat(),

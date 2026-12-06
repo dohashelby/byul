@@ -144,8 +144,20 @@ def test_field_operator_and_exit_flow_through_installed_collector(tmp_path, monk
             monkeypatch.setattr(attribution, "read_identities",
                                 partial(attribution.read_identities, now=datetime.fromisoformat(identity["generated_at"])))
             policy = RUNTIME / "examples/mvp/policy.json"
+            viewer_token = "replay-viewer-local"
+            export_token = "replay-evidence-local"
+            auth_path = data / "role-test-auth.json"
+            auth = json.loads((RUNTIME / "examples/mvp/auth.example.json").read_text())
+            auth["principals"].extend([
+                {"principal_id": name, "roles": [role], "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
+                for name, role, token in (("test-viewer", "viewer", viewer_token),
+                                          ("test-exporter", "evidence_exporter", export_token))
+            ])
+            auth["route_roles"].update({"GET /api/*": ["viewer"], "GET /api/requests/*/evidence": ["evidence_exporter"]})
+            auth_path.write_text(json.dumps(auth))
+            auth_path.chmod(0o600)
             config = MVPConfig(
-                gateway_port=0, data_dir=str(data), policy_path=str(policy),
+                gateway_port=0, data_dir=str(data), policy_path=str(policy), auth_config_path=str(auth_path),
                 observation_environment=normal[0]["environment"], observation_run_id=normal[0]["run_id"],
                 observation_feeds=(("tetragon", str(feed_path)),),
                 observation_heartbeats=(("tetragon", str(spool / "tetragon.heartbeat.json")),),
@@ -158,13 +170,15 @@ def test_field_operator_and_exit_flow_through_installed_collector(tmp_path, monk
             gateway.start()
             try:
                 url = "http://%s:%s" % gateway.address
-                def get(route):
-                    with urlopen(url + route, timeout=3) as response:
+                from urllib.request import Request
+                def get(route, token=viewer_token):
+                    request = Request(url + route, headers={"Authorization": "Bearer " + token})
+                    with urlopen(request, timeout=3) as response:
                         return json.load(response)
                 assert get("/api/status")["observation_session_id"] == session
 
                 def events():
-                    return get("/api/observations?source=tetragon")["observations"]
+                    return get("/api/observations/evidence?source=tetragon", export_token)["observations"]
 
                 observations = wait_for(lambda: [e for e in events() if e.get("binary") == "/usr/bin/id"])
                 id_event, = [e for e in observations if e["kind"] == "process_exec"]

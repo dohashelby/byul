@@ -29,6 +29,7 @@ class CollectorBootstrapTests(unittest.TestCase):
                 expiry = int((datetime.now(timezone.utc) + timedelta(hours=hours)).timestamp())
                 claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
                 path.write_text(json.dumps({"users": [{"user": {"token": f"header.{claims}.signature"}}]}))
+                path.chmod(0o600)
                 okay, detail = collector.installed_token_lifetime(path, minimum_seconds=3 * 3600)
                 self.assertEqual(okay, expected)
                 self.assertNotIn("header.", detail)
@@ -206,7 +207,11 @@ class CollectorBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             token = Path(folder) / "reader"
             token.write_text("local-test-token")
-            args = SimpleNamespace(token_file=token, gateway_url="http://local", gateway_session="current",
+            token.chmod(0o600)
+            exporter = Path(folder) / "exporter"
+            exporter.write_text("local-test-export-token")
+            exporter.chmod(0o600)
+            args = SimpleNamespace(token_file=token, evidence_token_file=exporter, gateway_url="http://local", gateway_session="current",
                                    operator_exec_evidence=None, environment="lab", run_id="test")
             with patch.object(collector, "api", side_effect=[OSError(), ValueError(), OSError(), {}]) as query:
                 rows = collector.gateway_gate_rows(args, datetime.now(timezone.utc), set(), "serving-lab", "app=serving-engine")

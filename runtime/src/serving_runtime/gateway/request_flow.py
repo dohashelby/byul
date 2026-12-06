@@ -489,7 +489,7 @@ class RequestFlow:
             prepared = replace(prepared, priority=prio.priority)
         flow_settled = False
         try:
-            if not self._recheck_policy_after_wait(response, request_id, prepared, stream):
+            if not self._recheck_policy_after_wait(response, request_id, prepared, stream, route=route):
                 return
             if self._pod_dispatch is not None:
                 dispatch = self._pod_dispatch(request_id)
@@ -523,7 +523,7 @@ class RequestFlow:
             self._concurrency.release()
             self._principal_rates.release(prepared.principal)
 
-    def _recheck_policy_after_wait(self, response, request_id, prepared, stream) -> bool:
+    def _recheck_policy_after_wait(self, response, request_id, prepared, stream, *, route=CHAT_ROUTE) -> bool:
         if getattr(self._concurrency, "fair_status", None) is None:
             return True
         policy_runtime = evaluate_policy(
@@ -533,7 +533,7 @@ class RequestFlow:
             bundle_valid_until=self._bundle_valid_until,
         )
         if policy_runtime["gateway_active"]:
-            return True
+            return self._recheck_admission_after_wait(response, request_id, prepared, stream, route)
         unavailable = Decision(
             result="ERROR",
             http_status=503,
@@ -544,6 +544,21 @@ class RequestFlow:
             max_tokens=prepared.decision.max_tokens,
         )
         self.finish_without_relay(response, request_id, unavailable, close_connection=True, stream=stream)
+        return False
+
+    def _recheck_admission_after_wait(self, response, request_id, prepared, stream, route):
+        current = self._authenticate_request(response, request_id, route)
+        if current is None:
+            return False
+        _, auth = current
+        policy = prepared.policy_snapshot.policy
+        if auth.principal != prepared.principal:
+            rejection = transport_decision(403, "AUTH_CHANGED", "request authorization changed while waiting")
+        elif (hold := self._target_hold(policy.target_id if policy else None)) is not None:
+            rejection = engine_error(503, hold[0], hold[1], prepared.decision, source="gateway")
+        else:
+            return True
+        self.finish_without_relay(response, request_id, rejection, close_connection=True, stream=stream)
         return False
 
     def _read_content_length(self, response, request_id):

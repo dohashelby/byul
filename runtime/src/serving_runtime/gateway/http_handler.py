@@ -14,6 +14,8 @@ from typing import Any, Callable, ClassVar
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from serving_runtime.gateway.incident_http import serve_incident_window
+from serving_runtime.observation.incident_summary import observations_summary
 from serving_runtime.enforcement.events import ObservationQuery
 
 from serving_runtime.common.clock import utc_now as _utc_now
@@ -135,6 +137,7 @@ class HandlerDependencies:
     models: Callable[[str | None], tuple[int, dict, dict[str, str] | None]] = lambda _header: (
         404, {"error": {"code": "NOT_FOUND"}}, None
     )
+    incident_query: Callable[..., dict[str, Any]] | None = None
     authorize_evidence_export: Callable[[str | None], tuple[int, str, str] | None] | None = None
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
@@ -401,6 +404,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/collectors",
             "/api/revalidation",
             "/api/observations",
+            "/api/observations/evidence",
+            "/api/incidents/attribute", "/api/incidents/attribute/evidence",
+            "/api/incidents/stage-latency", "/api/incidents/stage-latency/evidence",
             "/api/lab-report",
             "/api/target",
             "/api/phase-timeline",
@@ -474,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, payload)
 
-    def _observation_list(self, query: str) -> None:
+    def _observation_list(self, query: str, *, evidence=False) -> None:
         params = parse_qs(query, keep_blank_values=True)
         if any(len(values) != 1 for values in params.values()):
             self._send_query_error(400, "INVALID_QUERY", "observation filters must not repeat")
@@ -489,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send_query_error(400, "INVALID_QUERY", str(error))
             return
-        self._send_json(200, payload)
+        self._send_json(200, payload if evidence else observations_summary(payload))
 
     def _request_detail(self, rest: str) -> None:
         evidence = rest.endswith("/evidence")
@@ -515,6 +521,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_query_error(404, "REQUEST_NOT_FOUND", "request ID not found")
             return
         if not evidence:
+            if "tetragon_attribution" in detail:
+                detail = {key: value for key, value in detail.items() if key != "tetragon_attribution"}
             self._send_json(200, detail)
             return
         body = json.dumps(detail, ensure_ascii=False, indent=2).encode("utf-8")
@@ -529,6 +537,22 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return
 
+    def _authorize_get(self, path):
+        authorize = self.dependencies.authorize_read
+        if path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/")):
+            authorize = getattr(self.dependencies, "authorize_evidence_export", None)
+            if authorize is None:
+                self._send_read_refusal(403, "EVIDENCE_EXPORT_ROLE_REQUIRED", "evidence export is unavailable")
+                return False
+        refusal = authorize(self.request_header("Authorization"))
+        if refusal is None:
+            return True
+        status, code, message = refusal
+        if not self._known_path():
+            self._record_route_rejection(status, code)
+        self._send_read_refusal(status, code, message)
+        return False
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path
@@ -538,17 +562,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._record_route_rejection(status, document["error"]["code"])
             self._send_json(status, document, extra_headers=headers)
             return
-        if path.startswith("/api/"):
-            authorize = self.dependencies.authorize_read
-            if path.startswith("/api/requests/") and path.endswith("/evidence"):
-                authorize = getattr(self.dependencies, "authorize_evidence_export", None) or authorize
-            refusal = authorize(self.request_header("Authorization"))
-            if refusal is not None:
-                status, code, message = refusal
-                if not self._known_path():
-                    self._record_route_rejection(status, code)
-                self._send_read_refusal(status, code, message)
-                return
+        if path.startswith("/api/") and not self._authorize_get(path):
+            return
         if path == "/api/route-rejections":
             params = parse_qs(parsed.query, keep_blank_values=True)
             if set(params) - {"limit"} or any(len(v) != 1 for v in params.values()):
@@ -579,8 +594,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/revalidation":
             self._send_json(200, self.dependencies.revalidation_status())
             return
-        if path == "/api/observations":
-            self._observation_list(parsed.query)
+        if path.startswith("/api/incidents/"):
+            serve_incident_window(self, path, parsed.query)
+            return
+        if path in {"/api/observations", "/api/observations/evidence"}:
+            self._observation_list(parsed.query, evidence=path.endswith("/evidence"))
             return
         if path == "/api/lab-report":
             self._send_json(200, self.dependencies.lab_report())

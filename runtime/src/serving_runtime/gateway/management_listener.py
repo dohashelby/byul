@@ -4,18 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import math
 import os
 from pathlib import Path
 import sys
+import socket
+import time
 import threading
 import re
 from datetime import datetime, timezone
 from uuid import uuid4
 from typing import TextIO
 
+from serving_runtime.gateway.http_handler import LimitedThreadingHTTPServer
 from serving_runtime.gateway.backend import URLTarget, _parse_origin, _read_credential
 from serving_runtime.observation.store import JsonlStore
 
@@ -310,12 +313,27 @@ class EngineManagementProxy:
     def __init__(self, config: ManagementListenerConfig) -> None:
         self.config = config
 
-    def request(self, method: str, path: str) -> ProxyResponse:
-        connection = self.config.engine_target.connection(self.config.timeout_s)
+    def request(self, method: str, path: str, *, deadline: float | None = None) -> ProxyResponse:
+        if deadline is None:
+            deadline = time.monotonic() + self.config.timeout_s
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("engine response deadline elapsed")
+        connection = self.config.engine_target.connection(remaining)
+        timer = None
+        expired = threading.Event()
         headers = {"Accept-Encoding": "identity"}
         if self.config.authorization is not None:
             headers["Authorization"] = self.config.authorization
         try:
+            connection.connect()
+            upstream_socket = connection.sock
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("engine connection deadline elapsed")
+            timer = threading.Timer(remaining, _interrupt_upstream, args=(upstream_socket, expired))
+            timer.daemon = True
+            timer.start()
             connection.request(
                 method,
                 self.config.engine_target.path(path),
@@ -340,16 +358,32 @@ class EngineManagementProxy:
                 or any(ord(character) < 0x20 or ord(character) > 0x7E for character in content_type)
             ):
                 content_type = "application/octet-stream"
+            if expired.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError("engine response deadline elapsed")
             return ProxyResponse(response.status, content_type, body)
+        except (OSError, HTTPException) as error:
+            if expired.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError("engine response deadline elapsed") from error
+            raise
         finally:
+            if timer is not None:
+                timer.cancel()
             connection.close()
+
+
+def _interrupt_upstream(upstream_socket: socket.socket, expired: threading.Event) -> None:
+    expired.set()
+    try:
+        upstream_socket.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
 
 
 class ResponseTooLargeError(OSError):
     """The engine response exceeded the configured in-memory relay bound."""
 
 
-class ManagementHTTPServer(ThreadingHTTPServer):
+class ManagementHTTPServer(LimitedThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
@@ -361,7 +395,15 @@ class ManagementHTTPServer(ThreadingHTTPServer):
         self.config = config
         self.recorder = recorder
         self.proxy = EngineManagementProxy(config)
-        super().__init__((config.listen_host, config.listen_port), ManagementRequestHandler)
+        super().__init__(
+            (config.listen_host, config.listen_port), ManagementRequestHandler,
+            max_connections=64, on_connection_rejected=lambda _request_id, _decision: None,
+        )
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(self.config.timeout_s)
+        return connection, address
 
 
 class ManagementRequestHandler(BaseHTTPRequestHandler):
@@ -411,11 +453,12 @@ class ManagementRequestHandler(BaseHTTPRequestHandler):
             )
             return
         try:
-            response = self.server.proxy.request(self.command, request_target)
+            deadline = time.monotonic() + self.server.config.timeout_s
+            response = self.server.proxy.request(self.command, request_target, deadline=deadline)
             if head and response.status == 405:
                 # Some engine read endpoints implement GET only. Obtain that
                 # same bounded representation and suppress its body below.
-                response = self.server.proxy.request("GET", request_target)
+                response = self.server.proxy.request("GET", request_target, deadline=deadline)
         except TimeoutError:
             self.close_connection = True
             self._reply(

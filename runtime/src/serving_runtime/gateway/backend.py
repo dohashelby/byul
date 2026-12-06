@@ -10,10 +10,10 @@ import os
 from pathlib import Path
 import re
 import ssl
-import stat
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+from serving_runtime.common.checked_file import read_checked_file
 from serving_runtime.gateway.auth import CHAT_ROUTE
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
 
@@ -278,7 +278,6 @@ def _read_credential(
     value = _require_object(credential, field_name)
     if set(value) not in ({"env"}, {"file"}):
         raise ValueError(f"{field_name} must contain exactly one of env or file")
-    insecure = False
     secret: str | None = None
     if "env" in value:
         name = value["env"]
@@ -295,11 +294,10 @@ def _read_credential(
         if not path.is_absolute():
             path = config_dir / path
         try:
-            mode = stat.S_IMODE(path.stat().st_mode)
-            insecure = bool(mode & 0o044)
-            with path.open("r", encoding="utf-8", newline="") as credential_file:
-                candidate = credential_file.read()
-        except (OSError, UnicodeError):
+            candidate = read_checked_file(path, max_bytes=8192, private=True).decode("utf-8")
+        except PermissionError:
+            return True, "insecure_file", None
+        except (OSError, ValueError):
             candidate = ""
         if candidate:
             secret = candidate
@@ -308,7 +306,7 @@ def _read_credential(
     secret = normalize_credential_value(secret)
     if not is_valid_credential_value(secret):
         return True, "invalid", None
-    return True, "insecure_file" if insecure else "configured", f"Bearer {secret}"
+    return True, "configured", f"Bearer {secret}"
 
 
 def load_backend_config(

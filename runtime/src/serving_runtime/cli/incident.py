@@ -7,17 +7,8 @@ import json
 import sys
 from typing import Any
 
-from serving_runtime.enforcement.attribution import timestamp
-from serving_runtime.observation.incident_clock import (
-    gateway_clock_scope, load_incident_clock_index, resolve_incident_clock_window,
-)
-from serving_runtime.observation.plugin_attribution import query_stage_latency_window
-from serving_runtime.observation.request_attribution import attribute_incident_window
-from serving_runtime.observation.window_reader import (
-    WindowReadOptions,
-    read_gateway_window,
-    resolve_gateway_margin_s,
-)
+from serving_runtime.observation.incident_query import IncidentQuery
+from serving_runtime.observation.window_reader import WindowReadOptions, resolve_gateway_margin_s
 
 
 DEFAULT_GATEWAY_RECORDS = "/srv/serving/runtime/data/gateway_records.jsonl"
@@ -79,44 +70,18 @@ def _read_options(args: argparse.Namespace) -> WindowReadOptions:
     )
 
 
+def _incident_query(args: argparse.Namespace) -> IncidentQuery:
+    return IncidentQuery(args.gateway_records, args.engine_audit_dir, args.observation_records,
+                         _read_options(args), args.clock_snapshot, args.clock_context)
+
+
 def _run_stage_latency(args: argparse.Namespace) -> dict[str, Any]:
-    start_dt, end_dt = timestamp(args.start), timestamp(args.end)
-    if start_dt is None or end_dt is None or start_dt > end_dt:
-        raise ValueError("--start and --end must be valid ISO8601 timestamps with start <= end")
-    options = _read_options(args)
-    rows, _ = read_gateway_window(
-        args.gateway_records, start_dt=start_dt, end_dt=end_dt,
-        margin_s=options.gateway_margin_s, max_read_bytes=options.max_read_bytes,
-    )
-    scope = gateway_clock_scope(rows, args.pod, end_dt)
-    clock_index = load_incident_clock_index(
-        args.observation_records, start_dt=start_dt, end_dt=end_dt, session=scope[1] if scope else None,
-        snapshot_path=args.clock_snapshot, context=args.clock_context,
-    )
-    return query_stage_latency_window(
-        args.gateway_records,
-        args.engine_audit_dir,
-        start_at=args.start,
-        end_at=args.end,
-        min_stage_duration_ms=args.min_ms,
-        pod=args.pod,
-        clock_window=resolve_incident_clock_window(clock_index, start_dt, end_dt, scope),
-        read_options=options,
-    )
+    return _incident_query(args).stage_latency(start_at=args.start, end_at=args.end,
+                                               pod=args.pod, min_stage_duration_ms=args.min_ms)
 
 
 def _run_attribute(args: argparse.Namespace) -> dict[str, Any]:
-    return attribute_incident_window(
-        gateway_records_path=args.gateway_records,
-        engine_audit_path=args.engine_audit_dir,
-        observation_records_path=args.observation_records,
-        start_at=args.start,
-        end_at=args.end,
-        pod=args.pod,
-        read_options=_read_options(args),
-        clock_snapshot_path=args.clock_snapshot,
-        clock_context=args.clock_context,
-    )
+    return _incident_query(args).attribute(start_at=args.start, end_at=args.end, pod=args.pod)
 
 
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

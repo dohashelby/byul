@@ -28,6 +28,10 @@ from urllib.request import Request, urlopen
 
 HERE = Path(__file__).resolve().parent
 RUNTIME = HERE.parents[2]
+# This installer also runs directly from the runtime checkout on the host.
+sys.path.insert(0, str(RUNTIME / "src"))
+from serving_runtime.common.checked_file import read_checked_file
+
 SA = "byul-host-collector"
 CONTEXT = "byul-runtime-e1"
 NAMESPACE = "serving-lab"
@@ -269,9 +273,7 @@ def token_expiry(token: str) -> datetime:
 def installed_token_lifetime(path: Path, *, minimum_seconds: int = 3 * 3600) -> tuple[bool, str]:
     """Check the installed collector token without disclosing its contents."""
     try:
-        if path.is_symlink():
-            raise ValueError("symlink is not an installed credential")
-        users = json.loads(path.read_text(encoding="utf-8"))["users"]
+        users = json.loads(read_checked_file(path, max_bytes=256 * 1024, private=True))["users"]
         if len(users) != 1:
             raise ValueError("one collector identity required")
         expiry = token_expiry(users[0]["user"]["token"])
@@ -620,17 +622,25 @@ def operator_exec_samples(path: Path, operator: dict, events: list, engine_nodes
 def gateway_gate_rows(args, started: datetime, matched_nodes: set, namespace: str, label: str) -> list:
     rows = []
     try:
-        token = args.token_file.read_text().strip()
+        token = read_checked_file(args.token_file, max_bytes=8192, private=True).decode().strip()
         if not token:
             raise ValueError("empty token")
     except (OSError, ValueError, AttributeError) as error:
         rows.append(("authenticated Gateway API", False, type(error).__name__))
         token = None
 
-    def fetch(path: str) -> dict:
-        if token is not None:
+    try:
+        evidence_token = read_checked_file(args.evidence_token_file, max_bytes=8192, private=True).decode().strip()
+        if not evidence_token or evidence_token == token:
+            raise ValueError("separate evidence credential required")
+    except (OSError, ValueError, AttributeError, TypeError) as error:
+        rows.append(("authenticated Gateway evidence API", False, type(error).__name__))
+        evidence_token = None
+
+    def fetch(path: str, *, credential=token) -> dict:
+        if credential is not None:
             try:
-                document = api(args.gateway_url, token, path)
+                document = api(args.gateway_url, credential, path)
                 if not isinstance(document, dict):
                     raise ValueError("unexpected response")
                 return document
@@ -649,7 +659,7 @@ def gateway_gate_rows(args, started: datetime, matched_nodes: set, namespace: st
 
     for source in ("hubble", "tetragon"):
         matches = []
-        for event in fetch(f"/api/observations?source={source}").get("observations") or []:
+        for event in fetch(f"/api/observations/evidence?source={source}", credential=evidence_token).get("observations") or []:
             if (not isinstance(event, dict) or event.get("environment") != args.environment
                     or event.get("run_id") != args.run_id or event.get("data_origin") != "real"):
                 continue
@@ -775,7 +785,7 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
         rows.append((name, okay, detail))
     matched_nodes: set = set()
     try:
-        identity = json.loads((OBS / "tetragon-identities.json").read_text())
+        identity = json.loads(read_checked_file(OBS / "tetragon-identities.json", max_bytes=2 * 1024 * 1024))
         engine_nodes = {
             pod.get("spec", {}).get("nodeName") for pod in current_targets
             if pod.get("metadata", {}).get("namespace", NAMESPACE) == namespace
@@ -823,7 +833,8 @@ def main() -> None:
         item.add_argument("--gateway-pod", required=required)
         item.add_argument("--gateway-session", required=required)
         item.add_argument("--gateway-url", required=required)
-        item.add_argument("--token-file", type=Path, required=required)
+        for flag in ("--token-file", "--evidence-token-file"):
+            item.add_argument(flag, type=Path, required=required)
         item.add_argument("--environment", required=required)
         item.add_argument("--run-id", required=required)
         item.add_argument("--started-at", required=required, help="field start time as RFC3339 with timezone")

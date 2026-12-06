@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from serving_runtime.common.checked_file import read_checked_file
 
 SCHEMA = "runtime-tetragon-identities/1.0"
 CLOCK_SAMPLE_SCHEMA = "runtime-node-clock-sample/1.0"
@@ -341,10 +342,7 @@ def verified_binary_paths(row):
 def read_identities(path: str | Path, *, context: str, now=None, archived=False) -> dict:
     unavailable = {"state": "error", "records": [], "policies": [], "context": context}
     try:
-        path = Path(path)
-        if path.stat().st_size > 2 * 1024 * 1024:
-            return unavailable
-        value = json.loads(path.read_text())
+        value = json.loads(read_checked_file(path, max_bytes=2 * 1024 * 1024))
         at = timestamp(value.get("generated_at"))
         age = ((now or datetime.now(timezone.utc)) - at).total_seconds() if at else None
         if (

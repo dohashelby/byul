@@ -76,7 +76,7 @@ split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 �
 
 - Hubble·Tetragon heartbeat 각각 15초 이내 `running`, context 일치, 실제 Gateway 마운트 경로, GID10010·0640. JSONL도 같은 GID·0640이고 상태·대상 스냅숏·식별 파일이 존재해야 한다.
 - 인증된 `/api/collectors`의 `observation_feed_hubble`, `observation_feed_tetragon`, `target_pods` 모두 `ok`. 현재 `/api/status` 세션 ID와 식별 수집기의 세션 바인딩 및 **현재 Running 엔진 Pod의 노드** `clock_sample: true`.
-- `17-4 engine process_exec` 행은 원본 `tetragon.jsonl`에서 운영자 실행과 일치한 엔진 Pod의 `id` 1건, 인증된 `/api/observations?source=tetragon`에서 같은 시각·PID·실행 파일의 사건 1건을 요구한다. Gateway 사건에 `data_origin=real`, 현재 `environment`·`run_id`, 확인된 Pod UID·노드, 현재 세션의 `identity.clock_sample`이 있어야 한다. `/api/observations?source=hubble`의 회차 시작 이후 실제 사건 하나에도 같은 범위 값과 `serving-lab` Pod endpoint가 있어야 한다. Hubble 정규화 스키마에는 프로세스 identity·clock_sample 필드가 없으므로 그 값은 Tetragon 행에서 검사한다. 과거 행과 합성 행은 통과 근거로 쓰지 않는다.
+- `17-4 engine process_exec` 행은 원본 `tetragon.jsonl`에서 운영자 실행과 일치한 엔진 Pod의 `id` 1건, 인증된 `/api/observations/evidence?source=tetragon`에서 같은 시각·PID·실행 파일의 사건 1건을 요구한다. Gateway 사건에 `data_origin=real`, 현재 `environment`·`run_id`, 확인된 Pod UID·노드, 현재 세션의 `identity.clock_sample`이 있어야 한다. `/api/observations/evidence?source=hubble`의 회차 시작 이후 실제 사건 하나에도 같은 범위 값과 `serving-lab` Pod endpoint가 있어야 한다. Hubble 정규화 스키마에는 프로세스 identity·clock_sample 필드가 없으므로 그 값은 Tetragon 행에서 검사한다. 과거 행과 합성 행은 통과 근거로 쓰지 않는다.
 
 사전 게이트용 Tetragon 실제 사건은 실행표 B2의 **17-4 운영자 `id`**에서 얻고, 정상 요청을 겹쳐 단독 귀속 0을 함께 확인한다. Hubble은 승인된 정상 네트워크 대조 사건을 사용한다. 표식 요청이나 새 주입 코드는 사용하지 않는다. Gateway API의 원본 응답·heartbeat·유닛 journal·현장 `kubectl auth can-i` 결과를 보호된 증거 폴더에 보관하고 SHA-256을 남긴다. 이 검사는 연결과 범위의 사전 조건이며, 사건별 단독 귀속의 합격을 대신하지 않는다.
 
@@ -93,3 +93,5 @@ W1 종료는 다음 순서를 제안한다. 현장 적용 전 W1의 현재 sched
 3. W1에서 `systemctl stop kubelet` → `systemctl is-active kubelet` = inactive를 확인한다. 실행 중 Pod·CRI 세션이 남지 않은 경우에만 `systemctl stop containerd`를 실행한다. `sync` 후 정상 `systemctl poweroff` 또는 보통 `StopInstances`를 요청하고 AWS `stopped`를 재조회한다. 중지가 지연되면 파일시스템 해제 상태·kubelet/containerd journal·EC2 콘솔 로그를 남긴다.
 
 이번 순서는 W1의 3회 연속 강제 중지를 줄이기 위한 **제안**이다. 다음 기동의 W1 uncordon과 formal Ready 확인을 실행표 시작 단계에 포함한다.
+
+현장 게이트의 상태 조회에는 `--token-file`, 사건 근거 대조에는 별도 반출 자격인 `--evidence-token-file`을 지정한다. 자격 파일은 실제 정규 파일이며 0600 또는 0400이어야 한다.

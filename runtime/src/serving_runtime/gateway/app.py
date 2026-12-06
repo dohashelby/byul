@@ -258,6 +258,21 @@ class GatewayApp:
             Path(config.data_dir) / "observations.jsonl", gap_audit_path=config.engine_audit_dir
         )
 
+    def incident_query(self, kind, **window):
+        from serving_runtime.observation.incident_query import IncidentQuery
+        from serving_runtime.observation.window_reader import WindowReadOptions
+
+        config = self.config
+        root = Path(config.data_dir)
+        source = IncidentQuery(
+            root / "gateway_records.jsonl", config.engine_audit_dir, root / "observations.jsonl",
+            WindowReadOptions(gateway_margin_s=config.request_deadline_s),
+            config.tetragon_identities_path, self._tetragon_context,
+        )
+        if kind == "attribute":
+            return source.attribute(**window)
+        return source.stage_latency(**window)
+
     def _init_queries(self, config):
         from serving_runtime.devtools.lab_report import LabReportSource
 
@@ -1232,6 +1247,7 @@ class GatewayApp:
             authorize_read=lambda header: self.auth_state.authorize_read(header),
             models=self._request_flow.models,
             authorize_evidence_export=lambda header: self.auth_state.authorize_evidence_export(header),
+            incident_query=self.incident_query,
             record_rejected=self._route_rejections.record,
             route_rejections=self._route_rejections.query,
         )

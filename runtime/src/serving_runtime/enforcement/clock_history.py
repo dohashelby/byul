@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 
+from serving_runtime.common.checked_file import read_checked_file
+
 from .attribution import qualified_direct_clock_sample, read_identities, resolve_clock_sample, timestamp
 
 HISTORY_SCHEMA = "runtime-tetragon-clock-history/1.0"
@@ -36,11 +38,7 @@ def _merge_samples(*groups):
 
 def read_clock_history(path, *, context):
     try:
-        with history_path(path).open("rb") as stream:
-            data = stream.read(_MAX_BYTES + 1)
-        if len(data) > _MAX_BYTES:
-            return {}
-        value = json.loads(data)
+        value = json.loads(read_checked_file(history_path(path), max_bytes=_MAX_BYTES))
         if value.get("schema_version") != HISTORY_SCHEMA or value.get("context") != context:
             return {}
         groups = value.get("sessions")

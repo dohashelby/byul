@@ -221,6 +221,7 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
         or coverage.get("byte_limit_hit")
         or coverage.get("corrupt_lines")
         or coverage.get("nonmonotonic_timestamps")
+        or coverage.get("incident_clock_unbounded")
         or coverage.get("read_errors")
         or (include_relay_gap and coverage.get("relay_gap_overlap"))
     )

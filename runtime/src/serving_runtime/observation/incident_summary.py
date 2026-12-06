@@ -1,0 +1,52 @@
+"""Allowlisted viewer projections for observation and incident queries."""
+
+
+def _select(row, fields):
+    return {key: row[key] for key in fields if key in row}
+
+
+def coverage_summary(value):
+    if not isinstance(value, dict):
+        return None
+    summary = _select(value, (
+        "state", "truncated", "byte_limit_hit", "record_count", "corrupt_lines", "read_errors",
+        "relay_gap_overlap", "clock_state", "incident_clock_unbounded", "duplicate_event_keys", "nonmonotonic_timestamps",
+    ))
+    for key in ("gateway", "observation", "audit"):
+        if isinstance(value.get(key), dict):
+            summary[key] = coverage_summary(value[key])
+    return summary
+
+
+def event_summary(event):
+    attribution = event.get("request_attribution") or {}
+    request = attribution.get("request") or {}
+    plugin = request.get("attribution_evidence") or {}
+    return {
+        **_select(event, ("event_key", "observed_at", "kind", "event_type", "source",
+                          "rule_id", "verdict", "exec_verdict", "code_load_verdict", "action_mode",
+                          "data_origin")),
+        "attribution_state": plugin.get("tier") or request.get("state"),
+        "coverage": coverage_summary(plugin.get("coverage") or request.get("gateway_coverage")),
+    }
+
+
+def observations_summary(payload):
+    return {
+        **_select(payload, ("counts", "origins_by_kind", "verification", "corrupt_lines",
+                            "duplicate_event_keys", "window", "generated_at")),
+        **{key: [event_summary(row) for row in payload[key]]
+           for key in ("observations", "hubble_observations") if key in payload},
+        "coverage": coverage_summary(payload.get("coverage")),
+        "detail_level": "summary",
+    }
+
+
+def incident_summary(payload):
+    return {
+        "window": _select(payload.get("window") or {}, ("start_at", "end_at", "clock_state")),
+        **_select(payload, ("verdict",)),
+        **({"events": [event_summary(row) for row in payload["events"]]} if "events" in payload else {}),
+        **{key: coverage_summary(payload[key]) for key in
+           ("coverage", "gateway_coverage", "audit_coverage", "observation_coverage") if key in payload},
+    }

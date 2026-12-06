@@ -122,7 +122,7 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertNotIn("sha256", status)
         self.assertNotIn(token_digest(INFERENCE_TOKEN), json.dumps(status))
 
-    def test_export_role_is_separate_from_viewer_and_legacy_is_compatible(self) -> None:
+    def test_export_role_is_separate_from_viewer_and_requires_explicit_configuration(self) -> None:
         exporter = "lab-test-evidence-export-token-0001"
         document = auth_document(route_roles={
             CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"],
@@ -165,7 +165,7 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
 
         document["route_roles"].pop(EVIDENCE_EXPORT_ROUTE)
         legacy = self.load(document)
-        self.assertIsNone(legacy.authorize_evidence_export(viewer_header))
+        self.assertEqual(legacy.authorize_evidence_export(viewer_header)[0], 403)
         self.assertEqual(legacy.authorize_evidence_export(exporter_header)[0], 403)
 
     def test_export_role_requires_an_independent_protected_view_route(self) -> None:
@@ -741,7 +741,6 @@ class ReadApiAuthTests(AuthHttpBase):
             "/api/status",
             "/api/requests",
             f"/api/requests/{request_id}",
-            f"/api/requests/{request_id}/evidence",
             "/api/observations",
             "/api/target",
             "/api/phase-timeline",
@@ -756,6 +755,8 @@ class ReadApiAuthTests(AuthHttpBase):
                 self.assertEqual(self.get(path, "wrong-token-but-long-enough")[0], 401)
                 self.assertEqual(self.get(path, INFERENCE_TOKEN)[0], 403)
                 self.assertEqual(self.get(path, VIEWER_TOKEN)[0], 200)
+        for path in (f"/api/requests/{request_id}/evidence", "/api/observations/evidence"):
+            self.assertEqual(self.get(path, VIEWER_TOKEN)[0], 403)
         # Gateway는 화면을 서빙하지 않는다(화면은 byul platform).
         for path in ("/", "/static/app.js"):
             self.assertEqual(self.get(path)[0], 404)

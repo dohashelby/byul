@@ -265,7 +265,7 @@ def _observation_category(record: dict[str, Any]) -> str:
     if record.get("source") == "hubble":
         return "network"
     kind = str(record.get("kind") or "")
-    return "process" if "exec" in kind else "file"
+    return "process" if kind.startswith("process_") or "exec" in kind else "file"
 
 
 def _phases(record: dict[str, Any]) -> list[str]:

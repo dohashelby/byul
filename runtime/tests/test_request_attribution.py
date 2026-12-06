@@ -217,7 +217,7 @@ class RequestAttributionTests(TestCase):
         dependencies.authorize_read.assert_called_once_with("Bearer test-read-token")
         status, payload = reply.call_args.args
         self.assertEqual(status, 200)
-        self.assertEqual(payload["observations"][0]["request_attribution"]["request"]["state"], "candidate")
+        self.assertEqual(payload["observations"][0]["attribution_state"], "candidate")
 
     def test_authorized_request_detail_and_download_preserve_exact_pod_and_only_event_candidates(self):
         request_id = "a" * 32
@@ -248,16 +248,7 @@ class RequestAttributionTests(TestCase):
         status, detail = handler._send_json.call_args.args
         self.assertEqual(status, 200)
         self.assertEqual(detail["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
-        projection = detail["tetragon_attribution"]
-        self.assertEqual(projection["state"], "candidate")
-        self.assertEqual(len(projection["entries"]), 1)
-        entry = projection["entries"][0]
-        self.assertEqual(entry["event_id"], "feed:" + "d" * 64)
-        self.assertEqual(entry["actor_state"], "confirmed")
-        self.assertEqual(entry["request_state"], "candidate")
-        self.assertEqual(entry["candidate_count"], 2)
-        self.assertEqual(entry["clock"]["evidence_sha256"], _MEASUREMENT["evidence_sha256"])
-        self.assertNotIn(other_request, json.dumps(projection))
+        self.assertNotIn("tetragon_attribution", detail)
         handler.path += "/evidence"
         handler._send_read_refusal = Mock()
         handler.do_GET()
@@ -268,7 +259,16 @@ class RequestAttributionTests(TestCase):
         handler.headers.replace_header("Authorization", "Bearer test-export-token")
         handler.do_GET()
         export = json.loads(handler.wfile.getvalue())
-        self.assertEqual(export["tetragon_attribution"], projection)
+        projection = export["tetragon_attribution"]
+        self.assertEqual(projection["state"], "candidate")
+        self.assertEqual(len(projection["entries"]), 1)
+        entry = projection["entries"][0]
+        self.assertEqual(entry["event_id"], "feed:" + "d" * 64)
+        self.assertEqual(entry["actor_state"], "confirmed")
+        self.assertEqual(entry["request_state"], "candidate")
+        self.assertEqual(entry["candidate_count"], 2)
+        self.assertEqual(entry["clock"]["evidence_sha256"], _MEASUREMENT["evidence_sha256"])
+        self.assertNotIn(other_request, json.dumps(projection))
         self.assertEqual(export["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
         self.assertNotIn(other_request, json.dumps(export))
         handler.dependencies.authorize_read.assert_called_once_with("Bearer test-read-token")

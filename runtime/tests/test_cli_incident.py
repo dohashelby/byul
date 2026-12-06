@@ -164,8 +164,9 @@ class IncidentCliTests(unittest.TestCase):
             self.assertEqual(payload["verdict"], "sole")
             self.assertEqual(payload["sole_request"]["request_id"], rid)
 
-    def test_incident_attribute_cli_matches_api_project_request_attribution_and_17_4_not_sole(self) -> None:
-        from serving_runtime.observation.request_attribution import project_request_attribution
+    def test_incident_attribute_cli_matches_gateway_for_same_events_and_17_4_not_sole(self) -> None:
+        from types import SimpleNamespace
+        from serving_runtime.gateway.app import GatewayApp
         from serving_runtime.observation.store import JsonlStore
         from test_plugin_attribution import _gateway_pair, _tetragon_event
 
@@ -175,7 +176,7 @@ class IncidentCliTests(unittest.TestCase):
             gw_path = root / "gateway_records.jsonl"
             audit_dir = root / "engine-audit"
             audit_dir.mkdir()
-            obs_path = root / "tetragon.jsonl"
+            obs_path = root / "observations.jsonl"
 
             rid_exec = "1" * 32
             rid_crash = "2" * 32
@@ -251,7 +252,14 @@ class IncidentCliTests(unittest.TestCase):
             events[2].update(event_type="process_exec")
             obs_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
 
-            api_projected = project_request_attribution(events, gw_store, engine_audit_path=audit_dir)
+            gateway = object.__new__(GatewayApp)
+            gateway.config = SimpleNamespace(
+                data_dir=str(root), engine_audit_dir=str(audit_dir), request_deadline_s=300,
+                tetragon_identities_path=None,
+            )
+            gateway._tetragon_context = None
+            start, end = _iso(base, 4.0), _iso(base, 7.0)
+            api_projected = gateway.incident_query("attribute", start_at=start, end_at=end)["events"]
 
             buf = io.StringIO()
             with redirect_stdout(buf):
@@ -260,9 +268,9 @@ class IncidentCliTests(unittest.TestCase):
                         "incident",
                         "attribute",
                         "--start",
-                        _iso(base, 0.0),
+                        start,
                         "--end",
-                        _iso(base, 15.0),
+                        end,
                         "--gateway-records",
                         str(gw_path),
                         "--engine-audit-dir",
@@ -350,6 +358,7 @@ class IncidentCliTests(unittest.TestCase):
                         }
                     )
                 )
+            gw_lines.sort(key=lambda row: json.loads(row)["recorded_at"])
             gw_path.write_text("\n".join(gw_lines) + "\n", encoding="utf-8")
             (audit_dir / "engine_audit.api.pid10.jsonl").write_text("\n".join(aud_lines) + "\n", encoding="utf-8")
             obs_path = root / "tetragon.jsonl"

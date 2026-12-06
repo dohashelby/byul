@@ -21,7 +21,10 @@ const gib = (bytes: number | null) => `${((bytes ?? 0) / 1024 ** 3).toFixed(2)}G
 
 function OperatingIdentity({ event }: { event: RuntimeEvent }) {
   const raw = event.native.record.identity;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    const verdict = event.native.record.attribution_state;
+    return typeof verdict === "string" ? <div className="small muted">귀속 판정 {verdict}</div> : null;
+  }
   const identity = raw as Record<string, unknown>;
   return <div className="small muted">
     {identity.state === "confirmed" ? "대상 확인" : identity.state === "conflict" ? "대상 정보 충돌" : identity.state === "ambiguous" ? "대상 후보 중복" : "대상 미확인"}
@@ -184,7 +187,7 @@ function tetragonKind(e: RuntimeEvent) {
   return { kind: attr.length ? `${kind} · ${attr.join(" · ")}` : kind, attr: attr.join(" · ") };
 }
 
-// 계약 observation에는 부모 필드가 없지만 native.record에는 runtime 정규화 원본이 보존된다.
+// 이전 Gateway의 상세 응답에서만 부모 필드가 제공된다.
 function parentInfo(e: RuntimeEvent) {
   const record: Record<string, unknown> = e.native.record;
   const field = (key: string) => typeof record[key] === "string" ? record[key] as string : null;

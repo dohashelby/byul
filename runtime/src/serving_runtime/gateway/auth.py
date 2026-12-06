@@ -134,8 +134,9 @@ class AuthState:
         return self._authorize_api_role(authorization, READ_API_ROUTE)
 
     def authorize_evidence_export(self, authorization: str | None) -> tuple[int, str, str] | None:
-        route = EVIDENCE_EXPORT_ROUTE if self.roles_for(EVIDENCE_EXPORT_ROUTE) else READ_API_ROUTE
-        return self._authorize_api_role(authorization, route)
+        if self.state == "not_configured" or (self.state == "ok" and not self.roles_for(EVIDENCE_EXPORT_ROUTE)):
+            return (403, "EVIDENCE_EXPORT_ROLE_REQUIRED", "an explicit evidence export role is required")
+        return self._authorize_api_role(authorization, EVIDENCE_EXPORT_ROUTE)
 
     def _authorize_api_role(self, authorization: str | None, route: str) -> tuple[int, str, str] | None:
         """Return a refusal for an API request requiring a configured role."""

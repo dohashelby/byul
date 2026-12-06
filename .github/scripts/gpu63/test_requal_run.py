@@ -560,3 +560,125 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
             bundle = json.loads((export / side / "producers" / key / rq.BUNDLE_FILE).read_bytes())
             assert bundle["measurement"] is False and bundle["mode"] == "qualification" and bundle["version"] == version
     assert result["reviewable"] == {baseline: [], candidate: []}
+
+
+# ------------------------------------------------------------------ the real native-input preparation
+# requalify-460715b72684 (2026-12-06) stopped in `prepare-sensors` before any boot: the front-step
+# test above replaces `prepare_native_input`, so the real path (the pinned reviewed-source gate, the
+# profile row and the asset reads) never ran in CI. These run it in a fresh interpreter, once with
+# pytest blocked exactly like a `--no-dev` node venv.
+
+NATIVE_INPUT_PROGRAM = r"""
+import json, os, shutil, sys, tempfile, types
+from pathlib import Path
+if sys.argv[1] == "without-pytest":
+    sys.modules["pytest"] = None  # The node venv before the dev group fix: `import pytest` fails.
+import campaign_update as front
+import stock_capture as stock
+from tools.mvp_versions import versions
+fake = types.SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+fake.chown = lambda *args, **kwargs: None  # ENGINE_UID ownership needs root; nothing else changes.
+front.os = fake
+scratch = Path(tempfile.mkdtemp())  # Outside the repository: the output must not be under the sources.
+try:
+    folder = scratch / sys.argv[2]
+    folder.mkdir()
+    try:
+        native = front.prepare_native_input(stock, folder, versions()[sys.argv[2]])
+    except Exception as error:
+        out = {**front.exception_record(error), "diagnostic": stock.diagnostic(error)}
+    else:
+        out = {"image": native["manifest"]["image"], "profile": native["manifest"]["profile"],
+               "files": sorted(path.name for path in native["assets"].iterdir())}
+finally:
+    shutil.rmtree(scratch)
+print(json.dumps(out))
+"""
+
+
+def _native_input(mode, side):
+    import subprocess
+    import sys
+    completed = subprocess.run([sys.executable, "-B", "-c", NATIVE_INPUT_PROGRAM, mode, side], cwd=stock.UPDATE,
+                               capture_output=True, text=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout.strip().splitlines()[-1])
+
+
+def test_real_native_input_preparation_needs_the_dev_group_on_the_node():
+    # The pinned gate imports the fixed B helper, which imports pytest: a `--no-dev` venv stops here.
+    # campaign_local_run.sh installs the locked dev group for `--requalify` (the gate bytes are pinned).
+    out = _native_input("without-pytest", "baseline")
+    assert out["error_type"] == "ModuleNotFoundError" and out["missing_module"] == "pytest"
+    assert out["diagnostic"] == "MAIN_CAPTURE_UNAVAILABLE"
+    functions = [frame["function"] for frame in out["exception_frames"]]
+    assert functions[:3] == ["<module>", "prepare_native_input", "prepare"] and "_helper" in functions
+
+
+def test_real_native_input_preparation_of_the_baseline_image():
+    from guard.adapters import vllm_native_input_profiles as profiles
+    from tools.mvp_versions import versions
+    out = _native_input("with-pytest", "baseline")
+    assert "error_type" not in out, out
+    profile = profiles.select(versions()["baseline"]["image"], runtime="cpython-3.12.3")
+    assert out["image"] == versions()["baseline"]["image"] and out["profile"] == profile["id"]
+    assert {"manifest.json", "settings.json", "sitecustomize.py", "data"} <= set(out["files"])
+
+
+def test_real_native_input_preparation_refuses_the_candidate_image_without_a_profile_row():
+    # Only the 0.30.0 row exists. A 0.31.0 row from the captured installed bytes changes a pinned
+    # product file (reviewed-source.json and a new receipt): open decision, so the refusal stays coded.
+    out = _native_input("with-pytest", "candidate")
+    assert out["error_type"] == "ValueError" and out["diagnostic"] == "NATIVE_INPUT_PROFILE_UNAVAILABLE"
+    assert [frame["function"] for frame in out["exception_frames"]][-1] == "select"
+
+
+# ------------------------------------------------------------------ failure records of the front steps
+
+
+@pytest.mark.parametrize("step", ["requalify", "preboot"])
+def test_front_step_records_the_exception_type_and_frames(tmp_path, monkeypatch, step):
+    import os
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / (step + "-test")
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, versions()))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    monkeypatch.setattr(front, "remove_stale_namespaces", lambda *args: None)
+    monkeypatch.setattr(front, "release_gpu", lambda *args: ("owned-context", {"GPU-1"}))
+
+    def import_fixed_helper():
+        raise ModuleNotFoundError("No module named 'pytest'", name="pytest")
+
+    def prepare_side(*args, **kwargs):
+        import_fixed_helper()
+
+    monkeypatch.setattr(front, "prepare_side", prepare_side)
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model", requalify=step == "requalify", preboot=step == "preboot")
+    assert getattr(front, step)(args) is False
+    result = json.loads((root / step / f"{step}.json").read_bytes())
+    prefix = "REQUALIFY_" if step == "requalify" else "PREBOOT_"
+    assert result["phase"] == "prepare-sensors" and prefix + "PREPARE_SENSORS_FAILED" in result["reason_codes"]
+    assert result["diagnostic"] == "MAIN_CAPTURE_UNAVAILABLE"
+    assert result["error_type"] == "ModuleNotFoundError" and result["missing_module"] == "pytest"
+    assert [frame["function"] for frame in result["exception_frames"]] == [step, "prepare_side", "import_fixed_helper"]
+    assert all(set(frame) == {"file", "line", "function"} and type(frame["line"]) is int
+               for frame in result["exception_frames"])
+    assert result["exception_frames"][0]["file"] == "campaign_update.py"
+    assert "No module named" not in json.dumps(result)  # The message itself is never kept.
+
+
+def test_exception_record_keeps_only_a_plain_missing_module_name():
+    record = front.exception_record(ModuleNotFoundError("x", name="pytest"))
+    assert record == {"error_type": "ModuleNotFoundError", "exception_frames": [], "missing_module": "pytest"}
+    assert "missing_module" not in front.exception_record(ModuleNotFoundError("x", name="/tmp/secret path"))
+    assert front.exception_record(ValueError("free text")) == {"error_type": "ValueError", "exception_frames": []}

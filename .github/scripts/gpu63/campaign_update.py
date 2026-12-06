@@ -1251,6 +1251,24 @@ def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
         result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
 
 
+def exception_record(error):
+    """Where a front step stopped: the exception type and its frames (file name, line, function).
+
+    `stock.diagnostic` keeps only an upper-case code, so a non-coded exception (for example the
+    re-qualification run's `ModuleNotFoundError` for pytest, 2026-12-06) became a bare
+    `MAIN_CAPTURE_UNAVAILABLE`. The message is never kept (paths or values could appear there);
+    a missing module's name is kept when it is a plain dotted identifier.
+    """
+    import traceback
+    record = {"error_type": type(error).__name__,
+              "exception_frames": [{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
+                                   for frame in traceback.extract_tb(error.__traceback__)]}
+    name = getattr(error, "name", None) if isinstance(error, ModuleNotFoundError) else None
+    if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}", name):
+        record["missing_module"] = name
+    return record
+
+
 def failure_code(error):
     """A front-step diagnostic for one executor exception: its type and a code-shaped message only.
 
@@ -1321,7 +1339,6 @@ class GuardRun:
 def execute(args):
     import secrets
     import signal
-    import traceback
     from datetime import datetime
     import stock_capture as stock
     from guard.models import canonical_json, load_pack
@@ -1529,9 +1546,7 @@ def execute(args):
                       run_dir=str(run_dir))
         (export / "report.json").write_bytes(canonical_json(guard.report.to_dict()))
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
-        result.update(error_type=type(error).__name__, diagnostic=stock.diagnostic(error),
-                      exception_frames=[{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
-                                        for frame in traceback.extract_tb(error.__traceback__)])
+        result.update(exception_record(error), diagnostic=stock.diagnostic(error))
         print(json.dumps({"phase": result["phase"], "diagnostic": result["diagnostic"]}), flush=True)
     finally:
         if namespaces:
@@ -1909,6 +1924,7 @@ def preboot(args):
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("PREBOOT_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         # SIGTERM (timeout or operator): the finally block still removes listed namespaces and writes the report.
         result["reason_codes"].append("PREBOOT_INTERRUPTED")
@@ -1927,7 +1943,8 @@ def preboot(args):
                 "PREBOOT_CLEANUP_UNVERIFIED" if result["phase"] == "done" else "PREBOOT_INCOMPLETE")
         result["verdict"] = "PREBOOT_READY" if ready else "PREBOOT_FAILED"
         stock.save(export, "preboot.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "PREBOOT_READY"
 
 
@@ -2171,6 +2188,7 @@ def requalify(args):
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("REQUALIFY_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         result["reason_codes"].append("REQUALIFY_INTERRUPTED")
         result["diagnostic"] = "interrupted during " + result["phase"]
@@ -2193,7 +2211,8 @@ def requalify(args):
         result["estimated_workload_usd"] = round(result["elapsed_seconds"] / 3600 * supply_window.NODE_HOURLY_USD, 2)
         result["verdict"] = "READY" if ready else "FAILED"
         stock.save(export, "requalify.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "READY"
 
 

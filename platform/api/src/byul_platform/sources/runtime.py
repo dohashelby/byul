@@ -161,6 +161,20 @@ def pick_gateway_record(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     return started[-1] if started else None
 
 
+def record_from_request_summary(view: dict[str, Any]) -> dict[str, Any]:
+    """Translate the viewer-safe Gateway projection to the platform contract."""
+    return {
+        **{key: view.get(key) for key in ("request_id", "recorded_at", "environment", "run_id",
+                                         "observation_session_id", "backend_kind", "data_origin", "stream", "http_start_status",
+                                         "final_outcome", "backend_cancel")},
+        "phase": "started" if view.get("result") == "INCOMPLETE" else "final",
+        "decision": {key: view.get(key) for key in ("result", "reason_code", "http_status", "engine_http_status", "source")},
+        "request": {key: view.get(key) for key in ("model", "max_tokens", "cache_isolation")},
+        "policy": {"profile": view.get("policy_profile")},
+        "delivery": _d(view.get("delivery")),
+    }
+
+
 def gateway_event(record: dict[str, Any]) -> dict[str, Any]:
     decision = record.get("decision") if isinstance(record.get("decision"), dict) else {}
     target = record.get("target") if isinstance(record.get("target"), dict) else {}
@@ -1074,6 +1088,8 @@ def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     records = [r for r in _l(detail.get("gateway_records")) if isinstance(r, dict)]
     final = pick_gateway_record(records) or {}
+    if detail.get("detail_level") == "summary" and isinstance(detail.get("final_state"), dict):
+        final = record_from_request_summary(detail["final_state"])
     decision = _d(final.get("decision"))
     request = _d(final.get("request"))
     context = request.get("context")
@@ -1522,7 +1538,11 @@ class LiveRuntimeSource:
                          if isinstance(v, dict) and isinstance(v.get("request_id"), str)
                          and _REQUEST_ID.fullmatch(v["request_id"])))
             inline = listed.get("gateway_records") if isinstance(listed, dict) else None
-            if isinstance(inline, dict):
+            if isinstance(listed, dict) and listed.get("detail_level") == "summary":
+                details = {view["request_id"]: (gateway_event(record_from_request_summary(view)), None)
+                           for view in views[:self.REQUEST_LIMIT]
+                           if isinstance(view, dict) and view.get("request_id") in active_ids}
+            elif isinstance(inline, dict):
                 # New Gateways return records from the very same fresh bounded
                 # list read. Prefer them over cached finals and detail fanout.
                 details = {}
@@ -1651,6 +1671,8 @@ class LiveRuntimeSource:
             raise RuntimeNotFound(request_id)
         detail = self._detail(request_id)
         record = pick_gateway_record(detail.get("gateway_records", []))
+        if detail.get("detail_level") == "summary" and isinstance(detail.get("final_state"), dict):
+            record = record_from_request_summary(detail["final_state"])
         return DetailResult(
             event=gateway_event(record) if record is not None else None,
             detail=request_detail_doc(detail) if isinstance(detail, dict) else detail,

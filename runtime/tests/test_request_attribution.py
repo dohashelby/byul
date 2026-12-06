@@ -247,7 +247,7 @@ class RequestAttributionTests(TestCase):
         handler.do_GET()
         status, detail = handler._send_json.call_args.args
         self.assertEqual(status, 200)
-        self.assertEqual(detail["final_state"]["delivery"]["backend_pod"], _ENDPOINT)
+        self.assertNotIn("backend_pod", detail["final_state"]["delivery"])
         self.assertNotIn("tetragon_attribution", detail)
         handler.path += "/evidence"
         handler._send_read_refusal = Mock()

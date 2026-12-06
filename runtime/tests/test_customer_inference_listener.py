@@ -203,11 +203,14 @@ class CustomerInferenceListenerTests(TempFiles, unittest.TestCase):
                 deadline = time.monotonic() + 2
                 while True:
                     code, _, detail = send("/api/requests/" + rid, VIEWER_TOKEN, tls=False)
-                    if code == 200 and any(row["phase"] == "final" for row in detail["gateway_records"]):
+                    if code == 200 and (detail["final_state"] or {}).get("result") != "INCOMPLETE":
                         break
                     self.assertLess(time.monotonic(), deadline, "expected a final record for the exact customer request")
                     time.sleep(0.01)
-                final, = (row for row in detail["gateway_records"] if row["phase"] == "final")
+                self.assertNotIn("gateway_records", detail)
+                code, _, raw = send("/api/requests/" + rid + "/evidence", exporter, tls=False)
+                self.assertEqual(code, 200)
+                final, = (row for row in raw["gateway_records"] if row["phase"] == "final")
                 self.assertEqual(
                     (final["request_id"], final["decision"]["reason_code"], final["auth"]["principal_id"],
                      final["delivery"]["attempted"]),

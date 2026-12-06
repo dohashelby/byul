@@ -159,8 +159,8 @@ class QueryHttpTests(unittest.TestCase):
         host, port = (gateway or self.gateway).address
         return f"http://{host}:{port}{path}"
 
-    def get(self, path: str) -> tuple[int, object, bytes]:
-        token = EVIDENCE_TEST_TOKEN if path.endswith("/evidence") else VIEWER_TOKEN
+    def get(self, path: str, *, export=False) -> tuple[int, object, bytes]:
+        token = EVIDENCE_TEST_TOKEN if export or path.endswith("/evidence") else VIEWER_TOKEN
         try:
             response = urlopen(Request(self.url(path), headers={"Authorization": "Bearer " + token}), timeout=2)
         except HTTPError as error:
@@ -208,7 +208,7 @@ class QueryHttpTests(unittest.TestCase):
         status, _, body = self.get(f"/api/requests/{denied}")
         detail = json.loads(body)
         self.assertEqual(detail["evidence_state"], "not_received")
-        self.assertEqual(detail["gateway_records"][-1]["policy"]["policy_id"], "local-policy-001")
+        self.assertNotIn("gateway_records", detail)
 
         status, headers, body = self.get(f"/api/requests/{denied}/evidence")
         self.assertEqual(status, 200)
@@ -222,9 +222,12 @@ class QueryHttpTests(unittest.TestCase):
         self.assertNotIn("gateway_records", json.loads(body))
         status, _, body = self.get("/api/requests?include_records=1&limit=200")
         self.assertEqual(status, 200)
+        self.assertNotIn("gateway_records", json.loads(body))
+        status, _, body = self.get("/api/requests?include_records=1&limit=200", export=True)
+        self.assertEqual(status, 200)
         page = json.loads(body)
         self.assertEqual(set(page["gateway_records"]), {request_id})
-        _, _, body = self.get(f"/api/requests/{request_id}")
+        _, _, body = self.get(f"/api/requests/{request_id}/evidence")
         self.assertEqual(page["gateway_records"][request_id], json.loads(body)["gateway_records"])
         for query in (
             "include_records=true",

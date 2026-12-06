@@ -583,7 +583,8 @@ def _gateway_window_candidates(
         principal_id = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else final.get("principal_id")
         delivery = final.get("delivery") if isinstance(final.get("delivery"), dict) else {}
         pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
-        if not pod_matches_filter(pod, pod_info):
+        unknown_pod = is_open and pod_info is None
+        if not unknown_pod and not pod_matches_filter(pod, pod_info):
             continue
         candidates.append(
             {
@@ -591,6 +592,7 @@ def _gateway_window_candidates(
                 "upstream_request_id": final.get("upstream_request_id"),
                 "principal_id": principal_id,
                 "pod": pod_info,
+                **({"pod_scope": "unknown"} if unknown_pod else {}),
                 "started_at": req_start.isoformat(),
                 "ended_at": None if is_open else req_end.isoformat(),
             }
@@ -666,11 +668,9 @@ def _build_latency_verdict(
 ) -> dict[str, Any]:
     clock_ok = base_result["window"].get("clock_state") == "bounded"
     gap_affected = bool(coverage.get("relay_gap_overlap"))
-    degraded = (
-        _coverage_degraded(coverage, include_relay_gap=False)
-        or _coverage_degraded(base_result.get("gateway_coverage"))
-        or gap_affected
-    )
+    degraded = _coverage_degraded(coverage) or _coverage_degraded(base_result.get("gateway_coverage"))
+    unknown_pod = [row for row in time_candidates if row.get("pod_scope") == "unknown"]
+    degraded = degraded or bool(unknown_pod)
     cpu_corrob = any(s["metric"] == "thread_cpu" for s in matched_stages)
     if len(matched_by_req) == 1 and clock_ok and not degraded and cpu_corrob:
         sole = next(iter(matched_by_req.values()))
@@ -684,6 +684,7 @@ def _build_latency_verdict(
         }
     if len(matched_by_req) >= 1:
         ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
+        ordered.extend(row for row in unknown_pod if row["request_id"] not in matched_by_req)
         extra = {}
         if len(matched_by_req) == 1:
             extra["reason"] = (

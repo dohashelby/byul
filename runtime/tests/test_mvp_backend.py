@@ -588,7 +588,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         self.assertEqual(final["backend_cancel"], "not_observed")
         detail = self.get_json(gateway, f"/api/requests/{request_id}")
         self.assertEqual(detail["backend_kind"], "vllm")
-        self.assertEqual(detail["engine_receipts"], [])
+        self.assertNotIn("engine_receipts", detail)
         self.assertEqual(
             detail["evidence_summary"],
             "Gateway 전달·응답 수신, backend 측 수신 기록 미연결",
@@ -705,7 +705,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "BACKEND_CREDENTIAL_INVALID")
         self.assertNotIn(secret.encode(), body)
         detail = self.get_json(gateway, f"/api/requests/{headers['X-Request-ID']}")
-        self.assertEqual(detail["gateway_records"][-1]["delivery"]["attempted"], False)
+        self.assertEqual(detail["final_state"]["delivery"]["attempted"], False)
         self.assertEqual(self.fake.request_count, 0)
 
     def test_backend_failures_are_distinct_and_redirect_is_not_followed(self) -> None:
@@ -883,7 +883,7 @@ class ExternalBackendHttpTests(unittest.TestCase):
         old_detail = self.get_json(mock_gateway, f"/api/requests/{vllm_id}")
         new_detail = self.get_json(mock_gateway, f"/api/requests/{mock_headers['X-Request-ID']}")
         self.assertEqual(old_detail["backend_kind"], "vllm")
-        self.assertEqual(old_detail["engine_receipts"], [])
+        self.assertNotIn("engine_receipts", old_detail)
         self.assertEqual(new_detail["backend_kind"], "mock")
         self.assertEqual(new_detail["evidence_state"], "received")
 

@@ -1,5 +1,6 @@
 """Validate and serve bounded incident windows."""
 
+from math import isfinite
 from urllib.parse import parse_qs
 
 from serving_runtime.observation.incident_summary import incident_summary
@@ -11,7 +12,10 @@ def serve_incident_window(self, path, query):
         self._send_query_error(404, "NOT_FOUND", "unknown incident query")
         return
     params = parse_qs(query, keep_blank_values=True)
-    if (set(params) - {"start_at", "end_at", "pod"} or not {"start_at", "end_at"} <= set(params)
+    allowed = {"start_at", "end_at", "pod"}
+    if kind == "stage-latency":
+        allowed.add("min_stage_duration_ms")
+    if (set(params) - allowed or not {"start_at", "end_at"} <= set(params)
             or any(len(values) != 1 or not values[0] for values in params.values())):
         self._send_query_error(400, "INVALID_QUERY", "start_at and end_at are required; pod is optional")
         return
@@ -20,7 +24,13 @@ def serve_incident_window(self, path, query):
         self._send_query_error(503, "QUERY_UNAVAILABLE", "incident query is unavailable")
         return
     try:
-        payload = incident_query(kind, **{key: values[0] for key, values in params.items()})
+        options = {key: values[0] for key, values in params.items()}
+        if "min_stage_duration_ms" in options:
+            value = float(options["min_stage_duration_ms"])
+            if not isfinite(value) or value < 0:
+                raise ValueError("min_stage_duration_ms must be finite and non-negative")
+            options["min_stage_duration_ms"] = value
+        payload = incident_query(kind, **options)
     except ValueError as error:
         self._send_query_error(400, "INVALID_QUERY", str(error))
         return

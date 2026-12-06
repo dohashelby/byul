@@ -577,7 +577,7 @@ class TargetPodSnapshotCollector:
         age_s = (self.now().astimezone(timezone.utc) - collected_at).total_seconds()
         if age_s > self.stale_after_s:
             raise OSError("target Pod snapshot is stale")
-        if self._trusted() and age_s < 0:
+        if self._trusted() and age_s < -TARGET_CLOCK_SKEW_S:
             raise TargetSnapshotInvalidError("Pod snapshot used for a decision is dated in the future")
         summary = summarize_pods({"items": document["items"]}, self.selector.container, self.engine_kind)
         summary.update(
@@ -1035,12 +1035,15 @@ class TargetRegistry:
 _NON_GATING_FIELDS = frozenset({"model.revision"})
 
 
+TARGET_CLOCK_SKEW_S = 5.0
+
+
 def _within_lookup_grace(confirmed: object, checked_at: datetime, limit: float) -> bool:
     if not isinstance(confirmed, str):
         return False
     try:
         at = datetime.fromisoformat(confirmed.replace("Z", "+00:00"))
-        return at.tzinfo is not None and 0 <= (checked_at - at).total_seconds() <= limit
+        return at.tzinfo is not None and -TARGET_CLOCK_SKEW_S <= (checked_at - at).total_seconds() <= limit
     except (ValueError, OverflowError):
         return False
 

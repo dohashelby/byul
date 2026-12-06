@@ -802,14 +802,14 @@ class RequestFlow:
                     stream=stream,
                 )
                 return
-            if self._backend.credential_status == "invalid":
+            if self._backend.credential_status in {"invalid", "insecure_file"}:
                 self.finish_without_relay(
                     response,
                     request_id,
                     engine_error(
                         503,
                         "BACKEND_CREDENTIAL_INVALID",
-                        "backend credential cannot be used as an HTTP header value",
+                        "backend credential is invalid or stored with unsafe permissions",
                         decision,
                         source="gateway",
                     ),

@@ -47,17 +47,17 @@ def _validate(values):
     }
     optional = {
         "direct_engine_pod_port", "capacity", "tolerations", "resources",
-        "observation_scope", "cache_salt_secret", "phase_timeline",
+        "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret",
     }
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
-    for field in ("namespace", "auth_secret", "tls_secret", "client_namespace", "cache_salt_secret"):
+    for field in ("namespace", "auth_secret", "tls_secret", "client_namespace", "cache_salt_secret", "backend_credential_secret"):
         if field not in values:
             continue
         value = values[field]
         if not isinstance(value, str) or len(value) > 63 or not DNS_LABEL.fullmatch(value):
             raise ValueError(f"{field} must be a Kubernetes DNS label")
-    secret_names = [values[field] for field in ("auth_secret", "tls_secret", "cache_salt_secret") if field in values]
+    secret_names = [values[field] for field in ("auth_secret", "tls_secret", "cache_salt_secret", "backend_credential_secret") if field in values]
     if len(set(secret_names)) != len(secret_names):
         raise ValueError("auth, TLS and cache salt require separate Secrets")
     if not isinstance(values["gateway_image"], str) or not IMAGE.fullmatch(values["gateway_image"]):
@@ -75,6 +75,8 @@ def _validate(values):
         raise ValueError("engine.kind must be vllm or sglang")
     if not isinstance(engine.get("base_url"), str) or not _selector(engine.get("model_map")):
         raise ValueError("engine requires base_url and model_map")
+    if "backend_credential_secret" in values and "credential" in engine:
+        raise ValueError("backend_credential_secret and engine.credential are mutually exclusive")
     if {"schema_version", "timeouts"} & engine.keys():
         raise ValueError("use capacity for timeouts; the backend schema is set by the renderer")
     if not _absolute(values["bundle_root"]):
@@ -175,6 +177,14 @@ def render(values):
         journal_mount["subPath"] = journal["pvc_subpath"]
     mounts = [_mount("config", CONFIG), _mount("bundles", BUNDLES), _mount("auth", AUTH), _mount("tls", TLS),
               journal_mount, _mount("tmp", "/tmp", read_only=False)]
+    if credential_secret := values.get("backend_credential_secret"):
+        credential_dir = "/etc/byul/backend-credential"
+        volumes.append({"name": "backend-credential", "secret": {
+            "secretName": credential_secret, "defaultMode": 0o440,
+            "items": [{"key": "token", "path": "token"}],
+        }})
+        mounts.append(_mount("backend-credential", credential_dir))
+        engine["credential"] = {"file": credential_dir + "/token"}
     volumes.append(_directory("observation", values["observation_host_path"]))
     mounts.append(_mount("observation", OBSERVATION))
     if values.get("phase_timeline"):

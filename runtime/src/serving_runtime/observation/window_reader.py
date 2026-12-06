@@ -142,10 +142,13 @@ def _extract_line_time_bounds(
     """Extract min/max UTC 19-byte prefixes fast; fall back to datetime only for non-UTC offsets."""
     min_b: bytes | None = None
     max_b: bytes | None = None
+    order_key = b""
     for match in time_re.finditer(line):
         raw = match.group(1)
         if _UTC_ISO_PREFIX_RE.match(raw):
             prefix = raw[:19]
+            suffix = raw[19:-1] if raw.endswith(b"Z") else raw[19:-6]
+            order_key = max(order_key, prefix + suffix.rstrip(b"0").rstrip(b"."))
             if min_b is None or prefix < min_b:
                 min_b = prefix
             if max_b is None or prefix > max_b:
@@ -153,11 +156,17 @@ def _extract_line_time_bounds(
         else:
             dt = _parse_iso_bytes(raw, state)
             if dt is not None:
-                utc_b = dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S").encode("ascii")
+                normalized = dt.astimezone(timezone.utc).isoformat().encode("ascii")[:-6]
+                utc_b = normalized[:19]
+                order_key = max(order_key, utc_b + normalized[19:].rstrip(b"0").rstrip(b"."))
                 if min_b is None or utc_b < min_b:
                     min_b = utc_b
                 if max_b is None or utc_b > max_b:
                     max_b = utc_b
+    if order_key:
+        if state.get("previous_timestamp", order_key) < order_key:
+            state["nonmonotonic_timestamps"] = True
+        state["previous_timestamp"] = order_key
     return min_b, max_b, min_b is not None
 
 
@@ -282,12 +291,12 @@ def _scan_file_reverse(
                     file_oldest = b_oldest
                 if state["byte_limit_hit"]:
                     return False
-                if b_newest is not None and b_newest < lower_b:
+                if b_newest is not None and b_newest < lower_b and not state.get("nonmonotonic_timestamps"):
                     return True
     except OSError:
         state["read_errors"] += 1
         return False
-    return file_oldest is not None and file_oldest < lower_b
+    return file_oldest is not None and file_oldest < lower_b and not state.get("nonmonotonic_timestamps")
 
 
 def read_jsonl_window(
@@ -331,6 +340,7 @@ def read_jsonl_window(
         "time_fields": time_fields,
     }
     for stream in _discover_streams(target_path):
+        state.pop("previous_timestamp", None)
         for path in stream:
             covered = _scan_file_reverse(
                 path,
@@ -354,6 +364,7 @@ def read_jsonl_window(
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
+        "nonmonotonic_timestamps": state.get("nonmonotonic_timestamps", False),
         "read_errors": state["read_errors"],
         "relay_gap_overlap": False,
         "files_read": state["files_read"],
@@ -663,7 +674,10 @@ def _build_gw_candidates_result(
     for rid in sorted(acc):
         req_start, req_end, upstream, principal, pod_info, final, started = acc[rid]
         is_open = started and not final
-        if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso or not _pod_matches(pod, pod_info):
+        unknown_pod = is_open and pod_info is None
+        if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso:
+            continue
+        if not unknown_pod and not _pod_matches(pod, pod_info):
             continue
         candidates.append(
             {
@@ -671,6 +685,7 @@ def _build_gw_candidates_result(
                 "upstream_request_id": upstream,
                 "principal_id": principal,
                 "pod": pod_info,
+                **({"pod_scope": "unknown"} if unknown_pod else {}),
                 "started_at": req_start,
                 "ended_at": None if is_open else req_end,
             }

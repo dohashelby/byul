@@ -210,3 +210,29 @@ def test_customer_renderer_requires_an_independent_cache_salt_secret(reused):
     values = json.loads(EXAMPLE.read_text())
     with pytest.raises(ValueError, match="require separate Secrets"):
         renderer.render({**values, "cache_salt_secret": values[reused]})
+
+
+def test_customer_backend_credential_matches_secret_mount(tmp_path):
+    values = json.loads(EXAMPLE.read_text())
+    values["backend_credential_secret"] = "backend-token-test"
+    _, config, deployment, _ = resources(values)
+    pod = deployment["spec"]["template"]["spec"]
+    volume = next(item for item in pod["volumes"] if item["name"] == "backend-credential")
+    mount = next(item for item in pod["containers"][0]["volumeMounts"] if item["name"] == volume["name"])
+    assert volume["secret"]["defaultMode"] == 0o440
+    assert volume["secret"]["items"] == [{"key": "token", "path": "token"}]
+    assert mount["readOnly"] and "subPath" not in mount
+    assert pod["securityContext"]["fsGroup"] == 10000
+    backend = json.loads(config["data"]["backend.json"])
+    assert backend["credential"] == {"file": mount["mountPath"] + "/token"}
+    generation = tmp_path / "..2026_12_06"
+    generation.mkdir()
+    file = generation / "token"
+    file.write_text("fixture-backend-secret")
+    file.chmod(0o440)
+    (tmp_path / "..data").symlink_to(generation.name)
+    (tmp_path / "token").symlink_to("..data/token")
+    backend["credential"]["file"] = str(tmp_path / "token")
+    config_path = tmp_path / "backend.json"
+    config_path.write_text(json.dumps(backend))
+    assert load_backend_config(config_path).authorization == "Bearer fixture-backend-secret"

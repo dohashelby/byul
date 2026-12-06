@@ -60,6 +60,7 @@ from serving_runtime.gateway.auth import AuthConfigReader, AuthState
 from serving_runtime.target.image_check import apply_image_check, check_running_image, not_configured
 from serving_runtime.target.pod_routes import PodRoute, pod_generation_sha256, select_pod_route
 from serving_runtime.target.target import (
+    TARGET_CLOCK_SKEW_S,
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
     TargetRegistry,
@@ -643,14 +644,14 @@ class GatewayApp:
             age_s = (datetime.now(timezone.utc) - collected_at).total_seconds()
         except (AttributeError, KeyError, TypeError, ValueError):
             return [], False
-        if snapshot.get("state") == "ok" and 0 <= age_s <= self.config.collector_stale_after_s:
+        if snapshot.get("state") == "ok" and -TARGET_CLOCK_SKEW_S <= age_s <= self.config.collector_stale_after_s:
             return value["route_candidates"], False
         if (
             self.config.target_pod_snapshot is not None
             and value.get("origin_note") == "host_snapshot"
             and snapshot.get("state") in {"ok", "stale", "error"}
             and snapshot.get("last_error_kind") in {None, "OSError"}
-            and 0 <= age_s <= self.config.target_stale_grace_s
+            and -TARGET_CLOCK_SKEW_S <= age_s <= self.config.target_stale_grace_s
         ):
             return value["route_candidates"], True
         return [], False

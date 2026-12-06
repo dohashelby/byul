@@ -15,7 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from serving_runtime.gateway.incident_http import serve_incident_window
-from serving_runtime.observation.incident_summary import observations_summary
+from serving_runtime.observation.incident_summary import observations_summary, request_summary
+from serving_runtime.gateway.request_list_http import serve_requests_list
 from serving_runtime.enforcement.events import ObservationQuery
 
 from serving_runtime.common.clock import utc_now as _utc_now
@@ -457,28 +458,9 @@ class Handler(BaseHTTPRequestHandler):
     def _send_query_error(self, status: int, code: str, message: str) -> None:
         self._send_json(status, {"error": {"code": code, "message": message}})
 
-    def _requests_list(self, query: str) -> None:
-        params = parse_qs(query)
-        result = params.get("result", [None])[0] or None
-        raw_limit = params.get("limit", ["200"])[0]
-        if not raw_limit.isdigit():
-            self._send_query_error(400, "INVALID_QUERY", "limit must be an integer")
-            return
-        raw_records = parse_qs(query, keep_blank_values=True).get("include_records", ["0"])
-        if len(raw_records) != 1 or raw_records[0] not in {"0", "1"}:
-            self._send_query_error(400, "INVALID_QUERY", "include_records must be 0 or 1")
-            return
-        try:
-            payload = self.dependencies.queries.request_page(
-                result=result, limit=int(raw_limit), include_records=raw_records[0] == "1"
-            )
-        except QueryError as error:
-            self._send_query_error(400, "INVALID_QUERY", str(error))
-            return
-        except OSError:
-            self._send_query_error(503, "QUERY_UNAVAILABLE", "request journal is unavailable")
-            return
-        self._send_json(200, payload)
+    def _can_export(self):
+        authorize = getattr(self.dependencies, "authorize_evidence_export", None)
+        return authorize is not None and authorize(self.request_header("Authorization")) is None
 
     def _observation_list(self, query: str, *, evidence=False) -> None:
         params = parse_qs(query, keep_blank_values=True)
@@ -521,9 +503,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_query_error(404, "REQUEST_NOT_FOUND", "request ID not found")
             return
         if not evidence:
-            if "tetragon_attribution" in detail:
-                detail = {key: value for key, value in detail.items() if key != "tetragon_attribution"}
-            self._send_json(200, detail)
+            self._send_json(200, request_summary(detail))
             return
         body = json.dumps(detail, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(200)
@@ -562,7 +542,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._record_route_rejection(status, document["error"]["code"])
             self._send_json(status, document, extra_headers=headers)
             return
-        if path.startswith("/api/") and not self._authorize_get(path):
+        bulk_export = path == "/api/requests" and parse_qs(parsed.query).get("include_records") == ["1"]
+        if path.startswith("/api/") and not (bulk_export and self._can_export()) and not self._authorize_get(path):
             return
         if path == "/api/route-rejections":
             params = parse_qs(parsed.query, keep_blank_values=True)
@@ -619,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, self.dependencies.queries.summary())
             return
         if path == "/api/requests":
-            self._requests_list(parsed.query)
+            serve_requests_list(self, parsed.query)
             return
         if path.startswith("/api/requests/"):
             self._request_detail(path[len("/api/requests/") :])

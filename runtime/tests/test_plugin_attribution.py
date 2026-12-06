@@ -175,7 +175,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                     "wall": _iso(base, 5.0),
                 },
             ]
-            audit_file.write_text("\n".join(json.dumps(r) for r in audit_rows) + "\n", encoding="utf-8")
+            audit_file.write_text("\n".join(json.dumps(r) for r in sorted(audit_rows, key=lambda row: row.get("end_wall") or row["wall"])) + "\n", encoding="utf-8")
 
             events = [
                 # 17-1: Tetragon event on pid=1000, tid=2001 at t=4.0s
@@ -643,7 +643,8 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             self.assertEqual(ev2_info["coverage"]["corrupt_lines"], 2)
 
     def test_query_stage_latency_window_sole_candidate_control_clock_sample_and_pod_filter(self) -> None:
-        from serving_runtime.observation.query import QueryService
+
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
 
         base = datetime(2026, 12, 2, 11, 0, 0, tzinfo=timezone.utc)
         req_norm = "1" * 32
@@ -663,7 +664,6 @@ class PluginAttributionScenariosTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             gw_store = JsonlStore(root / "gateway_records.jsonl")
-            eng_store = JsonlStore(root / "engine_records.jsonl")
             gateway_rows = (
                 _gw_with_principal(req_norm, "ops-01", "vllm-0", "pod-uid-0")
                 + _gw_with_principal(req_hog1, "attacker-17-1", "vllm-0", "pod-uid-0")
@@ -704,12 +704,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             }
             audit_file.write_text("\n".join(json.dumps(r) for r in (span_norm, span_hog1)) + "\n", encoding="utf-8")
 
-            svc = QueryService(
-                gw_store,
-                eng_store,
-                lambda: {"state": "ok"},
-                engine_audit_path=str(audit_dir),
-            )
+
             valid_clock = {
                 "schema_version": "runtime-node-clock-sample/1.0",
                 "node": "gpu-node-1",
@@ -722,7 +717,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 "offset_upper_ms": 50,
             }
             # 1) Single long stage -> sole verdict with principal & pod from Gateway
-            sole = svc.query_stage_latency_window(
+            sole = query_stage_latency_window(gw_store.path, audit_dir,
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 5.0),
                 min_stage_duration_ms=500.0,
@@ -737,11 +732,11 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             earlier_short = {**span_norm, "start_wall": _iso(base, 1.0), "end_wall": _iso(base, 1.015)}
             shifted_span = {**span_hog1, "start_wall": _iso(base, 5.2), "end_wall": _iso(base, 7.7)}
             audit_file.write_text("\n".join(json.dumps(r) for r in (earlier_short, shifted_span)) + "\n", encoding="utf-8")
-            without_clock = svc.query_stage_latency_window(
+            without_clock = query_stage_latency_window(gw_store.path, audit_dir,
                 start_at=_iso(base, 4.0), end_at=_iso(base, 4.5), min_stage_duration_ms=500.0
             )
             self.assertEqual(without_clock["verdict"], "time_window_only")
-            with_clock = svc.query_stage_latency_window(
+            with_clock = query_stage_latency_window(gw_store.path, audit_dir,
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 4.5),
                 min_stage_duration_ms=500.0,
@@ -764,8 +759,8 @@ class PluginAttributionScenariosTests(unittest.TestCase):
                 "start_wall": _iso(base, 3.5),
                 "end_wall": _iso(base, 4.7),
             }
-            audit_file.write_text("\n".join(json.dumps(r) for r in (span_hog1, span_hog2)) + "\n", encoding="utf-8")
-            multi = svc.query_stage_latency_window(
+            audit_file.write_text("\n".join(json.dumps(r) for r in (span_hog2, span_hog1)) + "\n", encoding="utf-8")
+            multi = query_stage_latency_window(gw_store.path, audit_dir,
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 5.0),
                 min_stage_duration_ms=500.0,
@@ -775,7 +770,7 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             self.assertIsNone(multi["sole_request"])
             self.assertEqual({c["request_id"] for c in multi["candidates"]}, {req_hog1, req_hog2})
 
-            filtered = svc.query_stage_latency_window(
+            filtered = query_stage_latency_window(gw_store.path, audit_dir,
                 start_at=_iso(base, 4.0),
                 end_at=_iso(base, 5.0),
                 min_stage_duration_ms=500.0,
@@ -786,9 +781,9 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             self.assertEqual(filtered["sole_request"]["request_id"], req_hog1)
 
             # 4) Control group (no plugin records) -> time_window_only, sole_request is None (0 sole verdicts)
-            svc_no_plugin = QueryService(gw_store, eng_store, lambda: {"state": "ok"}, engine_audit_path=None)
-            ctrl = svc_no_plugin.query_stage_latency_window(
-                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0
+
+            ctrl = query_stage_latency_window(gw_store.path, None,
+                start_at=_iso(base, 4.0), end_at=_iso(base, 5.0), min_stage_duration_ms=500.0,
             )
             self.assertEqual(ctrl["verdict"], "time_window_only")
             self.assertIsNone(ctrl["sole_request"])

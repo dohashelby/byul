@@ -13,7 +13,7 @@ import ssl
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
-from serving_runtime.common.checked_file import read_checked_file
+from serving_runtime.common.checked_file import read_backend_credential
 from serving_runtime.gateway.auth import CHAT_ROUTE
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
 
@@ -294,7 +294,7 @@ def _read_credential(
         if not path.is_absolute():
             path = config_dir / path
         try:
-            candidate = read_checked_file(path, max_bytes=8192, private=True).decode("utf-8")
+            candidate = read_backend_credential(path, max_bytes=8192).decode("utf-8")
         except PermissionError:
             return True, "insecure_file", None
         except (OSError, ValueError):

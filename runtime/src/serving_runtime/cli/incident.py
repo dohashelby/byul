@@ -13,7 +13,7 @@ from serving_runtime.observation.window_reader import WindowReadOptions, resolve
 
 DEFAULT_GATEWAY_RECORDS = "/srv/serving/runtime/data/gateway_records.jsonl"
 DEFAULT_ENGINE_AUDIT_DIR = "/srv/serving/observation/engine-audit"
-DEFAULT_OBSERVATION_RECORDS = "/srv/serving/observation/tetragon.jsonl"
+DEFAULT_OBSERVATION_RECORDS = "/srv/serving/runtime/data/observations.jsonl"
 DEFAULT_MAX_READ_MB = 128.0
 
 _COMMON_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (

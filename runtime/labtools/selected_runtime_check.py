@@ -288,14 +288,14 @@ def live(
     if rid and viewer_token:
         detail = request("GET", gateway_url + "/api/requests/" + rid, token=viewer_token, timeout=timeout)
         raw = document(detail) if detail.status == 200 else {}
-        finals = [r for r in raw.get("gateway_records", []) if r.get("phase") == "final"]
+        final = raw.get("final_state") or {}
         cases.append(
             fact(
                 "A1-UTF8-RECORD",
-                bool(finals) and finals[-1].get("delivery", {}).get("attempted") is False
+                final.get("result") not in (None, "INCOMPLETE") and final.get("delivery", {}).get("attempted") is False
                 if detail.status == 200
                 else None,
-                {"detail_status": detail.status, "final_count": len(finals)},
+                {"detail_status": detail.status, "final_count": int(final.get("result") not in (None, "INCOMPLETE"))},
                 scope="final journal / no engine delivery",
             )
         )
@@ -674,11 +674,15 @@ def isolated(
                         "event_key": hashlib.sha256(f"{source}/{index}".encode()).hexdigest(),
                     }
                 )
-        from byul_platform.sources.runtime import gateway_event
+        from byul_platform.sources.runtime import record_from_request_summary, gateway_event
+        from serving_runtime.observation.incident_summary import request_view_summary
+        from serving_runtime.observation.query import QueryService
 
         final_records, final_corrupt = store.read_all()
         expected_events = {
-            "req:" + row["request_id"]: gateway_event(row) for row in final_records if row.get("phase") == "final"
+            "req:" + row["request_id"]: gateway_event(record_from_request_summary(
+                request_view_summary(QueryService._request_view(row["request_id"], [row]))
+            )) for row in final_records if row.get("phase") == "final"
         }
         if final_corrupt or len(expected_events) != fixture_count:
             raise ValueError("isolated final request fixture is incomplete")

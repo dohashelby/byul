@@ -50,3 +50,28 @@ def incident_summary(payload):
         **{key: coverage_summary(payload[key]) for key in
            ("coverage", "gateway_coverage", "audit_coverage", "observation_coverage") if key in payload},
     }
+
+
+
+def request_view_summary(view):
+    public = _select(view, (
+        "request_id", "data_origin", "recorded_at", "model", "max_tokens", "backend_kind", "result", "reason_code",
+        "http_status", "source", "engine_http_status", "stream", "http_start_status", "final_outcome",
+        "response_started", "backend_cancel", "policy_profile", "current_session",
+        "observation_session_id", "environment", "run_id",
+    ))
+    public["cache_isolation"] = _select(view.get("cache_isolation") or {}, ("mode", "applied"))
+    public["delivery"] = _select(view.get("delivery") or {}, ("attempted", "response", "error_code", "backend_receipt"))
+    return public
+
+
+def request_summary(detail):
+    public = _select(detail, (
+        "request_id", "backend_kind", "evidence_state", "evidence_summary", "generated_at",
+        "same_observation_session", "corrupt_lines", "window",
+    ))
+    public["detail_level"] = "summary"
+    public["engine_live"] = _select(detail.get("engine_live") or {}, ("status", "queried_at"))
+    final_state = detail.get("final_state")
+    public["final_state"] = request_view_summary(final_state) if isinstance(final_state, dict) else None
+    return public

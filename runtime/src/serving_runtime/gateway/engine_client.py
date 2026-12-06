@@ -290,7 +290,7 @@ class EngineClient:
     def collect_metrics(self) -> tuple[dict[str, Any], str | None]:
         if self.backend.metrics_credential_status == "missing":
             raise OSError("metrics credential is configured but unavailable")
-        if self.backend.metrics_credential_status == "invalid":
+        if self.backend.metrics_credential_status in {"invalid", "insecure_file"}:
             raise OSError("metrics credential is invalid")
         status, _, body = self.request("GET", "", metrics=True)
         if status != 200:

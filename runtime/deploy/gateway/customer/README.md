@@ -161,3 +161,15 @@ checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-request-id "$PREVIOUS_REQ
 이 문서와 배포 입력만 받은 운영자가 설치, 실제 앱 연결, 정책 변경과 원복, 정확한 요청 ID 조사, 이전 기록 복구를 순서대로 진행합니다. 사용한 판본과 환경, 각 체크포인트 결과, 안내가 부족해 멈춘 단계와 필요한 도움을 기록합니다. 작성자가 대신 수행한 단계는 독립 확인에 포함하지 않습니다.
 
 대표 앱에서 모델 목록과 스트림을 확인하고 현재 고객 정책의 설정값·모델·부하를 함께 기록합니다. 키 교체 중 기존 요청 유지, 알림 전송 결과 조회 및 감사 파일 전달이 고객 운영 절차를 막는지도 확인합니다. 영향과 재현 조건을 기록해 다음 지원 범위를 결정합니다.
+
+### 엔진 Bearer 토큰 Secret
+
+엔진이 별도 Bearer 인증을 요구하면 동일 namespace에 토큰 파일을 `token` 키로 등록하고 고객 입력에 `"backend_credential_secret": "serving-backend-token"`을 넣습니다.
+
+```sh
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic serving-backend-token \
+  --from-file=token="$BACKEND_TOKEN_FILE" --dry-run=client -o yaml |
+kubectl --context "$BYUL_CONTEXT" apply -f -
+```
+
+렌더러는 Secret 디렉터리 전체를 0440으로 읽기 전용 마운트하고 Gateway의 `fsGroup: 10000`으로 읽습니다. 자격 문자열은 ConfigMap에 넣지 않습니다. 시작 후 `/api/status`의 backend credential이 `configured`인지 확인하고 정상 요청으로 전달을 확인합니다. 자격을 교체하면 Gateway를 재시작해 다시 읽습니다. 사고 CLI는 기본적으로 Gateway 데이터 디렉터리의 `observations.jsonl`을 읽습니다. 고객 경로가 기본과 다르면 `--observation-records`에 해당 Gateway 저널을 지정합니다.

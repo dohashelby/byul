@@ -270,7 +270,11 @@ case "$mode" in
     preboot) limit_minutes=60 session_minutes=70;;
     requalify) limit_minutes=100 session_minutes=110;;
     release) limit_minutes=$((release_count * 85)) session_minutes=$((release_count * 85 + 10));;
-    *) limit_minutes=190 session_minutes=200;;
+    # Campaign: main run plus the per-version supply windows (GPU-less roles, the LIF-01·SUP-07 GPU
+    # producer Pod and the SUP-03·04 before-main roles) — about 150-160 minutes expected (14th run: 87
+    # minutes with the GPU-less windows only); 240 keeps margin (2026-12-06, raise allowed by the
+    # 2026-12-04 supply-window decision).
+    *) limit_minutes=240 session_minutes=250;;
 esac
 # A pair run first pulls up to two images (20m each at most).
 if [ -n "$pair" ]; then limit_minutes=$((limit_minutes + 40)) session_minutes=$((session_minutes + 40)); fi

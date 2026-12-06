@@ -167,12 +167,35 @@ def require_model(root, model_root, approved):
     return actual
 
 
+def process_unavailable(argv, result, limit):
+    """MAIN_OWNED_PROCESS_UNAVAILABLE carrying the failed command's facts (`error.facts`, diagnostic only).
+
+    Still a plain ValueError whose message is the code, so `diagnostic()`, every existing handler
+    and every recorded error type see the same values; the facts say which command failed and how
+    (exit code, timeout, stderr tail) instead of dropping the stderr the capture already bounded.
+    """
+    shown = [str(value) for value in argv[:16]]
+    for index, value in enumerate(shown):
+        if value == "--kubeconfig" and index + 1 < len(shown):
+            shown[index + 1] = "<kubeconfig>"
+        elif value.startswith("--kubeconfig="):
+            shown[index] = "--kubeconfig=<kubeconfig>"
+    # An exec argument (an inline script) is bounded like the other diagnostic text.
+    shown = [value[:240] for value in shown]
+    capture = result["capture"]
+    error = ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE")
+    error.facts = {"argv": shown, "returncode": result["returncode"], "timed_out": capture["timed_out"],
+                   "capture_complete": capture["complete"], "stdout_over_limit": len(result["stdout_bytes"]) > limit,
+                   "stderr_tail": result["stderr_bytes"][-600:].decode("utf-8", "replace")}
+    return error
+
+
 def command(*args, data=None, limit=CAP, timeout=28):
     result = capture_pipes(list(args), timeout=timeout, env_extra={}, max_stdout_bytes=limit + 1,
                            max_stderr_bytes=2048, input_bytes=data)
     raw = result["stdout_bytes"]
     if result["returncode"] != 0 or not result["capture"]["complete"] or len(raw) > limit:
-        raise ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE")
+        raise process_unavailable(args, result, limit)
     return raw
 
 

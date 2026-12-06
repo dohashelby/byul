@@ -692,9 +692,54 @@ def test_without_the_release_catalog_only_the_campaign_composites_compose(monkey
         assert prepared is None and 'import_ownership' not in manifest
     assert sensor_chain.ownership(_defaults()) == before
     for profile in campaign.PROFILES:
-        assert sensor_chain.ownership(_defaults(), profile) == before
+        # /38 carries the three members of the default tables; /37 has no termination member (see below).
+        expected = before if profile == campaign.CAMPAIGN_031_PROFILE else _without_termination_modules(before)
+        assert sensor_chain.ownership(_defaults(), profile) == expected
         prepared, manifest = _prepare_with(tmp_path, profile, 'campaign-' + profile.rpartition('/')[2])
-        assert prepared == before and manifest['import_ownership'] == before
+        assert prepared == expected and manifest['import_ownership'] == expected
+
+
+def _termination_only_modules():
+    from guard.adapters import vllm_initialization_sensor as initialization
+    from guard.adapters import vllm_lifecycle_sensor as base
+    from guard.adapters import vllm_profiler_sensor as profiler
+    from guard.adapters import vllm_termination_sensor as termination
+    return (set(termination.SOURCE_ADDITIONS) - set(base.SOURCE_SHA) - set(initialization.SOURCE_ADDITIONS)
+            - set(profiler.SOURCE_ADDITIONS))
+
+
+def _without_termination_modules(table):
+    drop = _termination_only_modules()
+    return {key: ({module: points for module, points in value.items() if module not in drop} if type(value) is dict
+                  else [module for module in value if module not in drop]) for key, value in table.items()}
+
+
+@pytest.mark.parametrize('requal', [False, True])
+def test_the_030_campaign_composite_claims_no_termination_member_module(requal):
+    # requalify-e2a7f4b60bf7: /37 (`vllm_campaign_lifecycle_sensor._private_base`) configures the /14 and /15
+    # members only and borrows the /23 checkpoint writer; termination.configure(base) runs on /38 alone. Its
+    # Finder never claims the termination-only modules, so no lifecycle MODULE row of them can exist on 0.30.0.
+    import inspect
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
+    source = inspect.getsource(campaign._private_base)
+    branch_030 = source.split('if profile == CAMPAIGN_030_PROFILE:', 1)[1].split('else:', 1)[0]
+    assert 'termination.configure(base)' not in branch_030 and 'termination.configure(base)' in source
+    settings = {**_defaults(), **(REQUAL_FLAGS if requal else {})}
+    drop = _termination_only_modules()
+    assert {'vllm.model_executor.models.qwen2', 'vllm.v1.worker.gpu.model_runner', 'vllm.v1.worker.gpu.states'} <= drop
+    assert sensor_chain.lifecycle_members(campaign.CAMPAIGN_030_PROFILE) == ('initialization', 'profiler')
+    assert sensor_chain.lifecycle_members(campaign.CAMPAIGN_031_PROFILE) == sensor_chain.CAMPAIGN_MEMBERS
+    modules = sensor_chain.lifecycle_modules(campaign.CAMPAIGN_030_PROFILE)
+    assert not modules & drop
+    assert modules == sensor_chain.lifecycle_modules(campaign.CAMPAIGN_031_PROFILE) - drop
+    # The termination member replaces no attribute: wrap and stackable points are the /38 ones.
+    assert sensor_chain.lifecycle_wrap_points(campaign.CAMPAIGN_030_PROFILE) == sensor_chain.lifecycle_wrap_points()
+    assert (sensor_chain.lifecycle_stackable_points(campaign.CAMPAIGN_030_PROFILE)
+            == sensor_chain.lifecycle_stackable_points())
+    table = sensor_chain.ownership(settings, campaign.CAMPAIGN_030_PROFILE)
+    assert table == _without_termination_modules(sensor_chain.ownership(settings, campaign.CAMPAIGN_031_PROFILE))
+    assert not {*table['composed'], *table['stacked'], *table['callback_owned']} & drop
+    _table_is_consistent(table, settings, campaign.CAMPAIGN_030_PROFILE)
 
 
 def test_a_release_composite_with_an_unknown_member_is_refused(monkeypatch):

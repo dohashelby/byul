@@ -138,6 +138,30 @@
             "observer_meaning_holds": true,
             "reasoning": "Only the docstring differs; the REQ-20 forward row (cudagraph mode, padded tokens, positions buffer refresh) means the same in 0.31.0. 0.31.0 also passes is_padding=... to set_forward_context at the call site (outside this span); the observer does not read it."
           }
+        },
+        {
+          "qualname": "GPUModelRunner.capture_model",
+          "role": "Wrapped point CAPTURE of vllm_v1_kernel_graph_callback (REQ-20 capture rule): a capture window recorded without any tensor read or synchronization. The CALL row carries the declared mode. The RETURN row carries the declared mode (self.compilation_config.cudagraph_mode), whether the method returned its int graph size, and the counts of observer step rows and observer synchronize calls inside the window. Capture runs _capture_cudagraphs -> _warmup_and_capture -> _dummy_run, whose forward is self.model(...) (0.30.0 line 6174, 0.31.0 line 6119), never _model_forward. Neither _prepare_inputs (0.30.0 line 4269, 0.31.0 line 4231) nor _model_forward (0.30.0 line 4463, 0.31.0 line 4427) is called from this span. The worker calls it as self.model_runner.capture_model() (gpu_worker.py, 0.30.0 sha256 6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347 line 816, 0.31.0 sha256 43bd01925cd84f7d8a1d4a2ec30e289014a485fe4492a5343cbc893e8ed2f518 line 883, from the requalify-e2a7f4b60bf7 image-sources.json). The span includes the @instrument decorator line; the wrap still requires the class slot to hold the module's own plain function, so a tracing wrapper in the slot is refused as a gap.",
+          "span": {
+            "0.30.0": [
+              6829,
+              6934
+            ],
+            "0.31.0": [
+              6754,
+              6859
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "3b20ac5640e3e1c348bcca39dd412287ee3902057ebbb8badf237a13b8a5572b",
+            "0.31.0": "3b20ac5640e3e1c348bcca39dd412287ee3902057ebbb8badf237a13b8a5572b"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256). The method returns 0 before set_cudagraph_capturing_enabled(True) only when compilation_config.cudagraph_mode is NONE. Otherwise it runs the capture loop over cudagraph_dispatcher.get_capture_descs() inside graph_capture(...) and returns cuda_graph_size. So a qualified RETURN with an int result and a declared mode other than NONE means the same capture path ran on both sides. profile_cudagraph_memory (outside this span) also captures for its memory estimate and is not covered by this window."
+          }
         }
       ]
     },

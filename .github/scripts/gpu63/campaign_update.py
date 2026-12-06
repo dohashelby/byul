@@ -483,6 +483,13 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/tool_parsers/abstract_tool_parser.py", "vllm/tool_parsers/abstract_tool_parser.py",
     "vllm/reasoning/abs_reasoning_parsers.py", "vllm/transformers_utils/config.py",
     "vllm/transformers_utils/utils.py", "vllm/model_executor/model_loader/__init__.py",
+    # requalify-e2a7f4b60bf7 (2026-12-07): modules the composite chain loads whose 0.30.0 bytes no export
+    # carried. The /8 pins of default_loader and kv_cache_coordinator are 0.31.0 bytes (verified=false on
+    # 0.30.0, no /25 row); the V2 runner and its states are what the runner-consumption V2 observer pins
+    # (0.30.0 install gap) and, with qwen2, what the /23 termination member claims on 0.31.0. Reading them
+    # is what a reviewed per-function pin row needs first. Collection only; an absent path reads null.
+    "vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+    "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py", "vllm/model_executor/models/qwen2.py",
 )
 # The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
 CODE_SELECTION_SOURCE_PATHS = (
@@ -2033,6 +2040,9 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 stock.add_network_policy(kubeconfig, state["run"], name, spec)
         stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
         target = captured["target"]
+        # The native-input matrix (REQ-08·09 producer cases) sizes its length challenges from the engine's
+        # own input window, read from the captured launch; a target without it stops before any send.
+        fixed = requal_run.cases(max_model_len=target["comparison_config"]["launch"]["max_model_len"])
         plan = requal_run.send_plan(fixed, target["model_mapping"]["served_model_name"], tag)
         outcomes = requal_run.send(stock, kubeconfig, target, plan)
         report["cases_sent"] = True
@@ -2074,7 +2084,10 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
             rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
             events = requal_run.callback_events(copies["callbacks"])
             ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
-            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes)
+            # The modules this version's own lifecycle composite claims (/37 has no termination member),
+            # never the version-agnostic default tables.
+            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes,
+                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)))
             checks["codes"] = row_codes + checks["codes"]
             checks["passed"] = not checks["codes"]
             report["chain_checks"] = checks

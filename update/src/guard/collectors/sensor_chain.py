@@ -525,6 +525,8 @@ def render(parts, *, roots=None, composed=(), stacked=None, native_composed=(), 
 
 # Members the /37·/38 composites configure over the /8 base (`vllm_campaign_lifecycle_sensor`).
 CAMPAIGN_MEMBERS = ('initialization', 'profiler', 'termination')
+# /37 (0.30.0) configures initialization and profiler only; its /23 file supplies the checkpoint writer.
+CAMPAIGN_030_MEMBERS = ('initialization', 'profiler')
 # Adapter module of each lifecycle member file (installed unchanged; its point tables are read here).
 MEMBER_ADAPTERS = {'initialization': 'vllm_initialization_sensor', 'profiler': 'vllm_profiler_sensor',
                    'termination': 'vllm_termination_sensor', 'stream': 'vllm_stream_buffer_sensor'}
@@ -550,15 +552,20 @@ def lifecycle_members(profile=None):
     """Members a composed lifecycle profile configures over the /8 base, or None when the chain does
     not compose that profile.
 
-    `None` (the default tables) and /37·/38 carry initialization, profiler and termination. A release
-    composite carries its catalog members (campaign: the same three with the release rows; stream:
-    /12 alone); release rows change source pins only, never points.
+    `None` (the default tables) and /38 carry initialization, profiler and termination. /37 configures
+    initialization and profiler only: its /23 file lends the checkpoint writer and never calls
+    `termination.configure(base)` (`vllm_campaign_lifecycle_sensor._private_base`), so the termination
+    member claims no module and observes no point there. A release composite carries its catalog
+    members (campaign: the same three with the release rows; stream: /12 alone); release rows change
+    source pins only, never points.
     """
     from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
     if profile is None:
         return CAMPAIGN_MEMBERS
     if type(profile) is not str:
         return None
+    if profile == campaign.CAMPAIGN_030_PROFILE:
+        return CAMPAIGN_030_MEMBERS
     if profile in campaign.PROFILES:
         return CAMPAIGN_MEMBERS
     catalog = release_catalog()

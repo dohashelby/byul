@@ -10,7 +10,8 @@ the live registries are never written here.
 Parts kept here (pure where possible, tested without a cluster):
 
 - the fixed cases and the probe send program (token-ID prompts, so the engine sees exactly the
-  listed token IDs and the session-keyed prompt digests join the rows);
+  listed token IDs and the session-keyed prompt digests join the rows), plus the native-input
+  matrix (the input-matrix and reused-field executors' bodies, one request at a time);
 - the composite sensor-chain checks: the import ownership table against the user-approved
   table (refused before any boot when it differs), the lifecycle MODULE rows, the
   `InputProcessor.assign_request_id` SELECTION rows, no new callback gap, no chain stderr code;
@@ -25,6 +26,7 @@ Every origin here is DECLARED and `producer_authenticated` stays false.
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -197,8 +199,12 @@ def _tokens(seed, length):
     return out
 
 
-def cases():
-    """The fixed cases (identical on both versions). Prompts are pairwise different token-ID lists."""
+def cases(max_model_len=None):
+    """The fixed cases (identical on both versions). Prompts are pairwise different token-ID lists.
+
+    `max_model_len` (the engine launch window, the same on both versions) adds the native-input matrix
+    (`native_matrix`): its length challenges are sized from that window, so it is only known after boot.
+    """
     sampling = [{"case_id": case_id, "role": role, "option": option, "request": dict(request),
                  "prompt_token_ids": _tokens(101 + index, SAMPLING_PROMPT_TOKENS)}
                 for index, (case_id, role, option, request, _) in enumerate(SAMPLING_PLAN)]
@@ -209,7 +215,97 @@ def cases():
     prompts = [tuple(case["prompt_token_ids"]) for case in (*sampling, *graph)]
     if len(set(prompts)) != len(prompts):
         raise ValueError("REQUALIFY_CASE_PROMPTS_NOT_UNIQUE")
-    return {"sampling": sampling, "graph": graph, "groups": groups}
+    result = {"sampling": sampling, "graph": graph, "groups": groups}
+    if max_model_len is not None:
+        native = native_matrix(max_model_len)
+        first = max(groups.values()) + 1
+        # One request per group, in matrix order (the input-matrix executors send them one by one).
+        groups.update({row["case_id"]: first + index for index, row in enumerate(native)})
+        result["native"] = native
+    return result
+
+
+# ------------------------------------------------------------------ native-input matrix cases
+# The REQ-08·09 producer cases `token_id_rejection_all_pairs`, `length_rejection_all_pairs` and
+# `reused_field_matrix_sent`. The bodies are the input-matrix executor's fixtures
+# (`adapters/vllm_input_matrix.fixtures`, mirrored in `matrix_fixtures`; a test keeps the mirror equal)
+# and the reused-field executor's assignment (`request_field_probe._assign` on the chat control). They
+# are reviewed with the same product code as those executors: `native_input.verify_capture` per pair or
+# field, `vllm_native_input_rejection.project` for the original raise sites and
+# `vllm_reused_input._returned` for the frontend validation return of the reused-field controls.
+
+# The engine image interpreter the native-input part selects its rows with (`native_input.prepare` and
+# `load_prepared` pass it explicitly; a test keeps this equal). Never the host interpreter.
+NATIVE_RUNTIME = "cpython-3.12.3"
+# Every explicit endpoint/format pair the input-matrix fixtures support (`vllm_input_matrix.fixtures`).
+NATIVE_MATRIX_PAIRS = (("POST /v1/completions", "token_ids"), ("POST /v1/completions", "text"),
+                       ("POST /v1/chat/completions", "text"))
+NATIVE_MATRIX_PATHS = frozenset({"/v1/completions", "/v1/chat/completions"})
+# Above the model and tokenizer vocabulary of the served model (Qwen2-VL-2B-Instruct config vocab_size
+# 151936) and of any vocabulary below 2^24; the fixed prompts stay below TOKEN_FLOOR + TOKEN_SPAN.
+OUT_OF_VOCAB_TOKEN = 1 << 24
+# The reused token fields of the reused-field executor (REQ-08 `reused_token_fields` of the example
+# enterprise policy), each on the chat endpoint, with token IDs inside the vocabulary.
+REUSED_FIELDS = ("prompt_token_ids", "kv_transfer_params.prompt_token_ids")
+REUSED_TOKEN_IDS = (1201, 1307, 1409)
+# Each body of the matrix is passed in the probe exec argument (a single argument stays < 128 KiB).
+MAX_MATRIX_WINDOW = 8192
+NATIVE_MATRIX_CASES = ("token_id_rejection_all_pairs", "length_rejection_all_pairs", "reused_field_matrix_sent")
+if not TOKEN_FLOOR + TOKEN_SPAN < OUT_OF_VOCAB_TOKEN or any(not TOKEN_FLOOR <= t < TOKEN_FLOOR + TOKEN_SPAN
+                                                              for t in REUSED_TOKEN_IDS):
+    raise ValueError("REQUALIFY_VOCABULARY_RULE_INVALID")
+
+
+def matrix_fixtures(*, model, vocab_size, limit, pairs=NATIVE_MATRIX_PAIRS):
+    """The body shapes of `vllm_input_matrix.fixtures` (without its host-interpreter profile gate and
+    its policy limit bound: here the limit is the engine's own input window)."""
+    result = []
+    for endpoint, format_name in pairs:
+        path = endpoint.partition(" ")[2]
+        base = {"model": model, "max_tokens": 1}
+        if path == "/v1/chat/completions":
+            control = {**base, "messages": [{"role": "user", "content": "hello"}]}
+            length = {**base, "messages": [{"role": "user", "content": "a " * (limit + 2)}]}
+            fixture_cases = {"length": length}
+        elif format_name == "text":
+            control = {**base, "prompt": "hello"}
+            fixture_cases = {"length": {**base, "prompt": "a " * (limit + 2)}}
+        else:
+            control = {**base, "prompt": [0]}
+            fixture_cases = {"token_id": {**base, "prompt": [vocab_size]}, "length": {**base, "prompt": [0] * (limit + 1)}}
+        result.append({"endpoint": endpoint, "path": path, "format": format_name, "control": control,
+                       "cases": fixture_cases})
+    return result
+
+
+def native_matrix(max_model_len):
+    """The matrix requests in send order, without the served model name (added by `send_plan`).
+
+    Per pair: `before`, then per case the challenge and `after_<case>` (the input-matrix order); per
+    reused field: `before`, `challenge-0`, `after-0` (the reused-field order). The length challenges
+    exceed the engine's own input window: `TokenizeParams.max_input_tokens` is the window minus the
+    requested output (`max_tokens` 1), so `limit` is `max_model_len - 1`.
+    """
+    from guard.executors.request_field_probe import _assign, _field
+    if type(max_model_len) is not int or not 2 <= max_model_len <= MAX_MATRIX_WINDOW:
+        raise ValueError("REQUALIFY_MAX_MODEL_LEN_INVALID")
+    rows = []
+    for index, fixture in enumerate(matrix_fixtures(model=None, vocab_size=OUT_OF_VOCAB_TOKEN, limit=max_model_len - 1)):
+        labels = [("before", fixture["control"])]
+        for case, body in fixture["cases"].items():
+            labels += [(case, body), ("after_" + case, fixture["control"])]
+        for label, body in labels:
+            rows.append({"case_id": f"nm-{index}-{label}", "kind": "rejection", "unit": index,
+                         "pair": fixture["endpoint"] + "|" + fixture["format"], "label": label,
+                         "path": fixture["path"], "request": {k: v for k, v in body.items() if k != "model"}})
+    control = {"max_tokens": 1, "messages": [{"role": "user", "content": "hello"}]}
+    for index, field in enumerate(REUSED_FIELDS):
+        challenge = deepcopy(control)
+        _assign(challenge, _field(field), list(REUSED_TOKEN_IDS))
+        for label, body in (("before", control), ("challenge-0", challenge), ("after-0", control)):
+            rows.append({"case_id": f"rf-{index}-{label}", "kind": "reused", "unit": index, "field": field,
+                         "label": label, "path": "/v1/chat/completions", "request": deepcopy(body)})
+    return rows
 
 
 def graph_prompts():
@@ -225,14 +321,22 @@ def request_id(tag, case_id):
 
 
 def send_plan(fixed, served_model, tag):
-    """Groups of {case_id, request_id, body} in send order; one `/v1/completions` call per case."""
+    """Groups of {case_id, request_id, path, body} in send order; one POST per case (`/v1/completions`,
+    and the chat endpoint for the native-input matrix pairs and reused fields that name it)."""
     if type(served_model) is not str or not served_model:
         raise ValueError("REQUALIFY_SERVED_MODEL_UNAVAILABLE")
     items = {}
     for case in (*fixed["sampling"], *fixed["graph"]):
         body = {"model": served_model, "prompt": list(case["prompt_token_ids"]), **case["request"]}
         items.setdefault(fixed["groups"][case["case_id"]], []).append(
-            {"case_id": case["case_id"], "request_id": request_id(tag, case["case_id"]), "body": body})
+            {"case_id": case["case_id"], "request_id": request_id(tag, case["case_id"]), "path": "/v1/completions",
+             "body": body})
+    for case in fixed.get("native") or ():
+        if case["path"] not in NATIVE_MATRIX_PATHS:
+            raise ValueError("REQUALIFY_MATRIX_PATH_INVALID")
+        items.setdefault(fixed["groups"][case["case_id"]], []).append(
+            {"case_id": case["case_id"], "request_id": request_id(tag, case["case_id"]), "path": case["path"],
+             "body": {"model": served_model, **deepcopy(case["request"])}})
     return [items[group] for group in sorted(items)]
 
 
@@ -243,7 +347,7 @@ import json,sys,threading,urllib.error,urllib.request
 url=sys.argv[1];plan=json.loads(sys.argv[2]);timeout=int(sys.argv[3]);out={}
 def send(item):
     data=json.dumps(item["body"]).encode()
-    req=urllib.request.Request(url+"/v1/completions",data=data,method="POST",
+    req=urllib.request.Request(url+item["path"],data=data,method="POST",
         headers={"Content-Type":"application/json","X-Request-Id":item["request_id"]})
     raw=b""
     try:
@@ -318,8 +422,20 @@ def ownership_check(version, chain, approved=None):
             "parts": [row.get("name") for row in chain.get("parts", [])], "codes": codes}
 
 
+def parse_failure(error):
+    """The parser's code for one refused journal: an upper-case code-shaped message only, else the
+    exception type (never free text; same rule as `campaign_update.failure_code`)."""
+    message = str(error)
+    return message if re.fullmatch(r"[A-Z][A-Z0-9_]{2,119}", message) else type(error).__name__
+
+
 def lifecycle_rows(journal, prepared):
-    """All rows of the lifecycle journals of one session (product parser), and parse codes."""
+    """All rows of the lifecycle journals of one session (product parser), and parse codes.
+
+    A journal the parser refuses is dropped whole; its code names the file and the parser's own
+    code (`REQUALIFY_LIFECYCLE_RECORDING_INVALID:<file>:<code>`; the exception type when the message
+    is not code-shaped), so a dropped journal never hides why (requalify-e2a7f4b60bf7).
+    """
     from guard.adapters.vllm_termination_sensor import MAX_BYTES
     from guard.executors.lifecycle_capture import parse_recording
     rows, codes = [], []
@@ -328,8 +444,8 @@ def lifecycle_rows(journal, prepared):
         raw = path.read_bytes()[:MAX_BYTES + 1]
         try:
             parsed, _ = parse_recording(raw, prepared)
-        except (IndexError, KeyError, TypeError, ValueError):
-            codes.append("REQUALIFY_LIFECYCLE_RECORDING_INVALID")
+        except (IndexError, KeyError, TypeError, ValueError) as error:
+            codes.append("REQUALIFY_LIFECYCLE_RECORDING_INVALID:" + path.name + ":" + parse_failure(error))
             continue
         rows.extend(row for row in parsed if type(row) is dict)
     if not files:
@@ -351,6 +467,25 @@ def callback_events(journal):
 def gap_codes(events):
     return sorted({row["code"] for row in events if type(row) is dict and row.get("phase") == "GAP"
                    and type(row.get("code")) is str})
+
+
+def gap_module_names(extra=()):
+    """{sha256(module name): name} for every module the callback sensor may instrument, plus `extra`
+    (the lifecycle part's claimed modules): the names a GAP row's `detail_sha256` can stand for."""
+    from guard.adapters import vllm_engine_callback_sensor as callback
+    names = {*callback.MODULES, *callback.OPTIONAL_MODULES, *extra}
+    return {sha256(str(name).encode()).hexdigest(): name for name in names if type(name) is str}
+
+
+def gap_details(events, extra=()):
+    """Each distinct (GAP code, module or None): the module when its detail digest names a known module."""
+    names = gap_module_names(extra)
+    found = set()
+    for row in events:
+        if type(row) is dict and row.get("phase") == "GAP" and type(row.get("code")) is str:
+            module = names.get(row.get("detail_sha256")) if type(row.get("detail_sha256")) is str else None
+            found.add((row["code"], module))
+    return sorted(found, key=lambda pair: (pair[0], pair[1] or ""))
 
 
 def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, baseline=None, claimed=None):
@@ -428,7 +563,11 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
         codes.append("REQUALIFY_SELECTION_ROWS_MISMATCH")
     base = CALLBACK_GAP_BASELINE.get(version, frozenset()) if baseline is None else frozenset(baseline)
     gaps = gap_codes(events)
-    codes += ["REQUALIFY_CALLBACK_GAP_NEW:" + code for code in gaps if code not in base]
+    # The baseline stays per code; the reported code names the module when the row's detail digest is
+    # one of the known module names (`gap(code, name)` writes sha256(str(name))), e.g.
+    # `REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE:vllm.v1.worker.gpu.model_runner`.
+    codes += ["REQUALIFY_CALLBACK_GAP_NEW:" + code + ("" if module is None else ":" + module)
+              for code, module in gap_details(events, claimed) if code not in base]
     # An unread engine log is no evidence of a clean chain: the stderr check would pass vacuously.
     if type(engine_log) is not str:
         codes.append("REQUALIFY_ENGINE_LOG_UNAVAILABLE")
@@ -539,6 +678,7 @@ def _replayed_modes(events):
 
 
 def v1_cases(fixed, kernel, graph, events, mode):
+    from guard.adapters import vllm_v1_kernel_graph_callback as v1
     if kernel is None or graph is None:
         return dict.fromkeys(registry.REQUIRED_EVIDENCE["v1_kernel_graph"]["positive"], False)
     every = {case["case_id"] for case in fixed["graph"]}
@@ -549,7 +689,10 @@ def v1_cases(fixed, kernel, graph, events, mode):
                                      and not set(kernel["missing"]) - _KERNEL_OUTSIDE_MISSING
                                      and set(kernel["covered_cases"]) == every and graph["forwards"] > 0),
         "boundary_both_sides": mode != "NONE" and "graph_capture_boundary_not_crossed" not in kernel["missing"],
-        "capture_skipped_without_sync": bool(captures) and all(row.get("gpu_completion") is not True for row in captures),
+        # The pinned `capture_model` window (REQ-20 capture rule): capture ran with a declared mode and no
+        # observer synchronize happened inside it; tagged forward rows marked capturing must not sync either.
+        "capture_skipped_without_sync": (v1.capture_windows(events)["without_sync"]
+                                         and all(row.get("gpu_completion") is not True for row in captures)),
         "graph_replay_observed": (graph["replays_checked"] > 0 and not graph["violations"] and actual
                                   and not {"graph_replay_unobserved", "case_graph_replay_unobserved",
                                            "cudagraph_mode_outside_declared_scope"} & set(graph["missing"])),
@@ -564,13 +707,151 @@ def native_review(native, fixed, tag, *, capture=None):
     return native_input.verify_capture(native["prepared"], capture, requests=requests, expected_uid=native["uid"])
 
 
-def native_cases(review, outcomes):
+def rejection_profile(engine, version, image):
+    """The original rejection-site row (`native_input_rejection_profiles.json`) of this exact engine,
+    version, image and engine image interpreter, or None when the version has none."""
+    from guard.adapters import vllm_native_input_rejection as original
+    value = json.loads(original.PROFILES.read_bytes())
+    if (type(value) is not dict or set(value) != {"schema", "profiles"}
+            or value["schema"] != "guard-native-input-original-rejection-sites/1" or type(value["profiles"]) is not list):
+        raise ValueError("NATIVE_REJECTION_PROFILE_INVALID")
+    rows = [row for row in value["profiles"] if type(row) is dict
+            and (row.get("engine"), row.get("version"), row.get("image"), row.get("runtime"))
+            == (engine, version, image, NATIVE_RUNTIME)]
+    if len(rows) > 1:
+        raise ValueError("NATIVE_REJECTION_PROFILE_INVALID")
+    return rows[0] if rows else None
+
+
+def _current_roots(rows):
+    """Closed handler roots of one request's rows (the reused-field projection's `current_root` rule)."""
+    good = []
+    for root in sorted({r["call_hmac_sha256"] for r in rows
+                        if r.get("event") == "CALL" and r["call_hmac_sha256"] == r["root_call_hmac_sha256"]}):
+        events = [r for r in rows if r["call_hmac_sha256"] == root]
+        call = [r for r in events if r["event"] == "CALL"]
+        end = [r for r in events if r["event"] == "RETURN"]
+        if (len(events) == 2 and len(call) == len(end) == 1 and call[0]["context"] == end[0]["context"]
+                and call[0]["observation_ns"] <= end[0]["observation_ns"]):
+            good.append((root, call[0], end[0]))
+    return good
+
+
+def _status(outcomes, case_id):
+    row = outcomes.get(case_id) or {}
+    return row.get("status") if row.get("sent") is True and type(row.get("status")) is int else None
+
+
+def native_matrix_cases(native, fixed, tag, outcomes, *, engine, version, image):
+    """The three matrix cases from the run's native capture: {"passed", "codes", "facts"} per case name.
+
+    A version without a rejection-site row cannot have its raises bound to a reviewed original site:
+    every matrix case is refused with `REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE` (never a pass;
+    the requests are still sent, so the capture keeps the raise sites a reviewed row would need).
+    """
+    from guard.adapters import vllm_native_input_rejection as original
+    from guard.adapters import vllm_reused_input as reused
+    from guard.collectors import native_input
+    passed = dict.fromkeys(NATIVE_MATRIX_CASES, False)
+    codes = {name: [] for name in NATIVE_MATRIX_CASES}
+    facts = {"rejection_profile": None, "pairs": [], "fields": []}
+    matrix = fixed.get("native") or []
+    if not matrix:
+        return {"passed": passed, "codes": {name: ["REQUALIFY_NATIVE_MATRIX_NOT_SENT"] for name in codes}, "facts": facts}
+    try:
+        selected = rejection_profile(engine, version, image)
+    except (OSError, ValueError) as error:
+        return {"passed": passed, "codes": {name: ["REQUALIFY_NATIVE_REJECTION_PROFILE_INVALID:" + parse_failure(error)]
+                                            for name in codes}, "facts": facts}
+    if selected is None:
+        return {"passed": passed, "codes": {name: ["REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:" + version]
+                                            for name in codes}, "facts": facts}
+    facts["rejection_profile"] = {"version": selected["version"], "image": selected["image"],
+                                  "runtime": selected["runtime"], "cases": sorted(selected["cases"])}
+
+    def review(rows):
+        requests = {row["label"]: request_id(tag, row["case_id"]) for row in rows}
+        try:
+            return native_input.verify_capture(native["prepared"], native["capture"], requests=requests,
+                                               expected_uid=native["uid"]), None
+        except (OSError, ValueError) as error:
+            return None, "REQUALIFY_NATIVE_MATRIX_REVIEW_REFUSED:" + parse_failure(error)
+
+    units = {}
+    for row in matrix:
+        units.setdefault((row["kind"], row["unit"]), []).append(row)
+    verdicts = {"token_id": [], "length": []}
+    for (kind, _), rows in sorted(units.items()):
+        if kind != "rejection":
+            continue
+        ids = {row["label"]: row["case_id"] for row in rows}
+        result, refused = review(rows)
+        projection = original.project(result, selected) if result is not None else {"cases": {}, "diagnostic_codes": []}
+        pair = {"pair": rows[0]["pair"], "review_gaps": None if result is None else result["gaps"],
+                "refused": refused, "diagnostic_codes": projection.get("diagnostic_codes", []), "cases": {}}
+        for case in (label for label in ids if label in verdicts):
+            seen = projection["cases"].get(case) or {}
+            row = {"status": _status(outcomes, ids[case]), "before": _status(outcomes, ids["before"]),
+                   "after": _status(outcomes, ids["after_" + case]),
+                   "original_rejection_observed": seen.get("original_rejection_observed") is True,
+                   "normal_returns_observed": seen.get("normal_returns_observed") is True,
+                   "diagnostic_codes": list(seen.get("diagnostic_codes") or ())}
+            # The input-matrix executor's `verified` rule without its registry gate (this run is what
+            # a registration would come from): normal controls on both sides, a rejection status and
+            # the unique original raise at the reviewed site with source returns of the controls.
+            row["verified"] = (row["before"] == 200 and row["after"] == 200 and row["status"] in REJECTION_CODES
+                               and row["original_rejection_observed"] and row["normal_returns_observed"])
+            pair["cases"][case] = row
+            verdicts[case].append(row["verified"])
+            if refused:
+                codes[case + "_rejection_all_pairs"].append(refused)
+        facts["pairs"].append(pair)
+    for case, values in verdicts.items():
+        name = case + "_rejection_all_pairs"
+        passed[name] = bool(values) and all(values)
+        if not passed[name]:
+            codes[name].append("REQUALIFY_NATIVE_REJECTION_UNVERIFIED")
+    spec = selected["cases"]["token_id"]  # The reused-field executor's frontend validation point.
+    sent = []
+    for (kind, _), rows in sorted(units.items()):
+        if kind != "reused":
+            continue
+        ids = {row["label"]: row["case_id"] for row in rows}
+        result, refused = review(rows)
+        field = {"field": rows[0]["field"], "review_gaps": None if result is None else result["gaps"],
+                 "refused": refused, "labels": {}}
+        for label in ("before", "challenge-0", "after-0"):
+            selected_rows = [] if result is None else result["requests"].get(label) or []
+            good = _current_roots(selected_rows)
+            frontend = bool(good) and reused._returned(selected_rows, good, spec) is not None
+            field["labels"][label] = {"status": _status(outcomes, ids[label]), "current_root_verified": bool(good),
+                                      "frontend_validation_return_observed": frontend}
+        labels = field["labels"]
+        # Sent and observed: both controls served with the frontend validation return of the reviewed
+        # site, the challenge answered (its status is recorded, not judged here) and every request of
+        # the field under its own closed handler root, with no capture gap.
+        field["sent"] = (result is not None and result["gaps"] == []
+                         and all(labels[label]["current_root_verified"] for label in labels)
+                         and labels["before"]["status"] == labels["after-0"]["status"] == 200
+                         and type(labels["challenge-0"]["status"]) is int
+                         and labels["before"]["frontend_validation_return_observed"]
+                         and labels["after-0"]["frontend_validation_return_observed"])
+        if refused:
+            codes["reused_field_matrix_sent"].append(refused)
+        sent.append(field["sent"])
+        facts["fields"].append(field)
+    passed["reused_field_matrix_sent"] = bool(sent) and len(sent) == len(REUSED_FIELDS) and all(sent)
+    if not passed["reused_field_matrix_sent"]:
+        codes["reused_field_matrix_sent"].append("REQUALIFY_REUSED_FIELD_MATRIX_UNVERIFIED")
+    return {"passed": passed, "codes": codes, "facts": facts}
+
+
+def native_cases(review, outcomes, matrix):
+    """The four native-input cases; `matrix` is `native_matrix_cases` (None: no native capture review)."""
     normal = (review is not None and review["gaps"] == [] and all(review["requests"].get(c) for c in ("sl-before", "sl-after"))
               and _sent_ok(outcomes, "sl-before") and _sent_ok(outcomes, "sl-after"))
-    # The rejection and reused-field matrices need the input-matrix executors' send paths, which this
-    # run does not wire yet: those cases stay not passed (the review refuses the bundle).
-    return {"normal_before_after": normal, "token_id_rejection_all_pairs": None, "length_rejection_all_pairs": None,
-            "reused_field_matrix_sent": None}
+    return {"normal_before_after": normal,
+            **{name: matrix is not None and matrix["passed"][name] is True for name in NATIVE_MATRIX_CASES}}
 
 
 # ------------------------------------------------------------------ negative controls
@@ -652,9 +933,47 @@ def _load_prepared(key, path, uid):
     return engine_callbacks.load_prepared(path)
 
 
+# The refusal each loader raises at the per-file pin of a prepared asset (exception type, message):
+# `native_input.load_prepared` → `runtime.shared._asset` → `vllm_rank_ipc_sources._bytes`, a bare
+# `ValueError` on a size or SHA-256 mismatch; `engine_callbacks.load_prepared`, its manifest digest of
+# each asset (`ENGINE_CALLBACK_PREPARED_INVALID`). Any other refusal is not the pin check.
+PIN_REFUSALS = {"native_input": ("ValueError", ""), "sampling_limits": ("ValueError", "ENGINE_CALLBACK_PREPARED_INVALID"),
+                "runner_consumption": ("ValueError", "ENGINE_CALLBACK_PREPARED_INVALID"),
+                "v1_kernel_graph": ("ValueError", "ENGINE_CALLBACK_PREPARED_INVALID")}
+
+
+def pin_check(key, clean, tampered, relative):
+    """The prepared manifest's own pin of the observer file, recomputed on both copies: which pin check
+    (`size`, then `sha256`) refuses the tampered bytes, and whether the clean bytes meet the pin."""
+    manifest = json.loads((Path(clean) / "manifest.json").read_bytes())
+    pin = (manifest.get("assets") or {}).get(relative) if type(manifest) is dict else None
+    if key == "native_input":
+        valid = type(pin) is dict and type(pin.get("bytes")) is int and type(pin.get("sha256")) is str
+        size, digest = (pin["bytes"], pin["sha256"]) if valid else (None, None)
+    else:
+        valid = type(pin) is str
+        size, digest = None, pin if valid else None
+    result = {"file": relative, "pin_available": valid, "pinned_bytes": size, "pinned_sha256": digest,
+              "clean_meets_pin": False, "refusing_check": None}
+    if not valid:
+        return result
+    clean_raw, tampered_raw = (Path(clean) / relative).read_bytes(), (Path(tampered) / relative).read_bytes()
+    result["clean_meets_pin"] = sha256(clean_raw).hexdigest() == digest and size in (None, len(clean_raw))
+    if size is not None and len(tampered_raw) != size:
+        result["refusing_check"] = "size"
+    elif sha256(tampered_raw).hexdigest() != digest:
+        result["refusing_check"] = "sha256"
+    return result
+
+
 def tampered_control(key, prepared, scratch, *, producers, engine, version, image, mode, image_sources=None, uid=None):
     """Tampered observer source refused: prepared copy refused, identity changed, registration refused,
-    and (for an observer that pins a vLLM module) a changed module refused by the pin table."""
+    and (for an observer that pins a vLLM module) a changed module refused by the pin table.
+
+    The tampered copy counts as refused only when the loader's refusal is its per-file pin check
+    (`PIN_REFUSALS`, exception type and message) and the recomputed pin of that file shows the clean
+    bytes meet it and the tampered bytes fail it; any other exception is recorded, never a pass.
+    """
     facts, codes = {}, []
     clean, tampered = Path(scratch) / "prepared-copy", Path(scratch) / "prepared-tampered"
     shutil.copytree(prepared, clean, symlinks=True)
@@ -668,13 +987,25 @@ def tampered_control(key, prepared, scratch, *, producers, engine, version, imag
         facts["clean_copy_loads"] = True
     except (OSError, ValueError, KeyError, TypeError) as error:
         facts["clean_copy_loads"] = False
-        codes.append("REQUALIFY_CONTROL_CLEAN_COPY_REFUSED:" + str(error)[:80])
+        codes.append("REQUALIFY_CONTROL_CLEAN_COPY_REFUSED:" + parse_failure(error))
+    try:
+        facts["pin_check"] = pin_check(key, clean, tampered, relative)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        facts["pin_check"] = {"file": relative, "error_type": type(error).__name__}
     try:
         _load_prepared(key, tampered, uid)
         facts["tampered_copy_refused"] = False
+        facts["refusal_type"] = None
     except (OSError, ValueError, KeyError, TypeError) as error:
-        facts["tampered_copy_refused"] = str(error) not in {"NATIVE_INPUT_PREPARED_OWNER_INVALID", "NATIVE_INPUT_SETTINGS_INVALID"}
+        facts["refusal_type"] = type(error).__name__
         facts["refusal"] = str(error)[:120]
+        pin = facts["pin_check"]
+        facts["refusal_is_pin_check"] = ((type(error).__name__, str(error)) == PIN_REFUSALS[key]
+                                         and pin.get("clean_meets_pin") is True
+                                         and pin.get("refusing_check") in ("size", "sha256"))
+        facts["tampered_copy_refused"] = facts["refusal_is_pin_check"]
+        if not facts["refusal_is_pin_check"]:
+            codes.append("REQUALIFY_CONTROL_REFUSAL_NOT_PIN_CHECK:" + type(error).__name__)
     changed = tampered_producer(key, replaced, Path(scratch) / "identity")
     facts["producer_changed"] = changed["source_sha256"] != producers[key]["source_sha256"]
     rows = _control_rows(producers, engine, version, image, mode)
@@ -829,7 +1160,9 @@ def _case(passed, facts=None, codes=None, chain_ok=True):
         codes.append(NOT_WIRED)
     if not chain_ok:
         codes.append("REQUALIFY_CHAIN_CHECKS_FAILED")
-    return {"passed": passed is True and chain_ok, "facts": facts, "codes": codes}
+    # `observed_passed`: the case's own result before the chain gate (None: not wired), kept next to the
+    # gated `passed` so a chain failure never hides what the case itself showed (requalify-e2a7f4b60bf7).
+    return {"passed": passed is True and chain_ok, "observed_passed": passed, "facts": facts, "codes": codes}
 
 
 def records_manifest(paths):
@@ -866,12 +1199,22 @@ def qualify_side(output, *, engine, version, image, fixed, outcomes, events, sec
             native_result = native_review(native, fixed, tag)
         except (OSError, ValueError) as error:
             native_error = str(error)[:120]
+    matrix = None
+    if native is not None:
+        try:
+            matrix = native_matrix_cases(native, fixed, tag, outcomes, engine=engine, version=version, image=image)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            failed = "REQUALIFY_NATIVE_MATRIX_FAILED:" + parse_failure(error)
+            matrix = {"passed": dict.fromkeys(NATIVE_MATRIX_CASES, False),
+                      "codes": {name: [failed] for name in NATIVE_MATRIX_CASES}, "facts": None}
     positives = {"sampling_limits": sampling_limits_cases(joined), "runner_consumption": runner_consumption_cases(joined),
                  "v1_kernel_graph": v1_cases(fixed, kernel, graph, events, mode),
-                 "native_input": native_cases(native_result, outcomes)}
+                 "native_input": native_cases(native_result, outcomes, matrix)}
     facts = {"sampling_limits": joined, "runner_consumption": joined,
              "v1_kernel_graph": {"declared_mode": mode, "mode_codes": mode_codes, "kernel": kernel, "graph": graph},
-             "native_input": {"review_gaps": (native_result or {}).get("gaps"), "error": native_error}}
+             "native_input": {"review_gaps": (native_result or {}).get("gaps"), "error": native_error,
+                              "matrix": None if matrix is None else matrix["facts"]}}
+    case_codes = {"native_input": {} if matrix is None else matrix["codes"]}
     summary = {}
     for key in PRODUCER_KEYS:
         scratch = output / "scratch" / key
@@ -890,7 +1233,8 @@ def qualify_side(output, *, engine, version, image, fixed, outcomes, events, sec
                                                         mode=mode, native=native, tag=tag, scratch=scratch / "missing")
         except (OSError, ValueError, KeyError, TypeError) as error:
             missing_ok, missing_facts = False, {"error": str(error)[:120]}
-        positive = {name: _case(value, {"facts_of": key}, chain_ok=chain_ok) for name, value in positives[key].items()}
+        positive = {name: _case(value, {"facts_of": key}, case_codes.get(key, {}).get(name), chain_ok=chain_ok)
+                    for name, value in positives[key].items()}
         negative = {"tampered_observer_source_refused": _case(passed, control, codes, chain_ok=chain_ok),
                     "missing_record_incomplete": _case(missing_ok, missing_facts, chain_ok=chain_ok)}
         basis = [name for name in registry.REQUIRED_EVIDENCE[key]["independent_basis"] if bases[name]]
@@ -903,7 +1247,10 @@ def qualify_side(output, *, engine, version, image, fixed, outcomes, events, sec
                               producer=producers[key], scope=scope, positive=positive, negative=negative, basis=basis,
                               extra=extra)
         row = {"bundle": bundle.name, "positive": {k: v["passed"] for k, v in positive.items()},
-               "negative": {k: v["passed"] for k, v in negative.items()}, "independent_basis": sorted(basis)}
+               "negative": {k: v["passed"] for k, v in negative.items()},
+               "positive_observed": {k: v["observed_passed"] for k, v in positive.items()},
+               "negative_observed": {k: v["observed_passed"] for k, v in negative.items()},
+               "independent_basis": sorted(basis)}
         if review is not None:
             row["review_codes"] = review(bundle)
         summary[key] = row

@@ -2,7 +2,7 @@
 
 The campaign engine runs the V1 runner (`VLLM_USE_V2_MODEL_RUNNER=0`); the existing
 kernel-bounds and graph-replay observers wrap V2 modules only and are left unchanged.
-This candidate observer wraps two points of the pinned `vllm.v1.worker.gpu_model_runner`
+This candidate observer wraps three points of the pinned `vllm.v1.worker.gpu_model_runner`
 bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
 
 - `GPUModelRunner._prepare_inputs` (REQ-19): before the call, the bounds the step will
@@ -16,6 +16,28 @@ bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
 - `GPUModelRunner._model_forward` (REQ-20): the actual cudagraph runtime mode and padded
   token count of each forward, and whether the positions buffer the forward reads holds
   this step's values (keyed digest compared with the step's recomputation).
+  A model using M-RoPE (`uses_mrope`) makes the forward read the 2-D buffer
+  `self.mrope_positions.gpu[:, :num_input_tokens]` instead (gpu_model_runner.py 0.30.0
+  line 3626, 0.31.0 line 3604). `_prepare_inputs` writes its first `total` columns row by row
+  (0.30.0 lines 2229-2242, 0.31.0 lines 2209-2222). For such a step the `_prepare_inputs`
+  RETURN takes a keyed digest of `mrope_positions.gpu[:, :total]`, and the forward compares the
+  same 2-D slice of the tensor it receives. That shows only that the forward read the buffer
+  this step's preparation left. M-RoPE values are not recomputed: their correctness stays
+  outside the declared points. When multimodal pruning is enabled, `_preprocess` may legitimately
+  rewrite that buffer between the two points (0.31.0 lines 3264-3288), so then the comparison is
+  left unobserved (None), not judged.
+- `GPUModelRunner.capture_model` (REQ-20 capture rule): CUDA graph capture enters
+  `torch.cuda.graph` inside `CUDAGraphWrapper.__call__` (`vllm/compilation/cuda_graph.py`)
+  through `_capture_cudagraphs` -> `_warmup_and_capture` -> `_dummy_run`, which calls
+  `self.model(...)` directly. So neither wrapped point above ever runs inside a capture, and their
+  `capturing()` checks cannot see one. This point records, without reading any tensor or
+  synchronizing, a capture window. CALL carries the declared mode. RETURN carries the declared mode,
+  whether the pinned method returned its int graph size, and how many snapshots of the two step points
+  and how many observer synchronize calls happened while the window was open. In the pinned span, a
+  RETURN with a declared mode other than NONE passed through the capture loop. The method returns 0
+  before it only when the mode is NONE.
+  `profile_cudagraph_memory` also captures graphs for its memory estimate, outside this window.
+  This point does not cover it.
 
 Rules (critique A-6): nothing is synchronized while a CUDA graph is being captured
 (`torch.cuda.is_current_stream_capturing()`), and only steps whose batch holds a tagged
@@ -39,7 +61,8 @@ from .vllm_sampling_limits_callback import prompt_digest
 RUNNER = 'vllm.v1.worker.gpu_model_runner'
 PREPARE = 'GPUModelRunner._prepare_inputs'
 FORWARD = 'GPUModelRunner._model_forward'
-TARGETS = {RUNNER: (PREPARE, FORWARD)}
+CAPTURE = 'GPUModelRunner.capture_model'
+TARGETS = {RUNNER: (PREPARE, FORWARD, CAPTURE)}
 SCHEMA = 'guard-vllm-v1-kernel-graph-callback/1'
 PROFILE = 'source-bound-v1-kernel-graph-callback-candidate-v1'
 PINS = json.loads((Path(__file__).with_name('assets') / 'vllm_requal_observer_pins.json').read_bytes())
@@ -47,6 +70,10 @@ SOURCES = {RUNNER: tuple(row['sha256'] for row in PINS['modules'][RUNNER]['rows'
 MAX_REQS = 1024
 MAX_TOKENS = 1 << 16
 MODES = frozenset({'NONE', 'PIECEWISE', 'FULL'})
+# `CompilationConfig.cudagraph_mode` names a capture may be configured with.
+CAPTURE_MODES = frozenset({'NONE', 'PIECEWISE', 'FULL', 'FULL_DECODE_ONLY', 'FULL_AND_PIECEWISE'})
+# M-RoPE buffer rows (`mrope_num_dims`, 3 for Qwen2-VL-style models).
+MAX_MROPE_DIMS = 8
 
 
 def _ints(value, limit):
@@ -96,17 +123,67 @@ def synchronize(tensor):
         return False
 
 
-def _host(tensor, start, end):
+def _host(tensor, start, end, *, rows=False):
+    """A host copy of [start:end) of a 1-D tensor, or with `rows` of the last axis of a 2-D tensor
+    (every row, columns [start:end)). None unless every value is an int (and, for rows, every row
+    has exactly end - start columns)."""
     try:
-        values = tensor[start:end].detach().cpu().tolist()
+        values = (tensor[:, start:end] if rows else tensor[start:end]).detach().cpu().tolist()
     except Exception:
         return None
-    return values if type(values) is list and all(type(v) is int for v in values) else None
+    if type(values) is not list:
+        return None
+    if not rows:
+        return values if all(type(v) is int for v in values) else None
+    width = end - start
+    if not 1 <= len(values) <= MAX_MROPE_DIMS or any(
+            type(row) is not list or len(row) != width or any(type(v) is not int for v in row) for row in values):
+        return None
+    return values
 
 
-def _mode_name(value):
+def _mode_name(value, names=MODES):
     name = getattr(value, 'name', None)
-    return name if type(name) is str and name in MODES else None
+    return name if type(name) is str and name in names else None
+
+
+def capture_windows(events):
+    """Capture-window facts of `CAPTURE` rows (REQ-20 capture rule), from qualified CALL/RETURN pairs.
+
+    `ran`: windows whose pinned `capture_model` returned its int graph size with a declared mode other
+    than NONE. `synced`: those with an observer synchronize call inside the window. `unmeasured`: those
+    whose window counters are missing, plus every qualified CALL or RETURN without its qualified partner
+    (a window that may have run but cannot be measured). Rows of the step points inside a window are
+    counted separately (`observer_rows`); the two step points are not called by the pinned capture path.
+    """
+    calls, terminals = {}, {}
+    for event in events if type(events) is list else ():
+        if type(event) is not dict or event.get('schema') != SCHEMA or event.get('point') != CAPTURE:
+            continue
+        key = (event.get('process_sha256'), event.get('call_sha256'))
+        fields = event.get('fields') if type(event.get('fields')) is dict else {}
+        capture = fields.get('capture') if type(fields.get('capture')) is dict else {}
+        if event.get('phase') == 'CALL' and event.get('entry_qualified_before') is True:
+            calls[key] = capture
+        elif event.get('phase') == 'RETURN' and event.get('entry_qualified_after') is True:
+            terminals[key] = capture
+    ran = synced = unmeasured = rows = 0
+    # A qualified CALL without its qualified RETURN (raised, unqualified exit, or not closed) or the
+    # reverse is a window whose counters cannot be read: unmeasured, never silently left out.
+    unmeasured += len(set(calls) ^ set(terminals))
+    for key, capture in terminals.items():
+        if key not in calls or capture.get('returned_int') is not True \
+                or capture.get('declared_mode') not in CAPTURE_MODES - {'NONE'}:
+            continue
+        ran += 1
+        syncs, inside = capture.get('syncs_in_window'), capture.get('observer_rows_in_window')
+        if type(syncs) is not int or type(inside) is not int:
+            unmeasured += 1
+            continue
+        synced += 1 if syncs > 0 else 0
+        rows += inside
+    return {'ran': ran, 'synced': synced, 'unmeasured': unmeasured, 'observer_rows': rows,
+            'without_sync': ran > 0 and synced == 0 and unmeasured == 0}
 
 
 class V1KernelGraphObserver(cache.CacheCallbackObserver):
@@ -121,10 +198,20 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         self._pending = {}
         self.last_step = None
         self.steps = 0
+        # Capture-window counters: snapshots of the two step points and synchronize calls of this
+        # observer, in any thread (a window is judged against all of them).
+        self.step_rows = 0
+        self.syncs = 0
 
     def keyed(self, values):
         return hmac.new(self.secret, b'v1:' + repr(values).encode(), hashlib.sha256).hexdigest() \
             if values is not None else None
+
+    def _synchronize(self, tensor):
+        """Every synchronize this observer issues goes through here, so a capture window can count them."""
+        with self.lock:
+            self.syncs += 1
+        return synchronize(tensor)
 
     # ------------------------------------------------------------ REQ-19 plan
     def _tagged(self, receiver, batch, num_reqs):
@@ -162,12 +249,17 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         total = sum(scheduled); cumulative = [0]
         for count in scheduled:
             cumulative.append(cumulative[-1] + count)
+        mrope = fields.get('uses_mrope') is True
         reference = {'positions': [c + k for c, n in zip(computed, scheduled) for k in range(n)],
                      'seq_lens': [c + n for c, n in zip(computed, scheduled)], 'query_start_loc': cumulative,
-                     'total': total, 'num_reqs': num_reqs, 'tensors': (positions, seq_lens, start_loc)}
+                     'total': total, 'num_reqs': num_reqs, 'tensors': (positions, seq_lens, start_loc),
+                     # M-RoPE: the 2-D device buffer the forward reads (`mrope_positions.gpu`), and whether
+                     # `_preprocess` may rewrite it after this point (multimodal pruning).
+                     'mrope': _gpu(fields.get('mrope_positions')) if mrope else None, 'uses_mrope': mrope,
+                     'mrope_rewrite_possible': mrope and fields.get('is_multimodal_pruning_enabled') is not False}
         public = {'tagged': True, 'request_tags': tagged, 'plan_available': True, 'num_reqs': num_reqs,
                   'total_tokens': total, 'capacity': capacity,
-                  'uses_mrope': fields.get('uses_mrope') is True,
+                  'uses_mrope': mrope,
                   # Write ranges of this step against the buffers it writes.
                   'range_ok': {'positions': total <= capacity['positions'],
                                'query_start_loc': num_reqs + 1 <= capacity['query_start_loc'],
@@ -180,7 +272,7 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         positions, seq_lens, start_loc = reference['tensors']
         if capturing():
             return {'capturing': True, 'gpu_completion': None}
-        if not synchronize(seq_lens):
+        if not self._synchronize(seq_lens):
             return {'capturing': False, 'gpu_completion': False}
         total, num_reqs = reference['total'], reference['num_reqs']
         lens = _host(seq_lens, 0, _numel(seq_lens))
@@ -193,6 +285,10 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
                   'query_start_loc_padding_ok': None if starts is None else all(v == total for v in starts[num_reqs + 1:]),
                   'positions_match': None if written is None else written == reference['positions'],
                   'positions_sha256': self.keyed(written)}
+        if reference.get('uses_mrope'):
+            # The buffer this step left for the forward; no value claim (no M-RoPE recomputation).
+            rows = None if reference['mrope'] is None else _host(reference['mrope'], 0, total, rows=True)
+            result['mrope_positions_sha256'] = self.keyed(rows)
         return result
 
     # ------------------------------------------------------------ REQ-20 forward
@@ -209,14 +305,39 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         if not row['tagged'] or row['capturing']:
             return row
         positions = args[2] if len(args) > 2 else kwargs.get('positions')
-        if not synchronize(positions):
+        if not self._synchronize(positions):
             return {**row, 'gpu_completion': False}
-        read = _host(positions, 0, step['total'])
+        mrope = step.get('uses_mrope') is True
+        # The same slice the preparation digest covers: columns [0, total) of every M-RoPE row, or the
+        # first `total` positions.
+        read = _host(positions, 0, step['total'], rows=mrope)
+        expected = step.get('input_sha256')
         row.update(gpu_completion=True, actual_tokens=step['total'],
-                   input_refresh=None if read is None or step.get('positions_sha256') is None
-                   else self.keyed(read) == step['positions_sha256'],
+                   input_refresh=None if read is None or expected is None else self.keyed(read) == expected,
                    step_sequence=step['sequence'])
+        if mrope:
+            row['input_buffer'] = 'mrope_positions'
         return row
+
+    # ------------------------------------------------------------ capture window
+    def _capture(self, receiver, key, terminal, result, returned):
+        config = cache.base.attrs(cache.base.attrs(receiver).get('compilation_config'))
+        mode = _mode_name(config.get('cudagraph_mode'), CAPTURE_MODES)
+        if mode is None:
+            self.gaps.add('V1_KERNEL_GRAPH_CAPTURE_MODE_UNAVAILABLE')
+        if not terminal:
+            # No tensor read and no synchronization: only counters are copied.
+            with self.lock:
+                self._pending[key] = (self.step_rows, self.syncs)
+            return {'capture': {'declared_mode': mode}}
+        opened = self._pending.pop(key, None)
+        with self.lock:
+            rows, syncs = (None, None) if opened is None else (self.step_rows - opened[0], self.syncs - opened[1])
+        if opened is None:
+            self.gaps.add('V1_KERNEL_GRAPH_CAPTURE_WINDOW_UNAVAILABLE')
+        return {'capture': {'declared_mode': mode, 'returned': returned is True,
+                            'returned_int': returned is True and type(result) is int,
+                            'observer_rows_in_window': rows, 'syncs_in_window': syncs}}
 
     # ------------------------------------------------------------ dispatch
     def _terminal(self):
@@ -229,6 +350,11 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         receiver = args[0] if args else None
         key = (threading.get_ident(), id(receiver), point)
         terminal = self._terminal()
+        if point == CAPTURE:
+            return self._capture(receiver, key, terminal, result, returned)
+        if point in (PREPARE, FORWARD):
+            with self.lock:
+                self.step_rows += 1
         if point == PREPARE:
             if terminal:
                 # RETURN, or RAISE when `returned` is False. A missing plan is a gap, not a check.
@@ -237,11 +363,17 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
                     self.last_step = None
                     return {'tagged': public.get('tagged') if public else None}
                 checked = self._check(reference)
+                mrope = reference.get('uses_mrope') is True
+                if not mrope:
+                    digest = checked.get('positions_sha256') if checked.get('positions_match') is True else None
+                elif reference.get('mrope_rewrite_possible'):
+                    digest = None  # `_preprocess` may rewrite the buffer before the forward: not judged.
+                else:
+                    digest = checked.get('mrope_positions_sha256')
                 with self.lock:
                     self.steps += 1
                     self.last_step = {'tagged': True, 'total': reference['total'], 'sequence': self.steps,
-                                      'positions_sha256': checked.get('positions_sha256')
-                                      if checked.get('positions_match') is True else None}
+                                      'uses_mrope': mrope, 'input_sha256': digest}
                 return {'tagged': True, 'step_sequence': self.steps, **checked}
             # A stale plan of an earlier call whose terminal was not observed is replaced here.
             public, reference = self._plan(receiver, args, kwargs)

@@ -286,10 +286,21 @@ def _step(events, sequence, tag, mode):
                            step_sequence=sequence, capturing=False))
 
 
+def _capture_window(call, *, syncs=0):
+    # One pinned `capture_model` window: qualified CALL and RETURN, an int graph size, no sync inside.
+    common = {"schema": v1.SCHEMA, "point": v1.CAPTURE, "process_sha256": "w", "call_sha256": call}
+    return [{**common, "phase": "CALL", "entry_qualified_before": True,
+             "fields": {"capture": {"declared_mode": "FULL_AND_PIECEWISE"}}},
+            {**common, "phase": "RETURN", "entry_qualified_after": True,
+             "fields": {"capture": {"declared_mode": "FULL_AND_PIECEWISE", "returned": True, "returned_int": True,
+                                    "observer_rows_in_window": 0, "syncs_in_window": syncs}}}]
+
+
 def _graph_events(fixed):
     # One capture-time forward (no sync), then per case a prefill step; the long prefill runs eager
     # (above the capture sizes) and its decode step replays a graph.
     events = [_forward("cap", capturing=True, gpu_completion=None)]
+    events += _capture_window("cap-window")
     for index, case in enumerate(fixed["graph"]):
         tag = limits_callback.prompt_digest(SECRET, case["prompt_token_ids"])
         long = case["case_id"] == "g-long"
@@ -319,6 +330,11 @@ def test_positive_cases_of_one_good_window():
     # The graph projection never reaches full scope (replay output consumption is outside its points),
     # but every declared case of the qualification is observed.
     assert all(cases.values()), (cases, kernel, graph)
+    # The capture case needs the pinned window: none, or one with a sync inside, is not a pass.
+    plain = [row for row in events if row.get("point") != v1.CAPTURE]
+    assert rq.v1_cases(fixed, kernel, graph, plain, "FULL_AND_PIECEWISE")["capture_skipped_without_sync"] is False
+    synced = plain + _capture_window("cap-window", syncs=1)
+    assert rq.v1_cases(fixed, kernel, graph, synced, "FULL_AND_PIECEWISE")["capture_skipped_without_sync"] is False
     # Without the configured mode nothing is projected.
     assert not any(rq.v1_cases(fixed, *rq.v1_projections(fixed, events, SECRET, None), events, None).values())
 
@@ -407,8 +423,12 @@ def test_bundle_has_exactly_the_review_keys_and_unwired_cases_are_refused(tmp_pa
     row, _ = tool.review(bundle)
     assert row["data_origin"] == "DECLARED" and row["producer_authenticated"] is False
     case = rq._case(None)
-    assert case == {"passed": False, "facts": None, "codes": [rq.NOT_WIRED]}
-    assert rq._case(True, chain_ok=False)["passed"] is False
+    assert case == {"passed": False, "observed_passed": None, "facts": None, "codes": [rq.NOT_WIRED]}
+    # The chain gate blanks `passed` but keeps the case's own result next to it.
+    gated = rq._case(True, chain_ok=False)
+    assert gated["passed"] is False and gated["observed_passed"] is True
+    assert gated["codes"] == ["REQUALIFY_CHAIN_CHECKS_FAILED"]
+    assert rq._case(False, chain_ok=False)["observed_passed"] is False
     unwired = rq.write_bundle(tmp_path / "unwired", engine="vllm", version="0.31.0", image=IMAGE, key=key,
                               producer=producers[key], scope=registry.SCOPES[key],
                               positive={**_pass(required["positive"]), "in_bounds_values_consumed": case},
@@ -506,7 +526,15 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         check = rq.ownership_check
         monkeypatch.setattr(rq, "ownership_check",
                             lambda version, chain, approved=None: check(version, chain, {version: chain["import_ownership"]}))
-    else:
+    claimed_of = {}
+    chain_checks = rq.chain_checks
+
+    def record_claimed(version, *args, **kwargs):
+        claimed_of[version] = kwargs.get("claimed")
+        return chain_checks(version, *args, **kwargs)
+
+    monkeypatch.setattr(rq, "chain_checks", record_claimed)
+    if not approved:
         # The unapproved path: no reviewed table at all.
         monkeypatch.setattr(rq, "APPROVED_CHAIN_OWNERSHIP", {})
 
@@ -568,7 +596,7 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
                   "guard_sensor_overlay": deepcopy(metadata["sensor_overlay"]["declaration"]),
                   "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
                   "guard_stock_container": sensor_overlay_target.stock_container_record(stock_engine, "engine"),
-                  "comparison_config": {"launch": {"argv": list(metadata["launch"]["argv"])}}}
+                  "comparison_config": {"launch": {"argv": list(metadata["launch"]["argv"]), "max_model_len": 4096}}}
         target_path = stock.save(output, "target.json", target)
         return ({"environment": env, "target": target, "target_path": target_path, "gpu_devices": ["GPU-1"]},
                 {"owner": run}, None)
@@ -614,6 +642,13 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         assert settings["sampling_limits"] is True and settings["v1_kernel_graph"] is True
         assert settings["runner_consumption"] is True and settings["supply_watch"] is True
     assert len(sent) == 2 and sent[0][0][0]["request_id"].startswith("byul-rq-" + root.name + "-baseline-")
+    # Both versions send the same native-input matrix (sized from the captured launch window), one
+    # request per group after the fixed cases, in matrix order.
+    matrix = [row["case_id"] for row in rq.native_matrix(4096)]
+    for plan in sent:
+        tail = [group for group in plan if group[0]["case_id"].startswith(("nm-", "rf-"))]
+        assert [item["case_id"] for group in tail for item in group] == matrix and all(len(g) == 1 for g in tail)
+        assert plan[-len(tail):] == tail
     for side, version in (("baseline", baseline), ("candidate", candidate)):
         report = json.loads((export / side / f"requalify-{version}.json").read_bytes())
         assert report["cases_sent"] is True and report["boot_ready"] is True
@@ -633,7 +668,22 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
             assert row["bundle"] == key and row["review_codes"], row
             bundle = json.loads((export / side / "producers" / key / rq.BUNDLE_FILE).read_bytes())
             assert bundle["measurement"] is False and bundle["mode"] == "qualification" and bundle["version"] == version
+        # The matrix cases are wired: never NOT_WIRED. The stand-in capture cannot be reviewed on the version
+        # with a rejection-site row; the version without one is refused for that reason, never passed.
+        for name in rq.NATIVE_MATRIX_CASES:
+            case = json.loads((export / side / "producers" / "native_input" / "cases" / (name + ".json")).read_bytes())
+            assert case["passed"] is False and case["observed_passed"] is False and rq.NOT_WIRED not in case["codes"]
+            if version == baseline:
+                assert any(code.startswith("REQUALIFY_NATIVE_MATRIX_REVIEW_REFUSED:") for code in case["codes"]), case
+            else:
+                assert "REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:" + version in case["codes"], case
+        assert report["producers"]["native_input"]["positive_observed"]["token_id_rejection_all_pairs"] is False
     assert result["reviewable"] == {baseline: [], candidate: []}
+    # Each version's chain checks expect the modules of that version's own lifecycle composite (/37 has no
+    # termination member), never the version-agnostic default tables.
+    assert set(claimed_of) == {baseline, candidate}
+    for version, claimed in claimed_of.items():
+        assert claimed == sensor_chain.lifecycle_modules(front.campaign_profile(version))
 
 
 # ------------------------------------------------------------------ the real native-input preparation
@@ -760,3 +810,329 @@ def test_exception_record_keeps_only_a_plain_missing_module_name():
     assert record == {"error_type": "ModuleNotFoundError", "exception_frames": [], "missing_module": "pytest"}
     assert "missing_module" not in front.exception_record(ModuleNotFoundError("x", name="/tmp/secret path"))
     assert front.exception_record(ValueError("free text")) == {"error_type": "ValueError", "exception_frames": []}
+
+
+# ------------------------------------------------------------------ requalify-e2a7f4b60bf7 diagnostics
+# The real /38 API-server journal of that run (update/tests/fixtures/lifecycle-campaign38-api-journal):
+# its observer.asgi TERMINATION rows carry the termination member hash, which the parser now expects.
+CAMPAIGN38_JOURNAL = stock.UPDATE / "tests" / "fixtures" / "lifecycle-campaign38-api-journal" / "pid-1-31434.jsonl"
+
+
+def _campaign38_prepared(raw):
+    header = json.loads(raw.splitlines()[0])["payload"]
+    return {"profile": header["profile"], "session": header["session"],
+            "assets": {"settings.json": {"sha256": header["settings_sha256"]},
+                       "guard_lifecycle_sensor.py": {"sha256": header["sensor_sha256"]}}}
+
+
+def test_lifecycle_rows_keep_the_captured_38_api_journal_and_its_selection_rows(tmp_path):
+    raw = CAMPAIGN38_JOURNAL.read_bytes()
+    (tmp_path / CAMPAIGN38_JOURNAL.name).write_bytes(raw)
+    rows, codes = rq.lifecycle_rows(tmp_path, _campaign38_prepared(raw))
+    assert codes == [] and len(rows) == 415
+    # The served requests of that run: 8 of 10 (the two out-of-bounds cases were 400).
+    outcomes = {f"c{i}": {"sent": True, "status": 200} for i in range(8)}
+    outcomes.update({"o1": {"sent": True, "status": 400}, "o2": {"sent": True, "status": 400}})
+    checks = rq.chain_checks("0.31.0", {"composed": ["vllm.v1.engine.async_llm", "vllm.v1.engine.core_client",
+                                                     "vllm.v1.engine.input_processor",
+                                                     "vllm.v1.executor.multiproc_executor"],
+                                        "callback_owned": []},
+                             rows, [], "", outcomes,
+                             claimed=sensor_chain.lifecycle_modules(front.campaign_profile("0.31.0")))
+    assert checks["selection_rows"] == {"CALL": 8, "RETURN": 8}
+    assert not [code for code in checks["codes"] if code.startswith(("REQUALIFY_COMPOSED_MODULE_UNVERIFIED",
+                                                                       "REQUALIFY_SELECTION_ROWS_MISMATCH"))]
+
+
+def test_a_refused_journal_names_its_file_and_the_parser_code(tmp_path):
+    raw = CAMPAIGN38_JOURNAL.read_bytes()
+    lines = raw.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if json.loads(line)["event"] == "TERMINATION")
+    row = json.loads(lines[index])
+    row["payload"]["source_sha256"] = "f" * 64
+    from guard.executors.lifecycle_capture import canonical_row
+    (tmp_path / "pid-1-31434.jsonl").write_bytes(b"".join(lines[:index]) + canonical_row(row))
+    (tmp_path / "pid-7-1.jsonl").write_bytes(b"not a journal row\n")
+    rows, codes = rq.lifecycle_rows(tmp_path, _campaign38_prepared(raw))
+    assert rows == []
+    assert codes == ["REQUALIFY_LIFECYCLE_RECORDING_INVALID:pid-1-31434.jsonl:TERMINATION_OBSERVER_SOURCE_INVALID",
+                     "REQUALIFY_LIFECYCLE_RECORDING_INVALID:pid-7-1.jsonl:CAPTURE_INVALID_JSON"]
+    # Free-text messages never enter a code: the exception type stands in.
+    assert rq.parse_failure(ValueError("free text /x")) == "ValueError"
+    assert rq.parse_failure(KeyError("assets")) == "KeyError"
+    assert rq.parse_failure(ValueError("LIFECYCLE_RECORDING_ROW_BOUND")) == "LIFECYCLE_RECORDING_ROW_BOUND"
+
+
+def test_callback_gap_codes_name_the_module_their_detail_digest_stands_for():
+    from hashlib import sha256
+    rows = [_module("m.composed"), _module("m.kept"), _selection("CALL"), _selection("RETURN")]
+    outcomes = {"a": {"sent": True, "status": 200}}
+    runner = "vllm.v1.worker.gpu.model_runner"  # requalify-e2a7f4b60bf7 0.30.0: detail 4860fc1f…
+    assert sha256(runner.encode()).hexdigest().startswith("4860fc1fcaa805b7")
+    events = [{"phase": "GAP", "code": "ENGINE_CALLBACK_INSTALL_UNAVAILABLE",
+               "detail_sha256": sha256(runner.encode()).hexdigest()},
+              {"phase": "GAP", "code": "ENGINE_CALLBACK_INSTALL_UNAVAILABLE",
+               "detail_sha256": sha256(b"m.kept").hexdigest()},
+              {"phase": "GAP", "code": "ENGINE_CALLBACK_INSTALL_UNAVAILABLE", "detail_sha256": "0" * 64},
+              {"phase": "GAP", "code": "OLD", "detail_sha256": sha256(runner.encode()).hexdigest()}]
+    checks = rq.chain_checks("0.30.0", OWNERSHIP, rows, events, "", outcomes, claimed=CLAIMED, baseline={"OLD"})
+    # One code per (code, module); an unknown digest keeps the bare code; the baseline stays per code.
+    assert checks["codes"] == ["REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE",
+                               "REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE:m.kept",
+                               "REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE:" + runner]
+    assert checks["callback_gaps"] == ["ENGINE_CALLBACK_INSTALL_UNAVAILABLE", "OLD"]
+
+
+# ------------------------------------------------------------------ native-input matrix cases (requalify-e2a7f4b60bf7)
+# The three matrix cases were not wired (REQUALIFY_CASE_NOT_WIRED). They now send the input-matrix and
+# reused-field executors' bodies and review them with the same product projections.
+
+
+def test_matrix_bodies_mirror_the_input_matrix_fixtures(monkeypatch):
+    from guard.adapters import vllm_input_matrix
+    from guard.adapters import vllm_native_input_rejection as original
+    monkeypatch.setattr(original, "profile", lambda *args: None)  # The host-interpreter gate only.
+    product = vllm_input_matrix.fixtures(engine="vllm", version="0.30.0", image=NATIVE_PROFILE_IMAGE,
+                                         pairs=list(rq.NATIVE_MATRIX_PAIRS), model="m", vocab_size=64, limit=12)
+    assert rq.matrix_fixtures(model="m", vocab_size=64, limit=12) == product
+
+
+def test_native_matrix_sizes_its_challenges_from_the_engine_window():
+    matrix = rq.native_matrix(4096)
+    by_id = {row["case_id"]: row for row in matrix}
+    assert [row["case_id"] for row in matrix] == [
+        "nm-0-before", "nm-0-token_id", "nm-0-after_token_id", "nm-0-length", "nm-0-after_length",
+        "nm-1-before", "nm-1-length", "nm-1-after_length", "nm-2-before", "nm-2-length", "nm-2-after_length",
+        "rf-0-before", "rf-0-challenge-0", "rf-0-after-0", "rf-1-before", "rf-1-challenge-0", "rf-1-after-0"]
+    # Token-ID challenge above the vocabulary; length challenges above max_model_len - max_tokens.
+    assert by_id["nm-0-token_id"]["request"] == {"max_tokens": 1, "prompt": [rq.OUT_OF_VOCAB_TOKEN]}
+    assert rq.OUT_OF_VOCAB_TOKEN > 151936 and rq.OUT_OF_VOCAB_TOKEN > rq.TOKEN_FLOOR + rq.TOKEN_SPAN
+    assert by_id["nm-0-length"]["request"]["prompt"] == [0] * 4096
+    assert by_id["nm-1-length"]["request"]["prompt"] == "a " * 4097
+    assert by_id["nm-2-length"]["path"] == "/v1/chat/completions"
+    assert by_id["nm-2-length"]["request"]["messages"] == [{"role": "user", "content": "a " * 4097}]
+    assert all("model" not in row["request"] for row in matrix)
+    # Reused fields: the chat control with each field set to in-vocabulary token IDs.
+    assert by_id["rf-0-challenge-0"]["request"]["prompt_token_ids"] == list(rq.REUSED_TOKEN_IDS)
+    assert by_id["rf-1-challenge-0"]["request"]["kv_transfer_params"] == {"prompt_token_ids": list(rq.REUSED_TOKEN_IDS)}
+    assert by_id["rf-1-before"]["request"] == {"max_tokens": 1, "messages": [{"role": "user", "content": "hello"}]}
+    for bad in (None, 1, 4096.0, rq.MAX_MATRIX_WINDOW + 1):
+        with pytest.raises(ValueError, match="MAX_MODEL_LEN_INVALID"):
+            rq.native_matrix(bad)
+
+
+def test_send_plan_adds_the_matrix_one_request_per_group_on_its_own_path():
+    fixed = rq.cases(max_model_len=4096)
+    plain = rq.cases()  # The fixed cases and their groups are unchanged.
+    assert fixed["sampling"] == plain["sampling"] and fixed["graph"] == plain["graph"]
+    assert {case: group for case, group in fixed["groups"].items() if case in plain["groups"]} == plain["groups"]
+    plan = rq.send_plan(fixed, "test-model", "requalify-x-baseline")
+    assert len(plan) == 8 + len(fixed["native"])
+    items = [item for group in plan for item in group]
+    fixed_count = len(rq.SAMPLING_PLAN) + len(rq.GRAPH_PLAN)
+    assert {item["path"] for item in items[:fixed_count]} == {"/v1/completions"}
+    tail = plan[8:]
+    assert all(len(group) == 1 for group in tail)
+    assert [group[0]["case_id"] for group in tail] == [row["case_id"] for row in fixed["native"]]
+    assert all(group[0]["body"]["model"] == "test-model" for group in tail)
+    assert tail[-1][0]["path"] == "/v1/chat/completions"
+    assert len({item["request_id"] for item in items}) == len(items)
+    # The plan is one exec argument: it stays under the single-argument limit (128 KiB).
+    assert len(json.dumps(plan, separators=(",", ":"))) < 128 * 1024
+    broken = deepcopy(fixed)
+    broken["native"][0]["path"] = "/v1/other"
+    with pytest.raises(ValueError, match="MATRIX_PATH_INVALID"):
+        rq.send_plan(broken, "test-model", "x")
+
+
+def test_rejection_rows_are_selected_by_the_engine_image_interpreter_not_the_host():
+    import inspect
+    from guard.collectors import native_input
+    assert inspect.getsource(native_input.load_prepared).count(f"runtime='{rq.NATIVE_RUNTIME}'") == 1
+    assert inspect.getsource(native_input.prepare).count(f"runtime='{rq.NATIVE_RUNTIME}'") == 1
+    row = rq.rejection_profile("vllm", "0.30.0", NATIVE_PROFILE_IMAGE)
+    assert row["runtime"] == rq.NATIVE_RUNTIME and set(row["cases"]) == {"token_id", "length"}
+    assert rq.rejection_profile("vllm", "0.31.0", IMAGE) is None
+    assert rq.rejection_profile("vllm", "0.31.0", NATIVE_PROFILE_IMAGE) is None
+
+
+_CONTEXT = {"pid": 7, "start_ticks": 11, "uid": 0, "boot_sha256": "b" * 64, "pid_namespace": 1, "time_namespace": 1,
+            "time_offsets_sha256": "c" * 64}
+
+
+def _native_rows(identifier, profile, path, *, raise_case=None, drop=()):
+    """Rows `native_input.verify_capture` would select for one request: a closed handler root, then a CALL
+    with a RETURN at both reviewed points (a control), or a CALL with the direct original RAISE at the
+    challenged point only (`raise_case`). `drop` leaves out the rows of the named points."""
+    from hashlib import sha256 as digest
+
+    def h(*parts):
+        return digest("|".join((identifier, *map(str, parts))).encode()).hexdigest()
+
+    request, root = h("request"), h("root")
+    base = {"schema": "guard-native-input-hook-candidate/1", "context": _CONTEXT, "request_hmac_sha256": request,
+            "root_call_hmac_sha256": root, "parent_root_call_hmac_sha256": None, "method": "POST", "path": path,
+            "exception_kind": None, "exception_site": None, "source_authenticated": False,
+            "producer_registered": False, "scope_complete": False}
+    handler = {**base, "source_module": "handler", "point": "handler", "source_sha256": "1" * 64,
+               "body_code_sha256": "2" * 64, "call_hmac_sha256": root, "object_hmac_sha256": h("o"),
+               "operation_started_ns": 100}
+    rows = [{**handler, "event": "CALL", "observation_ns": 100, "original_invoked": False},
+            {**handler, "event": "RETURN", "observation_ns": 900, "original_invoked": True}]
+    cases = profile["cases"] if raise_case is None else {raise_case: profile["cases"][raise_case]}
+    for index, (case, spec) in enumerate(sorted(cases.items())):
+        if case in drop:
+            continue
+        point = {**base, **{k: spec[k] for k in ("source_module", "point", "source_sha256", "body_code_sha256")},
+                 "call_hmac_sha256": h("call", case), "object_hmac_sha256": h("obj", case),
+                 "operation_started_ns": 200 + index * 100}
+        rows.append({**point, "event": "CALL", "observation_ns": 210 + index * 100, "original_invoked": False})
+        if raise_case is None:
+            rows.append({**point, "event": "RETURN", "observation_ns": 220 + index * 100, "original_invoked": True})
+            continue
+        rows.append({**point, "event": "RAISE", "observation_ns": 220 + index * 100, "original_invoked": True,
+                     "exception_kind": "native-validation-error",
+                     "exception_site": {"source_line": spec["source_line"], "code_offset": spec["code_offset"],
+                                        "direct_raise": True}})
+    return rows
+
+
+def _matrix_review(profile, *, path_of, drop=None):
+    def verify(prepared, capture, *, requests=None, expected_uid=None):
+        selected = {}
+        for label, identifier in requests.items():
+            challenge = label in ("token_id", "length")
+            rows = _native_rows(identifier, profile, path_of(identifier),
+                                raise_case=label if challenge else None,
+                                drop=(drop or {}).get(identifier, ()))
+            selected[label] = rows
+        return {"schema": "guard-native-input-capture-review/1", "image": profile["image"], "gaps": [],
+                "requests": selected}
+    return verify
+
+
+def _matrix_outcomes(fixed, tag, **status):
+    out = {}
+    for row in fixed["native"]:
+        challenge = row["label"] in ("token_id", "length", "challenge-0")
+        out[row["case_id"]] = {"sent": True, "status": status.get(row["case_id"], 400 if challenge else 200)}
+    return out
+
+
+def _matrix(monkeypatch, *, version="0.30.0", image=NATIVE_PROFILE_IMAGE, drop=None, **status):
+    from guard.collectors import native_input
+    fixed = rq.cases(max_model_len=4096)
+    profile = rq.rejection_profile("vllm", "0.30.0", NATIVE_PROFILE_IMAGE)
+    paths = {rq.request_id("t", row["case_id"]): row["path"] for row in fixed["native"]}
+    ids = {row["case_id"]: rq.request_id("t", row["case_id"]) for row in fixed["native"]}
+    monkeypatch.setattr(native_input, "verify_capture",
+                        _matrix_review(profile, path_of=paths.__getitem__,
+                                       drop={ids[case]: points for case, points in (drop or {}).items()}))
+    native = {"prepared": "prepared", "capture": "capture", "uid": 0}
+    return rq.native_matrix_cases(native, fixed, "t", _matrix_outcomes(fixed, "t", **status), engine="vllm",
+                                  version=version, image=image)
+
+
+def test_native_matrix_cases_pass_only_on_the_reviewed_original_raise_sites(monkeypatch):
+    result = _matrix(monkeypatch)
+    assert result["passed"] == dict.fromkeys(rq.NATIVE_MATRIX_CASES, True), result
+    assert all(codes == [] for codes in result["codes"].values())
+    pairs = result["facts"]["pairs"]
+    assert [pair["pair"] for pair in pairs] == ["POST /v1/completions|token_ids", "POST /v1/completions|text",
+                                                "POST /v1/chat/completions|text"]
+    assert set(pairs[0]["cases"]) == {"token_id", "length"} and set(pairs[2]["cases"]) == {"length"}
+    assert all(field["sent"] for field in result["facts"]["fields"]) and len(result["facts"]["fields"]) == 2
+
+
+def test_native_matrix_cases_refuse_an_accepted_challenge_or_a_missing_raise(monkeypatch):
+    # An accepted length challenge on one pair fails the "all pairs" case, not the token-ID case.
+    result = _matrix(monkeypatch, **{"nm-2-length": 200})
+    assert result["passed"]["length_rejection_all_pairs"] is False and result["passed"]["token_id_rejection_all_pairs"]
+    assert "REQUALIFY_NATIVE_REJECTION_UNVERIFIED" in result["codes"]["length_rejection_all_pairs"]
+    # A rejection without the original raise at the reviewed site (e.g. another validator refused it).
+    result = _matrix(monkeypatch, drop={"nm-0-token_id": ("token_id",)})
+    assert result["passed"]["token_id_rejection_all_pairs"] is False
+    assert result["facts"]["pairs"][0]["cases"]["token_id"]["original_rejection_observed"] is False
+    # A control without the source return of the reviewed point.
+    result = _matrix(monkeypatch, drop={"nm-1-after_length": ("length",)})
+    assert result["passed"]["length_rejection_all_pairs"] is False
+    # A reused-field control without the frontend validation return, or a failed control.
+    assert _matrix(monkeypatch, drop={"rf-1-after-0": ("token_id",)})["passed"]["reused_field_matrix_sent"] is False
+    assert _matrix(monkeypatch, **{"rf-0-before": 500})["passed"]["reused_field_matrix_sent"] is False
+
+
+def test_a_version_without_a_rejection_site_row_is_refused_never_passed(monkeypatch):
+    result = _matrix(monkeypatch, version="0.31.0", image=IMAGE)
+    assert result["passed"] == dict.fromkeys(rq.NATIVE_MATRIX_CASES, False)
+    assert all(codes == ["REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:0.31.0"] for codes in result["codes"].values())
+    assert result["facts"]["rejection_profile"] is None
+    # Without the matrix in the sent plan the cases are refused as not sent.
+    fixed = rq.cases()
+    absent = rq.native_matrix_cases({"prepared": "p", "capture": "c", "uid": 0}, fixed, "t", {}, engine="vllm",
+                                    version="0.30.0", image=NATIVE_PROFILE_IMAGE)
+    assert absent["passed"] == dict.fromkeys(rq.NATIVE_MATRIX_CASES, False)
+    assert all(codes == ["REQUALIFY_NATIVE_MATRIX_NOT_SENT"] for codes in absent["codes"].values())
+    assert rq.native_cases(None, {}, absent) == dict.fromkeys(("normal_before_after", *rq.NATIVE_MATRIX_CASES), False)
+    assert rq.native_cases(None, {}, None) == dict.fromkeys(("normal_before_after", *rq.NATIVE_MATRIX_CASES), False)
+
+
+# ------------------------------------------------------------------ tampered control: the pin check only
+
+
+def test_tampered_control_records_the_refusal_type_and_the_pin_check(tmp_path):
+    prepared = tmp_path / "callbacks"
+    engine_callbacks.prepare_assets(prepared, **rq.CALLBACK_FLAGS, v1_kernel_graph_prompts=rq.graph_prompts())
+    producers = registry.current_producers(registry.PRODUCER_KEYS)
+    args = dict(producers=producers, engine="vllm", version="0.31.0", image=IMAGE, mode="FULL_AND_PIECEWISE")
+    passed, facts, codes = rq.tampered_control("runner_consumption", prepared, tmp_path / "rc", **args)
+    assert passed is True and codes == []
+    assert facts["refusal_type"] == "ValueError" and facts["refusal"] == "ENGINE_CALLBACK_PREPARED_INVALID"
+    assert facts["refusal_is_pin_check"] is True and facts["tampered_copy_refused"] is True
+    relative = "guard_engine_callbacks/" + rq.CALLBACK_OBSERVERS["runner_consumption"]
+    assert facts["pin_check"]["file"] == relative and facts["pin_check"]["clean_meets_pin"] is True
+    assert facts["pin_check"]["refusing_check"] == "sha256" and facts["pin_check"]["pinned_bytes"] is None
+
+
+def test_a_refusal_other_than_the_pin_check_is_not_a_tampered_refusal(tmp_path, monkeypatch):
+    prepared = tmp_path / "callbacks"
+    engine_callbacks.prepare_assets(prepared, **rq.CALLBACK_FLAGS, v1_kernel_graph_prompts=rq.graph_prompts())
+    producers = registry.current_producers(registry.PRODUCER_KEYS)
+    args = dict(producers=producers, engine="vllm", version="0.31.0", image=IMAGE, mode="FULL_AND_PIECEWISE")
+    load = rq._load_prepared
+
+    def refuse(key, path, uid):
+        if path.name == "prepared-tampered":
+            raise OSError("unrelated read failure")
+        return load(key, path, uid)
+
+    monkeypatch.setattr(rq, "_load_prepared", refuse)
+    passed, facts, codes = rq.tampered_control("runner_consumption", prepared, tmp_path / "rc", **args)
+    assert passed is False and facts["tampered_copy_refused"] is False and facts["refusal_type"] == "OSError"
+    assert codes == ["REQUALIFY_CONTROL_REFUSAL_NOT_PIN_CHECK:OSError"]
+    # Same message as the pin refusal but the file meets its pin: still not the pin check.
+    monkeypatch.setattr(rq, "_load_prepared", lambda key, path, uid: (_ for _ in ()).throw(
+        ValueError("ENGINE_CALLBACK_PREPARED_INVALID")) if path.name == "prepared-tampered" else load(key, path, uid))
+    monkeypatch.setattr(rq, "_flip", lambda path: path.read_bytes())  # Nothing actually changed.
+    passed, facts, _ = rq.tampered_control("runner_consumption", prepared, tmp_path / "rc2", **args)
+    assert passed is False and facts["pin_check"]["refusing_check"] is None and facts["refusal_is_pin_check"] is False
+
+
+def test_the_native_pin_check_reads_size_and_sha256_from_the_prepared_manifest(tmp_path):
+    from hashlib import sha256 as digest
+    clean, tampered = tmp_path / "clean", tmp_path / "tampered"
+    raw = b"observer bytes\n"
+    for folder, body in ((clean, raw), (tampered, raw[:-1] + b"X")):
+        (folder / "guard" / "adapters").mkdir(parents=True)
+        (folder / rq.NATIVE_OBSERVER).write_bytes(body)
+        (folder / "manifest.json").write_text(json.dumps(
+            {"assets": {rq.NATIVE_OBSERVER: {"bytes": len(raw), "sha256": digest(raw).hexdigest()}}}))
+    pin = rq.pin_check("native_input", clean, tampered, rq.NATIVE_OBSERVER)
+    assert pin["clean_meets_pin"] is True and pin["refusing_check"] == "sha256" and pin["pinned_bytes"] == len(raw)
+    (tampered / rq.NATIVE_OBSERVER).write_bytes(raw + b"more")
+    assert rq.pin_check("native_input", clean, tampered, rq.NATIVE_OBSERVER)["refusing_check"] == "size"
+    # The native loader's pin refusal is a bare ValueError (vllm_rank_ipc_sources._bytes).
+    assert rq.PIN_REFUSALS["native_input"] == ("ValueError", "")
+    from guard.adapters import vllm_rank_ipc_sources as sources
+    with pytest.raises(ValueError) as refused:
+        sources._bytes(str(tampered / rq.NATIVE_OBSERVER), {"bytes": len(raw), "sha256": digest(raw).hexdigest()})
+    assert (type(refused.value).__name__, str(refused.value)) == rq.PIN_REFUSALS["native_input"]

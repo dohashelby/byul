@@ -115,6 +115,27 @@ def canonical_row(row):
     return (json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=True)+"\n").encode()
 
 
+TERMINATION_MEMBER = 'guard_lifecycle_termination.py'
+
+
+def termination_observer_source(profile, header):
+    """Exact file hash the /23 observer writes on its own observer.asgi TERMINATION rows.
+
+    The observer hashes `open(__file__)`. Standalone /23 is the sensor file itself (the
+    START header). Inside a composite `__file__` is the installed member file, so the
+    expected value is that profile's pinned member hash: guard_termination.py for the
+    fault composite and guard_lifecycle_termination.py for each campaign composite
+    (/37, /38 and the catalog release campaigns). Never the composite's own hash.
+    """
+    if profile == fault_sensor.PROFILE:
+        return fault_sensor.ASSETS['guard_termination.py']
+    if profile in campaign_sensor.PROFILES:
+        return campaign_sensor.FILES[profile][TERMINATION_MEMBER]
+    if release_rows.is_campaign(profile):
+        return release_rows.campaign_files(profile)[TERMINATION_MEMBER]
+    return header['sensor_sha256']
+
+
 def parse_recording(raw, prepared):
     if prepared.get("profile")==sglang_sensor.PROFILE:
         from .sglang_lifecycle_capture import parse_recording as parse_sglang
@@ -313,6 +334,7 @@ def parse_recording(raw, prepared):
     online_orphans = 0
     online_runtime = None
     termination_runtime=None;termination_events=0
+    observer_source=termination_observer_source(prepared['profile'],header) if is_termination else None
     attempt_runtime=None;attempt_calls={};attempt_events=0
     output_runtime=None;output_calls={};output_events=0;stream_runtime=None;stream_events=0;rank_runtime=None;rank_events=0;init_runtime=None;init_events=0
     profiler_runtime=None;profiler_events=0;profiler_calls={};weight_events=[]
@@ -388,7 +410,7 @@ def parse_recording(raw, prepared):
             termination_runtime=payload['observer_runtime'];termination_events+=1
             if not is_termination:raise ValueError('TERMINATION_PROFILE_INVALID')
             if payload['source_module']=='observer.asgi':
-                if payload['source_sha256']!=(fault_sensor.ASSETS['guard_termination.py']if is_fault else header['sensor_sha256']):raise ValueError('TERMINATION_OBSERVER_SOURCE_INVALID')
+                if payload['source_sha256']!=observer_source:raise ValueError('TERMINATION_OBSERVER_SOURCE_INVALID')
             elif payload['source_module']not in ready:raise ValueError('TERMINATION_SOURCE_PROVENANCE_UNAVAILABLE')
             if payload['operation_started_ns']>row['monotonic_ns']or payload['operation_finished_ns']is not None and payload['operation_finished_ns']>row['monotonic_ns']:raise ValueError('TERMINATION_EVENT_CLOCK_INVALID')
         if row['event']=='INITIALIZATION':

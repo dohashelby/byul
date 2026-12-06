@@ -702,6 +702,16 @@ def test_image_sources_collect_the_code_selection_surface_files_once():
     assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
 
 
+def test_image_sources_collect_the_chain_modules_without_captured_030_bytes():
+    # requalify-e2a7f4b60bf7: the composite chain loads these on 0.30.0 but no export carried their bytes
+    # (unverified /8 pins, the V2 runner observer's install gap, the /23 member modules).
+    missing = {"vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+               "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py",
+               "vllm/model_executor/models/qwen2.py"}
+    assert missing <= set(front.IMAGE_SOURCE_PATHS)
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
 @pytest.mark.parametrize("reply", [ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE"), b'{"schema": "other"}'])
 def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply):
     _, stock = _source_stock(tmp_path, reply)
@@ -1022,6 +1032,38 @@ def test_lifecycle_load_marker_refuses_missing_or_invalid_journals(tmp_path):
     assert report["files"] == 1 and report["start_profiles"] == [] and report["checkpoint_seen"] is False
     # The prepared manifest of another release is refused before any journal is read.
     assert front.lifecycle_loaded(state, "0.30.0", deadline_seconds=0)["codes"] == ["LIFECYCLE_PROFILE_MISMATCH"]
+
+
+def test_lifecycle_load_marker_reads_the_captured_38_api_journal_with_termination_rows(tmp_path, monkeypatch):
+    # requalify-e2a7f4b60bf7 (and the 14th campaign's LIF-10 pid 1 `captured: false`): the /38 API-server
+    # journal's observer.asgi TERMINATION rows carry the termination member hash. The front step's own
+    # parse (the same product parser) keeps that journal; a changed source is still refused by code.
+    from guard.collectors import lifecycle
+    from guard.executors.lifecycle_capture import canonical_row
+    journal_fixture = stock.UPDATE / "tests" / "fixtures" / "lifecycle-campaign38-api-journal" / "pid-1-31434.jsonl"
+    raw = journal_fixture.read_bytes()
+    header = json.loads(raw.splitlines()[0])["payload"]
+    assert header["profile"] == front.campaign_profile("0.31.0")
+    prepared = {"profile": header["profile"], "session": header["session"],
+                "assets": {"settings.json": {"sha256": header["settings_sha256"]},
+                           "guard_lifecycle_sensor.py": {"sha256": header["sensor_sha256"]}}}
+    monkeypatch.setattr(lifecycle, "load_prepared", lambda path: deepcopy(prepared))
+    journal = tmp_path / "side" / "lifecycle-data" / header["session"]
+    journal.mkdir(parents=True)
+    (journal / journal_fixture.name).write_bytes(raw)
+    state = {"lifecycle_prepared": tmp_path / "manifest.json", "folder": tmp_path / "side",
+             "session": header["session"]}
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    # Parsed and closed by its own process exit (history only); no live journal here, so no live checkpoint.
+    assert report["codes"] == ["LIFECYCLE_CHECKPOINT_UNSEEN"]
+    assert report["start_profiles"] == [header["profile"]] and report["closed_normally"] == 1
+    lines = raw.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if json.loads(line)["event"] == "TERMINATION")
+    row = json.loads(lines[index])
+    row["payload"]["source_sha256"] = header["sensor_sha256"]  # The composite's hash: never the observer's file.
+    (journal / journal_fixture.name).write_bytes(b"".join(lines[:index]) + canonical_row(row))
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    assert {"LIFECYCLE_RECORDING_INVALID", "TERMINATION_OBSERVER_SOURCE_INVALID"} <= set(report["codes"])
 
 
 def test_lifecycle_load_marker_retries_until_its_deadline(tmp_path):

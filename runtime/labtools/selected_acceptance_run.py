@@ -555,6 +555,7 @@ def secrets(config):
     names = [
         config["inference_token_env"],
         config["viewer_token_env"],
+        "RUNTIME_EVIDENCE_EXPORT_TOKEN",
         *opt.get("marker_envs", []),
         *opt.get("credential_envs", []),
     ]
@@ -802,9 +803,10 @@ def link(run_dir, witnesses_path, output):
         "security_verdict": None,
     }
     refs = [
-        plan["argv"][i + 1]
+        "RUNTIME_EVIDENCE_EXPORT_TOKEN",
+        *[plan["argv"][i + 1]
         for i, arg in enumerate(plan["argv"][:-1])
-        if arg in ("--inference-token-env", "--viewer-token-env", "--credential-env", "--marker-env")
+        if arg in ("--inference-token-env", "--viewer-token-env", "--credential-env", "--marker-env")]
     ]
     write_public(output, result, [os.environ[name] for name in refs if os.environ.get(name)])
     return result

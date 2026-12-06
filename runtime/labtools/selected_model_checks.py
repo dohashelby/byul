@@ -110,6 +110,7 @@ def model_phase(
     timeout=15,
     before_report=None,
     backend_config=None,
+    exporter=None,
 ):
     if (
         phase not in ("before", "after")
@@ -209,7 +210,7 @@ def model_phase(
             timeout=timeout,
         )
         rid = header(reply, "X-Request-ID")
-        raw = record_for(base, rid, viewer, timeout)
+        raw = record_for(base, rid, exporter, timeout)
         value = document(reply)
         error = value.get("error") or {}
         response_model = value.get("model")

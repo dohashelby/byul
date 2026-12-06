@@ -168,7 +168,7 @@ def record_from_request_summary(view: dict[str, Any]) -> dict[str, Any]:
                                          "observation_session_id", "backend_kind", "data_origin", "stream", "http_start_status",
                                          "final_outcome", "backend_cancel")},
         "phase": "started" if view.get("result") == "INCOMPLETE" else "final",
-        "decision": {key: view.get(key) for key in ("result", "reason_code", "http_status", "engine_http_status", "source")},
+        "decision": {key: view.get(key) for key in ("result", "reason_code", "rule_id", "http_status", "engine_http_status", "source")},
         "request": {key: view.get(key) for key in ("model", "max_tokens", "cache_isolation")},
         "policy": {"profile": view.get("policy_profile")},
         "delivery": _d(view.get("delivery")),

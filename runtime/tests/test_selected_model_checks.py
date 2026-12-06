@@ -22,9 +22,10 @@ def test_actual_owned_policy_transition_and_same_actor(tmp_path, monkeypatch):
         ("before", before_dir, "test-model", before_path),
         ("after", after_dir, "replacement-model", after_path),
     ]:
-        with owned_stack(directory, allowed_model=allowed) as (url, inference, viewer):
+        with owned_stack(directory, allowed_model=allowed) as (url, inference, viewer, exporter):
             monkeypatch.setenv("BYUL_TEST_INFERENCE", inference)
             monkeypatch.setenv("BYUL_TEST_VIEWER", viewer)
+            monkeypatch.setenv("RUNTIME_EVIDENCE_EXPORT_TOKEN", exporter)
             args = [
                 "lifecycle",
                 "--gateway-url",
@@ -49,7 +50,7 @@ def test_actual_owned_policy_transition_and_same_actor(tmp_path, monkeypatch):
         assert all(c["result"] == "passed" for c in value["cases"]), {
             c["id"]: c["facts"] for c in value["cases"] if c["result"] != "passed"
         }
-        assert inference not in output.read_text() and viewer not in output.read_text()
+        assert all(secret not in output.read_text() for secret in (inference, viewer, exporter))
     after = json.loads(after_path.read_text())
     transition = next(c for c in after["cases"] if c["id"] == "MODEL-RETIREMENT-TRANSITION")
     assert transition["facts"]["policy_changed"] is True
@@ -62,12 +63,12 @@ def test_unchanged_allowed_model_is_not_retirement(tmp_path):
     directory = tmp_path / "stack"
     directory.mkdir()
     before_path = tmp_path / "before.json"
-    with owned_stack(directory) as (url, inference, viewer):
-        before = checks.model_phase(url, None, "test-model", "replacement-model", inference, viewer, "before")
+    with owned_stack(directory) as (url, inference, viewer, exporter):
+        before = checks.model_phase(url, None, "test-model", "replacement-model", inference, viewer, "before", exporter=exporter)
         before["mode"] = "lifecycle"
         before_path.write_text(json.dumps(before))
         after = checks.model_phase(
-            url, None, "test-model", "replacement-model", inference, viewer, "after", before_report=before_path
+            url, None, "test-model", "replacement-model", inference, viewer, "after", before_report=before_path, exporter=exporter
         )
     assert next(c for c in after["cases"] if c["id"] == "MODEL-RETIREMENT-TRANSITION")["result"] == "failed"
 

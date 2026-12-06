@@ -809,7 +809,9 @@ class RequestFlow:
                     engine_error(
                         503,
                         "BACKEND_CREDENTIAL_INVALID",
-                        "backend credential is invalid or stored with unsafe permissions",
+                        "backend credential file has unsafe permissions"
+                        if self._backend.credential_status == "insecure_file"
+                        else "backend credential cannot be used as an HTTP header value",
                         decision,
                         source="gateway",
                     ),

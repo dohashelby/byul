@@ -603,9 +603,9 @@ class AttributionHardeningTests(unittest.TestCase):
                                 "request_id": f"chatcmpl-{req_io}",
                                 "gateway_request_id": req_io,
                                 "start_wall": _iso(base, 2.0),
-                                "end_wall": _iso(base, 4.0),
+                                "end_wall": _iso(base, 3.6),
                                 "start_mono_ns": 1_000_000_000,
-                                "end_mono_ns": 3_000_000_000,  # 2000ms elapsed
+                                "end_mono_ns": 2_600_000_000,  # 1600ms elapsed
                                 "cpu_ns": 5_000_000,  # 5ms CPU (I/O wait!)
                             }
                         ),
@@ -614,8 +614,8 @@ class AttributionHardeningTests(unittest.TestCase):
                                 "stage": "grammar_compile",
                                 "request_id": f"chatcmpl-{req_cpu}",
                                 "gateway_request_id": req_cpu,
-                                "start_wall": _iso(base, 2.5),
-                                "end_wall": _iso(base, 2.8),
+                                "start_wall": _iso(base, 3.7),
+                                "end_wall": _iso(base, 4.0),
                                 "start_mono_ns": 1_000_000_000,
                                 "end_mono_ns": 1_300_000_000,  # 300ms elapsed
                                 "cpu_ns": 250_000_000,  # 250ms CPU!
@@ -701,7 +701,7 @@ class AttributionHardeningTests(unittest.TestCase):
         from serving_runtime.cli.incident import DEFAULT_GATEWAY_RECORDS, DEFAULT_OBSERVATION_RECORDS
 
         self.assertEqual(DEFAULT_GATEWAY_RECORDS, "/srv/serving/runtime/data/gateway_records.jsonl")
-        self.assertEqual(DEFAULT_OBSERVATION_RECORDS, "/srv/serving/observation/tetragon.jsonl")
+        self.assertEqual(DEFAULT_OBSERVATION_RECORDS, "/srv/serving/runtime/data/observations.jsonl")
 
         base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as tmpdir:

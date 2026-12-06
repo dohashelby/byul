@@ -55,7 +55,7 @@ def incident_summary(payload):
 
 def request_view_summary(view):
     public = _select(view, (
-        "request_id", "data_origin", "recorded_at", "model", "max_tokens", "backend_kind", "result", "reason_code",
+        "request_id", "data_origin", "recorded_at", "model", "max_tokens", "backend_kind", "result", "reason_code", "rule_id",
         "http_status", "source", "engine_http_status", "stream", "http_start_status", "final_outcome",
         "response_started", "backend_cancel", "policy_profile", "current_session",
         "observation_session_id", "environment", "run_id",

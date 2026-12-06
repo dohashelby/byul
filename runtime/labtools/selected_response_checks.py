@@ -213,7 +213,7 @@ def buffered_close(spec, timeout):
         conn.close()
 
 
-def separation(gateway_url, model, inference, viewer, *, timeout=15):
+def separation(gateway_url, model, inference, viewer, *, timeout=15, exporter=None):
     base = origin(gateway_url)
     status_reply = request("GET", base + "/api/status", token=viewer, timeout=timeout)
     status = document(status_reply) if status_reply.status == 200 else {}
@@ -329,7 +329,7 @@ def separation(gateway_url, model, inference, viewer, *, timeout=15):
             continue
         a, b = rows_a[0], rows_b[0]
         raw = [
-            record_for(base, (row.get("response_headers") or {}).get("x-request-id"), viewer, timeout) for row in (a, b)
+            record_for(base, (row.get("response_headers") or {}).get("x-request-id"), exporter, timeout) for row in (a, b)
         ]
         result = assess_separation(a, b, *markers, *raw, expected_scope=expected_scope)
         result["id"] = "REQ012-" + mode + "-" + str(delay_ms)

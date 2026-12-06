@@ -37,4 +37,3 @@ def serve_requests_list(self, query: str) -> None:
             "detail_level": "summary",
         }
     self._send_json(200, payload)
-

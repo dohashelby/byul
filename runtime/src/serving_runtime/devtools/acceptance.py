@@ -24,7 +24,7 @@ from serving_runtime.devtools.demo_names import DEMO_MODEL_NAME, DEMO_BACKEND_MO
 
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.target.assets import snapshot as snapshot_assets
-from serving_runtime.gateway.auth import CHAT_ROUTE, token_digest
+from serving_runtime.gateway.auth import CHAT_ROUTE, EVIDENCE_EXPORT_ROUTE, token_digest
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.config.config import MVPConfig
@@ -538,13 +538,21 @@ def _run_10(runner: _Runner) -> AcceptanceResult:
 
 
 def _run_11(runner: _Runner) -> AcceptanceResult:
-    runner.start()
+    auth_path = runner.data_dir / "mvp-11-auth.json"
+    _write_s4_auth(auth_path, protect_reads=True, allow_export=True)
+    runner.start(auth_config_path=auth_path)
+    viewer = {"Authorization": f"Bearer {_S4_VIEWER_TOKEN}"}
+    exporter = {"Authorization": f"Bearer {_LOCAL_EXPORT_TOKEN}"}
     prompt = '<script>alert("mvp")</script>'
-    post_status, request_id, _ = runner.post_chat(prompt=prompt)
+    post_status, request_id, _ = runner.post_chat(
+        prompt=prompt, headers={"Authorization": f"Bearer {_S4_INFERENCE_TOKEN}"}
+    )
     final_record = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
-    list_status, listed = runner.get_json("/api/requests?result=ALLOWED")
-    detail_status, detail = runner.get_json(f"/api/requests/{request_id}")
-    evidence_status, _, evidence_body = runner.request("GET", f"/api/requests/{request_id}/evidence")
+    list_status, _, listed = runner.json_request("GET", "/api/requests?result=ALLOWED", headers=viewer)
+    detail_status, _, detail = runner.json_request("GET", f"/api/requests/{request_id}", headers=viewer)
+    evidence_status, _, evidence_body = runner.request(
+        "GET", f"/api/requests/{request_id}/evidence", headers=exporter
+    )
     try:
         evidence = json.loads(evidence_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
@@ -620,20 +628,6 @@ def _wait_for(get_value: Any, *, timeout: float = 3.0) -> Any:
             return value
         wake.wait(0.02)
     return None
-
-
-def _final_record(runner: _Runner, request_id: str) -> dict[str, Any] | None:
-    status, detail = runner.get_json(f"/api/requests/{request_id}")
-    if status != 200:
-        return None
-    return next(
-        (
-            item
-            for item in reversed(detail.get("gateway_records", []))
-            if isinstance(item, dict) and item.get("phase") == "final"
-        ),
-        None,
-    )
 
 
 def _run_s1_01(runner: _Runner) -> AcceptanceResult:
@@ -1247,7 +1241,9 @@ def _run_s2_05(runner: _Runner) -> AcceptanceResult:
 
 
 def _run_s2_06(runner: _Runner) -> AcceptanceResult:
-    runner.start()
+    auth_path = runner.data_dir / "legacy-read-auth.json"
+    _write_s4_auth(auth_path, protect_reads=True, allow_export=True)
+    runner.start(auth_config_path=auth_path)
     old_id = "e" * 32
     JsonlStore(runner.data_dir / "gateway_records.jsonl").append(
         {
@@ -1260,8 +1256,11 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
             "delivery": {},
         }
     )
-    _, old_detail = runner.get_json(f"/api/requests/{old_id}")
-    old_schema = old_detail.get("gateway_records", [{}])[0].get("policy", {}).get("schema_version")
+    old_status, _, old_detail = runner.json_request(
+        "GET", f"/api/requests/{old_id}/evidence", headers={"Authorization": f"Bearer {_LOCAL_EXPORT_TOKEN}"}
+    )
+    old_records = old_detail.get("gateway_records", [])
+    old_policy = old_records[0].get("policy", {}) if old_records else {}
     blocker = runner.data_dir / "s2-history-blocker"
     blocker.write_text("x", encoding="utf-8")
     runner.start_gateway(_EXAMPLE_POLICY, data_dir=blocker / "sub")
@@ -1269,13 +1268,18 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
     history_state = failed_policy.get("history_storage", {}).get("state")
     runner.start_gateway(_EXAMPLE_POLICY, data_dir=runner.data_dir)
     regular_status, regular_id, _ = runner.post_chat()
-    passed = old_schema is None and history_state == "error" and regular_status == 200
+    passed = (
+        old_status == 200 and old_detail.get("request_id") == old_id
+        and "schema_version" in old_policy and old_policy["schema_version"] is None
+        and history_state == "error" and regular_status == 200
+    )
     return AcceptanceResult(
         "S2-06",
         "schema_version 없는 과거 기록 조회·이력 저장 실패·정상 data_dir 재시작",
         "과거 필드 None, 저장 상태 error, 기존 일반 요청 200",
         {
-            "old_schema_version": old_schema,
+            "legacy_request_http": old_status,
+            "old_schema_version": old_policy.get("schema_version"),
             "history_storage_state": history_state,
             "regular_http": regular_status,
         },
@@ -1284,10 +1288,11 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
     )
 
 
-def _s3a_final(runner: _Runner, request_id: str | None) -> dict[str, Any] | None:
+def _final_record(runner: _Runner, request_id: str | None) -> dict[str, Any] | None:
     if request_id is None:
         return None
-    records, _ = JsonlStore(runner.data_dir / "gateway_records.jsonl").read_all()
+    data_dir = Path(runner.gateway.config.data_dir) if runner.gateway else runner.data_dir
+    records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
     return next(
         (
             record
@@ -1317,7 +1322,7 @@ def _run_s3a_01(runner: _Runner) -> AcceptanceResult:
     status, request_id, body = runner.post_chat()
     _, detail = runner.get_json(f"/api/requests/{request_id}")
     receipt = runner.fake_backend.requests[-1] if runner.fake_backend.requests else {}
-    final = _s3a_final(runner, request_id) or {}
+    final = _final_record(runner, request_id) or {}
     passed = (
         status == 200
         and body.get("model") == DEMO_BACKEND_MODEL_NAME
@@ -1376,7 +1381,7 @@ def _run_s3a_02(runner: _Runner) -> AcceptanceResult:
         http_status = response.status
     finally:
         connection.close()
-    final = _wait_for(lambda: _s3a_final(runner, request_id))
+    final = _wait_for(lambda: _final_record(runner, request_id))
     passed = (
         http_status == 200
         and bool(first)
@@ -1481,7 +1486,7 @@ def _run_s3a_04(runner: _Runner) -> AcceptanceResult:
     truncated_status, truncated_id, _ = runner.post_chat(stream=True)
     if truncated_id:
         request_ids.append(truncated_id)
-    truncated_final = _wait_for(lambda: _s3a_final(runner, truncated_id))
+    truncated_final = _wait_for(lambda: _final_record(runner, truncated_id))
     passed = (
         all(item["http"] == item["expected"][0] and item["code"] == item["expected"][1] for item in observed.values())
         and observed["http_400"]["result"] == "ENGINE_REJECTED"
@@ -1884,10 +1889,11 @@ def _run_sgl_02(runner: _Runner) -> AcceptanceResult:
 
 _S4_INFERENCE_TOKEN = "s4-inference-token-acceptance-0001"
 _S4_VIEWER_TOKEN = "s4-viewer-token-acceptance-000001"
+_LOCAL_EXPORT_TOKEN = "local-mvp-11-export-token"
 _S4_WRONG_TOKEN = "s4-wrong-token-acceptance-0000001"
 
 
-def _write_s4_auth(path: Path, *, protect_reads: bool = False) -> None:
+def _write_s4_auth(path: Path, *, protect_reads: bool = False, allow_export: bool = False) -> None:
     route_roles: dict[str, list[str]] = {CHAT_ROUTE: ["inference"]}
     if protect_reads:
         route_roles["GET /api/*"] = ["viewer"]
@@ -1909,6 +1915,13 @@ def _write_s4_auth(path: Path, *, protect_reads: bool = False) -> None:
         ],
         "route_roles": route_roles,
     }
+    if allow_export:
+        route_roles[EVIDENCE_EXPORT_ROUTE] = ["evidence_exporter"]
+        document["principals"].append({
+            "principal_id": "mvp-11-exporter",
+            "roles": ["evidence_exporter"],
+            "token_sha256": token_digest(_LOCAL_EXPORT_TOKEN),
+        })
     path.write_text(json.dumps(document), encoding="utf-8")
 
 

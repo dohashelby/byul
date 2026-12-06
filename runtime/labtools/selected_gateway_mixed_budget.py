@@ -104,7 +104,7 @@ def validate(cfg):
     return refs
 
 
-def run(gateway, model, token_a, token_b, viewer, cfg):
+def run(gateway, model, token_a, token_b, viewer, cfg, *, exporter=None):
     refs = validate(cfg)
     if not all((token_a, token_b, viewer)) or token_a == token_b:
         raise ValueError("distinct inference credentials required")
@@ -169,7 +169,7 @@ def run(gateway, model, token_a, token_b, viewer, cfg):
         # Reuse unique/context-stable producer intervals; export no request bodies.
         if raw.get("state") != "observed" or raw.get("context_stable") is not True:
             return None
-        reply = request("GET", base + "/api/requests/" + raw["request_id"], token=viewer, timeout=remaining())
+        reply = request("GET", base + "/api/requests/" + raw["request_id"] + "/evidence", token=exporter, timeout=remaining())
         if reply.status != 200:
             return None
         rows = document(reply).get("gateway_records")
@@ -268,7 +268,7 @@ def run(gateway, model, token_a, token_b, viewer, cfg):
                     for c in choices
                 )
             )
-        raw = record_for(base, rid, viewer, remaining())
+        raw = record_for(base, rid, exporter, remaining())
         good = (
             http == 200
             and normal_shape
@@ -327,7 +327,7 @@ def run(gateway, model, token_a, token_b, viewer, cfg):
             b = normal(label + "-B")
             rows = pending.result()
         raws = [
-            record_for(base, (r.get("response_headers") or {}).get("x-request-id"), viewer, remaining()) for r in rows
+            record_for(base, (r.get("response_headers") or {}).get("x-request-id"), exporter, remaining()) for r in rows
         ]
         observed["gateway_interval_overlap"] = actual_overlap(b, raws)
         observed["observed"] = observed["observed"] and observed["gateway_interval_overlap"]["verified"]
@@ -497,6 +497,7 @@ def main():
     out = Path(a.out).absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     try:
+        exporter = os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN")
         raw = bounded(a.config)
         cfg = json.loads(raw)
         fd = os.open(out / "CONFIG.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -509,8 +510,11 @@ def main():
             os.environ[a.inference_b_env],
             os.environ[a.viewer_env],
             cfg,
+            exporter=exporter,
         )
         result["config_sha256"] = hashlib.sha256(raw).hexdigest()
+        if exporter and exporter in json.dumps(result, ensure_ascii=False):
+            raise ValueError("exporter credential present in result")
         fd = os.open(out / "helper.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)

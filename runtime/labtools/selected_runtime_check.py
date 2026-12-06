@@ -1078,6 +1078,7 @@ def main(argv=None):
             if not token:
                 parser.error("inference token environment value is missing")
             if args.mode in ("requests", "separation", "lifecycle"):
+                exporter = os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN")
                 if args.mode == "requests":
                     from labtools.selected_request_checks import request_matrix
 
@@ -1088,12 +1089,14 @@ def main(argv=None):
                         token,
                         os.environ.get(args.viewer_token_env),
                         timeout=args.timeout,
+                        exporter=exporter,
                     )
                 elif args.mode == "separation":
                     from labtools.selected_response_checks import separation
 
                     result = separation(
-                        args.gateway_url, args.model, token, os.environ.get(args.viewer_token_env), timeout=args.timeout
+                        args.gateway_url, args.model, token, os.environ.get(args.viewer_token_env),
+                        timeout=args.timeout, exporter=exporter
                     )
                 else:
                     from labtools.selected_model_checks import model_phase
@@ -1109,9 +1112,10 @@ def main(argv=None):
                         timeout=args.timeout,
                         before_report=args.before_report,
                         backend_config=args.backend_config,
+                        exporter=exporter,
                     )
                 encoded = json.dumps(result)
-                if any(value and value in encoded for value in (token, os.environ.get(args.viewer_token_env))):
+                if any(value and value in encoded for value in (token, os.environ.get(args.viewer_token_env), exporter)):
                     raise ValueError("SELECTED_CREDENTIAL_EXPORT_BLOCKED")
                 result["gpu_execution_verified"] = False
             else:

@@ -123,6 +123,7 @@ class QueryService:
             ),
             "result": result,
             "reason_code": decision.get("reason_code"),
+            "rule_id": decision.get("rule_id"),
             "http_status": decision.get("http_status") if final is not None else None,
             "source": decision.get("source"),
             "engine_http_status": decision.get("engine_http_status"),

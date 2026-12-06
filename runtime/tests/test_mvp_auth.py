@@ -95,6 +95,23 @@ def chat(model: str = "test-model") -> bytes:
     )
 
 
+EVIDENCE_TEST_TOKEN = "fixture-independent-exporter-token"
+
+
+def write_evidence_auth_fixture(directory):
+    document = auth_document(route_roles={
+        CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"],
+        "GET /api/requests/*/evidence": ["evidence_exporter"],
+    })
+    document["principals"].append({
+        "principal_id": "fixture-exporter", "roles": ["evidence_exporter"],
+        "token_sha256": token_digest(EVIDENCE_TEST_TOKEN),
+    })
+    path = directory / "evidence-auth.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
 class TempFiles:
     def write_json(self, name: str, document: object) -> Path:
         path = Path(self.temporary.name) / name

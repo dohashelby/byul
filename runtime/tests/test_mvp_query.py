@@ -123,6 +123,9 @@ class QueryServiceTests(unittest.TestCase):
         self.assertEqual(len(detail["engine_receipts"]), 1)
 
 
+from test_mvp_auth import EVIDENCE_TEST_TOKEN, INFERENCE_TOKEN, VIEWER_TOKEN, write_evidence_auth_fixture
+
+
 class QueryHttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -133,11 +136,13 @@ class QueryHttpTests(unittest.TestCase):
         except PermissionError as error:
             self.skipTest(f"local sockets are unavailable: {error}")
         self.addCleanup(self.engine.stop)
+        self.evidence_auth_path = write_evidence_auth_fixture(self.data_dir)
         self.gateway = self.start_gateway(load_policy(EXAMPLE_POLICY))
 
     def start_gateway(self, policy_state, data_dir: Path | None = None) -> GatewayApp:
         config = MVPConfig(
             gateway_port=0,
+            auth_config_path=str(self.evidence_auth_path),
             engine_port=0,
             policy_path=str(EXAMPLE_POLICY),
             data_dir=str(data_dir or self.data_dir),
@@ -155,8 +160,9 @@ class QueryHttpTests(unittest.TestCase):
         return f"http://{host}:{port}{path}"
 
     def get(self, path: str) -> tuple[int, object, bytes]:
+        token = EVIDENCE_TEST_TOKEN if path.endswith("/evidence") else VIEWER_TOKEN
         try:
-            response = urlopen(self.url(path), timeout=2)
+            response = urlopen(Request(self.url(path), headers={"Authorization": "Bearer " + token}), timeout=2)
         except HTTPError as error:
             with closing(error):
                 return error.code, error.headers, error.read()
@@ -172,7 +178,7 @@ class QueryHttpTests(unittest.TestCase):
             }
         ).encode("utf-8")
         request = Request(
-            self.url("/v1/chat/completions"), data=body, headers={"Content-Type": "application/json"}, method="POST"
+            self.url("/v1/chat/completions"), data=body, headers={"Content-Type": "application/json", "Authorization": "Bearer " + INFERENCE_TOKEN}, method="POST"
         )
         try:
             response = urlopen(request, timeout=2)
@@ -265,7 +271,7 @@ class QueryHttpTests(unittest.TestCase):
         blocker = self.data_dir / "not-a-directory"
         blocker.write_text("x", encoding="utf-8")
         gateway = self.start_gateway(load_policy(EXAMPLE_POLICY), data_dir=blocker / "sub")
-        with closing(urlopen(self.url("/api/status", gateway), timeout=2)) as response:
+        with closing(urlopen(Request(self.url("/api/status", gateway), headers={"Authorization": "Bearer " + VIEWER_TOKEN}), timeout=2)) as response:
             status = json.loads(response.read())
         self.assertEqual(status["record_store"]["state"], "error")
         self.assertFalse(status["record_store"]["ok"])

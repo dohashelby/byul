@@ -194,6 +194,37 @@ class BlockBHttpTests(AuthHttpBase):
             except HTTPError as error:
                 with closing(error):
                     self.assertEqual(error.code, expected)
+        from serving_runtime.observation.store import JsonlStore
+
+        event_key = "e" * 64
+        JsonlStore(self.data_dir / "observations.jsonl").append({
+            "event_key": event_key, "source": "tetragon", "kind": "process_exec",
+            "observed_at": "2026-12-06T00:00:00+00:00",
+            "process": {"pid": 42}, "pod": {"name": "fixture"},
+        })
+
+        def observation(path, token):
+            try:
+                request = Request(self.url(path), headers={"Authorization": "Bearer " + token})
+                with urlopen(request, timeout=3) as response:
+                    return response.status, json.load(response)
+            except HTTPError as error:
+                with closing(error):
+                    return error.code, json.load(error)
+
+        route = "/api/observations"
+        status, summary = observation(route, VIEWER_TOKEN)
+        self.assertEqual(status, 200)
+        explained, = summary["observations"]
+        self.assertEqual(explained["event_key"], event_key)
+        self.assertFalse({"process", "identity", "pod", "binary", "request_attribution"} & explained.keys())
+        for token in (INFERENCE_TOKEN, VIEWER_TOKEN):
+            self.assertEqual(observation(route + "/evidence", token)[0], 403)
+        status, complete = observation(route + "/evidence", exporter)
+        self.assertEqual(status, 200)
+        raw, = complete["observations"]
+        self.assertEqual((raw["event_key"], raw["process"]["pid"]), (event_key, 42))
+
         journal = (self.data_dir / "gateway_records.jsonl").read_bytes()
         self.assertEqual(record["request_id"], request_id)
         self.assertIn(request_id.encode(), journal)

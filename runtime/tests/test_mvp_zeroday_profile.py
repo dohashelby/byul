@@ -372,6 +372,9 @@ class ZerodayRelayPayloadTests(PolicyFileMixin, unittest.TestCase):
         self.assertEqual(sorted(relayed), ["max_tokens", "messages", "model", "stream"])
 
 
+from test_mvp_auth import EVIDENCE_TEST_TOKEN, INFERENCE_TOKEN, VIEWER_TOKEN, write_evidence_auth_fixture
+
+
 class ZerodayGatewayHttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -386,6 +389,7 @@ class ZerodayGatewayHttpTests(unittest.TestCase):
         backend_path.write_text(json.dumps(backend_document(self.fake.base_url)), encoding="utf-8")
         config = MVPConfig(
             gateway_port=0,
+            auth_config_path=str(write_evidence_auth_fixture(self.directory)),
             backend="vllm",
             backend_config_path=str(backend_path),
             policy_path=str(ZERODAY_POLICY),
@@ -410,7 +414,7 @@ class ZerodayGatewayHttpTests(unittest.TestCase):
         request = Request(
             self.url("/v1/chat/completions"),
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + INFERENCE_TOKEN},
             method="POST",
         )
         try:
@@ -421,7 +425,8 @@ class ZerodayGatewayHttpTests(unittest.TestCase):
                 return error.code, dict(error.headers), error.read()
 
     def get(self, path: str) -> bytes:
-        with urlopen(self.url(path), timeout=3) as response:
+        token = EVIDENCE_TEST_TOKEN if path.endswith("/evidence") else VIEWER_TOKEN
+        with urlopen(Request(self.url(path), headers={"Authorization": "Bearer " + token}), timeout=3) as response:
             return response.read()
 
     def wait_for_final(self, request_id: str):

@@ -31,6 +31,7 @@ import test_target_policy_selection as selection_case
 CHECK = "CHK-REQ-008"
 PACK_PATH = Path(__file__).resolve().parents[2] / "update/packs/PACK-BASELINE"
 VIEWER = "fixture-e1-viewer-001"
+EXPORTER = "fixture-e1-exporter-001"
 INFERENCE = "fixture-e1-inference-001"
 
 
@@ -153,8 +154,9 @@ def test_two_target_guarded_deploy_and_restore_matrix():
         auth = write(root / "auth.json", {
             "schema_version": "runtime-auth/1.0", "auth_ref": "test-guard-matrix",
             "principals": [{"principal_id": role, "roles": [role], "token_sha256": token_digest(token)}
-                           for role, token in (("viewer", VIEWER), ("inference", INFERENCE))],
-            "route_roles": {READ_API_ROUTE: ["viewer"], CHAT_ROUTE: ["inference"]},
+                           for role, token in (("viewer", VIEWER), ("inference", INFERENCE), ("evidence_exporter", EXPORTER))],
+            "route_roles": {READ_API_ROUTE: ["viewer"], CHAT_ROUTE: ["inference"],
+                            "GET /api/requests/*/evidence": ["evidence_exporter"]},
         })
         (root / "auth.json").chmod(0o600)
         tokens = root / "tokens.env"
@@ -248,7 +250,7 @@ def test_two_target_guarded_deploy_and_restore_matrix():
 
         def evidence(engine, request_id):
             url = f"{address(engine)}/api/requests/{request_id}/evidence"
-            with urlopen(Request(url, headers={"Authorization": f"Bearer {VIEWER}"}), timeout=5) as response:
+            with urlopen(Request(url, headers={"Authorization": f"Bearer {EXPORTER}"}), timeout=5) as response:
                 return json.load(response)
 
         for engine, other in (("vllm", "sglang"), ("sglang", "vllm")):

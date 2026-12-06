@@ -21,6 +21,7 @@ from guard.runtime.kubernetes_binding import validate_container_binding, verify_
 from guard.store import Store
 from guard_sglang.req08_campaign import Req08OwnedDeployments, Req08SideDeployment, execute_req08_env_s_campaign
 from guard_sglang.req08_field import _scope
+from guard_sglang.req08_gateway_deployment import Req08GatewayPostcheckFailed
 from guard_sglang.req08_kubernetes_deployment import Req08KubernetesDeployments
 from guard_sglang.req08_run import prepare_req08_run
 from guard_sglang.req08_timing import ENGINE_READY_TIMEOUT_S
@@ -116,9 +117,89 @@ def delete_created(obj):
         return
     if current["metadata"]["uid"] != obj["metadata"]["uid"]:
         raise ValueError("test object replaced before cleanup")
-    kubectl("delete", kind, name, "--wait=true", "--timeout=75s", "-o", "json", timeout=84)
+    kubectl("delete", kind, name, "--wait=false", "-o", "json", timeout=18)
+    if kind == "pod":
+        try:
+            kubectl("wait", "--for=delete", "pod/" + name, "--timeout=90s", timeout=98)
+        except ValueError:
+            if kubectl("get", kind, name, "--ignore-not-found", "-o", "json", allow_missing=True) is not None:
+                raise
     if kubectl("get", kind, name, "--ignore-not-found", "-o", "json", allow_missing=True) is not None:
         raise ValueError("test object cleanup unconfirmed")
+
+
+_GATEWAY_STATUS_FIELDS = {
+    "gateway_status", "engine_healthy", "policy_active", "record_store_ok", "target_hold_absent",
+    "target_verification", "target_collector", "auth_ok", "cache_ready",
+}
+
+
+def gateway_failure_original(root, side, selected, error, *, call=subprocess.run, get=kubectl):
+    """Retain bounded Gateway failure facts before the selected Pod is removed."""
+    expected = selected["req08_gateway"]["binding"]
+    result = {"schema": "guard-sglang-req08-gateway-failure/1", "side": side,
+              "selected_pod": expected["pod"], "selected_uid": expected["pod_uid"],
+              "selected_container_id": expected["container_id"],
+              "selected_restart_count": expected["restart_count"],
+              "primary_error": type(error).__name__, "postcheck_error": None,
+              "pod": None, "logs": {}}
+    if isinstance(error, Req08GatewayPostcheckFailed):
+        result["primary_error"] = type(error.original_error).__name__
+        result["postcheck_error"] = type(error.postcheck_error).__name__
+    try:
+        pod = get("get", "pod", expected["pod"], "-o", "json", timeout=12)
+        status = pod.get("status") or {}
+        states = [row for row in status.get("containerStatuses", [])
+                  if row.get("name") == expected["container"]]
+        state = states[0] if len(states) == 1 else {}
+        current = state.get("state") or {}
+        last = state.get("lastState") or {}
+        result["pod"] = {
+            "uid": (pod.get("metadata") or {}).get("uid"),
+            "uid_matches_selected": (pod.get("metadata") or {}).get("uid") == expected["pod_uid"],
+            "deleting": (pod.get("metadata") or {}).get("deletionTimestamp") is not None,
+            "phase": status.get("phase"), "ready": state.get("ready") is True,
+            "container_id_matches_selected": state.get("containerID") == expected["container_id"],
+            "restart_count": state.get("restartCount"),
+            "running": "running" in current,
+            "waiting_reason": (current.get("waiting") or {}).get("reason"),
+            "terminated_reason": (current.get("terminated") or {}).get("reason"),
+            "terminated_exit_code": (current.get("terminated") or {}).get("exitCode"),
+            "last_terminated_reason": (last.get("terminated") or {}).get("reason"),
+            "last_terminated_exit_code": (last.get("terminated") or {}).get("exitCode"),
+        }
+    except Exception:
+        result["pod"] = {"read": "unavailable"}
+    for previous in (False, True):
+        label = "previous" if previous else "current"
+        try:
+            argv = ["kubectl", "--namespace=" + NS, "logs", "pod/" + expected["pod"],
+                    "--container=" + expected["container"], "--tail=100", "--limit-bytes=8192"]
+            if previous:
+                argv.append("--previous")
+            read = call(argv, capture_output=True, timeout=12)
+            body = read.stdout[:8192]
+            markers = []
+            for line in body.splitlines():
+                if b"SGLANG_REQ08_GATEWAY_STATUS:" in line:
+                    encoded = line.split(b"SGLANG_REQ08_GATEWAY_STATUS:", 1)[1]
+                    try:
+                        value = json.loads(encoded)
+                        if type(value) is dict and set(value) == _GATEWAY_STATUS_FIELDS:
+                            markers.append({"kind": "readiness", "value": value})
+                    except (UnicodeDecodeError, ValueError):
+                        pass
+                if b"SGLANG_REQ08_GATEWAY_START_UNAVAILABLE:" in line:
+                    encoded = line.split(b"SGLANG_REQ08_GATEWAY_START_UNAVAILABLE:", 1)[1]
+                    if re.fullmatch(rb"[a-z]+:[A-Z0-9_]{3,100}", encoded):
+                        markers.append({"kind": "startup", "code": encoded.decode("ascii")})
+            result["logs"][label] = {"read_ok": read.returncode == 0,
+                                     "captured_bytes": len(body), "sha256": sha256(body).hexdigest(),
+                                     "markers": markers[-4:]}
+        except Exception:
+            result["logs"][label] = {"read_ok": False, "markers": []}
+    write_json(root / "evidence" / f"{side}-gateway-failure.json", result)
+    return result
 
 
 def probe_binding(obj, run):
@@ -225,7 +306,14 @@ def run(root, trial):
                 if current["kubernetes"]["engine"]["node"] != WORKER or current["req08_gateway"]["binding"]["node"] != WORKER:
                     raise ValueError("selected workloads did not land on the scoped L4")
                 preserve(side=side, kind="selected-target", raw=canonical_json(current))
-                yield current
+                try:
+                    yield current
+                except Exception as error:
+                    try:
+                        gateway_failure_original(root, side, current, error)
+                    except Exception:
+                        pass  # The original failure remains primary if evidence capture is unavailable.
+                    raise
         for role, original in orig.items():
             live = kubectl("get", "deployment", "serving-" + role, "-o", "json")
             if live["metadata"]["uid"] != original["metadata"]["uid"] or live["spec"] != original["spec"]:

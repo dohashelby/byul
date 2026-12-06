@@ -25,6 +25,16 @@ _EXPECTED = {"environment", "run_id", "target_id", "runtime_policy_sha256", "pri
 _HASH = re.compile(r"[a-f0-9]{64}")
 
 
+class Req08GatewayPostcheckFailed(RuntimeError):
+    """Keep the failed exec and the later binding failure as separate facts."""
+
+    def __init__(self, operation, original, postcheck):
+        self.operation = operation
+        self.original_error = original
+        self.postcheck_error = postcheck
+        super().__init__("SGLANG_REQ08_GATEWAY_POSTCHECK_FAILED")
+
+
 def _gateway_entry(pins):
     return (r"""import hashlib, os, re, sys
 from pathlib import Path
@@ -181,12 +191,19 @@ class Req08GatewayControl:
             "startup_sha256": self.prepared["start_sha256"], **specific,
         })
         try:
-            return self.routes.base._call([
+            result = self.routes.base._call([
                 "--namespace=" + pod["namespace"], "exec", "-i", pod["pod"], "--container=" + pod["container"],
                 "--", "python3", "-I", "-S", "-c", self.source,
             ], payload=payload, cap=256 * 1024, budget=15)
-        finally:
+        except KubernetesBindingError as original:
+            try:
+                self.routes._verify(require_ready=ready)
+            except (KubernetesBindingError, ValueError) as changed:
+                raise Req08GatewayPostcheckFailed(operation, original, changed) from original
+            raise
+        else:
             self.routes._verify(require_ready=ready)
+            return result
 
     def release(self, store, plan_ref, side, observer, *, expected, preserve):
         env, scopes = bound_req08_observation(store, plan_ref, side, observer)

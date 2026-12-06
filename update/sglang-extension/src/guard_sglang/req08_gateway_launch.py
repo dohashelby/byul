@@ -113,11 +113,13 @@ def _strict_runtime(arguments):
     return bundle, options, tuple(args.observation_feed), MVPConfig
 
 
-def _approved_target(app, selected):
+def _approved_target(app, selected, *, clock=time.monotonic, pause=time.sleep, emit=os.write):
     expected = selected["expected"]
-    until = time.monotonic() + 30
-    while time.monotonic() < until:
+    until = clock() + 30
+    last_status = None
+    while clock() < until:
         status = app.status()
+        last_status = status
         if status.get("status") == "ok":
             current = app._target_record_context()
             policy = status["policy"]
@@ -128,7 +130,28 @@ def _approved_target(app, selected):
                     or any(current.get(k) != v for k, v in selected["engine_target"].items())):
                 raise ValueError("REQ08_GATEWAY_POLICY_OR_ENGINE_CHANGED")
             return current
-        time.sleep(0.2)
+        pause(0.2)
+    # The full Runtime status includes user and policy details. Emit only fixed
+    # readiness fields so the controller can retain the cause before Pod cleanup.
+    if last_status is not None:
+        status = last_status
+        target = status.get("target") or {}
+        projection = {
+            "gateway_status": status.get("status") if status.get("status") in {"ok", "degraded"} else "unknown",
+            "engine_healthy": (status.get("backend") or {}).get("healthy") is True,
+            "policy_active": (status.get("policy") or {}).get("gateway_active") is True,
+            "record_store_ok": (status.get("record_store") or {}).get("ok") is True,
+            "target_hold_absent": target.get("gateway_hold") is None,
+            "target_verification": ((target.get("verification") or {}).get("state")
+                                    if (target.get("verification") or {}).get("state")
+                                    in {"ok", "blocked", "unavailable"} else "unknown"),
+            "target_collector": ((status.get("collectors") or {}).get("target_pods")
+                                 if (status.get("collectors") or {}).get("target_pods")
+                                 in {"ok", "stale", "error", "not_collected"} else "unknown"),
+            "auth_ok": (status.get("auth") or {}).get("state") != "error",
+            "cache_ready": (status.get("cache_isolation") or {}).get("ready") is True,
+        }
+        emit(2, b"SGLANG_REQ08_GATEWAY_STATUS:" + canonical(projection) + b"\n")
     raise ValueError("REQ08_GATEWAY_TARGET_UNREADY")
 
 

@@ -75,6 +75,10 @@ def stage_req08_node(*, side, role, manifest, assets, private, preparation):
         # The parent side mount is established by the existing Environment S node workflow.
         for path in (mounted_assets, mounted_data):
             _directory(Path(path), uid, gid)
+        # OCI creates nested mountpoints after mounting guard-sensor-assets read-only.
+        # Those paths must already exist inside that selected asset mount.
+        for name in ("data", "owned_a_case_permits", "owned_a_membership"):
+            _directory(Path(mounted_assets) / name, uid, gid)
         for name in preparation["stage_data_directories"]:
             if not re.fullmatch(r"(?:req08-startup-)?[a-f0-9]{32}|owned_a_case_permits|owned_a_membership", name):
                 raise ValueError("SGLANG_REQ08_ENGINE_NODE_MOUNT_CHANGED")

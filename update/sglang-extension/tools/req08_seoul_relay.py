@@ -119,7 +119,7 @@ def stop_instances():
     raise TimeoutError("normal shutdown incomplete")
 
 
-def run(trial, package, result, *, reuse=None, gateway_overlay=None):
+def run(trial, package, result, *, reuse=None, gateway_overlay=None, node_overlay=None):
     root = "/var/lib/byul-" + trial
     result.mkdir(mode=0o700)
     status = {"trial": trial, "controller_command": None, "worker_command": None, "stage_acks": []}
@@ -150,6 +150,17 @@ def run(trial, package, result, *, reuse=None, gateway_overlay=None):
             put(CONTROL, destination + ".verified", raw, purpose="stage corrected Gateway overlay")
             checked(CONTROL, [f"mv {destination}.verified {destination}"], "install corrected Gateway overlay")
             status["gateway_overlay_sha256"] = sha256(raw).hexdigest()
+        if node_overlay is not None:
+            raw = node_overlay.read_bytes()
+            if not 0 < len(raw) <= 16384:
+                raise ValueError("selected node stage overlay size invalid")
+            for node in (CONTROL, WORKER):
+                destination = root + "/extension/guard_sglang/req08_node_staging.py"
+                put(node, destination + ".verified", raw, purpose="stage selected node mountpoint fix")
+                checked(node, [f"mv {destination}.verified {destination}",
+                               f"echo '{sha256(raw).hexdigest()}  {destination}' | sha256sum -c -"],
+                        "install selected node mountpoint fix")
+            status["node_overlay_sha256"] = sha256(raw).hexdigest()
         gpu_preflight = checked(CONTROL, [
             "export KUBECONFIG=/etc/kubernetes/admin.conf",
             "for count in $(seq 1 48); do "
@@ -248,6 +259,7 @@ def main():
     parser.add_argument("result", type=Path)
     parser.add_argument("--reuse")
     parser.add_argument("--gateway-overlay", type=Path)
+    parser.add_argument("--node-overlay", type=Path)
     args = parser.parse_args()
     if (re.fullmatch(r"req08-[a-f0-9]{8}", args.trial) is None or args.reuse is not None
             and (re.fullmatch(r"req08-[a-f0-9]{8}", args.reuse) is None or args.reuse == args.trial)):
@@ -258,7 +270,8 @@ def main():
 
     signal.signal(signal.SIGTERM, abort)
     signal.signal(signal.SIGINT, abort)
-    run(args.trial, args.package, args.result, reuse=args.reuse, gateway_overlay=args.gateway_overlay)
+    run(args.trial, args.package, args.result, reuse=args.reuse,
+        gateway_overlay=args.gateway_overlay, node_overlay=args.node_overlay)
 
 
 if __name__ == "__main__":

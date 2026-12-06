@@ -177,6 +177,33 @@ def test_example_gateway_credentials_only_use_the_selected_private_mount(recorde
     assert directories[2].parent == directories[1]
 
 
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_engine_stage_precreates_nested_mountpoints_in_readonly_assets(recorded_plan, monkeypatch, side):
+    from guard_sglang import req08_node_staging
+
+    store, plan, _ = recorded_plan
+    env = store.resolve(plan.inputs.environments[0 if side == "baseline" else 1])
+    raw, entry, _ = workload(env)
+    manifest, assets, private, prepared = req08_campaign.prepare_req08_env_s_deployment(
+        store, plan.ref(), side, rendered_deployment=raw, workload_entry=entry)
+    root = "/srv/serving/guard-env-s/" + prepared["run_id"].removesuffix("-" + side) + "/" + side
+    manifest["spec"]["template"]["spec"]["volumes"] = [
+        {"name": "guard-sensor-assets", "hostPath": {"path": root + "/assets"}},
+        {"name": "guard-sensor-data", "hostPath": {"path": root + "/data"}},
+    ]
+    prepared["deployment_sha256"] = sha256_hex(canonical_json(manifest))
+    directories = []
+    monkeypatch.setattr(req08_node_staging, "os", SimpleNamespace(name="posix", geteuid=lambda: 0))
+    monkeypatch.setattr(req08_node_staging, "_directory", lambda path, *_: directories.append(path))
+    monkeypatch.setattr(req08_node_staging, "_write", lambda *_: None)
+    req08_node_staging.stage_req08_node(
+        side=side, role="engine", manifest=manifest, assets=assets, private=private, preparation=prepared)
+    mounted_assets = next(path for path in directories if path.name == "assets")
+    assert [path.name for path in directories[2:5]] == [
+        "data", "owned_a_case_permits", "owned_a_membership"]
+    assert all(path.parent == mounted_assets for path in directories[2:5])
+
+
 @pytest.mark.skipif(os.name != "posix", reason="existing Runtime private journal is Linux-only")
 def test_selected_publisher_is_installed_before_existing_gateway_starts(tmp_path):
     from serving_runtime.config.config import MVPConfig

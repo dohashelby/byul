@@ -133,3 +133,19 @@ class FreezeReviewTests(unittest.TestCase):
                 thread.join(timeout=2)
                 index.db.close()
             self.assertTrue(done.is_set())
+
+    def test_sqlite_write_failure_reaches_storage_status(self):
+        import sqlite3
+        from unittest.mock import patch
+        from serving_runtime.observation.observation_feed import ObservationFeed, ObservationFeedFailure
+
+        with TemporaryDirectory() as root:
+            data = Path(root)
+            feed = ObservationFeed(kind="hubble", path=data / "input.jsonl", data_dir=data,
+                                   data_origin="real", environment="lab", run_id="test")
+            feed.store.append({"event_key": "retained"})
+            with patch("serving_runtime.observation.observation_feed.EventKeyIndex",
+                       side_effect=sqlite3.OperationalError("unavailable")):
+                with self.assertRaises(ObservationFeedFailure) as error:
+                    feed.collect()
+            self.assertEqual(error.exception.last_value["mode"], "save_failed")

@@ -664,11 +664,12 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             root = Path(tmpdir)
             gw_store = JsonlStore(root / "gateway_records.jsonl")
             eng_store = JsonlStore(root / "engine_records.jsonl")
-            for row in (
+            gateway_rows = (
                 _gw_with_principal(req_norm, "ops-01", "vllm-0", "pod-uid-0")
                 + _gw_with_principal(req_hog1, "attacker-17-1", "vllm-0", "pod-uid-0")
                 + _gw_with_principal(req_hog2, "heavy-02", "vllm-1", "pod-uid-1")
-            ):
+            )
+            for row in sorted(gateway_rows, key=lambda record: record["recorded_at"]):
                 gw_store.append(row)
 
             audit_dir = root / "engine-audit"

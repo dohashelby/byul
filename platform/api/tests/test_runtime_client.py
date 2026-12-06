@@ -76,7 +76,7 @@ def test_runtime_client_sends_only_get(live_client, fake):
     for path in (
         "/api/meta", "/api/overview", "/api/runtime/events", "/api/runtime/requests", "/api/runtime/summary",
         "/api/runtime/status", "/api/runtime/lab-report", "/api/update/revalidation",
-        f"/api/runtime/requests/{DENIED_ID}", f"/api/runtime/requests/{EVIDENCE_ID}/evidence",
+        f"/api/runtime/requests/{DENIED_ID}",
     ):
         assert live_client.get(path).status_code == 200, path
     assert fake.calls, "runtime을 한 번도 부르지 않음"
@@ -86,7 +86,7 @@ def test_runtime_client_sends_only_get(live_client, fake):
     assert {auth for _, _, auth in fake.calls} == {f"Bearer {TOKEN}"}
 
 
-def test_request_export_uses_same_platform_viewer_session_and_gateway_read_token(tmp_path, fake, monkeypatch):
+def test_live_platform_viewer_cannot_export_when_protection_flag_is_unset(tmp_path, fake, monkeypatch):
     real_init = RuntimeClient.__init__
 
     def init(self, base_url, token, **kw):
@@ -117,15 +117,9 @@ def test_request_export_uses_same_platform_viewer_session_and_gateway_read_token
         assert login.json()["user"]["role"] == "viewer"
         assert client.get(detail).status_code == 200
         exported = client.get(download)
-        assert exported.status_code == 200
-        assert exported.headers["Content-Disposition"] == f'attachment; filename="evidence-{EVIDENCE_ID}.json"'
-        assert exported.headers["Cache-Control"] == "no-store"
-        assert exported.json() == fake.evidence[EVIDENCE_ID]
-        assert fake.calls == [
-            ("GET", f"/api/requests/{EVIDENCE_ID}", f"Bearer {TOKEN}"),
-            ("GET", f"/api/requests/{EVIDENCE_ID}/evidence", f"Bearer {TOKEN}"),
-        ]
-        assert TOKEN not in exported.text
+        assert exported.status_code == 403
+        assert exported.json()["detail"]["code"] == "EVIDENCE_EXPORT_FORBIDDEN"
+        assert fake.calls == [("GET", f"/api/requests/{EVIDENCE_ID}", f"Bearer {TOKEN}")]
 
 
 @pytest.mark.parametrize("export_token", [None, TOKEN, "separate-export-token", "rejected-export-token"])
@@ -272,8 +266,8 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert d["evidence_state"] in ("not_received", "unknown")
 
     ev = live_client.get(f"/api/runtime/requests/{EVIDENCE_ID}/evidence")
-    assert ev.status_code == 200 and ev.headers["content-disposition"].startswith("attachment")
-    assert ev.json()["request_id"] == EVIDENCE_ID
+    assert ev.status_code == 503
+    assert ev.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
 
 
 def test_token_never_leaves_the_api(live_client, caplog):

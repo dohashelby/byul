@@ -117,6 +117,18 @@ def test_deferred_assets_remain_stdlib_and_wrong_environment_never_arms(tmp_path
     assert mailbox.ARM not in files and c.monitor is None
 
 
+@pytest.mark.parametrize('name,limit',[('../response-native-ready.json',1024),('unselected.json',1024),
+    (mailbox.READY,128*1024+1),('response-native-'+'a'*64+'.json',512*1024+1)])
+def test_public_private_reader_rejects_unselected_names_and_budgets_before_opening_any_directory(name,limit):
+    class UnusedBase:
+        def _open_directory(self,*args):raise AssertionError('must not open')
+    with pytest.raises(ValueError,match='CONTROL_FILE_SCOPE_REQUIRED'):
+        mailbox.read_metadata(UnusedBase(),'/guard-lifecycle/data/'+'b'*32,name,limit=limit)
+    with pytest.raises(ValueError,match='CONTROL_FILE_SCOPE_REQUIRED'):
+        mailbox.write_metadata(UnusedBase(),'/guard-lifecycle/data/'+'b'*32,name,
+            b'x'*(128*1024+1) if name==mailbox.READY else b'{}')
+
+
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 def test_exact_setup_line_hook_after_native_middleware_never_replaces_original_function_or_exception(tmp_path,version):
     p,boot,c,app,files,read,write,table,old=setup(tmp_path,version)

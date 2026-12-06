@@ -121,7 +121,7 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
             or type(packet['rows']) is not list or len(packet['rows'])>16
             or any(packet[k] is not False for k in ('actual_source_authority_verified','independent_clock_verified','whole_check_verified'))):
         raise ValueError('C_LOG_KUBERNETES_RECEIPT_SCOPE_CHANGED')
-    seen=set();text_bound=set();gaps=[]
+    seen=set();text_bound=set();gaps=[];discarded=[]
     for row in packet['rows']:
         keys={'source_id','source_sha256','preparation_sha256','target_sha256','binding_sha256','window','started_ns','finished_ns',
             'read_state','stdout_sha256','stdout_bytes','source_text_sha256','returncode','source_complete',
@@ -140,16 +140,28 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
         seen.add(row['source_id'])
         if row['read_state']=='SOURCE_READ_RETURNED':
             captures=[c for c in sample['captures'] if c['source']['id']==row['source_id']]
-            if (matches[0]['read_state']!='READ_RETURNED' or row['source_text_sha256']!=matches[0]['text_original_sha256']
+            if (row['window']!=sample['window'] or type(row['stdout_bytes']) is not int or not 0<=row['stdout_bytes']<=MAX_BYTES
+                    or type(row['returncode']) is not int or any(type(row[k]) is not str
+                        or re.fullmatch('[0-9a-f]{64}',row[k]) is None for k in ('stdout_sha256','source_text_sha256'))):
+                raise ValueError('C_LOG_KUBERNETES_READ_ORIGINAL_CHANGED')
+            if matches[0]['read_state']=='READ_BUDGET_EXHAUSTED':
+                # The original outer collector discarded this callback result.
+                # Keep its read receipt as metadata, never invent a retained
+                # source/projection hash join or invalidate the insufficient EVD.
+                if captures or matches[0]['text_original_sha256'] is not None or matches[0]['stderr_text_original_sha256'] is not None:
+                    raise ValueError('C_LOG_KUBERNETES_READ_ORIGINAL_CHANGED')
+                discarded.append(row['source_id'])
+            elif (matches[0]['read_state']!='READ_RETURNED' or row['source_text_sha256']!=matches[0]['text_original_sha256']
                     or len(captures)!=1 or row['stdout_sha256']!=captures[0]['raw_retained_sha256']
                     or row['stdout_bytes']!=captures[0]['raw_retained_bytes'] or row['window']!=captures[0]['window']
                     or row['returncode']!=captures[0]['returncode'] or row['source_complete']!=captures[0]['source_complete']):
                 raise ValueError('C_LOG_KUBERNETES_READ_ORIGINAL_CHANGED')
-            if row['returncode']==0 and row['original_binding_checks_returned'] is True:
+            if row['source_id'] not in discarded and row['returncode']==0 and row['original_binding_checks_returned'] is True:
                 text_bound.add(row['source_id'])
         elif row['read_state']!='SOURCE_READ_UNAVAILABLE' or matches[0]['read_state']!='READ_FAILED_OR_INVALID':
             raise ValueError('C_LOG_KUBERNETES_READ_ORIGINAL_CHANGED')
-        if row['source_complete'] is not True or row['original_binding_checks_returned'] is not True:gaps.append(row['source_id'])
+        if row['source_complete'] is not True or row['original_binding_checks_returned'] is not True or row['source_id'] in discarded:
+            gaps.append(row['source_id'])
     required={s['id'] for s in reads['preparation']['source_inventory'] if s['kind']=='kubernetes_pod_logs' and s['role']=='engine'}
     missing=sorted(required-seen)
     return {**reviewed,'schema':'guard-sglang-kubernetes-log-report-supplement/1','kubernetes_original_sha256':artifact.sha256,
@@ -157,7 +169,8 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
         'selected_target_and_source_text_hashes_correlated':bool(required) and required<=text_bound,
         'required_kubernetes_capture_complete':bool(required) and required<=text_bound and not missing and not gaps,
         'binding_sha256_recomputed_from_target_original':False,
-        'incomplete_source_ids':gaps,'missing_kubernetes_read_source_ids':missing,'whole_check_verified':False}
+        'incomplete_source_ids':gaps,'missing_kubernetes_read_source_ids':missing,
+        'source_result_not_retained_ids':discarded,'whole_check_verified':False}
 
 
 def recipe_files():

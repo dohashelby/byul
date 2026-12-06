@@ -47,7 +47,7 @@ def test_POSIX_private_arm_seal_and_current_process_original_use_real_file_permi
     c=mailbox.DeferredController(boot,api=native._API,base=base,bounded=bounded,make_monitor=make)
     actual=mailbox.DeferredMiddleware(app.app,controller=c)
     def read(name,limit,*,timeout):
-        c.poll_once();raw=c._read(name) if name in {mailbox.READY,mailbox.ARMED,mailbox.DONE,mailbox.ERROR} else (directory/name).read_bytes()
+        c.poll_once();raw=mailbox.read_metadata(base,str(directory),name,limit=limit)
         assert raw is None or len(raw)<=limit
         return raw
     def write(name,raw,*,timeout):mailbox.write_metadata(base,str(directory),name,raw);c.poll_once()

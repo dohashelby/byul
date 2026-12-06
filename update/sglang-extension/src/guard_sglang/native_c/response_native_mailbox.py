@@ -3,7 +3,7 @@
 No network endpoint, engine import, new actor or sender. Actual control files
 must be owned0600 under the existing approved private0700 output directory.
 """
-import hashlib,json,os,stat,threading,time
+import hashlib,json,os,re,stat,threading,time
 from contextlib import contextmanager
 
 READY='response-native-ready.json';ARM='response-native-arm.json';ARMED='response-native-armed.json'
@@ -14,7 +14,41 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def stamp(v):return (v.st_dev,v.st_ino,v.st_uid,v.st_mode,v.st_size,v.st_mtime_ns,v.st_ctime_ns,v.st_nlink)
 
 
+def _filename(name,limit):
+    native=type(name) is str and re.fullmatch(r'response-native-[0-9a-f]{64}\.json',name) is not None
+    if (type(name) is not str or name not in {READY,ARM,ARMED,SEAL,ABORT,DONE,ERROR} and not native
+            or type(limit) is not int or not 0<limit<= (512*1024 if native else 128*1024)):
+        raise ValueError('C_RESPONSE_NATIVE_CONTROL_FILE_SCOPE_REQUIRED')
+
+
+def read_metadata(base,directory,name,*,limit=128*1024):
+    """Bounded original private metadata read; not source-PID authentication.
+
+    Caller must bind directory/name to its existing current target/session.
+    Only a genuinely absent file returns None. Ownership/replacement/read
+    failures remain exceptions; the helper never invents an absent event.
+    """
+    _filename(name,limit);fd=base._open_directory(directory)
+    try:
+        owner=os.fstat(fd)
+        if owner.st_uid!=os.geteuid() or stat.S_IMODE(owner.st_mode)!=0o700:raise ValueError('private_control')
+        try:source=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+        except FileNotFoundError:return None
+        try:
+            before=os.fstat(source)
+            if (not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or stat.S_IMODE(before.st_mode)!=0o600
+                    or before.st_nlink!=1 or not 0<before.st_size<=limit):raise ValueError('private_control')
+            raw=os.read(source,limit+1);after=os.fstat(source);current=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            if len(raw)!=before.st_size or stamp(before)!=stamp(after) or stamp(before)!=stamp(current):raise ValueError('control_changed')
+            return raw
+        finally:os.close(source)
+    finally:os.close(fd)
+
+
 def write_metadata(base,directory,name,raw):
+    _filename(name,128*1024)
+    if name not in {READY,ARM,ARMED,SEAL,ABORT,DONE,ERROR} or type(raw) is not bytes or not 0<len(raw)<=128*1024:
+        raise ValueError('C_RESPONSE_NATIVE_CONTROL_FILE_SCOPE_REQUIRED')
     fd=base._open_directory(directory)
     try:
         owner=os.fstat(fd)
@@ -52,21 +86,7 @@ class DeferredController:
             'producer_authenticated':False,'independent_clock_verified':False,'whole_check_verified':False}
 
     def _read(self,name):
-        fd=self.base._open_directory(self.b['output_directory'])
-        try:
-            owner=os.fstat(fd)
-            if owner.st_uid!=os.geteuid() or stat.S_IMODE(owner.st_mode)!=0o700:raise ValueError('private_control')
-            try:source=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
-            except FileNotFoundError:return None
-            try:
-                before=os.fstat(source)
-                if (not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or stat.S_IMODE(before.st_mode)!=0o600
-                        or before.st_nlink!=1 or not 0<before.st_size<=128*1024):raise ValueError('private_control')
-                raw=os.read(source,128*1024+1);after=os.fstat(source);current=os.stat(name,dir_fd=fd,follow_symlinks=False)
-                if len(raw)!=before.st_size or stamp(before)!=stamp(after) or stamp(before)!=stamp(current):raise ValueError('control_changed')
-                return raw
-            finally:os.close(source)
-        finally:os.close(fd)
+        return read_metadata(self.base,self.b['output_directory'],name)
 
     def _write(self,name,raw):
         return write_metadata(self.base,self.b['output_directory'],name,raw)

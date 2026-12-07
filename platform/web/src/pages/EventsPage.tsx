@@ -4,18 +4,20 @@ import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useResults, useRuntimeEvents } from "../api/hooks";
 import type { RuntimeEvent } from "../api/types";
-import { OriginBadge, OutcomeBadge } from "../components/Badges";
+import { OriginBadge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
 import { DetailPanel, KeyValue } from "../components/DetailPanel";
 import { JsonView } from "../components/JsonView";
 import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
-import { ChartCard, EVENT_SERIES, TimeBars, eventKey, type EventKey } from "../components/StackedBars";
+import { ChartCard, TimeBars, eventKey, type EventKey } from "../components/StackedBars";
 import { Short, Time, Value } from "../components/Value";
 import { CATEGORY, OUTCOME, PHASE, SOURCE, label } from "../lib/labels";
 import { countBy, matchesTarget, useEnvTarget } from "../lib/filters";
 import { bucketize, inRange } from "../lib/time";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import p from "./pages.module.css";
+import rt from "./runtime/runtime.module.css";
+import { isPolicyDenied, RuntimeBadge, RuntimeOutcomeBadge, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { sameEventContext } from "../lib/eventScope";
 import { attributionCountsText, attributionReason, candidateLabel, eventRequestAttribution } from "../lib/tetragonAttribution";
@@ -54,7 +56,7 @@ const columns: Column<RuntimeEvent>[] = [
   { id: "occurred_at", header: "발생 시각", cell: (e) => <Time iso={e.occurred_at} />, sort: (e) => e.occurred_at },
   { id: "source", header: "출처", cell: (e) => label(SOURCE, e.source), sort: (e) => e.source },
   { id: "category", header: "분류", cell: (e) => label(CATEGORY, e.category), sort: (e) => e.category },
-  { id: "outcome", header: "결과", cell: (e) => <OutcomeBadge outcome={e.outcome} />, sort: (e) => e.outcome },
+  { id: "outcome", header: "결과", cell: (e) => <RuntimeOutcomeBadge outcome={e.outcome} />, sort: (e) => e.outcome },
   { id: "rule_ref", header: "규칙", cell: (e) => <Value v={e.rule_ref} mono />, sort: (e) => e.rule_ref, hidden: true },
   { id: "phase", header: "단계", cell: (e) => <Value v={e.phase ? label(PHASE, e.phase) : null} />, sort: (e) => e.phase },
   { id: "target", header: "대상", cell: (e) => <Value v={target(e)} mono />, sort: (e) => target(e), hidden: true },
@@ -86,7 +88,7 @@ export function EventsPage() {
       <Query q={q}>
         {(data) => (
           <>
-            <PageHead title="runtime 사건" />
+            <PageHead title="사건 로그" />
             <EventWindowNote data={data} />
             {filters.check && <p className="small muted">관련 점검 {filters.check} · <button type="button" onClick={() => patch({ check: null })}>필터 해제</button></p>}
             <ChartCard
@@ -156,7 +158,7 @@ export function EventsPage() {
                   </div>
                 ))}
             </div>
-            <InvalidRows items={data.invalid} what="runtime 사건" />
+            <InvalidRows items={data.invalid} what="사건 로그" />
           </>
         )}
       </Query>
@@ -182,10 +184,16 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const attribution = e.source === "tetragon" ? eventRequestAttribution(e.native.record, exporter) : undefined;
 
+  const kind = e.observation?.kind;
+  const subject = kind === "process_exec" ? "프로세스 실행"
+    : kind === "process_exit" ? "프로세스 종료"
+    : kind === "file_access" ? "파일 접근" : label(CATEGORY, e.category);
+  const title = [subject + " " + (isPolicyDenied(e) ? "차단" : (OUTCOME[e.outcome]?.label ?? "판정 미기록")), e.rule_ref ?? e.observation?.rule_id]
+    .filter(Boolean).join(" · ");
   return (
     <DetailPanel
       inline
-      title={<OutcomeBadge outcome={e.outcome} />}
+      title={title}
       subtitle={<span className="mono">{e.event_id}</span>}
       onClose={onClose}
       tabs={[
@@ -193,56 +201,48 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
           id: "overview",
           label: "개요",
           content: (
-            <KeyValue
-              items={[
-                ["발생 시각", <Time iso={e.occurred_at} />],
-                ["기록 시각", <Time iso={e.recorded_at} />],
-                ["출처", label(SOURCE, e.source)],
-                ["분류", label(CATEGORY, e.category)],
-                ["결과", <OutcomeBadge outcome={e.outcome} />],
-                ["집행 주체", <Value v={e.enforcer} />],
-                ["규칙", <Value v={e.rule_ref} mono />],
-                ["단계", <Value v={e.phase ? label(PHASE, e.phase) : null} />],
-                ["대상", <Value v={e.target_ref} mono />],
-                ...(exporter ? [["대상 인스턴스", <Value v={e.target_instance_id} mono />] as [string, ReactNode]] : []),
-                [
-                  "정책 판본",
-                  e.policy_ref ? (
-                    <span className="mono">
-                      {e.policy_ref.policy_id} v{e.policy_ref.policy_version} <Short value={e.policy_ref.sha256} n={12} />
-                    </span>
-                  ) : (
-                    <Value v={null} />
-                  ),
-                ],
-                ["환경", <Value v={e.scope.environment} />],
-                ["run_id", <Value v={e.scope.run_id} mono />],
-                ...(exporter ? [
-                  ["관측 세션", <Value v={e.scope.observation_session_id} mono />] as [string, ReactNode],
-                  ["request_id", <Value v={e.scope.request_id} mono />] as [string, ReactNode],
-                ] : []),
-                ...(attribution ? [
-                  ...(exporter ? [["실행 주체", attribution.actorConfirmed ? "확인" : "모름"] as [string, ReactNode]] : []),
-                  ["요청 귀속", <div key="request-attribution">
-                    <strong>{attribution.state === "candidate" && attribution.candidateCount !== undefined
+            <div>
+            <section className={rt.verdictCard} aria-label="사건 판정">
+              <h3>사건 판정</h3>
+              {isPolicyDenied(e) ? <RuntimeBadge text="정책 차단" tone="blocked" /> : <RuntimeOutcomeBadge outcome={e.outcome} />}
+              {attribution && <div key="request-attribution">
+                    <p>요청 귀속 <strong className={attribution.state === "sole" ? rt.soleVerdict : "muted"}>{attribution.state === "candidate" && attribution.candidateCount !== undefined
                       ? candidateLabel(attribution.candidateCount, attribution.limited)
-                      : ({ sole: "단독", candidate: "후보", unknown: "모름" })[attribution.state]}</strong>
+                      : ({ sole: "단독", candidate: "후보", unknown: "모름" })[attribution.state]}</strong></p>
                     <p className="small muted">조회 범위: {({
                       ok: "확인", complete: "확인", degraded: "강등", incomplete: "일부 확인",
                       unavailable: "조회 불가",
                     } as Record<string, string>)[attribution.coverage ?? ""] ?? "미확인"}</p>
-                    {attribution.reason && <p className="small muted">{attributionReason(attribution.reason)}</p>}
-                    {attribution.counts && <p className="small muted">{attributionCountsText(attribution.counts)}</p>}
-                    {attribution.ids.length > 0 && <ul aria-label="후보 요청 ID">
+                    {exporter && attribution.reason && <p className="small muted">{attributionReason(attribution.reason)}</p>}
+                    {exporter && attribution.counts && <p className="small muted">{attributionCountsText(attribution.counts)}</p>}
+                    {exporter && attribution.ids.length > 0 && <><p>{attribution.state === "sole" ? "귀속 요청" : "후보 요청"}</p><ul aria-label={attribution.state === "sole" ? "귀속 요청" : "후보 요청"}>
                       {attribution.ids.map((rid) => <li key={rid}><Link className="mono" to={link("/runtime/requests", { sel: rid })}>{rid}</Link></li>)}
-                    </ul>}
-                  </div>] as [string, ReactNode],
-                ] : []),
-                ["자료 등급", <OriginBadge origin={e.data_origin} detail={e.origin_detail} />],
-                ["원래 출처 값", <Value v={e.origin_detail} mono />],
-                ["관련 점검", e.related_checks?.length ? e.related_checks.join(", ") : <Value v={null} />],
-              ]}
-            />
+                    </ul></>}
+                  </div>}
+            </section>
+            <KeyValue items={([
+              ["발생 시각", e.occurred_at && <Time iso={e.occurred_at} />],
+              ["기록 시각", <Time iso={e.recorded_at} />],
+              ["출처", label(SOURCE, e.source)],
+              ["분류", label(CATEGORY, e.category)],
+              ["집행 주체", e.enforcer],
+              ["규칙", e.rule_ref && <Value v={e.rule_ref} mono />],
+              ["단계", e.phase && label(PHASE, e.phase)],
+              ["대상", e.target_ref && <Value v={e.target_ref} mono />],
+              ["대상 인스턴스", exporter && e.target_instance_id && <Value v={e.target_instance_id} mono />],
+              ["정책 판본", e.policy_ref && <span className="mono">
+                {e.policy_ref.policy_id} v{e.policy_ref.policy_version} <Short value={e.policy_ref.sha256} n={12} />
+              </span>],
+              ["환경", e.scope.environment],
+              ["run_id", e.scope.run_id && <Value v={e.scope.run_id} mono />],
+              ["관측 세션", exporter && e.scope.observation_session_id && <Value v={e.scope.observation_session_id} mono />],
+              ["request_id", exporter && e.scope.request_id && <Value v={e.scope.request_id} mono />],
+              ["실행 주체", exporter && attribution && (attribution.actorConfirmed ? "확인" : "모름")],
+              ["자료 등급", <OriginBadge origin={e.data_origin} detail={e.origin_detail} />],
+              ["원래 출처 값", e.origin_detail && <Value v={e.origin_detail} mono />],
+              ["관련 점검", e.related_checks?.join(", ")],
+            ] satisfies [string, ReactNode][]).filter(([, value]) => Boolean(value))} />
+            </div>
           ),
         },
         ...(exporter ? [{

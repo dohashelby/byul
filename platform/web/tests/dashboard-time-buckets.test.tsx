@@ -23,16 +23,17 @@ it("한 시간 안의 요청을 다른 구간에 표시하고 두 탭에서 같�
   renderAt("/runtime/overview?period=1h", "/runtime/overview", <DashboardPage />);
   const chart = (await screen.findByRole("heading", { name: "요청 추이" })).closest("article")!;
   const read = () => JSON.parse(within(chart).getByTestId("time-buckets").textContent!) as {
-    size: number; buckets: { start: number; allowed: number; denied: number }[];
+    size: number; buckets: { start: number; allowed: number; denied: number; total: number }[];
   };
   const total = read();
   expect(total.size).toBeLessThan(3_600_000);
-  expect(total.buckets.filter((bucket) => bucket.allowed + bucket.denied > 0)).toHaveLength(2);
-  expect(total.buckets.reduce((sum, bucket) => sum + bucket.allowed + bucket.denied, 0)).toBe(2);
+  expect(total.buckets.filter((bucket) => bucket.total > 0)).toHaveLength(2);
+  expect(total.buckets.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(2);
   fireEvent.click(within(chart).getByRole("tab", { name: "결과별" }));
   const results = read();
   expect(results.size).toBe(total.size);
-  expect(results.buckets).toEqual(total.buckets);
+  expect(results.buckets.map((bucket) => [bucket.start, bucket.allowed + bucket.denied]))
+    .toEqual(total.buckets.map((bucket) => [bucket.start, bucket.total]));
 });
 
 it("수집된 이벤트 전체를 탐지 건수로 표시하지 않는다", async () => {

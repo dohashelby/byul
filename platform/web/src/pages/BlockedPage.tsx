@@ -13,16 +13,26 @@ import { inRange } from "../lib/time";
 import { isTetragonBlockAttempt, isTetragonExecAttempt, tetragonBlockAction } from "../lib/tetragon";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import ui from "../components/ui.module.css";
+import { isNetworkDrop, isPolicyDenied, networkDropCounts, RuntimeBadge } from "./runtime/presentation";
+import rt from "./runtime/runtime.module.css";
 import p from "./pages.module.css";
 
 /** 표시 집계에만 사용한다. 탐지와 미확인 전달 상태는 차단 내역에 넣지 않는다. */
 export function blockedRows(requests: RequestRow[], events: RuntimeEvent[]) {
   return {
     requests: requests.filter((r) => r.delivery_attempted === false && ["denied", "invalid", "error"].includes(r.outcome)),
-    network: events.filter((e) => e.source === "hubble" && e.observation?.verdict?.toLowerCase() === "dropped"),
+    network: events.filter(isNetworkDrop),
     files: events.filter((e) => isTetragonBlockAttempt(e) && !isTetragonExecAttempt(e)),
     execs: events.filter(isTetragonExecAttempt),
   };
+}
+
+function workloadLink(event: RuntimeEvent) {
+  const { src_namespace, dst_namespace, src_pod, dst_pod } = event.observation ?? {};
+  const workload = (namespace?: string | null, pod?: string | null) => [namespace, pod].filter(Boolean).join("/");
+  const source = workload(src_namespace, src_pod);
+  const destination = workload(dst_namespace, dst_pod);
+  return source || destination ? `${source || "미수집"} → ${destination || "미수집"}` : null;
 }
 
 export function BlockedPage() {
@@ -39,14 +49,17 @@ export function BlockedPage() {
     (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef)),
   ), [requests.data, events.data, range, env, targetRef]);
 
+  const drops = networkDropCounts(rows.network);
+  const dropLabel = `정책 차단 ${drops.policy}건 / 기타 드롭 ${drops.other}건`;
+  const showWorkloads = rows.network.some(workloadLink);
   const pagination = usePagination(rows[active].length);
   const sectionClass = `card card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
   return <div className="page"><Query q={requests}>{() => <Query q={events}>{() => <>
       <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
     <div className={`${ui.cardTabs} ${p.blockedTabs}`} role="tablist" aria-label="차단 내역 구역">
-      {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", "네트워크 차단", rows.network.length], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
-        <button key={id} type="button" role="tab" className={ui.cardTab} aria-selected={active === id} aria-controls={`blocked-${id}`} onClick={() => patch({ section: id, page: null })}>{label} {count}건</button>
+      {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", dropLabel, null], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
+        <button key={id} type="button" role="tab" className={ui.cardTab} aria-selected={active === id} aria-controls={`blocked-${id}`} onClick={() => patch({ section: id, page: null })}>{label}{count !== null && ` ${count}건`}</button>
       )}
     </div>
     {active === "requests" && <section id="blocked-requests" className={sectionClass} aria-label="엔진에 전달되지 않은 요청">
@@ -57,12 +70,21 @@ export function BlockedPage() {
       <Pagination state={pagination} />
     </section>}
     {active === "network" && <section id="blocked-network" className={sectionClass} aria-label="네트워크 차단">
-      <h2>네트워크 차단 (Hubble DROPPED) <span className={p.blockedCount}>{rows.network.length}건</span></h2>
-      {rows.network.length ? <table className={p.blockedTable}><thead><tr><th>시각</th><th>출발 → 도착</th><th>판정·사유</th><th>자료</th></tr></thead><tbody>
-        {rows.network.slice(pagination.start, pagination.end).map((e) => <tr key={e.event_id}><td><Time iso={e.occurred_at ?? e.recorded_at} /></td><td><Link to={eventLink(e)}>{e.observation?.src_pod ?? "–"} → {e.observation?.dst_pod ?? e.observation?.dst_ip ?? "–"}</Link></td><td>{e.observation?.reason === "POLICY_DENIED" ? "정책 차단 · POLICY_DENIED" : e.observation?.reason ? "일반 드롭" : "드롭 · 사유 미기록"}</td><td><OriginBadge origin={e.data_origin} detail={e.origin_detail} /></td></tr>)}
+      <h2>{dropLabel}</h2>
+      {rows.network.length ? <table className={p.blockedTable}><thead><tr><th>시각</th>{showWorkloads && <th>출발 → 도착</th>}<th>판정·사유</th><th>자료</th></tr></thead><tbody>
+        {rows.network.slice(pagination.start, pagination.end).map((e) => {
+          const policyDenied = isPolicyDenied(e);
+          const reason = policyDenied ? "정책 차단 · POLICY_DENIED" : e.observation?.reason ? "기타 드롭" : "기타 드롭 · 사유 미기록";
+          return <tr key={e.event_id} className={policyDenied ? rt.policyDeniedRow : undefined}>
+            <td><Time iso={e.occurred_at ?? e.recorded_at} /></td>
+            {showWorkloads && <td>{workloadLink(e)}</td>}
+            <td><Link to={eventLink(e)}><RuntimeBadge text={reason} tone={policyDenied ? "blocked" : "unknown"} /></Link></td>
+            <td><OriginBadge origin={e.data_origin} detail={e.origin_detail} /></td>
+          </tr>;
+        })}
       </tbody></table> : <p className="small muted">선택한 기간·환경에 Hubble DROPPED 기록이 없습니다. 수집 상태도 확인하세요.</p>}
       <Pagination state={pagination} />
-      <p className="small muted">Hubble의 DROPPED 관측 기록입니다. 정책 귀속·수신 대조 전에는 통제 결과로 확정하지 않습니다.</p>
+      <p className="small muted">Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다.</p>
     </section>}
     {active === "execs" && <section id="blocked-execs" className={sectionClass} aria-label="실행 거부 시도">
       <h2>실행 거부 시도 <span className={p.blockedCount}>{rows.execs.length}건</span></h2>

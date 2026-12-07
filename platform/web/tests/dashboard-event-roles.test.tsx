@@ -27,7 +27,9 @@ test.each(cases)("$role shows $state with the correct evidence boundary", async 
   mockApi({ "/api/runtime/events": { items: [event], invalid: [], source: SOURCE } });
   renderAt(`/runtime/events?sel=${encodeURIComponent(event.event_id)}`, "/runtime/events", <EventsPage />);
   const panel = within(await screen.findByRole("complementary", { name: "상세" }));
-  expect(await panel.findByText(label, { selector: "strong" })).toBeTruthy();
+  const verdict = within(await panel.findByRole("region", { name: "사건 판정" }));
+  expect(verdict.getByText(label, { selector: "strong" })).toBeTruthy();
+  expect(panel.queryByText("대상 인스턴스")).toBeNull();
   expect(panel.getByText("조회 범위: 강등")).toBeTruthy();
   expect(Boolean(panel.queryByRole("tab", { name: "원본" }))).toBe(role === "evidence_exporter");
   expect(Boolean(panel.queryByRole("link", { name: requestId }))).toBe(role === "evidence_exporter" && state !== "unknown");

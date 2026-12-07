@@ -296,7 +296,7 @@ describe("차단 내역", () => {
     const requestSection = await screen.findByRole("region", { name: "엔진에 전달되지 않은 요청" });
     expect(requestSection.textContent).toContain("1건");
     expect(within(requestSection).getByRole("link", { name: "a".repeat(32) }).getAttribute("href")).toContain(`sel=${"a".repeat(32)}`);
-    const networkTab = screen.getByRole("tab", { name: "네트워크 차단 1건" });
+    const networkTab = screen.getByRole("tab", { name: "정책 차단 1건 / 기타 드롭 0건" });
     const filesTab = screen.getByRole("tab", { name: "파일 차단 시도 1건" });
     expect(screen.queryByRole("navigation", { name: "페이지 이동" })).toBeNull();
     expect(screen.queryByRole("region", { name: "네트워크 차단" })).toBeNull();
@@ -309,6 +309,23 @@ describe("차단 내역", () => {
     expect(screen.getByRole("region", { name: "파일 차단 시도" }).textContent).toContain("예시 자료");
   });
 
+  it("정책 차단과 기타 드롭을 구분하고 작업 단위 이름이 없으면 열을 숨긴다", async () => {
+    const withoutWorkload = { ...dropped.observation!, src_pod: null, dst_pod: null, src_namespace: null, dst_namespace: null };
+    mockApi({
+      "/api/runtime/requests": { items: [], invalid: [], source: SOURCE },
+      "/api/runtime/events": { items: [
+        { ...dropped, observation: { ...withoutWorkload, reason: "POLICY_DENIED" } },
+        { ...dropped, event_id: "another-drop", observation: { ...withoutWorkload, reason: null } },
+      ], invalid: [], source: SOURCE },
+    });
+    renderAt("/runtime/blocked?section=network", "/runtime/blocked", <BlockedPage />);
+    expect(await screen.findByRole("tab", { name: "정책 차단 1건 / 기타 드롭 1건" })).toBeTruthy();
+    const network = within(screen.getByRole("region", { name: "네트워크 차단" }));
+    expect(network.getByText("정책 차단 · POLICY_DENIED")).toBeTruthy();
+    expect(network.getByText("기타 드롭 · 사유 미기록")).toBeTruthy();
+    expect(network.queryByRole("columnheader", { name: "출발 → 도착" })).toBeNull();
+  });
+
   it("빈 구역마다 이유를 표시한다", async () => {
     mockApi({
       "/api/runtime/requests": { items: [], invalid: [], source: SOURCE, truncated: false },
@@ -317,7 +334,7 @@ describe("차단 내역", () => {
     });
     renderAt("/runtime/blocked", "/runtime/blocked", <BlockedPage />);
     expect(await screen.findByText(/엔진 미전달 거부·입력 오류·처리 오류 요청이 없습니다/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "네트워크 차단 0건" }));
+    fireEvent.click(screen.getByRole("tab", { name: "정책 차단 0건 / 기타 드롭 0건" }));
     expect(screen.getByText(/Hubble DROPPED 기록이 없습니다/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "파일 차단 시도 0건" }));
     expect(screen.getByText(/Tetragon 파일 차단 시도 기록이 없습니다/)).toBeTruthy();
@@ -333,7 +350,7 @@ describe("차단 내역", () => {
     const section = await screen.findByRole("region", { name: "엔진에 전달되지 않은 요청" });
     expect(within(section).getAllByRole("row")).toHaveLength(3);
     expect(within(section).getByText("26–27 / 27")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "네트워크 차단 1건" }));
+    fireEvent.click(screen.getByRole("tab", { name: "정책 차단 1건 / 기타 드롭 0건" }));
     expect(screen.getByRole("region", { name: "네트워크 차단" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "페이지 이동" })).toBeNull();
     view.unmount();

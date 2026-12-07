@@ -113,7 +113,7 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
   </>;
 }
 
-function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolean }) {
+function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canExport: boolean; recordedAt?: string | null }) {
   const ctx = d.request.context;
   const pod = canExport ? d.delivery.backend_pod : undefined;
   const response = (value: string | null | undefined) => value == null ? null : ({
@@ -122,9 +122,9 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
   } as Record<string, string>)[value] ?? REQUEST_RESULT[value]?.label ?? value;
   const codeSelection = ["CODE_SELECTION_FIELD", "INPUT_PROCESSOR_FIELD"].includes(d.decision.reason_code ?? "");
   const decision: Row[] = [
-    ["시각", formatTime(d.timeline.find((record) => record.phase === "final")?.recorded_at ?? d.timeline[0]?.recorded_at)],
+    ["시각", formatTime(recordedAt ?? d.timeline.find((record) => record.phase === "final")?.recorded_at ?? d.timeline[0]?.recorded_at)],
   ];
-  if (d.decision.reason_code) decision.push(["사유", label(GATEWAY_REASON, d.decision.reason_code)], ["거부 코드", d.decision.reason_code, { mono: true }]);
+  if (d.decision.reason_code) decision.push(["사유", label(GATEWAY_REASON, d.decision.reason_code)], ["판정 코드", d.decision.reason_code, { mono: true }]);
   if (d.decision.message) decision.push([codeSelection ? "대상 필드" : "상세", d.decision.message, { mono: codeSelection }]);
   decision.push(
     ["엔진 전달", d.delivery.attempted === true ? "전달 시도" : d.delivery.attempted === false ? "전달 안 함" : "확인 안 됨"],
@@ -236,7 +236,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
         {
           id: "detail",
           label: "상세",
-          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} canExport={hasDetails && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
+          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} recordedAt={res.row?.recorded_at} canExport={hasDetails && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
         },
         ...(hasDetails ? [{ id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> }] : []),
         ...(hasDetails ? [{

@@ -5,13 +5,16 @@ import { useOverview, useRequests, useRuntimeEvents } from "../api/hooks";
 import { OriginBadge, VerdictBadge } from "../components/Badges";
 import { KeyValue } from "../components/DetailPanel";
 import { MetricCard, Query, StateView, ui } from "../components/Misc";
-import { ChartCard, Donut, EVENT_SERIES, REQUEST_SERIES, TimeBars, TimeLine, eventKey, type EventKey, type RequestKey } from "../components/StackedBars";
+import { ChartCard, Donut, TimeBars, eventKey, type EventKey, type RequestKey } from "../components/StackedBars";
 import { AREA, GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { matchesTarget, useEnvTarget } from "../lib/filters";
 import { bucketize, inRange } from "../lib/time";
 import { carry, useGlobalFilters } from "../lib/url";
 import p from "./pages.module.css";
 import { EventWindowNote } from "./runtime/EventWindowNote";
+import rt from "./runtime/runtime.module.css";
+import { isNetworkDrop, networkDropCounts, RUNTIME_REQUEST_SERIES as REQUEST_SERIES, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
+import { eventRequestAttribution } from "../lib/tetragonAttribution";
 import { GpuPanel } from "./runtime/GpuPanel";
 
 const AREAS = ["SUP", "REQ", "PLT", "LIF", "OBS"] as const;
@@ -31,12 +34,16 @@ export function DashboardPage() {
   const evRows = useMemo(() => (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef)), [events.data, range, env, targetRef]);
   const observationRows = evRows.filter((e) => e.source === "hubble" || e.source === "tetragon");
   const blockedRequests = reqRows.filter((r) => r.delivery_attempted === false && ["denied", "invalid", "error"].includes(r.outcome)).length;
-  const dropped = evRows.filter((e) => e.source === "hubble" && e.observation?.verdict?.toLowerCase() === "dropped").length;
+  const drops = networkDropCounts(evRows.filter(isNetworkDrop));
+  const sole = evRows.filter((e) => e.source === "tetragon" && eventRequestAttribution(e.native?.record, false)?.state === "sole").length;
   const process = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "process_exec").length;
   const files = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "file_access").length;
   const processDetected = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "process_exec" && e.outcome === "detected").length;
   const fileDetected = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "file_access" && e.outcome === "detected").length;
   const reqChart = bucketize(reqRows, (r) => r.recorded_at, (r) => r.outcome as RequestKey, REQUEST_SERIES.map((x) => x.key), range);
+  const totals = reqChart.buckets.map((bucket) => ({
+    start: bucket.start, label: bucket.label, total: REQUEST_SERIES.reduce((sum, series) => sum + bucket[series.key], 0),
+  }));
   const evChart = bucketize(observationRows, (e) => e.recorded_at, (e) => eventKey(e.outcome), EVENT_SERIES.map((x) => x.key), range);
   const openRequests = (from: number, to: number) => go("/runtime/requests", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() });
   const reasons = new Map<string, number>();
@@ -70,9 +77,10 @@ export function DashboardPage() {
       </section>}
       <section className={p.statusPanel} aria-labelledby="control-observation-heading">
         <div className={p.statusPanelHead}><h2 id="control-observation-heading">통제·관측 현황</h2></div>
-        <div className={p.fiveCards}>
-        <MetricCard title="요청 통제" value={blockedRequests} dot={blockedRequests ? "bad" : "ok"} onClick={() => go("/runtime/blocked", { section: "requests" })} label="차단 내역의 엔진 미전달 요청 보기" />
-        <MetricCard title="네트워크 드롭 관측" value={dropped} caption="Hubble DROPPED · 정보" dot="none" onClick={() => go("/runtime/blocked", { section: "network" })} label="Hubble 드롭 관측 내역 보기" />
+        <div className={rt.metricCards}>
+        <MetricCard title="요청 통제" value={`엔진 미전달 ${blockedRequests} / 전체 ${reqRows.length}`} dot="none" onClick={() => go("/runtime/blocked", { section: "requests" })} label="차단 내역의 엔진 미전달 요청 보기" />
+        <MetricCard title="정책 차단 (POLICY_DENIED)" value={drops.policy} caption={`기타 드롭 ${drops.other}건`} dot="none" onClick={() => go("/runtime/blocked", { section: "network" })} label="Hubble 드롭 관측 내역 보기" />
+        <MetricCard title="단독 귀속 사건" value={sole} dot="none" onClick={() => go("/runtime/events")} label="사건 로그 보기" />
         <MetricCard title="프로세스 이벤트" value={process} caption={processDetected ? `탐지 ${processDetected}건` : undefined} dot={processDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon")} label="프로세스 이벤트 보기" />
         <MetricCard title="파일 이벤트" value={files} caption={fileDetected ? `탐지 ${fileDetected}건` : undefined} dot={fileDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon")} label="파일 이벤트 보기" />
         <MetricCard title="수집 상태" value={`${connected}/${total}`} caption={total && connected === total ? undefined : "확인 필요"} dot={total && connected === total ? "ok" : "warn"} onClick={() => go("/runtime/observe/collectors")} label="수집 상태 보기" />
@@ -91,7 +99,7 @@ export function DashboardPage() {
             total={reqRows.length}
           >
             {requestMode === "total"
-              ? <TimeLine buckets={reqChart.buckets} size={reqChart.size} keys={REQUEST_SERIES.map((x) => x.key)} onSelectRange={openRequests} />
+              ? <TimeBars buckets={totals} size={reqChart.size} series={[{ key: "total", label: "전체 요청", color: "#667085" }]} onSelectRange={openRequests} />
               : <TimeBars buckets={reqChart.buckets} size={reqChart.size} series={[...REQUEST_SERIES]} onSelectRange={openRequests} />}
           </ChartCard>
           <ChartCard title="시간별 관측 이벤트">

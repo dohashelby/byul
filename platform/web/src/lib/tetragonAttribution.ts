@@ -57,25 +57,46 @@ function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function eventRequestAttribution(record: unknown) {
-  const attribution = object(object(record)?.request_attribution);
+function attributionState(value: unknown): "sole" | "candidate" | "unknown" | undefined {
+  switch (value) {
+    case "sole": case "plugin_matched": return "sole";
+    case "candidate": case "candidate_set": case "plugin_candidates": return "candidate";
+    case "unknown": case "unattributed": case "insufficient_coverage": return "unknown";
+    default: return undefined;
+  }
+}
+
+export function eventRequestAttribution(record: unknown, allowDetails = true) {
+  const row = object(record);
+  const attribution = object(row?.request_attribution);
   const request = object(attribution?.request);
-  if (!request || (request.state !== "candidate" && request.state !== "unknown")) return undefined;
-  const rawCounts = object(request.counts);
+  const plugin = object(request?.attribution_evidence);
+  const state = attributionState(row?.attribution_state ?? plugin?.tier)
+    ?? attributionState(request?.state);
+  if (!state) return undefined;
+  const coverageData = object(row?.coverage ?? plugin?.coverage ?? request?.gateway_coverage);
+  const rawCoverage = coverageData?.state;
+  const coverage = typeof rawCoverage === "string" ? rawCoverage
+    : coverageData ? (coverageData.truncated === true || coverageData.byte_limit_hit === true
+      ? "incomplete" : undefined) : undefined;
+  const rawCounts = allowDetails ? object(request?.counts) : undefined;
   const intervals = count(rawCounts?.gateway_interval_count);
   const samePod = count(rawCounts?.same_pod_node_count);
   const sameSession = count(rawCounts?.same_session_count);
   const overlap = count(rawCounts?.time_overlap_count);
-  const limited = rawCounts?.limited_to_read_window === true || request.gateway_window !== "read";
+  const limited = rawCounts?.limited_to_read_window === true || request?.gateway_window !== "read";
   const counts = intervals !== undefined && samePod !== undefined && sameSession !== undefined && overlap !== undefined
     ? { gateway_interval_count: intervals, same_pod_node_count: samePod, same_session_count: sameSession,
         time_overlap_count: overlap, limited_to_read_window: limited }
     : undefined;
-  const ids = request.state === "candidate" && Array.isArray(request.candidates)
-    ? request.candidates.flatMap((entry) => {
+  const matches = plugin?.plugin_matches ?? request?.candidates;
+  const ids = allowDetails && state !== "unknown" && Array.isArray(matches)
+    ? [...new Set(matches.flatMap((entry) => {
         const rid = object(entry)?.request_id;
         return typeof rid === "string" && /^[0-9a-f]{32}$/.test(rid) ? [rid] : [];
-      }) : [];
-  return { actorConfirmed: attribution?.actor_state === "confirmed", state: request.state, reason: typeof request.reason === "string" ? request.reason : undefined,
-           candidateCount: count(request.candidate_count), limited, ids, counts };
+      }))]
+    : [];
+  return { actorConfirmed: allowDetails && attribution?.actor_state === "confirmed", state, coverage,
+           reason: allowDetails && typeof request?.reason === "string" ? request.reason : undefined,
+           candidateCount: allowDetails ? count(request?.candidate_count) : undefined, limited, ids, counts };
 }

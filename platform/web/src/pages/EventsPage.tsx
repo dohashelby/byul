@@ -1,3 +1,4 @@
+import { useAuth } from "../api/auth";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useResults, useRuntimeEvents } from "../api/hooks";
@@ -175,7 +176,9 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
   const runResults = e.scope.run_id ? (results.data?.items ?? []).filter((r) => r.plan_ref.id === e.scope.run_id) : [];
 
   const link = (path: string, extra: Record<string, string>) => `${path}${carry(params, extra)}`;
-  const attribution = e.source === "tetragon" ? eventRequestAttribution(e.native.record) : undefined;
+  const auth = useAuth();
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
+  const attribution = e.source === "tetragon" ? eventRequestAttribution(e.native.record, exporter) : undefined;
 
   return (
     <DetailPanel
@@ -215,10 +218,15 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
                 ["관측 세션", <Value v={e.scope.observation_session_id} mono />],
                 ["request_id", <Value v={e.scope.request_id} mono />],
                 ...(attribution ? [
-                  ["실행 주체", attribution.actorConfirmed ? "확인" : "모름"] as [string, ReactNode],
+                  ...(exporter ? [["실행 주체", attribution.actorConfirmed ? "확인" : "모름"] as [string, ReactNode]] : []),
                   ["요청 귀속", <div key="request-attribution">
                     <strong>{attribution.state === "candidate" && attribution.candidateCount !== undefined
-                      ? candidateLabel(attribution.candidateCount, attribution.limited) : "모름"}</strong>
+                      ? candidateLabel(attribution.candidateCount, attribution.limited)
+                      : ({ sole: "단독", candidate: "후보", unknown: "모름" })[attribution.state]}</strong>
+                    <p className="small muted">조회 범위: {({
+                      ok: "확인", complete: "확인", degraded: "강등", incomplete: "일부 확인",
+                      unavailable: "조회 불가",
+                    } as Record<string, string>)[attribution.coverage ?? ""] ?? "미확인"}</p>
                     {attribution.reason && <p className="small muted">{attributionReason(attribution.reason)}</p>}
                     {attribution.counts && <p className="small muted">{attributionCountsText(attribution.counts)}</p>}
                     {attribution.ids.length > 0 && <ul aria-label="후보 요청 ID">

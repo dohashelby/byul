@@ -1,137 +1,180 @@
-import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
-import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useOverview, useRequests, useRuntimeEvents } from "../api/hooks";
-import { OriginBadge, VerdictBadge } from "../components/Badges";
+import { Link } from "react-router-dom";
 import { KeyValue } from "../components/DetailPanel";
-import { MetricCard, Query, StateView, ui } from "../components/Misc";
-import { ChartCard, Donut, TimeBars, type RequestKey } from "../components/StackedBars";
-import { AREA, GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
-import { matchesTarget, useEnvTarget } from "../lib/filters";
+import { Time } from "../components/Value";
+import { GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
-import { carry, useGlobalFilters } from "../lib/url";
-import p from "./pages.module.css";
+import { carry } from "../lib/url";
 import { EventWindowNote } from "./runtime/EventWindowNote";
-import rt from "./runtime/runtime.module.css";
-import { isNetworkDrop, networkDropCounts, RUNTIME_REQUEST_SERIES as REQUEST_SERIES, runtimeEventKey, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
-import { eventRequestAttribution } from "../lib/tetragonAttribution";
-import { GpuPanel } from "./runtime/GpuPanel";
+import { isPolicyDenied } from "./runtime/presentation";
+import { engineText, healthText, ServingStatus, Verification } from "./runtime/ui/DashboardStatus";
+import { EventPanel } from "./runtime/ui/EventPanel";
+import { AttributionBadge, attributionFor, eventTitle, isExample, isImportant, outcomeBadge, sourceText } from "./runtime/ui/eventDisplay";
+import { CopyId, EvidenceBadge, Fold, Panel, RuntimeState, Stat } from "./runtime/ui/Panels";
+import { SeriesPlot } from "./runtime/ui/SeriesPanel";
+import { Toolbar, useRuntimeView, useViewEvents, useViewGpu, useViewOverview, useViewRequests } from "./runtime/ui/ViewControls";
+import s from "./runtime/ui/runtime-ui.module.css";
 
-const AREAS = ["SUP", "REQ", "PLT", "LIF", "OBS"] as const;
+const series = [
+  { key: "allowed", label: "허용", color: "#7b8da7" },
+  { key: "denied", label: "정책 거부", color: "#1766b9" },
+  { key: "engine_rejected", label: "엔진 거부", color: "#367ec3" },
+  { key: "invalid", label: "입력 오류", color: "#80afd9" },
+  { key: "network", label: "네트워크 정책 차단", color: "#22508b" },
+  { key: "detected", label: "탐지", color: "#d37d31" },
+  { key: "error", label: "오류", color: "#c04442" },
+] as const;
+type TrendKey = (typeof series)[number]["key"];
+const requestKeys: Set<string> = new Set(series.filter((item) => item.key !== "network" && item.key !== "detected").map((item) => item.key));
 
 export function DashboardPage() {
+  const view = useRuntimeView();
+  const requests = useViewRequests(view.refresh);
+  const events = useViewEvents(view.refresh);
+  const overview = useViewOverview(view.env, view.refresh);
+  const gpu = useViewGpu(view.refresh);
+  const o = overview.data;
+  const observedStatus = o?.status?.item;
+  const status = !view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget ? observedStatus : null;
+  const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
+  const erows = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
+  const important = erows.filter(isImportant).sort((a, b) =>
+    Date.parse(b.occurred_at ?? b.recorded_at) - Date.parse(a.occurred_at ?? a.recorded_at)).slice(0, 5);
+  const selected = (events.data?.items ?? []).find((event) => event.event_id === view.params.get("sel"));
+  const link = (path: string, params: Record<string, string> = {}) => `${path}${carry(view.params, params)}`;
+  const retry = () => { void overview.refetch(); void events.refetch(); void requests.refetch(); void gpu.refetch(); };
 
-  const requests = useRequests();
-  const events = useRuntimeEvents();
-  const { range } = useGlobalFilters();
-  const { env, targetRef } = useEnvTarget();
-  const overview = useOverview(env);
-  const [params] = useSearchParams();
-  const navigate = useNavigate();
-  const [requestMode, setRequestMode] = useState("total");
-  const go = (path: string, extra: Record<string, string> = {}) => navigate(`${path}${carry(params, extra)}`);
-  const reqRows = useMemo(() => (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, range) && matchesTarget(r.target_ref, env, targetRef)), [requests.data, range, env, targetRef]);
-  const evRows = useMemo(() => (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef)), [events.data, range, env, targetRef]);
-  const observationRows = evRows.filter((e) => e.source === "hubble" || e.source === "tetragon");
-  const blockedRequests = reqRows.filter((r) => r.delivery_attempted === false && ["denied", "invalid", "error"].includes(r.outcome)).length;
-  const drops = networkDropCounts(evRows.filter(isNetworkDrop));
-  const sole = evRows.filter((e) => e.source === "tetragon" && eventRequestAttribution(e.native?.record, false)?.state === "sole").length;
-  const process = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "process_exec").length;
-  const files = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "file_access").length;
-  const processDetected = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "process_exec" && e.outcome === "detected").length;
-  const fileDetected = evRows.filter((e) => e.source === "tetragon" && e.observation?.kind === "file_access" && e.outcome === "detected").length;
-  const reqChart = bucketize(reqRows, (r) => r.recorded_at, (r) => r.outcome as RequestKey, REQUEST_SERIES.map((x) => x.key), range);
-  const totals = reqChart.buckets.map((bucket) => ({
-    start: bucket.start, label: bucket.label, total: REQUEST_SERIES.reduce((sum, series) => sum + bucket[series.key], 0),
-  }));
-  const evChart = bucketize(observationRows, (e) => e.recorded_at, runtimeEventKey, EVENT_SERIES.map((x) => x.key), range);
-  const openRequests = (from: number, to: number) => go("/runtime/requests", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  const count = (key: string) => qrows.filter((row) => row.outcome === key).length;
+  const network = erows.filter(isPolicyDenied);
+  const detections = erows.filter((e) => e.source === "tetragon" && e.outcome === "detected");
+  const process = detections.filter((e) => ["process_exec", "process_exit"].includes(e.observation?.kind ?? "")).length;
+  const files = detections.filter((e) => e.observation?.kind === "file_access").length;
+  const attribution = erows.map((e) => ({ e, result: attributionFor(e) })).filter(({ result }) => result != null);
+  const countAttribution = (state: string) => attribution.filter(({ result }) => result?.state === state).length;
+  const trend = [
+    ...qrows.filter((row) => requestKeys.has(row.outcome)).map((row) => ({ at: row.recorded_at, key: row.outcome as TrendKey })),
+    ...network.map((e) => ({ at: e.occurred_at ?? e.recorded_at, key: "network" as const })),
+    ...detections.map((e) => ({ at: e.occurred_at ?? e.recorded_at, key: "detected" as const })),
+  ];
+  const chart = bucketize(trend, (row) => row.at, (row) => row.key, series.map((item) => item.key), view.range);
+  const attributionChart = bucketize(attribution.filter(({ result }) => result?.state === "sole"), ({ e }) => e.occurred_at ?? e.recorded_at, () => "sole" as const, ["sole"], view.range, chart.size);
   const reasons = new Map<string, number>();
-  for (const r of reqRows) if (["denied", "invalid", "engine_rejected", "error"].includes(r.outcome) && r.reason_code) reasons.set(r.reason_code, (reasons.get(r.reason_code) ?? 0) + 1);
-  const topReasons = [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const resultCounts = new Map(REQUEST_SERIES.map((series) => [series.key, reqRows.filter((r) => r.outcome === series.key).length]));
+  for (const row of qrows) {
+    if (["denied", "invalid", "engine_rejected", "error"].includes(row.outcome) && row.reason_code) {
+      reasons.set(row.reason_code, (reasons.get(row.reason_code) ?? 0) + 1);
+    }
+  }
+  const top = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const truncated = requests.data?.truncated || o?.requests?.counts_lower_bound || o?.requests?.history_truncated;
+  const unknown = view.env || view.selectedTarget ? (events.data?.items ?? []).filter((e) => !e.target_ref && inRange(e.recorded_at, view.range)).length : 0;
+  const eventWindows = Object.values(events.data?.source_windows ?? {});
+  const limitedEvents = events.data?.truncated || eventWindows.some((window) => window.truncated !== false);
+  const collectors = status?.collectors ?? [];
+  const healthy = collectors.filter((collector) => collector.state === "ok").length;
+  const collectorIssues = collectors.filter((c) => !["ok", "disconnected"].includes(c.state) || c.state === "disconnected" && c.source.startsWith("observation_feed")).length;
+  const pending = o?.open_revalidation;
+  const gpuIssue = gpu.isError || ["stale", "error", "missing"].includes(gpu.data?.item?.state ?? "");
+  const attention = [
+    ...(status?.overall === "degraded" ? [["보호 상태 확인", "/runtime/target"]] : []),
+    ...(status?.policy.gateway_active === false ? [["요청 통제 꺼짐", "/runtime/policy"]] : []),
+    ...(status && !["not_configured", "verified"].includes(status.policy.approval_state) ? [["정책 승인 확인", "/runtime/policy"]] : []),
+    ...(collectorIssues ? [[`수집기 ${collectorIssues}개 확인`, "/runtime/observe/collectors"]] : []),
+    ...(requests.isError || events.isError || overview.isError ? [["조회 연결 확인", "/runtime/observe/collectors"]] : []),
+    ...(gpuIssue ? [["GPU 수집 확인", "/runtime/observe/collectors"]] : []),
+    ...(truncated || limitedEvents ? [["조회 범위 확인", "/runtime/events"]] : []),
+    ...(unknown ? [[`대상 미확인 ${unknown}건`, "/runtime/events"]] : []),
+    ...(pending ? [["재검증 대기 확인", "/runtime/revalidation"]] : []),
+  ];
+  const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
+  const samples = (key?: TrendKey) => chart.buckets.map((bucket) => key ? bucket[key] : series.reduce((value, item) =>
+    value + (requestKeys.has(item.key) ? bucket[item.key] : 0), 0));
 
-  return <div className="page"><Query q={overview}>{(o) => {
-    const status = o.status?.item;
-    const connected = status?.collectors.filter((c) => c.state === "ok").length ?? 0;
-    const total = status?.collectors.length ?? 0;
-    const verification = o.latest_verification;
-    const requestPartial = requests.data?.truncated || o.requests?.counts_lower_bound || o.requests?.history_truncated;
-    const attention: { label: string; path: string }[] = [];
-    if (status?.policy.gateway_active === false) attention.push({ label: "요청 통제 꺼짐", path: "/runtime/policy" });
-    if (status && !["not_configured", "verified"].includes(status.policy.approval_state)) attention.push({ label: "정책 승인 확인 필요", path: "/runtime/policy" });
-    const collectorProblems = status?.collectors.filter((collector) => !["ok", "disconnected"].includes(collector.state)
-      || (collector.state === "disconnected" && collector.source.startsWith("observation_feed"))).length ?? 0;
-    if (collectorProblems) attention.push({ label: `수집기 ${collectorProblems}개 확인 필요`, path: "/runtime/observe/collectors" });
-    if (o.open_revalidation) attention.push({ label: `재검증 대기 ${o.open_revalidation}건`, path: "/runtime/revalidation" });
-    return <>
-      <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
-      {(requests.isError || events.isError) && <StateView kind="disconnected" detail="실시간 관측에 문제가 있어 일부 집계가 빠졌을 수 있습니다. 수집 상태를 확인해 주세요." />}
-      {requestPartial && <p className="notice" aria-label="대시보드 집계 범위">선택한 기간·환경·대상의 요청 이력 중 일부만 조회했습니다. 표시된 건수는 확인된 최소 건수입니다.</p>}
-      <EventWindowNote data={events.data} />
-      {attention.length > 0 && <section className={`card card-pad ${p.attentionPanel}`} aria-label="현재 확인할 항목">
-        <h2><span className={p.attentionIcon} aria-hidden="true">!</span>현재 확인할 항목</h2>
-        <ul style={{ margin: 0, paddingLeft: 20 }}>{attention.map((item) => <li key={item.label} style={{ margin: "6px 0" }}>
-          <Link to={`${item.path}${carry(params)}`}>{item.label}</Link>
-        </li>)}</ul>
-      </section>}
-      <section className={p.statusPanel} aria-labelledby="control-observation-heading">
-        <div className={p.statusPanelHead}><h2 id="control-observation-heading">통제·관측 현황</h2></div>
-        <div className={rt.metricCards}>
-        <MetricCard title="요청 통제" value={`엔진 미전달 ${blockedRequests} / 전체 ${reqRows.length}`} dot="none" onClick={() => go("/runtime/blocked", { section: "requests" })} label="차단 내역의 엔진 미전달 요청 보기" />
-        <MetricCard title="정책 차단 (POLICY_DENIED)" value={drops.policy} caption={`기타 드롭 ${drops.other}건`} dot="none" onClick={() => go("/runtime/blocked", { section: "network" })} label="Hubble 드롭 관측 내역 보기" />
-        <MetricCard title="단독 귀속 사건" value={sole} dot="none" onClick={() => go("/runtime/events")} label="사건 로그 보기" />
-        <MetricCard title="프로세스 이벤트" value={process} caption={processDetected ? `탐지 ${processDetected}건` : undefined} dot={processDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon")} label="프로세스 이벤트 보기" />
-        <MetricCard title="파일 이벤트" value={files} caption={fileDetected ? `탐지 ${fileDetected}건` : undefined} dot={fileDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon")} label="파일 이벤트 보기" />
-        <MetricCard title="수집 상태" value={`${connected}/${total}`} caption={total && connected === total ? undefined : "확인 필요"} dot={total && connected === total ? "ok" : "warn"} onClick={() => go("/runtime/observe/collectors")} label="수집 상태 보기" />
-        </div>
+  return <section className={s.surface} aria-label="현황">
+    <Toolbar view={view} retry={retry} updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
+      targets={[status?.target.target_ref, ...(requests.data?.items ?? []).map((r) => r.target_ref), ...(events.data?.items ?? []).map((e) => e.target_ref)]} />
+    <div className={s.grid}>
+      <section className={s.status} aria-label="통제·관측 현황">
+        <div>보호 상태 <EvidenceBadge variant={status?.overall === "ok" && !attention.length ? "healthy" : "unknown"}>
+          {attention.length ? "확인 필요" : status?.overall === "ok" ? "정상" : "미수집"}
+        </EvidenceBadge></div>
+        <div>대상 <Link to={link("/runtime/target")}>{engineText(status)}</Link><span>{healthText(status)}</span></div>
+        <div>정책 <Link to={link("/runtime/policy")}>{profile ?? (status?.policy.loaded ? "적용됨" : "미수집")}
+          {status?.policy.policy_ref?.policy_version && ` · 버전 ${status.policy.policy_ref.policy_version}`}</Link></div>
+        <div>수집기 <Link to={link("/runtime/observe/collectors")} aria-label="수집 상태 보기">{collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}</Link></div>
+        <div>재검증 대기 <Link to={link("/runtime/revalidation")}>{pending ?? "미수집"}</Link></div>
+        <div>최신 검증 <Link to={link("/update/results")}>{o?.update_verification_label ?? (o?.latest_verification ? "결과 있음" : "미수집")}</Link></div>
+        {attention.length > 0 && <details className={s.statusDetails}>
+          <summary>확인 필요 {attention.length} →</summary>
+          <ul>{attention.map(([message, path]) => <li key={message}><Link to={link(path)}>{message}</Link></li>)}</ul>
+          {(requests.isError || events.isError) && <p>실시간 관측에 문제가 있어 일부 집계가 빠졌을 수 있습니다. 수집 상태를 확인해 주세요.</p>}
+          {unknown > 0 && <p>대상 미확인 {unknown}건 · 선택한 환경의 집계와 별도로 표시합니다.</p>}
+          {gpu.data?.item?.state === "stale" && <p>수집기가 멈춰 마지막 값이 오래됐습니다(현재 값 아님)</p>}
+          {truncated && <p aria-label="대시보드 집계 범위" data-technical>선택한 기간·환경·대상의 요청 이력 중 일부만 조회했습니다. 표시된 건수는 확인된 최소 건수입니다.</p>}
+          {limitedEvents && <div data-technical><EventWindowNote data={events.data} /></div>}
+        </details>}
       </section>
-      <div className={`${p.chartRow} ${p.dashboardChartRow}`}>
-        <div className={p.chartSide}>
-          <ChartCard
-            title="요청 추이"
-            tabs={[
-              { id: "total", label: "전체" },
-              { id: "results", label: "결과별" },
-            ]}
-            active={requestMode}
-            onTab={setRequestMode}
-            total={reqRows.length}
-          >
-            {requestMode === "total"
-              ? <TimeBars buckets={totals} size={reqChart.size} series={[{ key: "total", label: "전체 요청", color: "#667085" }]} onSelectRange={openRequests} />
-              : <TimeBars buckets={reqChart.buckets} size={reqChart.size} series={[...REQUEST_SERIES]} onSelectRange={openRequests} />}
-          </ChartCard>
-          <ChartCard title="시간별 관측 이벤트">
-            <div className={p.chartSubhead}><span className="small muted">관측 이벤트 {observationRows.length}건</span></div>
-            <TimeBars buckets={evChart.buckets} size={evChart.size} series={[...EVENT_SERIES]} onSelectRange={(from, to) => go("/runtime/events", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() })} />
-          </ChartCard>
-        </div>
-        <div className={p.chartSide}>
-          <ChartCard title="거부·오류 사유">
-            {topReasons.length ? <ol className={p.reasonList}>{topReasons.map(([reason, count], index) => {
-              const label = GATEWAY_REASON[reason] ?? "사유 확인 필요";
-              const undelivered = label.endsWith(" (엔진 미전달)") || GATEWAY_PRE_ENGINE_REASONS.has(reason);
-              return <li key={reason}><button type="button" title={undelivered ? "엔진에 전달하기 전에 거부된 요청" : undefined} onClick={() => go("/runtime/requests", { reason })}>
-                <span className={`${p.reasonRank} ${index === 0 ? p.reasonRankFirst : ""}`} aria-hidden="true">{index + 1}</span>
-                <span className={p.reasonLabel}>{label.replace(/ \(엔진 미전달\)$/, "")}</span>
-                <span className={p.reasonCount}><strong>{count}</strong>건</span>
-              </button></li>;
-            })}</ol> : <p className="small muted">거부·오류 사유가 없습니다. 요청 내역에서 전체 결과를 확인하세요.</p>}
-          </ChartCard>
-          <ChartCard title="요청 처리 결과" total={reqRows.length}>
-            <Donut items={REQUEST_SERIES.map((series) => ({ ...series, value: resultCounts.get(series.key) ?? 0 }))} />
-          </ChartCard>
-        </div>
-      </div>
-      <GpuPanel />
-      {status && <details className="card" style={{ padding: 16 }}><summary>요청 통제 정책 보기</summary><KeyValue items={[["Gateway 활성", status.policy.gateway_active ? "활성" : "비활성"], ["사용자별 캐시 분리", <span style={status.policy.cache_isolation.mode === "per_principal" && !status.policy.cache_isolation.ready ? { color: "var(--error)" } : undefined}>{status.policy.cache_isolation.mode === "off" ? "비활성 (사용자 간 prefix cache 공유)" : status.policy.cache_isolation.mode === "per_principal" ? status.policy.cache_isolation.ready ? "활성" : `준비 불가(${status.policy.cache_isolation.unavailable_reason_code ?? "unknown"})` : "확인 안 됨"}</span>]]} /></details>}
-      <h2 className={ui.blockTitle}>최신 업데이트 검증</h2>
-      <div className={ui.cardGrid}>
-        {o.update_verification_label && <p role="status">{o.update_verification_label}</p>}
-        <MetricCard title="최신 검증 결과" dot={verification ? "ok" : "none"} onClick={() => go("/update/results")} label="업데이트 검증 결과 보기">{verification ? <div className="stack">{AREAS.map((a) => <div key={a}>{AREA[a]} <VerdictBadge verdict={verification.summary.by_area[a]?.security ?? null} /></div>)}<OriginBadge origin={verification.data_origin} /></div> : <span className="muted">검증 결과가 없습니다. 검증 결과에서 새 보고서를 확인하세요.</span>}</MetricCard>
-        <MetricCard title="재검증 요청" value={o.open_revalidation ?? "–"} caption="미처리 요청" dot={o.open_revalidation ? "warn" : "none"} onClick={() => go("/runtime/revalidation")} label="재검증 요청 보기" />
-      </div>
-    </>;
-  }}</Query></div>;
+
+      {(requests.isPending && events.isPending) ? <RuntimeState state="loading" /> : <>
+        <Stat title="요청" info="조회 범위의 전체 요청과 허용·처리 오류입니다." value={requests.data ? qrows.length : null}
+          detail={requests.data && `허용 ${count("allowed")} · 오류 ${count("error")}`} samples={samples()} to={link("/runtime/requests")} />
+        <Stat title="막음·입력 오류" secondary={<Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>} info="큰 수치는 정책 거부 건수입니다. 엔진 거부, 입력 오류, 네트워크 정책 차단은 아래에서 각각 셉니다."
+          value={requests.data ? count("denied") : null} tone={count("denied") ? "policy" : undefined} samples={samples("denied")}
+          detail={<>정책 거부 · 엔진 거부 {requests.data ? count("engine_rejected") : "미수집"} · 입력 오류 {requests.data ? count("invalid") : "미수집"} · 네트워크 차단 {events.data ? network.length : "미수집"}</>}
+          label="차단 내역의 엔진 미전달 요청 보기" to={link("/runtime/blocked", { section: "requests" })} />
+        <Stat title="탐지" info="Tetragon 탐지 이벤트를 세며, 통제 적용 시도는 별도입니다." value={events.data ? detections.length : null}
+          detail={events.data && `프로세스 ${process} · 파일 ${files}`} samples={samples("detected")} tone={detections.length ? "detected" : undefined}
+          to={link("/runtime/events", { outcome: "detected" })} />
+        <Stat title="요청 귀속" info="큰 수치는 단독 귀속입니다. 귀속 판정이 있는 사건만 셉니다."
+          value={attribution.length ? countAttribution("sole") : null}
+          detail={attribution.length ? `단독 · 후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}
+          samples={attributionChart.buckets.map((bucket) => bucket.sole)} to={link("/runtime/events", { source: "tetragon" })} />
+      </>}
+
+      {trend.length > chart.untimed && <Panel title="결과별 추이" info="요청 결과와 별도로 관측된 네트워크 정책 차단·탐지 기록입니다. 막대 구간을 드래그하면 기간이 바뀝니다."
+        to={link("/runtime/requests")} span={14}><SeriesPlot {...chart} series={series} onSelect={view.selectRange} height={80} /></Panel>}
+      {top.length > 0 && <Panel title="거부·오류 사유" info="빈도가 높은 사유를 최대 다섯 건 표시합니다." to={link("/runtime/requests")} span={10}>
+        <ol className={s.reasons}>{top.map(([reason, total], index) => <li key={reason}><Link to={link("/runtime/requests", { reason })}
+          title={GATEWAY_PRE_ENGINE_REASONS.has(reason) ? "엔진에 전달하기 전에 거부된 요청" : undefined}>
+          <span>{index + 1}</span><span>{(GATEWAY_REASON[reason] ?? "사유 확인 필요").replace(/ \(엔진 미전달\)$/, "")}</span><strong>{total}건</strong>
+        </Link></li>)}</ol>
+      </Panel>}
+
+      {important.length > 0 && <Panel title="최근 중요 사건" info="정책 차단·정책 거부·탐지 중 최근 다섯 건입니다." to={link("/runtime/events")} span={14}>
+        <table className={s.table} aria-label="최근 중요 사건">
+          <thead><tr><th>시각</th><th>출처</th><th>사건</th><th>판정</th><th>귀속</th></tr></thead>
+          <tbody>{important.map((e) => {
+            const attributed = attributionFor(e);
+            return <tr key={e.event_id} onClick={() => view.patch({ sel: e.event_id })}><td><Time iso={e.occurred_at ?? e.recorded_at} /></td><td>{sourceText(e.source)}</td>
+              <td><button type="button">{eventTitle(e)}</button></td>
+              <td>{outcomeBadge(e)}{isExample(e) && <> <EvidenceBadge variant="example">예시</EvidenceBadge></>}</td>
+              <td>{attributed && <AttributionBadge state={attributed.state} />}</td></tr>;
+          })}</tbody>
+        </table>
+      </Panel>}
+      <Panel title="서빙 상태" info="현재 수집기가 확인한 수치만 표시합니다." to={link("/runtime/target")} span={10}>
+        <ServingStatus status={status} gpu={!view.selectedTarget || status ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
+      </Panel>
+
+      {status && <>
+        <Fold title="적용 정책" summary={profile ?? (status.policy.loaded ? "적용됨" : "적용 안 됨")}>
+          <KeyValue items={[
+            ["요청 통제", status.policy.gateway_active ? "활성화됨" : "꺼짐"],
+            ["사용자별 캐시 분리", status.policy.cache_isolation.mode === "off" ? "꺼짐"
+              : status.policy.cache_isolation.mode === "per_principal" ? status.policy.cache_isolation.ready ? "준비됨" : "준비 안 됨" : "미수집"],
+          ]} /><Link to={link("/runtime/policy")}>적용 정책 보기</Link>
+        </Fold>
+        <Fold title="엔진·노드 상세" summary={engineText(status)}>
+          <KeyValue items={[
+            ["엔진", engineText(status)],
+            ...(status.target.target_ref ? [["대상", <CopyId value={status.target.target_ref} />] as const] : []),
+            ...(status.target.instance_restart_count != null ? [["재시작", status.target.instance_restart_count] as const] : []),
+          ].map(([key, value]) => [key, value])} /><Link to={link("/runtime/target")}>대상 상세 보기</Link>
+        </Fold>
+      </>}
+      {o && <Fold title="업데이트 검증과 재검증" summary={o.latest_verification ? "검증 결과 있음" : "검증 결과 미수집"}>
+        <Verification overview={o} link={link} />
+      </Fold>}
+    </div>
+    {overview.isError && !o && <RuntimeState state="error" retry={retry} />}
+    {selected && <EventPanel event={selected} all={events.data?.items ?? []} params={view.params} onClose={() => view.patch({ sel: null })} />}
+  </section>;
 }

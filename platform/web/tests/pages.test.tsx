@@ -126,22 +126,24 @@ describe("사건 로그", () => {
     expect(tableRow.textContent).toContain("TG-SECRET-01 · 차단 시도 기록(enforce)");
     view.unmount();
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    const eventRow = within(await screen.findByRole("table")).getByText("프로세스·파일 이벤트 (Tetragon)").closest("tr")!;
-    expect(within(eventRow).getByText("예시").title).toBe("EXAMPLE (synthetic)");
+    const eventRow = within((await screen.findByRole("heading", { name: "사건 목록" })).closest("article")!).getByText("Tetragon").closest("tr")!;
+    expect(within(eventRow).getByText("예시").dataset.variant).toBe("example");
   });
 
-  it("Hubble 사건(DROPPED 포함)은 거부 확인으로 표시되지 않는다", async () => {
+  it("Hubble 정책 차단은 확인된 이유를 표시하고 단순 드롭은 관측으로 유지한다", async () => {
     mockApi({
-      "/api/runtime/events": { items: EVENTS, invalid: [], source: SOURCE, truncated: false },
+      "/api/runtime/events": { items: EVENTS.flatMap((e) => e.source === "hubble" && e.observation
+        ? [e, { ...e, event_id: "other-drop", observation: { ...e.observation, verdict: "DROPPED", reason: "OTHER" } }]
+        : [e]), invalid: [], source: SOURCE, truncated: false },
       "/api/environments": EMPTY_LIST,
       "/api/update/results": { items: [], invalid: [], source: SOURCE },
     });
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    const table = await screen.findByRole("table");
-    const hubbleRow = within(table).getByText("네트워크 이벤트 (Hubble)").closest("tr")!;
-    expect(hubbleRow.textContent).toContain("관측");
-    expect(hubbleRow.textContent).not.toContain("거부 확인");
-    const tetragonRow = within(table).getByText("프로세스·파일 이벤트 (Tetragon)").closest("tr")!;
+    const table = (await screen.findByRole("heading", { name: "사건 목록" })).closest("article")!;
+    const hubbleRows = within(table).getAllByText("Cilium").map((node) => node.closest("tr")!);
+    expect(hubbleRows.filter((row) => row.textContent.includes("정책 차단"))).toHaveLength(1);
+    expect(hubbleRows.filter((row) => row.textContent.includes("관측"))).toHaveLength(1);
+    const tetragonRow = within(table).getByText("Tetragon").closest("tr")!;
     expect(tetragonRow.textContent).toContain("탐지");
     expect(tetragonRow.textContent).not.toMatch(/거부 확인|차단/);
   });
@@ -155,7 +157,8 @@ describe("사건 로그", () => {
     const hubble = EVENTS.find((e) => e.source === "hubble")!;
     renderAt(`/runtime/events?sel=${hubble.event_id}`, "/runtime/events", <EventsPage />);
     const panel = await screen.findByRole("complementary", { name: "상세" });
-    expect(within(panel).getByText("synthetic")).toBeTruthy();
+    expect(within(panel).getByText("예시")).toBeTruthy();
+    expect(within(panel).queryByText("synthetic")).toBeNull();
     expect(within(panel).queryByText("거부 확인")).toBeNull();
   });
 
@@ -217,7 +220,7 @@ describe("사건 로그", () => {
       ),
     );
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    expect(await screen.findByText("런타임 연결 단절")).toBeTruthy();
+    expect(await screen.findByText("기록을 불러오지 못했습니다.")).toBeTruthy();
   });
 });
 

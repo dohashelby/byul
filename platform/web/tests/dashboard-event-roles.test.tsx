@@ -30,7 +30,7 @@ test.each(cases)("$role shows $state with the correct evidence boundary", async 
   const verdict = within(await panel.findByRole("region", { name: "사건 판정" }));
   expect(verdict.getByText(label, { selector: "strong" })).toBeTruthy();
   expect(panel.queryByText("대상 인스턴스")).toBeNull();
-  expect(panel.getByText("조회 범위: 강등")).toBeTruthy();
+  expect(panel.getByText("조회 범위: 일부만 확인")).toBeTruthy();
   expect(Boolean(panel.queryByRole("tab", { name: "원본" }))).toBe(role === "evidence_exporter");
   expect(Boolean(panel.queryByRole("link", { name: requestId }))).toBe(role === "evidence_exporter" && state !== "unknown");
 });

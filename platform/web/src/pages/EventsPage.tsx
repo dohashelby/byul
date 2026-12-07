@@ -204,7 +204,7 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
                 ["규칙", <Value v={e.rule_ref} mono />],
                 ["단계", <Value v={e.phase ? label(PHASE, e.phase) : null} />],
                 ["대상", <Value v={e.target_ref} mono />],
-                ["대상 인스턴스", <Value v={e.target_instance_id} mono />],
+                ...(exporter ? [["대상 인스턴스", <Value v={e.target_instance_id} mono />] as [string, ReactNode]] : []),
                 [
                   "정책 판본",
                   e.policy_ref ? (
@@ -217,8 +217,10 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
                 ],
                 ["환경", <Value v={e.scope.environment} />],
                 ["run_id", <Value v={e.scope.run_id} mono />],
-                ["관측 세션", <Value v={e.scope.observation_session_id} mono />],
-                ["request_id", <Value v={e.scope.request_id} mono />],
+                ...(exporter ? [
+                  ["관측 세션", <Value v={e.scope.observation_session_id} mono />] as [string, ReactNode],
+                  ["request_id", <Value v={e.scope.request_id} mono />] as [string, ReactNode],
+                ] : []),
                 ...(attribution ? [
                   ...(exporter ? [["실행 주체", attribution.actorConfirmed ? "확인" : "모름"] as [string, ReactNode]] : []),
                   ["요청 귀속", <div key="request-attribution">
@@ -243,7 +245,7 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
             />
           ),
         },
-        {
+        ...(exporter ? [{
           id: "raw",
           label: "원본",
           content: (
@@ -283,7 +285,7 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
               <LinkGroup title="원증거" items={e.evidence_refs.map((ref) => ({ to: `/evidence?evidence_id=${encodeURIComponent(ref.evidence_id)}${ref.sha256 ? `&sha256=${encodeURIComponent(ref.sha256)}` : ""}`, text: `${ref.evidence_id}${ref.sha256 ? ` · ${ref.sha256}` : ""}` }))} />
             </div>
           ),
-        },
+        }] : []),
       ]}
     />
   );

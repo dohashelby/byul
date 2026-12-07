@@ -1,3 +1,4 @@
+import { useAuth } from "../../api/auth";
 import { Link } from "react-router-dom";
 // 요청 상세 드로어. 삭제된 runtime 대시보드 renderDetail()의 구성을 그대로 옮기고, platform의 증거 목록 탭을 더했다.
 import type { ReactNode } from "react";
@@ -210,6 +211,7 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
 
 export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useRequestDetail(id);
+  const auth = useAuth();
   if (!q.data || q.isError) {
     const bounded = q.error instanceof ApiError && q.error.code === "REQUEST_WINDOW_INCOMPLETE";
     return <DetailPanel
@@ -222,7 +224,8 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
     />;
   }
   const res = q.data;
-  const evidence = res.evidence ?? [];
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
+  const evidence = exporter ? res.evidence ?? [] : [];
   return (
     <DetailPanel
       title="요청 상세"
@@ -232,9 +235,9 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
         {
           id: "detail",
           label: "상세",
-          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} canExport={res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
+          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} canExport={exporter && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
         },
-        { id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> },
+        ...(exporter ? [{ id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> }] : []),
         {
           id: "evidence",
           label: `증거 목록 ${evidence.length}`,

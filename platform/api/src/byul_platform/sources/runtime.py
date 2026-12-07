@@ -1592,12 +1592,17 @@ class LiveRuntimeSource:
                             "truncated": cut,
                             **({'total_lower_bound':_int(window.get('total_lower_bound')) or len(views)} if lower else {})}})
 
-    def _observation_events(self) -> EventBatch:
+    def _observation_events(self, *, evidence: bool = False) -> EventBatch:
+        def read(params):
+            if evidence and self._evidence_client is not None:
+                return self._evidence_client.get("/api/observations/evidence", params)
+            return self._get("/api/observations", params)
+
         out: list[Any] = []
         windows: dict[str, dict[str, Any]] = {}
         for source in ("hubble", "tetragon", "management_listener", "engine_health"):
             try:
-                payload = self._get("/api/observations", {"source": source})
+                payload = read({"source": source})
             except RuntimeNotFound:
                 if source!="engine_health":raise
                 # Older Gateways can lack this new observation source. Its
@@ -1619,7 +1624,7 @@ class LiveRuntimeSource:
                 grouped = capabilities.get("max_rules") == 5 and capabilities.get("per_rule_limit") == 10
                 groups = [rules[i:i + 5] for i in range(0, len(rules), 5)] if grouped else [[r] for r in rules]
                 def fetch_rules(group):
-                    return self._get("/api/observations", {"source": source,
+                    return read({"source": source,
                                      "rule_ids" if grouped else "rule_id": ",".join(group)})
                 if len(groups) == 1:
                     group_payloads = [fetch_rules(groups[0])]
@@ -1676,6 +1681,23 @@ class LiveRuntimeSource:
         return EventBatch(gateway.candidates + observations.candidates,
                           truncated=gateway.truncated or observations.truncated,
                           source_windows={**gateway.source_windows, **observations.source_windows})
+
+    def evidence_events(self) -> EventBatch:
+        gateway = self._gateway_events()
+        observations = self._observation_events(evidence=True)
+        return EventBatch(gateway.candidates + observations.candidates,
+                          truncated=gateway.truncated or observations.truncated,
+                          source_windows={**gateway.source_windows, **observations.source_windows})
+
+    def evidence_detail(self, request_id: str) -> DetailResult:
+        if self._evidence_client is None:
+            return self.request_detail(request_id)
+        if not _REQUEST_ID.fullmatch(request_id):
+            raise RuntimeNotFound(request_id)
+        detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
+        record = pick_gateway_record(detail.get("gateway_records", []))
+        return DetailResult(event=gateway_event(record) if record is not None else None,
+                            detail=request_detail_doc(detail))
 
     def request_detail(self, request_id: str) -> DetailResult:
         if not _REQUEST_ID.fullmatch(request_id):

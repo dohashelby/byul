@@ -1,0 +1,67 @@
+"""Allowlisted runtime summaries for callers without the evidence role."""
+
+
+def _pick(row, keys):
+    return {key: row[key] for key in keys if key in row}
+
+
+def _coverage(row):
+    if not isinstance(row, dict):
+        return None
+    result = {key: value for key, value in row.items()
+              if key in {"truncated", "byte_limit_hit", "record_count", "corrupt_lines", "read_errors"}
+              and type(value) in (bool, int)}
+    if row.get("state") in ("ok", "complete", "degraded", "incomplete", "unavailable", "unknown"):
+        result["state"] = row["state"]
+    for source in ("gateway", "observation", "audit"):
+        if isinstance(row.get(source), dict):
+            result[source] = _coverage(row[source])
+    return result
+
+
+def viewer_event(row):
+    raw = row["native"]["record"]
+    attr = raw.get("request_attribution") or {}
+    request = attr.get("request") or {}
+    plugin = request.get("attribution_evidence") or {}
+    state = raw.get("attribution_state") or plugin.get("tier") or request.get("state")
+    summary = {}
+    if state in ("sole", "candidate", "candidate_set", "unknown",
+                 "plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"):
+        summary["attribution_state"] = state
+    coverage = _coverage(raw.get("coverage") or plugin.get("coverage") or request.get("gateway_coverage"))
+    if coverage is not None:
+        summary["coverage"] = coverage
+    obs = row.get("observation")
+    if obs is not None:
+        safe = {"kind", "verdict", "rule_id", "exec_verdict", "action_mode", "reason"}
+        obs = {k: v if k in safe else [] if isinstance(v, list) else None for k, v in obs.items()}
+        if obs.get("reason") not in ("POLICY_DENIED", "OTHER"):
+            obs["reason"] = "OTHER" if obs.get("reason") else None
+    return {**row, "scope": {**row["scope"], "request_id": None, "observation_session_id": None},
+            "target_instance_id": None, "observation": obs, "evidence_refs": [],
+            "native": {"schema_version": None, "record": summary}}
+
+
+def viewer_request_detail(detail):
+    if detail is None:
+        return None
+    return {
+        **{k: v for k, v in detail.items() if k not in {"termination_observation", "tetragon_attribution"}},
+        "decision": {**detail["decision"], "message": None},
+        "request": {"model": detail["request"]["model"], "max_tokens": detail["request"]["max_tokens"],
+                    "n": None, "cache_isolation": detail["request"]["cache_isolation"],
+                    "extra_fields": [], "context": None},
+        "auth": {"state": None, "principal_id": None, "roles": []},
+        "delivery": {**_pick(detail["delivery"], ("attempted", "response", "error_code")),
+                     "backend_receipt": None},
+        "backend_cancel": None, "timeline": [],
+        "evidence_summary": None, "engine_receipts": {"count": 0, "first_received_at": None},
+        "engine_live": {"status": None, "queried_at": None},
+        "same_observation_session": None,
+        "native": {"gateway_records": [], "engine_receipts": []},
+    }
+
+
+def viewer_invalid(row):
+    return {"index": row.get("index", 0), "errors": ["기록 형식 불일치"], "raw": None}

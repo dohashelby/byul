@@ -17,10 +17,10 @@ from tests.test_native_input_capture import captured  # noqa: F401
 
 
 def test_original_raise_sites_match_fixed_source_instructions_on_qualified_abi():
-    profile,=json.loads(projection.PROFILES.read_bytes())['profiles']
-    root=Path(__file__).parent/'fixtures/vllm-0.30.0'
     from guard.adapters.vllm_rank_ipc_sources import _codes,relative_code,code_digest
-    for spec in profile['cases'].values():
+    # Every committed row (one per engine image) is checked against that version's installed-bytes fixtures.
+    for profile,spec in[(p,s)for p in json.loads(projection.PROFILES.read_bytes())['profiles']for s in p['cases'].values()]:
+        root=Path(__file__).parent/'fixtures'/('vllm-'+profile['version'])
         path=spec['source_module'].replace('.','/')+'.py';raw=(root/(path+'.txt')).read_bytes()
         assert hashlib.sha256(raw).hexdigest()==spec['source_sha256']
         code=_codes(compile(raw,path,'exec',dont_inherit=True,optimize=0))[spec['point']]
@@ -158,7 +158,7 @@ def test_empty_projection_registry_cannot_borrow_native_sdk_registration(tmp_pat
     registry=tmp_path/'empty-qualifications.json'
     registry.write_text('{"schema":"guard-original-input-rejection-qualifications/1","qualifications":[]}')
     monkeypatch.setattr(qualification,'REGISTRY',registry)
-    selected,=json.loads(projection.PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     status=qualification.status(selected['engine'],selected['version'],selected['image'])
     assert not status['registered']and not status['full_check_scope_qualified']and not status['whole69_complete']
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
@@ -168,7 +168,7 @@ def test_empty_projection_registry_cannot_borrow_native_sdk_registration(tmp_pat
 
 @pytest.mark.parametrize('damage',[None,'normal','source','scope','whole69','dependency','hash','duplicate','extra-field'])
 def test_qualification_requires_exact_separate_receipt_and_keeps_whole_scope_false(tmp_path,monkeypatch,damage):
-    selected,=json.loads(projection.PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     proof={'schema':'byul-original-input-rejection-actual-qualification/1','producer':qualification.producer(),
         'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'image':selected['image'],
         'actual_gpu_source_qualified':True,'source_and_raise_instructions_matched':True,

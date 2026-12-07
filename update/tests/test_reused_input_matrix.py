@@ -277,7 +277,7 @@ def test_both_fields_flow_through_registry_cli_evd_judge_report_and_restore(tmp_
         'current_links_verified':True,'qualification':{'registered':registered}})
     env,target=full_inputs()
     from guard.adapters.vllm_native_input_rejection import PROFILES
-    selected,=json.loads(PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':selected['version'],'image_digest':selected['image']})}).seal()
     target['environment_ref']=env.ref().model_dump(mode='json');target['model_mapping']['environment_ref']=env.ref().model_dump(mode='json')
     target['engine']['image_digest']=selected['image'];target['kubernetes']['engine']['image']=selected['image'];target['lab']=True

@@ -57,34 +57,42 @@ class Req08PermitRelay:
 
     def _relay(self, case, finished):
         deadline = time.monotonic() + 15
-        while not finished.is_set() and time.monotonic() < deadline:
-            original = self._request("gateway", "read", case=case)["permit"]
-            if original is not None:
-                wire = base64.b64decode(original, validate=True)
-                value = strict_json(wire, limit=4096)["value"]
-                signed = signed_case_permit(
-                    case_id=case, scope=self._scopes[case], key=self._key,
-                    header_sha256=value["header_sha256"], registration_sha256=value["registration_sha256"],
-                    verification_receipt_sha256=value["verification_receipt_sha256"],
-                    attempt_hmac_sha256=value["attempt_hmac_sha256"],
-                )
-                if not hmac.compare_digest(signed, wire):
-                    raise KubernetesBindingError()
-                digest = sha256_hex(wire)
-                committed = self._request("engine", "commit", case=case, permit=original, permit_sha256=digest)
-                if committed != {"permit_sha256": digest}:
-                    raise KubernetesBindingError()
-                ack = self._request("gateway", "ack", case=case, permit_sha256=digest)
-                if ack != committed:
-                    raise KubernetesBindingError()
-                return {
-                    "schema": "guard-sglang-req08-permit-relay/1",
-                    "case_id": case, "session": self._session, "target_sha256": self._routes.target_sha256,
-                    "permit_sha256": digest, "request_sha256": value["header_sha256"],
-                    "registration_sha256": value["registration_sha256"], "engine_commit_ack": True,
-                }
-            finished.wait(0.2)
-        return None
+        stage = "gateway_read"
+        try:
+            while not finished.is_set() and time.monotonic() < deadline:
+                original = self._request("gateway", "read", case=case)["permit"]
+                if original is not None:
+                    stage = "permit_signature"
+                    wire = base64.b64decode(original, validate=True)
+                    value = strict_json(wire, limit=4096)["value"]
+                    signed = signed_case_permit(
+                        case_id=case, scope=self._scopes[case], key=self._key,
+                        header_sha256=value["header_sha256"], registration_sha256=value["registration_sha256"],
+                        verification_receipt_sha256=value["verification_receipt_sha256"],
+                        attempt_hmac_sha256=value["attempt_hmac_sha256"],
+                    )
+                    if not hmac.compare_digest(signed, wire):
+                        raise KubernetesBindingError()
+                    digest = sha256_hex(wire)
+                    stage = "engine_commit"
+                    committed = self._request("engine", "commit", case=case, permit=original, permit_sha256=digest)
+                    if committed != {"permit_sha256": digest}:
+                        raise KubernetesBindingError()
+                    stage = "gateway_ack"
+                    ack = self._request("gateway", "ack", case=case, permit_sha256=digest)
+                    if ack != committed:
+                        raise KubernetesBindingError()
+                    result = {
+                        "schema": "guard-sglang-req08-permit-relay/1",
+                        "case_id": case, "session": self._session, "target_sha256": self._routes.target_sha256,
+                        "permit_sha256": digest, "request_sha256": value["header_sha256"],
+                        "registration_sha256": value["registration_sha256"], "engine_commit_ack": True,
+                    }
+                    return result, {"stage": "gateway_ack", "outcome": "verified"}
+                finished.wait(0.2)
+            return None, {"stage": stage, "outcome": "request_finished" if finished.is_set() else "timeout"}
+        except (OSError, ValueError, KeyError, TypeError, KubernetesBindingError) as error:
+            return None, {"stage": stage, "outcome": "error", "error_type": type(error).__name__}
 
     @contextmanager
     def forward(self, case):
@@ -98,9 +106,12 @@ class Req08PermitRelay:
             finally:
                 completed.set()
                 try:
-                    result = pending.result()
+                    result, status = pending.result()
                 except (OSError, ValueError, KeyError, TypeError, KubernetesBindingError):
-                    result = None
+                    result, status = None, {"stage": "relay", "outcome": "error"}
+                self._preserve("permit-status-" + case, canonical_json({
+                    "schema": "guard-sglang-req08-permit-status/1", "case_id": case, **status,
+                }))
                 if result is not None:
                     self.receipts[case] = result
                     self._preserve("permit-ack", canonical_json(result))

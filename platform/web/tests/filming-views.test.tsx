@@ -95,13 +95,15 @@ it("네트워크 목록은 선택한 기간과 대상 환경만 보여 준다", 
   const other = structuredClone(event);
   other.event_id = "other-target";
   other.target_ref = "other-engine";
+  const unknown = { ...event, event_id: "unknown-target", target_ref: null, recorded_at: event.occurred_at };
   mockApi({
-    "/api/runtime/events": { items: [old, other, event], invalid: [], source: SOURCE },
+    "/api/runtime/events": { items: [old, other, event, unknown], invalid: [], source: SOURCE },
     "/api/environments": { items: [{ doc_id: "demo", target_ref: "demo-engine" }], invalid: [], source: SOURCE },
   });
   renderAt("/hubble?env=demo&period=custom&from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z", "/hubble", <HubbleEvents />);
   await screen.findByText(/정책 차단 · POLICY_DENIED/);
   expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(screen.getByText(/대상 미확인 1건/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "기록 보기" }));
   expect(screen.getByText("selected-event")).toBeTruthy();
   expect(screen.queryByText("old-event")).toBeNull();
@@ -114,3 +116,17 @@ roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
   must_change: false, password_change_required: false,
 } }));
 roleAfterEach(() => setFixtureRole({ status: "loading" }));
+
+
+it("구조화된 Hubble 사유 코드와 사유 없음 표시를 구분한다", async () => {
+  const now = new Date().toISOString();
+  const events = ["POLICY_DENIED", "OTHER", null].map((reason, index) => ({
+    ...hubble, event_id: `fixture-${index}`, occurred_at: now, recorded_at: now,
+    observation: { ...hubble.observation, verdict: "dropped", reason },
+  }));
+  mockApi({ "/api/runtime/events": { items: events, invalid: [], source: SOURCE } });
+  renderAt("/hubble", "/hubble", <HubbleEvents />);
+  for (const label of ["정책 차단 · POLICY_DENIED", "일반 드롭", "사유 미기록"]) {
+    expect(await screen.findByText(label)).toBeTruthy();
+  }
+});

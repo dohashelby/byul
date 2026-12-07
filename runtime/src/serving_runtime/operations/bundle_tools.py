@@ -22,6 +22,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from serving_runtime.common.checked_file import read_checked_file
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
 from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
 from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
@@ -371,7 +372,7 @@ def _status(url: str, token: str | None) -> dict:
 def _token(path: str | None, name: str = "RUNTIME_VIEWER_TOKEN") -> str | None:
     if path is None:
         return None
-    raw = Path(path).read_text(encoding="utf-8")
+    raw = read_checked_file(path, max_bytes=64 * 1024, private=True).decode("utf-8")
     matches = [line.partition("=")[2].strip().strip("\"'") for line in raw.splitlines() if line.startswith(name + "=")]
     if len(matches) > 1 or (matches and not matches[0]):
         raise ValueError(f"env 파일의 {name}이 중복되거나 비었습니다")

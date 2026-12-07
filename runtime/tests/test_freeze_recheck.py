@@ -154,6 +154,50 @@ class FreezeRecheckTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertFalse(coverage["truncated"])
 
+    def test_engine_end_wall_inversion_preserves_sole_when_scan_is_complete(self):
+        from serving_runtime.observation.plugin_attribution import query_stage_latency_window
+        from serving_runtime.observation.window_reader import WindowReadOptions
+
+        start = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        end = start + timedelta(seconds=30)
+        request_id = "a" * 32
+        gateway = [
+            {"request_id": request_id, "phase": "started", "recorded_at": start.isoformat()},
+            {"request_id": request_id, "phase": "final", "recorded_at": end.isoformat(), "upstream_request_id": "fixture"},
+        ]
+        clock = {
+            "schema_version": "runtime-node-clock-sample/1.0", "node": "node-a",
+            "gateway_observation_session_id": "b" * 32, "evidence_sha256": "c" * 64,
+            "valid_from": start.isoformat(), "sampled_at": (start + timedelta(seconds=10)).isoformat(),
+            "valid_until": end.isoformat(), "offset_lower_ms": 0, "offset_upper_ms": 0,
+        }
+        params = dict(start_at=start.isoformat(), end_at=end.isoformat(), clock_sample=clock)
+        row = {"request_id": "fixture", "gateway_request_id": request_id, "stage": "tokenize",
+               "start_wall": (start + timedelta(seconds=5)).isoformat(), "cpu_ns": 400_000_000}
+        with TemporaryDirectory() as root:
+            path = Path(root) / "engine_audit.api.pid1.jsonl"
+            pair = "".join(json.dumps({**row, "end_wall": (
+                start + timedelta(seconds=6, microseconds=offset)
+            ).isoformat()}) + "\n" for offset in (100, 0))
+            path.write_text(pair, encoding="utf-8")
+            complete = query_stage_latency_window(gateway, path, **params)
+            self.assertTrue(complete["coverage"]["nonmonotonic_timestamps"])
+            self.assertFalse(complete["coverage"]["truncated"])
+            self.assertEqual(complete["verdict"], "sole")
+
+            padding = json.dumps({"wall": (start - timedelta(minutes=5)).isoformat(), "pad": "x" * 2048})
+            path.write_text(padding + "\n" + pair, encoding="utf-8")
+            byte_capped = query_stage_latency_window(
+                gateway, path, read_options=WindowReadOptions(max_read_bytes=1024), **params,
+            )
+            with patch("serving_runtime.observation.window_reader.DEFAULT_MAX_AUDIT_ROWS", 2):
+                row_capped = query_stage_latency_window(gateway, path, **params)
+            for result in (byte_capped, row_capped):
+                self.assertTrue(result["coverage"]["nonmonotonic_timestamps"])
+                self.assertTrue(result["coverage"]["truncated"])
+                self.assertEqual(result["verdict"], "candidate_set")
+                self.assertIsNone(result["sole_request"])
+
     def test_request_list_rejects_non_ascii_and_unparseable_limits(self):
         from serving_runtime.gateway.request_list_http import serve_requests_list
 

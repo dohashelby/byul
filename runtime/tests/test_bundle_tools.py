@@ -22,6 +22,7 @@ from serving_runtime.operations.bundle_tools import (
     _checked_status,
     _check_deployed_permissions,
     _status,
+    _token,
     StatusMismatch,
     StatusUnavailable,
 )
@@ -52,6 +53,20 @@ def _a4_root_lstat(root):
 
 
 class BundleToolsTest(unittest.TestCase):
+    def test_token_env_file_requires_a_private_regular_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "token.env"
+            path.write_text("RUNTIME_VIEWER_TOKEN=fixture-viewer\n", encoding="utf-8")
+            path.chmod(0o600)
+            self.assertEqual(_token(str(path)), "fixture-viewer")
+            link = path.with_name("token-link.env")
+            link.symlink_to(path.name)
+            with self.assertRaises(OSError):
+                _token(str(link))
+            path.chmod(0o644)
+            with self.assertRaises(PermissionError):
+                _token(str(path))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -253,6 +268,7 @@ class BundleToolsTest(unittest.TestCase):
         (root / "current").symlink_to("previous")
         token_file = self.root / "secret.env"
         token_file.write_text("RUNTIME_INFERENCE_TOKEN=inference-secret\nRUNTIME_VIEWER_TOKEN=secret-token\n")
+        token_file.chmod(0o600)
         args = (str(self.out / "vllm"), str(root), "test-context", "test-ns", "http://127.0.0.1:9999", str(token_file))
         result = apply_bundle(*args, dry_run=True)
         self.assertTrue(result["dry_run"])

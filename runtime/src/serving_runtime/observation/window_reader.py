@@ -405,6 +405,7 @@ def _read_jsonl_window(
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
+        "stop_at_lower_bound": budget.stop_at_lower_bound,
         "nonmonotonic_timestamps": state.get("nonmonotonic_timestamps", False),
         "read_errors": state["read_errors"],
         "relay_gap_overlap": False,

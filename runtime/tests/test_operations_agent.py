@@ -57,6 +57,59 @@ class AgentTest(unittest.TestCase):
         self.before = {"bundle_id": "old", "approval": "verified", "policy_id": None, "mode": None, "spec_sha256": None}
         self.intent = parse_intent(intent_document())
 
+    def test_sync_inference_rejects_unsafe_token_env_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "current").symlink_to("verified-bundle")
+            policy = root / "policy.json"
+            policy.write_text(json.dumps({"allowed_models": ["fixture-model"]}), encoding="utf-8")
+            token = root / "token.env"
+            token.write_text("RUNTIME_INFERENCE_TOKEN=fixture-inference\n", encoding="utf-8")
+            token.chmod(0o600)
+            link = root / "linked.env"
+            link.symlink_to(token.name)
+            writable = root / "writable.env"
+            writable.write_bytes(token.read_bytes())
+            writable.chmod(0o660)
+            for path in (link, writable):
+                agent = Agent(self.client, replace(self.agent.config, bundle_root=str(root),
+                    token_env_file=str(path), status_url="http://127.0.0.1:19099"))
+                with (
+                    self.subTest(path=path.name),
+                    patch.object(agent, "current"),
+                    patch.object(agent, "verified_bundle") as verified,
+                    patch("serving_runtime.operations.agent.build_opener") as opener,
+                ):
+                    verified.return_value.role_paths.return_value = {"gateway_policy": str(policy)}
+                    opener.side_effect = AssertionError("inference must not be dispatched")
+                    with self.assertRaises(Rejected) as error:
+                        agent.sync_gateway(inference=True)
+                    self.assertEqual(str(error.exception), "VALIDATION_FAILED")
+                    opener.assert_not_called()
+
+    def test_sync_inference_accepts_private_token_env(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "current").symlink_to("verified-bundle")
+            policy = root / "policy.json"
+            policy.write_text(json.dumps({"allowed_models": ["fixture-model"]}), encoding="utf-8")
+            path = root / "token.env"
+            path.write_text("RUNTIME_INFERENCE_TOKEN=fixture-inference\n", encoding="utf-8")
+            path.chmod(0o600)
+            agent = Agent(self.client, replace(self.agent.config, bundle_root=str(root),
+                token_env_file=str(path), status_url="http://127.0.0.1:19099"))
+            with (
+                patch.object(agent, "current"),
+                patch.object(agent, "verified_bundle") as verified,
+                patch("serving_runtime.operations.agent.build_opener") as opener,
+            ):
+                verified.return_value.role_paths.return_value = {"gateway_policy": str(policy)}
+                open_request = opener.return_value.open
+                open_request.return_value.__enter__.return_value.read.return_value = b'{"choices":[{}]}'
+                agent.sync_gateway(inference=True)
+                request = open_request.call_args.args[0]
+                self.assertEqual(request.get_header("Authorization"), "Bearer fixture-inference")
+
     def test_readiness_excludes_policies_without_switchable_mode_or_method(self):
         self.agent = Agent(self.client, replace(self.agent.config, namespace=self.intent.namespace))
         policy = {

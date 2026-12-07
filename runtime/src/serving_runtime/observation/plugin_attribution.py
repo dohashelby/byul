@@ -220,8 +220,10 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
         coverage.get("dropped_span_reports")
         or coverage.get("truncated")
         or coverage.get("byte_limit_hit")
+        or coverage.get("row_limit_hit")
         or coverage.get("corrupt_lines")
-        or coverage.get("nonmonotonic_timestamps")
+        # A full audit scan does not use timestamp order to skip input.
+        or (coverage.get("nonmonotonic_timestamps") and coverage.get("stop_at_lower_bound") is not False)
         or coverage.get("incident_clock_unbounded")
         or coverage.get("read_errors")
         or (include_relay_gap and coverage.get("relay_gap_overlap"))

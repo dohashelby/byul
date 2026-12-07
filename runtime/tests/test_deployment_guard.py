@@ -383,6 +383,7 @@ class DeploymentGuardTest(unittest.TestCase):
     def apply(self, **kwargs):
         token_file = self.root / "tokens.env"
         token_file.write_text("RUNTIME_VIEWER_TOKEN=viewer-test\nRUNTIME_INFERENCE_TOKEN=inference-test\n")
+        token_file.chmod(0o600)
         return deploy_bundle(
             None,
             str(self.root),

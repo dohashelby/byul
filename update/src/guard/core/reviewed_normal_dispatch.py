@@ -5,10 +5,9 @@ import inspect
 from pathlib import Path
 import re
 
-from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES, REVIEWED_OPTIONAL_SETTINGS,
-                                 REVIEWED_PREPARED_CASES,
+from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES, REVIEWED_PREPARED_CASES,
                                  REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES, SHARED_LIFECYCLE_OPTION,
-                                 SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings)
+                                 SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings, reviewed_optional_setting)
 from guard.models import canonical_json, sha256_hex, utcnow
 
 
@@ -77,9 +76,8 @@ def eligible(check, settings, executor):
     expected = reviewed_check_settings(check.id)
     # A shared-session member (decision A) may also carry the no-seal marker.
     shared = (check.id in SHARED_LIFECYCLE_SESSION_ORDER[:-1] and settings.get(SHARED_LIFECYCLE_OPTION) is True)
-    # An exact optional setting (only its one declared value) may also be present.
-    optional = {key for key, value in REVIEWED_OPTIONAL_SETTINGS.get(check.id, {}).items()
-                if key in settings and type(settings[key]) is type(value) and settings[key] == value}
+    # An optional setting (its one declared value, or a value within its declared bound) may also be present.
+    optional = {key for key in settings if reviewed_optional_setting(check.id, key, settings[key])}
     return (name == check.executor
             and settings.keys() - ({SHARED_LIFECYCLE_OPTION} if shared else set()) - optional == fields | expected.keys()
             and all(type(settings[key]) is str and settings[key] for key in fields)

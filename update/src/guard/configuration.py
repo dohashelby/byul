@@ -3,6 +3,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from guard.transport_options import valid_kubectl_options
+
 
 def validate_requested_config(config):
     """Requested inputs cannot set keys reserved for product runtime state."""
@@ -118,9 +120,33 @@ REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
 REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
 REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
-# Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
-# read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
-REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
+
+
+def _reader_duration(value):
+    # The existing transport bound (0 < value <= 300, finite, int or float but not bool); nothing wider.
+    return valid_kubectl_options("kubectl", value)
+
+
+# Optional settings a reviewed entry may also carry: an exact value, or a predicate the value must
+# satisfy. LIF-10 may ask its lifecycle reader for the read-only node image proof
+# (`executors.node_image_proof.PROFILE`), which only adds a verification, and may give that reader a
+# longer single deadline within the transport bound (2026-12-07 user decision "LIF-10 기록 읽기 예산":
+# the same 300 seconds as LIF-12·REQ-12·LIF-14, equal on both versions).
+REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1",
+                                         "max_duration_seconds": _reader_duration}}
+
+
+def reviewed_optional_setting(check_id, key, value):
+    """Whether `value` is an accepted optional `key` of this check's reviewed entry."""
+    settings = REVIEWED_OPTIONAL_SETTINGS.get(check_id, {})
+    if key not in settings:
+        return False
+    accepted = settings[key]
+    if callable(accepted):
+        return accepted(value) is True
+    return type(value) is type(accepted) and value == accepted
+
+
 # Optional input files a reviewed entry may also carry (a non-empty path; the run binding hashes
 # the file and its assets). PLT-01·PLT-04 may name the prepared owned worker probe manifest
 # (`collectors.worker_security.prepare_assets`); without it they keep the container-only path.

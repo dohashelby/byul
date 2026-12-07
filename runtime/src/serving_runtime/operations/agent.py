@@ -663,14 +663,12 @@ class Agent:
             reject("VALIDATION_FAILED")
         token = None
         if cfg.token_env_file:
-            values = [
-                line.partition("=")[2].strip().strip("\"'")
-                for line in Path(cfg.token_env_file).read_text().splitlines()
-                if line.startswith("RUNTIME_INFERENCE_TOKEN=")
-            ]
-            if len(values) != 1 or not values[0]:
+            try:
+                token = bundle_tools._token(cfg.token_env_file, "RUNTIME_INFERENCE_TOKEN")
+            except (OSError, ValueError):
                 reject("VALIDATION_FAILED")
-            token = values[0]
+            if token is None:
+                reject("VALIDATION_FAILED")
         connection = (
             nullcontext(cfg.status_url)
             if cfg.status_url

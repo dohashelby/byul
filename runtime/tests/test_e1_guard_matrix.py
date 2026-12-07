@@ -161,6 +161,7 @@ def test_two_target_guarded_deploy_and_restore_matrix():
         (root / "auth.json").chmod(0o600)
         tokens = root / "tokens.env"
         tokens.write_text(f"RUNTIME_VIEWER_TOKEN={VIEWER}\nRUNTIME_INFERENCE_TOKEN={INFERENCE}\n")
+        tokens.chmod(0o600)
         approvals = root / "approvals.json"
         guard_path = root / "guard.json"
 

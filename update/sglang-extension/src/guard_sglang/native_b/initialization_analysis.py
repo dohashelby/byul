@@ -22,11 +22,28 @@ def sglang_reuse_b_memory_query_inventory(record, operation):
     if not bound:gaps.append('initialization_memory_physical_process_unverified')
     if len(counters)!=1:gaps.append('initialization_memory_load_summary_unobserved')
     if not returns:gaps.append('initialization_memory_helper_return_unobserved')
+    # Unknown metadata can compare equal. Distributed returns are minima over
+    # an unobserved cpu_group, not samples of this worker's selected device.
+    comparison_missing=[]
+    if len(returns)<2:comparison_missing.append('memory_comparison_returns_insufficient')
+    if any(type(row['device']) is not str or type(row['gpu_id']) is not int
+            or row['gpu_id']<0 or type(row['empty_cache_requested']) is not bool
+            or type(row['distributed']) is not bool for row in returns):
+        comparison_missing.append('memory_comparison_query_scope_unobserved')
+    if any(row['distributed'] is True for row in returns):
+        comparison_missing.append('memory_comparison_distributed_group_unobserved')
+    if returns and any(returns[0][k]!=row[k] for row in returns
+            for k in ('device','gpu_id','distributed','empty_cache_requested')):
+        comparison_missing.append('memory_comparison_query_scope_changed')
+    comparable=not comparison_missing
     return {'recording_sha256':record['sha256'],'process_context':summary['context'],'load_operation':operation,
         'setup':observed['setup'],'queries':calls,'counter':counters[0] if len(counters)==1 else None,
         'source_bound_helper_returns':len(returns),'gaps':sorted(set(gaps)),
-        'available_memory_sample_delta_gib':returns[0]['value']-returns[-1]['value'] if len(returns)>=2
-            and all(returns[0][k]==row[k] for row in returns for k in ('device','gpu_id','distributed','empty_cache_requested')) else None,
+        'available_memory_sample_delta_gib':returns[0]['value']-returns[-1]['value'] if comparable else None,
+        'sample_comparison_scope':'first_and_last_observed_source_bound_helper_returns',
+        'sample_comparison_missing':comparison_missing,
+        'sample_query_arguments_comparable':comparable,
+        'physical_device_identity_verified':False,
         'delta_is_owned_allocation':False,'stage_peak_verified':False,
         'gpu_completion_verified':False,'budget_enforcement_verified':False,'cleanup_verified':False}
 

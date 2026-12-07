@@ -277,7 +277,9 @@ def parse_recording(raw, prepared):
         elif event == 'SG_INIT_MEMORY_SUMMARY':
             if (set(p)!={'load_operation','calls','detail_calls','omitted_calls','counter_saturated'}
                     or not _integer(p['load_operation'],1) or any(not _integer(p[k]) for k in ('calls','detail_calls','omitted_calls'))
-                    or type(p['counter_saturated']) is not bool or p['detail_calls']!=min(p['calls'],16)
+                    or type(p['counter_saturated']) is not bool or p['calls']>2**62-1
+                    or p['counter_saturated']!=(p['calls']==2**62-1)
+                    or p['detail_calls']!=min(p['calls'],16)
                     or p['calls']!=p['detail_calls']+p['omitted_calls']
                     or any(s['load_operation']==p['load_operation'] for s in memory_summaries)):
                 raise ValueError('SGLANG_INITIALIZATION_MEMORY_SUMMARY_INVALID')

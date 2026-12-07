@@ -14,22 +14,39 @@ from .recording import _hash
 import stat
 
 
+def _executor_class(kind):
+    """Static selected type only; absent unrelated SGLang components stay lazy."""
+    if type(kind) is not str:raise ValueError('SGLANG_ORIGINAL_BUNDLE_KIND_INVALID')
+    if kind=='config_use':
+        from .config_executor import ConfigUseReplayExecutor as selected
+    elif kind=='consumption':
+        from .consumption_executor import ConsumptionOriginalExecutor as selected
+    elif kind=='cache_artifacts':
+        from .cache_artifacts import CacheArtifactOriginalExecutor as selected
+    elif kind=='profiler_trace':
+        from .profiler_originals import ProfilerTraceOriginalExecutor as selected
+    elif kind=='renderer_consumption':
+        from .renderer_originals import RendererOriginalExecutor as selected
+    elif kind=='reader_trial':
+        from .reader_originals import ReaderTrialOriginalExecutor as selected
+    elif kind=='worker_reader':
+        from .reader_worker_originals import WorkerReaderOriginalExecutor as selected
+    else:raise ValueError('SGLANG_ORIGINAL_BUNDLE_KIND_INVALID')
+    return selected
+
+
 def _format(kind):
-    if type(kind) is not str or kind not in ('config_use','consumption','cache_artifacts','profiler_trace','renderer_consumption','reader_trial','worker_reader','plugin_actor'):
+    if type(kind) is not str or kind not in ('config_use','consumption','cache_artifacts','profiler_trace','renderer_consumption','reader_trial','worker_reader','plugin_actor','plugin_environment'):
         raise ValueError('SGLANG_ORIGINAL_BUNDLE_KIND_INVALID')
+    if kind=='plugin_environment':
+        from .plugin_environment import PluginEnvironmentOriginalExecutor
+        return (PluginEnvironmentOriginalExecutor.artifact_name,PluginEnvironmentOriginalExecutor.artifact_schema,
+            {'config_raw','journal_raw','envelope_raw','review'},set())
     if kind=='plugin_actor':
         from .plugin_originals import PluginActorOriginalExecutor
         return (PluginActorOriginalExecutor.artifact_name,PluginActorOriginalExecutor.artifact_schema,
             {'preparation_raw','envelope_raw','records_raw','review'},set())
-    from .config_executor import ConfigUseReplayExecutor
-    from .consumption_executor import ConsumptionOriginalExecutor
-    from .cache_artifacts import CacheArtifactOriginalExecutor
-    from .profiler_originals import ProfilerTraceOriginalExecutor
-    from .renderer_originals import RendererOriginalExecutor
-    from .reader_originals import ReaderTrialOriginalExecutor
-    from .reader_worker_originals import WorkerReaderOriginalExecutor
-    cls={'config_use':ConfigUseReplayExecutor,'consumption':ConsumptionOriginalExecutor,
-        'cache_artifacts':CacheArtifactOriginalExecutor,'profiler_trace':ProfilerTraceOriginalExecutor,'renderer_consumption':RendererOriginalExecutor,'reader_trial':ReaderTrialOriginalExecutor,'worker_reader':WorkerReaderOriginalExecutor}[kind]
+    cls=_executor_class(kind)
     required={'receipt_raw','envelope_raw','reader_template','asset_inventory_template','review'}
     optional=set()
     if kind=='config_use':

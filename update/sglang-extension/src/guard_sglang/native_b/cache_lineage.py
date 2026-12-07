@@ -40,7 +40,7 @@ def review_cache_records(records):
     ambiguous. No closest-time heuristic, cross-PID/file-path merge or metadata
     equality across boots substitutes for the actual cache key/content digest.
     """
-    lineages=[];coverage=[]
+    lineages=[];coverage=[];outcomes=[]
     for record in records:
         summary=record['summary'];calls=summary['calls']
         if summary.get('physical_process_binding_verified') is not True:
@@ -49,6 +49,23 @@ def review_cache_records(records):
                 or summary.get('source_modules_rejected')
                 or any(v is False for v in summary.get('observer_installations',{}).values())):
             coverage.append('cache_recording_integrity_or_source_unverified');continue
+        # None is an observed API outcome, unlike no call. find_prebuilt can
+        # return it for absent, stale, unreadable or unusable candidates; it
+        # proves neither an empty cold cache nor a refusal/publication effect.
+        for call in calls:
+            if (call.get('source_module')!=CACHE or call.get('point') not in
+                    ('cache.find_prebuilt','cache.commit_build')
+                    or call.get('phase')!='RETURN' or call.get('source_pair_verified') is not True
+                    or type(call.get('returned_none')) is not bool):continue
+            outcomes.append({'context':deepcopy(summary['context']),'recording_sha256':record['sha256'],
+                **{k:call[k] for k in ('point','operation','call_seq','return_seq','started_ns','finished_ns')},
+                'returned_none':call['returned_none'],
+                'scope_path_hmac_sha256':call.get('input_path_hmac_sha256'),
+                'scope_path_observed':_digest(call.get('input_path_hmac_sha256')),
+                'returned_candidate_file_metadata_observed':bool(not call['returned_none']
+                    and _digest(call.get('result_path_hmac_sha256')) and _file(call.get('result_file_after'))),
+                'source_bound_return_observed':True,'cold_cache_or_warm_hit_verified':False,
+                'actual_publication_or_refusal_verified':False,'cache_policy_enforcement_verified':False})
         for load in calls:
             if not _returned(load,LOADER,'loader._load'):continue
             before,after=load.get('input_file_before'),load.get('input_file_after')
@@ -96,7 +113,7 @@ def review_cache_records(records):
         'actual_publication_writer_and_atomic_rename_receipt','cache_policy_normal_and_required_refusal_effects',
         'owned_cold_warm_execution_and_actual_loader_dependency_qualification'})
     if not lineages:missing=sorted(set(missing)|{'cache_source_bound_loader_and_selected_file_unobserved'})
-    return {'schema':'guard-sglang-cache-file-record-review/1','lineages':lineages,'correspondence_gaps':missing,
+    return {'schema':'guard-sglang-cache-file-record-review/1','lineages':lineages,'operation_returns':outcomes,'correspondence_gaps':missing,
         'current_target_and_receipt_authenticated':False,'whole_scope_complete':False}
 
 
@@ -108,6 +125,10 @@ def analyze_cache_publication(capture,*,environment_ref,target_sha256,stages_cap
     reviewed=review_cache_records(projection['recordings'])
     lineages,missing=reviewed['lineages'],reviewed['correspondence_gaps']
     observations=deepcopy(normal['observations'])
+    if reviewed['operation_returns']:
+        previous=observations['supply_boot_sessions']['value'] if observations['supply_boot_sessions']['collected'] else []
+        observations['supply_boot_sessions']={'value':[*(previous or []),
+            {'step':'source-bound-cache-operation-returns','operation_returns':reviewed['operation_returns']}],'collected':True}
     # Native integrity/source/role gaps retain their original eligibility. The
     # added file correspondence never exempts unexplained empty processes.
     if observations['supply_boot_sessions']['collected'] and lineages:
@@ -115,6 +136,7 @@ def analyze_cache_publication(capture,*,environment_ref,target_sha256,stages_cap
     observations['supply_boot_missing']['value']=sorted(set(observations['supply_boot_missing']['value'])|set(missing))
     return {'schema':'guard-sglang-cache-publication-lineage/1','version':version,'environment_ref':deepcopy(environment_ref),
         'target_sha256':target_sha256,'binding_sha256':capture['binding_sha256'],'lineages':lineages,
+        'operation_returns':reviewed['operation_returns'],
         'correspondence_gaps':missing,'normal_supply':normal,'observations':observations,
         'cache_file_lineage_observed':any(r['same_worker_publication_api_hit_loader_file_correspondence_observed'] for r in lineages),
         'actual_atomic_writer_verified':False,'cache_policy_enforcement_verified':False,

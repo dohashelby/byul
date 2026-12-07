@@ -21,17 +21,37 @@ def implementation_pins():
         'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py',
         'process_tree.py','process_tree_observation.py','worker_error_log.py','worker_error_log_observation.py',
         'worker_exit_cohort.py','worker_exit_cohort_evidence.py','worker_log_session.py','worker_log_session_observation.py',
-        'termination_ancestry.py','termination_ancestry_observation.py')
+        'termination_ancestry.py','termination_ancestry_observation.py','ancestry_journal.py','ancestry_journal_observation.py')
     return {name:sha256_hex(files(__package__).joinpath(name).read_bytes()) for name in names}
 
 
 def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,
-        process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None,worker_log_session_bundles=(),stderr_pipe_bundle=None,termination_ancestry_bundles=()):
+        process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None,worker_log_session_bundles=(),stderr_pipe_bundle=None,termination_ancestry_bundles=(),ancestry_journal_bundles=()):
+    if type(ancestry_journal_bundles) not in (tuple,list) or len(ancestry_journal_bundles)>16:
+        raise ValueError('SGLANG_ANCESTRY_JOURNAL_BUNDLE_BOUND')
+    combined_ancestry=list(termination_ancestry_bundles);journal_reviews=[]
+    if ancestry_journal_bundles:
+        from .ancestry_journal import project_bundle
+        for bundle in ancestry_journal_bundles:
+            projected=project_bundle(bundle)
+            c=bundle['projection_inputs']['ancestry_config']
+            if any(c.get(k)!=preparation[k] for k in ('version','environment_sha256','target_sha256','binding_sha256','attempt_sha256')):
+                raise ValueError('SGLANG_ANCESTRY_JOURNAL_EPISODE_SCOPE_UNVERIFIED')
+            if projected['ancestry_bundle'] is not None:combined_ancestry.append(projected['ancestry_bundle'])
+            journal_reviews.append({k:v for k,v in projected.items() if k!='ancestry_bundle'})
     review=parser_effects.review_normal_startup_episode(cli_envelope,preparation=preparation,
         worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
         process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
         worker_exit_cohort_bundle=worker_exit_cohort_bundle,worker_log_session_bundles=worker_log_session_bundles,
-        stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=termination_ancestry_bundles)
+        stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=combined_ancestry)
+    if journal_reviews:
+        review['facts']['termination_ancestry_journal']=journal_reviews
+        missing={gap for item in journal_reviews for gap in item['missing']}
+        if missing:
+            review['missing']=sorted(set(review['missing'])|missing)
+            review['observations']['activation_missing']['value']=list(review['missing'])
+        review['observations']['activation_steps']['value'].append({
+            'component':'source_termination_ancestry_journal_originals','observations':journal_reviews})
     cli=deepcopy(cli_envelope);payloads={'normal-cli-original.jsonl':cli.pop('records_raw'),
         'normal-cli-envelope.json':canonical_json(cli)}
     for prefix,bundles in (('worker',worker_bundles),('termination',termination_bundles)):
@@ -69,6 +89,11 @@ def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),t
         selection['termination_ancestry_count']=len(termination_ancestry_bundles)
         for index,bundle in enumerate(termination_ancestry_bundles):
             payloads[f'termination-ancestry-{index:03d}-original.json']=encode_bundle(bundle)
+    if ancestry_journal_bundles:
+        from .ancestry_journal import encode_bundle
+        selection['ancestry_journal_count']=len(ancestry_journal_bundles)
+        for index,bundle in enumerate(ancestry_journal_bundles):
+            payloads[f'ancestry-journal-{index:03d}-original.json']=encode_bundle(bundle)
     payloads['normal-episode-input.json']=canonical_json(selection)
     payloads['normal-episode-review.json']=canonical_json(review)
     receipt={'schema':PIPE_SCHEMA if stderr_pipe_bundle is not None else SCHEMA,'version':preparation['version'],'data_origin':cli_envelope['data_origin'],
@@ -97,7 +122,7 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
         selected=parser_evidence._json(payloads['normal-episode-input.json'])
         base_keys={'schema','preparation','worker_count','termination_count','has_exit'}
         if (type(selected) is not dict or not base_keys<=set(selected)
-                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count','has_worker_exit_cohort','worker_log_session_count','has_stderr_pipe','termination_ancestry_count'}
+                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count','has_worker_exit_cohort','worker_log_session_count','has_stderr_pipe','termination_ancestry_count','ancestry_journal_count'}
                 or 'has_stderr_pipe' in selected and selected['has_stderr_pipe'] is not True
                 or (selected.get('has_stderr_pipe') is True)!=(receipt['schema']==PIPE_SCHEMA)
                 or 'has_process_tree' in selected and selected['has_process_tree'] is not True
@@ -155,12 +180,20 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
             for index in range(count):
                 name=f'termination-ancestry-{index:03d}-original.json';used.add(name)
                 termination_ancestry_bundles.append(decode_bundle(payloads[name]))
+        ancestry_journal_bundles=[];count=selected.get('ancestry_journal_count',0)
+        if type(count) is not int or not 0<=count<=16:raise ValueError
+        if count:
+            from .ancestry_journal import decode_bundle
+            for index in range(count):
+                name=f'ancestry-journal-{index:03d}-original.json';used.add(name)
+                ancestry_journal_bundles.append(decode_bundle(payloads[name]))
         if used!=set(payloads):raise ValueError
-        review=parser_effects.review_normal_startup_episode(cli,preparation=preparation,
+        review=normal_startup_evidence_files(cli,preparation=preparation,
             worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle,
             process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
             worker_exit_cohort_bundle=worker_exit_cohort_bundle,worker_log_session_bundles=worker_log_session_bundles,
-            stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=termination_ancestry_bundles)
+            stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=termination_ancestry_bundles,
+            ancestry_journal_bundles=ancestry_journal_bundles)['review']
         if canonical_json(review)!=payloads['normal-episode-review.json']:raise ValueError
     except (ValueError,KeyError,TypeError,IndexError,RecursionError):
         raise ValueError('SGLANG_NORMAL_EPISODE_ARCHIVE_UNVERIFIED') from None

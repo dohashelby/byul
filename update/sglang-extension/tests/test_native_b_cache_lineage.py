@@ -10,7 +10,7 @@ from test_native_b_initialization import CONTEXT
 from test_native_b_live import ENV
 
 
-def produce(tmp_path,monkeypatch,version,*,hits=1,publications=1):
+def produce(tmp_path,monkeypatch,version,*,hits=1,publications=1,hit_none=False,publication_none=False):
     assets,private,receipt=supply.prepare_supply_session(version,'sup07')
     base=types.ModuleType('_EXAMPLE_cache_lineage_base')
     source=Path(__import__('guard.adapters',fromlist=['__file__']).__file__).parent/'vllm_lifecycle_sensor.py'
@@ -27,7 +27,9 @@ def produce(tmp_path,monkeypatch,version,*,hits=1,publications=1):
         module=types.ModuleType(name);vars(module).update(namespace)
         base.CheckedLoader(name,importlib.machinery.SourceFileLoader(name,str(path)),observer).exec_module(module)
         return module
-    cache=load(sensor.CACHE,b"def commit_build(*,scope):return '/cache/EXAMPLE/file.so'\ndef find_prebuilt(*,scope):return '/cache/EXAMPLE/file.so'\n")
+    cache_source=("def commit_build(*,scope):return "+('None' if publication_none else "'/cache/EXAMPLE/file.so'")+
+        "\ndef find_prebuilt(*,scope):return "+('None' if hit_none else "'/cache/EXAMPLE/file.so'")+"\n").encode()
+    cache=load(sensor.CACHE,cache_source)
     loader=load(sensor.LOADER,b'def _load(library):return RESULT\n',RESULT=object())
     for _ in range(publications):cache.commit_build(scope='/cache/EXAMPLE')
     for _ in range(hits):cache.find_prebuilt(scope='/cache/EXAMPLE')

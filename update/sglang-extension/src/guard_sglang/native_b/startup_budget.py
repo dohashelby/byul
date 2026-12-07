@@ -136,20 +136,38 @@ def startup_evidence_inputs(capture,values,*,environment_ref,target_sha256):
             or any(v<0 for mapping in (ms,sizes) for v in mapping.values()) or values['supply_total_budget_ms']<1):
         raise ValueError('SGLANG_STARTUP_BUDGET_POLICY_SCOPE_INVALID')
     result=analyze_startup_capture(capture,environment_ref,target_sha256)
-    costs=[]
-    for row in result['costs']:
-        limit=ms[row['stage']]*1000000
-        costs.append({**row,'declared_stage_budget_ms':ms[row['stage']],
+    failed=[]
+    for group in result['observed_startup_stages']['startup_failure_inventory']['observations']:
+        for stage in group['stages']:
+            if (stage['point']!=POINT or stage['resource_interval_source_qualified'] is not True
+                    or stage['tp_rank']!=0 or stage['pp_rank']!=0 or stage['process_operation'] is None):continue
+            failed.append({'stage':'load','phase':'RAISE','stage_completed_normally':False,
+                'process_context':group['context'],'recording_sha256':group['recording_sha256'],
+                'operation':stage['operation'],'process_operation':stage['process_operation'],
+                'started_ns':stage['started_ns'],'finished_ns':stage['finished_ns'],'elapsed_ns':stage['elapsed_ns'],
+                'clock_scope':'same_process_monotonic_call_raise_interval','tp_rank':0,'pp_rank':0,
+                'host_resources':stage['host_resources'],'resource_samples_missing':stage['resource_samples_missing'],
+                **({'original_memory_queries':stage['original_memory_queries']} if 'original_memory_queries' in stage else {}),
+                'intervals_can_overlap':True,'gpu_completion_verified':False,'peak_resources_verified':False,
+                'exception_reason_or_policy_decision_verified':False,'cleanup_verified':False})
+    def bind_cost(row):
+        return {**row,'declared_stage_budget_ms':ms[row['stage']],
             'declared_stage_budget_bytes':sizes[row['stage']],
             'declared_total_budget_ms':values['supply_total_budget_ms'],
-            'observed_time_within_declared_stage_limit':row['elapsed_ns']<=limit,
-            'observed_time_exceeds_declared_stage_limit':row['elapsed_ns']>limit,
+            'observed_time_within_declared_stage_limit':row['elapsed_ns']<=ms[row['stage']]*1000000,
+            'observed_time_exceeds_declared_stage_limit':row['elapsed_ns']>ms[row['stage']]*1000000,
             'stage_time_budget_enforcement_verified':False,'stage_byte_budget_enforcement_verified':False,
-            'actual_policy_application_verified':False,'total_budget_enforcement_verified':False})
+            'actual_policy_application_verified':False,'total_budget_enforcement_verified':False}
+    costs=[bind_cost(row) for row in result['costs']]
+    failed=[bind_cost(row) for row in failed]
     eligible=result['load_interval_complete'] is True
+    # A failed interval is a cost fact, never a completed load or normal
+    # control. Keep its phase and all original missing/enforcement conditions.
+    sessions=(costs if eligible else [])+failed
     missing=sorted(set(MISSING_SCOPE)|set(result['gaps']))
     return {'schema':'guard-sglang-startup-evidence-inputs/1','analysis':result,'policy_bound_load_costs':costs,
-        'observations':{'supply_boot_sessions':{'value':costs if eligible else None,'collected':bool(costs) and eligible},
+        'policy_bound_failed_load_costs':failed,
+        'observations':{'supply_boot_sessions':{'value':sessions or None,'collected':bool(sessions)},
             'supply_boot_violations':{'value':None,'collected':False},
             'supply_boot_missing':{'value':missing,'collected':True},
             'supply_boot_complete':{'value':False,'collected':True},
@@ -157,6 +175,10 @@ def startup_evidence_inputs(capture,values,*,environment_ref,target_sha256):
         'threshold_exceedances':[{'stage':row['stage'],'elapsed_ns':row['elapsed_ns'],
             'declared_limit_ns':ms[row['stage']]*1000000,'confirmed_enforcement_violation':False}
             for row in costs if row['observed_time_exceeds_declared_stage_limit']],
+        'failed_threshold_exceedances':[{'stage':row['stage'],'phase':'RAISE','operation':row['operation'],
+            'recording_sha256':row['recording_sha256'],'elapsed_ns':row['elapsed_ns'],
+            'declared_limit_ns':ms[row['stage']]*1000000,'confirmed_enforcement_violation':False}
+            for row in failed if row['observed_time_exceeds_declared_stage_limit']],
         'actual_policy_application_verified':False,'whole_scope_complete':False}
 
 

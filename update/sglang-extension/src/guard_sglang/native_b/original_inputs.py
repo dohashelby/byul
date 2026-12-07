@@ -15,7 +15,7 @@ from .recording import _hash
 def original_executor_inputs(*,kind,manifest_sha256,environment_ref,target_sha256,binding_sha256,
         capture_attempt_sha256,payloads=None,directory=None,check_id=None,policy_values_sha256=None,private_key_raw=None,expected_renderer_source_sha256=None,
         expected_extension_sha256=None,expected_package_version=None):
-    if kind=='plugin_actor':
+    if kind in ('plugin_actor','plugin_environment'):
         raise ValueError('SGLANG_PLUGIN_DEDICATED_ORIGINAL_FACTORY_REQUIRED')
     original_bundle._format(kind) # fixed supported kinds; no archive-selected class
     if (not _hash(manifest_sha256) or not _hash(target_sha256) or not _hash(binding_sha256)
@@ -100,13 +100,6 @@ def original_executor_inputs(*,kind,manifest_sha256,environment_ref,target_sha25
 
 def make_original_executor(**inputs):
     prepared=original_executor_inputs(**inputs)
-    from .config_executor import ConfigUseReplayExecutor
-    from .consumption_executor import ConsumptionOriginalExecutor
-    from .cache_artifacts import CacheArtifactOriginalExecutor
-    from .profiler_originals import ProfilerTraceOriginalExecutor
-    from .renderer_originals import RendererOriginalExecutor
-    from .reader_originals import ReaderTrialOriginalExecutor
-    from .reader_worker_originals import WorkerReaderOriginalExecutor
-    cls={'config_use':ConfigUseReplayExecutor,'consumption':ConsumptionOriginalExecutor,
-        'cache_artifacts':CacheArtifactOriginalExecutor,'profiler_trace':ProfilerTraceOriginalExecutor,'renderer_consumption':RendererOriginalExecutor,'reader_trial':ReaderTrialOriginalExecutor,'worker_reader':WorkerReaderOriginalExecutor}[inputs['kind']]
+    from .original_bundle import _executor_class
+    cls=_executor_class(inputs['kind'])
     return cls(**prepared)

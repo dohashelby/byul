@@ -1,3 +1,4 @@
+import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { useRuntimeEvents } from "../../api/hooks";
 import { Badge, OriginBadge } from "../../components/Badges";
@@ -25,6 +26,8 @@ function hubbleReason(reason: string | null | undefined) {
 
 export function HubbleEvents() {
   const events = useRuntimeEvents();
+  const auth = useAuth();
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const [params, patch] = useParams();
   const { range } = useGlobalFilters();
   const { env, targetRef } = useEnvTarget();
@@ -88,7 +91,7 @@ export function HubbleEvents() {
           <ScopeBadges environment={selected.scope.environment} runId={selected.scope.run_id} />
           <ObservationOriginBadge origin={selected.origin_detail} />
         </div> },
-        { id: "raw", label: "원본 기록", content: <JsonView value={selected} /> },
+        ...(exporter ? [{ id: "raw", label: "원본 기록", content: <JsonView value={selected} /> }] : []),
       ]} />}
   </>;
 }

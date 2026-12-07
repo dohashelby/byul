@@ -130,3 +130,14 @@ it("구조화된 Hubble 사유 코드와 사유 없음 표시를 구분한다", 
     expect(await screen.findByText(label)).toBeTruthy();
   }
 });
+
+it("viewer의 Hubble 상세에는 원본 탭을 표시하지 않는다", async () => {
+  setFixtureRole({ status: "signed_in", user: { id: "fixture-viewer", role: "viewer",
+    default_password: false, must_change: false, password_change_required: false } });
+  const at = new Date().toISOString();
+  const event = { ...hubble, event_id: "viewer-hubble", occurred_at: at, recorded_at: at };
+  mockApi({ "/api/runtime/events": { items: [event], invalid: [], source: SOURCE } });
+  renderAt("/hubble?sel=viewer-hubble", "/hubble", <HubbleEvents />);
+  expect(await screen.findByRole("heading", { name: "네트워크 기록" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "원본 기록" })).toBeNull();
+});

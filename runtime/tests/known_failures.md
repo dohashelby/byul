@@ -6,8 +6,6 @@
 | --- | --- |
 | `test_agent_services.py::AgentServicesTest::test_collectors_are_unprivileged_with_read_only_inputs` | `tetragon-status` 유닛의 반복 `Environment=`는 systemd 문법에 맞지만, 시험의 strict ConfigParser가 중복 옵션으로 거부한다. |
 | `test_gpu_lab_split_agent.py::test_restricted_security_profile_with_the_gateways_read_groups` | 시험은 보조 그룹 `[10000, 10010]`을 기대한다. 분리 에이전트에는 공용 읽기 그룹 `10010`만 부여한다. |
-| `test_install_roles.py::InstallRoleTests::test_all_role_install_is_the_unchanged_default` | 임시 설치 호스트를 재현한 Linux fixture에서 기존 경로 권한 검증이 실패한다. |
-| `test_install_roles.py::InstallRoleTests::test_control_install_has_records_bundles_and_no_gpu_service` | 통제 노드용 fixture에서도 같은 기존 경로 권한 검증이 실패한다. |
 | `test_mvp_acceptance.py::FullAcceptanceTests::test_mvp_s1_s2_s3a_and_s4_cases` | S4-01의 기준판 조회 결과에 시험이 확인하는 인증·전달 필드가 빠져 있다. |
 | `test_mvp_auth.py::AuthGatewayHttpTests::test_key_rotation_preserves_the_original_stream_deadline` | 키를 교체할 때 스트림 슬롯이 반납되기 전에 조회하면 `in_flight`가 1이 아닌 2로 관측된다. |
 | `test_mvp_cache_isolation.py::CacheIsolationHttpTests::test_auth_key_and_backend_readiness_fail_closed_before_delivery` | `missing`, `short`, `sglang`의 상태 조회가 기준판에서도 HTTP 403이다. |

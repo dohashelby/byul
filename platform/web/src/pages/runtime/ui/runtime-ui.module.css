@@ -130,9 +130,9 @@
 .surface table td,.surface table th {min-height:40px}
 .surface table td:empty {padding-block:0}
 .surface [role="tab"][aria-selected="true"] {color:var(--rt-link); background:var(--rt-hover)}
-.panel:has(.eventTable) {position:relative}
-.eventTable > :global(.stack) > :global(.row) {position:absolute; right:8px; top:4px; z-index:3}
-.eventTable > :global(.stack) > :global(.row) button {padding-block:2px}
+.panel:has(.panelTable) {position:relative}
+.panelTable > :global(.stack) > :global(.row) {position:absolute; right:8px; top:4px; z-index:3}
+.panelTable > :global(.stack) > :global(.row) button {padding-block:2px}
 
 .dashboard .toolbar {margin-bottom:0}
 .dashboard .statLink {min-height:62px}

@@ -161,7 +161,7 @@ export function RuntimeOverviewPage() {
           const storeRows: Row[] = [
             ["경로", store.data_dir, { mono: true }],
             ["상태", { ok: "정상", error: "오류", unknown: "미확인" }[store.state], { problem: store.state === "error" }],
-            ["손상 줄", `Gateway ${store.corrupt_lines.gateway} · 엔진 ${store.corrupt_lines.engine}`, { problem: corruptTotal > 0 }],
+            ["읽지 못한 기록", `Gateway ${store.corrupt_lines.gateway} · 엔진 ${store.corrupt_lines.engine}`, { problem: corruptTotal > 0 }],
             [summary?.counts_lower_bound ? "최근 조회 범위 요청" : "전체 요청", `${requestCountPrefix}${summary?.total ?? "–"}`],
             ...(store.last_error ? ([["마지막 오류", `${formatTime(store.last_error_at)} ${store.last_error}`, { problem: true }]] as Row[]) : []),
             ...(["gateway", "engine"] as const)
@@ -306,7 +306,7 @@ export function RuntimeOverviewPage() {
               )}
               {s.revalidation.open_count > 0 && (
                 <WarningBox>
-                  재검증 요청 {s.revalidation.open_count}건 · 현재 근거 {s.revalidation.current_condition_count}건 · 자동 승인·해제 대상 제외
+                  재검증 요청 {s.revalidation.open_count}건 · 근거 남음 {s.revalidation.current_condition_count}건 · 자동 승인·해제 대상 제외
                 </WarningBox>
               )}
 

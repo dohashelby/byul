@@ -323,6 +323,9 @@ describe("차단 내역", () => {
     });
     renderAt("/runtime/blocked?section=network", "/runtime/blocked", <BlockedPage />);
     expect(await screen.findByRole("tab", { name: "정책 차단 1건 / 기타 드롭 1건" })).toBeTruthy();
+    const summary = within(screen.getByRole("region", { name: "네트워크 차단 집계" }));
+    expect(summary.getByRole("link", { name: "정책 차단 목록 보기" }).textContent).toBe("1");
+    expect(summary.getByRole("link", { name: "기타 드롭 목록 보기" }).textContent).toBe("1");
     const network = within(screen.getByRole("region", { name: "네트워크 차단" }));
     expect(network.getByText("네트워크 정책 차단")).toBeTruthy();
     expect(network.getByText("기타 드롭 · 사유 미기록")).toBeTruthy();

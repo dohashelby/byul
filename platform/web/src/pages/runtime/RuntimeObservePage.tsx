@@ -265,7 +265,7 @@ export function RuntimeObservePage() {
         {sub === "collectors" && item && (
           <span className="row small muted" style={{ gap: 12 }}>
             <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
-            <span>손상 줄 {item.observations.corrupt_lines}</span>
+            <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
           </span>
         )}
       </PageHead>

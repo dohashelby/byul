@@ -1,6 +1,6 @@
 import type { RuntimeEvent } from "../../api/types";
 import { EVENT_SERIES, REQUEST_SERIES, eventKey, type EventKey } from "../../components/StackedBars";
-import { OUTCOME, REQUEST_RESULT } from "../../lib/labels";
+import { OUTCOME, REQUEST_RESULT, TRIGGER, label } from "../../lib/labels";
 import styles from "./runtime.module.css";
 
 const colors = {
@@ -64,4 +64,8 @@ export function isPolicyDenied(event: RuntimeEvent) {
 export function networkDropCounts(drops: RuntimeEvent[]) {
   const policy = drops.filter(isPolicyDenied).length;
   return { policy, other: drops.length - policy };
+}
+
+export function revalidationTriggerText(value: string) {
+  return value === "config_drift" ? "승인 구성 불일치" : label(TRIGGER, value);
 }

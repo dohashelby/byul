@@ -29,10 +29,14 @@ it("uses the same scoped incident counts in both legends and separates request t
     .map((outcome, ix) => ({ ...gateway, event_id: `gateway-${ix}`, outcome, target_ref, recorded_at: at, occurred_at: at }));
   const network = { ...hubble, target_ref, recorded_at: at, occurred_at: at, observation: { ...hubble.observation!, verdict: "DROPPED", reason: "POLICY_DENIED" } };
   const attribution = { ...tetragon, event_id: "matched", outcome: "detected", target_ref, recorded_at: at, occurred_at: at, native: { record: { attribution_state: "sole", coverage: { state: "ok" } } } };
+  const otherAttribution = Array.from({ length: 6 }, (_, index) => ({
+    ...attribution, event_id: `not-a-detection-${index}`,
+    outcome: index % 2 === 0 ? "observed" : "enforce_attempted",
+  }));
   const filter = "?env=demo&period=1h";
   mockApi({
     "/api/environments": { items: [{ doc_id: "demo", target_ref }], source: SOURCE },
-    "/api/runtime/events": { items: [...outcomes, network, attribution,
+    "/api/runtime/events": { items: [...outcomes, network, attribution, ...otherAttribution,
       { ...outcomes[1], event_id: "other-target", target_ref: "engine-2" },
       { ...outcomes[1], event_id: "outside-window", recorded_at: stale }], invalid: [], source: SOURCE },
     "/api/runtime/requests": { items: [{ request_id: "sample", outcome: "allowed", recorded_at: at, target_ref }], source: SOURCE },
@@ -49,7 +53,11 @@ it("uses the same scoped incident counts in both legends and separates request t
   expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("전체 1허용 1 · 오류 0");
   expect(screen.getByRole("link", { name: /엔진 미전달 요청/ }).textContent).toContain("합계 3정책 거부 1 · 엔진 거부 1 · 네트워크 차단 1");
   expect(screen.getByRole("link", { name: "입력 오류 목록 보기" }).textContent).toContain("사건 1");
-  expect(screen.getByRole("link", { name: "요청 귀속 목록 보기" }).textContent).toContain("단독 1후보 0 · 모름 0");
+  const attributionCard = screen.getByRole("link", { name: "요청 귀속 목록 보기" });
+  const counts = attributionCard.textContent?.match(/단독 (\d+).*탐지 (\d+)건 중 · 후보 (\d+) · 모름 (\d+)/);
+  expect(counts?.slice(1).map(Number)).toEqual([1, 2, 0, 0]);
+  const [, sole, detections, candidates, unknown] = counts!;
+  expect(Number(sole) + Number(candidates) + Number(unknown)).toBeLessThanOrEqual(Number(detections));
   expect(within(screen.getByLabelText("런타임 조회 범위")).getAllByRole("combobox")).toHaveLength(2);
   dashboard.unmount();
   renderAt("/runtime/events" + filter, "/runtime/events", <EventsPage />);

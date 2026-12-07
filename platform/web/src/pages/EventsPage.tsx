@@ -90,7 +90,7 @@ export function EventsPage() {
         <SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={150} />
       </Panel>}
       {rows.length > 0 ? <Panel title="사건 목록" info="행을 선택하면 상세 서랍이 열립니다.">
-        <div className={`${s.tableFrame} ${s.eventTable}`}>
+        <div className={`${s.tableFrame} ${s.panelTable}`}>
           <DataTable columns={cols} rows={rows} rowKey={(e) => e.event_id} selectedKey={selected}
             onRowClick={(e) => view.patch({ sel: e.event_id })} initialSort={{ id: "occurred_at", dir: "desc" }} storageKey="events" />
         </div>

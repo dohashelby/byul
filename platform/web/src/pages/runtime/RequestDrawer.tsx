@@ -205,7 +205,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
           ["수신 기록 파일", d.engine_receipts.count ? `${d.engine_receipts.count}건 (${formatTime(d.engine_receipts.first_received_at)})` : "없음"],
           ["실시간 조회", `${label(ENGINE_LIVE, d.engine_live.status)} · ${formatTime(d.engine_live.queried_at)}`],
           ["같은 관측 세션", d.same_observation_session ? "예" : d.same_observation_session === false ? "아니요" : null],
-          ["손상된 줄", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
+          ["읽지 못한 기록", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
         ]} /></div>
       </details>}
       {canExport && <RequestEvidenceSummary d={d} />}

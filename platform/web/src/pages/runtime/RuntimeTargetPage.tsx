@@ -10,7 +10,7 @@ import { Badge } from "../../components/Badges";
 import { PageHead, WarningBox } from "../../components/Misc";
 import { Pagination, usePagination, type PaginationState } from "../../components/Pagination";
 import { AnyValue } from "../../components/Value";
-import { RT_TRIGGER, label } from "../../lib/labels";
+import { revalidationTriggerText } from "./presentation";
 import { StateBadge, TableCard, formatTime, rt } from "./parts";
 
 const fieldNames: Record<string, string> = {
@@ -124,13 +124,13 @@ export function RuntimeTargetPage() {
               <div className="row wrap" style={{ justifyContent: "space-between" }}>
                 <h3>재검증 요청</h3>
                 <span className="muted small">
-                  열림 {rv.open_count} · 현재 근거 {rv.current_condition_count} · 손상 줄 {rv.corrupt_lines} · 평가 오류 {rv.evaluation_errors}
+                  처리 대기 {rv.open_count} · 근거 남음 {rv.current_condition_count} · 읽지 못한 기록 {rv.corrupt_lines} · 판정 오류 {rv.evaluation_errors}
                 </span>
               </div>
               <TableCard>
                 <table className={rt.statusTable}>
                   <thead>
-                    <tr><th>트리거</th><th>근거 요약</th><th>열린 시각</th><th>현재 근거</th><th>출처</th></tr>
+                    <tr><th>발생 계기</th><th>근거 요약</th><th>접수 시각</th><th>근거 남음</th><th>출처</th></tr>
                   </thead>
                   <tbody>
                     {items.slice(revalidationPagination.start, revalidationPagination.end).map((x) => {
@@ -138,7 +138,7 @@ export function RuntimeTargetPage() {
                       const tone = x.event === "superseded" ? "muted" : x.current_evidence_present ? "error" : "accent";
                       return (
                         <tr key={x.revalidation_id}>
-                          <td>{label(RT_TRIGGER, x.trigger)}</td>
+                          <td>{revalidationTriggerText(x.trigger)}</td>
                           <td>{x.changed_fields.length > 0 && <Technical title={`변경 ${x.changed_fields.length}개`}>{x.changed_fields.map((f, index) => <p key={index}>{f.field} · {String(f.expected ?? "미수집")} → {String(f.observed ?? "미수집")}</p>)}</Technical>}</td>
                           <td>{formatTime(x.opened_at ?? x.created_at)}</td>
                           <td><Badge tone={tone}>{cond}</Badge></td>

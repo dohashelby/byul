@@ -1,5 +1,5 @@
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
-import { EvidenceBadge } from "./runtime/ui/Panels";
+import { EvidenceBadge, Stat } from "./runtime/ui/Panels";
 import { ruleText } from "./runtime/ui/eventDisplay";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
@@ -56,10 +56,15 @@ export function BlockedPage() {
   const dropLabel = `정책 차단 ${drops.policy}건 / 기타 드롭 ${drops.other}건`;
   const showWorkloads = rows.network.some(workloadLink);
   const pagination = usePagination(rows[active].length);
+  const networkLink = `/runtime/blocked${carry(params, { section: "network" })}`;
   const sectionClass = `${runtimeUi.panel} card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
   return <div className={runtimeUi.surface}><Query q={requests}>{() => <Query q={events}>{() => <>
-      <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
+    <section className={runtimeUi.grid} aria-label="네트워크 차단 집계">
+      <Stat title="정책 차단" info="선택 범위에서 네트워크 정책이 차단한 기록입니다." value={drops.policy} tone="policy" span={12} to={networkLink} />
+      <Stat title="기타 드롭" info="정책 차단으로 분류되지 않은 네트워크 드롭 기록입니다." value={drops.other} span={12} to={networkLink} />
+    </section>
+    <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
     <div className={`${ui.cardTabs} ${p.blockedTabs}`} role="tablist" aria-label="차단 내역 구역">
       {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", dropLabel, null], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
         <button key={id} type="button" role="tab" className={ui.cardTab} aria-selected={active === id} aria-controls={`blocked-${id}`} onClick={() => patch({ section: id, page: null })}>{label}{count !== null && ` ${count}건`}</button>

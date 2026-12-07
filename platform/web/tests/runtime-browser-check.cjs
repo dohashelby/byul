@@ -11,7 +11,8 @@ if (!dest || !revision || !password || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base)
   throw Error('Set the synthetic fixture password and loopback port, then give an output folder and revision.');
 }
 const records=[], misses=[], audit=[];
-const banned=/TODO|FIXME|\bdebug\b|\bplaceholder\b|\$\.|#\d{3}\b|is missing|\bstale\b|not_collected|\b[a-z]+_[a-z_]+\b/i;
+const v2 = mode === 'v2';
+const banned=/TODO|FIXME|\bdebug\b|\bplaceholder\b|\$\.|#\d{3}\b|is missing|\bstale\b|not_collected|\b[a-z]+_[a-z_]+\b|손상(?:된)?\s*줄|열림|현재\s*근거|평가\s*오류|트리거|\(drift\)/i;
 const screens=[
  ['현황','/dashboard'], ['차단내역','/runtime/blocked?section=network'], ['엔진미전달','/runtime/blocked?section=requests'],
  ['파일차단시도','/runtime/blocked?section=files'], ['실행거부시도','/runtime/blocked?section=execs'],
@@ -85,9 +86,25 @@ async function visit(page,name,path,role,width,theme) {
     ? await page.getByRole('heading', { name: '최근 중요 사건' }).locator('xpath=ancestor::article')
       .evaluate((panel) => Math.round(panel.getBoundingClientRect().bottom * window.devicePixelRatio))
     : null;
-  audit.push({ name, role, width, theme, violations, emptyPanels, chartHeight, recentBottom });
+  let attributionCounts = null;
+  if (name === "현황") {
+    const text = await page.getByRole("link", { name: "요청 귀속 목록 보기" }).innerText();
+    const counts = text.match(/단독\s+(\d+)\s*탐지 (\d+)건 중 · 후보 (\d+) · 모름 (\d+)/);
+    if (counts) {
+      const [sole, detections, candidates, unknown] = counts.slice(1).map(Number);
+      if (sole + candidates + unknown > detections) throw Error("귀속 합계가 탐지 수를 초과합니다.");
+      attributionCounts = { sole, detections, candidates, unknown };
+    }
+  }
+  let requestsGap = null;
+  if (name === "요청목록") {
+    requestsGap = await page.getByRole("heading", { name: "요청 기록" }).locator("xpath=ancestor::article").evaluate((panel) =>
+      Math.round(panel.querySelector("table").getBoundingClientRect().top - panel.querySelector("header").getBoundingClientRect().bottom));
+    if (requestsGap > 12) throw Error("요청 패널 머리줄 아래 빈 행이 남았습니다.");
+  }
+  audit.push({ name, role, width, theme, violations, emptyPanels, chartHeight, recentBottom, attributionCounts, requestsGap });
   if(mode==='audit') return;
-  const file=[role,name,width,theme].join('_')+'.png';
+  const file = [role, name, width, theme, ...(v2 ? ['v2'] : [])].join('_') + '.png';
   await page.screenshot({path:join(dest,file),animations:'disabled',timeout:12000});
   const data=fs.readFileSync(join(dest,file));
   if(data.readUInt32BE(16)!==width||data.readUInt32BE(20)!==(width===1920?1080:900)) throw Error('PNG 크기 불일치');
@@ -99,7 +116,7 @@ async function visit(page,name,path,role,width,theme) {
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});
  try {
   for(const role of ['viewer','evidence_exporter']) {
-   for(const [width,theme] of (mode==='audit'?[[1440,'밝게']]:[[1440,'밝게'],[1920,'밝게'],...(role==='viewer'?[[1920,'어둡게']]:[])])) {
+   for(const [width,theme] of (mode==='audit'?[[1440,'밝게']]:[[1440,'밝게'],[1920,'밝게'],...(!v2 && role==='viewer'?[[1920,'어둡게']]:[])])) {
     const ctx = await browser.newContext({
       viewport: width === 1440 ? { width: 1440, height: 900 } : { width: 1536, height: 864 },
       deviceScaleFactor: width === 1440 ? 1 : 1.25,
@@ -115,7 +132,9 @@ async function visit(page,name,path,role,width,theme) {
     const request=reqs.items?.[0];
     if(!event||!request) throw Error('합성 상세 입력 없음');
     const details=[['사건상세','/runtime/events?sel='+encodeURIComponent(event.event_id)],['요청상세','/runtime/requests?sel='+encodeURIComponent(request.request_id)]];
-    const list=width===1440?[...screens,...details]:theme==='어둡게'?[screens[0]]:[screens[0],screens[1],...details];
+    const list = v2
+      ? screens.filter(([name]) => (width === 1440 ? ['요청목록', '대상엔진'] : ['현황', '차단내역']).includes(name))
+      : width === 1440 ? [...screens, ...details] : theme === '어둡게' ? [screens[0]] : [screens[0], screens[1], ...details];
     const page=await ctx.newPage();
     for(const [name,path] of list) await visit(page,name,path,role,width,theme);
     await ctx.close();
@@ -123,7 +142,15 @@ async function visit(page,name,path,role,width,theme) {
   }
  } finally {
   await browser.close();
-  if(mode!=='audit'){
+  if (v2) {
+    const manifest = join(dest, '목록.md');
+    const marker = '## 마무리 v2 캡처';
+    const original = fs.existsSync(manifest) ? fs.readFileSync(manifest, 'utf8').split(marker)[0].trimEnd() : '# 런타임 개편 합성 화면';
+    const lines = [original, '', marker, '', '로컬 판본 ' + revision + '.', '',
+      '| 파일 | 역할 | 주소 | 너비 | 테마 |', '|---|---|---|---:|---|',
+      ...records.map((row) => '| ' + row.join(' | ') + ' |'), '', '미캡처 ' + misses.length + '건.', ...misses.map((miss) => '- ' + miss)];
+    fs.writeFileSync(manifest, lines.join('\n') + '\n');
+  } else if (mode !== 'audit') {
    const lines=['# 런타임 개편 합성 화면','', '로컬 판본 '+revision+' · 같은 합성 자료의 조회자와 반출 역할.', '1920×1080은 1536×864 CSS 뷰포트를 1.25배로 렌더링했습니다.','', '| 파일 | 역할 | 주소 | 너비 | 테마 |','|---|---|---|---:|---|',...records.map(r=>'| '+r.join(' | ')+' |'),'','## 미캡처','',...(misses.length?misses.map(m=>'- '+m):['- 없음'])];
    fs.writeFileSync(join(dest,'목록.md'),lines.join('\n')+'\n');
   }

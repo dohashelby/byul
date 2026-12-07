@@ -20,7 +20,7 @@ export function RouteAuditPanel() {
   return <Query q={query}>{(result) => <TableCard title="지원하지 않는 경로의 접근 감사">
     {!result.item ? <p className={rt.empty}>{result.state === "not_configured" ? "실제 runtime 감사 연결이 설정되지 않았습니다." : result.state === "unsupported" ? "연결된 runtime이 감사 조회를 지원하지 않습니다." : "감사 자료 형식을 확인하지 못했습니다."}</p> : <>
       <p className="small" style={{padding: "8px 16px"}}>현재 프로세스: 시도 {result.item.status.attempted_count} · 저장 {result.item.status.recorded_count} · 기록 한도 초과 {result.item.status.overflow_count} · 저장 실패 {result.item.status.write_failure_count}<br />
-        최근 파일 창 {result.item.window.returned}건 · 전체 건수 미집계{result.item.window.truncated ? " · 조회 범위 잘림" : ""} · 손상 줄 {result.item.window.corrupt_lines} · 읽은 범위 {result.item.window.scanned_bytes}/{result.item.window.max_bytes} bytes
+        최근 파일 창 {result.item.window.returned}건 · 전체 건수 미집계{result.item.window.truncated ? " · 조회 범위 잘림" : ""} · 읽지 못한 기록 {result.item.window.corrupt_lines} · 읽은 범위 {result.item.window.scanned_bytes}/{result.item.window.max_bytes} bytes
         {result.item.status.last_write_error_class && <><br />최근 저장 오류 {result.item.status.last_write_error_class} · {formatTime(result.item.status.last_write_failure_at)}</>}
         {result.item.window.read_error_class && <><br />조회 오류 {result.item.window.read_error_class}</>}
       </p>

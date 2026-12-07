@@ -1,3 +1,4 @@
+import { Panel } from "./runtime/ui/Panels";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { ResultBadge, ruleText } from "./runtime/ui/eventDisplay";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
@@ -207,7 +208,8 @@ export function RequestsPage() {
               )}
             </FilterBar>
             {data.truncated && <details data-technical><summary>조회 범위</summary>최근 요청 중 일부만 표시합니다.</details>}
-            <div className={`${runtimeUi.panel} ${runtimeUi.tableFrame}`}>
+            <Panel title="요청 기록" info="요청을 선택하면 판정과 처리 기록을 확인할 수 있습니다.">
+              <div className={`${runtimeUi.tableFrame} ${runtimeUi.panelTable}`}>
               <DataTable
                 columns={columns(status.data?.item?.observation_session_id).filter((column) => {
                   const optional: Record<string, keyof RequestRow> = {
@@ -225,7 +227,8 @@ export function RequestsPage() {
                 storageKey="requests-v3"
                 empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
               />
-            </div>
+              </div>
+            </Panel>
             <InvalidRows items={data.invalid} what="요청 기록" />
           </>
         )}

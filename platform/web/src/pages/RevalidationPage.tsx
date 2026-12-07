@@ -1,3 +1,4 @@
+import { revalidationTriggerText } from "./runtime/presentation";
 import { Panel } from "./runtime/ui/Panels";
 import { Technical, RuntimeOrigin } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
@@ -7,7 +8,7 @@ import { EnumBadge } from "../components/Badges";
 import { DataTable } from "../components/DataTable";
 import { InvalidRows, PageHead } from "../components/Misc";
 import { AnyValue, Short, Time, Value } from "../components/Value";
-import { REVAL_EVENT, REVAL_STATUS, TRIGGER, label } from "../lib/labels";
+import { REVAL_EVENT, REVAL_STATUS, label } from "../lib/labels";
 import { matchesTarget, useEnvTarget } from "../lib/filters";
 
 /** 재검증 요청 목록. 재검증 시작 버튼은 이번 단계에서 만들지 않는다. */
@@ -23,9 +24,9 @@ export function RevalidationPage() {
             <Panel title="재검증 기록" info="관측된 변경과 요청 상태를 확인합니다."><DataTable
               columns={[
                 { id: "created_at", header: "시각", cell: (r) => <Time iso={r.created_at} />, sort: (r) => r.created_at },
-                { id: "status", header: "상태", cell: (r) => <EnumBadge table={REVAL_STATUS} value={r.status} />, sort: (r) => r.status },
-                { id: "event", header: "마지막 사건", cell: (r) => label(REVAL_EVENT, r.event), sort: (r) => r.event },
-                { id: "trigger", header: "트리거", cell: (r) => label(TRIGGER, r.trigger), sort: (r) => r.trigger },
+                { id: "status", header: "상태", cell: (r) => <EnumBadge table={{ ...REVAL_STATUS, open: { ...REVAL_STATUS.open, label: "처리 대기" } }} value={r.status} />, sort: (r) => r.status },
+                { id: "event", header: "마지막 사건", cell: (r) => r.event === "opened" ? "처리 대기" : label(REVAL_EVENT, r.event), sort: (r) => r.event },
+                { id: "trigger", header: "발생 계기", cell: (r) => revalidationTriggerText(r.trigger), sort: (r) => r.trigger },
                 { id: "target", header: "대상", cell: (r) => <Value v={r.target_ref} mono />, sort: (r) => r.target_ref, hidden: true },
                 {
                   id: "policy",

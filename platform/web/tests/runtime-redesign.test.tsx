@@ -61,7 +61,7 @@ async function setup() {
 
 function visibleViolations(root: HTMLElement) {
   const exclusion = "[data-identifier], details:not([open]) > :not(summary), [hidden], [aria-hidden='true']";
-  const banned = /TODO|FIXME|\bdebug\b|\bplaceholder\b|\$\.|#\d{3}\b|is missing|\bstale\b|not_collected|\b[a-z]+_[a-z_]+\b/i;
+  const banned = /TODO|FIXME|\bdebug\b|\bplaceholder\b|\$\.|#\d{3}\b|is missing|\bstale\b|not_collected|\b[a-z]+_[a-z_]+\b|손상(?:된)?\s*줄|열림|현재\s*근거|평가\s*오류|트리거|\(drift\)/i;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const result = new Set<string>();
   while (walker.nextNode()) {

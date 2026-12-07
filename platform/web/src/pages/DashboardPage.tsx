@@ -41,7 +41,7 @@ export function DashboardPage() {
   const detections = erows.filter((e) => eventResult(e) === "detected");
   const process = detections.filter((e) => ["process_exec", "process_exit"].includes(e.observation?.kind ?? "")).length;
   const files = detections.filter((e) => e.observation?.kind === "file_access").length;
-  const attribution = erows.map((e) => ({ e, result: attributionFor(e) })).filter(({ result }) => result != null);
+  const attribution = detections.map((e) => ({ e, result: attributionFor(e) })).filter(({ result }) => result != null);
   const countAttribution = (state: string) => attribution.filter(({ result }) => result?.state === state).length;
   const chart = bucketize(erows, (e) => e.recorded_at, eventResult, RESULT_SERIES.map((item) => item.key), view.range);
   const requestChart = bucketize(qrows, (r) => r.recorded_at, () => "total" as const, ["total"], view.range);
@@ -118,10 +118,10 @@ export function DashboardPage() {
           detail={events.data && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`}
           samples={chart.buckets.map((bucket) => bucket.detected)} tone={detections.length ? "detected" : undefined}
           to={link("/runtime/events", { result: "detected" })} />
-        <Stat title="요청 귀속" valueLabel="단독" info="귀속 판정이 있는 사건만 셉니다."
+        <Stat title="요청 귀속" valueLabel="단독" info="탐지 사건 중 요청 귀속 판정이 기록된 건을 셉니다."
           value={attribution.length ? countAttribution("sole") : null}
-          detail={attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}
-          samples={attributionChart.buckets.map((bucket) => bucket.sole)} to={link("/runtime/events", { source: "tetragon" })} />
+          detail={events.data && `탐지 ${detections.length}건 중 · ${attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}`}
+          samples={attributionChart.buckets.map((bucket) => bucket.sole)} to={link("/runtime/events", { source: "tetragon", result: "detected" })} />
       </>}
 
       {erows.length > chart.untimed && <Panel title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."

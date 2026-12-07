@@ -201,3 +201,31 @@ def test_combined_hooks_keep_signatures_records_and_engine_calls(tmp_path, engin
     else:
         assert "kv_resource_pressure" not in by_kind
     assert getattr(writer, "kv_hook_errors", 0) == int(failing_kind is not None)
+
+
+
+def test_disabled_kv_preserves_engine_calls_and_legacy_audit(tmp_path, engine):
+    scheduler_cls, manager_cls, pool_cls = engine
+    originals = (scheduler_cls.schedule, scheduler_cls.update_from_output,
+                 scheduler_cls._preempt_request, pool_cls.cache_full_blocks)
+    rows = []
+    writer = NS(plugin_sha256=None, write_event=rows.append)
+    install(tmp_path, writer, BYUL_AUDIT_KV_RESOURCE="false", BYUL_AUDIT_KV_PREFIX_REUSE="false",
+            BYUL_AUDIT_RESOURCE_USAGE="true")
+    assert originals == (scheduler_cls.schedule, scheduler_cls.update_from_output,
+                         scheduler_cls._preempt_request, pool_cls.cache_full_blocks)
+    scheduler = scheduler_cls()
+    block = NS(block_id=4, block_hash=None, is_null=False)
+    req = request("a", block, produce=True)
+    scheduler.incoming = req
+    step = scheduler.schedule()
+    assert step.scheduled_new_reqs[0].req_id == req.request_id
+    assert step.blocks == [block]
+    answer = NS(req_ids=[req.request_id])
+    assert scheduler.update_from_output(step, answer) is answer
+    assert scheduler._free_request(req) == "freed"
+    record, = rows
+    assert record["record_kind"] == "request_resource"
+    assert record["gateway_request_id"] == "byul-cb-" + "a" * 32
+    assert "num_preemptions" not in record
+    assert not hasattr(writer, "kv_hook_install_errors")

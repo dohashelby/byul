@@ -286,7 +286,10 @@ class SysAuditCollector:
         if req_id:
             if not self._startup_complete:
                 self._startup_complete = True
-            return "request", req_id, _strip_request_prefix(req_id), None
+            # SGLang's UUID is engine-local; only the verified response RID
+            # links it to a Gateway request. Do not label it as a Gateway ID.
+            gw_req_id = None if self._engine == "sglang" else _strip_request_prefix(req_id)
+            return "request", req_id, gw_req_id, None
         batch_ids = get_active_batch_request_ids()
         if batch_ids:
             self._startup_complete = True

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
 from serving_runtime.observation.audit_health import audit_drop_coverage
@@ -166,11 +167,15 @@ def _id_variants(raw: object) -> list[str]:
     return variants
 
 
-def _candidate_index(
-    candidates: list[dict[str, Any]],
-) -> tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+_CandidateIndex = tuple[
+    dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]],
+]
+
+
+def _candidate_index(candidates: list[dict[str, Any]]) -> _CandidateIndex:
     exact: dict[str, dict[str, Any]] = {}
     aliases: dict[str, list[dict[str, Any]]] = {}
+    native_sglang: dict[str, list[dict[str, Any]]] = {}
     for cand in candidates:
         rid = cand.get("request_id")
         if isinstance(rid, str) and rid:
@@ -180,7 +185,10 @@ def _candidate_index(
                 bucket = aliases.setdefault(key, [])
                 if all(existing.get("request_id") != rid for existing in bucket):
                     bucket.append(cand)
-    return exact, aliases
+        response_rid = validated_sglang_response_rid(cand.get("sglang_response_rid"))
+        if response_rid:
+            native_sglang.setdefault(response_rid, []).append(cand)
+    return exact, aliases, native_sglang
 
 
 def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid: int | None) -> bool:
@@ -200,9 +208,16 @@ def _ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None, tid
 
 def _resolve_candidates(
     record: dict[str, Any],
-    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
+    index: _CandidateIndex,
 ) -> list[dict[str, Any]]:
-    exact, aliases = index
+    exact, aliases, native_sglang = index
+    if record.get("engine") == "sglang":
+        rid = validated_sglang_response_rid(record.get("request_id"))
+        matches = native_sglang.get(rid, []) if rid else []
+        if not matches:
+            return []
+        # A collision with another Gateway alias is still ambiguous.
+        return list({cand["request_id"]: cand for cand in (*matches, *aliases.get(rid, []))}.values())
     gw_id = record.get("gateway_request_id")
     if isinstance(gw_id, str) and gw_id in exact:
         return [exact[gw_id]]
@@ -272,7 +287,7 @@ def _exec_audit_key(event: dict[str, Any]) -> tuple[int, str] | None:
 
 def _match_sys_audit(
     audit_records: list[dict[str, Any]],
-    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
+    index: _CandidateIndex,
     pod_uid: str | None,
     pid: int | None,
     tid: int | None,
@@ -307,7 +322,7 @@ def _match_sys_audit(
             batch_scope = True
             matches = [
                 candidate for member in member_ids if isinstance(member, str)
-                for candidate in _resolve_candidates({"request_id": member}, index)
+                for candidate in _resolve_candidates({"request_id": member, "engine": rec.get("engine")}, index)
             ]
         else:
             matches = _resolve_candidates(rec, index)
@@ -325,7 +340,7 @@ def _match_sys_audit(
 
 def _match_sync_stage_slot(
     audit_records: list[dict[str, Any]],
-    index: tuple[dict[str, dict[str, Any]], dict[str, list[dict[str, Any]]]],
+    index: _CandidateIndex,
     pod_uid: str | None,
     pid: int | None,
     event: dict[str, Any],

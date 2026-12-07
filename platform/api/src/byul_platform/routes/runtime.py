@@ -98,8 +98,11 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
         detail_invalid = invalid_one(state.contracts, "runtime-request-detail", detail)
         if detail_invalid:
             detail = None
+    row = request_row(event) if event else None
+    if row is not None and not exporter:
+        row["observation_session_id"] = None
     return {
-        "row": request_row(event) if event else None,
+        "row": row,
         "event": event if exporter or event is None else viewer_event(event),
         "event_invalid": event_invalid if exporter or event_invalid is None else viewer_invalid(event_invalid),
         "detail": detail if exporter else viewer_request_detail(detail),

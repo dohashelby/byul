@@ -66,7 +66,7 @@ def test_detail_and_evidence_reflect_retention_immediately(changing_client):
     first = client.get(PUBLIC_PATH)
     assert first.status_code == 200
     assert first.json()["detail_invalid"] is None
-    assert first.json()["detail"]["timeline"][-1]["phase"] == "final"
+    assert first.json()["detail"]["timeline"] == []
     assert client.get(f"{PUBLIC_PATH}/evidence").status_code == 200
 
     runtime.status = 404

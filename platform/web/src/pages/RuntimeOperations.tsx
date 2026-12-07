@@ -1,3 +1,5 @@
+import { Technical } from "./runtime/ui/RuntimeChrome";
+import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import ui from "../components/ui.module.css";
@@ -277,7 +279,7 @@ export function RuntimeOperationsPage() {
   const canSwitch = advanced || (fresh && chosenAgent?.current?.bundle_id === current && chosenAgent?.bundles?.some(b => b.bundle_id === bundle));
   const detail = data?.items.find(op => op.id === selected);
   const rows = (data?.items ?? []).filter(op => !filter || op.state === filter).slice().sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
-  return <div className="page stack"><h1>운영 요청</h1>
+  return <div className={`${runtimeUi.surface} stack`}><h1>운영 요청</h1>
     <LabSettingsBadge data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} />
       <button className="btn" disabled={!token || pending} onClick={load}>운영 요청 조회</button></div>
@@ -312,7 +314,7 @@ export function RuntimeOperationsPage() {
       <p>실행 전 현재 적용 묶음: {detail.result?.before?.bundle_id ?? "미확인"} · 실행 후 현재 적용 묶음: {detail.result?.after?.bundle_id ?? "미확인"}</p>
       <div>결과: <ResultSummary op={detail} /></div>
       {detail.result?.steps.map((s, i) => <div key={i}>{STEP_LABELS[s.stage] ?? s.stage}: {STEP_STATES[s.state] ?? s.state}</div>)}
-      {detail.result?.components?.map(c => <p key={c.component}>{c.component}: {c.state === "not_installed" ? "not_installed · 미설치 건너뜀" : c.state}</p>)}
+      {detail.result?.components?.map(c => <p key={c.component}>{c.component}: {c.state === "not_installed" ? "미설치로 생략" : STEP_STATES[c.state] ?? "상태 확인"}</p>)}
       {!!detail.result?.policies?.length && <div className={ui.tableWrap}><table className={ui.table} aria-label="정책별 적용 결과"><thead><tr>
         <th>정책</th><th>구성요소</th><th>동작</th><th>모드</th><th>spec SHA-256</th>
       </tr></thead><tbody>{detail.result.policies.map(p => <tr key={`${p.component}-${p.name}`}>
@@ -320,7 +322,7 @@ export function RuntimeOperationsPage() {
       </tr>)}</tbody></table></div>}
       {evidenceHashes(detail.result?.evidence_sha256).map(hash => <div className="mono" key={hash} style={{ overflowWrap: "anywhere" }}>증거 SHA-256: {hash}</div>)}
       {!evidenceHashes(detail.result?.evidence_sha256).length && <p>증거 SHA-256: 없음</p>}
-      {detail.state === "unknown" && <p className="notice">서버 상태를 수동 확인하세요. 자동으로 다시 실행하지 않습니다.</p>}
+      {detail.state === "unknown" && <Technical title="상태 확인">서버 상태를 수동 확인하세요. 자동으로 다시 실행하지 않습니다.</Technical>}
     </section>}
     <section className="card card-pad stack"><h2>에이전트 서버 상태</h2>
       {data?.agents.map(a => <div key={a.server}><strong>{a.server}</strong> · 에이전트 마지막 조회 {timeLabel(a.last_poll_at)} · 상태 보고 {timeLabel(a.at)} · 현재 적용 묶음 {a.current?.bundle_id ?? "미확인"}

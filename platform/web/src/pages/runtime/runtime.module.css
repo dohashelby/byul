@@ -263,3 +263,27 @@
   font-size: 12px;
   margin: 0 8px 12px;
 }
+
+.runtimeBadge {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: .35rem;
+  padding: .1rem .45rem;
+  font-size: .8rem;
+  font-weight: 600;
+}
+.verdictCard {
+  margin-bottom: .8rem;
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+}
+.verdictCard h3 { margin: 0 0 .5rem; }
+.verdictCard p { margin: .4rem 0 0; }
+.policyDeniedRow td { background: color-mix(in srgb, #245dba 8%, transparent); }
+.metricCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: .7rem;
+}
+.soleVerdict { color: #245dba; }

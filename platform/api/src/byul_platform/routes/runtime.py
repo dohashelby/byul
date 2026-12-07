@@ -24,6 +24,7 @@ from ..gpu_models import GpuSnapshot, GpuStatusResponse
 from pydantic import ValidationError
 from ..state import AppState, get_state, invalid_one, partition
 from .evidence import evidence_for_refs
+from ..viewer_projection import viewer_event, viewer_invalid, viewer_request_detail
 from ..coverage_models import RuntimeCheckCoverage
 from ..sources.checklist_links import coverage
 
@@ -46,18 +47,25 @@ def _sorted_events(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @router.get("/events", response_model=RuntimeEventList)
-def events(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    batch = state.runtime.events()
+def events(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
+    exporter = _is_evidence_exporter(request)
+    evidence_events = getattr(state.runtime, "evidence_events", None)
+    batch = evidence_events() if exporter and evidence_events else state.runtime.events()
     valid, invalid = partition(state.contracts, "runtime-event", batch.candidates)
-    return {"items": _sorted_events(valid), "invalid": invalid, "source": state.source("runtime"), "truncated": batch.truncated, "source_windows": batch.source_windows}
+    return {"items": _sorted_events(valid if exporter else [viewer_event(row) for row in valid]),
+            "invalid": invalid if exporter else [viewer_invalid(row) for row in invalid],
+            "source": state.source("runtime"), "truncated": batch.truncated, "source_windows": batch.source_windows}
 
 
 @router.get("/requests", response_model=RequestList)
-def requests(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def requests(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     batch = state.runtime.events()
     gateway = [c for c in batch.candidates if not isinstance(c, dict) or c.get("source") in ("gateway", None)]
     valid, invalid = partition(state.contracts, "runtime-event", gateway)
     rows = [request_row(e) for e in _sorted_events(valid) if e["source"] == "gateway"]
+    if not _is_evidence_exporter(request):
+        rows = [{**row, "observation_session_id": None} for row in rows]
+        invalid = [viewer_invalid(row) for row in invalid]
     return {"items": rows, "invalid": invalid, "source": state.source("runtime"), "truncated": batch.source_windows.get("gateway", {}).get("truncated", batch.truncated)}
 
 
@@ -73,7 +81,9 @@ def _export_protected(state: AppState) -> bool:
 @router.get("/requests/{request_id}", response_model=RequestDetail)
 def request_detail(request_id: str, request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
-        result = state.runtime.request_detail(request_id)
+        exporter = _is_evidence_exporter(request)
+        evidence_detail = getattr(state.runtime, "evidence_detail", None)
+        result = evidence_detail(request_id) if exporter and evidence_detail else state.runtime.request_detail(request_id)
     except RuntimeWindowIncomplete:
         raise HTTPException(503,detail={"code":"REQUEST_WINDOW_INCOMPLETE","message":"제한된 검색 범위에서 요청을 확인하지 못했습니다.","source_available":True,"request_id":request_id}) from None
     except RuntimeNotFound:
@@ -88,15 +98,19 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
         detail_invalid = invalid_one(state.contracts, "runtime-request-detail", detail)
         if detail_invalid:
             detail = None
+    row = request_row(event) if event else None
+    if row is not None and not exporter:
+        row["observation_session_id"] = None
     return {
-        "row": request_row(event) if event else None,
-        "event": event,
-        "event_invalid": event_invalid,
-        "detail": detail,
-        "detail_invalid": detail_invalid,
-        "evidence": evidence_for_refs(state, {f"req:{request_id}"}),
-        "can_export_evidence": not _export_protected(state) or (
-            state.settings.evidence_export_configured and _is_evidence_exporter(request)
+        "row": row,
+        "event": event if exporter or event is None else viewer_event(event),
+        "event_invalid": event_invalid if exporter or event_invalid is None else viewer_invalid(event_invalid),
+        "detail": detail if exporter else viewer_request_detail(detail),
+        "detail_level": "evidence" if exporter and detail and any(detail["native"].values()) else "summary",
+        "detail_invalid": detail_invalid if exporter or detail_invalid is None else viewer_invalid(detail_invalid),
+        "evidence": evidence_for_refs(state, {f"req:{request_id}"}) if exporter else [],
+        "can_export_evidence": exporter and (
+            not _export_protected(state) or state.settings.evidence_export_configured
         ),
         "source": state.source("runtime"),
     }
@@ -110,13 +124,12 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
 def request_evidence(request_id: str, request: Request, state: AppState = Depends(get_state)) -> Response:
     """runtime의 요청 증거 JSON을 내려받는다. 내용은 runtime이 만든 그대로다(본문·자격정보 없음)."""
     protected = _export_protected(state)
-    if protected:
-        if not state.settings.login_enabled:
-            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
-        if not _is_evidence_exporter(request):
-            raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
-        if not state.settings.evidence_export_configured:
-            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
+    if not state.settings.login_enabled:
+        raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
+    if not _is_evidence_exporter(request):
+        raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
+    if protected and not state.settings.evidence_export_configured:
+        raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
     try:
         body = state.runtime.request_evidence(request_id)
     except RuntimeWindowIncomplete:

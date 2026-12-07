@@ -5080,6 +5080,15 @@
             "type": "array",
             "title": "Evidence"
           },
+          "detail_level": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "evidence"
+            ],
+            "title": "Detail Level",
+            "default": "summary"
+          },
           "can_export_evidence": {
             "type": "boolean",
             "title": "Can Export Evidence",
@@ -13707,6 +13716,22 @@
               "integer",
               "null"
             ],
+            "minimum": 0
+          },
+          "kv_prefix_omitted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kv_resource_omitted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kv_hook_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kv_hook_install_errors": {
+            "type": "integer",
             "minimum": 0
           },
           "active_writers": {

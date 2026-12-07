@@ -1,15 +1,33 @@
+import { Technical, RuntimeOrigin } from "./ui/RuntimeChrome";
+import { CopyId } from "./ui/Panels";
+import { ruleText } from "./ui/eventDisplay";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 // 대상·구성. 삭제된 runtime 대시보드 renderTarget()·renderBaseline()·renderRevalidation()을 옮겼다.
 import { useRevalidation, useRuntimeStatus } from "../../api/hooks";
 import type { CompareTable } from "../../api/types";
 import { Badge } from "../../components/Badges";
-import { PageHead, Query, StateView, WarningBox } from "../../components/Misc";
+import { PageHead, WarningBox } from "../../components/Misc";
 import { Pagination, usePagination, type PaginationState } from "../../components/Pagination";
 import { AnyValue } from "../../components/Value";
-import { RT_TRIGGER, label } from "../../lib/labels";
+import { revalidationTriggerText } from "./presentation";
 import { StateBadge, TableCard, formatTime, rt } from "./parts";
 
-function evidenceSummary(fields: { field: string; expected: unknown; observed: unknown }[]): string {
-  return fields.map((f) => `${f.field}: ${f.expected ?? "–"} → ${f.observed ?? "–"}`).join(" · ") || "–";
+const fieldNames: Record<string, string> = {
+  "target_id": "대상 식별자", "engine.kind": "엔진 종류", "engine.version": "엔진 버전",
+  "engine.image_digest": "엔진 이미지 해시", "model.id": "모델", "model.revision": "모델 버전",
+  "option.max_model_len": "최대 모델 길이", "byul_engine_dependency_sha256": "엔진 의존성 해시",
+};
+const sourceNames: Record<string, string> = {
+  engine_api: "엔진 API", kubernetes_api: "쿠버네티스", kubernetes_spec: "Pod 선언", local_file: "저장 파일",
+};
+
+function ComparisonValue({ value }: { value: unknown }) {
+  if (value == null || value === "") return null;
+  if (typeof value === "string" && /^(?:sha256:)?[a-f0-9]{64}$/i.test(value)) return <CopyId value={value} />;
+  if (typeof value === "object") return <Technical><AnyValue v={value} /></Technical>;
+  if (typeof value === "string" && /[a-z]+_[a-z_]+/i.test(value)) return <Technical><AnyValue v={value} /></Technical>;
+  return <AnyValue v={value} />;
 }
 
 function CompareRows({ table, withTime, pagination }: { table: CompareTable; withTime: boolean; pagination: PaginationState }) {
@@ -17,10 +35,10 @@ function CompareRows({ table, withTime, pagination }: { table: CompareTable; wit
     <tbody>
       {table.rows.slice(pagination.start, pagination.end).map((row) => (
         <tr key={row.field}>
-          <td className="mono">{row.field}</td>
-          <td><AnyValue v={row.expected} /></td>
+          <td>{fieldNames[row.field] ?? ruleText(row.field)}{!fieldNames[row.field] && <Technical><code>{row.field}</code></Technical>}</td>
+          <td><ComparisonValue value={row.expected} /></td>
           <td title={row.note ?? ""}>
-            <AnyValue v={row.observed} />
+            <ComparisonValue value={row.observed} />
             {!!row.dependency_changes?.length && (
               <details>
                 <summary>의존성 변경 {row.dependency_changes.length}건</summary>
@@ -28,7 +46,7 @@ function CompareRows({ table, withTime, pagination }: { table: CompareTable; wit
               </details>
             )}
           </td>
-          <td>{row.source ?? "–"}</td>
+          <td>{row.source ? sourceNames[row.source] ?? "관측 자료" : null}</td>
           {withTime && <td>{formatTime(row.observed_at)}</td>}
           <td><StateBadge value={row.state} /></td>
         </tr>
@@ -44,7 +62,7 @@ export function RuntimeTargetPage() {
   const baselinePagination = usePagination(q.data?.item?.comparisons.baseline.rows.length ?? 0, "page_baseline");
   const revalidationPagination = usePagination(reval.data?.items.length ?? 0);
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <PageHead title="대상 엔진" />
       <Query q={q}>
         {(res) => {
@@ -55,24 +73,22 @@ export function RuntimeTargetPage() {
             not_configured: "미등록 — 대상 확인 없이 동작",
             ok: `등록됨 · ${t.target_id ?? "–"}${t.target_ref ? ` · ${t.target_ref}` : ""}`,
             registered: `등록됨 · ${t.target_id ?? "–"}${t.target_ref ? ` · ${t.target_ref}` : ""}`,
-            error: `등록 파일 오류 (${t.error_code ?? "unknown"}) — 추론 요청 보류`,
+            error: "등록 파일 오류 · 추론 요청 보류",
           };
           let instance = "";
           if (t.instance_state === "not_configured") instance = "Pod 조회 미설정 — 관측 인스턴스를 구분하지 않음";
           else if (t.instance_id) instance = `마지막 확인 인스턴스 ${t.instance_id} · ${t.instance_pod ?? "–"} · 재시작 ${t.instance_restart_count ?? "–"}회 · 조회 ${formatTime(t.instance_observed_at)}`;
-          else instance = `인스턴스 확인 불가: ${t.instance_state} — 추정하지 않음`;
+          else instance = "인스턴스 확인 안 됨";
           if (t.last_history) instance += ` · 최근 이력 ${t.last_history.event}${t.last_history.reason ? `(${t.last_history.reason})` : ""} ${formatTime(t.last_history.recorded_at)}`;
           const rv = s.revalidation;
           const items = reval.data?.items ?? [];
           return (
             <>
-              {s.comparisons.baseline.notes.map((n) => (
-                <p key={n} className="notice">{n}</p>
-              ))}
-              <TableCard title={<>대상 등록 <span className="muted small">{regLabel[t.registration] ?? t.registration}</span></>}>
+              {s.comparisons.baseline.notes.length > 0 && <Technical title="비교 범위">{s.comparisons.baseline.notes.map((n) => <p key={n}>{n}</p>)}</Technical>}
+              <TableCard title={<>대상 등록 <span className="muted small">{regLabel[t.registration] ?? "등록 확인 안 됨"}</span></>}>
                 {t.gateway_hold && (
                   <div style={{ padding: "0 16px 8px" }}>
-                    <WarningBox>신규 추론 요청 보류(503): {t.gateway_hold.reason_code} — {t.gateway_hold.message}</WarningBox>
+                    <WarningBox>신규 추론 요청 보류(503)</WarningBox><Technical><p>{t.gateway_hold.reason_code} · {t.gateway_hold.message}</p></Technical>
                   </div>
                 )}
                 {t.verification.state === "unavailable" && !t.gateway_hold && (
@@ -88,11 +104,11 @@ export function RuntimeTargetPage() {
                 </table>
                 <Pagination state={targetPagination} />
                 {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>대상 비교 행이 없습니다.</p>}
-                <p className="notice" style={{ padding: "8px 16px 12px" }}>{instance}</p>
+                <Technical title="인스턴스 참고">{instance}</Technical>
               </TableCard>
               <TableCard title="기준·엔진 실행 설정 비교">
                 {s.comparisons.baseline.rows.some((row) => row.source === "kubernetes_spec") && (
-                  <p className="notice">엔진 실행 설정은 Pod 선언값(kubernetes_spec)입니다. 관측 불가는 unknown이며, 차이가 나면 재검증을 요청합니다.</p>
+                  <Technical title="설정 비교 기준">엔진 실행 설정은 Pod 선언값입니다. 관측할 수 없거나 차이가 나면 대조 상태를 확인합니다.</Technical>
                 )}
                 <table className={rt.statusTable}>
                   <thead>
@@ -108,13 +124,13 @@ export function RuntimeTargetPage() {
               <div className="row wrap" style={{ justifyContent: "space-between" }}>
                 <h3>재검증 요청</h3>
                 <span className="muted small">
-                  열림 {rv.open_count} · 현재 근거 {rv.current_condition_count} · 손상 줄 {rv.corrupt_lines} · 평가 오류 {rv.evaluation_errors}
+                  처리 대기 {rv.open_count} · 근거 남음 {rv.current_condition_count} · 읽지 못한 기록 {rv.corrupt_lines} · 판정 오류 {rv.evaluation_errors}
                 </span>
               </div>
               <TableCard>
                 <table className={rt.statusTable}>
                   <thead>
-                    <tr><th>트리거</th><th>근거 요약</th><th>열린 시각</th><th>현재 근거</th><th>출처</th></tr>
+                    <tr><th>발생 계기</th><th>근거 요약</th><th>접수 시각</th><th>근거 남음</th><th>출처</th></tr>
                   </thead>
                   <tbody>
                     {items.slice(revalidationPagination.start, revalidationPagination.end).map((x) => {
@@ -122,11 +138,11 @@ export function RuntimeTargetPage() {
                       const tone = x.event === "superseded" ? "muted" : x.current_evidence_present ? "error" : "accent";
                       return (
                         <tr key={x.revalidation_id}>
-                          <td>{label(RT_TRIGGER, x.trigger)}</td>
-                          <td className="mono">{evidenceSummary(x.changed_fields)}</td>
+                          <td>{revalidationTriggerText(x.trigger)}</td>
+                          <td>{x.changed_fields.length > 0 && <Technical title={`변경 ${x.changed_fields.length}개`}>{x.changed_fields.map((f, index) => <p key={index}>{f.field} · {String(f.expected ?? "미수집")} → {String(f.observed ?? "미수집")}</p>)}</Technical>}</td>
                           <td>{formatTime(x.opened_at ?? x.created_at)}</td>
                           <td><Badge tone={tone}>{cond}</Badge></td>
-                          <td><Badge tone={x.origin_detail === "mock" ? "muted" : "neutral"}>{x.origin_detail === "mock" ? "모의" : x.origin_detail ?? "–"}</Badge></td>
+                          <td><RuntimeOrigin origin={x.data_origin} detail={x.origin_detail} /></td>
                         </tr>
                       );
                     })}

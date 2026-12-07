@@ -1,0 +1,70 @@
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import s from "./runtime-ui.module.css";
+
+export type BadgeVariant = "allowed" | "policy" | "engine" | "input" | "detected" | "error" | "unknown" | "sole" | "candidate" | "example" | "healthy" | "attention";
+
+export function EvidenceBadge({ variant, children, title }: { variant: BadgeVariant; children: ReactNode; title?: string }) {
+  return <span className={s.badge} title={title} data-variant={variant}>{children}</span>;
+}
+
+export function Panel({ title, info, to, children, action, span = 24 }: {
+  title: string; info: string; to?: string; children: ReactNode; action?: ReactNode; span?: number;
+}) {
+  return <article className={s.panel} style={{ gridColumn: `span ${span}` }} data-runtime-panel>
+    <header className={s.panelHead}>
+      <h2>{title}</h2><button type="button" className={s.info} aria-label={info} title={info}>ⓘ</button>
+      {to && <Link to={to} aria-label={`${title} 목록 보기`}>목록 →</Link>}{action}
+    </header>
+    <div className={s.panelBody} data-panel-body>{children}</div>
+  </article>;
+}
+
+function Sparkline({ samples }: { samples: number[] }) {
+  const max = Math.max(1, ...samples);
+  const path = samples.map((value, index) => `${index ? "L" : "M"}${index * 100 / (samples.length - 1)} ${15 - value * 14 / max}`).join(" ");
+  return samples.length > 1 ? <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true"><path d={path} /></svg> : null;
+}
+
+export function Stat({ title, info = title, value, valueLabel, detail, samples = [], to, label, tone, secondary, span = 5 }: {
+  title: string; info?: string; value: number | null; valueLabel?: string; detail?: ReactNode; samples?: number[]; to: string; label?: string; tone?: BadgeVariant; secondary?: ReactNode; span?: number;
+}) {
+  return <Panel title={title} info={info} span={span} action={secondary}>
+    <Link className={s.statLink} to={to} aria-label={label ?? `${title} 목록 보기`}>
+      <span className={s.statValue} data-variant={tone}>{valueLabel && <small>{valueLabel} </small>}{value ?? "미수집"}</span>
+      {detail != null && <span className={s.statDetail}>{detail}</span>}
+      <Sparkline samples={samples} />
+    </Link>
+  </Panel>;
+}
+
+export function Fold({ title, summary, children }: { title: string; summary: ReactNode; children: ReactNode }) {
+  return <details className={s.fold}>
+    <summary><strong>{title}</strong><span className={s.foldSummary}>{summary}</span></summary>
+    <div>{children}</div>
+  </details>;
+}
+
+export function Measured({ value, suffix = "" }: { value: number | null | undefined; suffix?: string }) {
+  return value == null || !Number.isFinite(value) ? <span className={s.muted}>미수집</span> : <>{value.toLocaleString("ko-KR")}{suffix}</>;
+}
+
+export function RuntimeState({ state, retry }: { state: "loading" | "empty" | "error"; retry?: () => void }) {
+  const [icon, text] = {
+    loading: ["◷", "기록을 불러오는 중입니다."],
+    empty: ["○", "선택한 범위에 표시할 기록이 없습니다."],
+    error: ["!", "기록을 불러오지 못했습니다."],
+  }[state];
+  return <div className={s.state} role="status"><span aria-hidden="true">{icon}</span>{text}
+    {state !== "loading" && retry && <button type="button" onClick={retry}>다시 시도</button>}
+  </div>;
+}
+
+export function CopyId({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return <span data-identifier className={s.identifier}><code>{value.length > 18 ? value.slice(0, 14) + "…" : value}</code>{" "}
+    <button type="button" aria-label="식별자 복사" onClick={() => {
+      void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => setCopied(false));
+    }}>{copied ? "복사됨" : "복사"}</button>
+  </span>;
+}

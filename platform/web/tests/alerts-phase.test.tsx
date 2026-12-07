@@ -76,7 +76,7 @@ describe("알림 심각도와 묶음", () => {
   it("알림 페이지에 건수와 자세히 연결을 보여준다", async () => {
     mockApi({ "/api/runtime/events": { items: [flagged("a", "suspect_binary"), flagged("b", "suspect_binary")], invalid: [], source: SOURCE, truncated: false } });
     renderAt("/runtime/alerts", "/runtime/alerts", <AlertsPage />);
-    expect(await screen.findByText(/동일 대상·실행 세대·판정/)).toBeTruthy();
+    expect(await screen.findByText(/동일 대상·실행 회차·판정/)).toBeTruthy();
     expect(screen.getByText(/셸 실행 — 의심 실행/)).toBeTruthy();
   });
   it("탐지 알림 묶음 목록을 URL 페이지에서 25개씩 보여준다", async () => {
@@ -88,7 +88,7 @@ describe("알림 심각도와 묶음", () => {
     renderAt("/runtime/alerts?page=2", "/runtime/alerts", <AlertsPage />);
     const nav = await screen.findByRole("navigation", { name: "페이지 이동" });
     expect(nav.textContent).toContain("26–27 / 27");
-    expect(screen.getAllByText(/프로세스·파일 탐지/)).toHaveLength(2);
+    expect(screen.getAllByText("탐지")).toHaveLength(2);
   });
 });
 
@@ -117,13 +117,13 @@ describe("통합 개요", () => {
       "/api/runtime/events": { items: [], invalid: [], source: SOURCE, truncated: false },
     });
     function Destination() { const location = useLocation(); return <span>{location.pathname}{location.search}</span>; }
-    for (const [button, section] of [["차단 내역의 엔진 미전달 요청 보기", "requests"], ["Hubble 드롭 관측 내역 보기", "network"]]) {
+    for (const [button, section] of [["차단 내역의 엔진 미전달 요청 보기", "requests"], ["네트워크 정책 차단 내역 →", "network"]]) {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/runtime/overview"]}><Routes>
         <Route path="/runtime/overview" element={<DashboardPage />} />
         <Route path="/runtime/blocked" element={<Destination />} />
       </Routes></MemoryRouter></QueryClientProvider>);
-      fireEvent.click(await screen.findByRole("button", { name: button }));
+      fireEvent.click(await screen.findByRole("link", { name: button }));
       expect(await screen.findByText(`/runtime/blocked?section=${section}`)).toBeTruthy();
       cleanup();
     }
@@ -143,7 +143,7 @@ describe("통합 개요", () => {
       ...reasonCodes.flatMap((reasonCode, index) => Array.from({ length: 5 - index }, () => ({ recorded_at: at, outcome: "denied", target_ref: null, reason_code: reasonCode }))),
       ...Array.from({ length: 41 }, () => ({ recorded_at: at, outcome: "allowed", target_ref: null, reason_code: null })),
     ];
-    const gatewayEvents = Array.from({ length: 56 }, (_, index) => ({ ...gateway, event_id: `gateway-${index}`, recorded_at: at, occurred_at: at }));
+    const gatewayEvents = requests.map((r, index) => ({ ...gateway, outcome: r.outcome, event_id: `gateway-${index}`, recorded_at: at, occurred_at: at }));
     const observations = [
       ...Array.from({ length: 3 }, (_, index) => ({ ...flagged(`tetragon-${index}`, "suspect_binary"), recorded_at: at, occurred_at: at })),
       ...Array.from({ length: 2 }, (_, index) => ({ ...hubble, event_id: `hubble-${index}`, recorded_at: at, occurred_at: at })),
@@ -154,56 +154,23 @@ describe("통합 개요", () => {
       "/api/runtime/events": { items: [...gatewayEvents, ...observations], invalid: [], source: SOURCE, truncated: false },
     });
     renderAt("/dashboard", "/dashboard", <DashboardPage />);
-    const chart = (await screen.findByRole("heading", { name: "요청 추이" })).closest("article")!;
-    const eventChart = screen.getByRole("heading", { name: "시간별 관측 이벤트" }).closest("article")!;
-    expect(screen.queryByRole("heading", { name: "시간대별 추이" })).toBeNull();
-    expect(chart.querySelector(".bigNumber")?.textContent).toBe("56");
-    expect(eventChart.textContent).toContain("관측 이벤트 5건");
-    expect(eventChart.textContent).toContain("기타(관측·허용 등)");
-    const totalTab = within(chart).getByRole("tab", { name: "전체" });
-    const resultsTab = within(chart).getByRole("tab", { name: "결과별" });
-    expect(totalTab.getAttribute("aria-selected")).toBe("true");
-    expect(chart.textContent).not.toContain("판정 미기록");
-    fireEvent.click(resultsTab);
-    expect(resultsTab.getAttribute("aria-selected")).toBe("true");
-    expect(chart.textContent).toContain("판정 미기록");
-    expect(eventChart.textContent).toContain("관측 이벤트 5건");
-    fireEvent.click(totalTab);
-    expect(totalTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("heading", { name: "통제·관측 현황" })).toBeTruthy();
-    const chartRow = chart.parentElement!.parentElement!;
-    expect(chartRow.children).toHaveLength(2);
-    expect(chartRow.className).toContain("dashboardChartRow");
-    const left = chartRow.children[0];
-    expect(Array.from(left.children, (card) => card.querySelector("h3")?.textContent)).toEqual(["요청 추이", "시간별 관측 이벤트"]);
-    expect(eventChart.querySelector(".bigNumber")).toBeNull();
-    const side = chartRow.children[1];
-    expect(Array.from(side.children, (card) => card.querySelector("h3")?.textContent)).toEqual(["거부·오류 사유", "요청 처리 결과"]);
-    expect(screen.getAllByRole("heading", { name: "요청 처리 결과" })).toHaveLength(1);
-    const donut = side.children[1].querySelector(".row")!;
-    expect(donut.className).not.toContain("donutCompact");
-    expect((donut as HTMLElement).style.height).toBe("240px");
-    expect(donut.children).toHaveLength(2);
-    expect(donut.children[0].className).toContain("chartBox");
-    expect(donut.children[1].className).toContain("stack");
-    const legend = Array.from(donut.children[1].children);
-    expect(legend).toHaveLength(6);
-    expect(legend[0].textContent).toBe("허용41");
-    expect(legend[5].textContent).toBe("판정 미기록0");
-    expect(legend.every((item) => item.className.includes("nowrap") && (item.lastElementChild as HTMLElement).style.marginLeft === "8px")).toBe(true);
-    expect(chartRow.nextElementSibling?.textContent).not.toContain("구성 비율");
-    expect(screen.queryByText("117")).toBeNull();
-    expect(screen.queryByRole("heading", { name: /검토 대상 탐지 알림/ })).toBeNull();
+    const chart = (await screen.findByRole("heading", { name: "결과별 추이" })).closest("article")!;
+    const legend = within(chart).getByRole("list", { name: "추이 범례" });
+    const series = Object.fromEntries(Array.from(legend.querySelectorAll("li")).map((row) =>
+      [row.querySelectorAll("span")[1]?.textContent, row.querySelector("strong")?.textContent]));
+    expect(series["허용"]).toBe("41");
+    expect(series["정책 거부"]).toBe("15");
+    expect(series["탐지"]).toBe("3");
+    expect(series["네트워크 정책 차단"]).toBe("2");
+    expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("56");
+    expect(screen.queryByRole("heading", { name: "요청 처리 결과" })).toBeNull();
     const reasons = screen.getByText("거부·오류 사유").closest("article")!;
     const ranked = Array.from(reasons.querySelectorAll("ol li"));
     expect(ranked).toHaveLength(5);
-    expect(ranked.map((item) => item.querySelector("button > span:first-child")?.textContent)).toEqual(["1", "2", "3", "4", "5"]);
-    expect(ranked[0].querySelector("button > span:first-child")?.className).toContain("reasonRankFirst");
-    expect(ranked.slice(1).every((item) => !item.querySelector("button > span:first-child")?.className.includes("reasonRankFirst"))).toBe(true);
-    expect(ranked[0].querySelector("button")?.getAttribute("title")).toBe("엔진에 전달하기 전에 거부된 요청");
-    expect(ranked[0].querySelector("button > span:nth-child(2)")?.textContent).toBe("정책 외 모델");
-    expect(ranked.map((item) => item.querySelector("button > span:last-child strong")?.textContent)).toEqual(["5", "4", "3", "2", "1"]);
-    expect(reasons.querySelector(".bigNumber")).toBeNull();
+    expect(ranked.map((item) => item.querySelector("a > span:first-child")?.textContent)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(ranked[0].querySelector("a")?.getAttribute("title")).toBe("엔진에 전달하기 전에 거부된 요청");
+    expect(ranked[0].querySelector("a > span:nth-child(2)")?.textContent).toBe("정책 외 모델");
+    expect(ranked.map((item) => item.querySelector("a > strong")?.textContent)).toEqual(["5건", "4건", "3건", "2건", "1건"]);
   });
   it("거부·오류 사유를 누르면 요청 내역의 사유 필터로 이동한다", async () => {
     const { DashboardPage } = await import("../src/pages/DashboardPage");
@@ -218,7 +185,7 @@ describe("통합 개요", () => {
       <Route path="/runtime/overview" element={<DashboardPage />} />
       <Route path="/runtime/requests" element={<Destination />} />
     </Routes></MemoryRouter></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: /정책 외 모델.*1건/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /정책 외 모델.*1건/ }));
     expect(await screen.findByText("/runtime/requests?reason=MODEL_NOT_ALLOWED")).toBeTruthy();
   });
 });

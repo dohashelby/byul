@@ -28,6 +28,7 @@ class Settings:
     web_dist: Path = DEFAULT_WEB_DIST
     examples_override: Path | None = None
     runtime_base_url: str | None = None
+    runtime_target_ref: str | None = None
     runtime_viewer_token: str | None = field(default=None, repr=False)
     protect_evidence_export: bool = False
     runtime_evidence_export_token: str | None = field(default=None, repr=False)
@@ -82,6 +83,7 @@ class Settings:
             examples_override=_path("BYUL_EXAMPLES_DIR"),
             web_dist=_path("BYUL_WEB_DIST") or DEFAULT_WEB_DIST,
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,
+            runtime_target_ref=os.environ.get("BYUL_RUNTIME_TARGET_REF", "").strip() or None,
             runtime_viewer_token=os.environ.get("RUNTIME_VIEWER_TOKEN", "").strip() or None,
             protect_evidence_export=os.environ.get("BYUL_PROTECT_EVIDENCE_EXPORT") == "1",
             runtime_evidence_export_token=os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN", "").strip() or None,

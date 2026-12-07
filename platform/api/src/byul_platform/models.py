@@ -119,6 +119,7 @@ class RequestDetail(BaseModel):
     detail: RuntimeRequestDetailDoc | None = Field(default=None, description="runtime 요청 상세(계약 runtime-request-detail)")
     detail_invalid: InvalidItem | None = None
     evidence: list[EvidenceItemDoc] = Field(default_factory=list)
+    detail_level: Literal["summary", "evidence"] = "summary"
     can_export_evidence: bool = True
     source: SourceInfo
 

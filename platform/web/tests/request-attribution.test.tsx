@@ -1,3 +1,5 @@
+import { beforeEach as roleBeforeEach, afterEach as roleAfterEach } from "vitest";
+import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeRequestDetail } from "../src/api/types";
@@ -156,3 +158,10 @@ describe("정확한 요청 ID 조회", () => {
     expect(screen.queryByRole("complementary", { name: "상세" })).toBeNull();
   });
 });
+
+
+roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
+  id: "fixture-exporter", role: "evidence_exporter", default_password: false,
+  must_change: false, password_change_required: false,
+} }));
+roleAfterEach(() => setFixtureRole({ status: "loading" }));

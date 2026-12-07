@@ -24,7 +24,7 @@ def trial(version='0.5.23'):
     for number, (name, (index, phase)) in enumerate(plan.cases.items(), 1):
         rid = f'{number:032x}'
         record = dict(schema_version='runtime-mvp-record/1.0', phase='final', request_id=rid,
-            upstream_request_id=rid, route=scope['path'], environment='S', run_id='EXAMPLE-run',
+            upstream_request_id=rid, route='POST '+scope['path'], environment='S', run_id='EXAMPLE-run',
             observation_session_id='EXAMPLE-session', target_id='EXAMPLE-target',
             target={'instance_id':'EXAMPLE'}, backend_kind='sglang', data_origin='external_backend',
             policy={'sha256':'d'*64,'profile':'default'}, stream=False,

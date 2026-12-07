@@ -102,7 +102,9 @@ class SglangOwnedPermitRecords:
                 if len(self.events)<32:self.events.append({'code':'gateway_case_cohort_exhausted'})
                 return
             name=selected['case_id'] if selected is not None else self.names[self.next];scope=self.scopes[name]
-            if record.get('route')!=scope['path']:return
+            # RequestRecords stores the qualified HTTP route; the source
+            # selection/ASGI scope continues to contain its literal path.
+            if record.get('route')!='POST '+scope['path']:return
             # Consume even on observation failure. Never retransmit/rearm a
             # working normal request or relabel the next one as the lost case.
             self.next+=1

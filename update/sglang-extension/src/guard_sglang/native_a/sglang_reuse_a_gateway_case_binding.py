@@ -112,7 +112,7 @@ class SglangOwnedGatewayCaseBinding:
         if (os.getpid()!=self.pid or type(state) is not dict or state['claimed']
                 or state['body_reads']!=1 or state['body_matched'] is not True
                 or record.get('request_id')!=state['request_id'] or record.get('upstream_request_id')!=state['request_id']
-                or record.get('route')!=state['value']['path']
+                or record.get('route')!='POST '+state['value']['path']
                 or record.get('stream') is not self.stream_modes[state['value']['case_id']]):return None
         state['claimed']=True
         value=state['value']

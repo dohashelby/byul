@@ -173,7 +173,7 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None, target_iden
                 or type(rid) is not str or re.fullmatch('[0-9a-f]{32}', rid) is None
                 or row.get('upstream_request_id') != rid
                 or sha256_hex(rid.encode()) != capture.request_id_sha256
-                or row.get('route') != plan.scope['path']
+                or row.get('route') != 'POST '+plan.scope['path']
                 or row.get('backend_kind') != 'sglang' or row.get('data_origin') != 'external_backend'
                 or row.get('stream') is not False
                 or any(row.get(k) != expected[k] for k in

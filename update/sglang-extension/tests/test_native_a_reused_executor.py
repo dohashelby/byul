@@ -51,7 +51,7 @@ def trial(tmp_path,version='0.5.23',*,scope=None,identifier='REQ-08'):
                 assert decision.message=='unsupported field(s): '+plan.fields[index].split('.')[0]
         else:assert decision.result=='ALLOWED'
         rid=f'{number:032x}'
-        recorder.clear_context(plan.scope['path']);recorder.bind_context(state)
+        recorder.clear_context('POST '+plan.scope['path']);recorder.bind_context(state)
         recorder.set_auth({'state':'authenticated','principal_id':'EXAMPLE-owned-actor','roles':['EXAMPLE']})
         rows=[]
         if phase!='challenge':

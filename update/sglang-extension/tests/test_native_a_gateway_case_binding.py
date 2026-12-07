@@ -24,7 +24,11 @@ def setup(tmp_path,version='0.5.23'):
     from serving_runtime.gateway.request_flow import RequestFlow
     plan,expected,old,caps,path=trial(tmp_path,version)
     state=load_policy(tmp_path/'owned-runtime-policy.json')
-    scopes=scope_set(plan.scope);key=b'x'*32;binding=SglangOwnedGatewayCaseBinding(scopes,key=key)
+    scopes=scope_set(plan.scope);key=b'x'*32
+    # This installed Runtime is the exact raw CRLF fixed image, not the
+    # separate LF CPU candidate. Preserve both source modes explicitly.
+    image='docker.io/library/serving-gateway@sha256:fb20705b05ec83218682d1256f6d126435a90992d8fe53ca50458dfee2bfa33f'
+    binding=SglangOwnedGatewayCaseBinding(scopes,key=key,gateway_image=image,version=version)
     original=RequestRecords(tmp_path/'actual-start-records',expected['observation_session_id'],lambda:state,
         'sglang',environment='S',run_id=expected['run_id'],target_context=lambda:{'instance_id':'EXAMPLE'})
     order=[];published=[]
@@ -46,7 +50,7 @@ def setup(tmp_path,version='0.5.23'):
         body=response.read_request_body(len(response.original.body) if hasattr(response,'original') else len(response.body))
         document=json.loads(body);decision=validate_request(body,'application/json',state)
         assert decision.result=='ALLOWED'
-        original.clear_context(plan.scope['path']);original.bind_context(state)
+        original.clear_context('POST '+plan.scope['path']);original.bind_context(state)
         original.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
         prepared=SimpleNamespace(policy_snapshot=state,decision=decision,document=document,stream=False,cache_salt=None)
         call=SimpleNamespace(response=response,request_id=rid,request_kind='chat' if 'messages' in document else 'completions')

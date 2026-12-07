@@ -306,7 +306,8 @@ def observation_detail(record: dict[str, Any]) -> dict[str, Any]:
         "kind": str(record.get("kind") or ""),
         "scope_ref": observation_scope_ref(record),
         "verdict": _str_or_none(record.get("verdict")),
-        "reason": _str_or_none(record.get("reason")) or _str_or_none(record.get("drop_reason")),
+        "reason": (_str_or_none(record.get("reason_code")) if record.get("reason_code") in ("POLICY_DENIED", "OTHER")
+                   else _str_or_none(record.get("reason")) or _str_or_none(record.get("drop_reason"))),
         "direction": _str_or_none(record.get("traffic_direction")),
         "src_namespace": _str_or_none(src.get("namespace")),
         "src_pod": _str_or_none(src.get("pod")) or _str_or_none(record.get("src_pod")),

@@ -22,7 +22,12 @@ def event_summary(event):
     attribution = event.get("request_attribution") or {}
     request = attribution.get("request") or {}
     plugin = request.get("attribution_evidence") or {}
+    reason = event.get("reason") or event.get("drop_reason")
+    reason_code = {}
+    if event.get("source") == "hubble" and isinstance(reason, str) and reason:
+        reason_code["reason_code"] = "POLICY_DENIED" if reason == "POLICY_DENIED" else "OTHER"
     return {
+        **reason_code,
         **_select(event, ("event_key", "observed_at", "kind", "event_type", "source",
                           "rule_id", "verdict", "exec_verdict", "code_load_verdict", "action_mode",
                           "data_origin")),

@@ -57,7 +57,7 @@ export function BlockedPage() {
     {active === "network" && <section id="blocked-network" className={sectionClass} aria-label="네트워크 차단">
       <h2>네트워크 차단 (Hubble DROPPED) <span className={p.blockedCount}>{rows.network.length}건</span></h2>
       {rows.network.length ? <table className={p.blockedTable}><thead><tr><th>시각</th><th>출발 → 도착</th><th>판정·사유</th><th>자료</th></tr></thead><tbody>
-        {rows.network.slice(pagination.start, pagination.end).map((e) => <tr key={e.event_id}><td><Time iso={e.occurred_at ?? e.recorded_at} /></td><td><Link to={eventLink(e)}>{e.observation?.src_pod ?? "–"} → {e.observation?.dst_pod ?? e.observation?.dst_ip ?? "–"}</Link></td><td>DROPPED{e.observation?.reason ? ` · ${e.observation.reason}` : ""}</td><td><OriginBadge origin={e.data_origin} detail={e.origin_detail} /></td></tr>)}
+        {rows.network.slice(pagination.start, pagination.end).map((e) => <tr key={e.event_id}><td><Time iso={e.occurred_at ?? e.recorded_at} /></td><td><Link to={eventLink(e)}>{e.observation?.src_pod ?? "–"} → {e.observation?.dst_pod ?? e.observation?.dst_ip ?? "–"}</Link></td><td>{e.observation?.reason === "POLICY_DENIED" ? "정책 차단 · POLICY_DENIED" : e.observation?.reason ? "일반 드롭" : "드롭 · 사유 미기록"}</td><td><OriginBadge origin={e.data_origin} detail={e.origin_detail} /></td></tr>)}
       </tbody></table> : <p className="small muted">선택한 기간·환경에 Hubble DROPPED 기록이 없습니다. 수집 상태도 확인하세요.</p>}
       <Pagination state={pagination} />
       <p className="small muted">Hubble의 DROPPED 관측 기록입니다. 정책 귀속·수신 대조 전에는 통제 결과로 확정하지 않습니다.</p>

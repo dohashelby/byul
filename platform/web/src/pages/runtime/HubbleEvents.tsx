@@ -16,6 +16,12 @@ const FORWARDED_LABEL = "흐름 전달 관측";
 const verdictLabel = (value: string | null) => value?.toLowerCase() === "dropped"
   ? DROPPED_LABEL : value?.toLowerCase() === "forwarded" ? FORWARDED_LABEL : value ?? "확인 안 됨";
 
+function hubbleReason(reason: string | null | undefined) {
+  if (reason === "POLICY_DENIED") return "정책 차단 · POLICY_DENIED";
+  if (reason === "OTHER") return "일반 드롭";
+  return reason ?? "사유 미기록";
+}
+
 export function HubbleEvents() {
   const events = useRuntimeEvents();
   const [params, patch] = useParams();
@@ -56,7 +62,7 @@ export function HubbleEvents() {
             <td>{pod(o.src_namespace, o.src_pod)}</td>
             <td>{pod(o.dst_namespace, o.dst_pod, o.dst_ip)}<br /><span className="mono small">{o.dst_port ?? "–"}/{o.protocol ?? "–"}</span></td>
             <td><Badge tone={dropped ? "warn" : "neutral"} title={o.verdict ?? undefined}>{verdictLabel(o.verdict)}</Badge>{o.verdict && <div className="small mono muted">{o.verdict}</div>}</td>
-            <td className="mono">{o.reason ?? "기록 없음"}</td>
+            <td className="mono">{hubbleReason(o.reason)}</td>
             <td><button className="btn btn-small" onClick={() => patch({ sel: event.event_id })}>기록 보기</button>
               {event.origin_detail === "synthetic" ? <Badge tone="warn">합성</Badge> : event.data_origin !== "MEASURED" ? <OriginBadge origin={event.data_origin} detail={event.origin_detail} /> : null}</td>
           </tr>;
@@ -71,7 +77,7 @@ export function HubbleEvents() {
           <KeyValue items={[
             ["시각", formatTime(selected.occurred_at)],
             ["결과", `${verdictLabel(selected.observation.verdict)} · ${selected.observation.verdict ?? "–"}`],
-            ["사유", selected.observation.reason ?? "확인 안 됨"],
+            ["사유", hubbleReason(selected.observation.reason)],
             ["출발", pod(selected.observation.src_namespace, selected.observation.src_pod)],
             ["도착", pod(selected.observation.dst_namespace, selected.observation.dst_pod, selected.observation.dst_ip)],
             ["포트", `${selected.observation.dst_port ?? "–"}/${selected.observation.protocol ?? "–"}`],

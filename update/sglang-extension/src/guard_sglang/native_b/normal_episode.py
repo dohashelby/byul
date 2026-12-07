@@ -1,7 +1,8 @@
 """Normal-start CLI/worker/termination originals using the existing consumers.
 
-No generic normal stderr/stdout capture is added: startup output can contain
-sensitive values. Inputs are the existing bounded structured observers only.
+No capture/routing is added. An explicit existing owned stderr pipe original
+may be retained privately with v2, including genuinely empty streams; default
+v1 accepts only the existing structured observers. No raw bytes reach EVD.
 The original configuration-rejection archive and its reader stay separate.
 """
 import base64
@@ -12,22 +13,25 @@ from . import parser_effects,parser_evidence,supply
 
 RECEIPT='normal-episode-receipt.json'
 SCHEMA='guard-sglang-normal-startup-episode-evidence/1'
+PIPE_SCHEMA='guard-sglang-normal-startup-episode-evidence/2'
 
 
 def implementation_pins():
     names=(*parser_evidence.IMPLEMENTATIONS,'normal_episode.py','episode_files.py','episode_executor.py','normal_episode_executor.py',
         'historical_cause.py','startup_cause.py','startup_cause_sensor.py','initialization_analysis.py',
         'process_tree.py','process_tree_observation.py','worker_error_log.py','worker_error_log_observation.py',
-        'worker_exit_cohort.py','worker_exit_cohort_evidence.py')
+        'worker_exit_cohort.py','worker_exit_cohort_evidence.py','worker_log_session.py','worker_log_session_observation.py',
+        'termination_ancestry.py','termination_ancestry_observation.py')
     return {name:sha256_hex(files(__package__).joinpath(name).read_bytes()) for name in names}
 
 
 def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,
-        process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
+        process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None,worker_log_session_bundles=(),stderr_pipe_bundle=None,termination_ancestry_bundles=()):
     review=parser_effects.review_normal_startup_episode(cli_envelope,preparation=preparation,
         worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
         process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
-        worker_exit_cohort_bundle=worker_exit_cohort_bundle)
+        worker_exit_cohort_bundle=worker_exit_cohort_bundle,worker_log_session_bundles=worker_log_session_bundles,
+        stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=termination_ancestry_bundles)
     cli=deepcopy(cli_envelope);payloads={'normal-cli-original.jsonl':cli.pop('records_raw'),
         'normal-cli-envelope.json':canonical_json(cli)}
     for prefix,bundles in (('worker',worker_bundles),('termination',termination_bundles)):
@@ -53,12 +57,24 @@ def normal_startup_evidence_files(cli_envelope,*,preparation,worker_bundles=(),t
         from .worker_exit_cohort_evidence import encode_cohort_bundle
         selection['has_worker_exit_cohort']=True
         payloads['worker-exit-cohort-originals.json']=encode_cohort_bundle(worker_exit_cohort_bundle)
+    if worker_log_session_bundles:
+        selection['worker_log_session_count']=len(worker_log_session_bundles)
+        for index,bundle in enumerate(worker_log_session_bundles):
+            payloads[f'worker-log-session-{index:03d}-original.json']=canonical_json(bundle)
+    if stderr_pipe_bundle is not None:
+        selection['has_stderr_pipe']=True
+        payloads['selected-stderr-pipe-original.json']=canonical_json(stderr_pipe_bundle)
+    if termination_ancestry_bundles:
+        from .termination_ancestry import encode_bundle
+        selection['termination_ancestry_count']=len(termination_ancestry_bundles)
+        for index,bundle in enumerate(termination_ancestry_bundles):
+            payloads[f'termination-ancestry-{index:03d}-original.json']=encode_bundle(bundle)
     payloads['normal-episode-input.json']=canonical_json(selection)
     payloads['normal-episode-review.json']=canonical_json(review)
-    receipt={'schema':SCHEMA,'version':preparation['version'],'data_origin':cli_envelope['data_origin'],
+    receipt={'schema':PIPE_SCHEMA if stderr_pipe_bundle is not None else SCHEMA,'version':preparation['version'],'data_origin':cli_envelope['data_origin'],
         'preparation_sha256':sha256_hex(canonical_json(preparation)),'implementation_pins':implementation_pins(),
         'files':{name:{'sha256':sha256_hex(raw),'bytes':len(raw)} for name,raw in payloads.items()},
-        'structured_originals_only':True,'whole_check_verified':False}
+        'structured_originals_only':stderr_pipe_bundle is None,'whole_check_verified':False}
     receipt_raw=canonical_json(receipt);parser_evidence._limits({RECEIPT:receipt_raw,**payloads})
     return {'receipt':receipt,'receipt_raw':receipt_raw,'private_files':payloads,'review':review,'observations':review['observations']}
 
@@ -71,8 +87,9 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
         receipt=parser_evidence._json(original)
         if (type(receipt) is not dict or set(receipt)!={'schema','version','data_origin','preparation_sha256',
                 'implementation_pins','files','structured_originals_only','whole_check_verified'}
-                or receipt['schema']!=SCHEMA or receipt['implementation_pins']!=implementation_pins()
-                or receipt['structured_originals_only'] is not True or receipt['whole_check_verified'] is not False
+                or type(receipt['schema']) is not str or receipt['schema'] not in (SCHEMA,PIPE_SCHEMA) or receipt['implementation_pins']!=implementation_pins()
+                or type(receipt['structured_originals_only']) is not bool
+                or receipt['structured_originals_only']!=(receipt['schema']==SCHEMA) or receipt['whole_check_verified'] is not False
                 or type(receipt['files']) is not dict or set(receipt['files'])!=set(payloads)-{RECEIPT}):raise ValueError
         for name,pin in receipt['files'].items():
             if (type(pin) is not dict or set(pin)!={'bytes','sha256'} or type(pin['bytes']) is not int
@@ -80,10 +97,13 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
         selected=parser_evidence._json(payloads['normal-episode-input.json'])
         base_keys={'schema','preparation','worker_count','termination_count','has_exit'}
         if (type(selected) is not dict or not base_keys<=set(selected)
-                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count','has_worker_exit_cohort'}
+                or set(selected)-base_keys-{'has_process_tree','worker_error_log_count','has_worker_exit_cohort','worker_log_session_count','has_stderr_pipe','termination_ancestry_count'}
+                or 'has_stderr_pipe' in selected and selected['has_stderr_pipe'] is not True
+                or (selected.get('has_stderr_pipe') is True)!=(receipt['schema']==PIPE_SCHEMA)
                 or 'has_process_tree' in selected and selected['has_process_tree'] is not True
                 or 'has_worker_exit_cohort' in selected and selected['has_worker_exit_cohort'] is not True
                 or 'worker_error_log_count' in selected and (type(selected['worker_error_log_count']) is not int or not 1<=selected['worker_error_log_count']<=16)
+                or 'worker_log_session_count' in selected and (type(selected['worker_log_session_count']) is not int or not 1<=selected['worker_log_session_count']<=16)
                 or selected['schema']!='guard-sglang-normal-startup-episode-input/1' or type(selected['has_exit']) is not bool
                 or any(type(selected[k]) is not int or not 0<=selected[k]<=64 for k in ('worker_count','termination_count'))):raise ValueError
         preparation=selected['preparation']
@@ -120,11 +140,27 @@ def replay_normal_startup_files(payloads,*,receipt_sha256):
             from .worker_exit_cohort_evidence import decode_cohort_bundle
             worker_exit_cohort_bundle=decode_cohort_bundle(payloads['worker-exit-cohort-originals.json'])
             used.add('worker-exit-cohort-originals.json')
+        worker_log_session_bundles=[]
+        for index in range(selected.get('worker_log_session_count',0)):
+            name=f'worker-log-session-{index:03d}-original.json'
+            worker_log_session_bundles.append(parser_evidence._json(payloads[name]));used.add(name)
+        stderr_pipe_bundle=None
+        if selected.get('has_stderr_pipe') is True:
+            name='selected-stderr-pipe-original.json';used.add(name);stderr_pipe_bundle=parser_evidence._json(payloads[name])
+        termination_ancestry_bundles=[]
+        count=selected.get('termination_ancestry_count',0)
+        if type(count) is not int or not 0<=count<=16:raise ValueError
+        if count:
+            from .termination_ancestry import decode_bundle
+            for index in range(count):
+                name=f'termination-ancestry-{index:03d}-original.json';used.add(name)
+                termination_ancestry_bundles.append(decode_bundle(payloads[name]))
         if used!=set(payloads):raise ValueError
         review=parser_effects.review_normal_startup_episode(cli,preparation=preparation,
             worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle,
             process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
-            worker_exit_cohort_bundle=worker_exit_cohort_bundle)
+            worker_exit_cohort_bundle=worker_exit_cohort_bundle,worker_log_session_bundles=worker_log_session_bundles,
+            stderr_pipe_bundle=stderr_pipe_bundle,termination_ancestry_bundles=termination_ancestry_bundles)
         if canonical_json(review)!=payloads['normal-episode-review.json']:raise ValueError
     except (ValueError,KeyError,TypeError,IndexError,RecursionError):
         raise ValueError('SGLANG_NORMAL_EPISODE_ARCHIVE_UNVERIFIED') from None

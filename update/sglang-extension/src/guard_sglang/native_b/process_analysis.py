@@ -119,9 +119,50 @@ def project_process_watch(envelope,*,config):
         **{k:config[k] for k in ('version','environment_sha256','target_sha256','binding_sha256','attempt_sha256')},
         'source_sha256':PROCESS_SOURCE_SHA256,'stdin_sha256':envelope['stdin_sha256'],'packet_sha256':_sha(_canonical(packet)),
         'packet':deepcopy(packet),'collection_usable':not gaps,'collection_gaps':sorted(set(gaps)),
+        'original_host_samples':_watch_resource_samples(packet,not gaps),
         'pidfd_exit_interval_observed':bool(not gaps and interval is not None),
         'exit_cause_verified':False,'cleanup_or_device_release_verified':False,
         'producer_authenticated':False,'runtime_qualified':False,'whole_scope_complete':False}
+
+
+def _watch_resource_samples(packet,collection_usable):
+    """Existing proc samples only, not a new query or reclamation witness.
+
+    A reaped/exited actor commonly has no readable final procfs identity.
+    Preserve that absence; do not replace it with zero memory or infer that
+    a before sample is a stage peak. Even a final zombie sample is only a
+    same-generation point observation, not an applicable resource release.
+    """
+    before=packet['observed_identity'];after=packet['current_identity_after_watch']
+    interval=packet['exit_between_monotonic_ns'];missing=[]
+    def sample(value):
+        if value is None:return None
+        return {k:deepcopy(value[k]) for k in ('source_process_context','observed_started_ns',
+            'observed_finished_ns','process_state_before','process_state','host_resources')}
+    first=sample(before);final=sample(after)
+    if not collection_usable:missing.append('original_process_watch_collection_unverified')
+    if first is None:missing.append('original_pre_wait_host_sample_unavailable')
+    if final is None:missing.append('original_final_host_sample_unavailable')
+    before_ordered=bool(first is not None and packet['watch_started_ns']<=first['observed_started_ns']
+        <=first['observed_finished_ns']<=packet['watch_finished_ns']
+        and (interval is None or first['observed_finished_ns']<=interval[0]))
+    final_ordered=bool(final is not None and packet['watch_started_ns']<=final['observed_started_ns']
+        <=final['observed_finished_ns']<=packet['watch_finished_ns']
+        and (first is None or first['observed_finished_ns']<=final['observed_started_ns'])
+        and (interval is None or interval[1]<=final['observed_started_ns']))
+    if first is not None and not before_ordered:missing.append('pre_wait_host_sample_clock_order_unverified')
+    if final is not None and not final_ordered:missing.append('final_host_sample_clock_order_unverified')
+    # Same executable/device/inode/network/PID-view identity was checked by
+    # project_process_watch before this private consumer is reached.
+    ordered=bool(collection_usable and before_ordered and final_ordered)
+    return {'schema':'guard-sglang-process-watch-host-samples/1','before_wait':first,'after_wait':final,
+        'same_generation_samples_in_watch_order_observed':ordered,
+        'final_sample_after_independent_exit_upper_bound_observed':bool(ordered and interval is not None
+            and packet['pidfd_generation_bound'] and packet['first_check_not_exited'] and packet['pidfd_readable_observed']),
+        'exit_between_monotonic_ns':deepcopy(interval),'missing':missing,
+        'source':'Existing process_observation observed_identity/current_identity_after_watch; no additional read',
+        'process_lifetime_peak_only':True,'stage_peak_verified':False,'actual_gpu_memory_verified':False,
+        'resource_reclamation_verified':False,'whole_scope_complete':False}
 
 
 def correlate_startup_state(capture,process_result,*,environment_ref,target_sha256):
@@ -147,6 +188,7 @@ def correlate_startup_state(capture,process_result,*,environment_ref,target_sha2
         'pidfd_exit_interval_observed':process_result['pidfd_exit_interval_observed'],
         'source_worker_exit_correspondence_observed':bool(len(matched)==1 and ordered and process_result['pidfd_exit_interval_observed']),
         'host_resources':observed['host_resources'] if observed else None,
+        'original_process_host_samples':_watch_resource_samples(packet,process_result['collection_usable']),
         'independent_exit_cause_verified':False,'stage_peak_or_GPU_release_verified':False,
         'missing':['same_cause_error_log_and_independent_failure_decision','full_running_ready_error_terminated_comparison',
             'original_cleanup_or_device_release_effect']+(['unique_recorded_worker_context_unverified'] if len(matched)!=1 else [])

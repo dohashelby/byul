@@ -18,7 +18,8 @@ MAX_FILES = 32
 MAX_TOTAL_BYTES = 32*1024**2
 IMPLEMENTATIONS = ('parser_evidence.py', 'parser_effects.py', 'parser_support.py', 'parser_support_probe.py',
     'startup_inputs.py', 'startup_exit.py', 'startup_exit_observation.py', 'armed_exit.py', 'armed_exit_observation.py',
-    'process_analysis.py', 'process_observation.py', 'initialization_recording.py', 'termination_recording.py')
+    'process_analysis.py', 'process_observation.py', 'initialization_recording.py', 'termination_recording.py',
+    'stderr_pipe.py','stderr_pipe_observation.py','stderr_route.py','stderr_route_observation.py')
 
 
 def _implementation_pins():
@@ -64,7 +65,7 @@ def _pack_bundle(bundle, name, payloads):
 
 
 def configuration_episode_evidence_files(cli_envelope, *, preparation, error_original=None,
-        worker_bundles=(), termination_bundles=(), exit_bundle=None):
+        worker_bundles=(), termination_bundles=(), exit_bundle=None,stderr_pipe_bundle=None):
     """Build all bounded files before any write; sensitive originals are private.
 
     Existing consumer validation runs first. Exceeding the existing writer's
@@ -73,7 +74,7 @@ def configuration_episode_evidence_files(cli_envelope, *, preparation, error_ori
     """
     review = parser_effects.review_configuration_episode(cli_envelope, preparation=preparation,
         error_original=error_original, worker_bundles=worker_bundles,
-        termination_bundles=termination_bundles, exit_bundle=exit_bundle)
+        termination_bundles=termination_bundles, exit_bundle=exit_bundle,stderr_pipe_bundle=stderr_pipe_bundle)
     payloads = {}; cli = deepcopy(cli_envelope)
     payloads['cli-support-original.jsonl'] = cli.pop('records_raw')
     payloads['cli-support-envelope.json'] = canonical_json(cli)
@@ -87,6 +88,9 @@ def configuration_episode_evidence_files(cli_envelope, *, preparation, error_ori
     selection = {'schema':'guard-sglang-configuration-episode-archive-input/1', 'preparation':deepcopy(preparation),
         'has_error':error_original is not None, 'has_exit':exit_bundle is not None,
         'worker_count':len(worker_bundles), 'termination_count':len(termination_bundles)}
+    if stderr_pipe_bundle is not None:
+        selection['has_stderr_pipe']=True
+        payloads['selected-stderr-pipe-original.json']=canonical_json(stderr_pipe_bundle)
     payloads['episode-input.json'] = canonical_json(selection)
     payloads['episode-review.json'] = canonical_json(review)
     receipt = {'schema':'guard-sglang-configuration-episode-evidence/1', 'version':preparation['version'],
@@ -141,7 +145,9 @@ def replay_configuration_episode_files(payloads, *, receipt_sha256):
             if (type(pin) is not dict or set(pin) != {'sha256','bytes'} or type(pin['bytes']) is not int
                     or pin['bytes'] != len(payloads[name]) or pin['sha256'] != sha256_hex(payloads[name])): raise ValueError
         selected = _json(payloads['episode-input.json'])
-        if (type(selected) is not dict or set(selected) != {'schema','preparation','has_error','has_exit','worker_count','termination_count'}
+        selected_keys={'schema','preparation','has_error','has_exit','worker_count','termination_count'}
+        if (type(selected) is not dict or not selected_keys<=set(selected) or set(selected)-selected_keys-{'has_stderr_pipe'}
+                or 'has_stderr_pipe' in selected and selected['has_stderr_pipe'] is not True
                 or selected['schema'] != 'guard-sglang-configuration-episode-archive-input/1'
                 or any(type(selected[key]) is not bool for key in ('has_error','has_exit'))
                 or any(type(selected[key]) is not int or not 0 <= selected[key] <= 64 for key in ('worker_count','termination_count'))): raise ValueError
@@ -160,9 +166,12 @@ def replay_configuration_episode_files(payloads, *, receipt_sha256):
         worker = [_unpack_bundle(payloads,f'worker-{index:03d}',used) for index in range(selected['worker_count'])]
         termination = [_unpack_bundle(payloads,f'termination-{index:03d}',used) for index in range(selected['termination_count'])]
         exit_bundle = _unpack_bundle(payloads,'cli-exit',used) if selected['has_exit'] else None
+        stderr_pipe_bundle=None
+        if selected.get('has_stderr_pipe') is True:
+            name='selected-stderr-pipe-original.json';used.add(name);stderr_pipe_bundle=_json(payloads[name])
         if used != set(payloads): raise ValueError
         review = parser_effects.review_configuration_episode(cli,preparation=preparation,error_original=error,
-            worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle)
+            worker_bundles=worker,termination_bundles=termination,exit_bundle=exit_bundle,stderr_pipe_bundle=stderr_pipe_bundle)
         if canonical_json(review) != payloads['episode-review.json']: raise ValueError
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
         raise ValueError('SGLANG_CLI_EPISODE_ARCHIVE_UNVERIFIED') from None

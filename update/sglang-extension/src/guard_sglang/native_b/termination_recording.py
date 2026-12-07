@@ -103,6 +103,10 @@ def parse_recording(raw,receipt):
     if pairs and any(not p['source_pair_verified'] for p in pairs):gaps.add('termination_source_binding_unverified')
     return rows,{'schema':'guard-sglang-termination-candidate-summary/1','context':context,'recording_closed':closed,
         'recording_end_reason':end_reason,
+        # Preserve original CALL identities when no RETURN/RAISE was collected.
+        # Source-at-CALL is deliberately weaker than a complete source pair.
+        'pending_calls':[{**entry['identity'],'call_seq':entry['call_seq'],'started_ns':entry['started_ns'],
+            'source_at_call_verified':entry['source_qualified']} for entry in opened.values() if not entry['closed']],
         'calls':pairs,'source_modules_observed':sorted(ready),'observer_installations':installations,'code_rejections':rejections,'gaps':sorted(gaps),
         'physical_process_binding_verified':False,'process_exit_verified':False,'gpu_release_verified':False,
         'host_release_effect_verified':False,'cross_process_request_link_verified':False,

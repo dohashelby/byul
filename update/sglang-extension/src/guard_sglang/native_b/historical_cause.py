@@ -32,6 +32,24 @@ def review_historical_startup_cause(envelope,*,config,receipt,messages=(),privat
         for group in groups:
             group['eligible_historical_nested_stage_facts']=bool(eligible and all(
                 calls[stage['operation']]['source_pair_verified'] for stage in group['stages']))
+            # A retained, independently generation-bound prefix is not a
+            # current actor. Keep its resource facts separately; never toggle
+            # physical_process_binding_verified or invent an END record.
+            resource_eligible=bool(group['eligible_historical_nested_stage_facts']
+                and not summary.get('source_modules_rejected')
+                and not any(v is False for v in summary.get('observer_installations',{}).values())
+                and not set(summary.get('gaps',[]))-{'initialization_call_raised','recording_end_unobserved'})
+            group['historical_resource_intervals']=[{
+                'recording_sha256':recording_sha,'context':deepcopy(summary['context']),
+                'operation':stage['operation'],'point':stage['point'],
+                'started_ns':stage['started_ns'],'finished_ns':stage['finished_ns'],
+                'eligible_retained_source_resource_interval':resource_eligible,
+                'elapsed_ns':stage['finished_ns']-stage['started_ns'] if resource_eligible else None,
+                'host_resources':initialization_analysis.sglang_reuse_b_stage_resources(calls[stage['operation']]) if resource_eligible else None,
+                'current_actor_binding_verified':False,'journal_end_record_required_for_this_prefix_fact':False,
+                'intervals_can_overlap':True,'stage_peak_verified':False,'budget_enforcement_verified':False,
+                'actual_gpu_completion_verified':False,'resource_reclamation_verified':False}
+                for stage in group['stages']]
         for pair in summary.get('startup_cause_calls',[]):
             source_eligible=bool(eligible and pair['source_pair_verified'])
             matches=[group for group in groups if group['eligible_historical_nested_stage_facts']

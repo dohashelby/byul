@@ -32,6 +32,30 @@ def _ordered_effect_pairs(raises, releases):
     return details, total
 
 
+def _pre_exit_host_resources(envelope,config,retained,source_worker_role_observed):
+    """Expose only the existing, validated ARM sample; perform no new read.
+
+    A lifetime HWM and RSS sampled before stop are not a stage peak or evidence
+    of memory/device reclamation after the independently observed kernel exit.
+    """
+    arm=armed_exit._arm(envelope['arm_raw'],config) if envelope['arm_raw'] is not None else None
+    actor=arm['actor_after_pidfd'] if arm is not None else None
+    interval=retained['facts']['exit_between_monotonic_ns']
+    sample=None if actor is None else {k:deepcopy(actor[k]) for k in
+        ('source_process_context','observed_started_ns','observed_finished_ns','host_resources')}
+    qualified=bool(sample is not None and source_worker_role_observed
+        and retained['facts']['independent_pidfd_exit_observed'] and interval is not None
+        and sample['observed_finished_ns']<=interval[0])
+    return {'schema':'guard-sglang-pre-exit-host-resource-correspondence/1','arm_sha256':retained['facts']['arm_sha256'],
+        'sample':sample,'exit_between_monotonic_ns':deepcopy(interval),
+        'same_source_worker_sample_then_kernel_exit_observed':qualified,
+        'unobserved_host_memory_metrics':(['VmRSS_bytes','VmHWM_bytes','VmSize_bytes'] if sample is None else
+            [k for k in ('VmRSS_bytes','VmHWM_bytes','VmSize_bytes') if sample['host_resources'][k] is None]),
+        'source':'Existing B61 ARM actor_after_pidfd.host_resources; no additional resource query',
+        'process_lifetime_peak_only':True,'stage_peak_verified':False,'actual_gpu_memory_verified':False,
+        'resources_after_exit_observed':False,'resource_reclamation_verified':False,'whole_scope_complete':False}
+
+
 def _same_scope(bundle, preparation, origin):
     if type(bundle) is not dict or set(bundle) != {'envelope', 'config', 'receipt'}:
         raise ValueError('SGLANG_CLI_EPISODE_BUNDLE_UNVERIFIED')
@@ -75,8 +99,38 @@ def _error_correspondence(error, preparation, context, cli, rows):
         'unbroken_error_propagation_verified': False}
 
 
+def _selected_stderr_pipe(cli_envelope,preparation,case,exit_bundle,bundle):
+    if bundle is None:return None
+    if (type(bundle) is not dict or not {'config','envelope'}<=set(bundle) or set(bundle)-{'config','envelope','route'}
+            or type(bundle['envelope']) is not dict
+            or bundle['envelope'].get('data_origin')!=cli_envelope.get('data_origin')):
+        raise ValueError('SGLANG_EPISODE_STDERR_PIPE_BUNDLE_UNVERIFIED')
+    from .stderr_pipe import project_stderr_pipe
+    review=project_stderr_pipe(bundle['envelope'],config=bundle['config'],preparation=preparation,
+        case=case,exit_bundle=exit_bundle)
+    if 'route' in bundle:
+        from .stderr_route import correlate_stderr_route
+        route=correlate_stderr_route(bundle['route'],stderr_config=bundle['config'],stderr_envelope=bundle['envelope'])
+        review['endpoint_route']=route
+        review['missing']=sorted(set(review['missing'])|set(route['missing']))
+    return review
+
+
+def _attach_selected_stderr(result,review,bundle):
+    if review is None:return result
+    summary={key:deepcopy(value) for key,value in review.items() if key!='error_original'}
+    summary['original_bundle_sha256']=sha256_hex(canonical_json(bundle))
+    summary['private_stderr_is_not_error_or_ready_state']=True
+    result['facts']['independent_selected_cli_stderr']=summary
+    result['missing']=sorted(set(result['missing'])|set(review['missing']))
+    result['observations']['activation_missing']['value']=list(result['missing'])
+    result['observations']['activation_steps']['value'].append({
+        'component':'independent_selected_cli_stderr_collection','observations':summary})
+    return result
+
+
 def review_configuration_episode(cli_envelope, *, preparation, error_original=None,
-        worker_bundles=(), termination_bundles=(), exit_bundle=None):
+        worker_bundles=(), termination_bundles=(), exit_bundle=None,stderr_pipe_bundle=None):
     """Partial OBS02 EVD fields for one selected configuration rejection trial.
 
     Independent observer envelopes and raw records are input, not review dicts.
@@ -84,20 +138,74 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
     This never authorizes a trial, sends a signal, reads a live path or judges
     the full component policy. Main owns approved control and protected IO.
     """
-    return _review_episode(cli_envelope,preparation=preparation,case='configuration_parse_rejection',
+    stderr=_selected_stderr_pipe(cli_envelope,preparation,'configuration_parse_rejection',exit_bundle,stderr_pipe_bundle)
+    if stderr is not None:
+        if error_original is not None and error_original!=stderr['error_original']:
+            raise ValueError('SGLANG_EPISODE_STDERR_PIPE_ERROR_ORIGINAL_MISMATCH')
+        error_original=stderr['error_original']
+    result=_review_episode(cli_envelope,preparation=preparation,case='configuration_parse_rejection',
         error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
+    return _attach_selected_stderr(result,stderr,stderr_pipe_bundle)
 
 
-def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
+def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None,worker_log_session_bundles=(),stderr_pipe_bundle=None,termination_ancestry_bundles=()):
     """Normal parser + independent worker/stop originals, without raw logs.
 
     This is not an inference normal-control result or worker/backend readiness.
     The existing worker role, source, retained FD, pidfd and clock gates apply.
     """
-    return _review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
+    if type(worker_log_session_bundles) not in (tuple,list) or len(worker_log_session_bundles)>16:
+        raise ValueError('SGLANG_NORMAL_WORKER_LOG_SESSION_BOUND')
+    if type(worker_error_log_bundles) not in (tuple,list) or len(worker_error_log_bundles)>16:
+        raise ValueError('SGLANG_NORMAL_WORKER_ERROR_LOG_BOUND')
+    logs=list(worker_error_log_bundles);collections=[]
+    if worker_log_session_bundles:
+        from .worker_log_session import project_worker_log_session
+        for bundle in worker_log_session_bundles:
+            if (type(bundle) is not dict or set(bundle)!={'config','envelope','directory'}
+                    or type(bundle['config']) is not dict or type(bundle['envelope']) is not dict
+                    or any(bundle['config'].get(k)!=preparation[k] for k in ('version',*SCOPE))
+                    or bundle['envelope'].get('data_origin')!=cli_envelope.get('data_origin')):
+                raise ValueError('SGLANG_NORMAL_WORKER_LOG_SESSION_SCOPE_UNVERIFIED')
+            reviewed=project_worker_log_session(bundle['envelope'],config=bundle['config'],directory=bundle['directory'])
+            logs.append(reviewed['legacy_log_bundle'])
+            # Full config/envelope/manifest originals live in the private
+            # sidecar. EVD contains only hashes and existing bounded metadata.
+            collections.append({k:deepcopy(v) for k,v in reviewed.items() if k not in ('legacy_log_bundle','log_review')})
+    stderr=_selected_stderr_pipe(cli_envelope,preparation,'normal_start',exit_bundle,stderr_pipe_bundle)
+    result=_review_episode(cli_envelope,preparation=preparation,case='normal_start',error_original=None,
         worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle,
-        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=worker_error_log_bundles,
+        process_tree_bundle=process_tree_bundle,worker_error_log_bundles=logs,
         worker_exit_cohort_bundle=worker_exit_cohort_bundle)
+    if collections:
+        result['facts']['worker_log_private_collections']=collections
+        result['missing']=sorted(set(result['missing'])|{gap for item in collections for gap in item['private_collection_missing']})
+        result['observations']['activation_missing']['value']=list(result['missing'])
+        result['observations']['activation_steps']['value'].append({
+            'component':'source_worker_private_log_collection_originals','observations':collections})
+    if type(termination_ancestry_bundles) not in (list,tuple) or len(termination_ancestry_bundles)>16:
+        raise ValueError('SGLANG_NORMAL_TERMINATION_ANCESTRY_BOUND')
+    if termination_ancestry_bundles:
+        from .termination_ancestry import review_termination_ancestry
+        reviews=[];seen_contexts=set()
+        for bundle in termination_ancestry_bundles:
+            if (type(bundle) is not dict or set(bundle)!={'config','envelope'} or type(bundle['config']) is not dict
+                    or any(bundle['config'].get(k)!=preparation[k] for k in ('version',*SCOPE))):
+                raise ValueError('SGLANG_NORMAL_TERMINATION_ANCESTRY_SCOPE_UNVERIFIED')
+            context=bundle['config'].get('expected_context');identity=canonical_json(context)
+            if identity in seen_contexts:raise ValueError('SGLANG_NORMAL_TERMINATION_ANCESTRY_DUPLICATE')
+            seen_contexts.add(identity)
+            workers=[w for w in worker_bundles if w['config']['watch']['expected']['source_process_context']==context]
+            terms=[t for t in termination_bundles if t['config']['watch']['expected']['source_process_context']==context]
+            if len(workers)!=1 or len(terms)!=1:
+                raise ValueError('SGLANG_NORMAL_TERMINATION_ANCESTRY_ORIGINALS_REQUIRED')
+            reviews.append(review_termination_ancestry(bundle,worker_bundle=workers[0],termination_bundle=terms[0]))
+        result['facts']['termination_execution_ancestry']=reviews
+        result['missing']=sorted(set(result['missing'])|{g for v in reviews for g in v['missing']})
+        result['observations']['activation_missing']['value']=list(result['missing'])
+        result['observations']['activation_steps']['value'].append({
+            'component':'source_termination_execution_ancestry','observations':reviews})
+    return _attach_selected_stderr(result,stderr,stderr_pipe_bundle)
 
 
 def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):
@@ -145,7 +253,8 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         failed = [] if summary is None else [call for call in summary['calls']
             if call['source_pair_verified'] and call['phase'] == 'RAISE'
             and call['process_operation'] in role_operations]
-        worker_fact={'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
+        worker_fact={'context': deepcopy(context),'physical_process_identity':deepcopy(cfg['watch']['expected']),
+            'original_sha256': retained['facts']['original_recording_sha256'],
             'receipt_sha256': cfg['receipt_sha256'], 'retained_collection': retained,
             'source_worker_roles': roles, 'same_clock_domain_as_cli': same_clock,
             'eligible_source_worker_role_observed': qualified, 'source_stage_raises': failed,
@@ -173,23 +282,49 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         context = cfg['watch']['expected']['source_process_context']; identity = canonical_json(context)
         if identity in seen: raise ValueError('SGLANG_CLI_EPISODE_DUPLICATE_TERMINATION')
         seen.add(identity)
-        role_matches = [worker for worker in workers if worker['context'] == context
+        context_matches = [worker for worker in workers if worker['context'] == context
             and worker['eligible_source_worker_role_observed']]
+        role_matches = [worker for worker in context_matches
+            if worker['physical_process_identity']==cfg['watch']['expected']]
+        if context_matches and not role_matches:
+            missing.add('worker_release_exit_source_physical_identity_unverified')
         summary = retained['facts']['historical_summary']
         release = [] if summary is None else [call for call in summary['calls']
             if call['point'] == 'Scheduler.release_host_resources' and call['phase'] == 'RETURN'
             and call['source_pair_verified'] and call['owner_class_qualified']]
+        # A recorded release RAISE, a missing end and an absent call have
+        # different meanings. Keep them even if independent collection failed;
+        # only the unchanged retained/source/physical gates qualify the join.
+        release_raises = [] if summary is None else [call for call in summary['calls']
+            if call['point'] == 'Scheduler.release_host_resources' and call['phase'] == 'RAISE'
+            and call['source_pair_verified'] and call['owner_class_qualified']]
+        release_pending = [] if summary is None else [call for call in summary.get('pending_calls', [])
+            if call['point'] == 'Scheduler.release_host_resources'
+            and call['source_at_call_verified'] and call['owner_class_qualified']]
+        if release_raises:missing.add('same_worker_source_release_raised')
+        if release_pending:missing.add('same_worker_source_release_end_unobserved')
         eligible = bool(retained['collection_usable'] and len(role_matches) == 1)
         interval = retained['facts']['exit_between_monotonic_ns']
         ordered = [call for call in release if interval and call['finished_ns'] <= interval[1]]
         raises = role_matches[0]['source_stage_raises'] if len(role_matches) == 1 else []
         failure_order, order_total = _ordered_effect_pairs(raises, ordered)
-        terms.append({'context': deepcopy(context), 'original_sha256': retained['facts']['original_recording_sha256'],
+        terms.append({'context': deepcopy(context),'physical_process_identity':deepcopy(cfg['watch']['expected']),
+            'source_worker_context_matches':len(context_matches),
+            'source_worker_physical_identity_matches':len(role_matches),
+            'original_sha256': retained['facts']['original_recording_sha256'],
             'retained_collection': retained, 'same_source_worker_generation_observed': eligible,
             'source_release_returns': release, 'source_release_before_exit_upper': ordered,
+            'source_release_raises': release_raises,
+            'source_release_unclosed_calls': release_pending,
+            'release_outcomes_original_sha256':retained['facts']['original_recording_sha256'],
+            'release_outcomes_same_physical_worker_bound':bool(eligible),
+            'recorded_release_exception_is_not_collection_error':bool(release_raises),
+            'unclosed_release_call_is_not_a_recorded_exception':bool(release_pending),
+            'release_outcomes_are_not_resource_effect_or_policy_violation':True,
             'stage_raise_then_release_pairs': failure_order,
             'stage_raise_then_release_pair_total': order_total,
             'stage_raise_then_release_pair_details_omitted': order_total-len(failure_order),
+            'pre_exit_host_resources':_pre_exit_host_resources(envelope,cfg,retained,len(role_matches)==1),
             'independent_same_source_worker_kernel_exit_observed':bool(len(role_matches)==1
                 and retained['facts']['independent_pidfd_exit_observed']),
             'same_worker_source_release_and_kernel_exit_observed': bool(eligible and ordered
@@ -222,7 +357,11 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
         matches=[]
         for row in tree['observed_descendants']:
             context=row['identity']['source_process_context']
-            role_matches=[worker for worker in workers if worker['context']==context and worker['eligible_source_worker_role_observed']]
+            context_matches=[worker for worker in workers if worker['context']==context and worker['eligible_source_worker_role_observed']]
+            role_matches=[worker for worker in context_matches if all(row['identity'][k]==v
+                for k,v in worker['physical_process_identity'].items())]
+            if context_matches and not role_matches:
+                missing.add('worker_parent_snapshot_source_physical_identity_unverified')
             term_matches=[term for term in terms if term['context']==context
                 and term['same_worker_source_release_and_kernel_exit_observed']]
             process_exits=[term for term in terms if term['context']==context
@@ -290,7 +429,37 @@ def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundle
                 if len(matches)==1 else None)
             missing.update(joined['missing'] if joined is not None else log['missing'])
             if joined is None:missing.add('worker_error_log_matching_source_worker_original_unobserved')
+            # Same-actor formatting/filter metadata and an independent pidfd
+            # exit interval are separate originals. Join them only after both
+            # existing source/role/target/clock consumers qualify their facts.
+            # Even a guaranteed temporal order is not a shutdown cause or an
+            # observation of resource reclamation/primary log sink writes.
+            exit_links=[]
+            term_matches=[term for term in terms if term['context']==config['expected_context']]
+            term=term_matches[0] if len(term_matches)==1 else None
+            interval=None if term is None else term['retained_collection']['facts']['exit_between_monotonic_ns']
+            for item in log['records']:
+                links=[] if joined is None else [link for link in joined['correspondences']
+                    if link['record_index']==item['record_index'] and link['record_sha256']==item['record_sha256']
+                    and link['unique_source_formatted_error_to_logrecord_filter_correspondence']]
+                qualified=bool(len(links)==1 and item['eligible_source_logrecord_filter_fact']
+                    and term is not None and term['independent_same_source_worker_kernel_exit_observed'] and interval)
+                exit_links.append({'record_index':item['record_index'],'record_sha256':item['record_sha256'],
+                    'context':deepcopy(config['expected_context']),
+                    'unique_source_formatted_error_to_logrecord_filter_correspondence':len(links)==1,
+                    'source_formatter_operations':[] if len(links)!=1 else deepcopy(links[0]['matching_formatter_operations']),
+                    'filter_observed_finished_ns':item['record']['observed_finished_ns'],
+                    'exit_original_sha256':None if term is None else term['original_sha256'],
+                    'exit_arm_sha256':None if term is None else term['retained_collection']['facts']['arm_sha256'],
+                    'exit_between_monotonic_ns':deepcopy(interval),
+                    'same_source_worker_filter_before_exit_lower_bound_observed':bool(qualified
+                        and item['record']['observed_finished_ns']<=interval[0]),
+                    'same_source_worker_filter_before_exit_upper_bound_observed':bool(qualified
+                        and item['record']['observed_finished_ns']<=interval[1]),
+                    'temporal_order_is_not_cause':True,'actual_termination_cause_verified':False,
+                    'resource_reclamation_verified':False,'original_primary_log_sink_write_verified':False})
             log_facts.append({'log':log,'cause_correspondence':joined,
+                'same_source_error_then_independent_exit_correspondences':exit_links,
                 'original_primary_log_sink_write_verified':False,'filter_visit_is_not_resource_or_exit_cause':True})
         facts['worker_error_log_observations']=log_facts
     steps = [{'component': 'actual_source_cli_support', 'observations': cli['facts']}]

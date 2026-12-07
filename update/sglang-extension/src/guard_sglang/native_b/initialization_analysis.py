@@ -63,13 +63,32 @@ def sglang_reuse_b_startup_failure_inventory(recordings):
         for root_operation,calls in groups.items():
             qualified=integrity and all(c.get('source_pair_verified') is True for c in calls)
             digest=calls[0].get('exception_object_hmac_sha256')
+            stages=[]
+            for call in calls:
+                stage={k:call[k] for k in ('point','operation','parent_operation','process_operation',
+                    'tp_rank','pp_rank','started_ns','finished_ns','call_seq','return_seq')}
+                # Reuse the exact CALL/RAISE samples. Do not query resources
+                # again after failure or sum nested intervals as disjoint work.
+                resources=sglang_reuse_b_stage_resources(call) if qualified else None
+                missing=[phase+'.'+key for phase in ('before','after')
+                    for key in ('rss_bytes','process_peak_rss_bytes','process_user_cpu_ns','process_system_cpu_ns')
+                    if resources is not None and (resources[phase] or {}).get(key) is None]
+                stage.update(phase='RAISE',stage_completed_normally=False,
+                    elapsed_ns=call['finished_ns']-call['started_ns'] if qualified else None,
+                    host_resources=resources,resource_interval_source_qualified=bool(qualified),
+                    resource_samples_missing=missing if qualified else ['source_or_physical_recording_unqualified'],
+                    intervals_can_overlap=True,stage_budget_enforcement_verified=False,
+                    actual_gpu_completion_verified=False,resource_reclamation_verified=False)
+                if (qualified and call['point']=='ModelRunner.load_model'
+                        and 'memory_query_observations' in summary):
+                    stage['original_memory_queries']=sglang_reuse_b_memory_query_inventory(record,call['operation'])
+                stages.append(stage)
             output.append({'context':summary['context'],'recording_sha256':record['sha256'],
                 'root_operation':root_operation,'exception_object_hmac_sha256':digest,
                 'nested_same_exception_object_observed':bool(qualified and digest and len(calls)>1),
                 'unbroken_exception_propagation_verified':False,
                 'source_bound_stage_raise_observed':bool(qualified),
-                'stages':[{k:c[k] for k in ('point','operation','parent_operation','process_operation',
-                    'tp_rank','pp_rank','started_ns','finished_ns','call_seq','return_seq')} for c in calls],
+                'stages':stages,
                 'original_recording_gaps':summary.get('gaps',[]),
                 'engine_log_same_cause_verified':False,'process_termination_verified':False,
                 'readiness_state_is_failure_evidence':False,'whole_scope_complete':False})

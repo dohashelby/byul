@@ -115,7 +115,30 @@ def project_worker_log_session(envelope,*,config,directory):
     review=worker_error_log.project_worker_error_log(legacy,config=config)
     if [row['record']['sequence'] for row in review['records']]!=seqs:
         raise ValueError('SGLANG_WORKER_LOG_SESSION_FILE_RECORD_SEQUENCE_UNVERIFIED')
+    # The original private writer serializes record publication and close
+    # under one lock. Every record observation must therefore end no later
+    # than manifest closure, which itself precedes this readout. A canonical
+    # manifest/hash match alone cannot fill an impossible clock relation.
+    closed_ns=None if status is None else manifest['closed_ns']
+    times=[]
+    for item in review['records']:
+        row=item['record']
+        times.append({'record_sha256':item['record_sha256'],'sequence':row['sequence'],
+            'observed_started_ns':row['observed_started_ns'],'observed_finished_ns':row['observed_finished_ns'],
+            'manifest_closed_ns':closed_ns,'collection_started_ns':p['started_ns'],
+            'record_finished_before_manifest_closed':closed_ns is not None and row['observed_finished_ns']<=closed_ns,
+            'record_finished_before_collection_started':row['observed_finished_ns']<=p['started_ns']})
+    if status is not None and any(not row['record_finished_before_manifest_closed']
+            or not row['record_finished_before_collection_started'] for row in times):
+        gaps.add('private_store_record_time_order_unverified')
+        legacy['transport_report'].update(capture_complete=False,collection_gap=True)
+        # Keep exact records and manifest; invalidate only their collection
+        # qualification through the original source/log consumer.
+        review=worker_error_log.project_worker_error_log(legacy,config=config)
     return {'schema':'guard-sglang-worker-log-session-review/1','log_review':review,'legacy_log_bundle':{'config':deepcopy(config),'envelope':legacy},
+        'record_publication_time_correspondence':times,
+        'private_record_times_precede_manifest_closure':bool(times and status is not None and all(
+            row['record_finished_before_manifest_closed'] and row['record_finished_before_collection_started'] for row in times)),
         'private_collection_missing':sorted(gaps),'private_collection_sha256':sha256_hex(canonical_json(p)),
         'published_record_files':deepcopy(p['records']),'writer_current_generation_verified':False,
         'actual_primary_log_sink_write_verified':False,'metadata_export_is_not_native_cleanup':True,

@@ -6,7 +6,17 @@ import json
 from guard.models import canonical_json,sha256_hex
 from . import startup_inputs,inventory,parser_support_probe as probe,process_analysis,armed_exit,supply
 
-SOURCE_SHA256='c1db8c7f5ee1bbbbba9c5717ae7e930b08a159b15e3079b1c37cfb9dfb733cc4'
+SOURCE_SHA256='004c92aab78fd5ef0e7b6bc88f134454aa6fd255b79144d705a4218ea57a3c4b'
+LEGACY_SOURCE_SHA256='c1db8c7f5ee1bbbbba9c5717ae7e930b08a159b15e3079b1c37cfb9dfb733cc4'
+
+
+def _probe_source(selected):
+    if type(selected) is not str or selected not in (SOURCE_SHA256,LEGACY_SOURCE_SHA256):
+        raise ValueError('SGLANG_PARSER_SUPPORT_SOURCE_CHANGED')
+    path='parser_support_probe.py' if selected==SOURCE_SHA256 else 'assets/parser_support_probe_c1db8c7f5ee1.py.txt'
+    raw=files(__package__).joinpath(path).read_bytes()
+    if sha256_hex(raw)!=selected:raise ValueError('SGLANG_PARSER_SUPPORT_SOURCE_CHANGED')
+    return raw
 
 
 def prepare_parser_support_input(preparation,case):
@@ -30,11 +40,11 @@ def prepare_parser_support_input(preparation,case):
     except (KeyError,TypeError,ValueError):raise ValueError('SGLANG_PARSER_SUPPORT_INPUT_UNVERIFIED') from None
 
 
-def parser_support_contract(preparation,case):
+def parser_support_contract(preparation,case,*,probe_source_sha256=None):
     config=prepare_parser_support_input(preparation,case)
-    raw=files(__package__).joinpath('parser_support_probe.py').read_bytes()
-    if sha256_hex(raw)!=SOURCE_SHA256:raise ValueError('SGLANG_PARSER_SUPPORT_SOURCE_CHANGED')
-    return {'schema':'guard-sglang-actual-cli-support-recipe/1','source':raw,'source_sha256':SOURCE_SHA256,
+    selected=SOURCE_SHA256 if probe_source_sha256 is None else probe_source_sha256
+    raw=_probe_source(selected)
+    return {'schema':'guard-sglang-actual-cli-support-recipe/1','source':raw,'source_sha256':selected,
         'config':config,'config_sha256':sha256_hex(canonical_json(config)),
         'entry':'ParserSupportProbe','delegate_method':'shared_delegate','record_limit_bytes':1024**2,
         'loader_base_source':supply.lifecycle_base(),'loader_base_sha256':supply.BASE_SHA256,
@@ -171,7 +181,7 @@ def _rows(raw,config):
             else:
                 start=plugin_opened.pop(p['operation'],None)
                 if (start is None or any(p[k]!=start['payload'][k] for k in keys-{
-                        'phase','plugins_loaded_after','selected_total','selected_entries','selected_details_omitted'})):
+                        'phase','source_qualified','plugins_loaded_after','selected_total','selected_entries','selected_details_omitted'})):
                     raise ValueError('SGLANG_PARSER_SUPPORT_PLUGIN_PAIR_UNVERIFIED')
                 plugins.append({**deepcopy(p),'event_ns':stamp,'started_ns':start['event_ns'],
                     'source_pair_verified':bool(start['qualified'] and p['source_qualified'] and probe.PLUGINS in modules)})
@@ -204,13 +214,15 @@ def _rows(raw,config):
     return rows,pairs,registrations,plugins,gaps
 
 
-def project_parser_support(envelope,*,preparation,case,exit_bundle=None):
+def _collect_support(envelope,*,preparation,case,exit_bundle=None):
     recipe=parser_support_contract(preparation,case);config=recipe['config']
     keys={'source_before_sha256','source_after_sha256','config_sha256','binding_before_sha256','binding_after_sha256',
         'actor_before','actor_after','records_raw','data_origin','transport_report'}
-    if (type(envelope) is not dict or set(envelope)!=keys or any(envelope[k]!=SOURCE_SHA256 for k in ('source_before_sha256','source_after_sha256'))
+    if (type(envelope) is not dict or set(envelope)!=keys
+            or envelope['source_before_sha256']!=envelope['source_after_sha256']
             or envelope['config_sha256']!=recipe['config_sha256'] or type(envelope['data_origin']) is not str
             or envelope['data_origin'] not in ('EXAMPLE','FIELD_CANDIDATE')):raise ValueError('SGLANG_PARSER_SUPPORT_ENVELOPE_UNVERIFIED')
+    _probe_source(envelope['source_before_sha256'])
     rows,pairs,registrations,plugins,gaps=_rows(envelope['records_raw'],config);context=rows[0]['payload']['context']
     report=envelope['transport_report']
     if (type(report) is not dict or set(report)!={'capture_complete','collection_gap','cleanup_errors'}
@@ -255,6 +267,12 @@ def project_parser_support(envelope,*,preparation,case,exit_bundle=None):
             raise ValueError('SGLANG_PARSER_SUPPORT_EXIT_UNVERIFIED')
         if not observed:gaps.add('cli_independent_exit_unverified')
         if interval and rows[-1]['monotonic_ns']>interval[1]:gaps.add('cli_record_after_independent_exit_upper')
+    return config,rows,pairs,registrations,plugins,gaps,historical
+
+
+def project_parser_support(envelope,*,preparation,case,exit_bundle=None):
+    config,rows,pairs,registrations,plugins,gaps,historical=_collect_support(
+        envelope,preparation=preparation,case=case,exit_bundle=exit_bundle)
     matched=[]
     for call in pairs:
         registered=[r for r in registrations if r['parent_prepare_operation']==call['operation'] and r['same_source_prepare_active']
@@ -277,3 +295,23 @@ def project_parser_support(envelope,*,preparation,case,exit_bundle=None):
         'facts':facts,'missing':missing,'observations':{'activation_steps':{'value':[{'component':'actual_source_cli_support','observations':facts}],
             'collected':True},'activation_missing':{'value':missing,'collected':True},'activation_violations':{'value':None,'collected':False},
             'activation_scope_complete':{'value':False,'collected':True}},'producer_authenticated':False,'whole_check_verified':False}
+
+
+def project_plugin_actor_support(envelope,*,preparation,exit_bundle=None):
+    """Natural plugin calls from a current actor, not a CLI-readiness claim.
+
+    Spawned workers do not normally call prepare_server_args. Reuse exactly
+    the same source/record/actor/clock/target/transport gates; no CLI-supported
+    flag or worker role is invented. Every real source/installation/recording
+    gap remains. Main separately supplies actual scheduler role evidence.
+    """
+    config,rows,pairs,registrations,plugins,gaps,historical=_collect_support(
+        envelope,preparation=preparation,case='normal_start',exit_bundle=exit_bundle)
+    return {'schema':'guard-sglang-plugin-actor-collection/1','version':config['version'],
+        'data_origin':envelope['data_origin'],'original_sha256':sha256_hex(envelope['records_raw']),
+        'collection_usable':not gaps,'collection_gaps':sorted(gaps),
+        'facts':{'context':deepcopy(rows[0]['payload']['context']),'actual_plugin_calls':plugins,
+            'recorded_prepare_calls':pairs,'registrations':registrations,'independent_exit':historical,
+            'CLI_support_required_or_verified':False,'source_worker_role_verified':False},
+        'missing':sorted(gaps|{'independent_worker_role_and_original_SUP10_policy'}),
+        'producer_authenticated':False,'whole_check_verified':False}

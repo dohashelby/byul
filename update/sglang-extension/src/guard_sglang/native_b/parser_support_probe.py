@@ -316,7 +316,9 @@ class ParserSupportProbe:
         @functools.wraps(original)
         def wrapped(*args,**kwargs):
             if not self.active():return original(*args,**kwargs)
-            operation=self.serial();root=_PLUGIN.get();qualified=self._identity(module,original,code)
+            operation=self.serial();root=_PLUGIN.get()
+            qualified=bool(self.pid==os.getpid() and not self.closed
+                and original.__code__ is code and original.__globals__ is vars(module))
             thread=threading.get_ident()
             if self.plugin_open.get(root)!=thread:root=None
             prior=vars(module).get('_plugins_loaded')
@@ -342,11 +344,14 @@ class ParserSupportProbe:
                             selected.append({'name_sha256':sha(name.encode()),'distribution_sha256':sha(dist.encode())
                                 if type(dist) is str and 0<len(dist)<=256 else None})
                     after=vars(module).get('_plugins_loaded')
-                    finished={**metadata,'phase':phase,'plugins_loaded_after':after if type(after) is bool else None,
+                    # Do not invoke a late replacement of an observer method.
+                    source_after=bool(qualified and self.pid==os.getpid() and not self.closed
+                        and original.__code__ is code and original.__globals__ is vars(module))
+                    finished={**metadata,'phase':phase,'source_qualified':source_after,'plugins_loaded_after':after if type(after) is bool else None,
                         'selected_total':total,'selected_entries':selected,'selected_details_omitted':total-len(selected) if total is not None else None}
                     self.emit('PLUGIN',finished)
                     if point=='load_plugins':
-                        self.last_plugins={'operation':operation,'phase':phase,'source_qualified':qualified,
+                        self.last_plugins={'operation':operation,'phase':phase,'source_qualified':source_after,
                             'plugins_loaded_before':metadata['plugins_loaded_before'],'plugins_loaded_after':finished['plugins_loaded_after']}
                 except Exception:self.emit('OBSERVATION_GAP',{'point':point})
                 finally:

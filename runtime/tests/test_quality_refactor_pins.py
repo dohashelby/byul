@@ -191,7 +191,7 @@ class RequestAttributionPinTests(unittest.TestCase):
             "offset_upper_ms": 5,
         }
         scope = ("lab", "r1", "ns", "eng-0", "uid-1", "node-1")
-        intervals = {scope: [(t0, t1, "req-1", "up-1", sess)]}
+        intervals = {scope: [(t0, t1, "req-1", "up-1", None, sess)]}
         res = attr._attribution(
             self._base_event(),
             intervals,

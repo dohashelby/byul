@@ -92,3 +92,54 @@ def test_resource_finish_reuses_engine_preemption_count_and_survives_writer_erro
     assert row["num_preemptions"] == 3
     assert writer.kv_hook_errors == 1
     assert not peaks
+
+
+def test_pressure_hooks_preserve_schedule_and_preemption_on_audit_error():
+    from serving_runtime.audit_plugin.kv_pressure import KVPressureAudit
+
+    calls = []
+    writer = SimpleNamespace()
+    pressure = KVPressureAudit(writer, len)
+
+    def fail(*args):
+        raise RuntimeError("synthetic audit failure")
+
+    class Scheduler:
+        def schedule(self):
+            calls.append("schedule")
+            pressure.step["failures"].append({})
+            return self._preempt_request("victim")
+
+        def _preempt_request(self, request):
+            calls.append(request)
+            return "done"
+
+    writer.write_event = fail
+    pressure.note_preemption = fail
+    pressure.install(Scheduler)
+    assert Scheduler().schedule() == "done"
+    assert calls == ["schedule", "victim"]
+    assert writer.kv_hook_errors == 2
+
+
+def test_resource_allocation_keeps_result_when_hold_count_fails(monkeypatch):
+    original_result = object()
+
+    class Cache:
+        def allocate_slots(self, request, count):
+            self.count = count
+            return original_result
+
+        def get_blocks(self, request_id):
+            raise RuntimeError("synthetic audit failure")
+
+    name = "vllm.v1.core.kv_cache_manager"
+    module = ModuleType(name)
+    module.KVCacheManager = Cache
+    monkeypatch.setitem(sys.modules, name, module)
+    writer = SimpleNamespace()
+    assert _wrap_kv_allocate({}, Lock(), kv_resource_audit=True, writer=writer)
+    manager = Cache()
+    assert manager.allocate_slots(SimpleNamespace(request_id="example"), 7) is original_result
+    assert manager.count == 7
+    assert writer.kv_hook_errors == 1

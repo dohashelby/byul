@@ -22,22 +22,33 @@ class KVPressureAudit:
         schedule = scheduler.schedule
         preempt = scheduler._preempt_request
 
-        @wraps(schedule)
-        def schedule_wrapped(instance, *args, **kwargs):
+        def begin(instance):
             step = {"scheduler": instance, "failures": [], "active_failure": None}
             self.step = step
+            return step
+
+        def end():
+            self.step = None
+
+        def emit(step):
+            for failure in step["failures"]:
+                _audit_safely(self.writer, self.writer.write_event, failure)
+
+        @wraps(schedule)
+        def schedule_wrapped(instance, *args, **kwargs):
+            step = _audit_safely(self.writer, begin, instance)
             try:
                 result = schedule(instance, *args, **kwargs)
             finally:
-                self.step = None
-            for failure in step["failures"]:
-                _audit_safely(self.writer, self.writer.write_event, failure)
+                _audit_safely(self.writer, end)
+            if step is not None:
+                _audit_safely(self.writer, emit, step)
             return result
 
         @wraps(preempt)
         def preempt_wrapped(instance, request, *args, **kwargs):
             result = preempt(instance, request, *args, **kwargs)
-            _audit_safely(self.writer, self.note_preemption, instance, request)
+            _audit_safely(self.writer, lambda: self.note_preemption(instance, request))
             return result
 
         scheduler.schedule = schedule_wrapped

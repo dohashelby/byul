@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from functools import wraps
 import hashlib
 import hmac
+from inspect import signature
 import os
 import re
 from weakref import WeakKeyDictionary, WeakSet
@@ -23,6 +24,14 @@ def _audit_safely(writer, callback, *args):
         return callback(*args)
     except Exception:
         writer.kv_hook_errors = getattr(writer, "kv_hook_errors", 0) + 1
+        return None
+
+
+def _install_safely(writer, installer, *args):
+    try:
+        return installer(*args)
+    except Exception:
+        writer.kv_hook_install_errors = getattr(writer, "kv_hook_install_errors", 0) + 1
         return None
 
 
@@ -121,89 +130,126 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
     publish = pool_cls.cache_full_blocks
     remove = pool_cls._remove_cached_block_hashes
     reset = pool_cls.reset_prefix_cache
+    allocate_signature = signature(allocate)
+    publish_signature = signature(publish)
+
     def safe(callback, *args):
         return _audit_safely(audit.writer, callback, *args)
 
-    @wraps(schedule)
-    def schedule_wrapped(self, *args, **kwargs):
-        local = getattr(self, "connector", None) is None and not getattr(
-            getattr(self, "scheduler_config", None), "async_scheduling", True
-        )
+    def begin_scope(scheduler):
+        local = scheduler.connector is None and not scheduler.scheduler_config.async_scheduling
         scope = {"local": local, "admissions": {}, "writes": {}}
         audit.scope = scope
+        return scope
+
+    def end_scope():
+        audit.scope = None
+
+    @wraps(schedule)
+    def schedule_wrapped(self, *args, **kwargs):
+        scope = safe(begin_scope, self)
         try:
             output = schedule(self, *args, **kwargs)
         finally:
-            audit.scope = None
-        safe(audit.admit, output, scope)
+            safe(end_scope)
+        if scope is not None:
+            safe(lambda: audit.admit(output, scope))
         return output
 
     @wraps(update)
     def update_wrapped(self, scheduler_output, model_runner_output):
         def eligible():
-            requests = getattr(self, "requests", None)
-            if audit.pending is None or requests is None:
+            if audit.pending is None or audit.pending[0] is not scheduler_output:
                 return None
-            return {rid for rid in model_runner_output.req_ids
-                    if rid in requests and not requests[rid].is_finished()
-                    and not requests[rid].num_stale_output_tokens}
+            requests = getattr(self, "requests", None)
+            if requests is None:
+                return (None,)
+            return ({rid for rid in model_runner_output.req_ids
+                     if rid in requests and not requests[rid].is_finished()
+                     and not requests[rid].num_stale_output_tokens},)
 
-        if audit.pending is not None and audit.pending[0] is scheduler_output:
-            live = safe(lambda: (eligible(),))
-        else:
-            live = None
+        def finish(live):
+            if live is not None:
+                audit.confirm(scheduler_output, model_runner_output, live[0])
+            elif audit.pending is not None and audit.pending[0] is scheduler_output:
+                audit.pending = None
+
+        live = safe(eligible)
         result = update(self, scheduler_output, model_runner_output)
-        if live is not None:
-            safe(audit.confirm, scheduler_output, model_runner_output, live[0])
-        elif audit.pending is not None and audit.pending[0] is scheduler_output:
-            audit.pending = None
+        safe(finish, live)
         return result
 
     @wraps(allocate)
     def allocate_wrapped(self, request, num_new_tokens, *args, **kwargs):
-        scope = audit.scope
-
         def snapshot():
+            scope = audit.scope
             if (scope is None or request.request_id in scope["admissions"]
                     or request in audit.admitted or request.num_preemptions or request.num_output_tokens
-                    or request.num_computed_tokens
-                    or request.status.name != "WAITING"
-                    or kwargs.get("delay_cache_blocks", False)):
+                    or request.num_computed_tokens or request.status.name != "WAITING"):
                 return None
-            return request, audit.hits(self, kwargs.get("new_computed_blocks"))
+            bound = allocate_signature.bind(self, request, num_new_tokens, *args, **kwargs)
+            if bound.arguments.get("delay_cache_blocks", False):
+                return None
+            hits = audit.hits(self, bound.arguments.get("new_computed_blocks"))
+            return scope, request.request_id, (request, hits)
+
+        def retain(hit):
+            scope, request_id, admission = hit
+            scope["admissions"][request_id] = admission
 
         hit = safe(snapshot)
         result = allocate(self, request, num_new_tokens, *args, **kwargs)
         if hit is not None and result is not None:
-            scope["admissions"][request.request_id] = hit
+            safe(retain, hit)
         return result
 
     @wraps(publish)
-    def publish_wrapped(self, request, blocks, num_cached_blocks, num_full_blocks,
-                        block_size, kv_cache_group_id, block_mask=None):
-        result = publish(self, request, blocks, num_cached_blocks, num_full_blocks,
-                         block_size, kv_cache_group_id, block_mask)
-        safe(audit.published, self, request, blocks, num_cached_blocks, num_full_blocks,
-             block_size, block_mask)
+    def publish_wrapped(self, *args, **kwargs):
+        result = publish(self, *args, **kwargs)
+
+        def record():
+            if audit.scope is None:
+                return
+            bound = publish_signature.bind(self, *args, **kwargs).arguments
+            audit.published(self, bound["request"], bound["blocks"], bound["num_cached_blocks"],
+                            bound["num_full_blocks"], bound["block_size"], bound.get("block_mask"))
+
+        safe(record)
         return result
+
+    def clear():
+        audit.origins = {}
+        if audit.scope is not None:
+            audit.scope["writes"] = {}
+        audit.pending = None
 
     @wraps(remove)
     def remove_wrapped(self, block):
-        if block.block_hash is not None:
-            fingerprint = safe(audit.fingerprint, self, block)
+        def before():
+            return (audit.fingerprint(self, block) if block.block_hash is not None else None,)
+
+        def discard(snapshot):
+            if snapshot is None:
+                clear()
+                return
+            fingerprint = snapshot[0]
             audit.origins.pop(fingerprint, None)
             if audit.scope is not None:
                 audit.scope["writes"].pop(fingerprint, None)
             if audit.pending is not None:
                 audit.pending[1].pop(fingerprint, None)
-        return remove(self, block)
+
+        snapshot = safe(before)
+        result = remove(self, block)
+        if not safe(lambda: (discard(snapshot),)):
+            safe(clear)
+        return result
 
     @wraps(reset)
     def reset_wrapped(self):
         result = reset(self)
         if result:
-            audit.origins.clear()
-            audit.pending = None
+            safe(clear)
         return result
 
     scheduler_cls.schedule = schedule_wrapped
@@ -215,15 +261,10 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
 
 
 def install_prefix_audit(env, writer):
-    from importlib.metadata import version
+    from serving_runtime.audit_plugin.kv_contract import load_kv_contract
 
-    if version("vllm") != "0.34.0":
-        raise ValueError("unsupported vLLM version")
+    scheduler, manager, pool = load_kv_contract()
     key = bytes.fromhex(env.get("BYUL_AUDIT_KV_HMAC_KEY", ""))
     if len(key) < 32:
         raise ValueError("KV HMAC key requires at least 32 bytes")
-    from vllm.v1.core.block_pool import BlockPool
-    from vllm.v1.core.kv_cache_manager import KVCacheManager
-    from vllm.v1.core.sched.scheduler import Scheduler
-
-    install_prefix_wrappers(PrefixReuseAudit(writer, key), Scheduler, KVCacheManager, BlockPool)
+    install_prefix_wrappers(PrefixReuseAudit(writer, key), scheduler, manager, pool)

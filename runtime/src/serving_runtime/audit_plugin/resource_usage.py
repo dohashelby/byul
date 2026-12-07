@@ -207,7 +207,7 @@ def _wrap_kv_allocate(
                         writer.kv_resource_omitted = getattr(writer, "kv_resource_omitted", 0) + 1
 
             if pressure is not None:
-                _audit_safely(writer, pressure.note_allocation, self, request, result)
+                _audit_safely(writer, lambda: pressure.note_allocation(self, request, result))
             if result is not None:
                 _audit_safely(writer, track_held)
             return result
@@ -292,9 +292,12 @@ def _wrap_scheduler_free(
             from serving_runtime.audit_plugin.kv_prefix import _audit_safely
 
             _audit_safely(writer, record, self, request)
-        else:
+            return orig_free(self, request, *args, **kwargs)
+        try:
             record(self, request)
-        return orig_free(self, request, *args, **kwargs)
+        finally:
+            result = orig_free(self, request, *args, **kwargs)
+        return result
 
     wrapped_free._byul_res_wrapped = True  # type: ignore[attr-defined]
     setattr(sched_cls, "_free_request", wrapped_free)

@@ -8,8 +8,9 @@ def fixture(enabled=True, *, limit=4, writer=None):
     writer = writer or Mock(spec=["write_event"])
 
     class Pool:
-        def cache_full_blocks(self, req, blocks, first, end, size, group, mask=None):
-            for block in blocks[first:end]:
+        def cache_full_blocks(self, request, blocks, num_cached_blocks, num_full_blocks,
+                              block_size, kv_cache_group_id, block_mask=None):
+            for block in blocks[num_cached_blocks:num_full_blocks]:
                 block.block_hash = b"SYNTHETIC-PREFIX"
 
         def _remove_cached_block_hashes(self, block):
@@ -22,7 +23,9 @@ def fixture(enabled=True, *, limit=4, writer=None):
     class Manager:
         block_pool = Pool()
 
-        def allocate_slots(self, req, num_new_tokens, **kwargs):
+        def allocate_slots(self, req, num_new_tokens, num_new_computed_tokens=0,
+                           new_computed_blocks=None, num_lookahead_tokens=0,
+                           num_external_computed_tokens=0, delay_cache_blocks=False):
             if req.fail:
                 return None
             if req.produce:
@@ -34,9 +37,14 @@ def fixture(enabled=True, *, limit=4, writer=None):
         scheduler_config = NS(async_scheduling=False)
         kv_cache_manager = Manager()
 
-        def schedule(self, req):
+        def schedule(self, req, *, positional=False, delay=False):
             hits = NS(blocks=([req.block],)) if not req.produce else None
-            allocated = self.kv_cache_manager.allocate_slots(req, 4, new_computed_blocks=hits)
+            if positional:
+                allocated = self.kv_cache_manager.allocate_slots(req, 4, 0, hits, 0, 0, delay)
+            else:
+                allocated = self.kv_cache_manager.allocate_slots(
+                    req, 4, new_computed_blocks=hits, delay_cache_blocks=delay
+                )
             return NS(scheduled_new_reqs=[NS(req_id=req.request_id)] if allocated is not None else [])
 
         def update_from_output(self, scheduled, answer):
@@ -131,3 +139,100 @@ def test_real_writer_queue_full_keeps_scheduled_request(tmp_path):
     finally:
         writer._queue = None
         writer.close()
+
+
+def test_positional_hit_and_delayed_admission():
+    scheduler, audit = fixture()
+    block = NS(block_id=7, block_hash=None, is_null=False)
+    source = request("a", block, produce=True)
+    scheduler.update_from_output(scheduler.schedule(source), NS(req_ids=[source.request_id]))
+    scheduler.schedule(request("b", block), positional=True, delay=True)
+    assert audit.writer.write_event.call_count == 1
+    scheduler.schedule(request("c", block), positional=True)
+    row = audit.writer.write_event.call_args.args[0]
+    assert row["hits"][0]["source_request_id"] == source.request_id
+
+
+def test_cache_publish_preserves_keyword_call():
+    scheduler, _ = fixture()
+    pool = scheduler.kv_cache_manager.block_pool
+    block = NS(block_id=7, block_hash=None, is_null=False)
+    pool.cache_full_blocks(request=request("a", block), blocks=[block], num_cached_blocks=0,
+                           num_full_blocks=1, block_size=4, kv_cache_group_id=0)
+    assert block.block_hash == b"SYNTHETIC-PREFIX"
+
+
+def test_all_prefix_hooks_preserve_engine_calls_when_audit_raises(monkeypatch):
+    def error(*args):
+        raise ValueError("synthetic audit failure")
+
+    scheduler, audit = fixture()
+    manager = scheduler.kv_cache_manager
+    pool = manager.block_pool
+    block = NS(block_id=7, block_hash=b"synthetic", is_null=False)
+    req = request("a", block)
+
+    # schedule: failure before the original function still admits the request.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(type(scheduler), "connector", property(error))
+        assert scheduler.schedule(req).scheduled_new_reqs[0].req_id == req.request_id
+
+    # allocate: hit collection fails before the original allocation.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(audit, "hits", error)
+        assert scheduler.schedule(req).scheduled_new_reqs[0].req_id == req.request_id
+
+    # update: pre-call eligibility collection fails on a pending request.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(type(scheduler), "requests", property(error), raising=False)
+        output = object()
+        audit.pending = (output, {})
+        answer = object()
+        assert scheduler.update_from_output(output, answer) is answer
+
+    # publish: the original write is visible despite the post-call failure.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(audit, "published", error)
+        block.block_hash = None
+        audit.scope = {"local": True, "writes": {}}
+        pool.cache_full_blocks(req, [block], 0, 1, 4, 0)
+        audit.scope = None
+        assert block.block_hash == b"SYNTHETIC-PREFIX"
+
+    # remove: both a failing snapshot and failing deletion of audit state
+    # leave the engine block removed.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(audit, "fingerprint", error)
+        assert pool._remove_cached_block_hashes(block) is True
+        assert block.block_hash is None
+
+    class BrokenOrigins(dict):
+        def pop(self, *args):
+            return error()
+
+    audit.origins = BrokenOrigins(stale="a" * 32)
+    block.block_hash = b"synthetic"
+    assert pool._remove_cached_block_hashes(block) is True
+    assert block.block_hash is None
+    assert audit.origins == {}
+
+    # reset: clearing the audit scope may fail after the original reset.
+    audit.scope = object()
+    assert pool.reset_prefix_cache() is True
+    assert audit.writer.kv_hook_errors == 7
+
+
+def test_wheel_core_id_without_external_id_keeps_gateway_request_id():
+    scheduler, audit = fixture()
+    block = NS(block_id=1, block_hash=None, is_null=False)
+    source = request("a", block, produce=True)
+    source.request_id = "chatcmpl-" + "a" * 32 + "-0123abcd"
+    del source.external_req_id
+    scheduler.update_from_output(scheduler.schedule(source), NS(req_ids=[source.request_id]))
+    followup = request("b", block)
+    followup.request_id = "chatcmpl-" + "b" * 32 + "-4567abcd"
+    del followup.external_req_id
+    scheduler.schedule(followup)
+    row = audit.writer.write_event.call_args.args[0]
+    assert row["request_id"] == "b" * 32
+    assert row["hits"][0]["source_request_id"] == "a" * 32

@@ -81,15 +81,25 @@ def install_aux_collectors(
     install_request_context_bindings()
     install_make_async_context_propagation()
     kv_resource = engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_RESOURCE", False)
-    if kv_resource or env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True):
-        install_resource_usage_hooks(
-            writer, pod_uid=pod_uid, kv_resource_audit=kv_resource,
-            kv_pressure_roles=env_bool(env, "BYUL_AUDIT_KV_PRESSURE_ROLES", True),
-        )
-    if engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_PREFIX_REUSE", False):
-        from serving_runtime.audit_plugin.kv_prefix import _audit_safely, install_prefix_audit
+    legacy_resource = env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True)
+    if kv_resource:
+        from serving_runtime.audit_plugin.kv_contract import load_kv_contract
+        from serving_runtime.audit_plugin.kv_prefix import _install_safely
 
-        _audit_safely(writer, install_prefix_audit, env, writer)
+        if _install_safely(writer, load_kv_contract) is not None:
+            _install_safely(
+                writer,
+                lambda: install_resource_usage_hooks(
+                    writer, pod_uid=pod_uid, kv_resource_audit=True,
+                    kv_pressure_roles=env_bool(env, "BYUL_AUDIT_KV_PRESSURE_ROLES", True),
+                ),
+            )
+    elif legacy_resource:
+        install_resource_usage_hooks(writer, pod_uid=pod_uid)
+    if engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_PREFIX_REUSE", False):
+        from serving_runtime.audit_plugin.kv_prefix import _install_safely, install_prefix_audit
+
+        _install_safely(writer, install_prefix_audit, env, writer)
     mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
     try:
         mem_interval = float(mem_interval_raw)

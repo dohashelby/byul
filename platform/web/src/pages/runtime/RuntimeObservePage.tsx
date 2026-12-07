@@ -37,7 +37,11 @@ function OperatingIdentity({ event }: { event: RuntimeEvent }) {
 
 function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
-  if (!d) return null;
+  if (!d) {
+    return c.source === "engine_audit_health"
+      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음</div>
+      : null;
+  }
   const lines: [ReactNode, boolean][] = [];
   if (d.kind === "engine_audit_health") {
     lines.push([

@@ -115,7 +115,7 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
 
 function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolean }) {
   const ctx = d.request.context;
-  const pod = d.delivery.backend_pod;
+  const pod = canExport ? d.delivery.backend_pod : undefined;
   const response = (value: string | null | undefined) => value == null ? null : ({
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
     client_disconnected: "클라이언트 연결 끊김",
@@ -139,7 +139,7 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
   if (d.request.model != null) decision.push(["모델", d.request.model]);
   if (d.http_start_status != null && d.http_start_status !== d.decision.http_status) decision.push(["응답 시작 HTTP", d.http_start_status]);
   if (d.final_outcome && d.final_outcome !== d.delivery.response) decision.push(["최종 결과", response(d.final_outcome)]);
-  const termination = nativeTermination(d.request_id, d.native.engine_receipts, d.backend_kind);
+  const termination = canExport ? nativeTermination(d.request_id, d.native.engine_receipts, d.backend_kind) : null;
   return (
     <div className="stack">
       <div className="row wrap" style={{ gap: 8 }}>
@@ -149,7 +149,7 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
       </div>
       <section aria-label="요청 판정 요약"><Kv rows={decision} /></section>
       <div className="card" style={{ padding: "10px 12px" }}>
-        {d.evidence_summary ?? "수신 근거 확인 안 됨"}
+        {canExport ? (d.evidence_summary ?? "수신 근거 확인 안 됨") : "원본·Pod·수신증·취소·귀속 연결은 반출 역할에서 확인할 수 있습니다."}
       </div>
       <details>
         <summary>요청·정책 정보</summary>
@@ -186,7 +186,7 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
           </li>)}</ol>
         </div>
       </details>
-      <details open={Object.values(d.corrupt_lines).some((count) => (count ?? 0) > 0)}>
+      {canExport && <details open={Object.values(d.corrupt_lines).some((count) => (count ?? 0) > 0)}>
         <summary>엔진 수신 증거·수집 상태</summary>
         <div style={{ paddingTop: 12 }}><Kv rows={[
           ["수신 기록 파일", d.engine_receipts.count ? `${d.engine_receipts.count}건 (${formatTime(d.engine_receipts.first_received_at)})` : "없음"],
@@ -194,8 +194,8 @@ function Overview({ d, canExport }: { d: RuntimeRequestDetail; canExport: boolea
           ["같은 관측 세션", d.same_observation_session ? "예" : d.same_observation_session === false ? "아니요" : null],
           ["손상된 줄", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
         ]} /></div>
-      </details>
-      <RequestEvidenceSummary d={d} />
+      </details>}
+      {canExport && <RequestEvidenceSummary d={d} />}
       {termination && <details open={termination.verdict === "위반"}>
         <summary>엔진 실행·종료 근거{termination.verdict === "위반" ? " · 위반" : ""}</summary>
         <NativeTerminationDetail d={d} />
@@ -238,7 +238,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
           content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} canExport={exporter && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
         },
         ...(exporter ? [{ id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> }] : []),
-        {
+        ...(exporter ? [{
           id: "evidence",
           label: `증거 목록 ${evidence.length}`,
           content:
@@ -260,7 +260,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
                 ))}
               </div>
             ),
-        },
+        }] : []),
       ]}
     />
   );

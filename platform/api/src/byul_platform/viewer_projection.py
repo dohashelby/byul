@@ -5,6 +5,10 @@ def _pick(row, keys):
     return {key: row[key] for key in keys if key in row}
 
 
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _coverage(row):
     if not isinstance(row, dict):
         return None
@@ -21,9 +25,9 @@ def _coverage(row):
 
 def viewer_event(row):
     raw = row["native"]["record"]
-    attr = raw.get("request_attribution") or {}
-    request = attr.get("request") or {}
-    plugin = request.get("attribution_evidence") or {}
+    attr = _object(raw.get("request_attribution"))
+    request = _object(attr.get("request"))
+    plugin = _object(request.get("attribution_evidence"))
     state = raw.get("attribution_state") or plugin.get("tier") or request.get("state")
     summary = {}
     if state in ("sole", "candidate", "candidate_set", "unknown",

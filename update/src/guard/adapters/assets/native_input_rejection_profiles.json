@@ -26,6 +26,32 @@
           "meaning": "tokenized-prompt-length-above-selected-input-limit"
         }
       }
+    },
+    {
+      "engine": "vllm",
+      "version": "0.31.0",
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "runtime": "cpython-3.12.3",
+      "cases": {
+        "token_id": {
+          "source_module": "vllm.v1.engine.input_processor",
+          "point": "InputProcessor._validate_model_input",
+          "source_sha256": "d79601e4a053a7bacb0d6a23e273348435e4ab70c6a315dcccb2d428ed57d96b",
+          "body_code_sha256": "63b07fe66433d2d4462fc57dbbc53d65a30ca0bc1c347937e052b0ea54ca5fe1",
+          "source_line": 624,
+          "code_offset": 744,
+          "meaning": "positive-token-id-above-model-and-tokenizer-vocabulary"
+        },
+        "length": {
+          "source_module": "vllm.renderers.params",
+          "point": "TokenizeParams._token_len_check",
+          "source_sha256": "ad38852674ebc5bbe69aa9df91602847d518382cc2ceb0a25aac1d07be66b504",
+          "body_code_sha256": "5939fef6f22adbfc98d57f032ca8b29633472472c1a3add2f9a9b234846b1c59",
+          "source_line": 498,
+          "code_offset": 238,
+          "meaning": "tokenized-prompt-length-above-selected-input-limit"
+        }
+      }
     }
   ]
 }

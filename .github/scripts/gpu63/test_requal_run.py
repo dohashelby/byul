@@ -668,15 +668,12 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
             assert row["bundle"] == key and row["review_codes"], row
             bundle = json.loads((export / side / "producers" / key / rq.BUNDLE_FILE).read_bytes())
             assert bundle["measurement"] is False and bundle["mode"] == "qualification" and bundle["version"] == version
-        # The matrix cases are wired: never NOT_WIRED. The stand-in capture cannot be reviewed on the version
-        # with a rejection-site row; the version without one is refused for that reason, never passed.
+        # The matrix cases are wired: never NOT_WIRED. Both versions now have a rejection-site row, and the
+        # stand-in capture cannot be reviewed on either: refused, never passed.
         for name in rq.NATIVE_MATRIX_CASES:
             case = json.loads((export / side / "producers" / "native_input" / "cases" / (name + ".json")).read_bytes())
             assert case["passed"] is False and case["observed_passed"] is False and rq.NOT_WIRED not in case["codes"]
-            if version == baseline:
-                assert any(code.startswith("REQUALIFY_NATIVE_MATRIX_REVIEW_REFUSED:") for code in case["codes"]), case
-            else:
-                assert "REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:" + version in case["codes"], case
+            assert any(code.startswith("REQUALIFY_NATIVE_MATRIX_REVIEW_REFUSED:") for code in case["codes"]), case
         assert report["producers"]["native_input"]["positive_observed"]["token_id_rejection_all_pairs"] is False
     assert result["reviewable"] == {baseline: [], candidate: []}
     # Each version's chain checks expect the modules of that version's own lifecycle composite (/37 has no
@@ -1062,9 +1059,11 @@ def test_native_matrix_cases_refuse_an_accepted_challenge_or_a_missing_raise(mon
 
 
 def test_a_version_without_a_rejection_site_row_is_refused_never_passed(monkeypatch):
-    result = _matrix(monkeypatch, version="0.31.0", image=IMAGE)
+    # Both MVP releases have a reviewed row; a release or image outside the table has none.
+    unlisted = "docker.io/vllm/vllm-openai@sha256:" + "0" * 64
+    result = _matrix(monkeypatch, version="0.32.0", image=unlisted)
     assert result["passed"] == dict.fromkeys(rq.NATIVE_MATRIX_CASES, False)
-    assert all(codes == ["REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:0.31.0"] for codes in result["codes"].values())
+    assert all(codes == ["REQUALIFY_NATIVE_REJECTION_PROFILE_UNAVAILABLE:0.32.0"] for codes in result["codes"].values())
     assert result["facts"]["rejection_profile"] is None
     # Without the matrix in the sent plan the cases are refused as not sent.
     fixed = rq.cases()

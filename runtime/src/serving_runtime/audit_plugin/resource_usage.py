@@ -19,6 +19,7 @@ from serving_runtime.audit_plugin.context import (
     external_request_id as _external_request_id,
     gateway_request_id as _gateway_request_id,
 )
+from serving_runtime.common.request_ids import vllm_gateway_id
 
 
 RESOURCE_SCHEMA_VERSION = "engine-audit-resource/1.0"
@@ -51,6 +52,13 @@ def _count_kv_blocks(blocks_obj: Any) -> int:
     if isinstance(blocks_obj, (list, tuple, set)):
         return len(blocks_obj)
     return 0
+
+
+def _count_held_blocks(blocks_obj: Any) -> int:
+    groups = getattr(blocks_obj, "blocks", None)
+    if groups is None:
+        return _count_kv_blocks(blocks_obj)
+    return sum(not block.is_null for group in groups for block in group)
 
 
 def _estimate_bytes(obj: Any, depth: int = 0) -> int:
@@ -172,7 +180,10 @@ class ProcessMemorySampler:
             self._thread = None
 
 
-def _wrap_kv_allocate(peak_blocks: dict[str, int], peak_lock: threading.Lock) -> bool:
+def _wrap_kv_allocate(
+    peak_blocks: dict[str, int], peak_lock: threading.Lock, *,
+    kv_resource_audit: bool = False, writer: Any = None, pressure: Any = None,
+) -> bool:
     if not _module_available("vllm.v1.core.kv_cache_manager"):
         return False
     kv_mod = importlib.import_module("vllm.v1.core.kv_cache_manager")
@@ -184,6 +195,23 @@ def _wrap_kv_allocate(peak_blocks: dict[str, int], peak_lock: threading.Lock) ->
     @functools.wraps(orig_alloc)
     def wrapped_alloc(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         result = orig_alloc(self, request, *args, **kwargs)
+        if kv_resource_audit:
+            from serving_runtime.audit_plugin.kv_prefix import _audit_safely
+
+            def track_held() -> None:
+                req_id = request.request_id
+                count = _count_held_blocks(self.get_blocks(req_id))
+                with peak_lock:
+                    if req_id in peak_blocks or len(peak_blocks) < _MAX_TRACKED_PEAKS:
+                        peak_blocks[req_id] = max(peak_blocks.get(req_id, 0), count)
+                    else:
+                        writer.kv_resource_omitted = getattr(writer, "kv_resource_omitted", 0) + 1
+
+            if pressure is not None:
+                _audit_safely(writer, lambda: pressure.note_allocation(self, request, result))
+            if result is not None:
+                _audit_safely(writer, track_held)
+            return result
         req_id = getattr(request, "request_id", None)
         if isinstance(req_id, str) and req_id:
             count = _count_kv_blocks(result)
@@ -204,6 +232,7 @@ def _wrap_scheduler_free(
     peak_blocks: dict[str, int],
     peak_lock: threading.Lock,
     resolved_pod_uid: str | None,
+    kv_resource_audit: bool = False,
 ) -> bool:
     if not _module_available("vllm.v1.core.sched.scheduler"):
         return False
@@ -213,8 +242,7 @@ def _wrap_scheduler_free(
     if not callable(orig_free) or getattr(orig_free, "_byul_res_wrapped", False):
         return False
 
-    @functools.wraps(orig_free)
-    def wrapped_free(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+    def record(self: Any, request: Any) -> None:
         req_id = getattr(request, "request_id", None)
         if isinstance(req_id, str) and req_id:
             explicit_ext = getattr(request, "external_req_id", None)
@@ -223,11 +251,14 @@ def _wrap_scheduler_free(
                 explicit_external_id=explicit_ext if isinstance(explicit_ext, str) else None,
             )
             gw_id = _gateway_request_id(req_id, explicit_external_id=ext_id)
+            if kv_resource_audit:
+                gw_id = vllm_gateway_id(gw_id)
             in_tok, out_tok = _extract_token_counts(request)
             media_count, media_bytes = _extract_media_stats(request)
             kv_mgr = getattr(self, "kv_cache_manager", None)
+            count_blocks = _count_held_blocks if kv_resource_audit else _count_kv_blocks
             live_blocks = (
-                _count_kv_blocks(kv_mgr.get_blocks(req_id))
+                count_blocks(kv_mgr.get_blocks(req_id))
                 if kv_mgr is not None and hasattr(kv_mgr, "get_blocks")
                 else 0
             )
@@ -247,7 +278,10 @@ def _wrap_scheduler_free(
                     "gateway_request_id": gw_id,
                     "input_tokens": in_tok,
                     "output_tokens": out_tok,
+                    # KV audit on: peak held blocks. Legacy: peak allocation
+                    # delta with live-count fallbacks, not a peak held count.
                     "max_kv_blocks": max(tracked_peak, live_blocks),
+                    **({"num_preemptions": request.num_preemptions} if kv_resource_audit else {}),
                     "media_count": media_count,
                     "media_bytes": media_bytes,
                     "status": str(status_obj) if status_obj is not None else None,
@@ -257,21 +291,45 @@ def _wrap_scheduler_free(
                     "wall": datetime.now(timezone.utc).isoformat(),
                 }
             )
-        return orig_free(self, request, *args, **kwargs)
+    @functools.wraps(orig_free)
+    def wrapped_free(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        if kv_resource_audit:
+            from serving_runtime.audit_plugin.kv_prefix import _audit_safely
+
+            _audit_safely(writer, record, self, request)
+            return orig_free(self, request, *args, **kwargs)
+        try:
+            record(self, request)
+        finally:
+            result = orig_free(self, request, *args, **kwargs)
+        return result
 
     wrapped_free._byul_res_wrapped = True  # type: ignore[attr-defined]
     setattr(sched_cls, "_free_request", wrapped_free)
     return True
 
 
-def install_resource_usage_hooks(writer: Any, *, pod_uid: str | None = None) -> list[str]:
+def install_resource_usage_hooks(
+    writer: Any, *, pod_uid: str | None = None, kv_resource_audit: bool = False,
+    kv_pressure_roles: bool = True,
+) -> list[str]:
     """Hook vLLM v1 KVCacheManager.allocate_slots and Scheduler._free_request for per-request resource usage."""
     installed: list[str] = []
     peak_blocks: dict[str, int] = {}
     peak_lock = threading.Lock()
     resolved_pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
-    if _wrap_kv_allocate(peak_blocks, peak_lock):
+    pressure = None
+    if kv_resource_audit and kv_pressure_roles and _module_available("vllm.v1.core.sched.scheduler"):
+        from serving_runtime.audit_plugin.kv_pressure import KVPressureAudit
+
+        scheduler = importlib.import_module("vllm.v1.core.sched.scheduler").Scheduler
+        if hasattr(scheduler, "_preempt_request"):
+            pressure = KVPressureAudit(writer, _count_held_blocks)
+            pressure.install(scheduler)
+    if _wrap_kv_allocate(
+        peak_blocks, peak_lock, kv_resource_audit=kv_resource_audit, writer=writer, pressure=pressure
+    ):
         installed.append("KVCacheManager.allocate_slots")
-    if _wrap_scheduler_free(writer, peak_blocks, peak_lock, resolved_pod_uid):
+    if _wrap_scheduler_free(writer, peak_blocks, peak_lock, resolved_pod_uid, kv_resource_audit):
         installed.append("Scheduler._free_request")
     return installed

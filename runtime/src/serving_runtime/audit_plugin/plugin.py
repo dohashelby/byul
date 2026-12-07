@@ -230,6 +230,9 @@ class AuditSpanWriter:
                 "dropped_spans": self.dropped_spans,
                 "written_spans": self.written_spans,
                 "runtime_fail_closed": self.runtime_fail_closed,
+                **{key: getattr(self, key) for key in ("kv_hook_errors", "kv_hook_install_errors",
+                                           "kv_prefix_omitted", "kv_resource_omitted")
+                   if hasattr(self, key)},
             }
 
     def start_heartbeat(self, interval_s: float = AUDIT_HEARTBEAT_INTERVAL_S) -> None:
@@ -254,6 +257,8 @@ class AuditSpanWriter:
                 "schema_version": AUDIT_HEARTBEAT_SCHEMA, "updated_at": _utc_iso_now(),
                 "pid": os.getpid(), "pod_uid": self.pod_uid, "healthy": status["healthy"],
                 "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
+                **{key: status[key] for key in ("kv_hook_errors", "kv_hook_install_errors",
+                                           "kv_prefix_omitted", "kv_resource_omitted") if key in status},
             }
             if self.dependency_monitor is not None:
                 document["dependencies"] = self.dependency_monitor.snapshot(self.write_event)

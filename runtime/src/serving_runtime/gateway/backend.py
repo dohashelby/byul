@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from serving_runtime.common.checked_file import read_backend_credential
+from serving_runtime.common.request_ids import upstream_request_id as upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
 
@@ -48,13 +49,6 @@ _SAMPLE = re.compile(
     r"(?P<value>[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[-+]Inf|NaN)"
     r"(?:\s+[0-9]+)?$"
 )
-
-
-def upstream_request_id(kind: str, request_id: str) -> str:
-    """Use the existing UPDATE callback tag contract for vLLM native IDs."""
-    if kind == "vllm" and re.fullmatch(r"[0-9a-f]{32}", request_id):
-        return "byul-cb-" + request_id
-    return request_id
 
 
 def is_valid_credential_value(value: str) -> bool:

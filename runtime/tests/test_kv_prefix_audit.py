@@ -1,7 +1,10 @@
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
-from serving_runtime.audit_plugin.kv_prefix import PrefixReuseAudit, install_prefix_wrappers
+import pytest
+
+from serving_runtime.audit_plugin.kv_prefix import PrefixReuseAudit, _request_id, install_prefix_wrappers
+from serving_runtime.gateway.backend import upstream_request_id
 
 
 def fixture(enabled=True, *, limit=4, writer=None):
@@ -61,8 +64,12 @@ class Request(NS):
     __eq__ = object.__eq__
 
 
+def core_request_id(gateway_id, prefix="chatcmpl-"):
+    return prefix + upstream_request_id("vllm", gateway_id) + "-deadbeef"
+
+
 def request(letter, block, *, produce=False, failed=False, preemptions=0):
-    return Request(request_id=letter * 32, external_req_id=None, num_preemptions=preemptions,
+    return Request(request_id=core_request_id(letter * 32), external_req_id=None, num_preemptions=preemptions,
               num_prompt_tokens=4, num_output_tokens=0, num_computed_tokens=0,
               status=NS(name="WAITING"), produce=produce, block=block, fail=failed,
               prompt="PRIVATE-MARKER", token_ids=[1234567], cache_salt="PRIVATE-SALT")
@@ -150,7 +157,7 @@ def test_positional_hit_and_delayed_admission():
     assert audit.writer.write_event.call_count == 1
     scheduler.schedule(request("c", block), positional=True)
     row = audit.writer.write_event.call_args.args[0]
-    assert row["hits"][0]["source_request_id"] == source.request_id
+    assert row["hits"][0]["source_request_id"] == "a" * 32
 
 
 def test_cache_publish_preserves_keyword_call():
@@ -226,13 +233,64 @@ def test_wheel_core_id_without_external_id_keeps_gateway_request_id():
     scheduler, audit = fixture()
     block = NS(block_id=1, block_hash=None, is_null=False)
     source = request("a", block, produce=True)
-    source.request_id = "chatcmpl-" + "a" * 32 + "-0123abcd"
     del source.external_req_id
     scheduler.update_from_output(scheduler.schedule(source), NS(req_ids=[source.request_id]))
     followup = request("b", block)
-    followup.request_id = "chatcmpl-" + "b" * 32 + "-4567abcd"
+    followup.request_id = core_request_id("b" * 32, prefix="cmpl-")
     del followup.external_req_id
     scheduler.schedule(followup)
     row = audit.writer.write_event.call_args.args[0]
     assert row["request_id"] == "b" * 32
     assert row["hits"][0]["source_request_id"] == "a" * 32
+
+
+@pytest.mark.parametrize("prefix", ["chatcmpl-", "cmpl-"])
+def test_core_id_recovers_tagged_gateway_id(prefix):
+    gateway_id = "0123456789abcdef" * 2
+    req = NS(request_id=core_request_id(gateway_id, prefix))
+    assert _request_id(req) == gateway_id
+    req.external_req_id = prefix + upstream_request_id("vllm", gateway_id)
+    assert _request_id(req) == gateway_id
+
+
+@pytest.mark.parametrize("form", [
+    "{id}",
+    "chatcmpl-{id}-deadbeef",
+    "sglang-byul-cb-{id}-deadbeef",
+    "cmpl-byul-cb-{id}0-deadbeef",
+    "cmpl-byul-cb-z{id}-deadbeef",
+])
+def test_non_gateway_request_ids_remain_unknown(form):
+    assert _request_id(NS(request_id=form.format(id="a" * 32))) is None
+
+
+@pytest.mark.parametrize("replace_then_fail", [False, True])
+def test_prefix_install_restores_all_classes_on_partial_failure(replace_then_fail):
+    scheduler, audit = fixture(False)
+    scheduler_cls = type(scheduler)
+    manager_cls = type(scheduler.kv_cache_manager)
+    original_pool = type(scheduler.kv_cache_manager.block_pool)
+
+    class InterruptedInstall(type):
+        def __setattr__(cls, name, value):
+            if name == "_remove_cached_block_hashes" and value is not original_pool._remove_cached_block_hashes:
+                if replace_then_fail:
+                    super().__setattr__(name, value)
+                raise RuntimeError("synthetic mid-install failure")
+            super().__setattr__(name, value)
+
+    class Pool(original_pool, metaclass=InterruptedInstall):
+        _remove_cached_block_hashes = original_pool._remove_cached_block_hashes
+
+    attributes = (
+        (scheduler_cls, "schedule"),
+        (scheduler_cls, "update_from_output"),
+        (manager_cls, "allocate_slots"),
+        (Pool, "cache_full_blocks"),
+        (Pool, "_remove_cached_block_hashes"),
+        (Pool, "reset_prefix_cache"),
+    )
+    before = [(getattr(cls, name), name in vars(cls)) for cls, name in attributes]
+    with pytest.raises(RuntimeError, match="synthetic mid-install failure"):
+        install_prefix_wrappers(audit, scheduler_cls, manager_cls, Pool)
+    assert [(getattr(cls, name), name in vars(cls)) for cls, name in attributes] == before

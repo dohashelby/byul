@@ -3,6 +3,7 @@ from threading import Lock
 import sys
 
 from serving_runtime.audit_plugin.resource_usage import _wrap_kv_allocate
+from test_kv_prefix_audit import core_request_id
 
 
 def test_peak_uses_total_held_not_last_allocation_delta(monkeypatch):
@@ -21,10 +22,10 @@ def test_peak_uses_total_held_not_last_allocation_delta(monkeypatch):
     peaks = {}
     assert _wrap_kv_allocate(peaks, Lock(), kv_resource_audit=True, writer=SimpleNamespace())
     cache = Cache()
-    request = SimpleNamespace(request_id="test")
+    request = SimpleNamespace(request_id=core_request_id("a" * 32))
     assert cache.allocate_slots(request, 12) == [[1]]
     assert cache.allocate_slots(request, 3) == [[1]]
-    assert peaks["test"] == 12
+    assert peaks[request.request_id] == 12
 
 
 def test_pressure_distinguishes_failure_candidate_and_preempted():
@@ -32,7 +33,7 @@ def test_pressure_distinguishes_failure_candidate_and_preempted():
     from unittest.mock import Mock
 
     failed, high, victim, normal = (
-        SimpleNamespace(request_id=letter * 32) for letter in "abcd"
+        SimpleNamespace(request_id=core_request_id(letter * 32)) for letter in "abcd"
     )
     writer = Mock(spec=["write_event", "pod_uid"])
     writer.pod_uid = None
@@ -60,11 +61,11 @@ def test_pressure_distinguishes_failure_candidate_and_preempted():
     pressure.install(Scheduler)
     assert Scheduler().schedule() == "unchanged"
     row = writer.write_event.call_args.args[0]
-    assert row["allocation_failed_request_id"] == failed.request_id
-    assert row["occupancy_candidates"][0] == {"request_id": high.request_id, "held_blocks": 8}
-    assert row["preempted_request_ids"] == [victim.request_id]
+    assert row["allocation_failed_request_id"] == "a" * 32
+    assert row["occupancy_candidates"][0] == {"request_id": "b" * 32, "held_blocks": 8}
+    assert row["preempted_request_ids"] == ["c" * 32]
     assert row["kv_cache_usage"] == 0.9
-    assert normal.request_id not in str(row)
+    assert "d" * 32 not in str(row)
 
 
 def test_resource_finish_reuses_engine_preemption_count_and_survives_writer_error(monkeypatch):
@@ -83,11 +84,14 @@ def test_resource_finish_reuses_engine_preemption_count_and_survives_writer_erro
     monkeypatch.setitem(sys.modules, name, module)
     writer = Mock(spec=["write_event"])
     writer.write_event.side_effect = OSError("simulated audit write failure")
-    peaks = {"a" * 32: 12}
+    core_id = core_request_id("a" * 32, prefix="cmpl-")
+    peaks = {core_id: 12}
     assert _wrap_scheduler_free(writer, peaks, Lock(), None, kv_resource_audit=True)
-    request = SimpleNamespace(request_id="a" * 32, num_preemptions=3)
+    request = SimpleNamespace(request_id=core_id, num_preemptions=3)
     assert Scheduler()._free_request(request) == "freed"
     row = writer.write_event.call_args.args[0]
+    assert row["request_id"] == core_id
+    assert row["gateway_request_id"] == "a" * 32
     assert row["max_kv_blocks"] == 12
     assert row["num_preemptions"] == 3
     assert writer.kv_hook_errors == 1
@@ -98,6 +102,7 @@ def test_pressure_hooks_preserve_schedule_and_preemption_on_audit_error():
     from serving_runtime.audit_plugin.kv_pressure import KVPressureAudit
 
     calls = []
+    victim = SimpleNamespace(request_id=core_request_id("c" * 32))
     writer = SimpleNamespace()
     pressure = KVPressureAudit(writer, len)
 
@@ -108,7 +113,7 @@ def test_pressure_hooks_preserve_schedule_and_preemption_on_audit_error():
         def schedule(self):
             calls.append("schedule")
             pressure.step["failures"].append({})
-            return self._preempt_request("victim")
+            return self._preempt_request(victim)
 
         def _preempt_request(self, request):
             calls.append(request)
@@ -118,7 +123,7 @@ def test_pressure_hooks_preserve_schedule_and_preemption_on_audit_error():
     pressure.note_preemption = fail
     pressure.install(Scheduler)
     assert Scheduler().schedule() == "done"
-    assert calls == ["schedule", "victim"]
+    assert calls == ["schedule", victim]
     assert writer.kv_hook_errors == 2
 
 
@@ -140,6 +145,6 @@ def test_resource_allocation_keeps_result_when_hold_count_fails(monkeypatch):
     writer = SimpleNamespace()
     assert _wrap_kv_allocate({}, Lock(), kv_resource_audit=True, writer=writer)
     manager = Cache()
-    assert manager.allocate_slots(SimpleNamespace(request_id="example"), 7) is original_result
+    assert manager.allocate_slots(SimpleNamespace(request_id=core_request_id("a" * 32)), 7) is original_result
     assert manager.count == 7
     assert writer.kv_hook_errors == 1

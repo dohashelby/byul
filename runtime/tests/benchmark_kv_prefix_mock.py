@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace as NS
 
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions
-from test_kv_prefix_audit import fixture, request
+from test_kv_prefix_audit import core_request_id, fixture, request
 
 
 def run(output, enabled):
@@ -21,7 +21,7 @@ def run(output, enabled):
             start = time.perf_counter_ns()
             for i in range(5000):
                 req = request("a", block)
-                req.request_id = f"{i:032x}"
+                req.request_id = core_request_id(f"{i:032x}")
                 begin = time.perf_counter_ns()
                 step = scheduler.schedule(req)
                 scheduler.update_from_output(step, NS(req_ids=[req.request_id]))

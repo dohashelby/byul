@@ -19,6 +19,7 @@ from serving_runtime.audit_plugin.context import (
     external_request_id as _external_request_id,
     gateway_request_id as _gateway_request_id,
 )
+from serving_runtime.common.request_ids import vllm_gateway_id
 
 
 RESOURCE_SCHEMA_VERSION = "engine-audit-resource/1.0"
@@ -250,6 +251,8 @@ def _wrap_scheduler_free(
                 explicit_external_id=explicit_ext if isinstance(explicit_ext, str) else None,
             )
             gw_id = _gateway_request_id(req_id, explicit_external_id=ext_id)
+            if kv_resource_audit:
+                gw_id = vllm_gateway_id(gw_id)
             in_tok, out_tok = _extract_token_counts(request)
             media_count, media_bytes = _extract_media_stats(request)
             kv_mgr = getattr(self, "kv_cache_manager", None)

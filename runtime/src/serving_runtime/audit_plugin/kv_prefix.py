@@ -1,22 +1,22 @@
 """vLLM 0.34 local prefill provenance. Unknown is not an attribution."""
 
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from functools import wraps
 import hashlib
 import hmac
 from inspect import signature
 import os
-import re
 from weakref import WeakKeyDictionary, WeakSet
 
 from serving_runtime.audit_plugin.context import external_request_id, gateway_request_id
+from serving_runtime.common.request_ids import vllm_gateway_id
 
 
 def _request_id(request):
     core_id = request.request_id
     external_id = external_request_id(core_id, explicit_external_id=getattr(request, "external_req_id", None))
-    value = gateway_request_id(core_id, explicit_external_id=external_id)
-    return value if value and re.fullmatch(r"[a-f0-9]{32}", value) else None
+    return vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=external_id))
 
 
 def _audit_safely(writer, callback, *args):
@@ -252,12 +252,28 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
             safe(clear)
         return result
 
-    scheduler_cls.schedule = schedule_wrapped
-    scheduler_cls.update_from_output = update_wrapped
-    manager_cls.allocate_slots = allocate_wrapped
-    pool_cls.cache_full_blocks = publish_wrapped
-    pool_cls._remove_cached_block_hashes = remove_wrapped
-    pool_cls.reset_prefix_cache = reset_wrapped
+    missing = object()
+
+    def restore(cls, name, original):
+        if vars(cls).get(name, missing) is original:
+            return
+        if original is missing:
+            delattr(cls, name)
+        else:
+            setattr(cls, name, original)
+
+    with ExitStack() as rollback:
+        for cls, name, wrapper in (
+            (scheduler_cls, "schedule", schedule_wrapped),
+            (scheduler_cls, "update_from_output", update_wrapped),
+            (manager_cls, "allocate_slots", allocate_wrapped),
+            (pool_cls, "cache_full_blocks", publish_wrapped),
+            (pool_cls, "_remove_cached_block_hashes", remove_wrapped),
+            (pool_cls, "reset_prefix_cache", reset_wrapped),
+        ):
+            rollback.callback(restore, cls, name, vars(cls).get(name, missing))
+            setattr(cls, name, wrapper)
+        rollback.pop_all()
 
 
 def install_prefix_audit(env, writer):

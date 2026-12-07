@@ -185,16 +185,19 @@ def test_combined_hooks_keep_signatures_records_and_engine_calls(tmp_path, engin
 
     by_kind = {row["record_kind"]: row for row in rows}
     resource = by_kind["request_resource"]
+    assert resource["request_id"] == next_req.request_id
+    assert resource["gateway_request_id"] == "b" * 32
     assert resource["max_kv_blocks"] == 4
     if failing_kind != "kv_prefix_reuse":
-        assert by_kind["kv_prefix_reuse"]["hits"][0]["source_request_id"] == source.request_id
+        assert by_kind["kv_prefix_reuse"]["request_id"] == "b" * 32
+        assert by_kind["kv_prefix_reuse"]["hits"][0]["source_request_id"] == "a" * 32
     else:
-        assert by_kind["kv_prefix_reuse"]["request_id"] == source.request_id
+        assert by_kind["kv_prefix_reuse"]["request_id"] == "a" * 32
     if failing_kind != "kv_resource_pressure":
         pressure = by_kind["kv_resource_pressure"]
-        assert pressure["allocation_failed_request_id"] == next_req.request_id
-        assert pressure["occupancy_candidates"][0] == {"request_id": high.request_id, "held_blocks": 8}
-        assert pressure["preempted_request_ids"] == [victim.request_id]
+        assert pressure["allocation_failed_request_id"] == "b" * 32
+        assert pressure["occupancy_candidates"][0] == {"request_id": "c" * 32, "held_blocks": 8}
+        assert pressure["preempted_request_ids"] == ["d" * 32]
     else:
         assert "kv_resource_pressure" not in by_kind
     assert getattr(writer, "kv_hook_errors", 0) == int(failing_kind is not None)

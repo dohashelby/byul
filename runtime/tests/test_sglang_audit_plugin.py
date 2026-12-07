@@ -360,3 +360,95 @@ def test_gateway_and_cli_read_sglang_audit_rid_without_normal_false_match(tmp_pa
         assert request["attribution_evidence"]["tier"] == "plugin_matched"
         assert request["attribution_evidence"]["plugin_match"]["request_id"] == marker
         assert all(hit["request_id"] != normal for hit in request["attribution_evidence"]["plugin_matches"])
+
+
+@pytest.mark.parametrize("fail_closed", [False, True])
+@pytest.mark.parametrize("operation", ["enter", "exit", "write"])
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("async_hook", [False, True])
+def test_stage_audit_fault_does_not_replace_engine_result(tmp_path, monkeypatch, fail_closed, operation, batch,
+                                                        async_hook):
+    from contextlib import contextmanager
+    from serving_runtime.audit_plugin import sglang_plugin as module
+
+    _fake_registry(monkeypatch)
+    module.register(environ={
+        "BYUL_AUDIT_LOG_PATH": str(tmp_path / "audit.jsonl"),
+        "BYUL_AUDIT_ASYNC_WRITE": "false",
+        "BYUL_AUDIT_RUNTIME_FAIL_CLOSED": str(fail_closed).lower(),
+    })
+    writer = module._REGISTERED_WRITER
+    seen = []
+    result = object()
+
+    def fail(*args, **kwargs):
+        raise LookupError("synthetic audit fault")
+
+    @contextmanager
+    def failed_batch_context(_ids):
+        if operation == "enter":
+            fail()
+        try:
+            yield
+        finally:
+            fail()
+
+    try:
+        if batch and operation == "write":
+            monkeypatch.setattr(module.AuditSpanWriter, "write_event_deferred", fail)
+        elif batch:
+            monkeypatch.setattr(module, "active_batch_context", failed_batch_context)
+        elif operation == "write":
+            monkeypatch.setattr(writer, "write_record", fail)
+        else:
+            monkeypatch.setattr(writer.slot_table, operation, fail)
+
+        def engine(*args):
+            seen.append(args)
+            if batch and operation == "write":
+                sys.audit("socket.connect", object(), ("probe.invalid", 443))
+            return result
+
+        async def engine_async(*args):
+            return engine(*args)
+
+        def invoke():
+            if batch and async_hook:
+                hook = _HookRegistry.hooks[module._BATCH_TOKENIZE_TARGET]
+                args = (object(), 2, types.SimpleNamespace(rid=["a" * 32, "b" * 32]))
+            elif batch:
+                hook = _HookRegistry.hooks[module._BATCH_TARGET]
+                args = (object(), types.SimpleNamespace(reqs=[types.SimpleNamespace(rid="a" * 32)]))
+            else:
+                hook = _HookRegistry.hooks[module._TOKENIZE_TARGET if async_hook else module._ACCEPT_TARGET]
+                args = (object(), types.SimpleNamespace(rid="a" * 32))
+            return asyncio.run(hook(engine_async, *args)) if async_hook else hook(engine, *args)
+
+        if fail_closed:
+            with pytest.raises(LookupError, match="synthetic audit fault"):
+                invoke()
+            assert len(seen) == (operation != "enter")
+        else:
+            assert invoke() is result
+            assert len(seen) == 1
+            assert writer.health_status()["sglang_hook_errors"] == 1
+    finally:
+        module.reset_registered_plugin()
+
+
+def test_sglang_heartbeat_exposes_hook_errors(tmp_path, monkeypatch):
+    from serving_runtime.audit_plugin import sglang_plugin as module
+    from serving_runtime.observation.audit_health import collect_audit_writer_health
+
+    writer = module._SGLangAuditWriter(tmp_path / "audit.jsonl")
+    try:
+        def fail():
+            raise RuntimeError("synthetic audit fault")
+
+        module._audit_step(writer, fail)
+        monkeypatch.setattr(writer._heartbeat_stop, "wait", lambda _interval: next(loop))
+        loop = iter((False, True))
+        writer._heartbeat_loop(1)
+        assert collect_audit_writer_health(tmp_path)["sglang_hook_errors"] == 1
+    finally:
+        writer.close()

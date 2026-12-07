@@ -46,7 +46,7 @@ from serving_runtime.audit_plugin.process_setup import (
     resolve_process_log_path as resolve_process_log_path,
 )
 from serving_runtime.observation.audit_health import (
-    AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
+    AUDIT_HEARTBEAT_INTERVAL_S, AUDIT_HEARTBEAT_OPTIONAL_COUNTERS, AUDIT_HEARTBEAT_SCHEMA, AUDIT_HEARTBEAT_SUFFIX,
     AUDIT_SPAN_LOSS_KIND, AUDIT_SPAN_LOSS_SCHEMA,
 )
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
@@ -230,8 +230,7 @@ class AuditSpanWriter:
                 "dropped_spans": self.dropped_spans,
                 "written_spans": self.written_spans,
                 "runtime_fail_closed": self.runtime_fail_closed,
-                **{key: getattr(self, key) for key in ("kv_hook_errors", "kv_hook_install_errors",
-                                           "kv_prefix_omitted", "kv_resource_omitted")
+                **{key: getattr(self, key) for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
                    if hasattr(self, key)},
             }
 
@@ -257,8 +256,7 @@ class AuditSpanWriter:
                 "schema_version": AUDIT_HEARTBEAT_SCHEMA, "updated_at": _utc_iso_now(),
                 "pid": os.getpid(), "pod_uid": self.pod_uid, "healthy": status["healthy"],
                 "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
-                **{key: status[key] for key in ("kv_hook_errors", "kv_hook_install_errors",
-                                           "kv_prefix_omitted", "kv_resource_omitted") if key in status},
+                **{key: status[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if key in status},
             }
             if self.dependency_monitor is not None:
                 document["dependencies"] = self.dependency_monitor.snapshot(self.write_event)

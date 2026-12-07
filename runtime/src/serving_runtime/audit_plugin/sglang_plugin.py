@@ -8,7 +8,7 @@ other IDs remain unassigned rather than creating an unverified attribution.
 from __future__ import annotations
 
 import atexit
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -36,7 +36,7 @@ _BATCH_TOKENIZE_TARGET = "sglang.srt.managers.tokenizer_manager.TokenizerManager
 _ACCEPT_TARGET = "sglang.srt.managers.scheduler.Scheduler.handle_generate_request"
 _BATCH_TARGET = "sglang.srt.managers.scheduler.Scheduler.run_batch"
 _REGISTER_LOCK = threading.Lock()
-_REGISTERED_WRITER: AuditSpanWriter | None = None
+_REGISTERED_WRITER: _SGLangAuditWriter | None = None
 _REGISTERED_PID: int | None = None
 _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
@@ -61,15 +61,47 @@ def _tokenizer_batch_ids(obj: object) -> tuple[str, ...]:
     return tuple(dict.fromkeys(rid for value in values if (rid := _request_id(value)) is not None))
 
 
+class _SGLangAuditWriter(AuditSpanWriter):
+    sglang_hook_errors = 0
+
+    def note_hook_error(self) -> None:
+        with self._lock:
+            self.sglang_hook_errors += 1
+
+    def write_event_deferred(self, serializer: Callable[[Any], str], payload: Any) -> bool:
+        # Batch hooks emit sys.audit events through this path, without per-request spans.
+        return bool(_audit_step(self, super().write_event_deferred, serializer, payload))
+
+
+def _audit_step(writer: _SGLangAuditWriter, action: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return action(*args, **kwargs)
+    except Exception:
+        if writer.runtime_fail_closed:
+            raise
+        writer.note_hook_error()
+        return None
+
+
 @contextmanager
-def _request_stage(writer: AuditSpanWriter, stage: str, rid: str | None) -> Iterator[None]:
-    writer.ensure_healthy()
-    start_wall = datetime.now(timezone.utc).isoformat()
-    start_mono = time.monotonic_ns()
-    start_cpu = time.thread_time_ns()
+def _audit_context(writer: _SGLangAuditWriter, factory: Callable[..., Any], *args: Any) -> Iterator[None]:
+    stack = ExitStack()
+    _audit_step(writer, lambda: stack.enter_context(factory(*args)))
+    try:
+        yield
+    finally:
+        _audit_step(writer, stack.close)
+
+
+@contextmanager
+def _request_stage(writer: _SGLangAuditWriter, stage: str, rid: str | None) -> Iterator[None]:
+    _audit_step(writer, writer.ensure_healthy)
+    timing = _audit_step(writer, lambda: (
+        datetime.now(timezone.utc).isoformat(), time.monotonic_ns(), time.thread_time_ns(),
+    ))
     slot_table = writer.slot_table
-    with request_context(rid):
-        slot_idx = slot_table.enter(stage, rid) if slot_table is not None else None
+    with _audit_context(writer, request_context, rid):
+        slot_idx = _audit_step(writer, slot_table.enter, stage, rid) if slot_table is not None else None
         outcome, error_type = "ok", None
         try:
             yield
@@ -78,23 +110,25 @@ def _request_stage(writer: AuditSpanWriter, stage: str, rid: str | None) -> Iter
             raise
         finally:
             if slot_table is not None:
-                slot_table.exit(slot_idx, stage, rid, outcome=outcome)
-            writer.write_record(AuditSpan(
-                stage=stage, request_id=rid,
-                start_mono_ns=start_mono, end_mono_ns=time.monotonic_ns(),
-                start_wall=start_wall, end_wall=datetime.now(timezone.utc).isoformat(),
-                outcome=outcome, error_type=error_type,
-                input_bytes=0, input_sha256=_EMPTY_SHA256,
-                cpu_ns=max(0, time.thread_time_ns() - start_cpu),
-            ))
+                _audit_step(writer, slot_table.exit, slot_idx, stage, rid, outcome=outcome)
+            if timing is not None:
+                start_wall, start_mono, start_cpu = timing
+                _audit_step(writer, lambda: writer.write_record(AuditSpan(
+                    stage=stage, request_id=rid,
+                    start_mono_ns=start_mono, end_mono_ns=time.monotonic_ns(),
+                    start_wall=start_wall, end_wall=datetime.now(timezone.utc).isoformat(),
+                    outcome=outcome, error_type=error_type,
+                    input_bytes=0, input_sha256=_EMPTY_SHA256,
+                    cpu_ns=max(0, time.thread_time_ns() - start_cpu),
+                )))
 
 
-def _register_hooks(writer: AuditSpanWriter) -> None:
+def _register_hooks(writer: _SGLangAuditWriter) -> None:
     # Import only when SGLang loads this official general-plugin entry point.
     from sglang.srt.plugins.hook_registry import HookRegistry, HookType
 
     async def tokenize(original: Callable[..., Any], manager: Any, obj: Any, *args: Any, **kwargs: Any) -> Any:
-        rid = _request_id(getattr(obj, "rid", None))
+        rid = _audit_step(writer, lambda: _request_id(getattr(obj, "rid", None)))
         with _request_stage(writer, "tokenize", rid):
             return await original(manager, obj, *args, **kwargs)
 
@@ -102,16 +136,16 @@ def _register_hooks(writer: AuditSpanWriter) -> None:
         original: Callable[..., Any], manager: Any, batch_size: int, obj: Any,
         *args: Any, **kwargs: Any,
     ) -> Any:
-        with active_batch_context(_tokenizer_batch_ids(obj)):
+        with _audit_context(writer, active_batch_context, _audit_step(writer, _tokenizer_batch_ids, obj) or ()):
             return await original(manager, batch_size, obj, *args, **kwargs)
 
     def accept(original: Callable[..., Any], scheduler: Any, recv_req: Any, *args: Any, **kwargs: Any) -> Any:
-        rid = _request_id(getattr(recv_req, "rid", None))
+        rid = _audit_step(writer, lambda: _request_id(getattr(recv_req, "rid", None)))
         with _request_stage(writer, "scheduler_accept", rid):
             return original(scheduler, recv_req, *args, **kwargs)
 
     def run_batch(original: Callable[..., Any], scheduler: Any, batch: Any, *args: Any, **kwargs: Any) -> Any:
-        with active_batch_context(_batch_ids(batch)):
+        with _audit_context(writer, active_batch_context, _audit_step(writer, _batch_ids, batch) or ()):
             return original(scheduler, batch, *args, **kwargs)
 
     HookRegistry.register(_TOKENIZE_TARGET, tokenize, HookType.AROUND)
@@ -144,7 +178,7 @@ def register(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     with _REGISTER_LOCK:
         if _REGISTERED_WRITER is not None and _REGISTERED_PID == pid:
             return {"plugin": "byul_audit", "engine": "sglang", "status": "already_registered"}
-        writer = AuditSpanWriter(path, options=WriterOptions(
+        writer = _SGLangAuditWriter(path, options=WriterOptions(
             engine="sglang", plugin_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"),
             runtime_fail_closed=env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False),

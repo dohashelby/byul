@@ -16,6 +16,7 @@ AUDIT_HEARTBEAT_MAX_BYTES = 256 * 1024
 AUDIT_HEARTBEAT_INTERVAL_S = 5.0
 AUDIT_HEARTBEAT_STALE_S = 30.0
 KV_HEARTBEAT_COUNTERS = ('kv_prefix_omitted', 'kv_resource_omitted', 'kv_hook_errors', 'kv_hook_install_errors')
+AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (*KV_HEARTBEAT_COUNTERS, "sglang_hook_errors")
 AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
 AUDIT_SPAN_LOSS_SCHEMA = "runtime-audit-span-loss/1.0"
 
@@ -38,7 +39,7 @@ def parse_audit_heartbeat(data: bytes) -> dict:
     dependencies = _parse_dependencies(row.get("dependencies"))
     return {
         **({"dependencies": dependencies} if dependencies is not None else {}),
-        **{key: row[key] for key in KV_HEARTBEAT_COUNTERS
+        **{key: row[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
            if type(row.get(key)) is int and row[key] >= 0},
         "updated_at": stamp, "pid": pid, "pod_uid": pod_uid,
         "dropped_spans": dropped, "written_spans": written,
@@ -96,7 +97,7 @@ def collect_audit_writer_health(directory: str | Path, *, now: datetime | None =
     return {
         "state": state, "writers": writers,
         **{key: sum(row[key] for row in writers if key in row)
-           for key in KV_HEARTBEAT_COUNTERS if any(key in row for row in writers)},
+           for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if any(key in row for row in writers)},
         "dropped_spans": sum(row["dropped_spans"] for row in writers) if writers else None,
         "stale_writers": stale, "invalid_heartbeats": invalid,
     }

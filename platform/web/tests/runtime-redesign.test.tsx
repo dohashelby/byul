@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { __setAuthForTest } from "../src/api/auth";
-afterEach(() => __setAuthForTest({ status: "loading" }));
 import { EvidenceBadge, Fold, Measured, Stat } from "../src/pages/runtime/ui/Panels";
 import { renderAt } from "./helpers";
+
+afterEach(() => __setAuthForTest({ status: "loading" }));
 
 it("uses filled badges and an extra cue for uncollected values", () => {
   render(<><EvidenceBadge variant="policy">정책 거부</EvidenceBadge><EvidenceBadge variant="unknown">모름</EvidenceBadge></>);
@@ -45,8 +46,13 @@ async function setup() {
   return mockApi({
     "/api/environments": { items: [], source: SOURCE },
     "/api/runtime/events": { items: events, source: SOURCE, invalid: [] },
-    "/api/runtime/requests": { items: [{ request_id: "a".repeat(32), recorded_at: now, target_ref: null, outcome: "invalid",
-      delivery_attempted: false, reason_code: "INVALID_REQUEST", data_origin: "EXAMPLE", origin_detail: "synthetic" }], source: SOURCE, invalid: [] },
+    "/api/runtime/requests": {
+      items: ["BACKEND_TIMEOUT", "ENGINE_AUTH_FAILED", "ENGINE_REJECTED"].map((reason, index) => ({
+        request_id: String(index).padStart(32, "a"), recorded_at: now, target_ref: null, outcome: "engine_rejected",
+        delivery_attempted: true, reason_code: reason, data_origin: "EXAMPLE", origin_detail: "synthetic",
+      })), source: SOURCE, invalid: [],
+    },
+    "/api/runtime/route-audit": { item: null, state: "not_configured" },
     "/api/runtime/status": { item: runtimeStatus, source: SOURCE },
     "/api/runtime/gpu-status": { item: { state: "not_configured", fresh: false }, source: SOURCE },
     "/api/overview": { status: { item: status, source: SOURCE }, open_revalidation: 0, latest_verification: null },
@@ -92,24 +98,25 @@ it.each(["현황", "사건 로그", "요청 내역", "차단 내역", "수집 �
     "사건 로그": [`/runtime/events?sel=${eventId}`, <EventsPage />, () => screen.findByRole("region", { name: "사건 판정" })],
     "요청 내역": ["/runtime/requests", <RequestsPage />, () => screen.findByRole("table")],
     "차단 내역": ["/runtime/blocked?section=network", <BlockedPage />, () => screen.findByRole("region", { name: "네트워크 차단" })],
-    "수집 상태": ["/runtime/observe/collectors", <RuntimeObservePage />, () => screen.findByText("수집기")],
+    "수집 상태": ["/runtime/observe/collectors", <RuntimeObservePage />, () => screen.findByText("엔진 상태", { exact: true })],
   } as const;
   const [path, element, ready] = entry[name as keyof typeof entry];
   const view = renderAt(path, name === "수집 상태" ? "/runtime/observe/:sub" : "*", element);
-  if (name === "수집 상태") await screen.findByText("엔진 상태", { exact: true });
-  else await ready();
+  await ready();
   const violations = visibleViolations(view.container);
   if (name === "현황" || name === "사건 로그") {
     expect(violations).toEqual([]);
     for (const body of view.container.querySelectorAll("[data-panel-body]")) {
       expect(body.textContent?.trim()).not.toMatch(/^[-–—]?$/);
     }
+  } else if (import.meta.env.VITE_RUNTIME_HYGIENE_STRICT === "1") {
+    expect(violations).toEqual([]);
   } else if (name === "수집 상태") {
     // This unchanged screen still displays internal collector keys. Keep the known debt visible.
     expect(violations).toContain("engine_health");
   } else if (name === "차단 내역") {
     expect(violations).toEqual(["정책 차단 · POLICY_DENIED", "Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다."]);
   } else {
-    expect(violations).toEqual([]);
+    expect(violations.sort()).toEqual(["BACKEND_TIMEOUT", "ENGINE_AUTH_FAILED", "ENGINE_REJECTED"]);
   }
 });

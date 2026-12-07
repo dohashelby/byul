@@ -321,6 +321,11 @@ class SGLangProvider(EngineProvider):
             from .native_c.usage_review import usage_factory
 
             return usage_factory
+        if (implementation == "sglang-owned-plugin-actor-originals-v1" and executor == "supply_boot"
+                and version in RELEASES.values()):
+            from .native_b.plugin_originals import plugin_actor_original_factory
+
+            return plugin_actor_original_factory
         if (implementation == "sglang-owned-normal-startup-episode-archive-v1" and executor == "observation_state"
                 and version in RELEASES.values()):
             from .native_b.normal_episode_executor import normal_startup_episode_factory

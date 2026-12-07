@@ -13733,6 +13733,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "vllm_hook_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
           "active_writers": {
             "type": "integer",
             "minimum": 0

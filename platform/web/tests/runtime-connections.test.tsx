@@ -78,18 +78,20 @@ it("AWS Lab 사례 ID와 미확인 판정을 해당 회차 환경·시각과 함
   expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
 });
 
-it("KV 수집 카운터에서 0과 관측 없음을 구별한다", async () => {
+it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
+  "감사 수집 카운터에서 vLLM의 %s와 KV 카운터를 구별한다", async (errors, display) => {
   const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
   const status = structuredClone(STATUS);
   status.collectors = [{
     ...status.collectors[0], source: "engine_audit_health",
     detail: { kind: "engine_audit_health", dropped_spans: 7, active_writers: 1,
-      kv_prefix_omitted: 0, kv_resource_omitted: 3, kv_hook_errors: 2 },
+      kv_prefix_omitted: 0, kv_resource_omitted: 3, kv_hook_errors: 2, vllm_hook_errors: errors },
   }];
   mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   expect(await screen.findByText(/KV 출처 표 누락 0 · 자원 누락 3/)).toBeTruthy();
   expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 관측 없음/)).toBeTruthy();
+  expect(screen.getByText(`vLLM 감사 훅 오류 ${display}`)).toBeTruthy();
   expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 span 7 · 보고 중인 작성자 1");
 });
 

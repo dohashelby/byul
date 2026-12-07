@@ -3858,6 +3858,7 @@ export interface components {
             kv_resource_omitted?: number;
             kv_hook_errors?: number;
             kv_hook_install_errors?: number;
+            vllm_hook_errors?: number;
             active_writers: number;
             unapproved_import_count?: number | null;
             import_coverage_complete?: boolean | null;

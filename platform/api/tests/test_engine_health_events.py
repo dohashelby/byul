@@ -69,6 +69,12 @@ def test_engine_audit_dropped_spans_retains_unknown_and_positive_counts():
         "kind": "engine_audit_health", "dropped_spans": 3, "active_writers": 1,
     }
     assert _collector_detail({**collector, "state": "stale"})["dropped_spans"] is None
+    assert "vllm_hook_errors" not in _collector_detail(collector)
+    value["vllm_hook_errors"] = 0
+    assert _collector_detail(collector)["vllm_hook_errors"] == 0
+    value["vllm_hook_errors"] = 3
+    assert _collector_detail(collector)["vllm_hook_errors"] == 3
+    assert "vllm_hook_errors" not in _collector_detail({**collector, "state": "stale"})
 
 
 def test_dependency_changes_and_import_counts_are_visible_to_platform():

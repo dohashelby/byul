@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams as useRouteParams } from "react-router-dom";
 import { ApiError } from "../api/client";
+import { useAuth } from "../api/auth";
 import {
   useDocDiff,
   useDocList,
@@ -25,15 +26,22 @@ import { EditorIntro, EditorSaveBar, InputIssueSummary, useEditorStatus } from "
 
 const TITLE: Record<DocKind, string> = { environments: "환경", policies: "정책" };
 
+function useCanWriteDocuments() {
+  const auth = useAuth();
+  return auth.status === "disabled" ||
+    (auth.status === "signed_in" && (auth.user.role === "admin" || auth.user.role === "approver"));
+}
+
 export function DocListPage({ kind }: { kind: DocKind }) {
   const q = useDocList(kind);
+  const canWrite = useCanWriteDocuments();
   const navigate = useNavigate();
   return (
     <div className="page">
       <PageHead title={`${TITLE[kind]} 목록`}>
-        <Link className="btn btn-primary" to={`/${kind}/new`}>
+        {canWrite && <Link className="btn btn-primary" to={`/${kind}/new`}>
           새 {TITLE[kind]}
-        </Link>
+        </Link>}
       </PageHead>
       <div className="row">
         <span className="grow notice">판본은 저장할 때마다 새로 생깁니다. 이번 단계에서는 초안(DRAFT)으로만 저장합니다.</span>
@@ -73,6 +81,7 @@ function rejected(error: unknown): FieldIssue[] {
 export function EnvironmentEditorPage() {
   const { id } = useRouteParams();
   const isNew = id === undefined;
+  const canWrite = useCanWriteDocuments();
   const revs = useDocRevisions("environments", id ?? null);
   const latest = revs.data?.items.at(-1)?.revision ?? null;
   const current = useEnvironmentRevision(id ?? null, latest);
@@ -92,7 +101,7 @@ export function EnvironmentEditorPage() {
   }, [current.data, doc, isNew]);
 
   const onSave = () => {
-    if (!doc || editor.localIssues.length) return;
+    if (!canWrite || !doc || editor.localIssues.length) return;
     save.mutate(doc, {
       onSuccess: (res) => {
         setIssues([]);
@@ -106,6 +115,7 @@ export function EnvironmentEditorPage() {
     });
   };
 
+  if (isNew && !canWrite) return <StateView kind="error" detail="이 작업을 수행할 권한이 없습니다." />;
   if (!isNew && (revs.isError || current.isError)) return <InputLoadError retry={() => { void revs.refetch(); void current.refetch(); }} />;
   if (!isNew && revs.isSuccess && latest === null) return <StateView kind="empty" detail="저장된 환경 판본이 없습니다." />;
   if (!doc) return <StateView kind="loading" />;
@@ -113,9 +123,9 @@ export function EnvironmentEditorPage() {
   return (
     <div className={`page ${p.inputPage}`}>
       <EditorIntro kind="환경" isNew={isNew} context={[doc.target.engine.name || "엔진 미선택", doc.target.engine.version || "판본 미확인", doc.target.model.id || "모델 미입력"]} />
-      <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />
+      {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />}
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
-      <fieldset className={p.editorFields} disabled={save.isPending} aria-label="환경 입력">
+      <fieldset className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="환경 입력">
         <EnvironmentForm doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={warnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && <History kind="environments" id={id} />}
@@ -126,6 +136,7 @@ export function EnvironmentEditorPage() {
 export function PolicyEditorPage() {
   const { id } = useRouteParams();
   const isNew = id === undefined;
+  const canWrite = useCanWriteDocuments();
   const revs = useDocRevisions("policies", id ?? null);
   const latest = revs.data?.items.at(-1)?.revision ?? null;
   const current = usePolicyRevision(id ?? null, latest);
@@ -146,7 +157,7 @@ export function PolicyEditorPage() {
   }, [current.data, doc, isNew]);
 
   const onSave = () => {
-    if (!doc || editor.localIssues.length) return;
+    if (!canWrite || !doc || editor.localIssues.length) return;
     save.mutate(isNew ? doc : { ...doc, policy_version: nextPolicyVersion(doc.policy_version) }, {
       onSuccess: (res) => {
         setIssues([]);
@@ -160,23 +171,24 @@ export function PolicyEditorPage() {
     });
   };
 
+  if (isNew && !canWrite) return <StateView kind="error" detail="이 작업을 수행할 권한이 없습니다." />;
   if (!isNew && (revs.isError || current.isError)) return <InputLoadError retry={() => { void revs.refetch(); void current.refetch(); }} />;
   if (!isNew && revs.isSuccess && latest === null) return <StateView kind="empty" detail="저장된 정책 판본이 없습니다." />;
   if (!doc) return <StateView kind="loading" />;
   return (
     <div className={`page ${p.inputPage}`}>
       <EditorIntro kind="정책" isNew={isNew} context={[doc.policy_id || "새 정책", doc.environment_ref ? `${doc.environment_ref.id} · 판본 ${doc.environment_ref.revision}` : "기준 환경 미선택"]} />
-      <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />
+      {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />}
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
-      <fieldset className={p.editorFields} disabled={save.isPending} aria-label="정책 입력">
-        <PolicyForm doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
+      <fieldset className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="정책 입력">
+        <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
-        <ConfirmPolicy key={`${id}:${latest}`} id={id} revision={latest} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />
+        <ConfirmPolicy key={`${id}:${latest}`} id={id} revision={latest} canWrite={canWrite} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />
       )}
       {!isNew && id && <History kind="policies" id={id} />}
-      {!isNew && id && <BundleExport policyId={id} revisions={revs.data?.items ?? []} />}
+      {!isNew && id && <BundleExport canIssue={canWrite} policyId={id} revisions={revs.data?.items ?? []} />}
     </div>
   );
 }
@@ -186,9 +198,8 @@ function InputLoadError({ retry }: { retry: () => void }) {
 }
 
 /** 저장된 최신 DRAFT 판본을 승인한다. 승인은 그 내용 그대로 새 CONFIRMED 판본을 만든다. */
-function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: string; revision: number; stored: PolicyDoc; edited: PolicyDoc; onConfirmed: (d: PolicyDoc) => void }) {
+function ConfirmPolicy({ id, revision, canWrite, stored, edited, onConfirmed }: { id: string; revision: number; canWrite: boolean; stored: PolicyDoc; edited: PolicyDoc; onConfirmed: (d: PolicyDoc) => void }) {
   const confirm = useConfirmPolicy(id);
-  const [approvedBy, setApprovedBy] = useState("");
   const [allowUnverified, setAllowUnverified] = useState(false);
   const [issues, setIssues] = useState<FieldIssue[]>([]);
   if (stored.status === "CONFIRMED") {
@@ -201,10 +212,11 @@ function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: stri
       </section>
     );
   }
+  if (!canWrite) return null;
   const dirty = JSON.stringify({ ...edited, status: "DRAFT" }) !== JSON.stringify(stored);
   const onConfirm = () =>
     confirm.mutate(
-      { revision, approved_by: approvedBy.trim(), allow_unverified_update: allowUnverified },
+      { revision, allow_unverified_update: allowUnverified },
       {
         onSuccess: (res) => {
           setIssues([]);
@@ -216,14 +228,10 @@ function ConfirmPolicy({ id, revision, stored, edited, onConfirmed }: { id: stri
   return (
     <section className="card card-pad stack">
       <h2>판본 승인</h2>
-      <div className="small muted">저장된 판본 {revision}을 그대로 승인합니다. 승인 번호와 시각은 자동으로 기록합니다. 자기 신고 기록이며 서명이 아닙니다.</div>
+      <div className="small muted">저장된 판본 {revision}을 그대로 승인합니다. 세션 계정과 역할, 승인 번호와 시각을 자동으로 기록합니다.</div>
       <div className="row wrap">
-        <label className="small">
-          <span className={p.req}>승인자</span>
-          <input className="input" value={approvedBy} onChange={(e) => setApprovedBy(e.target.value)} />
-        </label>
         <label className="small"><input type="checkbox" checked={allowUnverified} onChange={(e) => setAllowUnverified(e.target.checked)} /> 미검증 판본 허용</label>
-        <button type="button" className="btn" disabled={dirty || !approvedBy.trim() || confirm.isPending} onClick={onConfirm}>
+        <button type="button" className="btn" disabled={dirty || confirm.isPending} onClick={onConfirm}>
           이 판본 승인
         </button>
       </div>

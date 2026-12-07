@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..operations import ID, SHA, OperationStore, authenticate, deny, utcnow
 from ..state import AppState, get_state
-from .bundle_export import BundleExportRequest, export_bundle
+from .bundle_export import BundleExportRequest, build_bundle_archive
 
 router = APIRouter(prefix="/api/runtime/operations", tags=["runtime operations (internal)"])
 Identifier = Annotated[str, Field(pattern=ID)]
@@ -220,10 +220,10 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
             payload = {"bundle_id": body.bundle_id, "bundle_sha256": body.bundle_sha256,
                        "components": body.components, "cilium_apply": body.cilium_apply}
         if body.kind == "bundle.apply":
-            response = export_bundle(body.policy_id, body.policy_revision, BundleExportRequest(
+            response = build_bundle_archive(body.policy_id, body.policy_revision, BundleExportRequest(
                 environment_id=body.environment_id, environment_revision=body.environment_revision,
-                requested_by_role="runtime_operator", server_values_override=body.server_values_override,
-                bundle_id=body.bundle_id), state)
+                server_values_override=body.server_values_override,
+                bundle_id=body.bundle_id), state, requested_by_role=who["role"])
             if response.status_code != 200:
                 return response
             metadata = json.loads(base64.urlsafe_b64decode(response.headers["X-Byul-Bundle-Metadata"]))

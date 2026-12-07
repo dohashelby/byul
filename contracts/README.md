@@ -130,7 +130,7 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 
 ## 열린 질문
 
-1. **정책 승인 주체:** 현재 `approval`은 자기 신고다. 플랫폼 로그인과 역할(D-03/D-08)이 정해지면 `approved_by`를 인증된 주체로 바꿀지.
+1. **정책 승인 주체:** 플랫폼에서 승인하면 `approval.approved_by`에 세션 계정 ID를 넣고 플랫폼 감사 기록에 그 세션의 역할과 승인 판본을 남긴다. 외부에서 만든 정책 문서를 읽는 계약은 기존 형식을 유지한다.
 2. **사건 → 점검 매핑:** Tetragon 규칙 `SP3-EXEC`를 어느 `check_id`와 잇는지. 매핑표를 누가 관리할지.
 3. **운영 사건 보존 기간과 저장소:** 사건 규모에 따라 Postgres로 충분한지, OpenSearch가 필요한지.
 4. **환경 `facts`와 runtime 관측의 충돌:** runtime이 관측한 값(예: prefix cache 사용)이 platform 신고와 다를 때 environment를 어떻게 갱신할지. 지금은 runtime이 environment를 고치지 않는다.

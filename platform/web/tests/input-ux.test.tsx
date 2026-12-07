@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __setAuthForTest } from "../src/api/auth";
 import type { InputCatalog, PolicyDoc, PolicyInputPreview } from "../src/api/types";
 import { InputIssueSummary } from "../src/components/InputEditor";
 import { TextField } from "../src/components/Form";
@@ -25,6 +26,21 @@ function routes(doc = policy(), preview?: Partial<PolicyInputPreview>) {
 }
 
 describe("input UX boundaries", () => {
+  beforeEach(() => __setAuthForTest({ status: "disabled" }));
+  afterEach(() => __setAuthForTest({ status: "loading" }));
+
+  it.each(["viewer", "evidence_exporter", "runtime_operator"] as const)("keeps policy editing read-only for %s", async (role) => {
+    __setAuthForTest({ status: "signed_in", user: {
+      id: "test-user", role, default_password: false, must_change: false, password_change_required: false,
+    } });
+    const calls = mockApi(routes());
+    renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
+    const field = await screen.findByDisplayValue("ux-policy");
+    expect(field.closest("fieldset")?.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "이 판본 승인" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "정책 묶음 내보내기" })).toBeNull();
+    expect(calls.some(({ url, method }) => method === "POST" && url.includes("policy-preview"))).toBe(false);
+  });
   it("keeps unknown answers incomplete while recognizing explicit false and empty lists", () => {
     expect(hasConfirmedAnswer(null)).toBe(false);
     expect(hasConfirmedAnswer({ torch: null })).toBe(false);

@@ -5,9 +5,10 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..auth import require_policy_writer
 from ..contracts import canonical_sha256
 from ..diff import json_diff
 from ..models import (
@@ -35,7 +36,8 @@ def get_input_catalog(state: AppState = Depends(get_state)):
     return input_catalog(state)
 
 
-@router.post("/inputs/policy-preview", response_model=PolicyInputPreview)
+@router.post("/inputs/policy-preview", response_model=PolicyInputPreview,
+             dependencies=[Depends(require_policy_writer)])
 def preview_policy_inputs(body: PolicyInputRequest, state: AppState = Depends(get_state)):
     document = copy.deepcopy(body.document)
     if isinstance(document.get("verification"), dict) and document["verification"].get("pack") == {"id": "", "revision": 0}:
@@ -151,6 +153,7 @@ def environment_diff(doc_id: str, from_revision: int, to_revision: int, state: A
 
 @router.post(
     "/environments",
+    dependencies=[Depends(require_policy_writer)],
     status_code=201,
     response_model=EnvironmentSaved,
     responses={422: {"model": SaveRejected}},
@@ -204,6 +207,7 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
 
 @router.post(
     "/policies",
+    dependencies=[Depends(require_policy_writer)],
     status_code=201,
     response_model=PolicySaved,
     responses={422: {"model": SaveRejected}},
@@ -258,11 +262,14 @@ def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_s
     "/policies/{doc_id}/confirm",
     status_code=201,
     response_model=PolicySaved,
-    responses={409: {"model": SaveRejected}, 422: {"model": SaveRejected}},
+    responses={400: {"description": "Session-owned identity supplied"}, 403: {"description": "Role forbidden"},
+               409: {"model": SaveRejected}, 422: {"model": SaveRejected}},
     tags=["policies"],
 )
-def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(get_state)) -> Any:
-    """저장된 최신 DRAFT 판본을 내용 그대로 CONFIRMED 새 판본으로 남긴다. 승인 기록은 자기 신고다."""
+def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
+                   actor: dict[str, str] = Depends(require_policy_writer),
+                   state: AppState = Depends(get_state)) -> Any:
+    """저장된 최신 DRAFT를 승인 세션 계정에 연결한 CONFIRMED 판본으로 남긴다."""
     revisions = _revisions(state.policies, doc_id)
     if not revisions:
         raise _not_found()
@@ -274,8 +281,6 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(g
     doc = copy.deepcopy(latest.document)
     env_ref = doc.get("environment_ref")
     engine = engine_identity({})
-    if not body.approved_by.strip():
-        return _reject("SCHEMA_INVALID", [{"path": "/approved_by", "message": "승인자가 필요합니다"}])
     if env_ref is not None:
         environment = state.environments.get(env_ref["id"], env_ref["revision"])
         if environment is not None:
@@ -299,7 +304,7 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(g
     revision = latest.revision + 1
     # 승인 번호는 사람이 정하지 않는다. 정책 ID와 승인 판본으로 만들고 local_id 길이(128자)에 맞춘다.
     suffix = f"-v{revision}"
-    doc["approval"] = {"approved_by": body.approved_by, "approved_at": now_utc(), "approval_ref": f"{doc_id[:128 - len(suffix)]}{suffix}"}
+    doc["approval"] = {"approved_by": actor["id"], "approved_at": now_utc(), "approval_ref": f"{doc_id[:128 - len(suffix)]}{suffix}"}
     errors = _schema_errors(state, "policy", doc)
     if errors:
         return _reject("SCHEMA_INVALID", errors)
@@ -307,4 +312,7 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(g
         saved = state.policies.append(doc_id, revision, doc, status="CONFIRMED", label=str(doc.get("policy_version")))
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/", "message": "같은 판본이 이미 있습니다. 다시 승인하세요"}], 409)
+    auth = getattr(request.app.state, "auth", None)
+    if auth is not None:
+        auth.audit("policy_confirmed", username=actor["id"], role=actor["role"], policy_id=doc_id, revision=revision)
     return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": []})

@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Policy
-         * @description 저장된 최신 DRAFT 판본을 내용 그대로 CONFIRMED 새 판본으로 남긴다. 승인 기록은 자기 신고다.
+         * @description 저장된 최신 DRAFT를 승인 세션 계정에 연결한 CONFIRMED 판본으로 남긴다.
          */
         post: operations["confirm_policy_api_policies__doc_id__confirm_post"];
         delete?: never;
@@ -825,11 +825,6 @@ export interface components {
             environment_id: string;
             /** Environment Revision */
             environment_revision: number;
-            /**
-             * Requested By Role
-             * @enum {string}
-             */
-            requested_by_role: "runtime_operator" | "policy_operator";
             /** Server Values Override */
             server_values_override?: {
                 [key: string]: unknown;
@@ -1323,8 +1318,6 @@ export interface components {
         PolicyConfirm: {
             /** Revision */
             revision: number;
-            /** Approved By */
-            approved_by: string;
             /**
              * Allow Unverified Update
              * @default false
@@ -5146,6 +5139,20 @@ export interface operations {
                     "application/json": components["schemas"]["PolicySaved"];
                 };
             };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Role forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -5190,6 +5197,20 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Role forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

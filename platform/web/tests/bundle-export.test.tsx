@@ -19,7 +19,7 @@ const routes: Record<string, unknown> = {
 
 it("DRAFT는 내보내기를 막고 사유를 보여준다", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(routes[url]), { status: 200 })));
-  renderAt("/", "/", <BundleExport policyId="test-policy" revisions={[meta("DRAFT", 1)]} />);
+  renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("DRAFT", 1)]} />);
   expect(await screen.findByText("DRAFT 판본은 승인 후 내보낼 수 있습니다.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "정책 묶음 내보내기" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -31,7 +31,7 @@ it("CONFIRMED에서 누락 칸 경로를 안내한다", async () => {
     ] }), { status: 422 });
     return new Response(JSON.stringify(routes[url]), { status: 200 });
   }));
-  renderAt("/", "/", <BundleExport policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
+  renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
   const button = await screen.findByRole("button", { name: "정책 묶음 내보내기" });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(button);
@@ -47,7 +47,7 @@ it("성공하면 묶음 ID와 해시 및 적용 명령을 보여준다", async (
     return new Response(JSON.stringify(routes[url]), { status: 200 });
   }));
   vi.stubGlobal("URL", { ...URL, createObjectURL: () => "blob:test", revokeObjectURL: () => {} });
-  renderAt("/", "/", <BundleExport policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
+  renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
   const button = await screen.findByRole("button", { name: "정책 묶음 내보내기" });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(button);

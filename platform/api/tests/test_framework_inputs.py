@@ -56,7 +56,7 @@ def _policy() -> dict:
     pol["policy_id"] = "fw-policy"
     pol["verification"]["pack"] = dict(MVP_PACK)
     pol["status"] = "DRAFT"
-    pol["approval"] = None
+    pol.pop("approval")
     pol["framework_values"] = {
         "catalog_version": "byul-framework-input/0.1",
         "framework_checklist_sha256": CHECKLIST,

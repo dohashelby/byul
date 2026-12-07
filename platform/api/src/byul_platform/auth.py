@@ -195,14 +195,18 @@ def require_policy_writer(request: Request) -> dict[str, str]:
     return require_roles(request, POLICY_WRITERS)
 
 
+def reject_server_owned_identity(values: Any, fields: frozenset[str]) -> None:
+    if isinstance(values, dict) and fields.intersection(values):
+        raise HTTPException(400, detail={
+            "code": "SERVER_OWNED_IDENTITY", "message": "승인 정보와 요청 역할은 서버에서 기록합니다",
+        })
+
+
 class SessionAttributedBody(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def reject_client_actor(cls, values: Any) -> Any:
-        if isinstance(values, dict) and {"approved_by", "approved_by_role", "requested_by_role"}.intersection(values):
-            raise HTTPException(400, detail={
-                "code": "SERVER_OWNED_IDENTITY", "message": "승인자와 요청 역할은 세션에서 기록합니다",
-            })
+        reject_server_owned_identity(values, frozenset({"approved_by", "approved_by_role", "requested_by_role"}))
         return values
 
 

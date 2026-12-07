@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from ..auth import require_policy_writer
+from ..auth import reject_server_owned_identity, require_policy_writer
 from ..contracts import canonical_sha256
 from ..diff import json_diff
 from ..models import (
@@ -21,7 +21,7 @@ from ..models import (
     RevisionList,
     SaveRejected,
 )
-from ..models import EnvironmentDoc, PolicyDoc
+from ..models import EnvironmentDoc, PolicyDraftDoc
 from ..input_models import InputCatalog, PolicyInputRequest, PolicyInputPreview
 from ..inputs import MVP_PACK, environment_input_errors, input_catalog, resolve_policy
 from ..store import DocumentStore, InvalidDocId, RevisionExists, StoredRevision, now_utc
@@ -210,16 +210,18 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
     dependencies=[Depends(require_policy_writer)],
     status_code=201,
     response_model=PolicySaved,
-    responses={422: {"model": SaveRejected}},
+    responses={400: {"description": "Session-owned identity supplied"}, 422: {"model": SaveRejected}},
     tags=["policies"],
 )
-def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_state)) -> Any:
+def save_policy(document: PolicyDraftDoc, state: AppState = Depends(get_state)) -> Any:
+    reject_server_owned_identity(document, frozenset({"approval"}))
     doc = copy.deepcopy(document)
     if isinstance(doc.get("verification"), dict) and doc["verification"].get("pack") == {"id": "", "revision": 0}:
         doc["verification"]["pack"] = dict(MVP_PACK)
     if doc.get("status", "DRAFT") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "DRAFT로만 저장합니다. 확정은 판본 승인으로 합니다"}])
     doc["status"] = "DRAFT"
+    doc["approval"] = None
     doc.pop("update_verification", None)
     doc["created_at"] = now_utc()
     doc_id = doc.get("policy_id")

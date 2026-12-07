@@ -4216,6 +4216,86 @@ export interface components {
             /** @description 이 증거를 쓴 객체·사건. guard EVD 참조나 runtime event_id. */
             refs?: string[];
         };
+        /**
+         * Policy draft input
+         * @description 통합 플랫폼에서 입력하는 정책 하나. verification은 update의 POL 객체로, runtime은 정책 번들(policy-bundle)로 변환해 쓴다. 한 문서가 두 프로젝트의 정책을 함께 가져야 '이 정책으로 시험했고 이 정책으로 차단했다'를 같은 policy_ref로 이을 수 있다.
+         */
+        PolicyDraft: {
+            /** @constant */
+            schema_version: "byul-policy/0.1";
+            policy_id: components["schemas"]["Common_local_id"];
+            policy_version: string;
+            created_at: components["schemas"]["Common_timestamp"];
+            data_origin: components["schemas"]["Common_data_origin"];
+            /** @enum {unknown} */
+            status: "DRAFT" | "CONFIRMED";
+            target_ref: components["schemas"]["Common_local_id"];
+            /** @description 이 정책을 정할 때 기준으로 삼은 환경 판본. */
+            environment_ref: components["schemas"]["Common_doc_ref"] | null;
+            validity: components["schemas"]["Common_validity"];
+            update_verification?: {
+                /** @enum {unknown} */
+                state: "report_found" | "unverified_allowed";
+                engine: {
+                    name: string | null;
+                    version: string | null;
+                    image_digest: string | null;
+                };
+                report_ref: null | {
+                    /** @constant */
+                    kind: "RPT";
+                    id: components["schemas"]["Common_local_id"];
+                    revision: number;
+                    sha256: components["schemas"]["Common_sha256"];
+                };
+            };
+            /** @description serving-guard POL 고유 필드와 같다(SPEC §4.2). */
+            verification: {
+                pack: {
+                    id: string;
+                    revision: number;
+                };
+                /** @description 점검별 정책 값. 키는 check_id, 값은 그 점검 CheckDef.policy_params를 채운다. */
+                values: {
+                    [key: string]: Record<string, never>;
+                };
+                scope: {
+                    include: string[];
+                    exclude: string[];
+                };
+                /** @description 판정을 바꾸지 않는다. 보고서에 '예외 승인됨'을 따로 표시할 뿐이다. */
+                exceptions: {
+                    check_id: components["schemas"]["Common_check_id"];
+                    reason: string;
+                    approved_by: string | null;
+                    approved_at: components["schemas"]["Common_nullable_timestamp"];
+                    expires_at: components["schemas"]["Common_nullable_timestamp"];
+                }[];
+            };
+            runtime: {
+                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                gateway: {
+                    allowed_models: string[];
+                    output_default_tokens: number;
+                    output_max_tokens: number;
+                    max_body_bytes: number;
+                    max_context_tokens?: number | null;
+                    profile?: string;
+                    max_n?: number;
+                    extra_fields?: Record<string, never>;
+                };
+                /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
+                enforcement: null | {
+                    /** @enum {unknown} */
+                    intent_schema: "runtime-enforcement-intent/1.0" | "runtime-enforcement-intent/1.1";
+                    intent: Record<string, never>;
+                };
+                /** @description runtime-exec-exceptions/1.0의 exceptions 배열 항목을 그대로 담는다. */
+                exec_exceptions: Record<string, never>[];
+            };
+            /** @description 선택. 프레임워크 36개 보호 요구별 승인 기준값(유지·변경·확인 요청, 수치의 단위·범위·상태)과 승인 조건. 없거나 null이면 기존 소비자 동작과 같다. */
+            framework_values?: components["schemas"]["FrameworkInput_framework_values"];
+        };
     };
     responses: never;
     parameters: never;
@@ -4992,9 +5072,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["PolicyDraft"];
             };
         };
         responses: {
@@ -5006,6 +5084,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PolicySaved"];
                 };
+            };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {

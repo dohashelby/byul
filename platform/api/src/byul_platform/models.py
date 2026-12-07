@@ -20,6 +20,7 @@ def _contract(name: str) -> Any:
 
 EnvironmentDoc = _contract("Environment")
 PolicyDoc = _contract("Policy")
+PolicyDraftDoc = _contract("PolicyDraft")
 VerificationResultDoc = _contract("VerificationResult")
 RuntimeEventDoc = _contract("RuntimeEvent")
 RuntimeStatusDoc = _contract("RuntimeStatus")

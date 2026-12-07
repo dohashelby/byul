@@ -68,7 +68,7 @@ def test_policy_write_roles_and_session_audit(tmp_path, monkeypatch, role):
             assert environment.status_code == 201, environment.text
             policy["environment_ref"]["sha256"] = environment.json()["saved"]["meta"]["sha256"]
         requests = [
-            ("/api/policies", policy, 201),
+            ("/api/policies", {key: value for key, value in policy.items() if key != "approval"}, 201),
             ("/api/inputs/policy-preview", {"document": policy}, 200),
             (f"/api/policies/{doc_id}/confirm", {"revision": 1, "allow_unverified_update": True}, 201),
             (f"/api/policies/{doc_id}/revisions/2/bundle",
@@ -129,3 +129,47 @@ def test_only_admin_can_enter_update_execution_routes(tmp_path, role):
             else:
                 assert response.status_code == 403
                 assert response.json()["detail"]["code"] == "ROLE_FORBIDDEN"
+
+
+def test_policy_draft_openapi_does_not_accept_approval(tmp_path):
+    with make(tmp_path) as client:
+        schema = client.app.openapi()
+    route = schema["paths"]["/api/policies"]["post"]
+    reference = route["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    draft = schema["components"]["schemas"][reference.rsplit("/", 1)[-1]]
+    assert "approval" not in draft["properties"]
+    assert "400" in route["responses"]
+
+
+def test_policy_draft_rejects_approval_and_confirm_records_session(tmp_path):
+    with make(tmp_path) as client:
+        headers, actor = session_headers(client, "approver")
+        env, policy = _inputs()
+        persisted = client.post("/api/environments", headers=headers, json=env).json()["saved"]
+        policy.update(status="DRAFT")
+        policy["verification"]["pack"] = dict(MVP_PACK)
+        policy["environment_ref"]["sha256"] = persisted["meta"]["sha256"]
+        for approval in (None, {"approved_by": "test-account"}):
+            response = client.post("/api/policies", headers=headers, json={**policy, "approval": approval})
+            assert response.status_code == 400 and response.json()["detail"]["code"] == "SERVER_OWNED_IDENTITY"
+        assert not client.app.state.byul.policies.list_latest()
+        policy.pop("approval")
+        draft = client.post("/api/policies", headers=headers, json=policy)
+        assert draft.status_code == 201
+        assert draft.json()["saved"]["document"]["approval"] is None
+        confirmed = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
+                                json={"revision": 1, "allow_unverified_update": True})
+        assert confirmed.status_code == 201
+        assert confirmed.json()["saved"]["document"]["approval"]["approved_by"] == actor
+
+
+def test_environment_save_replaces_server_generated_metadata(tmp_path):
+    with make(tmp_path) as client:
+        headers, _ = session_headers(client, "approver")
+        env, _ = _inputs()
+        env.update(revision=100, created_at="2000-01-01T00:00:00Z")
+        response = client.post("/api/environments", headers=headers, json=env)
+        assert response.status_code == 201
+        saved = response.json()["saved"]["document"]
+        assert saved["revision"] == 1 and saved["created_at"] != env["created_at"]
+        assert client.post("/api/environments", headers=headers, json={**env, "approval": None}).status_code == 422

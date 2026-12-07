@@ -172,7 +172,8 @@ describe("input UX boundaries", () => {
     expect(unload.defaultPrevented).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
     await waitFor(() => expect(screen.getByRole("group", { name: "정책 입력" }).hasAttribute("disabled")).toBe(true));
-    finish(new Response(JSON.stringify({ saved: { meta: { ...meta, revision: 2 }, document: submitted }, warnings: [] }), { status: 201 }));
+    expect(submitted).not.toHaveProperty("approval");
+    finish(new Response(JSON.stringify({ saved: { meta: { ...meta, revision: 2 }, document: { ...submitted, approval: null } }, warnings: [] }), { status: 201 }));
     await screen.findByText("판본 2로 저장했습니다.");
     expect((screen.getByLabelText(/대상 ID \(target_ref\)/) as HTMLInputElement).value).toBe("edited-target");
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();

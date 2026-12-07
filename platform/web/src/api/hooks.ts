@@ -128,7 +128,8 @@ export function useSaveEnvironment() {
 export function useSavePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (doc: PolicyDoc) => postJson<PolicySaved>("/api/policies", doc),
+    mutationFn: ({ approval: _approval, ...draft }: PolicyDoc) =>
+      postJson<PolicySaved>("/api/policies", draft),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }

@@ -151,7 +151,7 @@ def test_saved_confirmed_export_starts_temporary_gateway(store_client, tmp_path)
     saved_env = store_client.post("/api/environments", json=env)
     assert saved_env.status_code == 201, saved_env.text
     policy["status"] = "DRAFT"
-    policy["approval"] = None
+    policy.pop("approval")
     policy["environment_ref"]["sha256"] = saved_env.json()["saved"]["meta"]["sha256"]
     draft = store_client.post("/api/policies", json=policy)
     assert draft.status_code == 201, draft.text
@@ -233,7 +233,8 @@ def test_update_binding_requires_acknowledgment_and_survives_export(store_client
     saved = store_client.post("/api/environments", json=env)
     assert saved.status_code == 201, saved.text
     policy["environment_ref"]["sha256"] = saved.json()["saved"]["meta"]["sha256"]
-    policy.update(status="DRAFT", approval=None)
+    policy.update(status="DRAFT")
+    policy.pop("approval")
     assert store_client.post("/api/policies", json=policy).status_code == 201
     url = f"/api/policies/{policy['policy_id']}"
     body = {"revision": 1}

@@ -332,7 +332,7 @@ def _policy() -> dict:
     pol["policy_id"] = "corp-policy"
     pol["verification"]["pack"] = dict(MVP_PACK)
     pol["status"] = "DRAFT"
-    pol["approval"] = None
+    pol.pop("approval")
     return pol
 
 

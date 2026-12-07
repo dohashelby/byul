@@ -1,5 +1,6 @@
 """Process-local audit paths and auxiliary collector installation."""
 
+from contextlib import ExitStack
 import multiprocessing
 import os
 from pathlib import Path
@@ -51,6 +52,28 @@ def resolve_process_log_path(
     return parent / filename
 
 
+def _install_kv_resource(env, writer, pod_uid):
+    from serving_runtime.audit_plugin.kv_contract import load_kv_contract
+    from serving_runtime.audit_plugin.resource_usage import install_resource_usage_hooks
+
+    scheduler, manager, _ = load_kv_contract()
+    with ExitStack() as rollback:
+        for cls, names in (
+            (scheduler, ("schedule", "_preempt_request", "_free_request")),
+            (manager, ("allocate_slots",)),
+        ):
+            for name in names:
+                rollback.callback(setattr, cls, name, getattr(cls, name))
+        installed = install_resource_usage_hooks(
+            writer, pod_uid=pod_uid, kv_resource_audit=True,
+            kv_pressure_roles=env_bool(env, "BYUL_AUDIT_KV_PRESSURE_ROLES", True),
+        )
+        if set(installed) != {"KVCacheManager.allocate_slots", "Scheduler._free_request"}:
+            raise RuntimeError("incomplete KV resource hook installation")
+        rollback.pop_all()
+    return True
+
+
 def install_aux_collectors(
     env: Mapping[str, str],
     writer: Any,
@@ -82,19 +105,12 @@ def install_aux_collectors(
     install_make_async_context_propagation()
     kv_resource = engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_RESOURCE", False)
     legacy_resource = env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True)
+    resource_installed = False
     if kv_resource:
-        from serving_runtime.audit_plugin.kv_contract import load_kv_contract
         from serving_runtime.audit_plugin.kv_prefix import _install_safely
 
-        if _install_safely(writer, load_kv_contract) is not None:
-            _install_safely(
-                writer,
-                lambda: install_resource_usage_hooks(
-                    writer, pod_uid=pod_uid, kv_resource_audit=True,
-                    kv_pressure_roles=env_bool(env, "BYUL_AUDIT_KV_PRESSURE_ROLES", True),
-                ),
-            )
-    elif legacy_resource:
+        resource_installed = _install_safely(writer, _install_kv_resource, env, writer, pod_uid)
+    if legacy_resource and not resource_installed:
         install_resource_usage_hooks(writer, pod_uid=pod_uid)
     if engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_PREFIX_REUSE", False):
         from serving_runtime.audit_plugin.kv_prefix import _install_safely, install_prefix_audit

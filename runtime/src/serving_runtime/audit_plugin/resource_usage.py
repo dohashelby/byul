@@ -275,6 +275,8 @@ def _wrap_scheduler_free(
                     "gateway_request_id": gw_id,
                     "input_tokens": in_tok,
                     "output_tokens": out_tok,
+                    # KV audit on: peak held blocks. Legacy: peak allocation
+                    # delta with live-count fallbacks, not a peak held count.
                     "max_kv_blocks": max(tracked_peak, live_blocks),
                     **({"num_preemptions": request.num_preemptions} if kv_resource_audit else {}),
                     "media_count": media_count,

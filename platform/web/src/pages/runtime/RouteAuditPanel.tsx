@@ -1,7 +1,8 @@
+import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/client";
 import { RUNTIME_REFRESH_MS } from "../../api/hooks";
-import { Query } from "../../components/Misc";
+
 import { TableCard, formatTime, rt } from "./parts";
 
 type Audit = {

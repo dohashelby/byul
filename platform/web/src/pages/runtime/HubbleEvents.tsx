@@ -1,3 +1,6 @@
+import { ResultBadge } from "./ui/eventDisplay";
+import { Technical } from "./ui/RuntimeChrome";
+import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { isPolicyDenied, RuntimeBadge } from "./presentation";
 import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
@@ -5,7 +8,7 @@ import { useRuntimeEvents } from "../../api/hooks";
 import { Badge, OriginBadge } from "../../components/Badges";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
-import { FilterBar, FilterSelect, Query } from "../../components/Misc";
+import { FilterBar, FilterSelect } from "../../components/Misc";
 import { Pagination, usePagination } from "../../components/Pagination";
 import { inRange } from "../../lib/time";
 import { matchesTarget, useEnvTarget } from "../../lib/filters";
@@ -20,7 +23,7 @@ const verdictLabel = (value: string | null) => value?.toLowerCase() === "dropped
   ? DROPPED_LABEL : value?.toLowerCase() === "forwarded" ? FORWARDED_LABEL : value ?? "확인 안 됨";
 
 function hubbleReason(reason: string | null | undefined) {
-  if (reason === "POLICY_DENIED") return "정책 차단 · POLICY_DENIED";
+  if (reason === "POLICY_DENIED") return "네트워크 정책 차단";
   return reason ? "기타 드롭" : "사유 미기록";
 }
 
@@ -68,8 +71,8 @@ export function HubbleEvents() {
             <td>{event.scope.environment ?? "확인 안 됨"}</td>
             <td>{pod(o.src_namespace, o.src_pod)}</td>
             <td>{pod(o.dst_namespace, o.dst_pod, o.dst_ip)}<br /><span className="mono small">{o.dst_port ?? "–"}/{o.protocol ?? "–"}</span></td>
-            <td><RuntimeBadge text={verdictLabel(o.verdict)} tone={policyDenied ? "blocked" : dropped ? "unknown" : "neutral"} title={o.verdict ?? undefined} />{o.verdict && <div className="small mono muted">{o.verdict}</div>}</td>
-            <td>{dropped && <RuntimeBadge text={hubbleReason(o.reason)} tone={policyDenied ? "blocked" : "unknown"} />}</td>
+            <td><RuntimeBadge text={verdictLabel(o.verdict)} tone={policyDenied ? "blocked" : dropped ? "unknown" : "neutral"} title={o.verdict ?? undefined} /></td>
+            <td>{dropped && policyDenied ? <ResultBadge outcome="network" /> : <RuntimeBadge text={hubbleReason(o.reason)} tone="unknown" />}</td>
             <td><button className="btn btn-small" onClick={() => patch({ sel: event.event_id })}>기록 보기</button>
               {event.origin_detail === "synthetic" ? <Badge tone="warn">합성</Badge> : event.data_origin !== "MEASURED" ? <OriginBadge origin={event.data_origin} detail={event.origin_detail} /> : null}</td>
           </tr>;
@@ -92,7 +95,7 @@ export function HubbleEvents() {
           <ScopeBadges environment={selected.scope.environment} runId={selected.scope.run_id} />
           <ObservationOriginBadge origin={selected.origin_detail} />
         </div> },
-        ...(exporter ? [{ id: "raw", label: "원본 기록", content: <JsonView value={selected} /> }] : []),
+        ...(exporter ? [{ id: "raw", label: "원본 기록", content: <Technical title="원본 기록 보기"><JsonView value={selected} /></Technical> }] : []),
       ]} />}
   </>;
 }

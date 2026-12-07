@@ -12,7 +12,6 @@ export function SeriesPlot<K extends string>({ buckets, size, series, onSelect, 
   const [drag, setDrag] = useState<{ from: number; to: number }>();
   const totals = series.map((item) => buckets.reduce((total, bucket) => total + bucket[item.key], 0));
   if (!totals.some(Boolean)) return null;
-  const midpoint = Math.ceil(series.length / 2);
   return <div className={s.chart}>
     <div className={s.plot} onMouseLeave={() => setDrag(undefined)}>
     <ResponsiveContainer width="100%" height={height}>
@@ -47,11 +46,9 @@ export function SeriesPlot<K extends string>({ buckets, size, series, onSelect, 
       </BarChart>
     </ResponsiveContainer>
     </div>
-    <table className={s.legend} aria-label="추이 범례"><thead><tr><th>항목</th><th>합계</th><th>항목</th><th>합계</th></tr></thead>
-      <tbody>{series.slice(0, midpoint).map((first, index) => {
-        const second = series[midpoint + index];
-        return <tr key={first.key}><td><span className={s.swatch} style={{ background: first.color }} />{first.label}</td><td>{totals[index]}</td>
-          <td>{second && <><span className={s.swatch} style={{ background: second.color }} />{second.label}</>}</td><td>{second && totals[midpoint + index]}</td></tr>;
-      })}</tbody></table>
+    <ul className={s.inlineLegend} aria-label="추이 범례">
+      {series.map((item, index) => <li key={item.key}><span className={s.swatch} style={{ background: item.color }} />
+        <span>{item.label}</span> <strong>{totals[index]}</strong></li>)}
+    </ul>
   </div>;
 }

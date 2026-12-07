@@ -10,7 +10,7 @@ import { sameEventContext } from "../../../lib/eventScope";
 import { PHASE, SOURCE, label } from "../../../lib/labels";
 import { attributionCountsText, attributionReason, candidateLabel } from "../../../lib/tetragonAttribution";
 import { carry } from "../../../lib/url";
-import { AttributionBadge, attributionFor, categoryText, eventTitle, isExample, outcomeBadge, sourceText } from "./eventDisplay";
+import { AttributionBadge, attributionFor, categoryText, eventTitle, isExample, outcomeBadge, ruleText, sourceText } from "./eventDisplay";
 import { CopyId, EvidenceBadge } from "./Panels";
 import s from "./runtime-ui.module.css";
 
@@ -73,7 +73,7 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
                 ["기록 시각", e.recorded_at && <Time iso={e.recorded_at} />],
                 ["출처", sourceText(e.source)],
                 ["분류", categoryText(e.category)],
-                ["규칙", e.rule_ref && <span data-identifier>{e.rule_ref}</span>],
+                ["규칙", (e.rule_ref ?? e.observation?.rule_id) && ruleText((e.rule_ref ?? e.observation?.rule_id)!)],
                 ["단계", e.phase && (PHASE[e.phase] ?? "확인 안 됨")],
                 ["환경", e.scope.environment && <span data-identifier>{e.scope.environment}</span>],
                 ["정책 버전", e.policy_ref?.policy_version],
@@ -82,6 +82,7 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
               <details className={s.technical} data-technical>
                 <summary>기술 정보</summary>
                 <KeyValue items={([
+                  ["규칙 원본", (e.rule_ref ?? e.observation?.rule_id) && <CopyId value={(e.rule_ref ?? e.observation?.rule_id)!} />],
                   ["사건 해시", <CopyId value={e.event_id} />],
                   ["대상", e.target_ref && <CopyId value={e.target_ref} />],
                   ["정책 해시", e.policy_ref?.sha256 && <CopyId value={e.policy_ref.sha256} />],

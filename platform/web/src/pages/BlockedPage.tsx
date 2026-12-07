@@ -1,19 +1,22 @@
+import { EvidenceBadge } from "./runtime/ui/Panels";
+import { ruleText } from "./runtime/ui/eventDisplay";
+import runtimeUi from "./runtime/ui/runtime-ui.module.css";
+import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
 import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useRequests, useRuntimeEvents } from "../api/hooks";
 import type { RequestRow, RuntimeEvent } from "../api/types";
 import { OriginBadge } from "../components/Badges";
-import { Query } from "../components/Misc";
+
 import { Pagination, usePagination } from "../components/Pagination";
 import { Time } from "../components/Value";
 import { matchesTarget, useEnvTarget } from "../lib/filters";
-import { GATEWAY_REASON } from "../lib/labels";
 import { inRange } from "../lib/time";
 import { isTetragonBlockAttempt, isTetragonExecAttempt, tetragonBlockAction } from "../lib/tetragon";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import ui from "../components/ui.module.css";
-import { isNetworkDrop, isPolicyDenied, networkDropCounts, RuntimeBadge } from "./runtime/presentation";
+import { isNetworkDrop, isPolicyDenied, networkDropCounts } from "./runtime/presentation";
 import rt from "./runtime/runtime.module.css";
 import p from "./pages.module.css";
 
@@ -53,9 +56,9 @@ export function BlockedPage() {
   const dropLabel = `정책 차단 ${drops.policy}건 / 기타 드롭 ${drops.other}건`;
   const showWorkloads = rows.network.some(workloadLink);
   const pagination = usePagination(rows[active].length);
-  const sectionClass = `card card-pad ${p.blockedSection}`;
+  const sectionClass = `${runtimeUi.panel} card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
-  return <div className="page"><Query q={requests}>{() => <Query q={events}>{() => <>
+  return <div className={runtimeUi.surface}><Query q={requests}>{() => <Query q={events}>{() => <>
       <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
     <div className={`${ui.cardTabs} ${p.blockedTabs}`} role="tablist" aria-label="차단 내역 구역">
       {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", dropLabel, null], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
@@ -65,26 +68,25 @@ export function BlockedPage() {
     {active === "requests" && <section id="blocked-requests" className={sectionClass} aria-label="엔진에 전달되지 않은 요청">
       <h2>엔진에 전달되지 않은 요청 <span className={p.blockedCount}>{rows.requests.length}건</span></h2>
       {rows.requests.length ? <table className={p.blockedTable}><thead><tr><th>시각</th><th>요청 ID</th><th>사유</th><th>자료</th></tr></thead><tbody>
-        {rows.requests.slice(pagination.start, pagination.end).map((r) => <tr key={r.request_id}><td><Time iso={r.recorded_at} /></td><td><Link className="mono" to={`/runtime/requests${carry(params, { sel: r.request_id })}`}>{r.request_id}</Link></td><td>{r.reason_code ? GATEWAY_REASON[r.reason_code] ?? `사유 확인 필요 (${r.reason_code})` : "사유 미기록"}</td><td><OriginBadge origin={r.data_origin} detail={r.origin_detail} /></td></tr>)}
+        {rows.requests.slice(pagination.start, pagination.end).map((r) => <tr key={r.request_id}><td><Time iso={r.recorded_at} /></td><td><Link className="mono" to={`/runtime/requests${carry(params, { sel: r.request_id })}`}>{r.request_id}</Link></td><td>{r.reason_code ? ruleText(r.reason_code) : "사유 미기록"}</td><td><OriginBadge origin={r.data_origin} detail={r.origin_detail} /></td></tr>)}
       </tbody></table> : <p className="small muted">선택한 기간·환경에 엔진 미전달 거부·입력 오류·처리 오류 요청이 없습니다.</p>}
       <Pagination state={pagination} />
     </section>}
     {active === "network" && <section id="blocked-network" className={sectionClass} aria-label="네트워크 차단">
-      <h2>{dropLabel}</h2>
+      <h2>{dropLabel} <button type="button" className={runtimeUi.info} title="Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다." aria-label="네트워크 정책 차단 집계 기준">ⓘ</button></h2>
       {rows.network.length ? <table className={p.blockedTable}><thead><tr><th>시각</th>{showWorkloads && <th>출발 → 도착</th>}<th>판정·사유</th><th>자료</th></tr></thead><tbody>
         {rows.network.slice(pagination.start, pagination.end).map((e) => {
           const policyDenied = isPolicyDenied(e);
-          const reason = policyDenied ? "정책 차단 · POLICY_DENIED" : e.observation?.reason ? "기타 드롭" : "기타 드롭 · 사유 미기록";
+          const reason = policyDenied ? "네트워크 정책 차단" : e.observation?.reason ? "기타 드롭" : "기타 드롭 · 사유 미기록";
           return <tr key={e.event_id} className={policyDenied ? rt.policyDeniedRow : undefined}>
             <td><Time iso={e.occurred_at ?? e.recorded_at} /></td>
             {showWorkloads && <td>{workloadLink(e)}</td>}
-            <td><Link to={eventLink(e)}><RuntimeBadge text={reason} tone={policyDenied ? "blocked" : "unknown"} /></Link></td>
+            <td><Link to={eventLink(e)}><EvidenceBadge variant={policyDenied ? "policy" : "unknown"}>{reason}</EvidenceBadge></Link></td>
             <td><OriginBadge origin={e.data_origin} detail={e.origin_detail} /></td>
           </tr>;
         })}
       </tbody></table> : <p className="small muted">선택한 기간·환경에 Hubble DROPPED 기록이 없습니다. 수집 상태도 확인하세요.</p>}
       <Pagination state={pagination} />
-      <p className="small muted">Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다.</p>
     </section>}
     {active === "execs" && <section id="blocked-execs" className={sectionClass} aria-label="실행 거부 시도">
       <h2>실행 거부 시도 <span className={p.blockedCount}>{rows.execs.length}건</span></h2>
@@ -103,7 +105,7 @@ export function BlockedPage() {
         {rows.files.slice(pagination.start, pagination.end).map((e) => <tr key={e.event_id}><td><Time iso={e.occurred_at ?? e.recorded_at} /></td><td><Link className="mono" to={eventLink(e)}>{e.observation?.path ?? "경로 미기록"}</Link></td><td>{e.observation?.rule_id ?? "규칙 미기록"} · {tetragonBlockAction(e)}</td><td><OriginBadge origin={e.data_origin} detail={e.origin_detail} />{e.origin_detail === "synthetic" && <span className="small muted"> 예시 자료</span>}</td></tr>)}
       </tbody></table> : <p className="small muted">선택한 기간·환경에 Tetragon 파일 차단 시도 기록이 없습니다. 탐지 이벤트는 포함하지 않습니다.</p>}
       <Pagination state={pagination} />
-      <p className="small muted">원시 행위는 차단 시도 기록입니다. Sigkill 종료 규칙의 이벤트입니다. 실제 읽기 거부·프로세스 종료는 정책 시험 근거에서 확인합니다.</p>
+      <button className={runtimeUi.info} type="button" title="파일 행위는 차단 시도 기록입니다. 실제 읽기 거부·프로세스 종료는 정책 시험 근거에서 확인합니다." aria-label="파일 차단 시도 안내">ⓘ</button>
       <Link to="/runtime/enforce/tetragon">현재 정책 모드·시험 근거 확인</Link>
     </section>}
   </>}</Query>}</Query></div>;

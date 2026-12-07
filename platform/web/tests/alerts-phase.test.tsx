@@ -76,7 +76,7 @@ describe("알림 심각도와 묶음", () => {
   it("알림 페이지에 건수와 자세히 연결을 보여준다", async () => {
     mockApi({ "/api/runtime/events": { items: [flagged("a", "suspect_binary"), flagged("b", "suspect_binary")], invalid: [], source: SOURCE, truncated: false } });
     renderAt("/runtime/alerts", "/runtime/alerts", <AlertsPage />);
-    expect(await screen.findByText(/동일 대상·실행 세대·판정/)).toBeTruthy();
+    expect(await screen.findByText(/동일 대상·실행 회차·판정/)).toBeTruthy();
     expect(screen.getByText(/셸 실행 — 의심 실행/)).toBeTruthy();
   });
   it("탐지 알림 묶음 목록을 URL 페이지에서 25개씩 보여준다", async () => {
@@ -88,7 +88,7 @@ describe("알림 심각도와 묶음", () => {
     renderAt("/runtime/alerts?page=2", "/runtime/alerts", <AlertsPage />);
     const nav = await screen.findByRole("navigation", { name: "페이지 이동" });
     expect(nav.textContent).toContain("26–27 / 27");
-    expect(screen.getAllByText(/프로세스·파일 탐지/)).toHaveLength(2);
+    expect(screen.getAllByText("탐지")).toHaveLength(2);
   });
 });
 
@@ -143,7 +143,7 @@ describe("통합 개요", () => {
       ...reasonCodes.flatMap((reasonCode, index) => Array.from({ length: 5 - index }, () => ({ recorded_at: at, outcome: "denied", target_ref: null, reason_code: reasonCode }))),
       ...Array.from({ length: 41 }, () => ({ recorded_at: at, outcome: "allowed", target_ref: null, reason_code: null })),
     ];
-    const gatewayEvents = Array.from({ length: 56 }, (_, index) => ({ ...gateway, event_id: `gateway-${index}`, recorded_at: at, occurred_at: at }));
+    const gatewayEvents = requests.map((r, index) => ({ ...gateway, outcome: r.outcome, event_id: `gateway-${index}`, recorded_at: at, occurred_at: at }));
     const observations = [
       ...Array.from({ length: 3 }, (_, index) => ({ ...flagged(`tetragon-${index}`, "suspect_binary"), recorded_at: at, occurred_at: at })),
       ...Array.from({ length: 2 }, (_, index) => ({ ...hubble, event_id: `hubble-${index}`, recorded_at: at, occurred_at: at })),
@@ -155,11 +155,9 @@ describe("통합 개요", () => {
     });
     renderAt("/dashboard", "/dashboard", <DashboardPage />);
     const chart = (await screen.findByRole("heading", { name: "결과별 추이" })).closest("article")!;
-    const legend = within(chart).getByRole("table", { name: "추이 범례" });
-    const series = Object.fromEntries(Array.from(legend.querySelectorAll("tbody tr")).flatMap((row) => {
-      const cells = Array.from(row.querySelectorAll("td"), (cell) => cell.textContent);
-      return [[cells[0], cells[1]], [cells[2], cells[3]]];
-    }));
+    const legend = within(chart).getByRole("list", { name: "추이 범례" });
+    const series = Object.fromEntries(Array.from(legend.querySelectorAll("li")).map((row) =>
+      [row.querySelectorAll("span")[1]?.textContent, row.querySelector("strong")?.textContent]));
     expect(series["허용"]).toBe("41");
     expect(series["정책 거부"]).toBe("15");
     expect(series["탐지"]).toBe("3");

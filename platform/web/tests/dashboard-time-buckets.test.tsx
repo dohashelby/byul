@@ -18,7 +18,10 @@ it("한 시간 안의 요청을 별도 막대에 표시한다", async () => {
       { recorded_at: new Date(now - 45 * 60_000).toISOString(), outcome: "allowed", target_ref: null },
       { recorded_at: new Date(now - 5 * 60_000).toISOString(), outcome: "denied", reason_code: "MODEL_NOT_ALLOWED", target_ref: null },
     ] },
-    "/api/runtime/events": { items: [], invalid: [], source: SOURCE },
+    "/api/runtime/events": { items: [
+      { source: "gateway", recorded_at: new Date(now - 45 * 60_000).toISOString(), outcome: "allowed" },
+      { source: "gateway", recorded_at: new Date(now - 5 * 60_000).toISOString(), outcome: "denied" },
+    ], invalid: [], source: SOURCE },
   });
   renderAt("/runtime/overview?period=1h", "/runtime/overview", <DashboardPage />);
   const chart = (await screen.findByRole("heading", { name: "결과별 추이" })).closest("article")!;
@@ -42,5 +45,5 @@ it("수집된 이벤트 전체를 탐지 건수로 표시하지 않는다", asyn
   });
   renderAt("/runtime/overview", "/runtime/overview", <DashboardPage />);
   const stat = await screen.findByRole("link", { name: "탐지 목록 보기" });
-  expect(stat.textContent).toBe("1프로세스 1 · 파일 0");
+  expect(stat.textContent).toBe("합계 1프로세스 1 · 파일 0 · 기타 0");
 });

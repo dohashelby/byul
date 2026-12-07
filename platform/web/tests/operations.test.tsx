@@ -414,7 +414,7 @@ it("외부 규칙 결과 표는 정책 동작·모드와 Cilium 미설치를 보
   const table = screen.getByRole("table", { name: "정책별 적용 결과" });
   expect(within(table).getByText("created")).toBeTruthy();
   expect(within(table).getByText("monitor")).toBeTruthy();
-  expect(screen.getByText(/not_installed · 미설치 건너뜀/)).toBeTruthy();
+  expect(screen.getByText(/미설치로 생략/)).toBeTruthy();
 });
 
 it("외부 규칙 적용은 오래된 상태 보고와 LAB 자기 승인을 막는다", async () => {

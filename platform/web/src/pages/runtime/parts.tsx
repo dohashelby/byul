@@ -1,3 +1,5 @@
+import { EvidenceBadge } from "./ui/Panels";
+import runtimeUi from "./ui/runtime-ui.module.css";
 // runtime 화면 공용 부품. 삭제된 runtime 대시보드(static/app.js)의 같은 이름 함수들을 옮겼다.
 import { Link, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -6,12 +8,16 @@ import { Badge } from "../../components/Badges";
 import { COLLECTOR_STATE } from "../../lib/labels";
 import { formatLocal } from "../../lib/time";
 import { carry } from "../../lib/url";
-import { RuntimeBadge, runtimeStateBadge } from "./presentation";
+import { runtimeStateBadge } from "./presentation";
 import r from "./runtime.module.css";
 
 export function StateBadge({ value }: { value: string | null | undefined }) {
   const [text, tone] = runtimeStateBadge(value);
-  return <RuntimeBadge text={text} tone={tone} title={value ?? undefined} />;
+  const known: Record<string, string> = { passed: "통과", failed: "실패", not_run: "실행 안 됨", not_configured: "설정 안 됨", never: "미수집", running: "수집 중", skipped: "생략" };
+  return <EvidenceBadge title={value ?? undefined} variant={value === "ok" || value === "passed" ? "healthy"
+    : tone === "error" || value === "failed" ? "error" : tone === "detected" ? "attention" : tone === "unknown" ? "unknown" : "allowed"}>
+    {value && known[value] || (text === value && /[a-z]+_[a-z_]+/i.test(text) ? "상태 확인" : text)}
+  </EvidenceBadge>;
 }
 
 /** runtime scopeBadges: 환경·실행 배지. 과거 기록에 없으면 미기록. */
@@ -56,8 +62,8 @@ export function Subtabs({ tabs }: { tabs: { to: string; label: string; count?: n
 
 export function TableCard({ title, extra, children, empty }: { title?: ReactNode; extra?: ReactNode; children: ReactNode; empty?: ReactNode }) {
   return (
-    <article className={`card ${r.tableCard}`}>
-      {title && <h3>{title}</h3>}
+    <article className={`${runtimeUi.panel} ${runtimeUi.legacyPanel} ${r.tableCard}`}>
+      {title && <header className={runtimeUi.panelHead}><h3>{title}</h3></header>}
       {extra && <div className={r.pad}>{extra}</div>}
       {children}
       {empty}

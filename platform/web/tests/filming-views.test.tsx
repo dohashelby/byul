@@ -16,7 +16,7 @@ function showRequest(detail: RuntimeRequestDetail) {
   return renderAt("/requests", "/requests", <RequestDrawer id={detail.request_id} onClose={() => {}} />);
 }
 
-it("코드 선택 거부의 코드·대상 필드·HTTP·미전달 상태를 접지 않고 보여 준다", async () => {
+it("코드 선택 거부의 한국어 판정과 기술 정보를 구분한다", async () => {
   const detail = structuredClone(detailExample);
   Object.assign(detail.decision, { reason_code: "CODE_SELECTION_FIELD", message: "mm_processor_kwargs.code_revision", http_status: 400 });
   Object.assign(detail.delivery, { attempted: false, response: "not_sent" });
@@ -24,15 +24,18 @@ it("코드 선택 거부의 코드·대상 필드·HTTP·미전달 상태를 접
   detail.policy.sha256 = "a".repeat(64);
   const view = showRequest(detail);
   const summary = await screen.findByLabelText("요청 판정 요약");
-  for (const text of ["CODE_SELECTION_FIELD", "mm_processor_kwargs.code_revision", "400", "전달 안 함"]) {
+  for (const text of ["코드 버전", "400", "전달 안 함"]) {
     const value = within(summary).getByText(text);
     expect(value.closest("details")).toBeNull();
   }
+  const raw = within(summary).getByText("CODE_SELECTION_FIELD").closest("details")!;
+  expect(raw.open).toBe(false);
+  expect(within(raw).getByText("mm_processor_kwargs.code_revision")).toBeTruthy();
   expect(screen.getAllByText(detail.request_id)).toHaveLength(1);
   expect(view.container.textContent).toContain("예시");
-  const policy = screen.getByText("요청·정책 정보").closest("details")!;
+  const policy = screen.getByText("요청·정책 참고").closest("details")!;
   expect(policy.open).toBe(false);
-  fireEvent.click(within(policy).getByText("요청·정책 정보"));
+  fireEvent.click(within(policy).getByText("요청·정책 참고"));
   expect(policy.open).toBe(true);
   expect(policy.textContent).toContain(detail.policy.sha256);
   expect(screen.getByRole("link", { name: "증거 파일 내려받기" }).getAttribute("href")).toBe(`/api/runtime/requests/${detail.request_id}/evidence`);
@@ -60,14 +63,14 @@ it("네트워크 검색은 Pod·포트를 함께 대조하고 같은 이벤트�
   Object.assign(event.observation!, { dst_pod: null, dst_ip: "192.0.2.10" });
   mockApi({ "/api/runtime/events": { items: [other, event], invalid: [], source: SOURCE } });
   renderAt("/hubble", "/hubble", <HubbleEvents />);
-  await screen.findAllByText(/정책 차단 · POLICY_DENIED/);
+  await screen.findAllByText(/네트워크 정책 차단/);
   fireEvent.change(screen.getByRole("textbox", { name: "네트워크 검색" }), { target: { value: "attack-client 8080" } });
   const table = screen.getByRole("table");
   expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
-  expect(table.textContent).toContain("DROPPED");
+  expect(table.textContent).not.toContain("DROPPED");
   expect(table.textContent).toContain("흐름 드롭 관측");
   expect(table.textContent).toContain("192.0.2.10");
-  expect(table.textContent).toContain("POLICY_DENIED");
+  expect(table.textContent).not.toContain("POLICY_DENIED");
   expect(table.textContent).not.toContain("other-client");
   fireEvent.click(screen.getByRole("button", { name: "기록 보기" }));
   expect(screen.getByText(event.event_id)).toBeTruthy();
@@ -80,7 +83,7 @@ it("네트워크 검색은 Pod·포트를 함께 대조하고 같은 이벤트�
 it("네트워크 API 실패를 기록 없음으로 표시하지 않는다", async () => {
   mockApi({});
   renderAt("/hubble", "/hubble", <HubbleEvents />);
-  expect(await screen.findByText(/NOT_FOUND/)).toBeTruthy();
+  expect(await screen.findByText("항목 미발견")).toBeTruthy();
   expect(screen.queryByText(/네트워크 기록이 없습니다/)).toBeNull();
 });
 
@@ -101,7 +104,7 @@ it("네트워크 목록은 선택한 기간과 대상 환경만 보여 준다", 
     "/api/environments": { items: [{ doc_id: "demo", target_ref: "demo-engine" }], invalid: [], source: SOURCE },
   });
   renderAt("/hubble?env=demo&period=custom&from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z", "/hubble", <HubbleEvents />);
-  await screen.findByText(/정책 차단 · POLICY_DENIED/);
+  await screen.findByText(/네트워크 정책 차단/);
   expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(1);
   expect(screen.getByText(/대상 미확인 1건/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "기록 보기" }));
@@ -126,7 +129,7 @@ it("구조화된 Hubble 사유 코드와 사유 없음 표시를 구분한다", 
   }));
   mockApi({ "/api/runtime/events": { items: events, invalid: [], source: SOURCE } });
   renderAt("/hubble", "/hubble", <HubbleEvents />);
-  for (const label of ["정책 차단 · POLICY_DENIED", "기타 드롭", "사유 미기록"]) {
+  for (const label of ["네트워크 정책 차단", "기타 드롭", "사유 미기록"]) {
     expect(await screen.findByText(label)).toBeTruthy();
   }
 });

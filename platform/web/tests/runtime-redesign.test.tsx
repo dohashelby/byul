@@ -104,19 +104,8 @@ it.each(["현황", "사건 로그", "요청 내역", "차단 내역", "수집 �
   const view = renderAt(path, name === "수집 상태" ? "/runtime/observe/:sub" : "*", element);
   await ready();
   const violations = visibleViolations(view.container);
-  if (name === "현황" || name === "사건 로그") {
-    expect(violations).toEqual([]);
-    for (const body of view.container.querySelectorAll("[data-panel-body]")) {
-      expect(body.textContent?.trim()).not.toMatch(/^[-–—]?$/);
-    }
-  } else if (import.meta.env.VITE_RUNTIME_HYGIENE_STRICT === "1") {
-    expect(violations).toEqual([]);
-  } else if (name === "수집 상태") {
-    // This unchanged screen still displays internal collector keys. Keep the known debt visible.
-    expect(violations).toContain("engine_health");
-  } else if (name === "차단 내역") {
-    expect(violations).toEqual(["정책 차단 · POLICY_DENIED", "Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다."]);
-  } else {
-    expect(violations.sort()).toEqual(["BACKEND_TIMEOUT", "ENGINE_AUTH_FAILED", "ENGINE_REJECTED"]);
+  expect(violations).toEqual([]);
+  for (const body of view.container.querySelectorAll("[data-panel-body]")) {
+    expect(body.textContent?.trim()).not.toMatch(/^[-–—]?$/);
   }
 });

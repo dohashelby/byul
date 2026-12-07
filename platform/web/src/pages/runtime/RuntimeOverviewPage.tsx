@@ -1,10 +1,12 @@
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 // runtime 현황. 삭제된 runtime 대시보드의 "현황" 화면(renderStatus·renderSummary·renderCharts·renderObservations)을 그대로 옮겼다.
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useGpuStatus, useRequestSummary, useRequests, useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { RuntimeStatus } from "../../api/types";
 import { KeyValue } from "../../components/DetailPanel";
-import { Dot, Query, StateView, WarningBox, ui } from "../../components/Misc";
+import { Dot, WarningBox, ui } from "../../components/Misc";
 import { ChartCard, Donut, HBars, REQUEST_SERIES, TimeBars, TimeLine, type RequestKey } from "../../components/StackedBars";
 import { Value } from "../../components/Value";
 import { APPROVAL_DETAIL, ENGINE_NAME } from "../../lib/labels";
@@ -85,7 +87,7 @@ export function RuntimeOverviewPage() {
   const ruleRows: [string, number][] = [...(dropped ? ([["Hubble DROPPED", dropped]] as [string, number][]) : []), ...[...rules.entries()].sort((a, b) => b[1] - a[1])];
 
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <Query q={statusQ}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;

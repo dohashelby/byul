@@ -1,15 +1,17 @@
+import { ResultBadge, ruleText } from "./runtime/ui/eventDisplay";
+import runtimeUi from "./runtime/ui/runtime-ui.module.css";
+import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
 import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
 import { Badge, OriginBadge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
-import { FilterBar, FilterSelect, InvalidRows, PageHead, Query, Segmented } from "../components/Misc";
+import { FilterBar, FilterSelect, InvalidRows, PageHead, Segmented } from "../components/Misc";
 import { Time, Value } from "../components/Value";
-import { GATEWAY_REASON, REQUEST_RESULT, label } from "../lib/labels";
+import { REQUEST_RESULT, label } from "../lib/labels";
 import { REQUEST_SERIES } from "../components/StackedBars";
 import { RequestDrawer } from "./runtime/RequestDrawer";
-import { RuntimeOutcomeBadge } from "./runtime/presentation";
 import { ScopeBadges } from "./runtime/parts";
 import { matchesTarget, uniq, useEnvTarget } from "../lib/filters";
 import { inRange } from "../lib/time";
@@ -63,9 +65,9 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       ),
       sort: (r) => r.model,
     },
-    { id: "max_tokens", header: "max_tokens", cell: (r) => <Value v={r.max_tokens} />, sort: (r) => r.max_tokens, hidden: true },
-    { id: "outcome", header: "결과", cell: (r) => <RuntimeOutcomeBadge outcome={r.outcome} request />, sort: (r) => r.outcome },
-    { id: "reason_code", header: "사유", cell: (r) => label(GATEWAY_REASON, r.reason_code), sort: (r) => r.reason_code },
+    { id: "max_tokens", header: "최대 출력 토큰", cell: (r) => <Value v={r.max_tokens} />, sort: (r) => r.max_tokens, hidden: true },
+    { id: "outcome", header: "결과", cell: (r) => <ResultBadge outcome={r.outcome} />, sort: (r) => r.outcome },
+    { id: "reason_code", header: "사유", cell: (r) => r.reason_code ? ruleText(r.reason_code) : null, sort: (r) => r.reason_code },
     { id: "delivery_attempted", header: "엔진 전달", cell: (r) => r.delivery_attempted === true ? "전달" : r.delivery_attempted === false ? "미전달" : "–", sort: (r) => r.delivery_attempted },
     // platform 추가 열(기본 숨김)
     { id: "http_status", header: "HTTP", cell: (r) => <Value v={r.http_status} />, sort: (r) => r.http_status },
@@ -139,7 +141,7 @@ export function RequestsPage() {
   const opt = (vals: string[], tbl?: Record<string, string>) => vals.map((v) => ({ value: v, label: tbl ? label(tbl, v) : v }));
 
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <UnknownTargetNotice environment={env} count={unknownTargetCount(q.data?.items, range)} />
       <PageHead title="요청 목록">
         <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
@@ -179,7 +181,7 @@ export function RequestsPage() {
                 <summary>추가 필터</summary>
                 <FilterBar>
               <FilterSelect label="모델" value={filters.model} onChange={(v) => patch({ model: v })} options={opt(uniq(all.map((r) => r.model)))} />
-              <FilterSelect label="사유" value={filters.reason} onChange={(v) => patch({ reason: v })} options={opt(uniq(all.map((r) => r.reason_code)), GATEWAY_REASON)} />
+              <FilterSelect label="사유" value={filters.reason} onChange={(v) => patch({ reason: v })} options={uniq(all.map((r) => r.reason_code)).map((code) => ({ value: code, label: ruleText(code) }))} />
               <FilterSelect label="스트리밍" value={filters.stream} onChange={(v) => patch({ stream: v })} options={[{ value: "true", label: "예" }, { value: "false", label: "아니오" }]} />
               <FilterSelect label="실행 회차" value={filters.run} onChange={(v) => patch({ run: v })} options={opt(uniq(all.map((r) => r.run_id)))} />
               <button className="btn btn-small" type="button" onClick={saveCurrent}>
@@ -203,10 +205,17 @@ export function RequestsPage() {
                 </button>
               )}
             </FilterBar>
-            {data.truncated && <div className="notice">최근 요청 중 일부만 표시합니다.</div>}
-            <div>
+            {data.truncated && <details data-technical><summary>조회 범위</summary>최근 요청 중 일부만 표시합니다.</details>}
+            <div className={`${runtimeUi.panel} ${runtimeUi.tableFrame}`}>
               <DataTable
-                columns={columns(status.data?.item?.observation_session_id)}
+                columns={columns(status.data?.item?.observation_session_id).filter((column) => {
+                  const optional: Record<string, keyof RequestRow> = {
+                    model: "model", max_tokens: "max_tokens", http_status: "http_status", engine_http_status: "engine_http_status",
+                    backend_kind: "backend_kind", data_origin: "data_origin", reason_code: "reason_code",
+                  };
+                  const key = optional[column.id];
+                  return !key || rows.some((row) => row[key] != null && row[key] !== "");
+                })}
                 rows={rows}
                 rowKey={(r) => r.request_id}
                 onRowClick={(r) => patch({ sel: r.request_id })}

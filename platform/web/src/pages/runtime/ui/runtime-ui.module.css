@@ -117,3 +117,19 @@
 .tableFrame th {position:sticky; top:0; background:var(--rt-panel); color:var(--rt-ink); z-index:2}
 .tableFrame th,.tableFrame td {height:40px; padding:0 8px}
 .tableFrame [data-identifier] button {font-size:12px}
+.badge[data-variant=attention] {color:var(--rt-detect); background:var(--rt-detect-bg)}
+.statValue small {font-size:14px; letter-spacing:0; font-weight:650}
+.panel:has(.serving) {align-self:start}
+.inlineLegend {display:flex; column-gap:12px; row-gap:4px; flex-wrap:wrap; list-style:none; padding:0; margin:2px 0; font-size:12px}
+.inlineLegend li {white-space:nowrap}
+.tableFrame > :global(.stack) > :global(.row) {justify-content:flex-end; margin:0; min-height:24px}
+.legacyPanel .panelHead h3 {font-size:14px; margin:0; padding:0; border:0}
+.surface > * + * {margin-top:8px}
+.surface :global(.card) {border-color:var(--rt-line); background:var(--rt-panel); border-radius:8px}
+.surface table:not([aria-label="추이 범례"]) th {position:sticky; top:0; background:var(--rt-panel)}
+.surface table td,.surface table th {min-height:40px}
+.surface table td:empty {padding-block:0}
+.surface [role="tab"][aria-selected="true"] {color:var(--rt-link); background:var(--rt-hover)}
+.panel:has(.eventTable) {position:relative}
+.eventTable > :global(.stack) > :global(.row) {position:absolute; right:8px; top:4px; z-index:3}
+.eventTable > :global(.stack) > :global(.row) button {padding-block:2px}

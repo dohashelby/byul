@@ -1,3 +1,7 @@
+import { Technical } from "./ui/RuntimeChrome";
+import { EvidenceBadge } from "./ui/Panels";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { matchesTarget, useEnvTarget } from "../../lib/filters";
@@ -11,7 +15,7 @@ import { useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { Collector, RuntimeEvent } from "../../api/types";
 import { Badge } from "../../components/Badges";
 import { Pagination, usePagination } from "../../components/Pagination";
-import { PageHead, Query, StateView } from "../../components/Misc";
+import { PageHead } from "../../components/Misc";
 import { Value } from "../../components/Value";
 import { CACHE_GENERATION, EXEC_VERDICT, METRIC_STATE, PARENT_ATTRIBUTION, PARENT_CHECK, PHASE, SUSPECT_CONTEXT, label } from "../../lib/labels";
 import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon";
@@ -256,7 +260,7 @@ export function RuntimeObservePage() {
   const item = status.data?.item;
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
         {sub === "collectors" && item && (
           <span className="row small muted" style={{ gap: 12 }}>
@@ -265,7 +269,7 @@ export function RuntimeObservePage() {
           </span>
         )}
       </PageHead>
-      {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
+      {sub !== "checks" && sub !== "collectors" && <Technical title="조회 범위"><EventWindowNote data={events.data} /></Technical>}
       {sub !== "hubble" && <details className="small muted"><summary>관측 범위</summary><p>관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</p></details>}
       <Subtabs
         tabs={[
@@ -293,14 +297,14 @@ export function RuntimeObservePage() {
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
-                          <div className="mono small muted">{c.source}</div>
-                          <CollectorSummary c={c} />
+                          <Technical><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && <CollectorSummary c={c} />}</Technical>
+                          {c.detail?.kind === "engine_audit_health" && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>
                         <td><CollectorError collector={c} exporter={exporter} /></td>
                         <td>
-                          <Badge tone={c.origin_detail === "mock" ? "muted" : "neutral"}>{c.origin_detail === "mock" ? "모의" : c.origin_detail ?? "–"}</Badge>
+                          {c.origin_detail && <EvidenceBadge variant={["mock", "synthetic"].includes(c.origin_detail) ? "example" : "allowed"}>{({ mock: "예시", synthetic: "예시", local_file: "저장 파일", kubernetes_api: "쿠버네티스", real: "실측" } as Record<string, string>)[c.origin_detail] ?? "출처 확인 안 됨"}</EvidenceBadge>}
                         </td>
                       </tr>
                     ))}

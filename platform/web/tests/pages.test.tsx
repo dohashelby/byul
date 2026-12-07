@@ -225,7 +225,7 @@ describe("사건 로그", () => {
 });
 
 describe("요청 내역", () => {
-  it("null 값은 –로 보이고 0이나 빈칸이 되지 않는다", async () => {
+  it("값이 없는 요청 열은 접고 실제 판정과 전달 상태를 표시한다", async () => {
     mockApi({
       "/api/runtime/requests": { items: [row({})], invalid: [], source: SOURCE, truncated: false },
       "/api/environments": EMPTY_LIST,
@@ -233,14 +233,14 @@ describe("요청 내역", () => {
     renderAt("/runtime/requests", "/runtime/requests", <RequestsPage />);
     const table = await screen.findByRole("table");
     fireEvent.click(screen.getByRole("button", { name: /^열 / }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "max_tokens" }));
+    expect(screen.queryByRole("checkbox", { name: "최대 출력 토큰" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "환경·실행" }));
     const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼ ]/g, ""));
     const cells = within(table).getAllByRole("row")[1].querySelectorAll("td");
     const cellOf = (name: string) => cells[headers.indexOf(name)].textContent;
-    expect(cellOf("max_tokens")).toBe("–");
-    expect(cellOf("모델")).toBe("–");
-    expect(cellOf("사유")).toBe("JSON 외 미디어 유형 (엔진 미전달)");
+    expect(headers).not.toContain("최대출력토큰");
+    expect(headers).not.toContain("모델");
+    expect(cellOf("사유")).toBe("JSON 외 미디어 유형");
     expect(cellOf("엔진전달")).toBe("미전달");
     expect(cellOf("결과")).toBe("입력 오류");
     expect(cellOf("환경·실행")).toBe("환경 미기록실행 미기록");
@@ -324,7 +324,7 @@ describe("차단 내역", () => {
     renderAt("/runtime/blocked?section=network", "/runtime/blocked", <BlockedPage />);
     expect(await screen.findByRole("tab", { name: "정책 차단 1건 / 기타 드롭 1건" })).toBeTruthy();
     const network = within(screen.getByRole("region", { name: "네트워크 차단" }));
-    expect(network.getByText("정책 차단 · POLICY_DENIED")).toBeTruthy();
+    expect(network.getByText("네트워크 정책 차단")).toBeTruthy();
     expect(network.getByText("기타 드롭 · 사유 미기록")).toBeTruthy();
     expect(network.queryByRole("columnheader", { name: "출발 → 도착" })).toBeNull();
   });

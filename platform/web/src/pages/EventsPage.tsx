@@ -5,9 +5,8 @@ import { Time } from "../components/Value";
 import { PHASE } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
 import { EventWindowNote } from "./runtime/EventWindowNote";
-import { runtimeEventKey, RUNTIME_EVENT_SERIES } from "./runtime/presentation";
 import { EventPanel } from "./runtime/ui/EventPanel";
-import { AttributionBadge, attributionFor, categoryText, eventTitle, isExample, outcomeBadge, outcomeText, sourceText } from "./runtime/ui/eventDisplay";
+import { AttributionBadge, attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, outcomeBadge, outcomeText, sourceText } from "./runtime/ui/eventDisplay";
 import { CopyId, EvidenceBadge, Panel, RuntimeState } from "./runtime/ui/Panels";
 import { SeriesPlot } from "./runtime/ui/SeriesPanel";
 import { Toolbar, useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
@@ -18,6 +17,7 @@ export function eventMatches(e: RuntimeEvent, f: Record<string, string | null>):
     (!f.source || e.source === f.source) &&
     (!f.category || e.category === f.category) &&
     (!f.outcome || e.outcome === f.outcome) &&
+    (!f.result || eventResult(e) === f.result) &&
     (!f.rule || e.rule_ref === f.rule) &&
     (!f.run || e.scope.run_id === f.run) &&
     (!f.request || e.scope.request_id === f.request) &&
@@ -29,7 +29,7 @@ export function eventMatches(e: RuntimeEvent, f: Record<string, string | null>):
 const filters = [
   { key: "source", label: "출처", read: (e: RuntimeEvent) => e.source, text: sourceText },
   { key: "category", label: "분류", read: (e: RuntimeEvent) => e.category, text: categoryText },
-  { key: "outcome", label: "결과", read: (e: RuntimeEvent) => e.outcome, text: outcomeText },
+  { key: "result", label: "결과", read: eventResult, text: outcomeText },
 ] as const;
 
 const extraFilters = { rule: "규칙", run: "실행", request: "요청", policy: "정책 해시", check: "관련 점검" };
@@ -43,11 +43,11 @@ export function EventsPage() {
   const selected = view.params.get("sel");
   const all = data?.items ?? [];
   const scoped = all.filter((event) => inRange(event.recorded_at, view.range) && view.match(event.target_ref));
-  const values = Object.fromEntries([...filters.map((filter) => filter.key), ...Object.keys(extraFilters)]
+  const values = Object.fromEntries([...filters.map((filter) => filter.key), ...Object.keys(extraFilters), "outcome"]
     .map((key) => [key, view.params.get(key)]));
   const rows = scoped.filter((event) => eventMatches(event, values));
   const current = all.find((event) => event.event_id === selected);
-  const chart = bucketize(rows, (event) => event.recorded_at, runtimeEventKey, RUNTIME_EVENT_SERIES.map((series) => series.key), view.range);
+  const chart = bucketize(rows, (event) => event.recorded_at, eventResult, RESULT_SERIES.map((series) => series.key), view.range);
   const unknown = view.env || view.selectedTarget ? all.filter((event) => !event.target_ref && inRange(event.recorded_at, view.range)).length : 0;
   const retry = () => void q.refetch();
   const cols: Column<RuntimeEvent>[] = [
@@ -62,7 +62,7 @@ export function EventsPage() {
     } }] : []),
     ...(rows.some(isExample) ? [{ id: "data_origin", header: "자료", cell: (e: RuntimeEvent) => isExample(e) ? <EvidenceBadge variant="example">예시</EvidenceBadge> : null }] : []),
     ...(rows.some((e) => e.phase) ? [{ id: "phase", header: "단계", hidden: true, cell: (e: RuntimeEvent) => e.phase ? PHASE[e.phase] ?? "확인 안 됨" : null, sort: (e: RuntimeEvent) => e.phase }] : []),
-    ...(rows.some((e) => e.rule_ref) ? [{ id: "rule_ref", header: "규칙", hidden: true, cell: (e: RuntimeEvent) => e.rule_ref && <span data-identifier>{e.rule_ref}</span>, sort: (e: RuntimeEvent) => e.rule_ref }] : []),
+    ...(rows.some((e) => e.rule_ref) ? [{ id: "rule_ref", header: "규칙", hidden: true, cell: (e: RuntimeEvent) => e.rule_ref && ruleText(e.rule_ref), sort: (e: RuntimeEvent) => e.rule_ref }] : []),
     ...(rows.some((e) => e.recorded_at) ? [{ id: "recorded_at", header: "기록 시각", hidden: true, cell: (e: RuntimeEvent) => <Time iso={e.recorded_at} />, sort: (e: RuntimeEvent) => e.recorded_at }] : []),
     ...(exporter ? [{ id: "id", header: "사건 해시", hidden: true, cell: (e: RuntimeEvent) => <CopyId value={e.event_id} /> }] : []),
     ...(exporter && rows.some((e) => e.target_ref) ? [{ id: "target", header: "대상", hidden: true, cell: (e: RuntimeEvent) => e.target_ref && <span data-identifier>{e.target_ref}</span>, sort: (e: RuntimeEvent) => e.target_ref }] : []),
@@ -77,6 +77,7 @@ export function EventsPage() {
           <option value="">전체</option>{options.map((option) => <option key={option} value={option}>{filter.text(option)}</option>)}
         </select></label>;
       })}
+      {values.outcome && <button type="button" onClick={() => view.patch({ outcome: null })}>{outcomeText(values.outcome)} 필터 해제</button>}
       {Object.entries(extraFilters).filter(([key]) => values[key]).map(([key, name]) =>
         <button type="button" key={key} onClick={() => view.patch({ [key]: null, page: null })}>{name} 필터 해제</button>)}
       {unknown > 0 && <span className={s.muted}>대상 미확인 {unknown}건</span>}
@@ -86,10 +87,10 @@ export function EventsPage() {
     </div>
     {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : "error"} retry={retry} /> : <div className={s.grid}>
       {rows.length > chart.untimed && <Panel title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다.">
-        <SeriesPlot {...chart} series={RUNTIME_EVENT_SERIES} onSelect={view.selectRange} height={150} />
+        <SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={150} />
       </Panel>}
       {rows.length > 0 ? <Panel title="사건 목록" info="행을 선택하면 상세 서랍이 열립니다.">
-        <div className={s.tableFrame}>
+        <div className={`${s.tableFrame} ${s.eventTable}`}>
           <DataTable columns={cols} rows={rows} rowKey={(e) => e.event_id} selectedKey={selected}
             onRowClick={(e) => view.patch({ sel: e.event_id })} initialSort={{ id: "occurred_at", dir: "desc" }} storageKey="events" />
         </div>

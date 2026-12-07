@@ -1,3 +1,7 @@
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { Technical } from "./ui/RuntimeChrome";
+import { ResultBadge, ruleText } from "./ui/eventDisplay";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 import { useAuth } from "../../api/auth";
 import { Link } from "react-router-dom";
 // 요청 상세 드로어. 삭제된 runtime 대시보드 renderDetail()의 구성을 그대로 옮기고, platform의 증거 목록 탭을 더했다.
@@ -7,11 +11,10 @@ import { useRequestDetail } from "../../api/hooks";
 import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
-import { Query, StateView } from "../../components/Misc";
+
 import { OriginBadge } from "../../components/Badges";
 import { Short, Time } from "../../components/Value";
-import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, GATEWAY_REASON, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
-import { RuntimeOutcomeBadge } from "./presentation";
+import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
 import { attributionCountsText, attributionReason, candidateLabel } from "../../lib/tetragonAttribution";
@@ -21,7 +24,7 @@ type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
 function Kv({ rows }: { rows: Row[] }) {
   return (
     <KeyValue
-      items={rows.map(([k, v, o]) => [
+      items={rows.filter(([, v]) => v != null && v !== "" && v !== "–").map(([k, v, o]) => [
         k,
         <span className={o?.mono ? "mono" : undefined} style={o?.problem ? { color: "var(--error)" } : undefined}>
           {v === null || v === undefined || v === "" ? "–" : v}
@@ -121,12 +124,15 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
     client_disconnected: "클라이언트 연결 끊김",
   } as Record<string, string>)[value] ?? REQUEST_RESULT[value]?.label ?? value;
-  const codeSelection = ["CODE_SELECTION_FIELD", "INPUT_PROCESSOR_FIELD"].includes(d.decision.reason_code ?? "");
+
   const decision: Row[] = [
     ["시각", formatTime(recordedAt ?? d.timeline.find((record) => record.phase === "final")?.recorded_at ?? d.timeline[0]?.recorded_at)],
   ];
-  if (d.decision.reason_code) decision.push(["사유", label(GATEWAY_REASON, d.decision.reason_code)], ["판정 코드", d.decision.reason_code, { mono: true }]);
-  if (d.decision.message) decision.push([codeSelection ? "대상 필드" : "상세", d.decision.message, { mono: codeSelection }]);
+  if (d.decision.reason_code) decision.push(["사유", ruleText(d.decision.reason_code)]);
+  if (d.decision.reason_code === "CODE_SELECTION_FIELD" || d.decision.reason_code === "INPUT_PROCESSOR_FIELD") {
+    decision.push(["대상 필드", d.decision.message && ruleText(d.decision.message)]);
+  }
+
   decision.push(
     ["엔진 전달", d.delivery.attempted === true ? "전달 시도" : d.delivery.attempted === false ? "전달 안 함" : "확인 안 됨"],
     ["HTTP", d.decision.http_status],
@@ -144,28 +150,34 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
   return (
     <div className="stack">
       <div className="row wrap" style={{ gap: 8 }}>
-        <RuntimeOutcomeBadge outcome={d.outcome} request />
+        <ResultBadge outcome={d.outcome} />
+
         <OriginBadge origin={d.data_origin} detail={d.origin_detail} />
         {d.policy.profile === "zeroday-lab" && <span className={rt.problem}>시험 전용 정책</span>}
       </div>
-      <section aria-label="요청 판정 요약"><Kv rows={decision} /></section>
+      <section aria-label="요청 판정 요약"><Kv rows={decision} />
+        {(d.decision.reason_code || d.decision.message) && <Technical>
+          {d.decision.reason_code && <p>판정 코드 <code>{d.decision.reason_code}</code></p>}
+          {d.decision.message && <p>{d.decision.message}</p>}
+        </Technical>}
+      </section>
       <div className="card" style={{ padding: "10px 12px" }}>
         {canExport ? (d.evidence_summary ?? "수신 근거 확인 안 됨") : "원본·Pod·수신증·취소·귀속 연결은 반출 역할에서 확인할 수 있습니다."}
       </div>
       <details>
-        <summary>요청·정책 정보</summary>
+        <summary>요청·정책 참고</summary>
         <div className="stack" style={{ paddingTop: 12 }}>
           <ScopeBadges environment={d.environment} runId={d.run_id} />
           <Kv rows={[
             ["모델", d.request.model],
             ["스트리밍", d.stream === true ? "예" : d.stream === false ? "아니요" : null],
-            ["max_tokens", d.request.max_tokens], ["n", d.request.n],
+            ["최대 출력 토큰", d.request.max_tokens], ["응답 개수", d.request.n],
             ["캐시 분리", d.request.cache_isolation.applied === true ? "적용" : d.request.cache_isolation.applied === false ? "미적용" : "모름"],
             ["추가 필드", d.request.extra_fields.length ? d.request.extra_fields.map((x) => `${x.name}(${label(EXTRA_FIELD_MODE, x.mode)})`).join(", ") : null],
             ["요청 주체", authText(d)],
             ["컨텍스트 길이 검사", ctx ? `${label(CONTEXT_RESULT, ctx.result)} · 입력 ${ctx.input_tokens ?? "–"}토큰 / 한도 ${ctx.limit ?? "–"}` : "설정 안 됨"],
             ["정책", `${d.policy.policy_id ?? "–"} · 버전 ${d.policy.policy_version ?? "–"}`],
-            ["프로필", d.policy.profile === "zeroday-lab" ? "zeroday-lab (시험 전용)" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
+            ["프로필", d.policy.profile === "zeroday-lab" ? "시험 전용" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
             ["SHA-256", d.policy.sha256, { mono: true }],
             ["적용 규칙", d.decision.rule_id, { mono: true }],
           ]} />
@@ -215,21 +227,21 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
   const auth = useAuth();
   if (!q.data || q.isError) {
     const bounded = q.error instanceof ApiError && q.error.code === "REQUEST_WINDOW_INCOMPLETE";
-    return <DetailPanel
+    return <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
       title="요청 상세"
       subtitle={<span className="mono">{id}</span>}
       onClose={onClose}
       tabs={[{ id: "detail", label: "상세", content: bounded
         ? <p role="status">조회 범위에서 이 요청의 존재 여부를 확인할 수 없습니다.</p>
         : <Query q={q}>{() => null}</Query> }]}
-    />;
+    /></div>;
   }
   const res = q.data;
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const hasDetails = exporter && res.detail_level !== "summary";
   const evidence = hasDetails ? res.evidence ?? [] : [];
   return (
-    <DetailPanel
+    <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
       title="요청 상세"
       subtitle={<span className="mono">{id}</span>}
       onClose={onClose}
@@ -239,7 +251,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
           label: "상세",
           content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} recordedAt={res.row?.recorded_at} canExport={hasDetails && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
         },
-        ...(hasDetails ? [{ id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> }] : []),
+        ...(hasDetails ? [{ id: "raw", label: "원본 기록", content: <Technical title="원본 기록 보기"><JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /></Technical> }] : []),
         ...(hasDetails ? [{
           id: "evidence",
           label: `증거 목록 ${evidence.length}`,
@@ -264,6 +276,6 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
             ),
         }] : []),
       ]}
-    />
+    /></div>
   );
 }

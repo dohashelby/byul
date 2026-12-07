@@ -5,26 +5,13 @@ import { GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
 import { carry } from "../lib/url";
 import { EventWindowNote } from "./runtime/EventWindowNote";
-import { isPolicyDenied } from "./runtime/presentation";
 import { engineText, healthText, ServingStatus, Verification } from "./runtime/ui/DashboardStatus";
 import { EventPanel } from "./runtime/ui/EventPanel";
-import { AttributionBadge, attributionFor, eventTitle, isExample, isImportant, outcomeBadge, sourceText } from "./runtime/ui/eventDisplay";
+import { AttributionBadge, attributionFor, eventResult, RESULT_SERIES, eventTitle, isExample, isImportant, outcomeBadge, sourceText } from "./runtime/ui/eventDisplay";
 import { CopyId, EvidenceBadge, Fold, Panel, RuntimeState, Stat } from "./runtime/ui/Panels";
 import { SeriesPlot } from "./runtime/ui/SeriesPanel";
 import { Toolbar, useRuntimeView, useViewEvents, useViewGpu, useViewOverview, useViewRequests } from "./runtime/ui/ViewControls";
 import s from "./runtime/ui/runtime-ui.module.css";
-
-const series = [
-  { key: "allowed", label: "허용", color: "#7b8da7" },
-  { key: "denied", label: "정책 거부", color: "#1766b9" },
-  { key: "engine_rejected", label: "엔진 거부", color: "#367ec3" },
-  { key: "invalid", label: "입력 오류", color: "#80afd9" },
-  { key: "network", label: "네트워크 정책 차단", color: "#22508b" },
-  { key: "detected", label: "탐지", color: "#d37d31" },
-  { key: "error", label: "오류", color: "#c04442" },
-] as const;
-type TrendKey = (typeof series)[number]["key"];
-const requestKeys: Set<string> = new Set(series.filter((item) => item.key !== "network" && item.key !== "detected").map((item) => item.key));
 
 export function DashboardPage() {
   const view = useRuntimeView();
@@ -40,22 +27,24 @@ export function DashboardPage() {
   const important = erows.filter(isImportant).sort((a, b) =>
     Date.parse(b.occurred_at ?? b.recorded_at) - Date.parse(a.occurred_at ?? a.recorded_at)).slice(0, 5);
   const selected = (events.data?.items ?? []).find((event) => event.event_id === view.params.get("sel"));
-  const link = (path: string, params: Record<string, string> = {}) => `${path}${carry(view.params, params)}`;
+  const link = (path: string, params: Record<string, string> = {}) =>
+    `${path}${carry(view.params, path === "/runtime/events" && !view.env && view.selectedTarget ? { target: view.selectedTarget, ...params } : params)}`;
   const retry = () => { void overview.refetch(); void events.refetch(); void requests.refetch(); void gpu.refetch(); };
 
   const count = (key: string) => qrows.filter((row) => row.outcome === key).length;
-  const network = erows.filter(isPolicyDenied);
-  const detections = erows.filter((e) => e.source === "tetragon" && e.outcome === "detected");
+  const incidentCount = (key: string) => erows.filter((e) => eventResult(e) === key).length;
+  const network = incidentCount("network");
+  const denied = incidentCount("denied");
+  const engineRejected = incidentCount("engine_rejected");
+  const inputErrors = incidentCount("invalid");
+  const blocks = denied + engineRejected + network;
+  const detections = erows.filter((e) => eventResult(e) === "detected");
   const process = detections.filter((e) => ["process_exec", "process_exit"].includes(e.observation?.kind ?? "")).length;
   const files = detections.filter((e) => e.observation?.kind === "file_access").length;
   const attribution = erows.map((e) => ({ e, result: attributionFor(e) })).filter(({ result }) => result != null);
   const countAttribution = (state: string) => attribution.filter(({ result }) => result?.state === state).length;
-  const trend = [
-    ...qrows.filter((row) => requestKeys.has(row.outcome)).map((row) => ({ at: row.recorded_at, key: row.outcome as TrendKey })),
-    ...network.map((e) => ({ at: e.occurred_at ?? e.recorded_at, key: "network" as const })),
-    ...detections.map((e) => ({ at: e.occurred_at ?? e.recorded_at, key: "detected" as const })),
-  ];
-  const chart = bucketize(trend, (row) => row.at, (row) => row.key, series.map((item) => item.key), view.range);
+  const chart = bucketize(erows, (e) => e.recorded_at, eventResult, RESULT_SERIES.map((item) => item.key), view.range);
+  const requestChart = bucketize(qrows, (r) => r.recorded_at, () => "total" as const, ["total"], view.range);
   const attributionChart = bucketize(attribution.filter(({ result }) => result?.state === "sole"), ({ e }) => e.occurred_at ?? e.recorded_at, () => "sole" as const, ["sole"], view.range, chart.size);
   const reasons = new Map<string, number>();
   for (const row of qrows) {
@@ -85,15 +74,14 @@ export function DashboardPage() {
     ...(pending ? [["재검증 대기 확인", "/runtime/revalidation"]] : []),
   ];
   const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
-  const samples = (key?: TrendKey) => chart.buckets.map((bucket) => key ? bucket[key] : series.reduce((value, item) =>
-    value + (requestKeys.has(item.key) ? bucket[item.key] : 0), 0));
+
 
   return <section className={s.surface} aria-label="현황">
     <Toolbar view={view} retry={retry} updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
       targets={[status?.target.target_ref, ...(requests.data?.items ?? []).map((r) => r.target_ref), ...(events.data?.items ?? []).map((e) => e.target_ref)]} />
     <div className={s.grid}>
       <section className={s.status} aria-label="통제·관측 현황">
-        <div>보호 상태 <EvidenceBadge variant={status?.overall === "ok" && !attention.length ? "healthy" : "unknown"}>
+        <div>보호 상태 <EvidenceBadge variant={attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"}>
           {attention.length ? "확인 필요" : status?.overall === "ok" ? "정상" : "미수집"}
         </EvidenceBadge></div>
         <div>대상 <Link to={link("/runtime/target")}>{engineText(status)}</Link><span>{healthText(status)}</span></div>
@@ -114,23 +102,30 @@ export function DashboardPage() {
       </section>
 
       {(requests.isPending && events.isPending) ? <RuntimeState state="loading" /> : <>
-        <Stat title="요청" info="조회 범위의 전체 요청과 허용·처리 오류입니다." value={requests.data ? qrows.length : null}
-          detail={requests.data && `허용 ${count("allowed")} · 오류 ${count("error")}`} samples={samples()} to={link("/runtime/requests")} />
-        <Stat title="막음·입력 오류" secondary={<Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>} info="큰 수치는 정책 거부 건수입니다. 엔진 거부, 입력 오류, 네트워크 정책 차단은 아래에서 각각 셉니다."
-          value={requests.data ? count("denied") : null} tone={count("denied") ? "policy" : undefined} samples={samples("denied")}
-          detail={<>정책 거부 · 엔진 거부 {requests.data ? count("engine_rejected") : "미수집"} · 입력 오류 {requests.data ? count("invalid") : "미수집"} · 네트워크 차단 {events.data ? network.length : "미수집"}</>}
+        <Stat title="요청" info="요청 원장의 전체 행입니다. 사건 추이는 사건 원장에서 집계합니다." valueLabel="전체"
+          value={requests.data ? qrows.length : null} detail={requests.data && `허용 ${count("allowed")} · 오류 ${count("error")}`}
+          samples={requestChart.buckets.map((bucket) => bucket.total)} to={link("/runtime/requests")} />
+        <Stat title="막음" valueLabel="합계" secondary={<Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>}
+          info="사건 원장의 정책 거부, 엔진 거부와 네트워크 정책 차단을 합산합니다."
+          value={events.data ? blocks : null} tone={blocks ? "policy" : undefined}
+          samples={chart.buckets.map((bucket) => bucket.denied + bucket.engine_rejected + bucket.network)}
+          detail={events.data && `정책 거부 ${denied} · 엔진 거부 ${engineRejected} · 네트워크 차단 ${network}`}
           label="차단 내역의 엔진 미전달 요청 보기" to={link("/runtime/blocked", { section: "requests" })} />
-        <Stat title="탐지" info="Tetragon 탐지 이벤트를 세며, 통제 적용 시도는 별도입니다." value={events.data ? detections.length : null}
-          detail={events.data && `프로세스 ${process} · 파일 ${files}`} samples={samples("detected")} tone={detections.length ? "detected" : undefined}
-          to={link("/runtime/events", { outcome: "detected" })} />
-        <Stat title="요청 귀속" info="큰 수치는 단독 귀속입니다. 귀속 판정이 있는 사건만 셉니다."
+        <Stat title="입력 오류" span={4} valueLabel="사건" info="사건 원장의 입력 오류입니다." value={events.data ? inputErrors : null}
+          samples={chart.buckets.map((bucket) => bucket.invalid)} to={link("/runtime/events", { result: "invalid" })} />
+        <Stat title="탐지" valueLabel="합계" info="사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다."
+          value={events.data ? detections.length : null}
+          detail={events.data && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`}
+          samples={chart.buckets.map((bucket) => bucket.detected)} tone={detections.length ? "detected" : undefined}
+          to={link("/runtime/events", { result: "detected" })} />
+        <Stat title="요청 귀속" valueLabel="단독" info="귀속 판정이 있는 사건만 셉니다."
           value={attribution.length ? countAttribution("sole") : null}
-          detail={attribution.length ? `단독 · 후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}
+          detail={attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}
           samples={attributionChart.buckets.map((bucket) => bucket.sole)} to={link("/runtime/events", { source: "tetragon" })} />
       </>}
 
-      {trend.length > chart.untimed && <Panel title="결과별 추이" info="요청 결과와 별도로 관측된 네트워크 정책 차단·탐지 기록입니다. 막대 구간을 드래그하면 기간이 바뀝니다."
-        to={link("/runtime/requests")} span={14}><SeriesPlot {...chart} series={series} onSelect={view.selectRange} height={80} /></Panel>}
+      {erows.length > chart.untimed && <Panel title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."
+        to={link("/runtime/events")} span={14}><SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={180} /></Panel>}
       {top.length > 0 && <Panel title="거부·오류 사유" info="빈도가 높은 사유를 최대 다섯 건 표시합니다." to={link("/runtime/requests")} span={10}>
         <ol className={s.reasons}>{top.map(([reason, total], index) => <li key={reason}><Link to={link("/runtime/requests", { reason })}
           title={GATEWAY_PRE_ENGINE_REASONS.has(reason) ? "엔진에 전달하기 전에 거부된 요청" : undefined}>

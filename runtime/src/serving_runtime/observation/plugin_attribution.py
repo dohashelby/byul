@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from serving_runtime.common.request_ids import validated_sglang_response_rid
+from serving_runtime.common.request_ids import sglang_rid_from_gateway_final, validated_sglang_response_rid
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
 from serving_runtime.observation.audit_health import audit_drop_coverage
@@ -596,7 +596,10 @@ def _gateway_window_candidates(
         )
         if (req_end < gw_start and not is_open) or req_start > gw_end:
             continue
-        final = next((r for r in reversed(rows) if r.get("phase") == "final"), rows[-1])
+        finals = [row for row in rows if row.get("phase") == "final"]
+        final = finals[-1] if finals else rows[-1]
+        response_rids = {sglang_rid_from_gateway_final(row) for row in finals}
+        response_rid = next(iter(response_rids)) if len(response_rids) == 1 else None
         auth = final.get("auth") if isinstance(final.get("auth"), dict) else {}
         principal_id = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else final.get("principal_id")
         delivery = final.get("delivery") if isinstance(final.get("delivery"), dict) else {}
@@ -613,6 +616,7 @@ def _gateway_window_candidates(
                 **({"pod_scope": "unknown"} if unknown_pod else {}),
                 "started_at": req_start.isoformat(),
                 "ended_at": None if is_open else req_end.isoformat(),
+                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
             }
         )
     return candidates
@@ -632,8 +636,13 @@ def _collect_long_stage_hits(
     eng_end: datetime,
     min_stage_duration_ms: float,
     pod: str | None,
-) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    *,
+    all_candidates: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], bool]:
     index = _candidate_index(time_candidates)
+    native_index = index if all_candidates is None else _candidate_index(all_candidates)
+    scoped_ids = {cand["request_id"] for cand in time_candidates}
+    sglang_rid_collision = False
     matched_by_req: dict[str, dict[str, Any]] = {}
     matched_stages: list[dict[str, Any]] = []
     for rec in audit_records:
@@ -653,12 +662,17 @@ def _collect_long_stage_hits(
         else:
             continue
         duration_ms = _span_duration_ms(rec, span_start, span_end)
-        for cand in _resolve_candidates(rec, index):
+        is_sglang = rec.get("engine") == "sglang"
+        matches = _resolve_candidates(rec, native_index if is_sglang else index)
+        for cand in matches:
+            if cand["request_id"] not in scoped_ids:
+                continue
             candidate_uid = (cand.get("pod") or {}).get("pod_uid")
             if candidate_uid and rec.get("pod_uid") != candidate_uid:
                 continue
             if not pod_matches_filter(pod, cand.get("pod"), rec.get("pod_uid")):
                 continue
+            sglang_rid_collision |= is_sglang and len(matches) > 1
             matched_stages.append(
                 {
                     "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
@@ -672,7 +686,7 @@ def _collect_long_stage_hits(
                 }
             )
             matched_by_req.setdefault(cand["request_id"], cand)
-    return matched_by_req, matched_stages
+    return matched_by_req, matched_stages, sglang_rid_collision
 
 
 def _build_latency_verdict(
@@ -683,6 +697,8 @@ def _build_latency_verdict(
     audit_records: list[dict[str, Any]],
     coverage: dict[str, Any],
     eng_start: datetime,
+    *,
+    sglang_rid_collision: bool = False,
 ) -> dict[str, Any]:
     clock_ok = base_result["window"].get("clock_state") == "bounded"
     gap_affected = bool(coverage.get("relay_gap_overlap"))
@@ -690,7 +706,7 @@ def _build_latency_verdict(
     unknown_pod = [row for row in time_candidates if row.get("pod_scope") == "unknown"]
     degraded = degraded or bool(unknown_pod)
     cpu_corrob = any(s["metric"] == "thread_cpu" for s in matched_stages)
-    if len(matched_by_req) == 1 and clock_ok and not degraded and cpu_corrob:
+    if len(matched_by_req) == 1 and clock_ok and not degraded and cpu_corrob and not sglang_rid_collision:
         sole = next(iter(matched_by_req.values()))
         return {
             **base_result,
@@ -704,7 +720,9 @@ def _build_latency_verdict(
         ordered = [matched_by_req[k] for k in sorted(matched_by_req)]
         ordered.extend(row for row in unknown_pod if row["request_id"] not in matched_by_req)
         extra = {}
-        if len(matched_by_req) == 1:
+        if sglang_rid_collision:
+            extra["reason"] = "sglang_rid_collision"
+        elif len(matched_by_req) == 1:
             extra["reason"] = (
                 "clock_unknown" if not clock_ok else
                 ("relay_gap_overlap" if gap_affected else
@@ -772,17 +790,22 @@ def query_stage_latency_window(
             gap_window=gap_window,
         )
     if isinstance(gateway_records, (str, Path)):
-        time_candidates, gateway_coverage = read_gateway_candidates_window(
+        all_candidates, gateway_coverage = read_gateway_candidates_window(
             gateway_records,
             start_dt=gw_start,
             end_dt=gw_end,
-            pod=pod,
             margin_s=opts.gateway_margin_s,
             max_read_bytes=opts.max_read_bytes,
         )
     else:
-        time_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, pod)
+        all_candidates = _gateway_window_candidates(gateway_records, gw_start, gw_end, None)
         gateway_coverage = None
+    time_candidates = [
+        row for row in all_candidates if row.get("pod_scope") == "unknown" or pod_matches_filter(pod, row["pod"])
+    ]
+    if gateway_coverage is not None:
+        gateway_coverage["record_count"] = len(time_candidates)
+    public_candidates = [{k: v for k, v in row.items() if k != "sglang_response_rid"} for row in time_candidates]
     base_result: dict[str, Any] = {
         "window": {
             "start_at": gw_start.isoformat(),
@@ -794,7 +817,7 @@ def query_stage_latency_window(
             "min_stage_duration_ms": min_stage_duration_ms,
             "pod": pod,
         },
-        "time_window_candidates": time_candidates,
+        "time_window_candidates": public_candidates,
         "gateway_coverage": gateway_coverage,
     }
     if engine_audit_path is None or coverage is None:
@@ -802,14 +825,17 @@ def query_stage_latency_window(
             **base_result,
             "verdict": "time_window_only",
             "sole_request": None,
-            "candidates": time_candidates,
+            "candidates": public_candidates,
             "matched_stages": [],
             "coverage": None,
         }
 
-    matched_by_req, matched_stages = _collect_long_stage_hits(
-        audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod
+    matched_by_req, matched_stages, collision = _collect_long_stage_hits(
+        audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod,
+        all_candidates=all_candidates if pod else None,
     )
+    public_matches = {row["request_id"]: row for row in public_candidates if row["request_id"] in matched_by_req}
     return _build_latency_verdict(
-        base_result, time_candidates, matched_by_req, matched_stages, audit_records, coverage, eng_start
+        base_result, public_candidates, public_matches, matched_stages, audit_records, coverage, eng_start,
+        sglang_rid_collision=collision,
     )

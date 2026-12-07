@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from serving_runtime.common.request_ids import sglang_rid_from_gateway_final
 from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit_drop_coverage
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
@@ -545,10 +546,11 @@ def _accumulate_gw_line(
     principal = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else row.get("principal_id")
     delivery = row.get("delivery") if isinstance(row.get("delivery"), dict) else {}
     pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
+    response_rid = sglang_rid_from_gateway_final(row)
     ts_str = ts_raw.decode("ascii")
     entry = acc.get(rid)
     if entry is None:
-        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started"]
+        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started", response_rid]
         return
     entry[6] |= phase == "started"
     if ts_str < entry[0]:
@@ -563,6 +565,10 @@ def _accumulate_gw_line(
         if pod_info is not None:
             entry[4] = pod_info
         if phase == "final":
+            if entry[5] and response_rid != entry[7]:
+                entry[7] = None
+            elif not entry[5]:
+                entry[7] = response_rid
             entry[5] = True
 
 
@@ -696,7 +702,7 @@ def _build_gw_candidates_result(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for rid in sorted(acc):
-        req_start, req_end, upstream, principal, pod_info, final, started = acc[rid]
+        req_start, req_end, upstream, principal, pod_info, final, started, response_rid = acc[rid]
         is_open = started and not final
         unknown_pod = is_open and pod_info is None
         if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso:
@@ -712,6 +718,7 @@ def _build_gw_candidates_result(
                 **({"pod_scope": "unknown"} if unknown_pod else {}),
                 "started_at": req_start,
                 "ended_at": None if is_open else req_end,
+                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
             }
         )
     oldest_b = state["oldest_b"]

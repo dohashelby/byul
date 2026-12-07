@@ -25,3 +25,13 @@ def vllm_gateway_id(upstream_id: str | None) -> str | None:
 def validated_sglang_response_rid(value: object) -> str | None:
     """Return an opaque SGLang response correlation ID."""
     return value if isinstance(value, str) and _HEX_REQUEST_ID.fullmatch(value) else None
+
+
+def sglang_rid_from_gateway_final(record: dict) -> str | None:
+    """Read the native ID only from a confirmed SGLang delivery receipt."""
+    if record.get("phase") != "final" or record.get("backend_kind") != "sglang":
+        return None
+    delivery = record.get("delivery")
+    if isinstance(delivery, dict) and delivery.get("attempted") is True:
+        return validated_sglang_response_rid(delivery.get("sglang_response_rid"))
+    return None

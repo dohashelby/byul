@@ -2,13 +2,14 @@ import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTa
 import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
-import { Badge, EnumBadge, OriginBadge } from "../components/Badges";
+import { Badge, OriginBadge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
 import { FilterBar, FilterSelect, InvalidRows, PageHead, Query, Segmented } from "../components/Misc";
 import { Time, Value } from "../components/Value";
 import { GATEWAY_REASON, REQUEST_RESULT, label } from "../lib/labels";
 import { REQUEST_SERIES } from "../components/StackedBars";
 import { RequestDrawer } from "./runtime/RequestDrawer";
+import { RuntimeOutcomeBadge } from "./runtime/presentation";
 import { ScopeBadges } from "./runtime/parts";
 import { matchesTarget, uniq, useEnvTarget } from "../lib/filters";
 import { inRange } from "../lib/time";
@@ -63,7 +64,7 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       sort: (r) => r.model,
     },
     { id: "max_tokens", header: "max_tokens", cell: (r) => <Value v={r.max_tokens} />, sort: (r) => r.max_tokens, hidden: true },
-    { id: "outcome", header: "결과", cell: (r) => <EnumBadge table={REQUEST_RESULT} value={r.outcome} />, sort: (r) => r.outcome },
+    { id: "outcome", header: "결과", cell: (r) => <RuntimeOutcomeBadge outcome={r.outcome} request />, sort: (r) => r.outcome },
     { id: "reason_code", header: "사유", cell: (r) => label(GATEWAY_REASON, r.reason_code), sort: (r) => r.reason_code },
     { id: "delivery_attempted", header: "엔진 전달", cell: (r) => r.delivery_attempted === true ? "전달" : r.delivery_attempted === false ? "미전달" : "–", sort: (r) => r.delivery_attempted },
     // platform 추가 열(기본 숨김)

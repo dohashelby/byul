@@ -3,19 +3,15 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { Collector } from "../../api/types";
 import { Badge } from "../../components/Badges";
-import { COLLECTOR_STATE, stateTone } from "../../lib/labels";
+import { COLLECTOR_STATE } from "../../lib/labels";
 import { formatLocal } from "../../lib/time";
 import { carry } from "../../lib/url";
+import { RuntimeBadge, runtimeStateBadge } from "./presentation";
 import r from "./runtime.module.css";
 
-/** runtime stateCell: 상태 값을 그대로 보여주는 배지(색은 runtime 규칙). */
 export function StateBadge({ value }: { value: string | null | undefined }) {
-  if (value == null) return <span className="muted">–</span>;
-  return (
-    <Badge tone={stateTone(value)} title={value}>
-      {value}
-    </Badge>
-  );
+  const [text, tone] = runtimeStateBadge(value);
+  return <RuntimeBadge text={text} tone={tone} title={value ?? undefined} />;
 }
 
 /** runtime scopeBadges: 환경·실행 배지. 과거 기록에 없으면 미기록. */

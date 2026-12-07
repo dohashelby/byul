@@ -8,9 +8,10 @@ import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
 import { Query, StateView } from "../../components/Misc";
-import { OriginBadge, EnumBadge } from "../../components/Badges";
+import { OriginBadge } from "../../components/Badges";
 import { Short, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, GATEWAY_REASON, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
+import { RuntimeOutcomeBadge } from "./presentation";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
 import { attributionCountsText, attributionReason, candidateLabel } from "../../lib/tetragonAttribution";
@@ -143,7 +144,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
   return (
     <div className="stack">
       <div className="row wrap" style={{ gap: 8 }}>
-        <EnumBadge table={REQUEST_RESULT} value={d.outcome} />
+        <RuntimeOutcomeBadge outcome={d.outcome} request />
         <OriginBadge origin={d.data_origin} detail={d.origin_detail} />
         {d.policy.profile === "zeroday-lab" && <span className={rt.problem}>시험 전용 정책</span>}
       </div>

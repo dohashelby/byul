@@ -1,3 +1,4 @@
+import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { matchesTarget, useEnvTarget } from "../../lib/filters";
 import { useGlobalFilters } from "../../lib/url";
@@ -32,6 +33,29 @@ function OperatingIdentity({ event }: { event: RuntimeEvent }) {
   return <div className="small muted">
     {identity.state === "confirmed" ? "대상 확인" : identity.state === "conflict" ? "대상 정보 충돌" : identity.state === "ambiguous" ? "대상 후보 중복" : "대상 미확인"}
     {identity.state === "confirmed" && <><br />{pod(event.observation?.pod_namespace ?? null, event.observation?.pod_name ?? null)}<br />커널 PID {String(identity.pid ?? "미확인")}{typeof identity.ns_pid === "number" && ` · 컨테이너 PID ${identity.ns_pid}`} · {String(identity.container_name ?? "미확인")}<br /><span style={{overflowWrap:"anywhere"}}>Pod UID {String(identity.pod_uid ?? "미확인")}</span></>}
+  </div>;
+}
+
+const collectorNames: Record<string, string> = {
+  engine_health: "엔진 상태", engine_info: "엔진 정보", metrics: "엔진 지표",
+  record_retention: "기록 보존", asset_integrity: "모델 파일 검사", engine_audit_health: "엔진 감사 상태",
+  native_receipt_observer: "엔진 수신증", observation_feed_hubble: "Hubble 통신 관측",
+  observation_feed_tetragon: "Tetragon 행위 관측", cache_integrity: "캐시 검사",
+  cilium_policy: "Cilium 정책", target_pods: "대상 Pod",
+};
+
+const collectorError: Record<string, string> = {
+  stale: "최근 수집 기록이 오래됐습니다.", missing: "수집 기록이 누락됐습니다.",
+  disconnected: "수집기에 연결하지 못했습니다.", partial: "일부 기록을 가져오지 못했습니다.",
+  degraded: "수집 범위가 줄었습니다.", error: "기록을 수집하지 못했습니다.",
+};
+
+function CollectorError({ collector, exporter }: { collector: Collector; exporter: boolean }) {
+  const summary = collectorError[collector.state];
+  if (!summary && !collector.last_error) return null;
+  return <div className={["stale", "missing", "error"].includes(collector.state) ? rt.problem : undefined}>
+    <span>{summary ?? "수집기가 최근 오류를 보고했습니다."}</span>
+    {exporter && collector.last_error && <details className="small"><summary>오류 원문</summary><code>{collector.last_error}</code></details>}
   </div>;
 }
 
@@ -154,8 +178,8 @@ function CollectorSummary({ c }: { c: Collector }) {
       `${d.mode === "enforce" ? "삭제 적용" : "보고만(삭제 안 함)"} · ${d.max_age_days ?? "–"}일/${gib(d.max_bytes)} · 현재 ${gib(d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
       d.over_size_limit || d.removable_lines > 0,
     ]);
-    if (d.holds_state === "error") lines.push([`보존 목록 오류: ${d.holds_error} — 삭제하지 않음`, true]);
-    if (d.errors.length) lines.push([`정리 오류: ${d.errors.join(" · ")}`, true]);
+    if (d.holds_state === "error") lines.push(["보존 목록을 읽지 못해 삭제를 건너뛰었습니다.", true]);
+    if (d.errors.length) lines.push([`기록 정리 오류 ${d.errors.length}건`, true]);
     if (d.last_deletion)
       lines.push([
         `최근 정리 ${formatTime(d.last_deletion.ran_at)}: ${d.last_deletion.files
@@ -215,6 +239,8 @@ function parentInfo(e: RuntimeEvent) {
 }
 
 export function RuntimeObservePage() {
+  const auth = useAuth();
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const { sub = "collectors" } = useRouteParams();
   const status = useRuntimeStatus();
   const events = useRuntimeEvents();
@@ -266,12 +292,13 @@ export function RuntimeObservePage() {
                     {res.item.collectors.slice(pagination.start, pagination.end).map((c) => (
                       <tr key={c.source}>
                         <td>
-                          <span className="mono">{c.source}</span>
+                          <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
+                          <div className="mono small muted">{c.source}</div>
                           <CollectorSummary c={c} />
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>
-                        <td>{c.last_error ?? "–"}</td>
+                        <td><CollectorError collector={c} exporter={exporter} /></td>
                         <td>
                           <Badge tone={c.origin_detail === "mock" ? "muted" : "neutral"}>{c.origin_detail === "mock" ? "모의" : c.origin_detail ?? "–"}</Badge>
                         </td>

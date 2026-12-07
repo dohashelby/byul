@@ -1,6 +1,6 @@
 import type { RuntimeEvent } from "../../api/types";
 import { EVENT_SERIES, REQUEST_SERIES } from "../../components/StackedBars";
-import { OUTCOME } from "../../lib/labels";
+import { OUTCOME, REQUEST_RESULT } from "../../lib/labels";
 import styles from "./runtime.module.css";
 
 const colors = {
@@ -21,8 +21,8 @@ export function RuntimeBadge({ text, tone = "neutral", title }: { text: string; 
     style={{ color: colors[tone], borderStyle: tone === "unknown" ? "dashed" : "solid" }}>{text}</span>;
 }
 
-export function RuntimeOutcomeBadge({ outcome }: { outcome: string }) {
-  return <RuntimeBadge text={OUTCOME[outcome]?.label ?? "판정 미기록"} tone={outcomeTone(outcome)} />;
+export function RuntimeOutcomeBadge({ outcome, request = false }: { outcome: string; request?: boolean }) {
+  return <RuntimeBadge text={(request ? REQUEST_RESULT : OUTCOME)[outcome]?.label ?? "판정 미기록"} tone={outcomeTone(outcome)} />;
 }
 
 export const RUNTIME_REQUEST_SERIES = REQUEST_SERIES.map((series) => ({

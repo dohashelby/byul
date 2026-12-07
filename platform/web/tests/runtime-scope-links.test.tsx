@@ -135,5 +135,5 @@ it("엔진 감사 span 누락 수와 관측 저하를 표시한다", async () =>
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   const row = (await screen.findByText("engine_audit_health")).closest("tr")!;
   expect(row.textContent).toContain("누락된 감사 span 3");
-  expect(row.textContent).toContain("degraded");
+  expect(row.textContent).toContain("주의");
 });

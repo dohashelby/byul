@@ -5080,6 +5080,15 @@
             "type": "array",
             "title": "Evidence"
           },
+          "detail_level": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "evidence"
+            ],
+            "title": "Detail Level",
+            "default": "summary"
+          },
           "can_export_evidence": {
             "type": "boolean",
             "title": "Can Export Evidence",

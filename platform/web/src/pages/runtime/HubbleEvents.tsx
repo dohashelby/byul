@@ -1,3 +1,4 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { useRuntimeEvents } from "../../api/hooks";
 import { Badge, OriginBadge } from "../../components/Badges";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
@@ -40,6 +41,7 @@ export function HubbleEvents() {
   }).sort((a, b) => Number(b.observation!.verdict?.toLowerCase() === "dropped") - Number(a.observation!.verdict?.toLowerCase() === "dropped")
     || (Date.parse(b.occurred_at ?? b.recorded_at) || 0) - (Date.parse(a.occurred_at ?? a.recorded_at) || 0));
   const pagination = usePagination(rows.length);
+  const unknown = unknownTargetCount(events.data?.items.filter((event) => event.source === "hubble"), range);
   const selected = all.find((event) => event.event_id === params.get("sel"));
   return <>
     <FilterBar>
@@ -51,6 +53,7 @@ export function HubbleEvents() {
       {(search || verdict) && <button className="btn btn-small btn-ghost" onClick={() => patch({ q: null, verdict: null, sel: null })}>필터 지우기</button>}
     </FilterBar>
     <Query q={events}>{() => <TableCard>
+      <UnknownTargetNotice environment={env} count={unknown} />
       <table className={rt.statusTable}>
         <thead><tr><th>시각</th><th>환경</th><th>출발</th><th>도착</th><th>결과</th><th>사유</th><th>기록</th></tr></thead>
         <tbody>{rows.slice(pagination.start, pagination.end).map((event) => {

@@ -1,3 +1,5 @@
+import { beforeEach as roleBeforeEach, afterEach as roleAfterEach } from "vitest";
+import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { RequestDrawer } from "../src/pages/runtime/RequestDrawer";
@@ -58,7 +60,7 @@ it("네트워크 검색은 Pod·포트를 함께 대조하고 같은 이벤트�
   Object.assign(event.observation!, { dst_pod: null, dst_ip: "192.0.2.10" });
   mockApi({ "/api/runtime/events": { items: [other, event], invalid: [], source: SOURCE } });
   renderAt("/hubble", "/hubble", <HubbleEvents />);
-  await screen.findAllByText("POLICY_DENIED");
+  await screen.findAllByText(/정책 차단 · POLICY_DENIED/);
   fireEvent.change(screen.getByRole("textbox", { name: "네트워크 검색" }), { target: { value: "attack-client 8080" } });
   const table = screen.getByRole("table");
   expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
@@ -98,10 +100,17 @@ it("네트워크 목록은 선택한 기간과 대상 환경만 보여 준다", 
     "/api/environments": { items: [{ doc_id: "demo", target_ref: "demo-engine" }], invalid: [], source: SOURCE },
   });
   renderAt("/hubble?env=demo&period=custom&from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z", "/hubble", <HubbleEvents />);
-  await screen.findByText("POLICY_DENIED");
+  await screen.findByText(/정책 차단 · POLICY_DENIED/);
   expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "기록 보기" }));
   expect(screen.getByText("selected-event")).toBeTruthy();
   expect(screen.queryByText("old-event")).toBeNull();
   expect(screen.queryByText("other-target")).toBeNull();
 });
+
+
+roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
+  id: "fixture-exporter", role: "evidence_exporter", default_password: false,
+  must_change: false, password_change_required: false,
+} }));
+roleAfterEach(() => setFixtureRole({ status: "loading" }));

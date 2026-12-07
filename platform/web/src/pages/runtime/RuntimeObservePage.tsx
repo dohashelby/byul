@@ -1,3 +1,6 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
+import { matchesTarget, useEnvTarget } from "../../lib/filters";
+import { useGlobalFilters } from "../../lib/url";
 import { HubbleEvents } from "./HubbleEvents";
 // 통신·행위 관측. 삭제된 runtime 대시보드 renderCollectors()·collectorSummary()·renderObservations()를 옮겼다.
 import type { ReactNode } from "react";
@@ -212,11 +215,14 @@ export function RuntimeObservePage() {
   const status = useRuntimeStatus();
   const events = useRuntimeEvents();
   const problems = useRuntimeProblems();
+  const { env, targetRef } = useEnvTarget();
+  const { range } = useGlobalFilters();
   const observations = (events.data?.items ?? []).filter((e) => e.observation);
   // Hubble은 DROPPED를 먼저 보여준다.
   const hubbleAll = observations.filter((e) => e.source === "hubble");
   const hubble = [...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() === "dropped"), ...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() !== "dropped")];
-  const tetragon = observations.filter((e) => e.source === "tetragon");
+  const tetragonAll = observations.filter((e) => e.source === "tetragon");
+  const tetragon = tetragonAll.filter((e) => matchesTarget(e.target_ref, env, targetRef));
   const item = status.data?.item;
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
@@ -279,6 +285,7 @@ export function RuntimeObservePage() {
       {sub === "hubble" && <HubbleEvents />}
       {sub === "tetragon" && (
         <TableCard title="프로세스·파일 이벤트 (Tetragon)">
+          <UnknownTargetNotice environment={env} count={unknownTargetCount(tetragonAll, range)} />
           <table className={rt.statusTable}>
             <thead>
               <tr><th>시각</th><th>환경·실행</th><th>종류</th><th>실행 파일·경로</th><th>판정</th><th>단계</th><th>부모 확인</th><th>규칙·행위</th><th>출처</th></tr>

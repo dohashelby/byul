@@ -1,3 +1,5 @@
+import { beforeEach as roleBeforeEach, afterEach as roleAfterEach } from "vitest";
+import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
@@ -340,3 +342,10 @@ describe("차단 내역", () => {
     expect(screen.getByRole("region", { name: "파일 차단 시도" })).toBeTruthy();
   });
 });
+
+
+roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
+  id: "fixture-exporter", role: "evidence_exporter", default_password: false,
+  must_change: false, password_change_required: false,
+} }));
+roleAfterEach(() => setFixtureRole({ status: "loading" }));

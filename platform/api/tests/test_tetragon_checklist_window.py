@@ -44,7 +44,8 @@ def test_events_and_checks_retain_rules_deduplicate_and_sort_busy_journal(tmp_pa
     monkeypatch.setattr(RuntimeClient, "__init__", init)
     state = build_state(Settings(runtime_base_url="http://runtime.test", platform_data_dir=tmp_path / "platform"))
     try:
-        body = events(state)
+        from starlette.requests import Request
+        body = events(Request({"type": "http"}), state)
         assert body["invalid"] == []
         ids = [row["event_id"] for row in body["items"]]
         assert len(ids) == len(set(ids)) == 52

@@ -1713,6 +1713,12 @@ export interface components {
             /** Evidence */
             evidence?: components["schemas"]["EvidenceItem"][];
             /**
+             * Detail Level
+             * @default summary
+             * @enum {string}
+             */
+            detail_level: "summary" | "evidence";
+            /**
              * Can Export Evidence
              * @default true
              */

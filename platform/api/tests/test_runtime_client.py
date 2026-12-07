@@ -238,7 +238,7 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert {e["observation"]["kind"] for e in observed} == {"network_flow", "process_exec", "file_access"}
     assert all(e["observation"] is None for e in gateway)
     flow = next(e for e in observed if e["observation"]["kind"] == "network_flow")
-    assert flow["outcome"] == "observed" and flow["enforcer"] is None and flow["observation"]["dst_port"]
+    assert flow["outcome"] == "observed" and flow["enforcer"] is None and flow["observation"]["dst_port"] is None
 
     status = live_client.get("/api/runtime/status").json()
     assert status["invalid"] is None, status["invalid"]
@@ -262,7 +262,7 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert detail["row"]["outcome"] == "denied"
     d = detail["detail"]
     assert d["decision"]["result"] == "DENIED" and d["delivery"]["attempted"] is False
-    assert [t["phase"] for t in d["timeline"]][-1] == "final"  # 정책 거부는 시작 기록 없이 final 하나
+    assert d["timeline"] == []  # viewer에는 상세 타임라인을 전달하지 않는다
     assert d["evidence_state"] in ("not_received", "unknown")
 
     ev = live_client.get(f"/api/runtime/requests/{EVIDENCE_ID}/evidence")

@@ -103,10 +103,11 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
         "event": event if exporter or event is None else viewer_event(event),
         "event_invalid": event_invalid if exporter or event_invalid is None else viewer_invalid(event_invalid),
         "detail": detail if exporter else viewer_request_detail(detail),
+        "detail_level": "evidence" if exporter and detail and any(detail["native"].values()) else "summary",
         "detail_invalid": detail_invalid if exporter or detail_invalid is None else viewer_invalid(detail_invalid),
         "evidence": evidence_for_refs(state, {f"req:{request_id}"}) if exporter else [],
-        "can_export_evidence": not _export_protected(state) or (
-            state.settings.evidence_export_configured and _is_evidence_exporter(request)
+        "can_export_evidence": exporter and (
+            not _export_protected(state) or state.settings.evidence_export_configured
         ),
         "source": state.source("runtime"),
     }
@@ -120,13 +121,12 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
 def request_evidence(request_id: str, request: Request, state: AppState = Depends(get_state)) -> Response:
     """runtime의 요청 증거 JSON을 내려받는다. 내용은 runtime이 만든 그대로다(본문·자격정보 없음)."""
     protected = _export_protected(state)
-    if protected:
-        if not state.settings.login_enabled:
-            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
-        if not _is_evidence_exporter(request):
-            raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
-        if not state.settings.evidence_export_configured:
-            raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
+    if not state.settings.login_enabled:
+        raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
+    if not _is_evidence_exporter(request):
+        raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
+    if protected and not state.settings.evidence_export_configured:
+        raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
     try:
         body = state.runtime.request_evidence(request_id)
     except RuntimeWindowIncomplete:

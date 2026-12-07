@@ -1597,7 +1597,10 @@ class LiveRuntimeSource:
     def _observation_events(self, *, evidence: bool = False) -> EventBatch:
         def read(params):
             if evidence and self._evidence_client is not None:
-                return self._evidence_client.get("/api/observations/evidence", params)
+                try:
+                    return self._evidence_client.get("/api/observations/evidence", params)
+                except (RuntimeUnauthorized, RuntimeNotFound):
+                    pass
             return self._get("/api/observations", params)
 
         out: list[Any] = []
@@ -1696,7 +1699,10 @@ class LiveRuntimeSource:
             return self.request_detail(request_id)
         if not _REQUEST_ID.fullmatch(request_id):
             raise RuntimeNotFound(request_id)
-        detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
+        try:
+            detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
+        except RuntimeUnauthorized:
+            return self.request_detail(request_id)
         record = pick_gateway_record(detail.get("gateway_records", []))
         return DetailResult(event=gateway_event(record) if record is not None else None,
                             detail=request_detail_doc(detail))

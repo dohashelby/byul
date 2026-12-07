@@ -9,7 +9,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { DetailPanel, KeyValue } from "../components/DetailPanel";
 import { JsonView } from "../components/JsonView";
 import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
-import { ChartCard, TimeBars, eventKey, type EventKey } from "../components/StackedBars";
+import { ChartCard, TimeBars } from "../components/StackedBars";
 import { Short, Time, Value } from "../components/Value";
 import { CATEGORY, OUTCOME, PHASE, SOURCE, label } from "../lib/labels";
 import { countBy, matchesTarget, useEnvTarget } from "../lib/filters";
@@ -17,7 +17,7 @@ import { bucketize, inRange } from "../lib/time";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import p from "./pages.module.css";
 import rt from "./runtime/runtime.module.css";
-import { isPolicyDenied, RuntimeBadge, RuntimeOutcomeBadge, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
+import { isPolicyDenied, RuntimeBadge, RuntimeOutcomeBadge, runtimeEventKey, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { sameEventContext } from "../lib/eventScope";
 import { attributionCountsText, attributionReason, candidateLabel, eventRequestAttribution } from "../lib/tetragonAttribution";
@@ -79,7 +79,7 @@ export function EventsPage() {
     [q.data, range, env, targetRef],
   );
   const rows = inScope.filter((e) => eventMatches(e, filters));
-  const chart = bucketize(rows, (e) => e.recorded_at, (e) => eventKey(e.outcome), EVENT_SERIES.map((x) => x.key), range);
+  const chart = bucketize(rows, (e) => e.recorded_at, runtimeEventKey, EVENT_SERIES.map((x) => x.key), range);
   const current = (q.data?.items ?? []).find((e) => e.event_id === selected) ?? null;
 
   return (
@@ -96,7 +96,7 @@ export function EventsPage() {
               total={rows.length}
               note={`사건${chart.untimed ? ` · 시각 없는 ${chart.untimed}건 제외` : ""} · 구간을 드래그하면 필터`}
             >
-              <TimeBars<EventKey>
+              <TimeBars
                 buckets={chart.buckets}
                 size={chart.size}
                 series={[...EVENT_SERIES]}

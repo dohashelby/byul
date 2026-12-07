@@ -126,7 +126,7 @@ it("구조화된 Hubble 사유 코드와 사유 없음 표시를 구분한다", 
   }));
   mockApi({ "/api/runtime/events": { items: events, invalid: [], source: SOURCE } });
   renderAt("/hubble", "/hubble", <HubbleEvents />);
-  for (const label of ["정책 차단 · POLICY_DENIED", "일반 드롭", "사유 미기록"]) {
+  for (const label of ["정책 차단 · POLICY_DENIED", "기타 드롭", "사유 미기록"]) {
     expect(await screen.findByText(label)).toBeTruthy();
   }
 });

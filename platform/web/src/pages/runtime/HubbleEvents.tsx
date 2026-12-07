@@ -1,3 +1,4 @@
+import { isPolicyDenied, RuntimeBadge } from "./presentation";
 import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { useRuntimeEvents } from "../../api/hooks";
@@ -20,8 +21,7 @@ const verdictLabel = (value: string | null) => value?.toLowerCase() === "dropped
 
 function hubbleReason(reason: string | null | undefined) {
   if (reason === "POLICY_DENIED") return "정책 차단 · POLICY_DENIED";
-  if (reason === "OTHER") return "일반 드롭";
-  return reason ?? "사유 미기록";
+  return reason ? "기타 드롭" : "사유 미기록";
 }
 
 export function HubbleEvents() {
@@ -62,13 +62,14 @@ export function HubbleEvents() {
         <tbody>{rows.slice(pagination.start, pagination.end).map((event) => {
           const o = event.observation!;
           const dropped = o.verdict?.toLowerCase() === "dropped";
-          return <tr key={event.event_id}>
+          const policyDenied = isPolicyDenied(event);
+          return <tr key={event.event_id} className={policyDenied ? rt.policyDeniedRow : undefined}>
             <td>{formatTime(event.occurred_at)}</td>
             <td>{event.scope.environment ?? "확인 안 됨"}</td>
             <td>{pod(o.src_namespace, o.src_pod)}</td>
             <td>{pod(o.dst_namespace, o.dst_pod, o.dst_ip)}<br /><span className="mono small">{o.dst_port ?? "–"}/{o.protocol ?? "–"}</span></td>
-            <td><Badge tone={dropped ? "warn" : "neutral"} title={o.verdict ?? undefined}>{verdictLabel(o.verdict)}</Badge>{o.verdict && <div className="small mono muted">{o.verdict}</div>}</td>
-            <td className="mono">{hubbleReason(o.reason)}</td>
+            <td><RuntimeBadge text={verdictLabel(o.verdict)} tone={policyDenied ? "blocked" : dropped ? "unknown" : "neutral"} title={o.verdict ?? undefined} />{o.verdict && <div className="small mono muted">{o.verdict}</div>}</td>
+            <td>{dropped && <RuntimeBadge text={hubbleReason(o.reason)} tone={policyDenied ? "blocked" : "unknown"} />}</td>
             <td><button className="btn btn-small" onClick={() => patch({ sel: event.event_id })}>기록 보기</button>
               {event.origin_detail === "synthetic" ? <Badge tone="warn">합성</Badge> : event.data_origin !== "MEASURED" ? <OriginBadge origin={event.data_origin} detail={event.origin_detail} /> : null}</td>
           </tr>;

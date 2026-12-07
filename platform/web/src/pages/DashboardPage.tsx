@@ -5,7 +5,7 @@ import { useOverview, useRequests, useRuntimeEvents } from "../api/hooks";
 import { OriginBadge, VerdictBadge } from "../components/Badges";
 import { KeyValue } from "../components/DetailPanel";
 import { MetricCard, Query, StateView, ui } from "../components/Misc";
-import { ChartCard, Donut, TimeBars, eventKey, type EventKey, type RequestKey } from "../components/StackedBars";
+import { ChartCard, Donut, TimeBars, type RequestKey } from "../components/StackedBars";
 import { AREA, GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { matchesTarget, useEnvTarget } from "../lib/filters";
 import { bucketize, inRange } from "../lib/time";
@@ -13,7 +13,7 @@ import { carry, useGlobalFilters } from "../lib/url";
 import p from "./pages.module.css";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import rt from "./runtime/runtime.module.css";
-import { isNetworkDrop, networkDropCounts, RUNTIME_REQUEST_SERIES as REQUEST_SERIES, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
+import { isNetworkDrop, networkDropCounts, RUNTIME_REQUEST_SERIES as REQUEST_SERIES, runtimeEventKey, RUNTIME_EVENT_SERIES as EVENT_SERIES } from "./runtime/presentation";
 import { eventRequestAttribution } from "../lib/tetragonAttribution";
 import { GpuPanel } from "./runtime/GpuPanel";
 
@@ -44,7 +44,7 @@ export function DashboardPage() {
   const totals = reqChart.buckets.map((bucket) => ({
     start: bucket.start, label: bucket.label, total: REQUEST_SERIES.reduce((sum, series) => sum + bucket[series.key], 0),
   }));
-  const evChart = bucketize(observationRows, (e) => e.recorded_at, (e) => eventKey(e.outcome), EVENT_SERIES.map((x) => x.key), range);
+  const evChart = bucketize(observationRows, (e) => e.recorded_at, runtimeEventKey, EVENT_SERIES.map((x) => x.key), range);
   const openRequests = (from: number, to: number) => go("/runtime/requests", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() });
   const reasons = new Map<string, number>();
   for (const r of reqRows) if (["denied", "invalid", "engine_rejected", "error"].includes(r.outcome) && r.reason_code) reasons.set(r.reason_code, (reasons.get(r.reason_code) ?? 0) + 1);
@@ -104,7 +104,7 @@ export function DashboardPage() {
           </ChartCard>
           <ChartCard title="시간별 관측 이벤트">
             <div className={p.chartSubhead}><span className="small muted">관측 이벤트 {observationRows.length}건</span></div>
-            <TimeBars<EventKey> buckets={evChart.buckets} size={evChart.size} series={[...EVENT_SERIES]} onSelectRange={(from, to) => go("/runtime/events", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() })} />
+            <TimeBars buckets={evChart.buckets} size={evChart.size} series={[...EVENT_SERIES]} onSelectRange={(from, to) => go("/runtime/events", { period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() })} />
           </ChartCard>
         </div>
         <div className={p.chartSide}>

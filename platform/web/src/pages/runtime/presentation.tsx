@@ -1,5 +1,5 @@
 import type { RuntimeEvent } from "../../api/types";
-import { EVENT_SERIES, REQUEST_SERIES } from "../../components/StackedBars";
+import { EVENT_SERIES, REQUEST_SERIES, eventKey, type EventKey } from "../../components/StackedBars";
 import { OUTCOME, REQUEST_RESULT } from "../../lib/labels";
 import styles from "./runtime.module.css";
 
@@ -28,9 +28,18 @@ export function RuntimeOutcomeBadge({ outcome, request = false }: { outcome: str
 export const RUNTIME_REQUEST_SERIES = REQUEST_SERIES.map((series) => ({
   ...series, color: colors[outcomeTone(series.key)], pattern: series.key === "unknown",
 }));
-export const RUNTIME_EVENT_SERIES = EVENT_SERIES.map((series) => ({
-  ...series, color: colors[outcomeTone(series.key)],
-}));
+export type RuntimeEventKey = EventKey | "error" | "unknown";
+export const RUNTIME_EVENT_SERIES = [
+  ...EVENT_SERIES.map((series) => ({ ...series, color: colors[outcomeTone(series.key)] })),
+  { key: "error", label: "오류", color: colors.error },
+  { key: "unknown", label: "판정 미기록", color: colors.unknown, pattern: true },
+] as const;
+
+export function runtimeEventKey(event: RuntimeEvent): RuntimeEventKey {
+  if (isPolicyDenied(event)) return "denied";
+  if (event.outcome === "error" || event.outcome === "unknown") return event.outcome;
+  return eventKey(event.outcome);
+}
 
 const states: Record<string, [string, Tone]> = {
   ok: ["정상", "neutral"], stale: ["오래됨", "error"], match: ["일치", "neutral"],

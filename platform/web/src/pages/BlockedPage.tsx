@@ -78,7 +78,7 @@ export function BlockedPage() {
       <Pagination state={pagination} />
     </section>}
     {active === "network" && <section id="blocked-network" className={sectionClass} aria-label="네트워크 차단">
-      <h2>{dropLabel} <button type="button" className={runtimeUi.info} title="Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다." aria-label="네트워크 정책 차단 집계 기준">ⓘ</button></h2>
+      <h2>네트워크 차단 기록 <button type="button" className={runtimeUi.info} title="Hubble이 POLICY_DENIED로 기록한 행만 정책 차단으로 셉니다." aria-label="네트워크 정책 차단 집계 기준">ⓘ</button></h2>
       {rows.network.length ? <table className={p.blockedTable}><thead><tr><th>시각</th>{showWorkloads && <th>출발 → 도착</th>}<th>판정·사유</th><th>자료</th></tr></thead><tbody>
         {rows.network.slice(pagination.start, pagination.end).map((e) => {
           const policyDenied = isPolicyDenied(e);

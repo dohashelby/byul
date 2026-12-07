@@ -305,7 +305,7 @@ describe("차단 내역", () => {
     expect(screen.queryByRole("region", { name: "네트워크 차단" })).toBeNull();
     fireEvent.click(networkTab);
     expect(networkTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("region", { name: "네트워크 차단" }).textContent).toContain("1건");
+    expect(screen.getByRole("region", { name: "네트워크 차단" }).textContent).toContain("네트워크 차단 기록");
     expect(screen.queryByRole("region", { name: "엔진에 전달되지 않은 요청" })).toBeNull();
     fireEvent.click(filesTab);
     expect(filesTab.getAttribute("aria-selected")).toBe("true");

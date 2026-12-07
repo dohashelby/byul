@@ -953,6 +953,10 @@
       "properties": {
         "kind": { "const": "engine_audit_health" },
         "dropped_spans": { "type": ["integer", "null"], "minimum": 0 },
+        "kv_prefix_omitted": { "type": "integer", "minimum": 0 },
+        "kv_resource_omitted": { "type": "integer", "minimum": 0 },
+        "kv_hook_errors": { "type": "integer", "minimum": 0 },
+        "kv_hook_install_errors": { "type": "integer", "minimum": 0 },
         "active_writers": { "type": "integer", "minimum": 0 },
         "unapproved_import_count": { "type": ["integer", "null"], "minimum": 0 },
         "import_coverage_complete": { "type": ["boolean", "null"] }

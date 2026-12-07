@@ -41,6 +41,11 @@ function CollectorSummary({ c }: { c: Collector }) {
       <>누락된 감사 span <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
       c.state === "degraded",
     ]);
+    lines.push([
+      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "관측 없음"} · 자원 누락 {d.kv_resource_omitted ?? "관측 없음"}
+        <br />KV 훅 오류 {d.kv_hook_errors ?? "관측 없음"} · 설치 오류 {d.kv_hook_install_errors ?? "관측 없음"}</>,
+      [d.kv_prefix_omitted, d.kv_resource_omitted, d.kv_hook_errors, d.kv_hook_install_errors].some((count) => (count ?? 0) > 0),
+    ]);
     if (d.unapproved_import_count !== undefined) {
       lines.push([
         <>승인 밖 모듈 적재 <Value v={d.unapproved_import_count} />종{d.import_coverage_complete === false && " · 일부만 집계"}</>,

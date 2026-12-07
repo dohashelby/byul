@@ -481,6 +481,8 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
             "dropped_spans": dropped if item.get("state") in {"ok", "degraded"}
             and type(dropped) is int and dropped >= 0 else None,
             "active_writers": len(_l(value.get("writers"))),
+            **{key: value[key] for key in ('kv_prefix_omitted', 'kv_resource_omitted', 'kv_hook_errors', 'kv_hook_install_errors')
+               if item.get("state") in {"ok", "degraded"} and type(value.get(key)) is int and value[key] >= 0},
             **({k: value[k] for k in ("unapproved_import_count", "import_coverage_complete") if k in value}
                if item.get("state") in {"ok", "degraded"} else {}),
         }

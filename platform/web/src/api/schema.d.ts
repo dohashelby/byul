@@ -3855,6 +3855,10 @@ export interface components {
             /** @constant */
             kind: "engine_audit_health";
             dropped_spans: number | null;
+            kv_prefix_omitted?: number;
+            kv_resource_omitted?: number;
+            kv_hook_errors?: number;
+            kv_hook_install_errors?: number;
             active_writers: number;
             unapproved_import_count?: number | null;
             import_coverage_complete?: boolean | null;

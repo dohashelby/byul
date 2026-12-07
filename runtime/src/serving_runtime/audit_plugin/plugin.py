@@ -137,6 +137,8 @@ class AuditSpanWriter:
         self._first_drop_at: str | None = None
         self._last_drop_at: str | None = None
         self.written_spans = 0
+        if self.engine == "vllm":
+            self.vllm_hook_errors = 0
         self.slot_table: Any = None
         self.memory_sampler: Any = None
         self.dependency_monitor: Any = None
@@ -269,6 +271,10 @@ class AuditSpanWriter:
                 # Keep the last successful timestamp. The reader exposes an
                 # absent or stale heartbeat as unavailable, never as zero.
                 pass
+
+    def note_vllm_hook_error(self) -> None:
+        with self._lock:
+            self.vllm_hook_errors += 1
 
     def ensure_healthy(self) -> None:
         with self._lock:
@@ -487,6 +493,41 @@ def _extract_hook_request_ids(
     return (extracted if isinstance(extracted, str) and extracted else current_request_id()), None
 
 
+_UNOBSERVED_STAGE_INPUT = object()
+
+
+def _vllm_audit_step(
+    writer: AuditSpanWriter, action: Callable[..., Any], /, *args: Any, fallback: Any = None, **kwargs: Any,
+) -> Any:
+    try:
+        return action(*args, **kwargs)
+    except Exception:
+        if writer.runtime_fail_closed:
+            raise
+        writer.note_vllm_hook_error()
+        return fallback
+
+
+def _vllm_stage_inputs(writer, args, kwargs, request_id_extractor, input_extractor, net_key_extractor):
+    _vllm_audit_step(writer, writer.ensure_healthy)
+    req_id, ext_req_id = _vllm_audit_step(
+        writer, _extract_hook_request_ids, request_id_extractor, args, kwargs, fallback=(None, None),
+    )
+    raw_input = (
+        _vllm_audit_step(writer, lambda: input_extractor(*args, **kwargs), fallback=_UNOBSERVED_STAGE_INPUT)
+        if input_extractor is not None else None
+    )
+    if raw_input is _UNOBSERVED_STAGE_INPUT:
+        raw_input, in_bytes, in_hash = None, 0, None
+    else:
+        in_bytes, in_hash = _vllm_audit_step(writer, _digest_input, raw_input, fallback=(0, None))
+    net_key = (
+        _vllm_audit_step(writer, lambda: net_key_extractor(*args, **kwargs))
+        if net_key_extractor is not None else None
+    )
+    return req_id, ext_req_id, raw_input, in_bytes, in_hash, net_key
+
+
 def wrap_sync_stage(
     target: Any,
     attr_name: str,
@@ -506,16 +547,16 @@ def wrap_sync_stage(
 
     @functools.wraps(original)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
-        writer.ensure_healthy()
-        req_id, ext_req_id = _extract_hook_request_ids(request_id_extractor, args, kwargs)
-        raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
-        in_bytes, in_hash = _digest_input(raw_input)
-        net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
+        req_id, ext_req_id, raw_input, in_bytes, in_hash, net_key = _vllm_stage_inputs(
+            writer, args, kwargs, request_id_extractor, input_extractor, net_key_extractor,
+        )
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
         start_cpu = time.thread_time_ns()
         slot_table = writer.slot_table
-        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        slot_idx = (
+            _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
+        )
         if is_lab_inject_enabled():
             # Keep audit-input extraction separate from the LAB marker check.
             lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
@@ -534,11 +575,12 @@ def wrap_sync_stage(
             raise
         finally:
             if slot_table is not None:
-                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+                _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
             end_cpu = time.thread_time_ns()
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
-            writer.write_record(
+            _vllm_audit_step(
+                writer, writer.write_record,
                 AuditSpan(
                     stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
                     start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
@@ -572,15 +614,15 @@ def wrap_async_stage(
 
     @functools.wraps(original)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
-        writer.ensure_healthy()
-        req_id, ext_req_id = _extract_hook_request_ids(request_id_extractor, args, kwargs)
-        raw_input = input_extractor(*args, **kwargs) if input_extractor is not None else None
-        in_bytes, in_hash = _digest_input(raw_input)
-        net_key = net_key_extractor(*args, **kwargs) if net_key_extractor is not None else None
+        req_id, ext_req_id, raw_input, in_bytes, in_hash, net_key = _vllm_stage_inputs(
+            writer, args, kwargs, request_id_extractor, input_extractor, net_key_extractor,
+        )
         start_wall = _utc_iso_now()
         start_mono = time.monotonic_ns()
         slot_table = writer.slot_table
-        slot_idx = slot_table.enter(stage, req_id, ext_req_id) if slot_table is not None else None
+        slot_idx = (
+            _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
+        )
         if is_lab_inject_enabled():
             # Keep audit-input extraction separate from the LAB marker check.
             lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
@@ -604,10 +646,11 @@ def wrap_async_stage(
             raise
         finally:
             if slot_table is not None:
-                slot_table.exit(slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+                _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
             end_mono = time.monotonic_ns()
             end_wall = _utc_iso_now()
-            writer.write_record(
+            _vllm_audit_step(
+                writer, writer.write_record,
                 AuditSpan(
                     stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
                     start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,

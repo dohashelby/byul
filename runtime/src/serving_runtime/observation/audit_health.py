@@ -16,7 +16,7 @@ AUDIT_HEARTBEAT_MAX_BYTES = 256 * 1024
 AUDIT_HEARTBEAT_INTERVAL_S = 5.0
 AUDIT_HEARTBEAT_STALE_S = 30.0
 KV_HEARTBEAT_COUNTERS = ('kv_prefix_omitted', 'kv_resource_omitted', 'kv_hook_errors', 'kv_hook_install_errors')
-AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (*KV_HEARTBEAT_COUNTERS, "sglang_hook_errors")
+AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (*KV_HEARTBEAT_COUNTERS, "sglang_hook_errors", "vllm_hook_errors")
 AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
 AUDIT_SPAN_LOSS_SCHEMA = "runtime-audit-span-loss/1.0"
 

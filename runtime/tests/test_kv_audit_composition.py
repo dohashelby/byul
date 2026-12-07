@@ -229,3 +229,47 @@ def test_disabled_kv_preserves_engine_calls_and_legacy_audit(tmp_path, engine):
     assert record["gateway_request_id"] == "byul-cb-" + "a" * 32
     assert "num_preemptions" not in record
     assert not hasattr(writer, "kv_hook_install_errors")
+
+
+def test_stage_fail_open_coexists_with_both_kv_hooks_and_sglang(tmp_path, monkeypatch, engine):
+    import json
+
+    from serving_runtime.audit_plugin import plugin, sglang_plugin
+    from test_sglang_audit_plugin import _fake_registry, _HookRegistry
+
+    _fake_registry(monkeypatch)
+    vllm_path = tmp_path / "vllm-audit.jsonl"
+    writer = plugin.AuditSpanWriter(vllm_path, options=plugin.WriterOptions(async_write=False))
+    writer.slot_table = install_aux_collectors({
+        "BYUL_AUDIT_SYS_HOOK": "false", "BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S": "0",
+        "BYUL_AUDIT_KV_RESOURCE": "true", "BYUL_AUDIT_KV_PREFIX_REUSE": "true",
+        "BYUL_AUDIT_KV_HMAC_KEY": "61" * 32,
+    }, writer, str(vllm_path), "vllm")
+    def fail(_span):
+        raise RuntimeError("synthetic stage record failure")
+
+    try:
+        sglang_plugin.register(environ={
+            "BYUL_AUDIT_LOG_PATH": str(tmp_path / "sglang-audit.jsonl"), "BYUL_AUDIT_ASYNC_WRITE": "false",
+        })
+        monkeypatch.setattr(plugin, "is_lab_inject_enabled", lambda: False)
+        monkeypatch.setattr(writer, "write_record", fail)
+        scheduler = engine[0]()
+        plugin.wrap_sync_stage(scheduler, "schedule", "tokenize", writer)
+        block = NS(block_id=4, block_hash=None, is_null=False)
+        scheduler.incoming = request("a", block, produce=True)
+        scheduler.schedule()
+        scheduler.incoming = request("b", block)
+        assert scheduler.schedule().blocks == [block]
+        scheduler._free_request(scheduler.incoming)
+        accept = _HookRegistry.hooks[sglang_plugin._ACCEPT_TARGET]
+        assert accept(lambda _self, req: req.rid, object(), NS(rid="c" * 32)) == "c" * 32
+
+        records = [json.loads(line) for line in vllm_path.read_text().splitlines()]
+        assert {"kv_prefix_reuse", "request_resource"} <= {row["record_kind"] for row in records}
+        assert writer.health_status()["vllm_hook_errors"] == 2
+        sglang_status = sglang_plugin._REGISTERED_WRITER.health_status()
+        assert sglang_status["sglang_hook_errors"] == 0 and "vllm_hook_errors" not in sglang_status
+    finally:
+        sglang_plugin.reset_registered_plugin()
+        writer.close()

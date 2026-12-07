@@ -1050,7 +1050,7 @@ function ExtraFieldsEditor({ ctx }: { ctx: FormCtx }) {
   );
 }
 
-export function PolicyForm(props: FormProps<PolicyDoc>) {
+export function PolicyForm(props: FormProps<PolicyDoc> & { canPreview?: boolean }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const setDoc = (d: PolicyDoc) => props.setDoc(normalizePolicy(d));
   const ctx = useCtx({ ...props, setDoc });
@@ -1062,7 +1062,8 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
   const envAnswers = { ...conditionValues(baseEnv ? profileOf(baseEnv) : null), facts: Object.fromEntries(Object.entries(baseEnv?.facts ?? {}).map(([k, f]) => [k, f?.value])) };
   const catalogQuery = useInputCatalog();
   const catalog = catalogQuery.data;
-  const preview = usePolicyInputPreview(doc);
+  const canPreview = props.canPreview ?? true;
+  const preview = usePolicyInputPreview(doc, canPreview);
   ctx.issues = [...ctx.issues, ...(preview.data?.errors ?? []).filter((e) => !ctx.issues.some((old) => old.path === e.path))];
   const policyRevs = useDocRevisions("policies", props.isNew ? null : doc.policy_id);
   const confirmedRev = policyRevs.data?.items.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? null;
@@ -1175,7 +1176,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
         </div>
       </section>
 
-      <PolicyPreparation catalog={catalog} preview={preview.data} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); void preview.refetch(); }} />
+      {canPreview && <PolicyPreparation catalog={catalog} preview={preview.data} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); void preview.refetch(); }} />}
 
       <section id="pol-approval" className="card card-pad stack">
         <h2>승인 조건</h2>

@@ -295,7 +295,7 @@ def test_two_party_approval_and_lab_self_approval(ops, monkeypatch):
     metadata = base64.urlsafe_b64encode(json.dumps({
         "bundle_id": "new", "bundle_sha256": "a" * 64,
     }).encode()).decode()
-    monkeypatch.setattr(operations, "export_bundle", lambda *args, **kwargs: Response(
+    monkeypatch.setattr(operations, "build_bundle_archive", lambda *args, **kwargs: Response(
         b"test bundle", headers={"X-Byul-Bundle-Metadata": metadata},
     ))
     inputs = {
@@ -466,7 +466,7 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
     _save(ops, env, policy)
     response = ops.post(f"/api/policies/{policy['policy_id']}/revisions/1/bundle", json={
         "environment_id": env["environment_id"], "environment_revision": 1,
-        "requested_by_role": "runtime_operator", "bundle_id": "old"})
+        "bundle_id": "old"})
     assert response.status_code == 200, response.text
     root = tmp_path / "bundles"
     root.mkdir()

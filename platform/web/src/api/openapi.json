@@ -1185,7 +1185,7 @@
           "policies"
         ],
         "summary": "Confirm Policy",
-        "description": "저장된 최신 DRAFT 판본을 내용 그대로 CONFIRMED 새 판본으로 남긴다. 승인 기록은 자기 신고다.",
+        "description": "저장된 최신 DRAFT를 승인 세션 계정에 연결한 CONFIRMED 판본으로 남긴다.",
         "operationId": "confirm_policy_api_policies__doc_id__confirm_post",
         "parameters": [
           {
@@ -1218,6 +1218,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Session-owned identity supplied"
+          },
+          "403": {
+            "description": "Role forbidden"
           },
           "409": {
             "content": {
@@ -1287,6 +1293,12 @@
                 "schema": {}
               }
             }
+          },
+          "400": {
+            "description": "Session-owned identity supplied"
+          },
+          "403": {
+            "description": "Role forbidden"
           },
           "422": {
             "description": "Validation Error",
@@ -2002,14 +2014,6 @@
             "minimum": 1.0,
             "title": "Environment Revision"
           },
-          "requested_by_role": {
-            "type": "string",
-            "enum": [
-              "runtime_operator",
-              "policy_operator"
-            ],
-            "title": "Requested By Role"
-          },
           "server_values_override": {
             "anyOf": [
               {
@@ -2037,8 +2041,7 @@
         "type": "object",
         "required": [
           "environment_id",
-          "environment_revision",
-          "requested_by_role"
+          "environment_revision"
         ],
         "title": "BundleExportRequest"
       },
@@ -3623,10 +3626,6 @@
             "type": "integer",
             "title": "Revision"
           },
-          "approved_by": {
-            "type": "string",
-            "title": "Approved By"
-          },
           "allow_unverified_update": {
             "type": "boolean",
             "title": "Allow Unverified Update",
@@ -3635,8 +3634,7 @@
         },
         "type": "object",
         "required": [
-          "revision",
-          "approved_by"
+          "revision"
         ],
         "title": "PolicyConfirm"
       },

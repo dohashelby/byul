@@ -10,6 +10,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, WithJsonSchema, model_serializer
 
+from .auth import SessionAttributedBody
+
 
 def _contract(name: str) -> Any:
     # OpenAPI를 만들 때 main.custom_openapi가 이 표식을 계약 스키마 $ref로 바꾼다.
@@ -443,9 +445,8 @@ class EnvironmentSaved(BaseModel):
     warnings: list[FieldIssue]
 
 
-class PolicyConfirm(BaseModel):
+class PolicyConfirm(SessionAttributedBody):
     revision: int
-    approved_by: str
     allow_unverified_update: bool = Field(default=False, strict=True)
 
 

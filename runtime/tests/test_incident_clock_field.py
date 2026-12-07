@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from serving_runtime.cli import main
-from serving_runtime.enforcement.attribution import snapshot_clock_resolver
+from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
 from serving_runtime.observation.request_attribution import project_request_attribution
 from serving_runtime.observation.request_attribution import attribute_incident_window
 from serving_runtime.observation.store import JsonlStore

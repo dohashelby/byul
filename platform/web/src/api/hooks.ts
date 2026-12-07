@@ -33,7 +33,8 @@ const enc = encodeURIComponent;
 
 export const useInputCatalog = () => useQuery({ queryKey: ["inputs", "catalog"], queryFn: () => getJson<InputCatalog>("/api/inputs/catalog") });
 
-export const usePolicyInputPreview = (document: PolicyDoc) => useQuery({
+export const usePolicyInputPreview = (document: PolicyDoc, enabled = true) => useQuery({
+  enabled,
   queryKey: ["inputs", "policy-preview", document],
   queryFn: () => postJson<PolicyInputPreview>("/api/inputs/policy-preview", { document }),
   placeholderData: undefined,
@@ -135,7 +136,7 @@ export function useSavePolicy() {
 export function useConfirmPolicy(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { revision: number; approved_by: string; allow_unverified_update: boolean }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
+    mutationFn: (body: { revision: number; allow_unverified_update: boolean }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }

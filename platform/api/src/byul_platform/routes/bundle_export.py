@@ -11,13 +11,14 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from ..auth import SessionAttributedBody, require_policy_writer
 from ..contracts import canonical_sha256
 from ..state import AppState, get_state
 from .documents import _get, _reject
@@ -25,10 +26,9 @@ from .documents import _get, _reject
 router = APIRouter(prefix="/api", tags=["policies"])
 
 
-class BundleExportRequest(BaseModel):
+class BundleExportRequest(SessionAttributedBody):
     environment_id: str
     environment_revision: int = Field(ge=1)
-    requested_by_role: Literal["runtime_operator", "policy_operator"]
     server_values_override: dict[str, Any] | None = None
     bundle_id: str | None = None
 
@@ -94,9 +94,16 @@ def _json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-@router.post("/policies/{doc_id}/revisions/{revision}/bundle")
+@router.post("/policies/{doc_id}/revisions/{revision}/bundle",
+             responses={400: {"description": "Session-owned identity supplied"}, 403: {"description": "Role forbidden"}})
 def export_bundle(doc_id: str, revision: int, body: BundleExportRequest,
+                  actor: dict[str, str] = Depends(require_policy_writer),
                   state: AppState = Depends(get_state)) -> Response:
+    return build_bundle_archive(doc_id, revision, body, state, requested_by_role=actor["role"])
+
+
+def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
+                         state: AppState, *, requested_by_role: str) -> Response:
     policy = _get(state.policies, doc_id, revision)
     if policy.status != "CONFIRMED" or policy.document.get("status") != "CONFIRMED":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "CONFIRMED 판본만 내보낼 수 있습니다"}], 409)
@@ -167,7 +174,7 @@ def export_bundle(doc_id: str, revision: int, body: BundleExportRequest,
                     "files": files, "environment": {"id": body.environment_id, "revision": body.environment_revision,
                     "sha256": environment.sha256}, "server_values_source": "human_input" if override_paths else "environment_revision",
                     "human_input_paths": override_paths}
-        record = {**metadata, "requested_by_role": body.requested_by_role,
+        record = {**metadata, "requested_by_role": requested_by_role,
                   "created_at": datetime.now(UTC).isoformat(), "policy": {"id": doc_id, "revision": revision}}
         audit_dir = state.policies.dir.parent / "bundle_exports"
         audit_dir.mkdir(parents=True, exist_ok=True)

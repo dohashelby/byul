@@ -73,7 +73,7 @@ from serving_runtime.observation.query import QueryService
 from serving_runtime.gateway.relay import Relay
 from serving_runtime.observation.retention import RecordRetention
 from serving_runtime.policy.revalidation import RevalidationRequests
-from serving_runtime.enforcement.attribution import snapshot_clock_resolver
+from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
 from serving_runtime.gateway.fair_queue import FairSlotPool
 from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords

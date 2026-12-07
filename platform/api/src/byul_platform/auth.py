@@ -16,9 +16,9 @@ import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette._utils import get_route_path
 
 from .accounts import AccountError, AccountStore, utcnow
@@ -56,11 +56,12 @@ class AuthService:
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     # ------------------------------------------------------------ audit
-    def audit(self, event: str, *, username: str | None = None, ok: bool = True, code: str | None = None) -> None:
+    def audit(self, event: str, *, username: str | None = None, ok: bool = True,
+              code: str | None = None, **context: Any) -> None:
         self.audit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(self.audit_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as output:
-            output.write(json.dumps({"at": utcnow(), "event": event, "username": username, "ok": ok, "code": code},
+            output.write(json.dumps({"at": utcnow(), "event": event, "username": username, "ok": ok, "code": code, **context},
                                     ensure_ascii=False) + "\n")
 
     # ------------------------------------------------------------ lockout
@@ -171,6 +172,38 @@ def gate(service: AuthService, request: Request) -> JSONResponse | None:
         return deny(403, "PASSWORD_CHANGE_REQUIRED", "비밀번호를 먼저 바꿔야 합니다")
     request.state.account = account
     return None
+
+
+def require_roles(request: Request, roles: frozenset[str]) -> dict[str, str]:
+    if not request.app.state.byul.settings.login_enabled:
+        return {"id": "local-development", "role": "login_disabled"}
+    account = getattr(request.state, "account", None)
+    if account is not None and account["role"] in roles:
+        return {"id": account["id"], "role": account["role"]}
+    if account is not None:
+        request.app.state.auth.audit(
+            "write_denied", username=account["id"], role=account["role"], ok=False,
+            code="ROLE_FORBIDDEN", route=request.scope["route"].path,
+        )
+    raise HTTPException(403, detail={"code": "ROLE_FORBIDDEN", "message": "이 작업을 수행할 권한이 없습니다"})
+
+
+POLICY_WRITERS = frozenset({"admin", "approver"})
+
+
+def require_policy_writer(request: Request) -> dict[str, str]:
+    return require_roles(request, POLICY_WRITERS)
+
+
+class SessionAttributedBody(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_client_actor(cls, values: Any) -> Any:
+        if isinstance(values, dict) and {"approved_by", "approved_by_role", "requested_by_role"}.intersection(values):
+            raise HTTPException(400, detail={
+                "code": "SERVER_OWNED_IDENTITY", "message": "승인자와 요청 역할은 세션에서 기록합니다",
+            })
+        return values
 
 
 # ------------------------------------------------------------ routes

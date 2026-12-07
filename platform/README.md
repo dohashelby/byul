@@ -54,7 +54,7 @@ runtime 기록은 `platform/.runtime-data`에 쌓인다(git 제외). 조회 보�
 | `BYUL_PLATFORM_PORT` | 포트 | `8700` |
 | `BYUL_ACCOUNTS_FILE` | 로그인 계정 파일(0600). 처음 실행 때 `admin`/`admin`을 만든다 | `PLATFORM_DATA_DIR/accounts/accounts.json`, 그것도 없으면 임시 폴더(종료 시 삭제) |
 | `BYUL_REQUIRE_PASSWORD_CHANGE` | `1`이면 변경이 필요한 계정은 비밀번호를 바꾸기 전에 다른 API를 못 쓴다 | 끔(개발 중) |
-| `BYUL_LOGIN_DISABLED` | `1`이면 로그인을 끈다(이전 동작, 개발용) | 로그인 켬 |
+| `BYUL_LOGIN_DISABLED` | `1`이면 로그인으로 보호하는 모든 쓰기가 열린다. 개발용으로만 사용한다 | 로그인 켬 |
 | `BYUL_SESSION_IDLE_SECONDS` / `BYUL_SESSION_MAX_SECONDS` | 세션 미사용 만료 / 최대 유지 | 7200 / 43200 |
 | `BYUL_COOKIE_SECURE` | `1`이면 세션 쿠키에 Secure를 항상 붙인다(HTTPS 앞단 프록시 뒤) | HTTPS 요청일 때만 |
 

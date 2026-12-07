@@ -11,11 +11,11 @@ from unittest import TestCase
 
 import jsonschema
 
+from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
 from serving_runtime.enforcement.attribution import (
     CLOCK_MAX_DRIFT_PPM,
     CLOCK_SAMPLE_SCHEMA,
     resolve_clock_sample,
-    snapshot_clock_resolver,
 )
 from serving_runtime.observation.query import QueryService
 from tools.tetragon_identities import IdentityCollector

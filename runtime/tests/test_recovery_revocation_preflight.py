@@ -23,7 +23,7 @@ def approved(tmp_path, monkeypatch):
 
     def stat_with_deployed_owner(fd):
         info = actual_fstat(fd)
-        return SimpleNamespace(st_uid=0, st_gid=10000, st_mode=info.st_mode)
+        return SimpleNamespace(st_uid=0, st_gid=10000, st_mode=info.st_mode, st_size=info.st_size)
 
     monkeypatch.setattr(preflight.os, "fstat", stat_with_deployed_owner)
     monkeypatch.setattr(preflight.os, "geteuid", lambda: 10000)

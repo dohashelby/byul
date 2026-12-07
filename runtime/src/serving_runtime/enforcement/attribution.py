@@ -265,38 +265,6 @@ def resolve_clock_sample(index, *, node, at, session=None):
     return bridged, resolution
 
 
-def snapshot_clock_resolver(path, context_supplier, *, cache_s=1.0, monotonic=None, session=None, archived=False):
-    """Return ``resolve(node, at)`` that reads clock samples from the identity snapshot.
-
-    Used at query time for events collected before a later sample could
-    bracket them. The snapshot is the same configured, validated file the
-    collector reads; nothing from the raw event is trusted.
-    """
-    import threading
-    import time
-
-    from .clock_history import read_clock_snapshot, resolve_snapshot_clock
-
-    monotonic = monotonic or time.monotonic
-    lock = threading.Lock()
-    cache = {"read_at": None, "index": None, "context": None}
-
-    def resolve(node, at):
-        context = context_supplier()
-        if not isinstance(context, str) or not context:
-            return None, {"node_samples": 0, "derivation": None, "reason": "identity_context_unavailable", "rejections": {}}
-        with lock:
-            now = monotonic()
-            if cache["read_at"] is None or now - cache["read_at"] > cache_s or cache["context"] != context:
-                cache.update(read_at=now, index=read_clock_snapshot(path, context=context, archived=archived), context=context)
-            index = cache["index"]
-        if index.get("state") != "ok" and not index.get("clock_history"):
-            return None, {"node_samples": 0, "derivation": None, "reason": "identity_snapshot_unavailable", "rejections": {}}
-        return resolve_snapshot_clock(index, node=node, at=at, session=session)
-
-    return resolve
-
-
 def _identity_clock_sample(index, *, node, at):
     # Only configured identity snapshots contribute clock evidence. The raw
     # Tetragon record may contain arbitrary metadata and is never consulted.

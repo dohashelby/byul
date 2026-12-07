@@ -675,14 +675,15 @@ def isolated(
                     }
                 )
         from byul_platform.sources.runtime import record_from_request_summary, gateway_event
+        from byul_platform.viewer_projection import viewer_event
         from serving_runtime.observation.incident_summary import request_view_summary
         from serving_runtime.observation.query import QueryService
 
         final_records, final_corrupt = store.read_all()
         expected_events = {
-            "req:" + row["request_id"]: gateway_event(record_from_request_summary(
+            "req:" + row["request_id"]: viewer_event(gateway_event(record_from_request_summary(
                 request_view_summary(QueryService._request_view(row["request_id"], [row]))
-            )) for row in final_records if row.get("phase") == "final"
+            ))) for row in final_records if row.get("phase") == "final"
         }
         if final_corrupt or len(expected_events) != fixture_count:
             raise ValueError("isolated final request fixture is incomplete")

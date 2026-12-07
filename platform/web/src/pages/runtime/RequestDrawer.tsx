@@ -1,3 +1,4 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { Technical } from "./ui/RuntimeChrome";
 import { ResultBadge, ruleText } from "./ui/eventDisplay";
@@ -12,7 +13,6 @@ import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
 
-import { OriginBadge } from "../../components/Badges";
 import { Short, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";

@@ -1,3 +1,4 @@
+import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { EvidenceBadge } from "./runtime/ui/Panels";
 import { ruleText } from "./runtime/ui/eventDisplay";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
@@ -7,7 +8,6 @@ import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useRequests, useRuntimeEvents } from "../api/hooks";
 import type { RequestRow, RuntimeEvent } from "../api/types";
-import { OriginBadge } from "../components/Badges";
 
 import { Pagination, usePagination } from "../components/Pagination";
 import { Time } from "../components/Value";

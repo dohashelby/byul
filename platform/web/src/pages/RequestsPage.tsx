@@ -1,3 +1,4 @@
+import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { ResultBadge, ruleText } from "./runtime/ui/eventDisplay";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
@@ -5,7 +6,7 @@ import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTa
 import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
-import { Badge, OriginBadge } from "../components/Badges";
+import { Badge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
 import { FilterBar, FilterSelect, InvalidRows, PageHead, Segmented } from "../components/Misc";
 import { Time, Value } from "../components/Value";
@@ -55,7 +56,7 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       header: "모델",
       cell: (r) => (
         <>
-          <Value v={r.model} />
+          {r.model && <Value v={r.model} />}
           {r.stream && (
             <span style={{ marginLeft: 6 }}>
               <Badge tone="muted">stream</Badge>
@@ -65,12 +66,12 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       ),
       sort: (r) => r.model,
     },
-    { id: "max_tokens", header: "최대 출력 토큰", cell: (r) => <Value v={r.max_tokens} />, sort: (r) => r.max_tokens, hidden: true },
+    { id: "max_tokens", header: "최대 출력 토큰", cell: (r) => r.max_tokens != null ? <Value v={r.max_tokens} /> : null, sort: (r) => r.max_tokens, hidden: true },
     { id: "outcome", header: "결과", cell: (r) => <ResultBadge outcome={r.outcome} />, sort: (r) => r.outcome },
     { id: "reason_code", header: "사유", cell: (r) => r.reason_code ? ruleText(r.reason_code) : null, sort: (r) => r.reason_code },
     { id: "delivery_attempted", header: "엔진 전달", cell: (r) => r.delivery_attempted === true ? "전달" : r.delivery_attempted === false ? "미전달" : "–", sort: (r) => r.delivery_attempted },
     // platform 추가 열(기본 숨김)
-    { id: "http_status", header: "HTTP", cell: (r) => <Value v={r.http_status} />, sort: (r) => r.http_status },
+    { id: "http_status", header: "HTTP", cell: (r) => r.http_status != null ? <Value v={r.http_status} /> : null, sort: (r) => r.http_status },
     { id: "engine_http_status", header: "엔진 HTTP", cell: (r) => <Value v={r.engine_http_status} />, sort: (r) => r.engine_http_status, hidden: true },
     { id: "backend_kind", header: "백엔드", cell: (r) => <Value v={r.backend_kind} />, sort: (r) => r.backend_kind, hidden: true },
     { id: "data_origin", header: "자료 등급", cell: (r) => <OriginBadge origin={r.data_origin} detail={r.origin_detail} />, sort: (r) => r.data_origin, hidden: true },

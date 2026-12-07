@@ -1,10 +1,11 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { ModeRequests } from "../RuntimeOperations";
 import { useTetragonStatus } from "../../api/hooks";
 import type { TetragonVerification } from "../../api/types";
-import { Badge, OriginBadge } from "../../components/Badges";
+import { Badge } from "../../components/Badges";
 import { PageHead } from "../../components/Misc";
 import { Subtabs, TableCard, formatTime, rt } from "./parts";
 

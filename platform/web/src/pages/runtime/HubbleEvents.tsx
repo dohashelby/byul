@@ -1,3 +1,4 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import { ResultBadge } from "./ui/eventDisplay";
 import { Technical } from "./ui/RuntimeChrome";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
@@ -5,7 +6,6 @@ import { isPolicyDenied, RuntimeBadge } from "./presentation";
 import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { useRuntimeEvents } from "../../api/hooks";
-import { Badge, OriginBadge } from "../../components/Badges";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
 import { FilterBar, FilterSelect } from "../../components/Misc";
@@ -46,6 +46,11 @@ export function HubbleEvents() {
     return (!verdict || o.verdict?.toLowerCase() === verdict) && terms.every((term) => text.includes(term));
   }).sort((a, b) => Number(b.observation!.verdict?.toLowerCase() === "dropped") - Number(a.observation!.verdict?.toLowerCase() === "dropped")
     || (Date.parse(b.occurred_at ?? b.recorded_at) || 0) - (Date.parse(a.occurred_at ?? a.recorded_at) || 0));
+  const paginatedSources = rows.some((event) => event.observation?.src_pod);
+  const paginatedDestinations = rows.some((event) => {
+    const observation = event.observation;
+    return observation && (observation.dst_pod || observation.dst_ip || observation.dst_port != null || observation.protocol);
+  });
   const pagination = usePagination(rows.length);
   const unknown = unknownTargetCount(events.data?.items.filter((event) => event.source === "hubble"), range);
   const selected = all.find((event) => event.event_id === params.get("sel"));
@@ -61,7 +66,7 @@ export function HubbleEvents() {
     <Query q={events}>{() => <TableCard>
       <UnknownTargetNotice environment={env} count={unknown} />
       <table className={rt.statusTable}>
-        <thead><tr><th>시각</th><th>환경</th><th>출발</th><th>도착</th><th>결과</th><th>사유</th><th>기록</th></tr></thead>
+        <thead><tr><th>시각</th><th>환경</th>{paginatedSources && <th>출발</th>}{paginatedDestinations && <th>도착</th>}<th>결과</th><th>사유</th><th>기록</th></tr></thead>
         <tbody>{rows.slice(pagination.start, pagination.end).map((event) => {
           const o = event.observation!;
           const dropped = o.verdict?.toLowerCase() === "dropped";
@@ -69,12 +74,13 @@ export function HubbleEvents() {
           return <tr key={event.event_id} className={policyDenied ? rt.policyDeniedRow : undefined}>
             <td>{formatTime(event.occurred_at)}</td>
             <td>{event.scope.environment ?? "확인 안 됨"}</td>
-            <td>{pod(o.src_namespace, o.src_pod)}</td>
-            <td>{pod(o.dst_namespace, o.dst_pod, o.dst_ip)}<br /><span className="mono small">{o.dst_port ?? "–"}/{o.protocol ?? "–"}</span></td>
+            {paginatedSources && <td>{o.src_pod && pod(o.src_namespace, o.src_pod)}</td>}
+            {paginatedDestinations && <td>{(o.dst_pod || o.dst_ip) && pod(o.dst_namespace, o.dst_pod, o.dst_ip)}
+              {(o.dst_port != null || o.protocol) && <div className="small">{[o.dst_port, o.protocol].filter((field) => field != null).join(" / ")}</div>}</td>}
             <td><RuntimeBadge text={verdictLabel(o.verdict)} tone={policyDenied ? "blocked" : dropped ? "unknown" : "neutral"} title={o.verdict ?? undefined} /></td>
             <td>{dropped && policyDenied ? <ResultBadge outcome="network" /> : <RuntimeBadge text={hubbleReason(o.reason)} tone="unknown" />}</td>
             <td><button className="btn btn-small" onClick={() => patch({ sel: event.event_id })}>기록 보기</button>
-              {event.origin_detail === "synthetic" ? <Badge tone="warn">합성</Badge> : event.data_origin !== "MEASURED" ? <OriginBadge origin={event.data_origin} detail={event.origin_detail} /> : null}</td>
+              {event.data_origin !== "MEASURED" && <OriginBadge origin={event.data_origin} detail={event.origin_detail} />}</td>
           </tr>;
         })}</tbody>
       </table>

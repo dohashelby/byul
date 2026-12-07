@@ -76,7 +76,7 @@ export function DashboardPage() {
   const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
 
 
-  return <section className={s.surface} aria-label="현황">
+  return <section className={`${s.surface} ${s.dashboard}`} aria-label="현황">
     <Toolbar view={view} retry={retry} updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
       targets={[status?.target.target_ref, ...(requests.data?.items ?? []).map((r) => r.target_ref), ...(events.data?.items ?? []).map((e) => e.target_ref)]} />
     <div className={s.grid}>

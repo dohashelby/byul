@@ -133,3 +133,9 @@
 .panel:has(.eventTable) {position:relative}
 .eventTable > :global(.stack) > :global(.row) {position:absolute; right:8px; top:4px; z-index:3}
 .eventTable > :global(.stack) > :global(.row) button {padding-block:2px}
+
+.dashboard .toolbar {margin-bottom:0}
+.dashboard .statLink {min-height:62px}
+.dashboard .panelBody {padding-block:2px}
+.dashboard .panelHead {min-height:30px;padding-block:3px}
+.dashboard .spark {height:10px}

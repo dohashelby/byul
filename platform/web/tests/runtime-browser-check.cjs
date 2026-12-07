@@ -81,7 +81,11 @@ async function visit(page,name,path,role,width,theme) {
       .evaluate((chart) => Math.round(chart.getBoundingClientRect().height * window.devicePixelRatio))
     : null;
   if (width === 1920 && chartHeight !== null && chartHeight < 220) throw Error('발표용 차트 높이 미달');
-  audit.push({name,role,width,theme,violations,emptyPanels,chartHeight});
+  const recentBottom = name === '현황'
+    ? await page.getByRole('heading', { name: '최근 중요 사건' }).locator('xpath=ancestor::article')
+      .evaluate((panel) => Math.round(panel.getBoundingClientRect().bottom * window.devicePixelRatio))
+    : null;
+  audit.push({ name, role, width, theme, violations, emptyPanels, chartHeight, recentBottom });
   if(mode==='audit') return;
   const file=[role,name,width,theme].join('_')+'.png';
   await page.screenshot({path:join(dest,file),animations:'disabled',timeout:12000});

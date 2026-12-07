@@ -1,3 +1,4 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import { Panel } from "./ui/Panels";
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
@@ -6,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { usePhaseTimeline, useRuntimeEvents } from "../../api/hooks";
 import type { PhaseTimelineResponse, RuntimeEvent } from "../../api/types";
-import { OriginBadge, Badge } from "../../components/Badges";
+import { Badge } from "../../components/Badges";
 import { Legend, PageHead } from "../../components/Misc";
 import { alertSeverity, EXEC_VERDICT, PARENT_CHECK, PHASE, SEVERITY_ORDER } from "../../lib/labels";
 import { formatTime, Subtabs } from "./parts";

@@ -36,9 +36,9 @@ export function ScopeBadges({ environment, runId }: { environment: string | null
 
 /** runtime observationBadge: 합성·실제·미확인. */
 export function ObservationOriginBadge({ origin }: { origin: string | null | undefined }) {
-  if (origin === "synthetic") return <Badge tone="warn">합성</Badge>;
-  if (origin === "real") return <Badge tone="neutral">실제</Badge>;
-  return <Badge tone="muted">{origin ?? "미확인"}</Badge>;
+  if (origin === "synthetic" || origin === "mock") return <EvidenceBadge variant="example">예시</EvidenceBadge>;
+  if (origin === "real") return <EvidenceBadge variant="allowed">실측</EvidenceBadge>;
+  return origin ? <EvidenceBadge variant="unknown">출처 확인 안 됨</EvidenceBadge> : null;
 }
 
 export function formatTime(iso: string | null | undefined): string {

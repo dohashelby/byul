@@ -33,5 +33,6 @@ export function Technical({ children, title = "기술 정보" }: { children: Rea
 export function RuntimeOrigin({ origin, detail }: { origin: string | null | undefined; detail?: string | null }) {
   if (origin === "EXAMPLE" || detail === "synthetic" || detail === "mock") return <EvidenceBadge variant="example">예시</EvidenceBadge>;
   if (origin === "MEASURED") return <EvidenceBadge variant="allowed">실측</EvidenceBadge>;
+  if (origin === "DECLARED") return <EvidenceBadge variant="allowed">신고</EvidenceBadge>;
   return origin ? <EvidenceBadge variant="unknown">출처 확인 안 됨</EvidenceBadge> : null;
 }

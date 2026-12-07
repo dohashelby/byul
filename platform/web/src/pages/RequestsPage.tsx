@@ -1,3 +1,4 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
@@ -138,6 +139,7 @@ export function RequestsPage() {
 
   return (
     <div className="page">
+      <UnknownTargetNotice environment={env} count={unknownTargetCount(q.data?.items, range)} />
       <PageHead title="요청 목록">
         <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
       </PageHead>

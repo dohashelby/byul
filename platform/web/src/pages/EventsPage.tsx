@@ -1,3 +1,4 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useAuth } from "../api/auth";
 import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -81,6 +82,7 @@ export function EventsPage() {
 
   return (
     <div className="page">
+      <UnknownTargetNotice environment={env} count={unknownTargetCount(q.data?.items, range)} />
       <Query q={q}>
         {(data) => (
           <>

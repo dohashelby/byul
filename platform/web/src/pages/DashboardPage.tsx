@@ -1,3 +1,4 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useOverview, useRequests, useRuntimeEvents } from "../api/hooks";
@@ -57,6 +58,7 @@ export function DashboardPage() {
     if (collectorProblems) attention.push({ label: `수집기 ${collectorProblems}개 확인 필요`, path: "/runtime/observe/collectors" });
     if (o.open_revalidation) attention.push({ label: `재검증 대기 ${o.open_revalidation}건`, path: "/runtime/revalidation" });
     return <>
+      <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
       {(requests.isError || events.isError) && <StateView kind="disconnected" detail="실시간 관측에 문제가 있어 일부 집계가 빠졌을 수 있습니다. 수집 상태를 확인해 주세요." />}
       {requestPartial && <p className="notice" aria-label="대시보드 집계 범위">선택한 기간·환경·대상의 요청 이력 중 일부만 조회했습니다. 표시된 건수는 확인된 최소 건수입니다.</p>}
       <EventWindowNote data={events.data} />

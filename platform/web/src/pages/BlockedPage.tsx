@@ -1,3 +1,4 @@
+import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useRequests, useRuntimeEvents } from "../api/hooks";
@@ -42,6 +43,7 @@ export function BlockedPage() {
   const sectionClass = `card card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
   return <div className="page"><Query q={requests}>{() => <Query q={events}>{() => <>
+      <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
     <div className={`${ui.cardTabs} ${p.blockedTabs}`} role="tablist" aria-label="차단 내역 구역">
       {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", "네트워크 차단", rows.network.length], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
         <button key={id} type="button" role="tab" className={ui.cardTab} aria-selected={active === id} aria-controls={`blocked-${id}`} onClick={() => patch({ section: id, page: null })}>{label} {count}건</button>

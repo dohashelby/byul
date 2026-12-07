@@ -1465,16 +1465,23 @@ class LiveRuntimeSource:
     def __init__(
         self, client: RuntimeClient, base_url: str, cache_ttl: float = 2.5, *,
         evidence_client: RuntimeClient | None = None, protect_evidence_export: bool = False,
+        target_ref: str | None = None,
     ) -> None:
         self.client = client
         self._evidence_client = evidence_client if protect_evidence_export else client
         self.detail = base_url
+        self._target_ref = _local_id(target_ref)
         self._cache = _TTLCache(cache_ttl)
         # 목록 전용 캐시: 상세/증거를 보관하지 않고 현재 목록의 final 사건만 유지한다.
         self._final_events: dict[str, tuple[float, Any]] = {}
         self._final_lock = threading.Lock()
         self._events_lock = threading.Lock()
         self._final_generation = 0
+
+    def _with_connection_target(self, event):
+        if event.get("target_ref") is None and self._target_ref is not None:
+            return {**event, "target_ref": self._target_ref}
+        return event
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         key = path + "?" + json.dumps(params or {}, sort_keys=True)
@@ -1540,7 +1547,7 @@ class LiveRuntimeSource:
                          and _REQUEST_ID.fullmatch(v["request_id"])))
             inline = listed.get("gateway_records") if isinstance(listed, dict) else None
             if isinstance(listed, dict) and listed.get("detail_level") == "summary":
-                details = {view["request_id"]: (gateway_event(record_from_request_summary(view)), None)
+                details = {view["request_id"]: (self._with_connection_target(gateway_event(record_from_request_summary(view))), None)
                            for view in views[:self.REQUEST_LIMIT]
                            if isinstance(view, dict) and view.get("request_id") in active_ids}
             elif isinstance(inline, dict):
@@ -1650,7 +1657,10 @@ class LiveRuntimeSource:
                 records.sort(key=lambda r: (str(r.get("observed_at", "")), observation_event(r)["event_id"])
                              if isinstance(r, dict) else ("", ""), reverse=True)
             for record in records:
-                out.append(observation_event(record) if isinstance(record, dict) else record)
+                event = observation_event(record) if isinstance(record, dict) else record
+                if isinstance(event, dict) and isinstance(payload, dict) and payload.get("detail_level") == "summary":
+                    event = self._with_connection_target(event)
+                out.append(event)
             total = _int(_d(payload.get("counts")).get("total")) if isinstance(payload, dict) else None
             window=_d(payload.get('window')) if isinstance(payload,dict) else {}
             lower=window.get('counts_lower_bound') is True or window.get('truncated') is True
@@ -1674,8 +1684,11 @@ class LiveRuntimeSource:
         record = pick_gateway_record(detail.get("gateway_records", []))
         if detail.get("detail_level") == "summary" and isinstance(detail.get("final_state"), dict):
             record = record_from_request_summary(detail["final_state"])
+        event = gateway_event(record) if record is not None else None
+        if event is not None and detail.get("detail_level") == "summary":
+            event = self._with_connection_target(event)
         return DetailResult(
-            event=gateway_event(record) if record is not None else None,
+            event=event,
             detail=request_detail_doc(detail) if isinstance(detail, dict) else detail,
         )
 

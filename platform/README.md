@@ -79,7 +79,7 @@ runtime 기록은 `platform/.runtime-data`에 쌓인다(git 제외). 조회 보�
 runtime의 오프라인 [증거 목록 생성 도구와 운영 절차](../runtime/docs/증거목록_생성과플랫폼연결.md)로 만든 목록을 연결한다. AWS 접속 없이 tgz/폴더의 해시·비밀 검사·계약 검증을 수행한다.
 
 ```sh
-cd /home/bobgy/bobproject/byul/platform/api
+cd "<작업 폴더>/platform/api"
 EVIDENCE_INDEX_PATHS=/tmp/byul-evidence-run12-run13/evidence-index.json uv run byul-platform
 # 여러 목록은 ':'로 연결한다. 기존 개발 스크립트도 같은 환경변수를 받는다.
 ```

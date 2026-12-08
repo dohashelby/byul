@@ -17,6 +17,7 @@ import pytest
 
 import requal_projection as rp
 import requal_run as rq
+import stock_capture
 from guard.adapters import vllm_native_input_rejection as original
 from guard.adapters import vllm_reused_input as reused_projection
 from guard.collectors import native_input
@@ -277,17 +278,30 @@ def test_same_fixture_ambiguity_sets_the_fixture_identity_to_the_normal_response
 # ------------------------------------------------------------------ bundles and the review
 
 
-def _bundle(tmp_path, *, runtime="cpython-3.12.3", version="0.30.0"):
+def _window(values, window=None):
+    """EXAMPLE window facts of a projection boot (the policy window unless `window` is given)."""
+    window = tool.projection_window(values) if window is None else window
+    log = f"INFO EXAMPLE config: max_seq_len={window}, enforce_eager=False\n"
+    return rp.engine_window({"max_model_len": window, "argv": ["/models", "--max-model-len", str(window)]}, log,
+                            run="EXAMPLE-root-baseline-projection")
+
+
+def _bundle(tmp_path, *, runtime="cpython-3.12.3", version="0.30.0", window=None, name="bundle"):
     image = json.loads(original.PROFILES.read_bytes())["profiles"][0]["image"]
     inputs = _inputs(tmp_path)
     kind = "native_input_rejection"
     run = {"schema": tool.PROJECTION_RUN_SCHEMA, "kind": kind, "check": "REQ-09", "values": inputs["values"]["REQ-09"],
            "policy_source_sha256": inputs["policy_source_sha256"], "error": None, "pairs": [], "observations": {}}
+    if window == "ints-only":
+        # Hand-filled window ints without the engine startup line evidence (review finding 2026-12-08).
+        run["engine_window"] = dict.fromkeys(tool.PROJECTION_WINDOW_KEYS, tool.projection_window(inputs["values"]["REQ-09"]))
+    elif window != "omit":
+        run["engine_window"] = _window(inputs["values"]["REQ-09"], window)
     spec = tool.PROJECTIONS[kind]
     # EXAMPLE booleans only: every stored `passed` says True, no fact backs any of them.
     positive = {name: {"passed": True, "facts": {"EXAMPLE": True}, "codes": []} for name in spec["cases"]}
     negative = {name: {"passed": True, "facts": {}, "codes": []} for name in spec["controls"]}
-    return rp.write_projection_bundle(tmp_path / "bundle", kind=kind, engine="vllm", version=version, image=image,
+    return rp.write_projection_bundle(tmp_path / name, kind=kind, engine="vllm", version=version, image=image,
                                       host_runtime=runtime, policy_source_sha256=inputs["policy_source_sha256"],
                                       positive=positive, negative=negative,
                                       extra={tool.PROJECTION_RUN_FILE: run, tool.PROJECTION_IDENTITIES_FILE: {},
@@ -333,3 +347,93 @@ def test_qualify_projections_writes_refused_bundles_for_a_failed_product_run(tmp
         run = json.loads((tmp_path / "projections" / kind / tool.PROJECTION_RUN_FILE).read_bytes())
         assert run["error"] == f"REQUALIFY_PROJECTION_PRODUCT_FAILED:{kind}:EXAMPLE" and run["draft"] is None
     assert not (tmp_path / "projections" / "scratch").exists()
+
+
+# ------------------------------------------------------------------ the projection boot window (2026-12-08 (A))
+
+
+def test_projection_window_is_the_policy_input_limit_plus_the_one_output_token():
+    pack = load_pack(PACK)
+    values, source = campaign_config.enterprise_policy_values(pack, ("REQ-09",))
+    window, window_source = rp.projection_window(pack)
+    # Derived from the chain value, never a literal: the product fixtures request `max_tokens` 1.
+    assert window == values["REQ-09"]["max_input_tokens"] + tool.PROJECTION_OUTPUT_TOKENS and window_source == source
+    assert 2 <= window < stock_capture.APPROVED_MAX_MODEL_LEN
+    assert tool.projection_window({"max_input_tokens": 0}) is None and tool.projection_window({}) is None
+    assert tool.projection_window({"max_input_tokens": True}) is None and tool.projection_window(None) is None
+
+
+def test_projection_window_refuses_a_policy_without_an_input_limit(monkeypatch):
+    real = campaign_config.enterprise_policy_values
+
+    def without(pack, checks):
+        values, source = real(pack, checks)
+        return {**values, "REQ-09": {key: value for key, value in values["REQ-09"].items()
+                                     if key != "max_input_tokens"}}, source
+
+    monkeypatch.setattr(campaign_config, "enterprise_policy_values", without)
+    with pytest.raises(ValueError, match="^REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE$"):
+        rp.projection_window(load_pack(PACK))
+
+
+def test_engine_window_reads_the_engine_config_line_and_the_captured_launch():
+    launch = {"max_model_len": 128, "argv": ["/models", "--max-model-len", "128", "--enable-log-requests"]}
+    log = ("INFO Initializing a V1 LLM engine with config: model='/models', max_seq_len=128, download_dir=None\n"
+           "INFO EngineCore max_seq_len=128, again\nINFO max_seq_len_to_capture=8192\n")
+    facts = rp.engine_window(launch, log)
+    assert facts["engine_max_model_len"] == facts["launch_max_model_len"] == facts["launch_argv_max_model_len"] == 128
+    assert facts["engine_log_values"] == [128]
+    # Two distinct logged values, no logged value, or an ambiguous argv leave the fact None.
+    assert rp.engine_window(launch, log + "max_seq_len=4096,\n")["engine_max_model_len"] is None
+    assert rp.engine_window(launch, "INFO nothing\n")["engine_max_model_len"] is None
+    assert rp.engine_window(launch, None)["engine_log_values"] == []
+    twice = {**launch, "argv": launch["argv"] + ["--max-model-len", "128"]}
+    assert rp.engine_window(twice, log)["launch_argv_max_model_len"] is None
+    assert rp.engine_window({"max_model_len": "128", "argv": "x"}, log)["launch_max_model_len"] is None
+    assert set(tool.PROJECTION_WINDOW_KEYS) <= set(facts)
+    # The evidence the review re-checks: the matched startup lines verbatim with their digests, the whole log
+    # digest and the boot's run namespace (none without a run).
+    lines = log.splitlines()[:2]
+    assert facts["engine_log_window_lines"] == lines
+    assert facts["engine_log_window_lines_sha256"] == [hashlib.sha256(line.encode()).hexdigest() for line in lines]
+    assert facts["engine_log_sha256"] == hashlib.sha256(log.encode()).hexdigest() and facts["projection_run"] is None
+    assert rp.engine_window(launch, None)["engine_log_sha256"] is None
+    bound = rp.engine_window(launch, log, run="EXAMPLE-root-baseline-projection")
+    assert bound["projection_run"] == "EXAMPLE-root-baseline-projection"
+    assert tool.window_bound({"engine_window": bound}, {"max_input_tokens": 127}) is True
+    assert tool.window_bound({"engine_window": facts}, {"max_input_tokens": 127}) is False
+    # More matched lines than the limit keep no line (the review then refuses the window).
+    many = "".join(f"INFO step {index} max_seq_len=128\n" for index in range(tool.ENGINE_WINDOW_LINE_LIMIT + 1))
+    crowded = rp.engine_window(launch, many, run="EXAMPLE-root-baseline-projection")
+    assert crowded["engine_log_window_lines"] == [] and crowded["engine_max_model_len"] == 128
+    assert tool.window_bound({"engine_window": crowded}, {"max_input_tokens": 127}) is False
+    # A line or digest edited after the boot is refused.
+    edited = {**bound, "engine_log_window_lines": [lines[0].replace("/models", "/other"), lines[1]]}
+    assert tool.window_bound({"engine_window": edited}, {"max_input_tokens": 127}) is False
+
+
+def test_product_run_carries_the_boot_window_facts(tmp_path):
+    inputs = _inputs(tmp_path)
+    facts = _window(inputs["values"]["REQ-09"])
+    row = {"kind": "native_input_rejection", "check": "REQ-09", "draft": None, "executor": None, "taps": [], "served": 0,
+           "codes": [], "adapter": None, "env": None}
+    run = rp.product_run("native_input_rejection", row, inputs, engine_window=facts)
+    assert run["engine_window"] == facts and run["engine_window"] is not facts
+    assert tool.window_bound(run, inputs["values"]["REQ-09"]) is True
+    assert rp.product_run("native_input_rejection", row, inputs)["engine_window"] is None
+
+
+@pytest.mark.parametrize("window", [stock_capture.APPROVED_MAX_MODEL_LEN, "missing", "policy-minus-one", "ints-only"])
+def test_a_rejection_bundle_of_another_boot_window_is_refused_by_the_review(tmp_path, window):
+    values = _inputs(tmp_path)["values"]["REQ-09"]
+    if window == "missing":
+        bundle = _bundle(tmp_path, window="omit", name="missing")
+    elif window == "ints-only":
+        bundle = _bundle(tmp_path, window="ints-only", name="ints")
+    else:
+        other = window if type(window) is int else tool.projection_window(values) - 1
+        bundle = _bundle(tmp_path, window=other, name="other")
+    assert "QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND" in rp.review_codes(bundle)
+    # The policy window bundle passes the window rule (its flags stay unbacked: no product facts here).
+    bound = _bundle(tmp_path, name="bound")
+    assert "QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND" not in rp.review_codes(bound)

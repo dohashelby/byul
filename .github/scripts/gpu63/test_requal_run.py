@@ -642,7 +642,7 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
                   "guard_sensor_overlay": deepcopy(metadata["sensor_overlay"]["declaration"]),
                   "guard_sensor_mounts": stock.sensor_mounts_declaration(metadata["sensor_overlay"]),
                   "guard_stock_container": sensor_overlay_target.stock_container_record(stock_engine, "engine"),
-                  "comparison_config": {"launch": {"argv": list(metadata["launch"]["argv"]), "max_model_len": 4096}}}
+                  "comparison_config": {"launch": {"argv": list(metadata["launch"]["argv"]), "max_model_len": metadata["max_model_len"]}}}
         target_path = stock.save(output, "target.json", target)
         return ({"environment": env, "target": target, "target_path": target_path, "gpu_devices": ["GPU-1"]},
                 {"owner": run}, None)
@@ -675,7 +675,10 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
         assert f"{baseline}:REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED" in result["reason_codes"]
         assert "REQUALIFY_CHAIN_OWNERSHIP_FAILED" in result["reason_codes"]
         return
-    assert result["phase"] == "done" and removed == [root.name + "-baseline", root.name + "-candidate"]
+    # Each version: the main boot, then its REQ-08·09 projection boot (2026-12-08 decision (A)), each torn down.
+    projection = front.PROJECTION_SIDE_SUFFIX
+    assert result["phase"] == "done" and removed == [root.name + "-baseline", root.name + "-baseline" + projection,
+                                                     root.name + "-candidate", root.name + "-candidate" + projection]
     assert set(result["namespace_cleanup"].values()) == {"owned_namespace_removed"}
     # Same campaign overlay plus the native-input part; the re-qualification callback settings.
     for doc in (doc for doc in created if doc["kind"] == "Deployment"):
@@ -722,6 +725,31 @@ def test_requalify_front_step_with_the_cluster_replaced(tmp_path, monkeypatch, a
             assert any(code.startswith("REQUALIFY_NATIVE_MATRIX_REVIEW_REFUSED:") for code in case["codes"]), case
         assert report["producers"]["native_input"]["positive_observed"]["token_id_rejection_all_pairs"] is False
     assert result["reviewable"] == {baseline: [], candidate: []}
+    # The projection boots (2026-12-08 decision (A)): the window derived from the REQ-09 policy chain, the
+    # approved window everywhere else; the products could not start here (no model config), and the stand-in
+    # engine log names no window, so nothing is qualified and nothing is offered.
+    window = tool.projection_window(tool.projection_policy("REQ-09")[0])
+    assert result["projection_window"]["max_model_len"] == window and window != stock.APPROVED_MAX_MODEL_LEN
+    projection_ownership = json.loads((export / "chain-ownership.json").read_bytes())["projection_versions"]
+    assert {version: row["import_ownership"] for version, row in projection_ownership.items()} == {
+        version: row["import_ownership"] for version, row in ownership.items()}
+    assert all(row["codes"] == [] for row in projection_ownership.values())
+    for doc in (doc for doc in created if doc["kind"] == "Deployment"):
+        args = doc["spec"]["template"]["spec"]["containers"][0]["args"]
+        expected = window if doc["metadata"]["namespace"].endswith(projection) else stock.APPROVED_MAX_MODEL_LEN
+        assert args[args.index("--max-model-len") + 1] == str(expected) and args.count("--max-model-len") == 1
+    for side, version in (("baseline", baseline), ("candidate", candidate)):
+        report = json.loads((export / side / f"requalify-{version}.json").read_bytes())
+        boot = report["projection_boot"]
+        assert boot["run"] == root.name + "-" + side + projection and boot["boot_ready"] is True
+        assert boot["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
+                                    "gpu_idle": True}
+        assert boot["engine_window"]["launch_max_model_len"] == boot["engine_window"]["launch_argv_max_model_len"] == window
+        assert boot["engine_window"]["engine_max_model_len"] is None
+        assert "projection:REQUALIFY_PROJECTION_INPUTS_UNAVAILABLE" in report["reason_codes"]
+        assert "projection:REQUALIFY_PROJECTION_ENGINE_WINDOW_MISMATCH" in report["reason_codes"]
+        assert boot["products_run"] is False and report["projections"] == {}
+        assert result["namespace_cleanup"][boot["run"]] == "owned_namespace_removed"
     # Each version's chain checks expect the modules of that version's own lifecycle composite (/37 has no
     # termination member), never the version-agnostic default tables.
     assert set(claimed_of) == {baseline, candidate}

@@ -29,6 +29,17 @@ def _hash(value):
     return hashlib.sha256(str(value).encode()).hexdigest()
 
 
+def window_facts(window, **changes):
+    """EXAMPLE projection boot window facts: every value `window`, backed by one EXAMPLE engine startup line
+    (kept verbatim with its SHA-256), an EXAMPLE engine log digest and an EXAMPLE projection run namespace."""
+    line = f"INFO EXAMPLE engine config: model='/models', max_seq_len={window}, enforce_eager=False"
+    facts = {**dict.fromkeys(tool.PROJECTION_WINDOW_KEYS, window), 'engine_log_values': [window],
+             'engine_log_window_lines': [line], 'engine_log_window_lines_sha256': [_hash(line)],
+             'engine_log_sha256': _hash('EXAMPLE engine log\n' + line), 'projection_run': 'EXAMPLE-root-baseline-projection'}
+    facts.update(changes)
+    return facts
+
+
 @pytest.fixture
 def example_image(tmp_path, monkeypatch):
     """An EXAMPLE raise-site row (the 0.30.0 sites, EXAMPLE image) and the native-input lookup stood in for it."""
@@ -76,6 +87,8 @@ def rejection_run(values, source, site):
                                        'current_fixture_links_verified': True, 'diagnostic_codes': []}})
     run = {'schema': tool.PROJECTION_RUN_SCHEMA, 'kind': 'native_input_rejection', 'check': 'REQ-09', 'values': values,
            'policy_source_sha256': source, 'error': None, 'draft': _draft(),
+           # The projection boot window (2026-12-08 decision (A)): policy input limit + 1 output token.
+           'engine_window': window_facts(tool.projection_window(values)),
            'tap': {'calls': len(pairs), 'expected': len(pairs), 'complete': True},
            'observations': {'input_matrix_planned': expected,
                             'input_matrix_cases': [{'case_id': case_id, 'outcome': '400', 'normal_controls_pass': True}
@@ -376,3 +389,80 @@ def test_cli_writes_a_candidate_only_when_every_flag_is_backed(tmp_path, example
     assert 'native_input_rejection_qualifications' not in document
     with pytest.raises(tool.QualificationRefused):
         tool.write_candidates([], tmp_path / 'other.json', projections={'EXAMPLE_section': [entry]})
+
+
+# ---------------------------------------------------------------- the projection boot window (2026-12-08 decision (A))
+
+
+def test_the_projection_window_is_derived_from_the_policy_values_never_a_literal():
+    values, _ = tool.projection_policy('REQ-09')
+    assert tool.projection_window(values) == values['max_input_tokens'] + tool.PROJECTION_OUTPUT_TOKENS
+    for bad in ({}, {'max_input_tokens': 0}, {'max_input_tokens': '127'}, {'max_input_tokens': True}, None):
+        assert tool.projection_window(bad) is None
+    assert tool.PROJECTION_WINDOW_KEYS == ('engine_max_model_len', 'launch_max_model_len', 'launch_argv_max_model_len')
+
+
+WINDOW_DAMAGES = {
+    # The approved campaign window on every fact: the boot the length case is served on.
+    'approved_window': lambda window: window_facts(4096),
+    'engine_log_missing': lambda window: window_facts(window, engine_max_model_len=None),
+    'engine_log_other': lambda window: window_facts(window, engine_max_model_len=4096),
+    'launch_other': lambda window: window_facts(window, launch_max_model_len=4096),
+    'argv_other': lambda window: window_facts(window, launch_argv_max_model_len=window - 1),
+    'boolean': lambda window: dict.fromkeys(tool.PROJECTION_WINDOW_KEYS, True),
+    'absent': lambda window: None,
+    # Review finding (2026-12-08): three equal ints without the engine's own startup line back nothing.
+    'ints_only': lambda window: dict.fromkeys(tool.PROJECTION_WINDOW_KEYS, window),
+    'lines_missing': lambda window: window_facts(window, engine_log_window_lines=[], engine_log_window_lines_sha256=[]),
+    'line_digest_wrong': lambda window: window_facts(window, engine_log_window_lines_sha256=['0' * 64]),
+    'line_other_window': lambda window: window_facts(
+        window, engine_log_window_lines=['INFO EXAMPLE config: max_seq_len=4096'],
+        engine_log_window_lines_sha256=[_hash('INFO EXAMPLE config: max_seq_len=4096')]),
+    'line_without_window': lambda window: window_facts(
+        window, engine_log_window_lines=['INFO EXAMPLE config: model=/models'],
+        engine_log_window_lines_sha256=[_hash('INFO EXAMPLE config: model=/models')]),
+    'line_two_windows': lambda window: window_facts(
+        window, engine_log_window_lines=[f'INFO max_seq_len={window}', 'INFO max_seq_len=4096'],
+        engine_log_window_lines_sha256=[_hash(f'INFO max_seq_len={window}'), _hash('INFO max_seq_len=4096')]),
+    'logged_values_other': lambda window: window_facts(window, engine_log_values=[window, 4096]),
+    'log_digest_missing': lambda window: window_facts(window, engine_log_sha256=None),
+    'log_digest_malformed': lambda window: window_facts(window, engine_log_sha256='EXAMPLE'),
+    'run_missing': lambda window: window_facts(window, projection_run=None),
+    'run_main_boot': lambda window: window_facts(window, projection_run='EXAMPLE-root-baseline'),
+}
+
+
+@pytest.mark.parametrize('damage', sorted(WINDOW_DAMAGES))
+def test_a_rejection_bundle_from_another_window_is_refused_and_backs_no_length_flag(tmp_path, example_image, damage):
+    def change(run, controls):
+        value = WINDOW_DAMAGES[damage](tool.projection_window(run['values']))
+        if value is None:
+            run.pop('engine_window')
+        else:
+            run['engine_window'] = value
+    bundle = _bundle(tmp_path, 'native_input_rejection', example_image, change)
+    with pytest.raises(tool.QualificationRefused) as error:
+        tool.review_projection(bundle)
+    assert 'QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND' in error.value.codes
+    # The flag recomputation itself: the two length flags are unbacked, every other flag is unchanged.
+    values, source = tool.projection_policy('REQ-09')
+    run, controls = rejection_run(values, source, example_image)
+    intact = tool.projection_flags('native_input_rejection', run, controls, values, spec=example_image)
+    assert all(intact.values())
+    change(run, controls)
+    flags = tool.projection_flags('native_input_rejection', run, controls, values, spec=example_image)
+    assert flags['normal_and_two_original_rejections_verified'] is False and flags['all_explicit_pairs_verified'] is False
+    assert {flag: value for flag, value in flags.items() if flag not in (
+        'normal_and_two_original_rejections_verified', 'all_explicit_pairs_verified')} == {
+        flag: value for flag, value in intact.items() if flag not in (
+            'normal_and_two_original_rejections_verified', 'all_explicit_pairs_verified')}
+
+
+def test_the_reused_field_bundle_does_not_depend_on_the_length_window(tmp_path, example_image):
+    # REQ-08 has no length case: its bundle needs no window facts (the boot still records them).
+    bundle = _bundle(tmp_path, 'reused_input', example_image)
+    run = json.loads((bundle / tool.PROJECTION_RUN_FILE).read_bytes())
+    assert 'engine_window' not in run
+    document, summary = tool.review_projection(bundle)
+    assert document['kind'] == 'reused_input'
+    tool._projection_candidate('reused_input', bundle, summary)

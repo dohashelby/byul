@@ -29,6 +29,9 @@ means "these bytes ran on this image as qualified", not authentication.
 `review --projection-bundle` (2026-12-08 user decision) reads a REQ-08·09 projection bundle of the
 product executor path, recomputes every lookup flag from its named facts and writes a candidate row
 only when every flag is backed (`QUALIFICATION_PROJECTION_FLAG_UNBACKED:<flag>` otherwise).
+A REQ-09 bundle must come from the projection boot (2026-12-08 decision (A)): its engine window facts equal the
+REQ-09 policy input limit plus one output token, and the engine value is re-derived from that boot's own
+startup config lines kept with their SHA-256 (`window_bound`, `QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND`).
 """
 from __future__ import annotations
 
@@ -389,6 +392,59 @@ PROJECTIONS = {
         'producer_flips': 1},
 }
 PROJECTION_KINDS = tuple(PROJECTIONS)
+# 2026-12-08 decision (A): the REQ-09 length original rejection is qualified only on the projection boot whose
+# engine window is the REQ-09 policy input limit plus the one output token every product fixture requests
+# (`max_tokens` 1). With the approved campaign window (4096) the length case is served, never rejected, so a
+# REQ-09 bundle is bound to that boot: its `product-run.json` `engine_window` must show the same window in the
+# engine's own startup config line (`engine_max_model_len`), the captured target launch and its argv, each equal
+# to the window derived from the policy values the review itself reads (never a literal here).
+PROJECTION_OUTPUT_TOKENS = 1
+PROJECTION_WINDOW_KEYS = ('engine_max_model_len', 'launch_max_model_len', 'launch_argv_max_model_len')
+# The engine's own startup config value. `engine_max_model_len` alone is a value the node wrote; the review
+# re-derives it from the matched startup lines kept verbatim in `engine_log_window_lines` (each with its
+# SHA-256), so a hand-filled int without the engine's line is refused. The boot is named by its run
+# namespace (`<root>-<side>-projection`) and the whole engine log of that boot by its SHA-256.
+ENGINE_WINDOW_LOG = re.compile(r'\bmax_seq_len=(\d+)\b')
+PROJECTION_RUN_SUFFIX = '-projection'
+ENGINE_WINDOW_LINE_LIMIT = 8
+_SHA256 = re.compile(r'^[0-9a-f]{64}$')
+
+
+def engine_window_line_values(lines):
+    """Sorted distinct `max_seq_len=` values of `lines` (str items only)."""
+    return sorted({int(value) for line in lines if type(line) is str for value in ENGINE_WINDOW_LOG.findall(line)})
+
+
+def _window_evidence(facts, window):
+    """True only when the engine startup lines of the boot are kept, digest-consistent and show `window` only."""
+    lines, digests = facts.get('engine_log_window_lines'), facts.get('engine_log_window_lines_sha256')
+    run, log_digest = facts.get('projection_run'), facts.get('engine_log_sha256')
+    return (type(lines) is list and 0 < len(lines) <= ENGINE_WINDOW_LINE_LIMIT and all(type(line) is str for line in lines)
+            and len(set(lines)) == len(lines)
+            and type(digests) is list and len(digests) == len(lines)
+            and all(type(digest) is str and digest == hashlib.sha256(line.encode('utf-8')).hexdigest()
+                    for line, digest in zip(lines, digests))
+            and engine_window_line_values(lines) == [window] and facts.get('engine_log_values') == [window]
+            and type(log_digest) is str and _SHA256.match(log_digest) is not None
+            and type(run) is str and run.endswith(PROJECTION_RUN_SUFFIX) and len(run) > len(PROJECTION_RUN_SUFFIX))
+
+
+def projection_window(values):
+    """The projection boot engine window for REQ-09 policy `values`, or None without a valid input limit."""
+    limit = values.get('max_input_tokens') if type(values) is dict else None
+    if type(limit) is not int or limit < 1:
+        return None
+    return limit + PROJECTION_OUTPUT_TOKENS
+
+
+def window_bound(run, values):
+    """True only when every window fact of the run equals the window derived from `values` and the engine
+    value is backed by that boot's own startup lines (`_window_evidence`)."""
+    window = projection_window(values)
+    facts = run.get('engine_window') if type(run) is dict else None
+    return (window is not None and type(facts) is dict
+            and all(type(facts.get(key)) is int and facts[key] == window for key in PROJECTION_WINDOW_KEYS)
+            and _window_evidence(facts, window))
 
 
 def _projection_module(kind):
@@ -517,10 +573,12 @@ def rejection_flags(run, controls, values, spec, check):
     flags['source_and_raise_instructions_matched'] = bool(expected) and all(matched(case_id) for case_id in expected)
     flags['current_request_fixture_links_verified'] = bool(pair_names) and all(linked(pair) for pair in pair_names)
     token_pairs = [pair for pair in pair_names if pair.endswith('|token_ids')]
-    flags['normal_and_two_original_rejections_verified'] = bool(token_pairs) and all(
+    # The length rejections count only from the projection boot window (2026-12-08 decision (A)).
+    window = window_bound(run, values)
+    flags['normal_and_two_original_rejections_verified'] = window and bool(token_pairs) and all(
         pair + '|' + case in expected and verified(pair + '|' + case) for pair in token_pairs for case in ('token_id', 'length'))
     flags['all_explicit_pairs_verified'] = (
-        set(pair_names) == set(_list(values.get('allowed_input_pairs'))) and observations.get('input_matrix_planned') == expected
+        window and set(pair_names) == set(_list(values.get('allowed_input_pairs'))) and observations.get('input_matrix_planned') == expected
         and all(verified(case_id) for case_id in expected))
     tampered = _dict(controls.get('tampered_projection_source_refused'))
     tampered_rows = {row.get('case_id'): row for row in _list(tampered.get('cases')) if type(row) is dict}
@@ -703,6 +761,9 @@ def review_projection(bundle, *, producers=None, native_capture=None, policy=Non
             codes.append('QUALIFICATION_PROJECTION_RUN_INVALID')
         elif values is None or run.get('values') != values or run.get('policy_source_sha256') != source:
             codes.append('QUALIFICATION_PROJECTION_POLICY_CHANGED')
+        elif kind == 'native_input_rejection' and not window_bound(run, values):
+            # A REQ-09 bundle of any other boot (e.g. the approved window) is refused as a whole.
+            codes.append('QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND')
     _, problems = _cases(document['positive_cases'], tuple(spec['cases']), files)
     codes.extend(problems)
     _, problems = _cases(document['negative_controls'], tuple(spec['controls']), files)

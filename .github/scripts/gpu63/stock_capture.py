@@ -433,12 +433,47 @@ def _env_rows(rows):
             for row in rows]
 
 
+# The approved engine window of every stock render (campaign, preboot, requalify main boot).
+APPROVED_MAX_MODEL_LEN = 4096
+PROJECTION_WINDOW_SCHEMA = "byul-requalify-projection-window/1"
+
+
+def projection_window_launch(deployment, metadata, window):
+    """Replace the approved `--max-model-len` value of one rendered launch with `window` (in place).
+
+    Only for the REQ-08·09 projection re-qualification boot (2026-12-08 user decision (A)): the same
+    image, model, render and overlay with the engine window set to the policy input limit plus the one
+    output token, so the REQ-09 length case reaches the engine's own original rejection. The rendered
+    launch must carry exactly one `--max-model-len APPROVED_MAX_MODEL_LEN`, equal in the Pod and the
+    recorded launch; nothing else in the launch changes. Never used by the campaign, preboot or the main
+    requalify boot.
+    """
+    if type(window) is not int or not 2 <= window < APPROVED_MAX_MODEL_LEN:
+        raise ValueError("MAIN_PROJECTION_WINDOW_INVALID")
+    engine, = deployment["spec"]["template"]["spec"]["containers"]
+    argv = metadata["launch"]["argv"]
+    if (engine.get("args") != argv or argv.count("--max-model-len") != 1
+            or any(type(arg) is not str or arg.startswith("--max-model-len=") for arg in argv)
+            or metadata.get("max_model_len") != APPROVED_MAX_MODEL_LEN):
+        raise ValueError("MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED")
+    index = argv.index("--max-model-len") + 1
+    if index >= len(argv) or argv[index] != str(APPROVED_MAX_MODEL_LEN):
+        raise ValueError("MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED")
+    argv[index] = engine["args"][index] = str(window)
+    metadata["max_model_len"] = window
+    metadata["projection_window"] = {"schema": PROJECTION_WINDOW_SCHEMA, "approved_max_model_len": APPROVED_MAX_MODEL_LEN,
+                                     "max_model_len": window}
+    return metadata
+
+
 def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
-                request_logging=False):
+                request_logging=False, projection_window=None):
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
     # argv and the stock environment, so it is part of the recorded stock launch on both versions.
+    # `projection_window`: the REQ-08·09 projection re-qualification boot only (2026-12-08 decision (A),
+    # `projection_window_launch`); None keeps the approved `--max-model-len APPROVED_MAX_MODEL_LEN`.
     if type(request_logging) is not bool:
         raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
     logging = None
@@ -450,9 +485,11 @@ def render_side(host_root, run, release, model, *, collection_probe=False, appro
         profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
-        release_launch=True, max_model_len=4096, extra_engine_args=logging["args"] if logging else (),
+        release_launch=True, max_model_len=APPROVED_MAX_MODEL_LEN, extra_engine_args=logging["args"] if logging else (),
     )
     deployment, service = yaml.safe_load_all(raw)
+    if projection_window is not None:
+        projection_window_launch(deployment, metadata, projection_window)
     probe = yaml.safe_load(probe_raw)
     if collection_probe:
         obs11_capture.prepare_probe(probe)

@@ -1433,25 +1433,54 @@ def test_image_sources_collect_the_output_delivery_member_sources():
 # ------------------------------------------------------------------ REQ-08·09 projection products (2026-12-08)
 
 
-def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=None):
-    """requalify_version on a fake stock with the projection steps recorded; `qualify` stands in for
-    `requal_projection.qualify_projections`."""
+PROJECTION_WINDOW = 128  # EXAMPLE window of the stand-in projection boot (the real one comes from the policy chain).
+
+
+def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=None, *, boot_fails=False,
+                        logged_window=PROJECTION_WINDOW):
+    """requalify_version on a fake stock with the main boot and the projection boot recorded; `qualify` stands
+    in for `requal_projection.qualify_projections`."""
     import requal_projection
     import requal_run
     from guard.collectors import engine_callbacks, lifecycle
     environment = SimpleNamespace(engine=SimpleNamespace(name="vllm", image_digest="EXAMPLE-image"))
-    captured = {"gpu_devices": ["GPU-1"], "environment": environment, "target_path": tmp_path / "target.json",
-                "target": {"comparison_config": {"launch": {"max_model_len": 4096}},
+
+    def captured_of(run):
+        window = PROJECTION_WINDOW if run.endswith(front.PROJECTION_SIDE_SUFFIX) else 4096
+        return {"gpu_devices": ["GPU-1"], "environment": environment, "target_path": tmp_path / (run + "-target.json"),
+                "target": {"comparison_config": {"launch": {"max_model_len": window,
+                                                            "argv": ["/models", "--max-model-len", str(window)]}},
                            "model_mapping": {"served_model_name": "EXAMPLE-model"}}}
+
+    def read(kubeconfig, *args):
+        seen.setdefault("reads", []).append(args)
+        return {"items": [{"status": {"phase": "Running", "containerStatuses": [
+            {"name": "engine", "restartCount": 2, "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+             "lastState": {"terminated": {"reason": "Error", "exitCode": 1}}}]}}]}
+
+    def kube(kubeconfig, *args, **kwargs):
+        seen.setdefault("kube", []).append(args)
+        return (b"INFO starting\nValueError: EXAMPLE the window is too short for the multi-modal profile\n"
+                b"INFO unrelated line\n")
+
     fake = SimpleNamespace(
-        observe=lambda *args, **kwargs: (captured, None, None),
-        save=lambda directory, name, value: None,
+        observe=lambda kubeconfig, context, run, *args, **kwargs: (order.append("observe-" + run) or captured_of(run),
+                                                                   None, None),
+        save=lambda directory, name, value: seen.setdefault("saved", {}).__setitem__(name, value),
         fixed_network_policies=lambda run, serving: {},
         add_network_policy=lambda *args: None,
         verify_network=lambda *args, **kwargs: {},
-        diagnostic=lambda error: "EXAMPLE_DIAGNOSTIC",
+        diagnostic=lambda error: str(error) if str(error).isupper() else "EXAMPLE_DIAGNOSTIC",
+        read=read, kube=kube,
         cleanup_namespaces=lambda kubeconfig, namespaces: {run: "owned_namespace_removed" for run in namespaces})
-    monkeypatch.setattr(front, "boot", lambda *args: order.append("boot"))
+
+    def boot(stock_module, kubeconfig, state, namespaces):
+        order.append("boot-" + state["run"])
+        namespaces.setdefault(state["run"], "uid-" + state["run"])
+        if boot_fails and state["run"].endswith(front.PROJECTION_SIDE_SUFFIX):
+            raise ValueError("EXAMPLE_ROLLOUT_NOT_READY")
+
+    monkeypatch.setattr(front, "boot", boot)
     monkeypatch.setattr(front, "lifecycle_loaded", lambda state, version: {"codes": []})
     monkeypatch.setattr(front, "overlay_readiness", lambda *args: {"overlay_qualification": None, "lif01_overlay": None,
                                                                     "sup04": None, "reason_codes": []})
@@ -1459,15 +1488,17 @@ def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=N
     monkeypatch.setattr(front, "image_sources", lambda *args: None)
 
     def products(stock_module, state, captured_value, projection):
-        order.append("products")
-        seen["projection"] = projection
+        order.append("products-" + state["run"])
+        seen["projection"] = (state, captured_value["target"]["comparison_config"]["launch"]["max_model_len"], projection)
         return {"EXAMPLE": "inputs"}, {"EXAMPLE": "products"}, ["projection:native_input_rejection:EXAMPLE_CODE"]
 
     monkeypatch.setattr(front, "projection_products", products)
     monkeypatch.setattr(requal_projection, "served", lambda value: 3 if value == {"EXAMPLE": "products"} else 0)
     monkeypatch.setattr(requal_run, "send", lambda *args: order.append("send") or {"sl-before": {"sent": True, "status": 200}})
-    monkeypatch.setattr(front, "engine_log_text", lambda *args: "")
-    monkeypatch.setattr(front, "remove_workloads", lambda *args: order.append("teardown"))
+    monkeypatch.setattr(front, "engine_log_text", lambda stock_module, kubeconfig, state: (
+        f"INFO Initializing a V1 LLM engine with config: model='/models', max_seq_len={logged_window}, x=1\n"
+        if state["run"].endswith(front.PROJECTION_SIDE_SUFFIX) else "INFO max_seq_len=4096,\n"))
+    monkeypatch.setattr(front, "remove_workloads", lambda stock_module, kubeconfig, state: order.append("teardown-" + state["run"]))
     monkeypatch.setattr(front, "release_gpu", lambda *args: order.append("release"))
     records = {"lifecycle": tmp_path / "records-lifecycle", "callbacks": tmp_path / "records-callbacks"}
     for folder in records.values():
@@ -1478,8 +1509,8 @@ def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=N
     monkeypatch.setattr(requal_run, "lifecycle_rows", lambda *args: ([], []))
     monkeypatch.setattr(requal_run, "callback_events", lambda *args: [])
 
-    def chain_checks(version, *args, **kwargs):
-        seen["extra_served"] = kwargs.get("extra_served")
+    def chain_checks(version, ownership, rows, events, log, outcomes, **kwargs):
+        seen.setdefault("chain", []).append((outcomes, kwargs.get("extra_served", 0)))
         return {"codes": [], "passed": True}
 
     monkeypatch.setattr(requal_run, "chain_checks", chain_checks)
@@ -1487,36 +1518,69 @@ def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=N
     monkeypatch.setattr(requal_run, "qualify_side",
                         lambda *args, **kwargs: order.append("producers") or dict(producers or {}))
     monkeypatch.setattr(requal_projection, "qualify_projections", qualify)
-    state = {"release": {"version": "0.30.0"}, "side": "baseline", "run": "run-1", "folder": tmp_path, "uid": "u",
-             "metadata": {}, "probe": {"metadata": {"name": "probe"}}, "chain": {"import_ownership": None},
-             "native_input": None, "lifecycle_prepared": tmp_path / "lifecycle.json",
-             "callback_prepared": tmp_path / "callbacks" / "manifest.json"}
-    projection = {"pack": "EXAMPLE-pack", "model_root": tmp_path / "model", "runtime": "EXAMPLE-runtime"}
+    common = {"release": {"version": "0.30.0"}, "uid": "u", "metadata": {}, "probe": {"metadata": {"name": "probe"}},
+              "chain": {"import_ownership": None}, "lifecycle_prepared": tmp_path / "lifecycle.json",
+              "callback_prepared": tmp_path / "callbacks" / "manifest.json"}
+    state = {**common, "side": "baseline", "run": "run-1", "folder": tmp_path, "native_input": None}
+    projection_state = {**common, "side": "baseline" + front.PROJECTION_SIDE_SUFFIX,
+                        "run": "run-1" + front.PROJECTION_SIDE_SUFFIX, "folder": tmp_path / "projection",
+                        "native_input": {"manifest": {"image": "EXAMPLE-image"}},
+                        "metadata": {"projection_window": {"max_model_len": PROJECTION_WINDOW}}}
+    projection = {"pack": "EXAMPLE-pack", "model_root": tmp_path / "model", "runtime": "EXAMPLE-runtime",
+                  "window": PROJECTION_WINDOW, "state": projection_state, "error": None}
     seen["projection_argument"] = projection
+    (tmp_path / "out").mkdir()
     return front.requalify_version(fake, "kubeconfig", "context", {"GPU-1"}, {}, state, {"run-1": "uid"},
                                    tmp_path / "out", "tag", projection=projection)
 
 
-def test_requalify_version_runs_the_projection_products_before_the_cases_and_qualifies_them_after_the_gpu(
+def test_requalify_version_runs_the_projection_products_on_a_second_boot_after_the_main_one_is_released(
         tmp_path, monkeypatch):
     order, seen = [], {}
 
     def qualify(output, products_value, inputs, **kwargs):
         order.append("projections")
-        seen["qualify"] = (output.name, products_value, inputs, kwargs["runtime"], kwargs["chain_ok"], kwargs["image"])
+        seen["qualify"] = (output, products_value, inputs, kwargs["runtime"], kwargs["chain_ok"], kwargs["image"],
+                           kwargs["engine_window"])
         return {"native_input_rejection": {"bundle": "native_input_rejection",
                                            "review_codes": ["QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE"]}}
 
     report = _projection_version(tmp_path, monkeypatch, order, seen, qualify)
     projection = seen["projection_argument"]
-    # Products on the booted engine before the fixed cases; their bundles only after the GPU is released.
-    assert order == ["boot", "products", "send", "teardown", "release", "producers", "projections"]
-    assert seen["projection"] is projection and seen["extra_served"] == 3 and report["projection_served_requests"] == 3
-    assert seen["qualify"] == ("projections", {"EXAMPLE": "products"}, {"EXAMPLE": "inputs"}, "EXAMPLE-runtime", True,
-                               "EXAMPLE-image")
+    side = "run-1" + front.PROJECTION_SIDE_SUFFIX
+    # The main boot sends the fixed cases only and is released (its producer bundles written) before the
+    # projection boot starts; the products run on the projection boot, its bundles after its GPU release.
+    assert order == ["boot-run-1", "observe-run-1", "send", "teardown-run-1", "release", "producers",
+                     "boot-" + side, "observe-" + side, "products-" + side, "teardown-" + side, "release",
+                     "projections"]
+    assert "products-run-1" not in order
+    state, window, argument = seen["projection"]
+    assert state is projection["state"] and window == PROJECTION_WINDOW and argument is projection
+    # The main boot's selection rows are its fixed cases only; the projection boot counts its product requests.
+    (main_outcomes, main_extra), (boot_outcomes, boot_extra) = seen["chain"]
+    assert main_outcomes == {"sl-before": {"sent": True, "status": 200}} and main_extra == 0
+    assert boot_outcomes == {} and boot_extra == 3 and report["projection_served_requests"] == 3
+    output, products_value, inputs, runtime, chain_ok, image, engine_window = seen["qualify"]
+    assert output == tmp_path / "out" / "projections" and products_value == {"EXAMPLE": "products"}
+    assert inputs == {"EXAMPLE": "inputs"} and runtime == "EXAMPLE-runtime" and chain_ok is True
+    assert image == "EXAMPLE-image"
+    assert engine_window["engine_max_model_len"] == engine_window["launch_max_model_len"] == PROJECTION_WINDOW
+    assert engine_window["launch_argv_max_model_len"] == PROJECTION_WINDOW and engine_window["engine_log_values"] == [128]
+    # The engine startup line evidence of this boot (review finding 2026-12-08): the review re-derives the window.
+    assert engine_window["projection_run"] == "run-1" + front.PROJECTION_SIDE_SUFFIX
+    assert engine_window["engine_log_window_lines"] == [
+        f"INFO Initializing a V1 LLM engine with config: model='/models', max_seq_len={PROJECTION_WINDOW}, x=1"]
+    assert len(engine_window["engine_log_sha256"]) == 64
+    boot_report = report["projection_boot"]
+    assert boot_report["engine_window_requested"] == PROJECTION_WINDOW and boot_report["boot_ready"] is True
+    assert boot_report["render_window"] == {"max_model_len": PROJECTION_WINDOW}
+    assert boot_report["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
+                                       "gpu_idle": True}
+    assert seen["saved"]["projection-boot-0.30.0.json"] is boot_report
     assert report["cases_sent"] is True and report["teardown"]["gpu_idle"] is True
     assert "projection:native_input_rejection:EXAMPLE_CODE" in report["reason_codes"]
     assert "projection:native_input_rejection:QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE" in report["reason_codes"]
+    assert all(code.startswith("projection:") for code in boot_report["reason_codes"])
     assert report["verdict"] == "FAILED"
 
 
@@ -1530,7 +1594,7 @@ def test_a_projection_qualify_exception_never_withholds_the_producer_bundles(tmp
 
     producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
     report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=producers)
-    assert order[-2:] == ["producers", "projections"]
+    assert order.index("producers") < order.index("projections")
     assert "projection:REQUALIFY_PROJECTION_QUALIFY_FAILED" in report["reason_codes"]
     assert "REQUALIFY_QUALIFY_FAILED" not in report["reason_codes"] and report["projections"] == {}
     # The same filter `requalify()` applies: every code is a projection one, so every producer stays reviewable.
@@ -1538,6 +1602,102 @@ def test_a_projection_qualify_exception_never_withholds_the_producer_bundles(tmp
                      if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
     assert version_codes == []
     assert report["producers"] == producers
+
+
+def test_a_projection_boot_that_never_becomes_ready_records_its_readiness_and_keeps_the_producers(
+        tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+
+    def qualify(*args, **kwargs):
+        order.append("projections")
+        return {}
+
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=producers, boot_fails=True)
+    side = "run-1" + front.PROJECTION_SIDE_SUFFIX
+    # Torn down and released like any boot; nothing sent, nothing qualified.
+    assert order[-3:] == ["boot-" + side, "teardown-" + side, "release"] and "projections" not in order
+    assert "projection:REQUALIFY_PROJECTION_BOOT_FAILED:EXAMPLE_ROLLOUT_NOT_READY" in report["reason_codes"]
+    boot_report = report["projection_boot"]
+    assert boot_report["boot_ready"] is False and boot_report["products_run"] is False
+    diagnostics = boot_report["readiness_diagnostics"]
+    # Startup lines matching the readiness pattern only, read before the namespace is removed.
+    assert diagnostics["engine_log"] == ["ValueError: EXAMPLE the window is too short for the multi-modal profile"]
+    assert diagnostics["containers"] == [{"pod_phase": "Running", "container": "engine", "restarts": 2,
+                                          "current": {"state": "waiting", "reason": "CrashLoopBackOff", "exit_code": None},
+                                          "last": {"state": "terminated", "reason": "Error", "exit_code": 1}}]
+    assert any("--previous" in args for args in seen["kube"])
+    assert boot_report["teardown"]["namespace_cleanup"] == "owned_namespace_removed"
+    version_codes = [code for code in report["reason_codes"]
+                     if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
+    assert version_codes == [] and report["producers"] == producers
+
+
+def test_a_projection_boot_with_another_engine_window_is_recorded_as_a_boot_failure(tmp_path, monkeypatch):
+    order, seen = [], {}
+
+    def qualify(output, products_value, inputs, **kwargs):
+        seen["engine_window"] = kwargs["engine_window"]
+        return {}
+
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, logged_window=4096)
+    assert "projection:REQUALIFY_PROJECTION_ENGINE_WINDOW_MISMATCH" in report["reason_codes"]
+    # The facts are still written as they were seen (the review refuses the REQ-09 bundle from them).
+    assert seen["engine_window"]["engine_max_model_len"] == 4096
+    assert seen["engine_window"]["launch_max_model_len"] == PROJECTION_WINDOW
+
+
+def test_requalify_version_records_a_missing_projection_window_without_a_second_boot(tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    monkeypatch.setattr(front, "projection_version", lambda *args, **kwargs: order.append("projection-boot"))
+    original = front.requalify_version
+
+    def without_window(*args, projection=None, **kwargs):
+        return original(*args, projection={**projection, "state": None,
+                                           "error": "REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE"}, **kwargs)
+
+    monkeypatch.setattr(front, "requalify_version", without_window)
+    report = _projection_version(tmp_path, monkeypatch, order, seen, lambda *args, **kwargs: {}, producers=producers)
+    assert "projection-boot" not in order and order.count("release") == 1
+    assert "projection:REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE" in report["reason_codes"]
+    assert report["producers"] == producers and report["projection_boot"] is None
+
+
+def test_the_projection_render_changes_only_the_engine_window(tmp_path):
+    from tools.mvp_versions import versions
+    release = versions()["candidate"]
+    plain, plain_deployment = _rendered(tmp_path, release, request_logging=True)
+    window, deployment = _rendered(tmp_path, release, request_logging=True,
+                                   projection_window=PROJECTION_WINDOW)
+    argv, approved = window["launch"]["argv"], plain["launch"]["argv"]
+    index = approved.index("--max-model-len") + 1
+    assert approved[index] == str(stock.APPROVED_MAX_MODEL_LEN) == "4096" and plain["max_model_len"] == 4096
+    assert argv[index] == "128" and window["max_model_len"] == PROJECTION_WINDOW
+    assert argv[:index] + argv[index + 1:] == approved[:index] + approved[index + 1:]
+    assert deployment["spec"]["template"]["spec"]["containers"][0]["args"] == argv
+    assert window["projection_window"] == {"schema": stock.PROJECTION_WINDOW_SCHEMA, "approved_max_model_len": 4096,
+                                           "max_model_len": PROJECTION_WINDOW}
+    assert "projection_window" not in plain and stock.comparison_launch(window)["max_model_len"] == PROJECTION_WINDOW
+    assert window["stock_environment"] == plain["stock_environment"]
+    for bad in (4096, 5000, 1, "128", True):
+        with pytest.raises(ValueError, match="^MAIN_PROJECTION_WINDOW_INVALID$"):
+            _rendered(tmp_path, release, projection_window=bad)
+    # A launch that does not carry exactly the approved window is never rewritten.
+    changed = deepcopy(plain)
+    changed["launch"]["argv"] = list(approved) + ["--max-model-len", "4096"]
+    other = deepcopy(plain_deployment)
+    other["spec"]["template"]["spec"]["containers"][0]["args"] = list(changed["launch"]["argv"])
+    with pytest.raises(ValueError, match="^MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED$"):
+        stock.projection_window_launch(other, changed, PROJECTION_WINDOW)
+
+
+def test_only_a_requalify_side_takes_a_projection_window(tmp_path):
+    with pytest.raises(ValueError, match="^CAMPAIGN_PROJECTION_WINDOW_REQUALIFY_ONLY$"):
+        front.prepare_side(stock, tmp_path, "baseline", {}, tmp_path / "model", projection_window=PROJECTION_WINDOW)
+    assert not (tmp_path / "baseline").exists()
 
 
 def test_projection_products_record_a_failure_and_never_stop_the_cases(tmp_path, monkeypatch):

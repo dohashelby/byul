@@ -1,16 +1,18 @@
 """REQ-08·09 projection qualification on the product executor path (2026-12-08 user decision).
 
 The REQ-09 original-rejection projection (`native_input_rejection_qualification`) and the REQ-08
-reused-field projection (`reused_input_qualification`) are qualified by the same `--requalify` boot as
-the stock producers, on the PRODUCT executor path with the real enterprise policy values:
+reused-field projection (`reused_input_qualification`) are qualified in the `--requalify` run, on the PRODUCT
+executor path with the real enterprise policy values, on a second boot of each version (2026-12-08 decision
+(A)): the same image, model, render and overlay with the engine window set to the REQ-09 policy input limit
+plus one output token (`projection_window`), after the main requalify boot (approved window) is torn down:
 
 - `projection_inputs`: the REQ-08·09 values and their policy source digest from the confirmed enterprise
   decision chain (no literal value here), the served model's vocabulary from its `config.json` after
   its bytes matched the approved supply pin, and the native-input capture settings of this boot;
 - `run_products`: `KubernetesMatrixInputValidationExecutor.run` for REQ-09 (input-matrix-v1) and REQ-08
-  (reused-token-input-matrix-v1) against the live stock target, before the fixed requalify cases are
-  sent; `ProductTap` keeps the objects the product computes (it calls the original functions and
-  returns their own result objects; no file is edited, so no producer identity changes);
+  (reused-token-input-matrix-v1) against the live stock target of the projection boot; `ProductTap` keeps
+  the objects the product computes (it calls the original functions and returns their own
+  result objects; no file is edited, so no producer identity changes);
 - after the GPU is released, on the node: the product facts, the discriminating negative controls (an
   intact input must pass before a damaged one counts as refused) and one bundle per projection kind
   (`requalify/<side>/projections/<kind>/`, `byul-projection-qualification-run/1`).
@@ -26,6 +28,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 from types import SimpleNamespace
@@ -72,6 +75,58 @@ TAP_INCOMPLETE = "REQUALIFY_PROJECTION_TAP_INCOMPLETE"
 def host_runtime():
     """The node interpreter the product's raise-site lookup selects its row with (`profile()` uses it)."""
     return sys.implementation.name + "-" + ".".join(map(str, sys.version_info[:3]))
+
+
+# ------------------------------------------------------------------ the projection boot window (2026-12-08 (A))
+# The REQ-08·09 products run on a second requalify boot of the same image, model, render and overlay whose
+# engine window is the REQ-09 policy input limit plus the one output token every product fixture requests
+# (`max_tokens` 1), so the length case reaches the engine's own original rejection. The value is derived from
+# the enterprise policy chain, never written here. Qualification, not measurement; campaign and preboot keep
+# the approved window.
+ENGINE_WINDOW_LOG = tool.ENGINE_WINDOW_LOG
+
+
+def projection_window(pack):
+    """(engine window, policy source SHA-256) of the projection boot from the confirmed REQ-09 policy value."""
+    from tools import campaign_config as campaign
+    values, source = campaign.enterprise_policy_values(pack, ("REQ-09",))
+    window = tool.projection_window(values.get("REQ-09"))
+    if window is None:
+        raise ValueError("REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE")
+    return window, source
+
+
+def engine_window(launch, engine_log, *, run=None):
+    """The window facts of one projection boot (`tool.PROJECTION_WINDOW_KEYS` plus their evidence).
+
+    `engine_max_model_len` is the engine's own startup config line (`max_seq_len=` in the engine log of this
+    boot, one distinct value only); the two launch values are the captured target's declared window and the
+    value after the single `--max-model-len` in its argv. A missing or ambiguous fact stays None.
+    Evidence the review re-checks (`tool.window_bound`): the matched startup lines verbatim (distinct, in log
+    order, at most `tool.ENGINE_WINDOW_LINE_LIMIT`; more is kept as none) with each line's SHA-256, the
+    SHA-256 of this boot's whole engine log text (UTF-8) and the boot's run namespace `run`.
+    """
+    launch = launch if type(launch) is dict else {}
+    text = engine_log or ""
+    matched = list(dict.fromkeys(line for line in text.splitlines() if ENGINE_WINDOW_LOG.search(line)))
+    lines = matched if len(matched) <= tool.ENGINE_WINDOW_LINE_LIMIT else []
+    logged = tool.engine_window_line_values(matched)
+    argv = launch.get("argv") if type(launch.get("argv")) is list else []
+    argv_value = None
+    if argv.count("--max-model-len") == 1:
+        index = argv.index("--max-model-len") + 1
+        if index < len(argv) and type(argv[index]) is str and argv[index].isdigit():
+            argv_value = int(argv[index])
+    declared = launch.get("max_model_len")
+    return {"engine_max_model_len": logged[0] if len(logged) == 1 else None, "engine_log_values": logged,
+            "launch_max_model_len": declared if type(declared) is int else None,
+            "launch_argv_max_model_len": argv_value,
+            "engine_log_window_lines": lines,
+            "engine_log_window_lines_sha256": [sha256(line.encode("utf-8")).hexdigest() for line in lines],
+            "engine_log_sha256": sha256(text.encode("utf-8")).hexdigest() if engine_log is not None else None,
+            "projection_run": run if type(run) is str else None,
+            "source": "engine log startup config max_seq_len lines of this boot; target comparison_config.launch "
+                      "max_model_len and argv"}
 
 
 def _guard_root():
@@ -285,8 +340,11 @@ def reused_field(tap, values):
             "child_draft": _draft(tap["draft"]), "target_facts": _target_facts(capture)}
 
 
-def product_run(kind, row, inputs, *, profile=None):
-    """`product-run.json` of one kind (HMAC values, digests and booleans; no body, prompt or key)."""
+def product_run(kind, row, inputs, *, profile=None, engine_window=None):
+    """`product-run.json` of one kind (HMAC values, digests and booleans; no body, prompt or key).
+
+    `engine_window`: the window facts of the boot the products ran on (`engine_window`); the review binds
+    the REQ-09 length rejections to it (`tool.window_bound`)."""
     check = CHECKS[kind]
     values = inputs["values"][check]
     expected = _units(kind, inputs)
@@ -295,7 +353,8 @@ def product_run(kind, row, inputs, *, profile=None):
                 "error": next((code for code in row["codes"] if code.startswith("REQUALIFY_PROJECTION_PRODUCT_FAILED")), None),
                 "codes": list(row["codes"]), "draft": _draft(row["draft"], row["executor"]),
                 "tap": {"calls": len(row["taps"]), "expected": expected, "complete": len(row["taps"]) == expected},
-                "served_requests": row["served"]}
+                "served_requests": row["served"],
+                "engine_window": deepcopy(engine_window)}
     if kind == "native_input_rejection":
         document["observations"] = _observations(row["draft"], (
             "input_matrix_cases", "challenge_outcomes", "functional_probe_results", "input_matrix_planned",
@@ -747,11 +806,13 @@ def identities(kind, row, *, engine, version, image, runtime, selected):
     return out
 
 
-def qualify_projections(output, products, inputs, *, engine, version, image, runtime, chain_ok=True, review=None):
+def qualify_projections(output, products, inputs, *, engine, version, image, runtime, chain_ok=True, review=None,
+                        engine_window=None):
     """After the GPU is released: product facts, controls and one bundle per projection kind under `output/<kind>/`.
 
     A failed product run, an incomplete tap, a refused control or a failed chain is written as not passed
     (never raised). `review`: callable(bundle) -> codes (the review tool's pre-check, reported only).
+    `engine_window`: the projection boot window facts, written into every `product-run.json`.
     Returns {kind: summary}.
     """
     output = Path(output)
@@ -768,7 +829,7 @@ def qualify_projections(output, products, inputs, *, engine, version, image, run
         check = CHECKS[kind]
         values = inputs["values"][check]
         codes = list(row["codes"])
-        run = product_run(kind, row, inputs, profile=selected)
+        run = product_run(kind, row, inputs, profile=selected, engine_window=engine_window)
         scratch = output / "scratch" / kind
         try:
             if selected is None:

@@ -18,6 +18,10 @@
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
 #   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
 #   optional: BYUL_REQUALIFY_EXPECTED_HOURS (estimate hours of a --requalify run; default BYUL_EXPECTED_HOURS)
+#     Since 2026-12-08 (decision (A)) a --requalify run boots each version twice (main boot, then the REQ-08·09
+#     projection boot with the policy window): about 4-5 GPU minutes per boot when ready (requalify-e861976d3e6a:
+#     263 s and 242 s per main boot, 542 s workload), up to ROLLOUT_SECONDS (540 s) more for a projection boot
+#     that never becomes ready, plus instance start, upload, prepare and fetch. Set it to about 1 hour.
 #   optional: BYUL_RELEASE_EXPECTED_HOURS (estimate hours of a --release run; default BYUL_EXPECTED_HOURS)
 #
 # Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]]
@@ -32,8 +36,11 @@
 # --requalify: the producer re-qualification run (`campaign_update.py --requalify`, 2026-12-04 decision).
 # Each version boots once with the stock target and the declared re-qualification overlay, receives the
 # fixed cases and is torn down; the node then runs the negative controls and writes one bundle per
-# producer key. No guard update, no RES/EVD/RPT, no store; only `requalify/` is fetched, and the
-# candidate rows are made off the node (`update/tools/producer_requalification.py review`).
+# producer key. After that teardown each version boots a second time for the REQ-08·09 projection products
+# only (2026-12-08 decision (A): same image, model, render and overlay, `--max-model-len` = REQ-09 policy
+# input limit + 1 output token), torn down the same way; its bundles go to `requalify/<side>/projections/`.
+# No guard update, no RES/EVD/RPT, no store; only `requalify/` is fetched, and the candidate rows are
+# made off the node (`update/tools/producer_requalification.py review`).
 #
 # --release V[,V...]: instead of the campaign, supported-release boot checks one after another in the
 # same instance start (release_boot_check.py; each exact catalog image is pulled on the node first and

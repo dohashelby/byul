@@ -4,6 +4,7 @@
 
 - REQ-09 원본 거부 투영 자격(`native_input_rejection_qualifications.json`)과 REQ-08 재사용 필드 투영 자격(`reused_input_qualifications.json`)의 증거는 제품 실행기 경로(`native_input_link.Capture`·`kubernetes_input_matrix.source_facts`/`kubernetes_observed_input.connect`, `kubernetes_reused_input_matrix`)를 GPU에서 실제 정책값으로 돌린 requalify 사례로 만든다. "현재 요청 고정 자료 연결" 항목의 의미를 requalify 수준(HMAC 요청 선택)으로 좁히지 않는다.
 - 투영 관측기 변조 거부·기록 누락/다른 위치 거부 대조와 두 투영 생산자 신원 기록을 requalify 번들에 더하고, 행은 검토 도구가 번들에서 도출한다(손으로 쓰지 않음). 등록 전까지 REQ-08·09는 원인을 기록한 FAIL이다.
+- 추가 결정(2026-12-08, 같은 날): REQ-09 길이 원본 거부는 실제 정책값(VE-NURI `max_input_tokens=127`)과 승인 기동 창(`--max-model-len 4096`)이 달라 한 번 기동에서 생기지 않는다. 사용자가 (A)를 골랐다: requalify에서만 판본마다 두 번째 기동을 허용하고 엔진 창을 128(정책 127 + 출력 1)로 둔다. 이 기동은 REQ-08·09 제품 실행기와 투영 대조만 돌리는 재자격이며 측정이 아니다(판본당 한 번 기동 원칙의 재자격 한정 예외, 캠페인 실측 기동값 4096은 그대로). 번들에 기동 창 값을 기록한다. 범위 축소(B)·미등록(C)은 택하지 않았다.
 
 ## 2026-12-07 — REQ-12·REQ-20 새 관측, LIF-10 읽기 예산
 

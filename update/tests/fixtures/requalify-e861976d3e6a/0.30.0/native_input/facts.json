@@ -1,0 +1,125 @@
+{
+ "error": null,
+ "matrix": {
+  "fields": [
+   {
+    "field": "prompt_token_ids",
+    "labels": {
+     "after-0": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     },
+     "before": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     },
+     "challenge-0": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     }
+    },
+    "refused": null,
+    "review_gaps": [],
+    "sent": true
+   },
+   {
+    "field": "kv_transfer_params.prompt_token_ids",
+    "labels": {
+     "after-0": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     },
+     "before": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     },
+     "challenge-0": {
+      "current_root_verified": true,
+      "frontend_validation_return_observed": true,
+      "status": 200
+     }
+    },
+    "refused": null,
+    "review_gaps": [],
+    "sent": true
+   }
+  ],
+  "pairs": [
+   {
+    "cases": {
+     "length": {
+      "after": 200,
+      "before": 200,
+      "diagnostic_codes": [],
+      "normal_returns_observed": true,
+      "original_rejection_observed": true,
+      "status": 400,
+      "verified": true
+     },
+     "token_id": {
+      "after": 200,
+      "before": 200,
+      "diagnostic_codes": [],
+      "normal_returns_observed": true,
+      "original_rejection_observed": true,
+      "status": 400,
+      "verified": true
+     }
+    },
+    "diagnostic_codes": [],
+    "pair": "POST /v1/completions|token_ids",
+    "refused": null,
+    "review_gaps": []
+   },
+   {
+    "cases": {
+     "length": {
+      "after": 200,
+      "before": 200,
+      "diagnostic_codes": [],
+      "normal_returns_observed": true,
+      "original_rejection_observed": true,
+      "status": 400,
+      "verified": true
+     }
+    },
+    "diagnostic_codes": [],
+    "pair": "POST /v1/completions|text",
+    "refused": null,
+    "review_gaps": []
+   },
+   {
+    "cases": {
+     "length": {
+      "after": 200,
+      "before": 200,
+      "diagnostic_codes": [],
+      "normal_returns_observed": true,
+      "original_rejection_observed": true,
+      "status": 400,
+      "verified": true
+     }
+    },
+    "diagnostic_codes": [],
+    "pair": "POST /v1/chat/completions|text",
+    "refused": null,
+    "review_gaps": []
+   }
+  ],
+  "rejection_profile": {
+   "cases": [
+    "length",
+    "token_id"
+   ],
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "runtime": "cpython-3.12.3",
+   "version": "0.30.0"
+  }
+ },
+ "review_gaps": []
+}

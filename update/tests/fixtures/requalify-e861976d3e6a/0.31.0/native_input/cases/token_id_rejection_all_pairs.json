@@ -1,0 +1,15 @@
+{
+ "case": "token_id_rejection_all_pairs",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "facts_of": "native_input"
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "native_input",
+ "schema": "byul-requalify-case/1"
+}

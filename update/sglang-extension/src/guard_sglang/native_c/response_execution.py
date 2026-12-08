@@ -56,7 +56,11 @@ class OwnedResponseContentExecutor:
         raw = document(cfg['protocol_source'], cfg['protocol_source_sha256'])
         prepared = response_case_inputs(env=env, policy=policy, plan=plan, check=check, target=target,
             attempt_id=cfg['attempt_id'], endpoint=cfg['upstream'].get('endpoint', '/v1/completions'), protocol_raw=raw)
-        cls = upstream_response_executor()
+        # Pin the original collector source, then select the SGLang-only case
+        # producer. The original nested body builder always adds temperature=0.
+        upstream_response_executor()
+        from .response_no_temperature import SGLangResponseContentExecutor
+        cls = SGLangResponseContentExecutor
         route_pin = None
         if 'route_target' in cfg['upstream']:
             route_pin = cfg['route_target_raw_sha256']
@@ -110,8 +114,8 @@ def response_content_factory(config):
 
 def recipe_files():
     upstream_response_executor()
-    from . import response_preparation, sglang_response_preparation, sglang_response_sensor, asset_sources, trial_scope
-    modules = [response_preparation, sglang_response_preparation, sglang_response_sensor, asset_sources, trial_scope]
+    from . import response_preparation, response_no_temperature, sglang_response_preparation, sglang_response_sensor, asset_sources, trial_scope
+    modules = [response_preparation, response_no_temperature, sglang_response_preparation, sglang_response_sensor, asset_sources, trial_scope]
     original = import_module('guard.runtime.kubernetes_http')
     from guard import models
     from . import field_originals

@@ -98,5 +98,5 @@ def response_case_inputs(*, env, policy, plan, check, target, attempt_id, endpoi
         'policy_values_sha256': sha256_hex(canonical_json(values)), 'cases': cases,
         'request_declarations': capability, 'preparation_gaps': gaps,
         'fixture_producer': 'unchanged guard.executors.response_content.ResponseContentExecutor.collect',
-        'fixture_rule': 'Original fresh owned markers; one token, temperature zero; exact original normal/private/option/safe_error/after cases. No source-derived option is omitted.',
+        'fixture_rule': 'Fresh owned markers; one token; temperature is omitted when the SGLang-selected request is created. Normal/private/option/safe_error/after cases and all source-derived options are retained.',
         'source_declaration_is_not_installed_support': True, 'requests_sent': False, 'whole_check_verified': False}

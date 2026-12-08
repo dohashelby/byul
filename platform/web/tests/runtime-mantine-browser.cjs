@@ -48,6 +48,7 @@ const user={id:"합성 계정",role:"viewer",must_change:false,default_password:
 const mock={
   "/api/meta":{example_mode:true,contracts_version:"0.2",sources:[source],runtime_connection:"example"},
   "/api/auth/me":{login_enabled:true,user,csrf_token:"synthetic-fixture"},
+  "/api/inputs/policy-preview":{document:{verification:{values:{}}},errors:[],warnings:[],gaps:[],connected:[],pack_available:false,engine_executed:false},
   "/api/inputs/catalog":{available:false,reason:"합성 입력 카탈로그",pack:{id:"PACK-BASELINE",revision:34},versions:[],bindings:[],parameters:{},fixed_values:{},limitations:[]},
   "/api/overview":{status:{item:status,source},requests:null,open_revalidation:2,latest_verification:null},
   "/api/update/revalidation":{items:revalidation,invalid:[],source},

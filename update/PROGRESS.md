@@ -1,3 +1,12 @@
+## 2026-12-08 — 0.32→0.33 일괄 실측 ABORTED 중 판본 고정값 누락 2건(OBS-04·REQ-17) 보완(GPU 실행 전 준비 상태)
+
+- 한 일: `campaign-pair-032-033-merged-c1`(#328+#329) 실측에서 남은 ABORTED를 원인별로 나눴다. 이 중 0.32·0.33 전용 2건을 판본 데이터로 보완했다.
+  - OBS-04(0.32 기준 ABORTED, 0.30→0.31 12-04 실측은 COMPLETED): `vllm_release_profiles.json` 0.32.0·0.33.0 행에 `usage_report_source`가 없어 `USAGE_EFFECTIVE_REPORT_SOURCE_UNVERIFIED`·추론 미실행이 됐다. 두 행에 추가했다. `envs.py`는 실측 export `image-sources.json`의 설치 bytes와 태그 소스 SHA가 같다(0.32 `e963af06…`, 0.33 `a9f665c4…`). `usage/usage_lib.py`(`11ffb73b…`, 두 판본 같음)는 0.31.0과 `timezone.utc`→`UTC` 한 줄만 다르고, 보고 경로(`VLLM_CONFIG_ROOT/usage_stats.json`)·opt-out 의미는 같다. 이 파일 설치 bytes는 실행 때 `_verify_usage_source`가 다시 대조하며, 다르면 공백으로 남는다.
+  - REQ-17(0.33 후보만 ABORTED, 0.32는 COMPLETED): 0.33 `KVCacheManager.get_computed_blocks` 행이 비어 cache callback 기록이 0건(0.32는 2020건)이라 시간 그룹 capture가 무효였다. 0.33 함수는 선택 인자 `max_cache_hit_length`(기본 None)만 더해졌고 None이면 0.32와 같다. scheduler는 보조 출력 connector가 있을 때만 값을 넘기고, 관측기가 읽는 request·반환 3개 구조는 같다. 그래서 `reviewed_changes` 근거와 함께 0.33 행을 열었다. 함수 해시 `3b6963f0…`는 PR CI `engine-image-pins` 산출물(`pin-compare-032-033.json`, 같은 모듈 `free`·`pop_blocks_for_free` 값이 기존 행과 일치)의 값이다.
+  - 남은 ABORTED: LIF-07·REQ-06은 결정 대기(`docs/dev-1/always-fail-and-open-decisions-20261206.md`). LIF-10은 pid 1 기록 읽기 `EXCEPTION_ValueError`이고, #329 `9d6ac804`(읽기 예산 300초)가 이 실측 뒤에 들어왔다.
+- 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_ma6_release_profiles.py`(새 0.32·0.33 usage 행 시험), `tests/test_vllm_release_rows_032_033.py`(0.33 kv_cache_manager 행 열림·함수 해시 대조).
+- 다음 단계: CI 통과 뒤 GPU 노드가 비면 0.32→0.33 쌍을 다시 실측해 OBS-04·REQ-17이 ABORTED에서 빠지는지 확인한다.
+
 ## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
 
 - 한 일: `adapters/assets/vllm_code_selection_surface.json`(0.30.0·0.31.0 행, `source_reviewed: false`)을 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개)과 저장소 고정 자료로 검토하려 했다. 인자·env를 정의하는 파일(`engine/arg_utils.py`·`entrypoints/openai/cli_args.py`·`envs.py`·`plugins/__init__.py`·`config/*`·parser plugin 적재기·`transformers_utils/config.py`)은 두 쪽 모두 없고, `tests/fixtures`에도 없다. 설치 bytes 근거가 없으므로 검토 기록을 만들지 않고 `source_reviewed`는 false 그대로 두었다(자산 bytes 불변).

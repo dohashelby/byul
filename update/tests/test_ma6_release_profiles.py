@@ -108,6 +108,36 @@ def test_usage_report_catalog_is_bound_to_exact_reviewed_release_images():
         assert provider.evidence_contract('usage_report_source', env) is None
 
 
+def test_usage_report_catalog_covers_032_033_release_images():
+    # envs.py는 두 판본 설치 bytes(이미지 추출)와 태그 소스가 같고, usage_lib.py는 0.31.0과
+    # timezone.utc → UTC 한 줄만 다르다. 보고 경로(VLLM_CONFIG_ROOT/usage_stats.json)·opt-out 의미는 같다.
+    provider = get_provider('vllm')
+    expected = {
+        '0.32.0': ('5df63a7203cdb9328d824a27b682e77c7b9928be',
+                   'e963af06cf6c775fe285147e0d811ea5b4d679e5cbd6958980ec2a0d1da70694'),
+        '0.33.0': ('4ba787ec9959e566d3b587a796dff07673324da5',
+                   'a9f665c49da1d8852c19a192f5d5848f0e38f4f56c76b5fafe0c17398945b357'),
+    }
+    for version, (commit, env_file) in expected.items():
+        row = release_profile(version)
+        assert row['usage_report_source']['source_commit'] == commit
+        for image in row['images']:
+            engine = SimpleNamespace(name='vllm', version=version, image_digest=image, source_commit=None)
+            env = SimpleNamespace(engine=engine)
+            assert provider.evidence_contract('usage_report_source', env) == {
+                'source_root': '/usr/local/lib/python3.12/dist-packages/vllm',
+                'filename': 'usage_stats.json',
+                'file_sha256': {
+                    'envs.py': env_file,
+                    'usage/usage_lib.py': '11ffb73b967f28589c19f39eef715d576334308fc473a27ecfdff4f7c1a85208',
+                },
+            }
+            engine.source_commit = commit
+            assert provider.evidence_contract('usage_report_source', env) is not None
+            engine.source_commit = '0' * 40
+            assert provider.evidence_contract('usage_report_source', env) is None
+
+
 def test_moved_path_review_maps_exact_files_and_retains_unmapped_paths():
     report = json.loads((ROOT / 'docs/dev-1/ma6-change-path-review.json').read_bytes())
     rules = yaml.safe_load(RULES_PATH.read_bytes())

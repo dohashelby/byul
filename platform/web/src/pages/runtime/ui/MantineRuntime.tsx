@@ -19,10 +19,31 @@ const theme = createTheme({
   fontFamily: 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif',
 });
 const refreshOptions = { "0": "끔", "10000": "10초", "30000": "30초", "60000": "1분" };
-const resultColors: Record<ResultKey, string> = {
-  allowed: "gray", denied: "blue", engine_rejected: "blue", invalid: "blue",
-  observed: "gray", network: "blue", detected: "orange", error: "red", unknown: "gray",
+type RuntimeStatus = ResultKey | "attention" | "healthy" | "sole" | "candidate";
+
+const statusSymbols: Record<Exclude<RuntimeStatus, "sole">, string> = {
+  allowed: "M2.5 6.5l2.5 2.5 4.5-5",
+  healthy: "M2.5 6.5l2.5 2.5 4.5-5",
+  denied: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
+  engine_rejected: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
+  network: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
+  detected: "M6 1.5 10.5 6 6 10.5 1.5 6Z",
+  attention: "M6 1.5 11 10H1Z M6 4.5v2 M6 8v.1",
+  invalid: "M6 1.5 11 10H1Z M6 4.5v2 M6 8v.1",
+  error: "M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z M6 3.8v2.7 M6 8v.1",
+  unknown: "M3 6h6",
+  observed: "M3 6h6",
+  candidate: "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
 };
+
+function StatusLabel({ state, children }: { state: RuntimeStatus; children: ReactNode }) {
+  return <span className={s.statusLabel} data-runtime-status={state}>
+    {state !== "sole" && <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      <path d={statusSymbols[state]} />
+    </svg>}
+    {children}
+  </span>;
+}
 
 export const MaintainedSeries = RESULT_SERIES.map((item) => ({ ...item, color: `var(--meaning-${item.key})` }));
 
@@ -62,7 +83,7 @@ type Controls = {
 export function RuntimeTitle({ title, example, view, updated, retry }: Omit<Controls, "targets"> & { title: string; example: boolean }) {
   return <Group justify="space-between" gap="sm" data-runtime-align="title">
     <Group gap="xs"><Title order={1} size="h3">{title}</Title>
-      {example && <Badge component="span" variant="light" color="gray" className={s.example}>예시 데이터</Badge>}
+      {example && <Badge component="span" variant="light" color="gray" radius="xs" className={s.example}>예시 데이터</Badge>}
     </Group>
     <Group gap="xs" className={s.refresh}>
       {updated > 0 && <time dateTime={new Date(updated).toISOString()}>마지막 갱신 {formatLocal(new Date(updated).toISOString())}</time>}
@@ -99,19 +120,15 @@ export function RuntimeSection({ title, info, to, children, kind }: {
 
 export function MantineResult({ event }: { event: RuntimeEvent }) {
   const result = eventResult(event);
-  return <Badge component="span" variant="light" color={resultColors[result]} data-result={result} className={s.badge}>
-    {outcomeText(result)}
-  </Badge>;
+  return <StatusLabel state={result}>{outcomeText(result)}</StatusLabel>;
 }
 
 export function ProtectionBadge({ state }: { state: "attention" | "healthy" | "unknown" }) {
-  return <Badge component="span" variant="light" color={{attention:"orange",healthy:"green",unknown:"gray"}[state]}
-    data-result={state} className={s.badge}>{{attention:"확인 필요",healthy:"정상",unknown:"미수집"}[state]}</Badge>;
+  return <StatusLabel state={state}>{{ attention: "확인 필요", healthy: "정상", unknown: "미수집" }[state]}</StatusLabel>;
 }
 
 export function MantineAttribution({ state }: { state: "sole" | "candidate" | "unknown" }) {
-  return <Badge component="span" variant={state === "sole" ? "filled" : "light"} color={state === "sole" ? "byul" : "gray"}
-    data-result={state} className={s.badge}><strong>{{ sole: "단독", candidate: "후보", unknown: "모름" }[state]}</strong></Badge>;
+  return <StatusLabel state={state}><strong>{{ sole: "단독", candidate: "후보", unknown: "모름" }[state]}</strong></StatusLabel>;
 }
 
 export type Metric = {

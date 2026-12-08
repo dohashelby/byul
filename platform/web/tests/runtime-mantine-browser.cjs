@@ -124,15 +124,16 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
         .map(n => Number.parseFloat(getComputedStyle(n).borderTopWidth));
       const textSizes = [...el.querySelectorAll("p, dd, a, span")].filter(n => n.textContent.trim()==="미수집" && !n.firstElementChild)
         .map(n => parseFloat(getComputedStyle(n).fontSize));
-      const badges = [...el.querySelectorAll("[data-result][class*=Badge], .mantine-Badge-root")];
+      const badges = [...el.querySelectorAll(".mantine-Badge-root")];
+      const indicators = [...el.querySelectorAll("[data-runtime-status]")];
       const marker = [...el.querySelectorAll("header *, h1 + *, h1 ~ *, .mantine-Badge-root")].find(n=>n.textContent.trim()==="예시 데이터");
-      const detection = el.querySelector(".mantine-Badge-root[data-result=detected]");
+      const detection = el.querySelector('[data-runtime-status="detected"]');
       const tableRow = el.querySelector("table tbody tr");
       const heading = el.querySelector("table tbody td:nth-child(3) button");
-      const colorSample = detection ? getComputedStyle(detection).backgroundColor : "";
+      const colorSample = detection ? getComputedStyle(detection.querySelector("path")).stroke : "";
       const lookup = document.createElement("span");
       (detection?.parentElement ?? el).append(lookup);
-      lookup.style.color = "var(--mantine-color-orange-light)";
+      lookup.style.color = "var(--meaning-detected)";
       const orange = getComputedStyle(lookup).color;
       lookup.remove();
       const luminance = (color) => {
@@ -141,9 +142,11 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
           ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)
           .reduce((l, part, index) => l + part * [.2126,.7152,.0722][index],0);
       };
-      const contrasts = [detection, el.querySelector(".mantine-Badge-root[data-result=sole]")].map((badge) => {
-        const style = getComputedStyle(badge);
-        const values = [luminance(style.color),luminance(style.backgroundColor)];
+      const contrasts = [detection, el.querySelector('[data-runtime-status="sole"]')].map((indicator) => {
+        const style = getComputedStyle(indicator);
+        let surface = indicator.parentElement;
+        while (surface && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") surface=surface.parentElement;
+        const values = [luminance(style.color),luminance(getComputedStyle(surface).backgroundColor)];
         return (Math.max(...values) + .05) / (Math.min(...values) + .05);
       });
       return { x, bottom:visual?.getBoundingClientRect().bottom ?? 0, viewport:innerHeight,
@@ -151,7 +154,16 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
         tableTitleWeight:heading && getComputedStyle(heading).fontWeight,
         title: title?.textContent, borders, chartAndText, textSizes,
         oneExample:[...new Set(badges.filter(n=>n.textContent.trim()==="예시 데이터"))].length, markerSize: marker && parseFloat(getComputedStyle(marker).fontSize),
-        colorSample, orange, contrasts, hasExampleRow:[...el.querySelectorAll("tbody tr span")].some(n => n.textContent.trim()==="예시"),
+        colorSample, orange, contrasts,
+        indicatorsBare: indicators.length > 0 && indicators.every(n => {
+          const style = getComputedStyle(n);
+          return n.tagName === "SPAN" && style.backgroundColor === "rgba(0, 0, 0, 0)"
+            && style.borderTopWidth === "0px" && style.paddingInlineStart === "0px" && style.alignItems === "center";
+        }),
+        solePlain: el.querySelector('[data-runtime-status="sole"] > strong') !== null
+          && el.querySelector('[data-runtime-status="sole"] svg') === null,
+        markerCorner: parseFloat(getComputedStyle(marker).borderTopLeftRadius),
+        hasExampleRow:[...el.querySelectorAll("tbody tr span")].some(n => n.textContent.trim()==="예시"),
         theme:el.querySelector("[data-mantine-color-scheme]")?.dataset.mantineColorScheme };
     },kind);
     const aligned = [...Object.values(data.x)];
@@ -159,7 +171,8 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
     assert(data.borders.every(n=>n===0));
     assert(data.textSizes.every(n=>n<=14));
     assert.equal(data.oneExample,1);
-    assert(data.markerSize>=12);
+    assert(data.markerSize>=12 && data.markerCorner <= 4);
+    assert(data.indicatorsBare && data.solePlain);
     assert.equal(data.hasExampleRow,false);
     assert.equal(data.theme,scheme);
     assert.equal(data.colorSample,data.orange);

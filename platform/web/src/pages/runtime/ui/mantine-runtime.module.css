@@ -83,20 +83,34 @@
 .missing { color: var(--soft); font-size: var(--mantine-font-size-xs); }
 /* Center the visible Korean glyphs within Mantine’s centered line box. */
 .badgeLabel { translate: 0 calc(0.125rem * var(--mantine-scale)); }
-.example, .badge { font-size: var(--mantine-font-size-xs); font-weight: 600; text-transform: none; letter-spacing: normal; }
-.badge:is([data-result="detected"], [data-result="attention"]) { color: var(--mantine-color-dark-8); }
-.content[data-mantine-color-scheme="dark"] .badge:is([data-result="detected"], [data-result="attention"]) {
-  color: var(--mantine-color-white);
+.example { font-size: var(--mantine-font-size-xs); font-weight: 600; text-transform: none; letter-spacing: normal; }
+.statusLabel {
+  --status-icon-color: var(--meaning-unknown);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  color: var(--ink);
+  font-size: var(--mantine-font-size-sm);
+  line-height: var(--mantine-line-height-sm);
+  white-space: nowrap;
 }
-.content[data-mantine-color-scheme="dark"] .badge[data-result="sole"] { color: var(--mantine-color-dark-9); }
-.badge[data-result="allowed"] { opacity: 0.92; }
-.badge[data-result="engine_rejected"] { background: var(--mantine-color-blue-1); color: var(--mantine-color-blue-9); }
-.badge[data-result="invalid"] { background: var(--mantine-color-blue-0); color: var(--mantine-color-blue-8); }
-.content[data-mantine-color-scheme="dark"] .badge:is([data-result="engine_rejected"], [data-result="invalid"]) {
-  background: var(--mantine-color-blue-light);
-  color: var(--mantine-color-blue-light-color);
+.statusLabel svg {
+  flex: none;
+  inline-size: var(--mantine-font-size-xs);
+  block-size: var(--mantine-font-size-xs);
+  fill: none;
+  stroke: var(--status-icon-color);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.badge[data-result="unknown"] { border: 1px dashed var(--soft); }
+.statusLabel strong { font-weight: inherit; }
+.statusLabel[data-runtime-status="sole"] strong { font-weight: 700; }
+.statusLabel[data-runtime-status="healthy"] { --status-icon-color: var(--mantine-color-green-text); }
+.statusLabel:is([data-runtime-status="detected"], [data-runtime-status="attention"]) { --status-icon-color: var(--meaning-detected); }
+.statusLabel:is([data-runtime-status="denied"], [data-runtime-status="engine_rejected"], [data-runtime-status="network"], [data-runtime-status="invalid"]) { --status-icon-color: var(--meaning-denied); }
+.statusLabel[data-runtime-status="error"] { --status-icon-color: var(--meaning-error); }
+.statusLabel:is([data-runtime-status="unknown"], [data-runtime-status="candidate"]) { color: var(--soft); }
 .metricTrend[data-result="allowed"] { color: var(--meaning-allowed); }
 .metricTrend[data-result="denied"] { color: var(--meaning-denied); }
 .metricTrend[data-result="invalid"] { color: var(--meaning-invalid); }

@@ -1,0 +1,99 @@
+{
+ "cases": [
+  {
+   "case_id": "sl-before",
+   "entry_rows": 1,
+   "entry_values_match": true,
+   "joined": true,
+   "option": null,
+   "role": "before",
+   "runner_values_match": true,
+   "sampler_values_match": true,
+   "sent": true,
+   "status": 200
+  },
+  {
+   "case_id": "sl-in-temperature",
+   "entry_rows": 1,
+   "entry_values_match": true,
+   "joined": true,
+   "option": "temperature",
+   "role": "in_bounds",
+   "runner_values_match": true,
+   "sampler_values_match": true,
+   "sent": true,
+   "status": 200
+  },
+  {
+   "case_id": "sl-in-top-p",
+   "entry_rows": 1,
+   "entry_values_match": true,
+   "joined": true,
+   "option": "top_p",
+   "role": "in_bounds",
+   "runner_values_match": true,
+   "sampler_values_match": true,
+   "sent": true,
+   "status": 200
+  },
+  {
+   "accepted_by_engine": false,
+   "case_id": "sl-out-temperature",
+   "entry_rows": 0,
+   "option": "temperature",
+   "role": "out_of_bounds",
+   "runner_rows": 0,
+   "sent": true,
+   "status": 400
+  },
+  {
+   "accepted_by_engine": false,
+   "case_id": "sl-out-top-p",
+   "entry_rows": 0,
+   "option": "top_p",
+   "role": "out_of_bounds",
+   "runner_rows": 0,
+   "sent": true,
+   "status": 400
+  },
+  {
+   "case_id": "sl-concurrent",
+   "entry_rows": 1,
+   "entry_values_match": true,
+   "joined": true,
+   "option": "temperature",
+   "role": "concurrent",
+   "runner_values_match": true,
+   "sampler_values_match": true,
+   "sent": true,
+   "status": 200
+  },
+  {
+   "case_id": "sl-after",
+   "entry_rows": 1,
+   "entry_values_match": true,
+   "joined": true,
+   "option": "temperature",
+   "role": "after",
+   "runner_values_match": true,
+   "sampler_values_match": true,
+   "sent": true,
+   "status": 200
+  }
+ ],
+ "challenge_outcomes": {
+  "temperature": "400",
+  "top_p": "400"
+ },
+ "missing": [],
+ "options_tested": [
+  "temperature",
+  "top_p"
+ ],
+ "runner_consumption_verified": true,
+ "unobserved_points": [
+  "stop_decision",
+  "min_tokens_logits_processor"
+ ],
+ "violations": []
+}

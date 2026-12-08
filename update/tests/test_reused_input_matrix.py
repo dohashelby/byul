@@ -155,7 +155,7 @@ def test_empty_qualification_does_not_borrow_native_capture_registration(tmp_pat
     assert result['registered']is result['native_gpu_token_consumption_qualified']is result['whole69_complete']is False
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
-    assert native.producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    assert native.producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
 
 
 @pytest.mark.parametrize('case',['ignored','consumed','rejected','same-fixture','changed-after','unregistered','tampered-summary'])
@@ -277,7 +277,7 @@ def test_both_fields_flow_through_registry_cli_evd_judge_report_and_restore(tmp_
         'current_links_verified':True,'qualification':{'registered':registered}})
     env,target=full_inputs()
     from guard.adapters.vllm_native_input_rejection import PROFILES
-    selected,=json.loads(PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':selected['version'],'image_digest':selected['image']})}).seal()
     target['environment_ref']=env.ref().model_dump(mode='json');target['model_mapping']['environment_ref']=env.ref().model_dump(mode='json')
     target['engine']['image_digest']=selected['image'];target['kubernetes']['engine']['image']=selected['image'];target['lab']=True

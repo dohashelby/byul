@@ -16,11 +16,18 @@ from guard.collectors import native_input as collector
 from tools import verify_req10_consumption as reviewed
 
 ROOT=Path(__file__).parent/'fixtures/vllm-0.30.0'
+# The row of the image these fixture bytes came from (other images may have rows too).
+IMAGE=json.loads((ROOT/'PROVENANCE.json').read_bytes())['files']['vllm/exceptions.py.txt']['image']
+
+
+def baseline_profile():
+    profile,=[row for row in json.loads(profiles.PROFILES.read_bytes())['profiles']if row['image']==IMAGE]
+    return profile
 
 
 @pytest.fixture
 def captured(tmp_path,monkeypatch):
-    profile,=json.loads(profiles.PROFILES.read_bytes())['profiles']
+    profile=baseline_profile()
     if sys.implementation.name+'-'+'.'.join(map(str,sys.version_info[:3]))!=profile['runtime']:
         with pytest.raises(ValueError,match='NATIVE_INPUT_RUNTIME_UNAVAILABLE'):
             sensor.NativeInputObserver(profile,b'K'*32,lambda row:None)
@@ -141,7 +148,7 @@ def test_changed_observer_asset_cannot_inherit_prepared_identity(captured):
 
 def test_unsupported_image_and_interpreter_are_not_qualified():
     with pytest.raises(ValueError,match='NATIVE_INPUT_PROFILE_UNAVAILABLE'):profiles.select('EXAMPLE-unpinned-image')
-    profile,=json.loads(profiles.PROFILES.read_bytes())['profiles']
+    profile=baseline_profile()
     with pytest.raises(ValueError,match='NATIVE_INPUT_PROFILE_UNAVAILABLE'):profiles.select(profile['image'],runtime='cpython-3.12.8')
 
 

@@ -199,6 +199,7 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
             closed = recording_covered(item, packet['session'], 0, packet=packet)
         recording_coverage.append((index,physical,closed))
         for row in rows:
+            if row['event']=='OUTPUT_DELIVERY':continue  # REQ-12 delivery rows (2026-12-07) carry no termination fact.
             if checkpoint and window_start is not None and row['event']!='START' and row['monotonic_ns'] < window_start:
                 # Assignment immediately precedes selection; retain its exact row.
                 if not (row['event']=='NATIVE' and asgi_assignment(row)==external):continue

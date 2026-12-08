@@ -327,7 +327,7 @@ def test_run_inputs_write_kubernetes_input_configs(tmp_path, monkeypatch, check_
         with pytest.raises(ValueError, match='RUN_INPUTS_NATIVE_INPUT_PREPARED_REQUIRED'):
             inputs.main(args)
         assert not output.exists()
-        profile, = json.loads(native_input.profiles.PROFILES.read_bytes())['profiles']
+        profile = json.loads(native_input.profiles.PROFILES.read_bytes())['profiles'][0]
         monkeypatch.setattr(verify_req10_consumption, 'verify', lambda repo: {'reviewed_common_commit': 'a' * 64})
         prepared = tmp_path / 'native input'
         manifest = native_input.prepare(prepared, image=profile['image'], repository=UPDATE.parent)

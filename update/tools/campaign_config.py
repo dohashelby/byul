@@ -96,8 +96,19 @@ SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SH
 # lifecycle reader and takes the same proof (14th campaign ABORTED analysis A3): without it every
 # recording stays `image_digest_verified: false` and its exit-closed coverage can never hold.
 NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
-NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE}
-                                 for cid in ("LIF-10", "LIF-12", "REQ-12", "LIF-14")}
+# Reader time budget (2026-12-07 survey, 14th run LIF-12·REQ-12 ABORTED): one lifecycle reader has a
+# single deadline (`max_duration_seconds`, default 120, LIF-14 180) for its requests, settling and the
+# node image proof of every recording (each `min(30, remaining)`). With five requests and six recordings
+# the default can run out before the last proof, so the recording stays `image_digest_verified: false`.
+# 300 is the transport upper bound (`transport_options.valid_kubectl_options`); both versions get the
+# same value. LIF-10 gets it too (2026-12-07 user decision "LIF-10 기록 읽기 예산"): its reviewed entry
+# accepts `max_duration_seconds` within that transport bound as an optional setting
+# (`configuration.REVIEWED_OPTIONAL_SETTINGS`); every other key still leaves its reviewed path.
+READER_DURATION_SECONDS = 300
+READER_DURATION_CHECKS = ("LIF-10", "LIF-12", "REQ-12", "LIF-14")
+NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE,
+                                       "max_duration_seconds": READER_DURATION_SECONDS}
+                                 for cid in READER_DURATION_CHECKS}
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external

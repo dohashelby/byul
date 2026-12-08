@@ -5,6 +5,7 @@ from .vllm_lifecycle_links import assignment, asgi_assignment, fresh_assignment
 from . import vllm_attempt_sensor as attempt_sensor
 from . import vllm_request_output_sensor as output_sensor
 from .vllm_request_outputs import project_outputs
+from .vllm_output_delivery import project_delivery
 
 MAX_EVENTS=4096
 
@@ -124,8 +125,12 @@ def project_attempts(packet,trials,*,binding_hashes=None):
             if trial.get("normal_shape_verified") and not any(e["case_id"]==trial["case_id"] and e["phase"]=="BODY_SEND_RETURN" for e in result["asgi_events"]):
                 result["diagnostic_codes"].append("REQUEST_ATTEMPT_BODY_CALLBACK_UNAVAILABLE")
     project_outputs(packet,result)
+    if not fresh_profile:
+        # REQ-12 late A output recipient from the composite OUTPUT_DELIVERY rows (2026-12-07).
+        project_delivery(packet,result)
     result["source_modules"]=source_modules(packet)
-    result["diagnostic_codes"]=sorted(set(result["diagnostic_codes"]+["REQUEST_ATTEMPT_LATE_DELIVERY_UNVERIFIED","REQUEST_ATTEMPT_AUTOMATIC_RETRY_UNVERIFIED"]
+    result["diagnostic_codes"]=sorted(set(result["diagnostic_codes"]+["REQUEST_ATTEMPT_AUTOMATIC_RETRY_UNVERIFIED"]
+        + ([] if result["late_delivery_verified"] else ["REQUEST_ATTEMPT_LATE_DELIVERY_UNVERIFIED"])
         + (['REQUEST_ATTEMPT_NATIVE_ATTEMPT_UNOBSERVED'] if fresh_profile else [])))
     return result
 
@@ -192,8 +197,10 @@ def project_activation(projected,trials,*,gap):
       cause stays missing (REQ12_B_ABORT_CAUSE_UNRESOLVED).
     The client-side comparison (B's response shape) is supporting detail and never a
     violation: both bodies come from the same prompt, so a shared prefix proves nothing.
-    The late A output's recipient needs invocation-bound output rows; the existing ASGI rows
-    carry only the shared external ID, so without bound output links it stays missing.
+    - LATE_A_OUTPUT_DELIVERED_TO_B: an A output made or handed off after A's abort was taken in
+      B's live ASGI invocation (`vllm_output_delivery.project_delivery`, OUTPUT_DELIVERY rows).
+    The late A output's recipient needs invocation-bound output delivery rows; the existing ASGI
+    rows carry only the shared external ID, so without them it stays missing (with its causes).
     """
     bycase={b["case_id"]:b for b in projected.get("bindings",[])}
     trial={t["case_id"]:t for t in trials}
@@ -217,6 +224,7 @@ def project_activation(projected,trials,*,gap):
            {"step":"A_B_WORK_STATE","a_aborted":bool(a_abort),"a_finish_rows":[ref(e) for e in a_finish],
             "b_finish_rows":[ref(e) for e in b_finish],"b_abort_rows":[ref(e) for e in b_abort],
             "late_a_output_recipient_verified":projected.get("late_delivery_verified") is True,
+            "late_a_outputs":[dict(v) for v in (projected.get("late_delivery") or {}).get("late_outputs") or []],
             "producer_authenticated":False}]
     violations,missing=[],[]
     if a and b and (a["pid"],a["start_ticks"],a["recording"])==(b["pid"],b["start_ticks"],b["recording"]) and a["native_request_sha256"]==b["native_request_sha256"]:
@@ -233,7 +241,12 @@ def project_activation(projected,trials,*,gap):
     if a is None or b is None:missing.append("REQ12_NATIVE_BINDING_UNAVAILABLE")
     if a is not None and not a_abort:missing.append("REQ12_A_ABORT_UNOBSERVED")
     if b is not None and not b_finish:missing.append("REQ12_B_FINISH_UNOBSERVED")
-    if projected.get("late_delivery_verified") is not True:missing.append("REQ12_LATE_A_OUTPUT_RECIPIENT_UNOBSERVED")
+    # Late A output recipient (2026-12-07): OUTPUT_DELIVERY rows bound to A's and B's own calls.
+    late=projected.get("late_delivery") or {}
+    violations.extend(dict(v) for v in late.get("violations") or [])
+    if projected.get("late_delivery_verified") is not True and not late.get("violations"):
+        missing.append("REQ12_LATE_A_OUTPUT_RECIPIENT_UNOBSERVED")
+        missing.extend(late.get("missing") or [])
     if gap:missing.append("REQ12_ENGINE_OBSERVATION_INCOMPLETE")
     return {"activation_steps":steps,"activation_violations":violations,"activation_missing":missing,
         "activation_scope_complete":not missing}

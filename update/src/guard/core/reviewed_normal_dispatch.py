@@ -5,9 +5,9 @@ import inspect
 from pathlib import Path
 import re
 
-from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_SETTINGS, REVIEWED_PREPARED_CASES,
+from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES, REVIEWED_PREPARED_CASES,
                                  REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES, SHARED_LIFECYCLE_OPTION,
-                                 SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings)
+                                 SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings, reviewed_optional_setting)
 from guard.models import canonical_json, sha256_hex, utcnow
 
 
@@ -65,6 +65,10 @@ def eligible(check, settings, executor):
     fields = {"target", "prepared"} if name is not None else {"target"}
     if check.id in REVIEWED_RECORD_FILES:
         fields.add(REVIEWED_RECORD_FILES[check.id])
+    # An optional input file is checked like a required one when present (non-empty path).
+    optional_file = REVIEWED_OPTIONAL_FILES.get(check.id)
+    if optional_file is not None and optional_file in settings:
+        fields.add(optional_file)
     if name is None:
         name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
     module, typename = _TYPES[check.id]
@@ -72,9 +76,8 @@ def eligible(check, settings, executor):
     expected = reviewed_check_settings(check.id)
     # A shared-session member (decision A) may also carry the no-seal marker.
     shared = (check.id in SHARED_LIFECYCLE_SESSION_ORDER[:-1] and settings.get(SHARED_LIFECYCLE_OPTION) is True)
-    # An exact optional setting (only its one declared value) may also be present.
-    optional = {key for key, value in REVIEWED_OPTIONAL_SETTINGS.get(check.id, {}).items()
-                if key in settings and type(settings[key]) is type(value) and settings[key] == value}
+    # An optional setting (its one declared value, or a value within its declared bound) may also be present.
+    optional = {key for key in settings if reviewed_optional_setting(check.id, key, settings[key])}
     return (name == check.executor
             and settings.keys() - ({SHARED_LIFECYCLE_OPTION} if shared else set()) - optional == fields | expected.keys()
             and all(type(settings[key]) is str and settings[key] for key in fields)
@@ -123,6 +126,20 @@ def required_input_gap(check, env, values, executor, target_sha256, *, prepared_
                 raise ValueError
         except (ValueError, KeyError, OSError, TypeError, IndexError):
             return "REVIEWED_TEMPLATE_APPROVED_TARGET_REQUIRED"
+        return None
+    if check.id in REVIEWED_OPTIONAL_FILES:
+        path = (getattr(executor, "cfg", None) or {}).get(REVIEWED_OPTIONAL_FILES[check.id])
+        if path is None:
+            return None
+        from guard.collectors.worker_security import load_prepared
+        try:
+            _, worker_cfg = load_prepared(path)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            # AttributeError: a manifest whose `assets` names the right keys but is not a mapping.
+            return "WORKER_SECURITY_PREPARED_INVALID"
+        # PLT-04 projects candidate results only for exactly the policy's candidate paths.
+        if check.id == "PLT-04" and worker_cfg["credential_paths"] != values.get("credential_candidate_paths"):
+            return "WORKER_SECURITY_CREDENTIAL_PATHS_MISMATCH"
         return None
     if check.id != "PLT-07":
         return None

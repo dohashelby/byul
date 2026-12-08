@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/vllm-project/vllm",
+  "license": "Apache-2.0 (LICENSE.txt)",
+  "files": {
+    "vllm-0.30.0/output_processor.py.txt": {
+      "source": "vllm/v1/engine/output_processor.py",
+      "sha256": "e47b86cd69ce1c1e3f53dac655eaa75c32a4057d10f4a1db16bb83a397f2a329",
+      "bytes": 34979,
+      "public_commit": "ced6857afa0ea7b2e3f0846a62e1394e90f15607",
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "provenance": "public source tarball of the 0.30.0 commit (Buyl evidence folder sup11-site-continuation upstream-src/030); bytes SHA-256 equal to the installed-image MODULE row the lifecycle loader wrote after hashing the installed file (requalify-e2a7f4b60bf7 baseline records/lifecycle/pid-1-7176.jsonl sha256 fd82c1c861722f43d694c66b9ffe7cbc8406aab116bf39142e5d2a467b5ecc6e, seq 69, verified true) and to the /25 release row"
+    },
+    "vllm-0.31.0/output_processor.py.txt": {
+      "source": "vllm/v1/engine/output_processor.py",
+      "sha256": "c72d0149e18d6da71d53e23b6550d09310af6917523fef6e282b0907d36b8d54",
+      "bytes": 36218,
+      "public_commit": "db9527a46873454610df6dbedf79a36d6bf1a7f6",
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "public source tarball of the 0.31.0 commit (Buyl evidence folder sup11-site-continuation upstream-src/031); bytes SHA-256 equal to the installed-image MODULE row the lifecycle loader wrote after hashing the installed file (requalify-e2a7f4b60bf7 candidate records/lifecycle/pid-1-31434.jsonl sha256 19bdcd670b0c7a81379cf7c161635c1bae8769064b62e26a79e8f018016e09ea, seq 72, verified true) and to the /8 base row"
+    }
+  },
+  "pin_status": "installed image bytes by SHA-256 equality with the in-Pod loader hash (not a probe capture of the file itself; image-sources.json of preboot-0a0c19afa46a does not list this path). Function-level review: src/guard/adapters/assets/vllm_output_delivery_review.json."
+}

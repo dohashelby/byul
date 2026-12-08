@@ -566,6 +566,29 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
 
 
+def test_main_side_requests_leave_room_for_the_four_before_main_role_pods():
+    """Pair run 0.32→0.33: the before-main role Pods stayed Pending beside the main engine (6.03 > 6 CPU)."""
+    import supply_window as window
+    tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}
+    _, gateway, external = front.gateway_documents(stock, "run-a", "docker.io/library/gw@sha256:" + "a" * 64,
+                                                   "10.0.0.9", "test-model", "0.30.0", tokens)
+    records = front.record_pods(stock, "run-a", "docker.io/vllm/vllm-openai@sha256:" + "a" * 64,
+                                {"collector": "/h/collector", "sink": "/h/sink"})
+    for pod in records:
+        container, = pod["spec"]["containers"]
+        assert container["resources"]["requests"] == {"cpu": "20m", "memory": "32Mi"}  # explicit, not the 200m limit
+        assert container["resources"]["limits"] == {"cpu": "200m", "memory": "128Mi"}
+    campaign_pods = sum(window.pod_need(pod)[0] for pod in [*records, gateway, external])
+    engine = window.cpu_millis(stock.lab.PROFILES["reference"][0])  # the main engine's reference request, unchanged
+    engine_probe = 100  # engine-test-probe (gpu_a_aws_lab render)
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + campaign_pods == window.MAIN_SIDE_REQUEST_CPU_M
+    before_pods = len(window.BEFORE_MAIN_CHECKS) * len(window.ROLES)
+    before = window.cpu_millis(window.BEFORE_ROLE_RESOURCES["requests"]["cpu"])
+    assert window.MAIN_SIDE_REQUEST_CPU_M + before_pods * before <= window.NODE_ALLOCATABLE_CPU_M
+    # The earlier shape (500m role request, limits-only record Pods) did not fit: the failure seen on the node.
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + 2 * 200 + 170 + 500 > window.NODE_ALLOCATABLE_CPU_M
+
+
 def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
     import hashlib
     tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}
@@ -702,6 +725,16 @@ def test_image_sources_collect_the_code_selection_surface_files_once():
     assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
 
 
+def test_image_sources_collect_the_chain_modules_without_captured_030_bytes():
+    # requalify-e2a7f4b60bf7: the composite chain loads these on 0.30.0 but no export carried their bytes
+    # (unverified /8 pins, the V2 runner observer's install gap, the /23 member modules).
+    missing = {"vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+               "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py",
+               "vllm/model_executor/models/qwen2.py"}
+    assert missing <= set(front.IMAGE_SOURCE_PATHS)
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
 @pytest.mark.parametrize("reply", [ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE"), b'{"schema": "other"}'])
 def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply):
     _, stock = _source_stock(tmp_path, reply)
@@ -713,7 +746,7 @@ def test_the_closed_sensor_mount_list_is_the_products_and_its_flag_is_read_only(
     assert front.SENSOR_MOUNTS is sensor_chain.OVERLAY_MOUNTS
     assert front.REQUIRED_MOUNTS is sensor_chain.REQUIRED_MOUNTS and front.PART_MOUNTS is sensor_chain.PART_MOUNTS
     assert {name for name, (_, read_only) in front.SENSOR_MOUNTS.items() if not read_only} == {
-        "lifecycle-data", "native-input-data", "profiler-traces"}
+        "lifecycle-data", "native-input-data", "profiler-traces", "worker-security-data"}
 
 
 def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_overlay():
@@ -733,7 +766,11 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     assert set(target["guard_sensor_overlay"]) == {"schema", "env", "args"}
     result = execution_scope.analyze(target, {"spec": deployment["spec"]["template"]["spec"]}, "engine")
     excluded = result["guard_sensor_overlay"]["excluded"]
-    assert [row["name"] for row in excluded["mounts"]] == list(front.SENSOR_MOUNTS)
+    # The PLT-01·PLT-04 worker probe is not wired into the campaign (open decision 2026-12-06),
+    # so its three mounts are never attached and never excluded.
+    worker = sensor_chain.PART_MOUNTS["worker_security"]
+    assert not worker & {row["name"] for row in container["volumeMounts"]}
+    assert [row["name"] for row in excluded["mounts"]] == [name for name in front.SENSOR_MOUNTS if name not in worker]
     assert [row["name"] for row in result["candidates"]["mounts"]] == ["models"]
     assert result["guard_sensor_overlay"]["declared_not_observed"] == [] and result["complete"] is False
     # The lifecycle profiler args and settings env are the overlay too: nothing else is a reason.
@@ -1018,6 +1055,38 @@ def test_lifecycle_load_marker_refuses_missing_or_invalid_journals(tmp_path):
     assert report["files"] == 1 and report["start_profiles"] == [] and report["checkpoint_seen"] is False
     # The prepared manifest of another release is refused before any journal is read.
     assert front.lifecycle_loaded(state, "0.30.0", deadline_seconds=0)["codes"] == ["LIFECYCLE_PROFILE_MISMATCH"]
+
+
+def test_lifecycle_load_marker_reads_the_captured_38_api_journal_with_termination_rows(tmp_path, monkeypatch):
+    # requalify-e2a7f4b60bf7 (and the 14th campaign's LIF-10 pid 1 `captured: false`): the /38 API-server
+    # journal's observer.asgi TERMINATION rows carry the termination member hash. The front step's own
+    # parse (the same product parser) keeps that journal; a changed source is still refused by code.
+    from guard.collectors import lifecycle
+    from guard.executors.lifecycle_capture import canonical_row
+    journal_fixture = stock.UPDATE / "tests" / "fixtures" / "lifecycle-campaign38-api-journal" / "pid-1-31434.jsonl"
+    raw = journal_fixture.read_bytes()
+    header = json.loads(raw.splitlines()[0])["payload"]
+    assert header["profile"] == front.campaign_profile("0.31.0")
+    prepared = {"profile": header["profile"], "session": header["session"],
+                "assets": {"settings.json": {"sha256": header["settings_sha256"]},
+                           "guard_lifecycle_sensor.py": {"sha256": header["sensor_sha256"]}}}
+    monkeypatch.setattr(lifecycle, "load_prepared", lambda path: deepcopy(prepared))
+    journal = tmp_path / "side" / "lifecycle-data" / header["session"]
+    journal.mkdir(parents=True)
+    (journal / journal_fixture.name).write_bytes(raw)
+    state = {"lifecycle_prepared": tmp_path / "manifest.json", "folder": tmp_path / "side",
+             "session": header["session"]}
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    # Parsed and closed by its own process exit (history only); no live journal here, so no live checkpoint.
+    assert report["codes"] == ["LIFECYCLE_CHECKPOINT_UNSEEN"]
+    assert report["start_profiles"] == [header["profile"]] and report["closed_normally"] == 1
+    lines = raw.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if json.loads(line)["event"] == "TERMINATION")
+    row = json.loads(lines[index])
+    row["payload"]["source_sha256"] = header["sensor_sha256"]  # The composite's hash: never the observer's file.
+    (journal / journal_fixture.name).write_bytes(b"".join(lines[:index]) + canonical_row(row))
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    assert {"LIFECYCLE_RECORDING_INVALID", "TERMINATION_OBSERVER_SOURCE_INVALID"} <= set(report["codes"])
 
 
 def test_lifecycle_load_marker_retries_until_its_deadline(tmp_path):
@@ -1352,3 +1421,10 @@ def test_the_api_servers_omitted_empty_value_is_the_rendered_empty_value(tmp_pat
     else:
         with pytest.raises(ValueError, match="^MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED$"):
             check()
+
+
+def test_image_sources_collect_the_output_delivery_member_sources():
+    # REQ-12 output delivery member (2026-12-07): output_processor bytes and vllm/outputs.py, once each.
+    for path in ("vllm/v1/engine/output_processor.py", "vllm/outputs.py"):
+        assert front.IMAGE_SOURCE_PATHS.count(path) == 1
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)

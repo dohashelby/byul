@@ -1,0 +1,15 @@
+{
+ "case": "out_of_bounds_rejected_without_runner_row",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "facts_of": "sampling_limits"
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "sampling_limits",
+ "schema": "byul-requalify-case/1"
+}

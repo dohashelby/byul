@@ -297,7 +297,20 @@ rm -rf tree
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree
 uv=$(command -v uv || echo "$HOME/.local/bin/uv")
-timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" sync --project tree/update --frozen --offline --no-dev --no-install-project --python /usr/bin/python3.12
+sync=(sync --project tree/update --frozen --no-install-project --python /usr/bin/python3.12)
+if [ "$mode" = requalify ]; then
+    # The re-qualification run prepares the native-input part, whose pinned reviewed-source gate
+    # (`tools.verify_req10_consumption.verify`) imports the fixed B helper `tools.b1_integration_cpu`,
+    # and that helper imports pytest. Without the dev group the run stopped before any boot
+    # (requalify-460715b72684, 2026-12-06: ModuleNotFoundError, `MAIN_CAPTURE_UNAVAILABLE`). The gate and
+    # the helper bytes are pinned, so the node venv gets the locked dev group instead: from the warm
+    # cache if it has the wheels, else fetched as locked (uv.lock versions and SHA-256 hashes, `--frozen`).
+    timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" "${sync[@]}" --offline --group dev \
+        || timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" "${sync[@]}" --group dev
+    tree/update/.venv/bin/python -I -c 'import pytest' || { echo "REQUALIFY_NODE_DEV_GROUP_MISSING" >&2; exit 1; }
+else
+    timeout 900 env UV_PYTHON_DOWNLOADS=never "$uv" "${sync[@]}" --offline --no-dev
+fi
 # A release check makes one root per release itself (`<run>-rN`, release.sh); every other mode uses `<run>`.
 [ "$mode" = release ] || sudo -n install -d -m 0700 "/srv/byul-a/$campaign"
 REMOTE

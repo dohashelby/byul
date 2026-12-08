@@ -91,6 +91,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - Mac은 짧은 SSH만 쓴다. 각 호출은 끊기면 몇 번 다시 시도한다.
   - 올리기: SHA-256 대조.
   - 준비: 소스 풀기와 `uv sync --offline`. 다시 시도하면 처음부터 다시 하고, `flock`으로 겹치지 않게 한다.
+    - `--requalify`만 잠금 파일의 dev 그룹(pytest 등)도 설치한다. native-input 준비의 고정 원본 관문이 고정 B helper(`tools/b1_integration_cpu.py`, `import pytest`)를 import하기 때문이다(2026-12-06 `requalify-460715b72684`가 기동 전 `ModuleNotFoundError`로 멈춤). 캐시에 있으면 오프라인으로, 없으면 `uv.lock`의 판본·SHA-256 그대로 받는다. 설치 뒤 `import pytest`가 안 되면 준비 단계에서 멈춘다.
   - 시작: 이미 시작했으면 다시 시작하지 않는다.
   - 상태 확인: 30초마다.
   - 결과 받기: gzip 무결성까지 확인한다.

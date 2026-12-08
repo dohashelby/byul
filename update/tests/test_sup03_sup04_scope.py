@@ -246,7 +246,7 @@ def test_secondary_sources_and_hf_home_reads(monkeypatch):
 
 def test_secondary_sources_are_this_checks_own_launch_observation():
     surface = {"source_reviewed": False, "args": [], "env": [], "secondary_args": ["--tokenizer"],
-               "secondary_env": ["VLLM_MODEL_REDIRECT_PATH"]}
+               "secondary_env": ["VLLM_MODEL_REDIRECT_PATH"], "arg_forms": FORMS}
     container = {"args": ["--model", "/models", "--tokenizer=/other", "--middleware", "m"],
                  "env": [{"name": "VLLM_MODEL_REDIRECT_PATH", "value": "x"}]}
     active, gaps = rules.secondary_sources(container, ["--middleware", "m"], surface)
@@ -344,8 +344,11 @@ def test_scope_collection_failure_is_fail_closed(tmp_path):
 
 LAUNCH = {"entrypoint": ["/usr/local/bin/vllm-nonroot-entrypoint.sh"], "code_selection_args": [],
           "code_selection_env": []}
+# Parser spellings in the shape of the shipped rows' `launch_arg_forms` (fictional alias set).
+FORMS = {"underscore_to_dash": True, "dotted_keys": True, "short_aliases": {"-wc": "--worker-cls", "-tp": "--tp-size"},
+         "argument_files": ["--config"], "prefix_abbreviation": True}
 REVIEWED = {"source_reviewed": True, "args": ["--middleware", "--worker-cls"], "env": ["VLLM_PLUGINS"],
-            "secondary_args": [], "secondary_env": []}
+            "secondary_args": [], "secondary_env": [], "arg_forms": FORMS}
 SITE = "/cache/home/.local/lib/python3.12/site-packages"
 
 
@@ -765,3 +768,82 @@ def test_callback_prepared_binds_only_as_an_executor_input_not_inside_a_record_i
     assert ("supply_boot", "normal", "worker_shard_input", "path") in found
     assert ("supply_boot", "normal", "worker_shard_input", "callback_prepared") not in found
     assert ("template_validation", "callback_prepared") in found
+
+
+# --- Launch argument spellings (2026-12-07, `launch_arg_forms`) -------------------------------
+
+def test_sup04_parser_spellings_fold_onto_the_listed_name():
+    for spelling in (["--worker_cls", "x.W"], ["--worker-cls=x.W"], ["--worker_cls.key", "v"], ["-wc", "x.W"],
+                     ["-wc=x.W"]):
+        out = _classify(_raw(argv=["vllm", "serve", "/models", *spelling]), overlay={})
+        assert {"kind": "code_selection_arg", "name": "--worker-cls"} in out["execution_code_unapproved"], spelling
+        assert "SUP04_LAUNCH_ARG_FORM_UNRESOLVED" not in out["gaps"], spelling
+    # An unlisted option, a short alias of an unlisted option and a value are not launch items.
+    out = _classify(_raw(argv=["vllm", "serve", "/models", "-tp", "1", "--port", "8000"]), overlay={})
+    assert not [row for row in out["execution_code_unapproved"] if row["kind"] == "code_selection_arg"]
+    assert out["gaps"] == []
+
+
+def test_sup04_argument_files_and_abbreviations_keep_the_scope_open_without_a_fact():
+    for argv in (["--config", "/x.yaml"], ["--config=/x.yaml"], ["--worker-c", "x.W"], ["--conf", "/x.yaml"],
+                 ["-w", "x.W"]):
+        out = _classify(_raw(argv=["vllm", "serve", "/models", *argv]), overlay={})
+        assert "SUP04_LAUNCH_ARG_FORM_UNRESOLVED" in out["gaps"], argv
+        assert not [row for row in out["execution_code_unapproved"] if row["kind"] == "code_selection_arg"], argv
+
+
+def test_a_registered_short_alias_is_exact_not_an_abbreviation_of_its_long_name():
+    from guard.executors import launch_arg_forms
+    # `-tp` spells exactly the unlisted `--tp-size`, which is a prefix of the listed `--tp-size-cls`:
+    # the alias is not reported. The long spelling `--tp-size` stays unresolved: without the release's
+    # full registered option set it cannot be told from an abbreviation of the listed name (fail-closed).
+    assert launch_arg_forms.match(["-tp", "1"], ["--tp-size-cls"], FORMS) == ([], [])
+    assert launch_arg_forms.match(["--tp-size", "1"], ["--tp-size-cls"], FORMS) == (
+        [], ["prefix_abbreviation:--tp-size"])
+
+
+def test_sup04_declared_middleware_is_excused_once_in_its_exact_spelling():
+    declared = ["python3", "-m", "vllm", "--middleware", "guard_lifecycle_sensor.Middleware"]
+    assert not [row for row in _classify(_raw(argv=declared), overlay={})["execution_code_unapproved"]
+                if row["kind"] == "code_selection_arg"]
+    for extra in (["--middleware=other.M"], ["--middleware", "other.M"], ["--middleware.x", "y"]):
+        out = _classify(_raw(argv=declared + extra), overlay={})
+        assert {"kind": "code_selection_arg", "name": "--middleware"} in out["execution_code_unapproved"], extra
+
+
+def test_missing_parser_forms_keep_exact_matching_and_report_it():
+    bare = {key: value for key, value in REVIEWED.items() if key != "arg_forms"}
+    out = _classify(_raw(argv=["vllm", "--worker_cls", "x.W"]), overlay={}, surface=bare)
+    assert "SUP04_LAUNCH_ARG_FORMS_UNAVAILABLE" in out["gaps"]
+    assert not [row for row in out["execution_code_unapproved"] if row["kind"] == "code_selection_arg"]
+    surface = {"source_reviewed": True, "args": [], "env": [], "secondary_args": ["--tokenizer"], "secondary_env": []}
+    active, gaps = rules.secondary_sources({"args": ["--tokenizer", "t"]}, [], surface)
+    assert active == ["--tokenizer"] and gaps == ["SUP03_LAUNCH_ARG_FORMS_UNAVAILABLE"]
+
+
+def test_sup03_secondary_sources_fold_spellings_and_keep_argument_files_open():
+    surface = {"source_reviewed": True, "args": [], "env": [], "secondary_args": ["--tokenizer", "--hf-config-path"],
+               "secondary_env": [], "arg_forms": FORMS}
+    active, gaps = rules.secondary_sources({"args": ["/models", "--hf_config_path", "/c", "--port", "1"]}, [], surface)
+    assert active == ["--hf-config-path"] and gaps == []
+    active, gaps = rules.secondary_sources({"args": ["/models", "--config", "/x.yaml"]}, [], surface)
+    assert active == [] and gaps == ["SUP03_LAUNCH_ARG_FORM_UNRESOLVED"]
+    active, gaps = rules.secondary_sources({"args": ["/models", "--tok", "/t"]}, [], surface)
+    assert active == [] and gaps == ["SUP03_LAUNCH_ARG_FORM_UNRESOLVED"]
+    # The declared overlay pair at the end is not this check's launch observation.
+    active, gaps = rules.secondary_sources({"args": ["/models", "--middleware", "m"]}, ["--middleware", "m"], surface)
+    assert active == [] and gaps == []
+
+
+def test_shipped_rows_carry_valid_parser_forms_through_the_surface():
+    from guard.adapters import code_selection_surface
+    from guard.executors import launch_arg_forms
+    for version in ("0.30.0", "0.31.0"):
+        forms = launch_arg_forms.validate(code_selection_surface.arg_forms("vllm", version))
+        assert forms is not None and forms["short_aliases"]["-sc"] == "--speculative-config"
+        env = SimpleNamespace(engine=SimpleNamespace(name="vllm", version=version))
+        value = scope.surface(env)
+        assert value["arg_forms"] == forms and value["source_reviewed"] is False
+        assert {key: value[key] for key in code_selection_surface.KEYS} == code_selection_surface.lookup("vllm", version)
+    assert code_selection_surface.arg_forms("vllm", "9.9.9") is None
+    assert code_selection_surface.arg_forms("sglang", "0.30.0") is None

@@ -8,6 +8,42 @@
 - 테스트 결과: 로컬 실행 없음. PR CI로 확인할 시험: `tests/test_ma6_release_profiles.py`(새 0.32·0.33 usage 행 시험), `tests/test_vllm_release_rows_032_033.py`(되돌림, 변경 없음).
 - 다음 단계: CI 통과 뒤 GPU 노드가 비면 0.32→0.33 쌍을 다시 실측해 OBS-04·REQ-17이 ABORTED에서 빠지는지 확인한다.
 
+## 2026-12-08 — REQ-19·20 V1 관측기 CAPTURE 지점을 `_capture_cudagraphs`로 옮김(requalify-53e9f1d2cdb9 설치 실패 원인, GPU 재자격 전 준비 상태)
+
+- 원인: requalify-53e9f1d2cdb9 두 판본의 callback 기록에 GAP `ENGINE_CALLBACK_INSTALL_UNAVAILABLE` 한 행이 있었다. `detail_sha256` `947dee47…`은 `vllm.v1.worker.gpu_model_runner`의 SHA-256과 같다. `GPUModelRunner.capture_model`에는 `@instrument(span_name="Capture model")`가 붙어 있다. OpenTelemetry를 import할 수 있으면 클래스 슬롯에 `vllm.tracing.otel`의 `instrument_otel.<locals>.sync_wrapper`가 들어간다. `cache._function`이 이 슬롯을 거부했고, 모듈 단위 전부-아니면-전무 설치라 같은 모듈의 v1 관측 지점과 consumption(`_update_states`·`_sample`) 지점이 모두 빠졌다. `QUALIFICATION_INDEPENDENT_BASIS_MISSING`도 이 결과다. `kernel.steps=0`이라 `independent_recomputation`이 세워지지 않았다.
+- 한 일:
+  - `vllm_v1_kernel_graph_callback.CAPTURE`를 `GPUModelRunner._capture_cudagraphs`로 옮겼다. 두 판본 모두 데코레이터 없는 같은 텍스트이고(`span_sha256` `c6c4b312…`), 유일한 호출자는 `graph_capture(...)` 안의 `capture_model`이다.
+  - CALL 행에 선언 모드, 실제 `cudagraph_runtime_mode` 이름, descriptor 수를 담는다. RETURN의 `captured`는 "정상 반환(None) + PIECEWISE/FULL + descriptor 1개 이상"이다. `capture_windows`는 `returned_int` 대신 `captured`와 runtime mode를 본다. 검사 의미는 "캡처가 실제로 돌았고 그 창 안에 관측기 동기화가 없었다"로 같다.
+  - 핀 JSON의 CAPTURE 행(qualname·span·span_sha256·검토)을 설치 bytes fixture에서 셸 도구로 다시 계산했다.
+  - 설치 규칙은 넓히지 않았다. `_function`의 globals 검사, 전부-아니면-전무 설치, 외부 래퍼 거부는 그대로다.
+  - 등록 독립 근거 정의(`REQUIRED_EVIDENCE['v1_kernel_graph']['independent_basis']`)는 바꾸지 않았다. 원인이 설치 실패의 하류이고, 근거를 더하는 것은 수락 기준 변경이다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험:
+  - `tests/test_v1_kernel_graph_mrope_capture.py`: 이미지 bytes로 만든 runner 모듈에서 `capture_model` 슬롯이 OTel 래퍼여도 모듈 설치가 성공하는지, 감싸는 지점 슬롯이 래퍼면 GAP 한 행과 함께 모든 슬롯이 그대로인지, 고정 소스 구조를 확인한다.
+  - `tests/test_v1_capture_window_unpaired.py`, `tests/test_v1_graph_output_consumption.py`, `tests/test_requal_observer_pins.py`, `.github/scripts/gpu63/test_requal_run.py`
+- 남은 것:
+  - 생산자 소스 SHA가 바뀌었으므로 GPU 재자격을 다시 해야 한다.
+  - 다음 실행에서 `_bookkeeping_sync`가 설치되는지도 확인한다. 이번 GAP detail에는 지점 이름이 없어 단독 반증이 안 됐다.
+  - `release/reviewed-source.json`과 수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-08 — REQ-12 출력 전달 구성원·REQ-20 CONSUME 지점 구현(2026-12-07 결정, GPU 재자격 전 준비 상태)
+
+- 한 일:
+  - REQ-12: /37·/38 합성 체인에 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`·`_metadata.py`, 투영 `vllm_output_delivery.py`, 함수 검토 `assets/vllm_output_delivery_review.json`)을 더했다. 추적은 선언 선택자(REQ-12 A/B 요청 ID `byul-req12-<token>-shared`, 실행기와 REQ-12 전송이 이 형식만 보냄)와 맞는 ASGI 호출만 하고, 선택자가 없으면 아무 행도 쓰지 않는다(REQ-12는 기존 코드로 실패). 구성원 행은 기록당 64행 상한이며 상한에 닿은 행은 `bound_reached` 미완료 표본(REQ12_OUTPUT_DELIVERY_SAMPLE_INCOMPLETE + REQ12_OUTPUT_DELIVERY_ROW_CAP_REACHED)이고, 그 뒤 행·상한 초과는 기록 파서가 거부한다. 최악 행 수는 REQ-12 한 번에 34행(A 29, B 5)으로 공유 상한 2048행의 약 1.7%다(상한 64행이면 3.1%).
+  - REQ-20: CONSUME 지점 `GPUModelRunner._bookkeeping_sync`(관측기 핀 검토 행 포함)와 투영. `engine_callback_v1_stock` 셋째 챌린지는 `graph_output_consumption_unobserved`가 missing에 없을 때만 시도로 적는다. 등록 증거 `v1_kernel_graph` 양성 항목에 `graph_output_consumed`를 더했고(등록부는 빈 상태), `requal_run.v1_cases`는 모든 태그 replay 단계에 identity·forwards_between 0·unchanged가 모두 참인 소비 행이 있을 때만 통과한다.
+  - `campaign_update.IMAGE_SOURCE_PATHS`에 `vllm/v1/engine/output_processor.py`·`vllm/outputs.py`를 더했다(중복 없음).
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험: `tests/test_req12_output_delivery.py`(선택자 밖 요청 무기록, 선택 상한, 행 상한, 최악 34행), `tests/test_v1_graph_output_consumption.py`, `tests/test_stock_full_path_wiring.py`(REQ-20 셋째 단계), `.github/scripts/gpu63/test_requal_run.py`(`graph_output_consumed` 양성·음성), `.github/scripts/gpu63/test_campaign_update.py`.
+- 남은 것: GPU 재자격(두 이미지에서 구성원·CONSUME 행 실측)과 `vllm/outputs.py` 약한 참조 확인. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-07 — GPU 없이 할 수 있는 FAIL 원인 고침 4건: 공유 세션 reader 시간 예산, 실행 인자 표기 정규화, 코드 선택 목록 보완, 0.31.0 worker 보안 원본 검토(GPU 실행 전 준비 상태)
+
+- 한 일:
+  - LIF-12·REQ-12·LIF-14: `tools/campaign_config.py` `NODE_IMAGE_PROOF_CHECK_CONFIG`가 세 점검에 `max_duration_seconds = 300`(`transport_options.valid_kubectl_options` 상한)을 준다. reader 하나의 마감(기본 120초, LIF-14 180초)이 요청·정착·기록마다 노드 이미지 증명(`min(30, 남은 시간)`)을 모두 덮어야 해서다. 두 판본이 같은 값을 받는다. LIF-10은 검토 항목의 선택 설정이 증명 profile 하나뿐이라(`REVIEWED_OPTIONAL_SETTINGS`) 넣지 않았다(넣으면 검토 경로를 벗어남). 최악 증가는 판본당 약 8분이라 일괄 상한 240분(예상 150~160분) 안이다.
+  - SUP-03·SUP-04 `PARSER_FORMS_NOT_MATCHED_BY_CONSUMERS`: `executors/launch_arg_forms.py`(새)가 행의 `launch_arg_forms`(밑줄→하이픈, 점 표기 JSON 키, `engine/arg_utils.py`에 등록된 짧은 별칭 22개, 인자 파일 `--config`, 접두 축약)를 읽어 목록 이름으로 접는다. `node_execution_scope.classify`·`supply_scope_rules.secondary_sources`가 이를 쓰고, 인자 파일과 목록 이름의 축약은 해석하지 않고 `SUP04_/SUP03_LAUNCH_ARG_FORM_UNRESOLVED`(범위 미완료, 위반 아님)로 남긴다. 표기 자료가 없으면 기존 정확 비교에 `..._LAUNCH_ARG_FORMS_UNAVAILABLE`. 판본 자료는 adapter 자산(`code_selection_surface.arg_forms`)에서만 읽는다. 선언 `--middleware` 쌍의 예외는 그 정확한 두 항목 하나일 때만 적용한다(이전에는 `--middleware=x`가 함께 있어도 둘 다 빠졌다). 등록된 짧은 별칭(예: `-tp`)은 정확한 표기이므로 그 긴 이름을 접두 축약으로 보지 않는다(적대 검토에서 고침). 남은 한계: 목록 밖 등록 옵션이 목록 이름의 접두이면(예: `--model`과 `--model-impl`) 전체 등록 옵션 집합이 없어 축약과 구분하지 못하고 미해결 gap으로 남는다(fail-closed, PASS만 막음).
+  - SUP-03·SUP-04 `CANDIDATES_NOT_IN_CONSUMER_LISTS`: 두 행의 `review.not_listed` 14개를 제안된 목록에 더하고 근거를 `entries`로 옮겼다(`review.list_additions`). 목록은 늘기만 한다. `source_reviewed`는 false 그대로다(남은 막힘 4개).
+  - PLT-01·PLT-04: 0.31.0 `vllm/v1/worker/gpu_worker.py` 설치 bytes(preboot-0a0c19afa46a candidate, `43bd0192…`, 68382바이트)를 고정 자료로 넣고 `Worker.load_model`을 0.30.0과 함수 단위로 대조했다(`tests/fixtures/vllm-0.31.0/worker_security_load_model_review.json`). 0.30.0 함수 전체가 그대로 있고 0.31.0은 끝에 `set_torch_threads_for_runtime()` 한 줄만 더해 관측 의미는 같다. `BODY_CODES` 0.31.0 행은 넣지 않았다(이미지 런타임 3.12.3에서 계산해야 하고 생산자 해시가 바뀌므로 재자격 때 함께).
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험: `tests/test_campaign_retry_subjects_node_image.py`·`tests/test_retry_nonoccurrence.py`(시간 예산), `tests/test_sup03_sup04_scope.py`(표기 접기·인자 파일·축약·middleware 예외·자료 없음), `tests/test_code_selection_surface_review.py`(목록 추가, 별칭을 고정 bytes에서 재계산), `tests/test_worker_security.py`(0.31.0 원본·함수 대조 재계산).
+- 남은 것: `ENV_REVIEW_NOT_EXHAUSTIVE`(envs.py 약 300개 전수 분류)는 쓰임 상당수가 미수집 파일에 있어 이번에 하지 않았다. 재수집 뒤 한다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
 ## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
 
 - 한 일: `adapters/assets/vllm_code_selection_surface.json`(0.30.0·0.31.0 행, `source_reviewed: false`)을 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개)과 저장소 고정 자료로 검토하려 했다. 인자·env를 정의하는 파일(`engine/arg_utils.py`·`entrypoints/openai/cli_args.py`·`envs.py`·`plugins/__init__.py`·`config/*`·parser plugin 적재기·`transformers_utils/config.py`)은 두 쪽 모두 없고, `tests/fixtures`에도 없다. 설치 bytes 근거가 없으므로 검토 기록을 만들지 않고 `source_reviewed`는 false 그대로 두었다(자산 bytes 불변).

@@ -11,7 +11,7 @@ from guard.adapters import engine_profiles
 from guard.adapters.base import Route
 from guard.adapters.engine_provider import get_provider
 from guard.adapters.git_diff import RULES_PATH, classify_path
-from guard.adapters.vllm import VllmAdapter
+from guard.adapters.vllm import PINNED_SAFE_PROBES, SAFE_PROBES, VllmAdapter
 from guard.adapters.vllm_release_profiles import release_profile, http_profile
 from guard.executors.registry import resolve_executor
 from tools import gpu_a_aws_lab as lab
@@ -56,8 +56,18 @@ def test_candidate_http_rows_cannot_enable_safe_mutating_probes_or_rejection_pro
         row = adapter.http_profile(version, image)
         assert row['pin_status'] == 'candidate_pin' and row['length_error_format']
         assert http_profile(version, image + '0') is None
-        route = Route('POST', '/scale_elastic_ep', kind='admin', mutating=True)
-        assert adapter.probe_request(route, 'EXAMPLE', version, image) is None
+        # The candidate_pin HTTP row (and its safe_probe_candidates) never opens a mutating route. Only a
+        # reviewed entry of the exact version and image digest with its source citation may (the 0.30.0 GPU
+        # image's /scale_elastic_ep: handler-reached 400 validation refusal before any engine call).
+        for candidate in [{'method': 'POST', 'path': '/scale_elastic_ep'}, *row['safe_probe_candidates']]:
+            route = Route(candidate['method'], candidate['path'], kind='admin', mutating=True)
+            reviewed = PINNED_SAFE_PROBES.get((version, image, route.method, route.path))
+            assert adapter.probe_request(route, 'EXAMPLE', version, image) is reviewed
+            if reviewed is not None:
+                assert reviewed.basis == 'safe_probe' and reviewed.expected_handler_reached
+                assert image in reviewed.source and f'v{version}' in reviewed.source
+            assert (version, route.method, route.path) not in SAFE_PROBES
+            assert adapter.probe_request(route, 'EXAMPLE', version, image[:-1] + ('1' if image[-1] != '1' else '2')) is None
         proof = adapter.input_rejection_proof(engine_version=version, engine_image_digest=image,
             case='length', method='POST', path='/v1/completions',
             request_body={'model': 'EXAMPLE', 'prompt': [0] * 5, 'max_tokens': 1},

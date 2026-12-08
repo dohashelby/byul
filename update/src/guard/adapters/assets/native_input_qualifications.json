@@ -30,6 +30,36 @@
       "evidence_bytes": 1760,
       "evidence_sha256": "50c10499e53f5d46669f031f0bbadab17dfce5ee0b9789a4a6516c26ce01edf2",
       "verified_export_sha256": "c87b4c96efb1881c2f5cffe3b369f08dfd0ce0a4679e272cc524ad88085654d1"
+    },
+    {
+      "engine": "vllm",
+      "evidence_bytes": 938,
+      "evidence_file": "native-input-qualification-0_30_0-19c5baac187f.json",
+      "evidence_sha256": "19c5baac187fffc38425b40420d1edfb2e04378f8f9c0e98cdf7c5eff33eb2cd",
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "producer": {
+        "name": "guard-vllm-native-input-observation",
+        "source_sha256": "6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759",
+        "version": "1"
+      },
+      "scope": "selected-original-http-input-validation-source-calls",
+      "verified_export_sha256": "665d27b8e824d59a0f5f174644c1f941dfe7dcd087e4b5b7056e2a5b18bb9318",
+      "version": "0.30.0"
+    },
+    {
+      "engine": "vllm",
+      "evidence_bytes": 938,
+      "evidence_file": "native-input-qualification-0_31_0-331e14a1d42c.json",
+      "evidence_sha256": "331e14a1d42cfabda64e07de8982b5614d130aba31902d05c2b7774f932a2766",
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "producer": {
+        "name": "guard-vllm-native-input-observation",
+        "source_sha256": "6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759",
+        "version": "1"
+      },
+      "scope": "selected-original-http-input-validation-source-calls",
+      "verified_export_sha256": "0316c5f3564725d99704de642ef5f1312883ea2c0b72836ffc2f42b83c791297",
+      "version": "0.31.0"
     }
   ]
 }

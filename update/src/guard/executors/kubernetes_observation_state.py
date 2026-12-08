@@ -7,7 +7,7 @@ from guard.adapters import vllm_attempt_sensor as attempt_sensor,vllm_request_ou
 from guard.models import canonical_json,sha256_hex,utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import OBSERVATION_STATE_PROFILE
-from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time
+from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time,final_report
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 
@@ -20,6 +20,9 @@ OBSERVATIONS={'state_http_trials':'list','state_native_bindings':'list','state_n
     'state_component_status':'list','state_conflict_candidates':'list','state_scope_complete':'bool',
     'independent_worker_state_verified':'bool','state_semantics_verified':'bool'}
 SLOTS=('health-before','normal-before','disconnect','normal-after','health-after')
+# Final report boundaries (see `final_report`): a failure is a recorded gap that keeps the projection.
+HTTP_REPORT_UNAVAILABLE='OBSERVATION_STATE_HTTP_REPORT_UNAVAILABLE'
+READER_REPORT_UNAVAILABLE='OBSERVATION_STATE_READER_REPORT_UNAVAILABLE'
 
 
 def normalize_policy(values):
@@ -135,9 +138,11 @@ class KubernetesObservationStateExecutor(KubernetesRequestTerminationExecutor):
                     packet=capture_session(reader,target,container=engine['container'],image=engine['image'],prepared=ctx._termination_prepared,
                         owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
                 except Exception:summary['diagnostic_codes'].append('OBSERVATION_STATE_CAPTURE_UNAVAILABLE')
+                native_transport=final_report(reader.report,summary['diagnostic_codes'],READER_REPORT_UNAVAILABLE,
+                    {'collection_gap':True,'report_unavailable':True})
                 summary['native']={'sealed':sealed,'session_sha256':sha256_hex(ctx._termination_prepared['session'].encode()),
                     'recorded_files_covered':bool(packet and packet['recorded_files_covered']),
-                    'live_census_stable':bool(packet and packet['live_census_stable']),'transport':reader.report(),
+                    'live_census_stable':bool(packet and packet['live_census_stable']),'transport':native_transport,
                     'recordings':[{'pid':r['pid'],'start_ticks':r['start_ticks'],'captured':r['capture'] is not None,
                         'capture_sha256':r['capture']['provenance']['capture_sha256'] if r['capture'] else None,
                         'image_digest_verified':r['capture']['image_digest_verified'] if r['capture'] else False}
@@ -149,17 +154,25 @@ class KubernetesObservationStateExecutor(KubernetesRequestTerminationExecutor):
                 projected['conflict_candidates'].append({'kind':'health_available_inference_control_unverified',
                     'health_case_id':h['case_id'],'inference_case_id':n['case_id'],'inference_outcome':n['outcome'],
                     'independent_worker_failure_verified':False,'confirmed_violation':False})
-        summary['projection']=projected;summary['http_transport']=ctx.cprobe.report()
-        summary['diagnostic_codes']=sorted(set(summary['diagnostic_codes']+projected['diagnostic_codes']))
+        summary['projection']=projected
+        summary['http_transport']=final_report(ctx.cprobe.report,summary['diagnostic_codes'],HTTP_REPORT_UNAVAILABLE,
+            {'collection_gap':True,'cleanup_errors':[HTTP_REPORT_UNAVAILABLE]})
+        # None: the reader's final report failed, so its parent cleanup is not shown.
+        parent_report=(final_report(reader.report,summary['diagnostic_codes'],READER_REPORT_UNAVAILABLE,None)
+                       if reader is not None else {})
         if packet and not packet['recorded_files_covered']:summary['diagnostic_codes'].append('OBSERVATION_STATE_NATIVE_COVERAGE_UNVERIFIED')
+        summary['diagnostic_codes']=sorted(set(summary['diagnostic_codes']+projected['diagnostic_codes']))
         gaps={'OBSERVATION_STATE_NATIVE_PREFLIGHT_UNAVAILABLE','OBSERVATION_STATE_PROBE_UNAVAILABLE','OBSERVATION_STATE_SEAL_UNVERIFIED',
             'OBSERVATION_STATE_CAPTURE_UNAVAILABLE','OBSERVATION_STATE_POLICY_WINDOW_UNVERIFIED','OBSERVATION_STATE_CLIENT_CLOSE_UNVERIFIED',
             'OBSERVATION_STATE_HEALTH_CAPTURE_UNVERIFIED','OBSERVATION_STATE_NORMAL_CONTROL_UNVERIFIED',
             'OBSERVATION_STATE_NATIVE_COVERAGE_UNVERIFIED','OBSERVATION_STATE_NATIVE_UNAVAILABLE','OBSERVATION_STATE_EVENT_BOUND_REACHED',
-            'OBSERVATION_STATE_FOLLOWUP_UNAVAILABLE','OBSERVATION_STATE_REQUEST_BINDING_KEY_UNAVAILABLE'}
+            'OBSERVATION_STATE_FOLLOWUP_UNAVAILABLE','OBSERVATION_STATE_REQUEST_BINDING_KEY_UNAVAILABLE',
+            HTTP_REPORT_UNAVAILABLE,READER_REPORT_UNAVAILABLE}
         ctx._termination_gap=bool(gaps.intersection(summary['diagnostic_codes']) or summary['http_transport']['collection_gap'])
         ctx._termination_cleanup=list(summary['http_transport']['cleanup_errors'])
-        if reader is not None and reader.report().get('parent_cleanup_unverified'):
+        if parent_report is None:
+            ctx._termination_cleanup.append(READER_REPORT_UNAVAILABLE);ctx._termination_gap=True
+        elif parent_report.get('parent_cleanup_unverified'):
             ctx._termination_cleanup.append('OBSERVATION_STATE_NATIVE_PARENT_CLEANUP_UNVERIFIED');ctx._termination_gap=True
         values={'state_http_trials':summary['trials'],'state_native_bindings':projected['bindings'],'state_native_events':projected['events'],
             'state_asgi_events':projected['asgi_events'],'state_output_events':projected['output_events'],'state_output_links':projected['output_links'],

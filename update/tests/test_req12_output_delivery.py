@@ -67,6 +67,133 @@ def test_wrapped_bodies_are_identical_in_both_versions():
     assert REVIEW['wrapped_identical_across_versions'] is True
 
 
+# ---- class-level review of vllm/outputs.py: output weak-reference support ----------------------
+
+OUTPUT_CLASSES = {'RequestOutput', 'PoolingRequestOutput'}
+DELIVERY_FIXTURES = ROOT / 'tests/fixtures/vllm-output-delivery'
+
+
+def top_level_bindings(tree):
+    """Every name a module-level statement binds, once per binding."""
+    bound = []
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            bound.append(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.extend(alias.asname or alias.name.split('.')[0] for alias in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                bound.extend(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
+        else:
+            # Nested module-level statements (if/try/for/with) bind through the same forms.
+            for inner in ast.walk(node):
+                if isinstance(inner, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    bound.append(inner.name)
+                elif isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Store):
+                    bound.append(inner.id)
+                elif isinstance(inner, (ast.Import, ast.ImportFrom)):
+                    bound.extend(alias.asname or alias.name.split('.')[0] for alias in inner.names)
+    return bound
+
+
+@pytest.mark.parametrize('version', sorted(PINS))
+def test_review_covers_output_weak_reference_support_on_the_installed_bytes(version):
+    row = REVIEW['versions'][version]['outputs_module']
+    assert row['module'] == 'vllm.outputs'
+    raw = (ROOT / row['fixture']).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == row['full_source_sha256']
+    # The fixture is the installed file the requalification probe captured from this version's image.
+    provenance = json.loads((DELIVERY_FIXTURES / 'PROVENANCE.json').read_text())
+    relative = Path(row['fixture']).relative_to('tests/fixtures/vllm-output-delivery').as_posix()
+    entry = provenance['outputs_files'][relative]
+    assert entry['source'] == 'vllm/outputs.py'
+    assert entry['sha256'] == row['full_source_sha256'] and entry['bytes'] == len(raw)
+    processor = provenance['files'][relative.replace('outputs.py.txt', 'output_processor.py.txt')]
+    assert entry['image'] == processor['image']
+    assert processor['sha256'] == REVIEW['versions'][version]['full_source_sha256']
+
+    lines = raw.split(b'\n')
+    tree = ast.parse(raw)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    assert set(row['classes']) == OUTPUT_CLASSES
+    for name, recorded in row['classes'].items():
+        node = classes[name]
+        assert recorded['lines'] == [node.lineno, node.end_lineno], name
+        text = b''.join(line + b'\n' for line in lines[node.lineno - 1:node.end_lineno])
+        assert hashlib.sha256(text).hexdigest() == recorded['text_sha256'], name
+        # No decorator (so no dataclass(slots=True)) and no class keyword (no metaclass).
+        assert node.decorator_list == [] and node.keywords == [], name
+
+    # RequestOutput: no base class. PoolingRequestOutput: the single base Generic[...] from typing.
+    assert classes['RequestOutput'].bases == []
+    (base,) = classes['PoolingRequestOutput'].bases
+    assert isinstance(base, ast.Subscript) and isinstance(base.value, ast.Name)
+    assert base.value.id == 'Generic'
+    typing_generic = [
+        alias for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == 'typing'
+        for alias in node.names if alias.name == 'Generic' and alias.asname is None]
+    assert len(typing_generic) == 1
+
+    # Nothing in the module declares or touches __slots__ / __weakref__.
+    assert b'__slots__' not in raw and b'__weakref__' not in raw
+    # Each reviewed class and the Generic base name are bound exactly once at module level.
+    bound = top_level_bindings(tree)
+    for name in (*OUTPUT_CLASSES, 'Generic'):
+        assert bound.count(name) == 1, name
+
+    # The output processor of the same version imports both classes from vllm.outputs.
+    processor_tree = ast.parse((DELIVERY_FIXTURES / relative.replace('outputs.py.txt',
+                                                                     'output_processor.py.txt')).read_bytes())
+    imported = {alias.name for node in processor_tree.body
+                if isinstance(node, ast.ImportFrom) and node.module == 'vllm.outputs'
+                for alias in node.names if alias.asname is None}
+    assert OUTPUT_CLASSES <= imported
+
+
+def test_cpython_class_rule_behind_the_output_review():
+    """A class with no __slots__ and no base, or only a Generic[...] base, is weak-referenceable."""
+    import typing
+    import weakref
+
+    T = typing.TypeVar('T')
+
+    class Plain:
+        def __init__(self):
+            self.request_id = 'x'
+
+    class Pooled(typing.Generic[T]):
+        def __init__(self):
+            self.request_id = 'x'
+
+    for cls in (Plain, Pooled):
+        value = cls()
+        assert weakref.ref(value)() is value, cls
+
+
+def test_identity_without_weak_reference_support_fails_closed():
+    """The kept behaviour the review relies on: a TypeError from weakref.ref names nothing."""
+    identities = sensor.Identities(lambda label: 'ab' * 32)
+
+    class Slotted:
+        __slots__ = ('x',)
+
+    for value in (object(), Slotted()):
+        assert identities.identify(value, 'output') is None
+        assert identities.known(value, 'output') is None
+    assert identities.entries == {}
+
+
+def test_output_review_has_no_open_weak_reference_gap():
+    for version in PINS:
+        assert set(REVIEW['versions'][version]['outputs_module']['classes']) == OUTPUT_CLASSES
+    findings = REVIEW['findings']
+    assert {'vllm.outputs.RequestOutput', 'vllm.outputs.PoolingRequestOutput',
+            'weak_reference_failure'} <= set(findings)
+    assert all('is not in this review' not in limit for limit in REVIEW['limits'])
+    assert any('fail closed' in limit for limit in REVIEW['limits'])
+
+
 def test_composite_pins_the_shipped_member_and_no_callback_claims_the_module():
     raw = Path(sensor.__file__).read_bytes()
     assert hashlib.sha256(raw).hexdigest() == campaign.OUTPUT_DELIVERY_SHA256

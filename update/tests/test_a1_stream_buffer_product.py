@@ -88,6 +88,24 @@ def inputs(tmp_path,group,target,mode):
     return world,values,pack,receipt
 
 
+# Codes each failure mode must leave in the ABORTED reason. `KubernetesStreamBufferExecutor._finish`
+# joins the sorted collection diagnostics and cleanup codes with '; ' when no earlier reason is set:
+# a wrong-shape normal control, a transport failure (and every request after it), a seal exec not
+# returning sealed=True, a session capture whose recorded files are not all covered (bad-43, partial
+# pipe, a file added between the two inventories) and the probe parent cleanup of the closed transport.
+EXPECTED_ABORT_CODES={
+    'before-shape':{'STREAM_BUFFER_NORMAL_OR_BOUNDED_STREAM_UNAVAILABLE'},
+    'after-timeout':{'STREAM_BUFFER_PROBE_UNAVAILABLE'},
+    'wrong-response-id':{'STREAM_BUFFER_PROBE_UNAVAILABLE'},
+    'engine-replaced':{'STREAM_BUFFER_PROBE_UNAVAILABLE','STREAM_BUFFER_SESSION_SEAL_UNAVAILABLE'},
+    'seal-failure':{'STREAM_BUFFER_SESSION_SEAL_UNAVAILABLE'},
+    'native-one-missing':{'STREAM_BUFFER_NATIVE_COVERAGE_UNAVAILABLE'},
+    'native-partial':{'STREAM_BUFFER_NATIVE_COVERAGE_UNAVAILABLE'},
+    'native-census-gap':{'STREAM_BUFFER_NATIVE_COVERAGE_UNAVAILABLE'},
+    'http-cleanup':{'KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED'},
+}
+
+
 @pytest.mark.parametrize('mode',['normal','budget-candidate','native-unlinked','invalid-native','native-one-missing','native-partial',
     'native-census-gap','before-shape','after-timeout','wrong-response-id','engine-replaced','seal-failure','http-cleanup','attachment','actual-lab-false'])
 def test_registered_cli_native_samples_and_exact_ref_roundtrip(tmp_path,group,native_target,monkeypatch,mode):
@@ -137,6 +155,12 @@ def test_registered_cli_native_samples_and_exact_ref_roundtrip(tmp_path,group,na
     if mode=='native-unlinked':assert not any(c['unique_connection_observed'] for c in cases)
     if mode in {'invalid-native','native-partial','actual-lab-false','engine-replaced'}:assert e.execution.status.value=='ABORTED'
     assert bool(e.execution.cleanup_errors)==(mode=='http-cleanup')
+    if mode in EXPECTED_ABORT_CODES:
+        assert e.execution.status.value=='ABORTED'
+        reasons=set(e.execution.abort_reason.split('; '))
+        assert EXPECTED_ABORT_CODES[mode]|set(e.execution.cleanup_errors)<=reasons,(mode,sorted(reasons))
+    if mode=='attachment':
+        assert e.execution.status.value=='ABORTED' and 'ARTIFACT_CAPTURE_INCOMPLETE' in e.execution.abort_reason.split('; ')
     assert PRIVATE not in canonical_json(e.to_dict()).decode()
     for a in e.artifacts:assert PRIVATE.encode() not in (tmp_path/'store'/a.path).read_bytes()
     objects=[o for kind in ('ENV','POL','PLAN','EVD','RES','RPT') for o in store.iter_kind(kind)];assert len(objects)==6

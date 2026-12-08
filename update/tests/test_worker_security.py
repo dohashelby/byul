@@ -110,6 +110,27 @@ def test_031_source_pin_is_the_installed_bytes_and_its_function_is_reviewed_agai
     else:assert all(source!=sensor.SOURCES['0.31.0'] for source,_ in collector.BODY_CODES)
 
 
+def test_031_body_code_row_is_derived_on_the_image_runtime():
+    """The 0.31.0 BODY_CODES row on the image runtime (cpython-3.12.3), computed here, never by hand.
+
+    On cpython-3.12.3 this fails and prints `DERIVED_BODY_CODES\\t<json>` until a reviewed commit
+    copies exactly that row into `collector.BODY_CODES`; afterwards it pins the committed value.
+    The fixture bytes are the 0.31.0 image's installed gpu_worker.py (PROVENANCE.json). On any other
+    interpreter the value is not derived: an existing row for that runtime must still match.
+    """
+    raw=FIXTURE_031.read_bytes();assert hashlib.sha256(raw).hexdigest()==sensor.SOURCES['0.31.0']
+    code=sensor.selected_code(compile(raw,'vllm/v1/worker/gpu_worker.py','exec',dont_inherit=True,optimize=0))
+    runtime='cpython-'+'.'.join(map(str,sys.version_info[:3]))
+    key=(sensor.SOURCES['0.31.0'],runtime)
+    derived=sensor.code_digest(code)
+    if runtime=='cpython-3.12.3':
+        line='DERIVED_BODY_CODES\t'+json.dumps({'source_sha256':key[0],'observer_runtime':runtime,
+            'body_code_sha256':derived},sort_keys=True,separators=(',',':'))
+        if collector.BODY_CODES.get(key)!=derived:print(line,flush=True)
+        assert collector.BODY_CODES.get(key)==derived,line
+    elif key in collector.BODY_CODES:assert collector.BODY_CODES[key]==derived
+
+
 @pytest.mark.parametrize('mode',['normal','dummy','native-error','observer-error','reload'])
 def test_exact_worker_wrapper_preserves_native_result_exception_and_invalidates_reload(tmp_path,monkeypatch,mode):
     module,worker=worker_module(tmp_path);observed=[];invalid=[]

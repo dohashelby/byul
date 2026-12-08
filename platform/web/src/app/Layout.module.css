@@ -319,3 +319,9 @@ a.brand:hover {
 .userLink {
   color: var(--muted);
 }
+
+/* Runtime messages retain their content and use the same neutral surface as their page. */
+.runtimeNotices > [role="status"] {
+  background: var(--surface);
+  color: var(--text-2);
+}

@@ -5,7 +5,7 @@ import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { ModeRequests } from "../RuntimeOperations";
 import { useTetragonStatus } from "../../api/hooks";
 import type { TetragonVerification } from "../../api/types";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { PageHead } from "../../components/Misc";
 import { Subtabs, TableCard, formatTime, rt } from "./parts";
 

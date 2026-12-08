@@ -1,11 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { RuntimeIndicator, RuntimeSourceLabel, type IndicatorTone } from "./RuntimeIndicator";
 import s from "./runtime-ui.module.css";
 
 export type BadgeVariant = "allowed" | "policy" | "engine" | "input" | "detected" | "error" | "unknown" | "sole" | "candidate" | "example" | "healthy" | "attention";
 
+const variants: Record<Exclude<BadgeVariant, "example">, IndicatorTone> = {
+  allowed: "plain", healthy: "plain", policy: "blocked", engine: "blocked", input: "attention",
+  detected: "detected", error: "error", unknown: "muted", sole: "strong", candidate: "muted", attention: "attention",
+};
+
 export function EvidenceBadge({ variant, children, title }: { variant: BadgeVariant; children: ReactNode; title?: string }) {
-  return <span className={s.badge} title={title} data-variant={variant}>{children}</span>;
+  if (variant === "example") return <RuntimeSourceLabel title={title} variant={variant}>{children}</RuntimeSourceLabel>;
+  return <RuntimeIndicator tone={variants[variant]} variant={variant} title={title}>{children}</RuntimeIndicator>;
 }
 
 export function Panel({ title, info, to, children, action, span = 24 }: {

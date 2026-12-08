@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { RuntimeStatus, Overview, GpuStatusResponse } from "../../../api/types";
-import { OriginBadge, VerdictBadge } from "../../../components/Badges";
+import { OriginBadge, VerdictBadge } from "./RuntimeIndicator";
 import { MetricCard } from "../../../components/Misc";
 import { AREA } from "../../../lib/labels";
 import { EvidenceBadge, Measured } from "./Panels";

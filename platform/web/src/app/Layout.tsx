@@ -274,12 +274,14 @@ export function Layout() {
         {auth.status === "signed_in" && auth.user.default_password && (
           <Banner kind="unofficial">기본 비밀번호(admin) 사용 중 · 상단 [비밀번호 변경]에서 바꾸세요</Banner>
         )}
-        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
-        {unavailable.length > 0 && (
-          <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
-        )}
-        {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
-        {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
+        {areaKey === "runtime" && <div className={l.runtimeNotices}>
+          <SourceExampleBanner meta={meta.data} />
+          {unavailable.length > 0 && (
+            <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
+          )}
+          {meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
+          {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
+        </div>}
         <main style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
           <Outlet />
         </main>

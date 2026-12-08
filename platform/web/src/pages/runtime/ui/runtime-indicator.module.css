@@ -1,0 +1,63 @@
+.indicator {
+  --indicator-blue: #2458a2;
+  --indicator-orange: #a0440c;
+  --indicator-red: #a4231d;
+  --indicator-gray: var(--muted);
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--rt-ink, var(--ink, var(--text)));
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.indicator svg {
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: var(--indicator-color, var(--indicator-gray));
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.indicator[data-indicator="strong"] { font-weight: 700; }
+.indicator[data-indicator="muted"] { color: var(--rt-muted, var(--soft, var(--muted))); }
+.indicator:is([data-indicator="info"], [data-indicator="blocked"]) { --indicator-color: var(--indicator-blue); }
+.indicator:is([data-indicator="attention"], [data-indicator="detected"]) { --indicator-color: var(--indicator-orange); }
+.indicator[data-indicator="error"] { --indicator-color: var(--indicator-red); }
+:global([data-theme="dark"]) .indicator,
+:global([data-mantine-color-scheme="dark"]) .indicator {
+  --indicator-blue: #8db9ff;
+  --indicator-orange: #ffae58;
+  --indicator-red: #ff9189;
+}
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"]):not([data-theme="dark"])) .indicator {
+    --indicator-blue: #8db9ff;
+    --indicator-orange: #ffae58;
+    --indicator-red: #ff9189;
+  }
+}
+
+.source {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+
+.warning {
+  margin: 0;
+  padding: 8px 12px;
+  border-block: 1px solid var(--border);
+}
+
+.warning .indicator { white-space: normal; }

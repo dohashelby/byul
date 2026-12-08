@@ -4,7 +4,7 @@ import { Technical, RuntimeOrigin } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./runtime/ui/RuntimeChrome";
 import { useRevalidation } from "../api/hooks";
-import { EnumBadge } from "../components/Badges";
+import { EnumBadge } from "./runtime/ui/RuntimeIndicator";
 import { DataTable } from "../components/DataTable";
 import { InvalidRows, PageHead } from "../components/Misc";
 import { AnyValue, Short, Time, Value } from "../components/Value";

@@ -13,7 +13,7 @@ import { RouteAuditPanel } from "./RouteAuditPanel";
 import { useParams as useRouteParams } from "react-router-dom";
 import { useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { Collector, RuntimeEvent } from "../../api/types";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { Pagination, usePagination } from "../../components/Pagination";
 import { PageHead } from "../../components/Misc";
 import { Value } from "../../components/Value";

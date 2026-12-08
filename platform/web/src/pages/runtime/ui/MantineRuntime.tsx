@@ -7,6 +7,7 @@ import { Time } from "../../../components/Value";
 import { formatLocal } from "../../../lib/time";
 import { attributionFor, eventResult, eventTitle, outcomeText, RESULT_SERIES, sourceText, type ResultKey } from "./eventDisplay";
 import { Sparkline } from "./Panels";
+import { RuntimeIndicator, type IndicatorTone } from "./RuntimeIndicator";
 import type { useRuntimeView } from "./ViewControls";
 import "./mantine-vendor.css";
 import s from "./mantine-runtime.module.css";
@@ -21,28 +22,14 @@ const theme = createTheme({
 const refreshOptions = { "0": "끔", "10000": "10초", "30000": "30초", "60000": "1분" };
 type RuntimeStatus = ResultKey | "attention" | "healthy" | "sole" | "candidate";
 
-const statusSymbols: Record<Exclude<RuntimeStatus, "sole">, string> = {
-  allowed: "M2.5 6.5l2.5 2.5 4.5-5",
-  healthy: "M2.5 6.5l2.5 2.5 4.5-5",
-  denied: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
-  engine_rejected: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
-  network: "M9 9 3 3 M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z",
-  detected: "M6 1.5 10.5 6 6 10.5 1.5 6Z",
-  attention: "M6 1.5 11 10H1Z M6 4.5v2 M6 8v.1",
-  invalid: "M6 1.5 11 10H1Z M6 4.5v2 M6 8v.1",
-  error: "M6 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z M6 3.8v2.7 M6 8v.1",
-  unknown: "M3 6h6",
-  observed: "M3 6h6",
-  candidate: "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
+const indicatorTones: Record<RuntimeStatus, IndicatorTone> = {
+  allowed: "plain", denied: "blocked", engine_rejected: "blocked", invalid: "attention",
+  observed: "plain", network: "blocked", detected: "detected", error: "error", unknown: "muted",
+  attention: "attention", healthy: "plain", sole: "strong", candidate: "muted",
 };
 
 function StatusLabel({ state, children }: { state: RuntimeStatus; children: ReactNode }) {
-  return <span className={s.statusLabel} data-runtime-status={state}>
-    {state !== "sole" && <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
-      <path d={statusSymbols[state]} />
-    </svg>}
-    {children}
-  </span>;
+  return <RuntimeIndicator state={state} tone={indicatorTones[state]}>{children}</RuntimeIndicator>;
 }
 
 export const MaintainedSeries = RESULT_SERIES.map((item) => ({ ...item, color: `var(--meaning-${item.key})` }));

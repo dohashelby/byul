@@ -4,7 +4,7 @@ import runtimeUi from "./ui/runtime-ui.module.css";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { Collector } from "../../api/types";
-import { Badge } from "../../components/Badges";
+import { Badge, RuntimeIndicator, RuntimeSourceLabel } from "./ui/RuntimeIndicator";
 import { COLLECTOR_STATE } from "../../lib/labels";
 import { formatLocal } from "../../lib/time";
 import { carry } from "../../lib/url";
@@ -24,12 +24,12 @@ export function StateBadge({ value }: { value: string | null | undefined }) {
 export function ScopeBadges({ environment, runId }: { environment: string | null | undefined; runId: string | null | undefined }) {
   return (
     <span className={r.scopeBadges}>
-      <Badge tone={environment ? "neutral" : "muted"} title={environment ?? undefined}>
+      <RuntimeSourceLabel title={environment ?? undefined}>
         {environment ? `환경 ${environment}` : "환경 미기록"}
-      </Badge>
-      <Badge tone={runId ? "neutral" : "muted"} title={runId ?? undefined}>
+      </RuntimeSourceLabel>
+      <RuntimeSourceLabel title={runId ?? undefined}>
         {runId ? `실행 ${runId.length > 18 ? `${runId.slice(0, 18)}…` : runId}` : "실행 미기록"}
-      </Badge>
+      </RuntimeSourceLabel>
     </span>
   );
 }
@@ -37,7 +37,7 @@ export function ScopeBadges({ environment, runId }: { environment: string | null
 /** runtime observationBadge: 합성·실제·미확인. */
 export function ObservationOriginBadge({ origin }: { origin: string | null | undefined }) {
   if (origin === "synthetic" || origin === "mock") return <EvidenceBadge variant="example">예시</EvidenceBadge>;
-  if (origin === "real") return <EvidenceBadge variant="allowed">실측</EvidenceBadge>;
+  if (origin === "real") return <RuntimeSourceLabel>실측</RuntimeSourceLabel>;
   return origin ? <EvidenceBadge variant="unknown">출처 확인 안 됨</EvidenceBadge> : null;
 }
 
@@ -53,7 +53,7 @@ export function Subtabs({ tabs }: { tabs: { to: string; label: string; count?: n
         <Link key={t.to} to={`${t.to}${carry(params)}`} role="tab" aria-selected={t.active} className={`${r.subtab} ${t.active ? r.subtabActive : ""}`} title={t.title}>
           {t.label}
           {t.count != null && <span className={r.subtabCount}>{t.count}</span>}
-          {t.badge ? <span className={r.subtabBadge}>{t.badge}</span> : null}
+          {t.badge ? <span className={r.subtabCount}>주의 {t.badge}건</span> : null}
         </Link>
       ))}
     </div>
@@ -95,8 +95,7 @@ export function observationState(origins: Record<string, number> | undefined, co
 }
 
 export function ObservationChip({ label, state }: { label: string; state: [string, "off" | "synthetic" | "real"] }) {
-  const cls = state[1] === "off" ? r.chipOff : state[1] === "synthetic" ? r.chipSynthetic : r.chipReal;
-  return <span className={`${r.chip} ${cls}`}>{`${label} 관측 · ${state[0]}`}</span>;
+  return <RuntimeIndicator tone={state[1] === "off" ? "attention" : "plain"}>{`${label} 관측 · ${state[0]}`}</RuntimeIndicator>;
 }
 
 export function ControlModeBadges({ hasTetragonOverride = false }: { hasTetragonOverride?: boolean }) {

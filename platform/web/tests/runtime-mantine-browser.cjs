@@ -9,6 +9,9 @@ if (!baseline || !current || !out) throw Error("Usage: node tests/runtime-mantin
 fs.mkdirSync(out,{recursive:true});
 const fixtures=path.resolve(__dirname,"../../../contracts/examples");
 const status=JSON.parse(fs.readFileSync(path.join(fixtures,"runtime-status.json")));
+for (const collector of status.collectors) {
+  if (collector.source === "hubble" || collector.source === "tetragon") collector.source = "observation_feed_" + collector.source;
+}
 const source={kind:"runtime",mode:"example",detail:null};
 const now=Date.parse("2026-12-08T07:00:00Z");
 const fixtureId = (index) => `synthetic-${index}`;
@@ -17,7 +20,7 @@ const revalidationExample = JSON.parse(fs.readFileSync(path.join(fixtures,"reval
 const revalidation = [
   { ...revalidationExample, revalidation_id:"synthetic-revalidation-a", status:"open" },
   { ...revalidationExample, revalidation_id:"synthetic-revalidation-b", status:"open" },
-  { ...revalidationExample, revalidation_id:"synthetic-revalidation-c", status:"closed" },
+  { ...revalidationExample, revalidation_id:"synthetic-revalidation-c", status:"closed", event:"condition_cleared" },
 ];
 const raw=fs.readFileSync(path.join(fixtures,"runtime-events.jsonl"),"utf8").trim().split("\n").map(JSON.parse);
 const gateway=raw.find(e=>e.source==="gateway"), tetragon=raw.find(e=>e.source==="tetragon"), hubble=raw.find(e=>e.source==="hubble");
@@ -27,6 +30,7 @@ const events=outcomes.map((outcome,index)=>{
   return {...gateway,event_id:fixtureId(index),recorded_at:ts,occurred_at:ts,data_origin:"EXAMPLE",outcome,
     scope:{...gateway.scope,environment:"합성",request_id:undefined},native:{record:null},observation:null};
 });
+const labReport=JSON.parse(fs.readFileSync(path.join(fixtures,"runtime-lab-report.json")));
 const allowed=outcomes.map((outcome,index)=>({request_id:(index+1).toString(16).padStart(32,"a"),recorded_at:events[index].recorded_at,
   target_ref:events[index].target_ref,outcome,delivery_attempted:outcome==="allowed",data_origin:"EXAMPLE",
   reason_code:outcome==="denied"?"POLICY_DENIED":outcome==="invalid"?"UNSUPPORTED_FIELD":null}));
@@ -46,6 +50,14 @@ const mock={
   "/api/auth/me":{login_enabled:true,user,csrf_token:"synthetic-fixture"},
   "/api/overview":{status:{item:status,source},requests:null,open_revalidation:2,latest_verification:null},
   "/api/update/revalidation":{items:revalidation,invalid:[],source},
+  "/api/runtime/phase-timeline":{entries:[],collector:{state:"example",written_at:new Date(now).toISOString(),fresh:true},
+    extraction:{engine:"vllm",support_level:"example",limitations:[]},data_origin:"synthetic",source},
+  "/api/runtime/checks":{items:[],selected_count:0,excluded_count:0,pack_revision:1,mapping_version:"예시",source},
+  "/api/runtime/tetragon-status":{item:{schema_version:"runtime-tetragon-state/1.0",state:"ok",fresh:true,
+    generated_at:new Date(now).toISOString(),error:null,policies:[],capabilities:[],transitions:[],verifications:[]},source},
+  "/api/runtime/operations":{actor:{id:user.id,role:user.role},items:[],agents:[],lab_self_approval:false,monitor_seconds:60},
+  "/api/runtime/route-audit":{state:"not_configured",item:null},
+  "/api/runtime/lab-report":{item:labReport,source},
   "/api/runtime/status":{item:status,source},
   "/api/runtime/summary":{counts:{error:1,allowed:36,denied:3},source},
   "/api/runtime/events":{items:events,source,invalid:[]},
@@ -61,6 +73,7 @@ function serve(dir) {
       const role = req.headers.cookie?.includes("exporter=1") ? "evidence_exporter" : "viewer";
       let body = mock[u.pathname] ?? {items:[],invalid:[],source};
       if (u.pathname === "/api/auth/me") body = anon ? {login_enabled:true,user:null} : {...body,user:{...user,role}};
+      if (u.pathname === "/api/runtime/operations") body = {...body,actor:{...body.actor,role}};
       if (u.pathname === "/api/runtime/events" && role === "viewer") {
         body = {...body, items:events.map(event => event.source === "tetragon"
           ? {...event,native:{record:{attribution_state:event.native.record.attribution_state,coverage:event.native.record.coverage}}}
@@ -139,8 +152,8 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       const heading = el.querySelector("table tbody td:nth-child(3) button");
       const colorSample = detection ? getComputedStyle(detection.querySelector("path")).stroke : "";
       const lookup = document.createElement("span");
-      (detection?.parentElement ?? el).append(lookup);
-      lookup.style.color = "var(--meaning-detected)";
+      (detection ?? el).append(lookup);
+      lookup.style.color = "var(--indicator-orange)";
       const orange = getComputedStyle(lookup).color;
       lookup.remove();
       const luminance = (color) => {
@@ -265,6 +278,57 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
             await capture("사건상세");
           }
         } finally { await ctx.close(); }
+      }
+    }
+    const runtimePages = [
+      ["요청", "/runtime/requests"], ["차단", "/runtime/blocked?section=network"], ["탐지알림", "/runtime/alerts"],
+      ["수집상태", "/runtime/observe/collectors"], ["Hubble", "/runtime/observe/hubble"],
+      ["Tetragon", "/runtime/observe/tetragon"], ["엔진단계", "/runtime/observe/phases"],
+      ["대상엔진", "/runtime/target"], ["적용정책", "/runtime/policy"], ["점검범위", "/runtime/observe/checks"],
+      ["Cilium정책", "/runtime/enforce/cilium"], ["Tetragon정책", "/runtime/enforce/tetragon"],
+      ["LAB", "/runtime/enforce/lab"], ["운영요청", "/runtime/operations"],
+      ["재검증요청", "/runtime/revalidation"], ["설정", "/runtime/settings"],
+    ];
+    report.statusPages = [];
+    for (const scheme of ["light","dark"]) for (const role of ["viewer","evidence_exporter"]) {
+      for (let i=0; i<runtimePages.length; i+=4) {
+        const batch = runtimePages.slice(i,i+4);
+        await Promise.all(batch.map(async ([name,route]) => {
+          const {page,ctx}=await view(1,route,{scheme,role});
+          try {
+            const main = page.locator("main");
+            await main.waitFor().catch(error => { throw new Error(route + ": " + error.message); });
+            assert.equal(await main.locator('h2,h3,[role="heading"]').count() > 0,true,route);
+            const info = await main.evaluate(el => {
+              const statuses = [...el.querySelectorAll("[data-indicator]")];
+              const filled = statuses.filter(item => {
+                const style = getComputedStyle(item);
+                return style.backgroundColor!=="rgba(0, 0, 0, 0)" || style.borderTopWidth!=="0px";
+              }).length;
+              const palette = document.createElement("span");
+              palette.style.backgroundColor = "var(--surface-2)";
+              el.append(palette);
+              const neutral = getComputedStyle(palette).backgroundColor;
+              palette.remove();
+              const sources = [...el.querySelectorAll("[data-runtime-source]")];
+              const tinted = sources.filter(item => getComputedStyle(item).backgroundColor!==neutral).length;
+              const example = [...document.querySelectorAll('[role="status"]')].find(node => node.textContent.includes("예시 화면"));
+              const banner = example ? getComputedStyle(example).backgroundColor : null;
+              const noticeProbe=document.createElement("span");
+              noticeProbe.style.backgroundColor="var(--surface)";
+              el.append(noticeProbe);
+              const neutralNotice=getComputedStyle(noticeProbe).backgroundColor;
+              noticeProbe.remove();
+              return { statuses:statuses.length, sources:sources.length, filled, tinted, neutralBanner:banner===neutralNotice };
+            });
+            assert.equal(info.filled+info.tinted,0,route);
+            assert.equal(info.neutralBanner,true,route);
+            const filename=`${role}_${name}_1440_${scheme}.png`;
+            await page.screenshot({path:path.join(out,filename),animations:"disabled",scale:"device"});
+            if (!report.captures.includes(filename)) report.captures.push(filename);
+            report.statusPages.push({name,route,scheme,role,...info});
+          } finally { await ctx.close(); }
+        }));
       }
     }
     assert.equal(report.outsideRequests.length,0);

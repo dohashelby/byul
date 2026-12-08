@@ -125,7 +125,7 @@
   "update/src/guard/adapters/assets/stock_producer_registrations.json": "c67f5a72d590191d78e5d877b41322811b4fa6b9b339ca796774240e39652bca",
   "update/src/guard/adapters/assets/unmapped_change_rules.yaml": "e687ce82186e92a8a13923d67bfb6ee94454ed251fa38f05bbdae3d0990542e4",
   "update/src/guard/adapters/assets/vllm_change_rules.yaml": "bf5dfb2d5f411866a829f86f0a2da33314a900931e5b31f653d56c07c93d5273",
-  "update/src/guard/adapters/assets/vllm_code_selection_surface.json": "491494cedc5d328c52905e6d6e491df36d0f3b4d07005d2ffe031f3722b7db5f",
+  "update/src/guard/adapters/assets/vllm_code_selection_surface.json": "00c97655b494a2da3b222cd93f32087053a03468efe23b214e540115656a2bec",
   "update/src/guard/adapters/assets/vllm_consumer_contract_rows.json": "ca18dac152c0bd09a6bd9c6bd62d474966637d16e7e9bf37942073e5c4d9bfc2",
   "update/src/guard/adapters/assets/vllm_lifecycle_release_rows.json": "467f90d7a1542c9041168c83e4bab23b857c85f9c5dc92e807471928748e26de",
   "update/src/guard/adapters/assets/vllm_native_input_profiles.json": "c9b307887f0335e2d5555e7b750b8d864ee26b29f2b1f73236d4a9f121672455",

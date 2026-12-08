@@ -346,6 +346,195 @@
       "bytes": 107597,
       "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
       "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
+    },
+    "vllm/entrypoints/launchers/cli_args.py.txt": {
+      "source": "vllm/entrypoints/launchers/cli_args.py",
+      "sha256": "c26330deb1bffb27b4ddbdc508a02ffd06efd5b201dba7d077d288e3b6ec2a8e",
+      "bytes": 22859,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/entrypoints/launchers/app.py.txt": {
+      "source": "vllm/entrypoints/launchers/app.py",
+      "sha256": "1f1ea5b79688cc042d9418435e84a6d04c17a46f6de6a98e560fe2f2ac5eeca4",
+      "bytes": 2177,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/utils/import_utils.py.txt": {
+      "source": "vllm/utils/import_utils.py",
+      "sha256": "705f4d2666854c1da38e098f7fba330a390d2db76b23aaa763ab084eeadcfebd",
+      "bytes": 21154,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/plugins/io_processors/__init__.py.txt": {
+      "source": "vllm/plugins/io_processors/__init__.py",
+      "sha256": "4ccd1aeb0dc5fdc051a5fe733b04ebe2e78f2077c603e76723b7b0ef45120eb9",
+      "bytes": 3157,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/scheduler.py.txt": {
+      "source": "vllm/config/scheduler.py",
+      "sha256": "82bc6805ecf30a9b3d1b678d3270dad919abed011782ad16f1e805a78aa6c241",
+      "bytes": 16178,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/kv_transfer.py.txt": {
+      "source": "vllm/config/kv_transfer.py",
+      "sha256": "f8f933b9565994b5a05aa51cbd23ce58827e44ed8c6fceb19aa35a2ef4dfe670",
+      "bytes": 6024,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/ec_transfer.py.txt": {
+      "source": "vllm/config/ec_transfer.py",
+      "sha256": "82db886445984dcc52efb685d44dd93b52c369e3d4e7cbf572348ec085f6d6b1",
+      "bytes": 4691,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/distributed/kv_transfer/kv_connector/factory.py.txt": {
+      "source": "vllm/distributed/kv_transfer/kv_connector/factory.py",
+      "sha256": "029202ea640823ac5cf9b0517bcc7d28daafde265ceb40eb4c8dd209093103b6",
+      "bytes": 8808,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/distributed/device_communicators/pynccl_wrapper.py.txt": {
+      "source": "vllm/distributed/device_communicators/pynccl_wrapper.py",
+      "sha256": "ce63c8da57bb88d4cf89956bd70bb63f0f44bfad468ddb37b765611551f6d99f",
+      "bytes": 22785,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/distributed/device_communicators/cuda_wrapper.py.txt": {
+      "source": "vllm/distributed/device_communicators/cuda_wrapper.py",
+      "sha256": "c5d3ad54260dbab5f81961d8722371b463da7da24dd89dfc129ac86e3497fe11",
+      "bytes": 8452,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/compilation.py.txt": {
+      "source": "vllm/config/compilation.py",
+      "sha256": "9e005aee4e8d74b23636312e9c9be796d8fc3b43ce483937cf3795fcbcaf18e5",
+      "bytes": 69688,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/attention.py.txt": {
+      "source": "vllm/config/attention.py",
+      "sha256": "114dfbb8651feab627c49ae1ed16c63ae3e6a9cf26d1d1cc799618ee8a06d617",
+      "bytes": 9249,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/cache.py.txt": {
+      "source": "vllm/config/cache.py",
+      "sha256": "a9b2a804c9c353e7bded64081bf920c79432d4e44ca180c05e275c69e642a280",
+      "bytes": 18023,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/device.py.txt": {
+      "source": "vllm/config/device.py",
+      "sha256": "ac7d153000e76d6d6b554fa26eb947c51c62c4295f40fabe13294bc35ba3c066",
+      "bytes": 2867,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/diffusion.py.txt": {
+      "source": "vllm/config/diffusion.py",
+      "sha256": "1fa9fd2478a866098a28a3586b55af2f9738656b7813a55d76539c10dd99fe8d",
+      "bytes": 1007,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/kernel.py.txt": {
+      "source": "vllm/config/kernel.py",
+      "sha256": "249ead9ca4c207ff8ea49c99c5e5332eb84ed990e93e55c493bab20b9a293739",
+      "bytes": 15391,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/kv_events.py.txt": {
+      "source": "vllm/config/kv_events.py",
+      "sha256": "b1dbaee3e6830e381e9157fe3bab0d65c357da88ff7cdf8b1e4b3a4e75c82a87",
+      "bytes": 1576,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/mamba.py.txt": {
+      "source": "vllm/config/mamba.py",
+      "sha256": "2090f791201ca45dd4f1d72b8651268890eb07574b6084721194eb8fdf612c48",
+      "bytes": 4025,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/multimodal.py.txt": {
+      "source": "vllm/config/multimodal.py",
+      "sha256": "f783ec8290a5e40b5b095767510e0912b713725ca3296aafa268d4077066d9a3",
+      "bytes": 24272,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/observability.py.txt": {
+      "source": "vllm/config/observability.py",
+      "sha256": "f690999846d0a6d86ad9fa3024bba3aaa37caec509498c8a04130fe91ce3d939",
+      "bytes": 7021,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/offload.py.txt": {
+      "source": "vllm/config/offload.py",
+      "sha256": "1dbcc23fedee34e09fe275b5889c43d77bbbafed7b36d097a620fb3e905c7aab",
+      "bytes": 6513,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/pooler.py.txt": {
+      "source": "vllm/config/pooler.py",
+      "sha256": "db8a594dd03f2c587994287632bb207f589d718fc85c950cd6dfada58461d86f",
+      "bytes": 7084,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/profiler.py.txt": {
+      "source": "vllm/config/profiler.py",
+      "sha256": "dc25e8d037f5653d14669decec090236eb4ff6b0d3ba51fb10a566edb26d23e1",
+      "bytes": 11682,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/reasoning.py.txt": {
+      "source": "vllm/config/reasoning.py",
+      "sha256": "2c4f7bdee48a9fb3d93787c4c32361c2411417cce452cfde86808d8759977861",
+      "bytes": 5168,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/vllm.py.txt": {
+      "source": "vllm/config/vllm.py",
+      "sha256": "057b0a7f80db28522ee46b41f9ae5bd7a0c1998a08e111c5a6ddcb8c08f07f8d",
+      "bytes": 163374,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/weight_transfer.py.txt": {
+      "source": "vllm/config/weight_transfer.py",
+      "sha256": "cd633f19aaa5b9327398a0dcf98f730ef37d388d6e5bd492e98fab434d61c825",
+      "bytes": 529,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
+    },
+    "vllm/config/logging.py.txt": {
+      "source": "vllm/config/logging.py",
+      "sha256": "0aa4abbb51a330ea7672cdcd3b46c5ea5e40f04a0ec4b846e0daea2f1b683200",
+      "bytes": 1732,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "requalify run requalify-e861976d3e6a x/requalify/candidate/image-sources.json byul-image-sources/1 (probe Pod python3 -I -B read of the installed file under /usr/local/lib/python3.12/dist-packages; collected for the requalify run, used here only as installed bytes); export SHA256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87"
     }
   },
   "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the files named in docs/dev-1/native-input-031-source-review.json spec are the 0.31.0 sources of the REQ-08 native-input profile row (tools/native_input_profile_row.py derives it; the uvicorn files carry the uvicorn BSD-3-Clause license, uvicorn/LICENSE.md); the other files are the sources of adapters/assets/vllm_requal_observer_pins.json; vllm/v1/worker/gpu_worker.py is the 0.31.0 source of the worker security observer pin (adapters/vllm_worker_security_sensor.py SOURCES), reviewed against 0.30.0 in worker_security_load_model_review.json; the files named in docs/dev-1/campaign030-lifecycle-v2-review.json are the 0.31.0 side of the /37 lifecycle-row and V2 runner consumption review"

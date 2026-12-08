@@ -58,7 +58,8 @@
   font: inherit;
 }
 .filters, .status { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--mantine-spacing-xs) var(--mantine-spacing-md); }
-.status > div { display: flex; align-items: baseline; gap: var(--mantine-spacing-xs); }
+.status { align-items: center; }
+.status > div { display: flex; align-items: center; gap: var(--mantine-spacing-xs); }
 .status details { color: var(--mantine-color-orange-text); }
 .info, .textButton { padding: 0; border: 0; background: none; color: var(--mantine-color-anchor); font: inherit; cursor: pointer; }
 .info { color: var(--soft); }
@@ -80,6 +81,8 @@
 .spark path:first-child { fill: currentColor; opacity: 0.16; }
 .spark path:last-child { fill: none; stroke: currentColor; stroke-width: 1; stroke-opacity: 0.72; vector-effect: non-scaling-stroke; }
 .missing { color: var(--soft); font-size: var(--mantine-font-size-xs); }
+/* Center the visible Korean glyphs within Mantine’s centered line box. */
+.badgeLabel { translate: 0 calc(0.125rem * var(--mantine-scale)); }
 .example, .badge { font-size: var(--mantine-font-size-xs); font-weight: 600; text-transform: none; letter-spacing: normal; }
 .badge:is([data-result="detected"], [data-result="attention"]) { color: var(--mantine-color-dark-8); }
 .content[data-mantine-color-scheme="dark"] .badge:is([data-result="detected"], [data-result="attention"]) {

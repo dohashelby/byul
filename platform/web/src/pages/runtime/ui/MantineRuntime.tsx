@@ -12,6 +12,7 @@ import "./mantine-vendor.css";
 import s from "./mantine-runtime.module.css";
 
 const theme = createTheme({
+  components: { Badge: Badge.extend({ classNames: { label: s.badgeLabel } }) },
   primaryColor: "byul",
   colors: { byul: [...DEFAULT_THEME.colors.indigo.slice(0, 9), "#05123B"] as unknown as MantineColorsTuple },
   primaryShade: { light: 9, dark: 3 },

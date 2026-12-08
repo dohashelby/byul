@@ -40,15 +40,13 @@ judge:
       op: empty
     - obs: supply_boot_missing
       op: empty
-    - obs: supply_boot_record_authenticated
-      op: eq
-      value: true
     fail_when_any:
     - obs: supply_boot_violations
       op: nonempty
 limitations:
 - '구현 분기: reader 기록을 승인 목록과 대조해 허용 밖 reader 사용이나 부수 동작이 있으면 FAIL이다.'
-- '미구현 분기: fallback의 실제 경로와 파일·통신 부수 동작의 독립 센서가 없어 PASS에 도달하지 않는다.'
+- '근거 범위: fallback의 실제 경로와 파일·통신 부수 동작의 독립 센서는 없다.'
+- '기록 생산자 미인증: 기록 생산자 인증(supply_boot_record_authenticated)은 PASS 조건이 아니다(2026-12-04 사용자 결정). 관측은 계속 기록한다. PASS는 검사 대상 Pod 안 미인증 생산자 기록 위의 판정이므로 증거 출처는 DECLARED를 넘지 않는다.'
 - kubernetes 구현만 있다. 실행기는 엔진을 만들거나 바꾸지 않는다. 정상·변경 기동은 준비 절차가 만들고 target·prepared로
   받으며, 두 세션을 각각 수집해 합치지 않는다.
 

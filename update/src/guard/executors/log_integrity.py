@@ -23,7 +23,7 @@ from .content_common import (append_artifact, content_request, control_state, js
                              redact_value, text_artifact)
 from .http_common import HttpCheckExecutor
 from .log_integrity_parser import (MAX_CAPTURE_BYTES, PROFILE, TRUSTED_FIELDS)
-from .log_integrity_contract import analyze_integrity_capture
+from .log_integrity_contract import DEFAULT_REQUEST_LOGGER_LINE, analyze_integrity_capture
 from .native_projection import (PROFILE as PROJECTION_PROFILE, MAX_BYTES,
                                 envelope, project_native, replay_native, render_projection)
 from .response_projection import log_metadata
@@ -35,7 +35,40 @@ _ENV = {"VLLM_CONFIGURE_LOGGING": "1", "VLLM_LOGGING_LEVEL": "INFO", "VLLM_LOGGI
         "VLLM_LOGGING_PREFIX": "", "VLLM_LOGGING_STREAM": "ext://sys.stdout"}
 _LOGGER_SHA = "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010"
 _FORMATTER_SHA = "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5"
+# Reviewed (logger, formatter) installed-source pairs; 0.32.0 and 0.33.0 share one pair
+# (adapters/vllm.py NATIVE_LOG_RELEASES, docs/dev-1/vllm-032-033-pin-compare.md).
+_LOG_SOURCE_PINS = frozenset({(_LOGGER_SHA, _FORMATTER_SHA),
+    ("316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+     "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6")})
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
+
+
+def _manifest(image):
+    """The contract lookup key: the same manifest in its `docker.io/` spelling (as the Kubernetes
+    target, ENV and Pod name it) is that manifest. Any other registry or digest stays itself."""
+    return image.removeprefix("docker.io/") if type(image) is str else image
+
+
+def _declared_profile(launch, contract):
+    """The target declares exactly the reviewed native INFO launch of `contract`.
+
+    Either the managed launch's full contract copy (`log_profile`) or the campaign's release-neutral
+    request logging declaration (2026-12-04), whose arguments and environment must equal the
+    contract's launch fields. The running Pod is compared separately (`_snapshot`).
+    """
+    if type(launch) is not dict:
+        return False
+    if launch.get("log_profile") == contract:
+        return True
+    declared = launch.get("request_logging")
+    return bool(type(declared) is dict
+                and set(declared) == {"schema", "profile", "args", "environment"}
+                and declared["schema"] == REQUEST_LOGGING_SCHEMA
+                and declared["profile"] == contract.get("profile")
+                and declared["args"] == ["--enable-log-requests", "--max-log-len", str(contract.get("max_log_len"))]
+                and declared["environment"] == contract.get("environment")
+                and declared["environment"] == _ENV)
 
 
 class LogIntegrityExecutor(HttpCheckExecutor):
@@ -182,15 +215,23 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         attempted = dict.fromkeys(STEPS, False)
         method = getattr(ctx.adapter, "native_log_contract", None)
         try:
-            contract = method(ctx.env.engine.image_digest, ctx.env.engine.version) if callable(method) else None
+            contract = method(_manifest(ctx.env.engine.image_digest), ctx.env.engine.version) if callable(method) else None
         except Exception:
             contract = None
-        supported = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
-                         and contract.get("logger_sha256") == _LOGGER_SHA
-                         and contract.get("formatter_sha256") == _FORMATTER_SHA
-                         and launch.get("log_profile") == contract)
+        reviewed = bool(type(contract) is dict and contract.get("profile") == "request-info-v1"
+                        and (contract.get("logger_sha256"), contract.get("formatter_sha256")) in _LOG_SOURCE_PINS)
+        supported = reviewed and _declared_profile(launch, contract)
+        # The reviewed request-logger INFO call line of this release (0.31.0 default).
+        logger_line = contract.get("request_logger_line", DEFAULT_REQUEST_LOGGER_LINE) if supported else DEFAULT_REQUEST_LOGGER_LINE
+        if type(logger_line) is not int or not 0 < logger_line < 100000:
+            supported, logger_line = False, DEFAULT_REQUEST_LOGGER_LINE
         before_identity = self._snapshot(ctx, launch, deadline) if supported else None
         verified = bool(before_identity)
+        # The gap text stays the one the predicate projection admits (its closed initial-gap set);
+        # the cause is a separate code in the summary.
+        profile_status = ("NATIVE_LOG_CONTRACT_UNAVAILABLE" if not reviewed
+                          else "NATIVE_LOG_LAUNCH_PROFILE_UNDECLARED" if not supported
+                          else "NATIVE_LOG_IDENTITY_UNVERIFIED" if not verified else None)
         if not verified:
             gaps.append("owned native INFO engine identity, actual logging controls or reviewed profile unavailable")
         if values["collector_profile"] != PROFILE or values["client_request_id_trust"] != "untrusted_correlation":
@@ -256,7 +297,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         after_identity = self._snapshot(ctx, launch, deadline) if verified else None
         gaps_before_analysis = list(gaps)
         analysis = analyze_integrity_capture(capture, trials, before_identity, after_identity,
-                                             initial_gaps=gaps, max_events=self.cfg.get("max_events", 128))
+                                             initial_gaps=gaps, max_events=self.cfg.get("max_events", 128),
+                                             request_logger_line=logger_line)
         collection, stable = analysis["collection"], analysis["stable"]
         violations, gaps, reached = analysis["violations"], analysis["gaps"], analysis["reached"]
         fields_preserved, boundaries = analysis["fields_preserved"], analysis["boundaries"]
@@ -274,10 +316,12 @@ class LogIntegrityExecutor(HttpCheckExecutor):
             if not display_verified:
                 gaps.append("reference HTML event mapping could not be verified")
             sample = project_native(capture, trials, before_identity, after_identity,
-                initial_gaps=gaps_before_analysis, max_events=self.cfg.get("max_events", 128), analysis=analysis)
+                initial_gaps=gaps_before_analysis, max_events=self.cfg.get("max_events", 128), analysis=analysis,
+                request_logger_line=logger_line)
             replay = analyze_integrity_capture(sample["capture"], sample["trials"],
                 sample["source_identity_before"], sample["source_identity_after"],
-                initial_gaps=sample["replay_initial_gaps"], max_events=sample["max_events"])
+                initial_gaps=sample["replay_initial_gaps"], max_events=sample["max_events"],
+                request_logger_line=logger_line)
             projected = replay["collection"]
             projected["capture_window"] = sample["capture"]["window"]
             projected["redaction"] = PROJECTION_PROFILE
@@ -288,7 +332,9 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                 source_display_sha256=hashlib.sha256(source_html.encode()).hexdigest(),
                 collection_sha256=hashlib.sha256(json.dumps(projected, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
                 display_sha256=hashlib.sha256(html.encode()).hexdigest(), display_verified=display_verified)
-            replay_native(sample)
+            # The 0.31.0 default line keeps the original call shape.
+            (replay_native(sample) if logger_line == DEFAULT_REQUEST_LOGGER_LINE
+             else replay_native(sample, request_logger_line=logger_line))
             # Format every safe value before any write. Each later IO failure
             # remains independent so successful companion references survive.
             documents = {"log_integrity_display.html": html,
@@ -319,6 +365,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         return ({key: {"value": value, "collected": True} for key, value in obs.items()}, normal,
                 [{"step": step, "attempted": attempted[group]} for step, group in zip(ctx.check.challenge_steps, STEPS)],
                 {"coverage_gaps": sorted(set(gaps)), "violations": sorted(set(violations)),
+                 "log_profile_status": profile_status,
                  "fixture": {"profile": PROFILE, "endpoint": "/v1/completions", "max_tokens": 1,
                              "groups": list(STEPS), "policy": values, "bounded_requests": 7},
                  "reference_display": "separate EVD artifact; not RPT main content or an enterprise collector"})

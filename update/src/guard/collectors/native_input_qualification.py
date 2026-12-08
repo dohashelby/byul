@@ -14,13 +14,15 @@ REQUIRED=('actual_gpu_source_qualified','current_product_request_link_verified',
     'changed_observer_source_rejected','missing_source_record_incomplete')
 
 
-def status(engine,version,image):
+def status(engine,version,image,*,path=None,assets=None):
+    """`path`/`assets` read a candidate file instead of the live registry (review only, never written here)."""
+    path=QUALIFICATIONS if path is None else Path(path);assets=ASSETS if assets is None else Path(assets)
     expected=native_input.producer()
     result={'registered':False,'producer':expected,'qualified_scope':None,
         'producer_authenticated':False,'full_check_scope_qualified':False,
         'fresh_runtime_bindings_verified':False,'whole69_complete':False}
     try:
-        data=json.loads(native_input._read(QUALIFICATIONS,32768),object_pairs_hook=native_input.runtime.shared._pairs)
+        data=json.loads(native_input._read(path,32768),object_pairs_hook=native_input.runtime.shared._pairs)
         if(type(data)is not dict or set(data)!={'schema','qualifications'}
                 or data['schema']!='guard-native-input-qualifications/1'or type(data['qualifications'])is not list):raise ValueError
         matches=[]
@@ -32,7 +34,7 @@ def status(engine,version,image):
         if(type(row['evidence_file'])is not str or not re.fullmatch(r'[A-Za-z0-9_-]+\.json',row['evidence_file'])
                 or type(row['evidence_bytes'])is not int or not 0<row['evidence_bytes']<=32768
                 or not native_input._sha(row['evidence_sha256'])or not native_input._sha(row['verified_export_sha256'])):raise ValueError
-        raw=native_input.runtime.shared.sources._bytes(ASSETS/row['evidence_file'],
+        raw=native_input.runtime.shared.sources._bytes(assets/row['evidence_file'],
             {'bytes':row['evidence_bytes'],'sha256':row['evidence_sha256']})
         evidence=json.loads(raw,object_pairs_hook=native_input.runtime.shared._pairs)
         if(evidence.get('schema')!='byul-native-input-actual-source-qualification/1'

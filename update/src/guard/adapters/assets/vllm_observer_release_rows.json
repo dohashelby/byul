@@ -1,0 +1,747 @@
+{
+  "releases": {
+    "0.32.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+      "modules": {
+        "vllm.distributed.device_communicators.custom_all_reduce": {
+          "path": "vllm/distributed/device_communicators/custom_all_reduce.py",
+          "points": {
+            "CustomAllreduce.close": "269b294e76089e1e66422ff622749620b5642a2bfd64b9f9b60d4ae0e1624813",
+            "CustomAllreduce.register_graph_buffers": "0eadfa9871f77f4f893ece69846f0d9e1e984648ac1b7a55208eb3df09d682b9"
+          },
+          "sha256": "d3ad720ac93e0b94f9ff032dbda8a41308929d68c674f8bad85343d64f1b823b",
+          "size": 30317
+        },
+        "vllm.entrypoints.generate.base.protocol": {
+          "path": "vllm/entrypoints/generate/base/protocol.py",
+          "points": {
+            "validate_request_mm_kwargs": "24da7ba136584426b16939353db191644c13a46d88ec1ff3ba68f5062ea6887d"
+          },
+          "sha256": "0c07e689fdbbb59929fc8599f714b8041eec0dcd7fb16d87bb59bc80c5874803",
+          "size": 12181
+        },
+        "vllm.entrypoints.generate.base.serving": {
+          "path": "vllm/entrypoints/generate/base/serving.py",
+          "points": {
+            "GenerateBaseServing._get_data_parallel_rank": "b82b0965d9e1b13341bb3ab128a21dc8a7399d67d0d5cfe9d2aeb581473cca93",
+            "GenerateBaseServing._get_priority": "bb27480edfa56e1f1246415bc2f06006f8877b6b23e11f449df00037484e51e6",
+            "GenerateBaseServing._get_session_id": "9882ba635913d2a483568c29174fda2b66d483268484f59dc377de13cff73756",
+            "GenerateBaseServing._get_session_id_from_headers": "c2d4a25c9f81430972a4d25aead18236760f8a724877926cd4195ccab774add7"
+          },
+          "sha256": "74948d88c9e5edfed6993f749644f3da41719b8a670bb675fd837753b40b89fe",
+          "size": 13615
+        },
+        "vllm.entrypoints.openai.completion.api_router": {
+          "path": "vllm/entrypoints/openai/completion/api_router.py",
+          "points": {
+            "create_completion": "01da592be7fce8d2ec58e3053e3dc46f19c852ad836b5ac284d7941e5bd5ffec"
+          },
+          "sha256": "b93b00298a74a62a3f2d8da1c0a9380a2be5823f5ab7ab99a2c911906280d769",
+          "size": 2596
+        },
+        "vllm.entrypoints.openai.models.api_router": {
+          "path": "vllm/entrypoints/openai/models/api_router.py",
+          "points": {
+            "models": "fb9993c8eb8a66580e10bdd5b321cc5838f877ccc00ae3a473a062d5e9197b97",
+            "show_available_models": "297cc3a72819cc4ce0bb2794ba3739627da6561b6cf53d02632f06958c3d91eb"
+          },
+          "sha256": "58d7bf90b7dd2a896441d3085b8a4467c12412120f21fe53d838109b7b85f48b",
+          "size": 758
+        },
+        "vllm.entrypoints.openai.models.serving": {
+          "path": "vllm/entrypoints/openai/models/serving.py",
+          "points": {
+            "OpenAIServingModels.show_available_models": "46389bcea10585ac6d58f46e4344af61c44683e1877ec81e06765b721ab2b6e7"
+          },
+          "sha256": "39ecebf92abec7931b4c953e0d9743320dbd93532a8e3488307398c29dba2553",
+          "size": 14187
+        },
+        "vllm.entrypoints.serve.engine.serving": {
+          "path": "vllm/entrypoints/serve/engine/serving.py",
+          "points": {
+            "BaseServing._base_request_id": "87f84d746ef32d2ca1cff930a22e2cdcc1b4fbe5d7c123a82f3891a547263d26"
+          },
+          "sha256": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+          "size": 7863
+        },
+        "vllm.entrypoints.serve.middleware.authenticate": {
+          "path": "vllm/entrypoints/serve/middleware/authenticate.py",
+          "points": {
+            "AuthenticationMiddleware.__call__": "4e684a2f28876012ef3a7534cddec86e1d56440ba29c700bfeb891ec8391d3b3",
+            "AuthenticationMiddleware.verify_token": "9bc0c0068b66c55defe8a93246ac59c0307748003a445c6c0eaa52ad4b83babe"
+          },
+          "sha256": "ceb576aa3c053a5bcf145cfbe3f81def0f7213480c4aa1531fc4c00e32955225",
+          "size": 2355
+        },
+        "vllm.model_executor.model_loader.default_loader": {
+          "path": "vllm/model_executor/model_loader/default_loader.py",
+          "points": {
+            "DefaultModelLoader._prepare_weights": "f67ec3b5f9e0c617e07f78d179fda544b6c326927fd51bf29a04360b1ef80632",
+            "DefaultModelLoader.track_weights_loading": "7ecbe71049d6704436e5f0258ca5de14a7e9930fe49d87351887dbc0993d7191"
+          },
+          "reviewed_changes": {
+            "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 관측기가 읽는 반환(가중치 파일 목록·index 파일)은 기본 구성에서 같다.",
+            "DefaultModelLoader.track_weights_loading": "키워드 인자 quantized가 생겼다. 관측기는 인자를 읽지 않고 반환·예외(적재 완료·누락 텐서)만 기록한다."
+          },
+          "sha256": "3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+          "size": 23548
+        },
+        "vllm.model_executor.model_loader.weight_cache.daemon": {
+          "path": "vllm/model_executor/model_loader/weight_cache/daemon.py",
+          "points": {
+            "WeightCacheDaemon._handle_get_state": "73b4527092c9d6f56b09a0a92b0554118666a57dc393239623da818539a4eb5e",
+            "WeightCacheDaemon._handle_release": "e00a0476a5b621dbe7ca59ee9575d227eb4cea182eee63ecba80a14d7ad6fe93"
+          },
+          "sha256": "713527ff625a6ac43d7c39c016053991f56d2d127b2879ca8b7ed5428aa7a485",
+          "size": 22851
+        },
+        "vllm.model_executor.model_loader.weight_cache.ipc_loader": {
+          "path": "vllm/model_executor/model_loader/weight_cache/ipc_loader.py",
+          "points": {
+            "IpcModelLoader._fallback_load": "72874defcff70e68b37f77cc129a9255f73fd3a844a1e8e216ae7789d1b4b118",
+            "IpcModelLoader._request_state": "177f71887531537bacee0a994b389eab39189f0e1dc0e52a02c8c6e3a041265a"
+          },
+          "sha256": "4a30f246bd5865e7e026d4c3bf5753dcbd8dbe0b3186367bbafbd3bced06df01",
+          "size": 21449
+        },
+        "vllm.model_executor.model_loader.weight_utils": {
+          "path": "vllm/model_executor/model_loader/weight_utils.py",
+          "points": {
+            "fastsafetensors_weights_iterator": "2bad801d00c944ccb26a06a8ae9af46a8d6276a4414e56e45365efd549805b93",
+            "filter_duplicate_safetensors_files": "35aed1c2fb33df1242352407e386eb7fcb3e319542fad10936a4524f5dfbff54",
+            "multi_thread_pt_weights_iterator": "9c4c831e66c7f5daff5d00e0605292a9747ec6e333933c02b2ecea0065e1346e",
+            "multi_thread_safetensors_weights_iterator": "80c753f5daa7394798c6457116024023f7acedd94f56454d7e4d8061114a7111",
+            "np_cache_weights_iterator": "268e7564513b6154836e7fcf0ac347c4ed2c5507a90595e58100d378544e6874",
+            "pt_weights_iterator": "7debe185d0874c7a0560105a92016c50316a15c27d87ae5baf19e7bc14a4fa3a",
+            "safetensors_weights_iterator": "c72e888d939840578e92a15aa66c01a46c37ae03a56f3dbf8d124ed6873d76ca"
+          },
+          "sha256": "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8",
+          "size": 68521
+        },
+        "vllm.model_executor.models.utils": {
+          "path": "vllm/model_executor/models/utils.py",
+          "points": {
+            "AutoWeightsLoader._load_module": "80af538c8989e6e06a62dc9c913c56d2a3e76c3b3f2c831e5ebf49fed3ae5236"
+          },
+          "sha256": "4ab514070265ad06d8681f23c7976b726711f027fdf74dfcc3239c4b65bc1051",
+          "size": 43032
+        },
+        "vllm.profiler.wrapper": {
+          "path": "vllm/profiler/wrapper.py",
+          "points": {
+            "TorchProfilerWrapper._profiler_step": "63d3824ffd55c1b6137b19e7390815cc99a2db190d998c90214ed2f2d766b617",
+            "TorchProfilerWrapper._start": "6006ba041d33777af42c9bf6af8dd811cb5c9c1b3307a6c5f2897aa08b2835fa",
+            "WorkerProfiler._call_start": "23bceb260ae313c973bb8240588137fdfa4a4cf553c9170aad3202051daf91ec",
+            "WorkerProfiler._call_stop": "fb5d0f1a83a8e313071082f703c0974b450ce5239a7015f22e358dc632b539fb",
+            "WorkerProfiler.shutdown": "09e4f130c8347cb771878b38f32bdb290e263bba3c8187237aafca6489738019",
+            "WorkerProfiler.step": "1e37e48a252066bdb6b4cb98dde565830bf30ddfad4060a59863c3b175ac42a6"
+          },
+          "sha256": "ffc5424d87fdcd8ff8bc5da9eaabfb2c8eb9ac70f106b74442b7df6e6e921013",
+          "size": 29986
+        },
+        "vllm.renderers.online_renderer": {
+          "path": "vllm/renderers/online_renderer.py",
+          "points": {
+            "OnlineRenderer.render_chat": "05786a9c30cfd0060aa2af07bdc2e47635390bd00cd3541d735ef56e33c32cf8",
+            "OnlineRenderer.validate_chat_template": "12df247f89eb0d1196d628d5b60da45326e211599739c4a53d0dd69d1de88e9b"
+          },
+          "sha256": "a8f90b4d1d41b2194557992a12105f65bf720d743384e18ee01c2870a75a7c72",
+          "size": 33903
+        },
+        "vllm.v1.core.block_pool": {
+          "path": "vllm/v1/core/block_pool.py",
+          "points": {
+            "BlockHashToBlockMap.get_one_block": "16d44b49de3bd258ecc9f5ff4b164342590f7a67b7a8f503de08bfac900d713b",
+            "BlockPool.free_blocks": "87846764297b8f731f41ef4b6475d775e29b607b4d93d85259cc1a444d359259",
+            "BlockPool.get_cached_block": "36cbd988e302b31435fa5eee655c24a91c4e213dd3eb28a8281652a762f0ddd3"
+          },
+          "sha256": "6d1e0d89b43e3b2ae396906b9c2f0551dbe192b60d05f8c1ca2d93a91bbbeea3",
+          "size": 36242
+        },
+        "vllm.v1.core.kv_cache_manager": {
+          "path": "vllm/v1/core/kv_cache_manager.py",
+          "points": {
+            "KVCacheManager.free": "fc510450d8d06d1205e231ac732f92cd665583fca6baf54fe7aae8a2bc4e22f8",
+            "KVCacheManager.get_computed_blocks": "cd083b422d095de9f98ac013edbc7e4dab5e9f8cb25a584a459b2e094d49f73d",
+            "KVCacheManager.pop_blocks_for_free": "42030c5234bfad79be1bf91943c13880a8762c6b30679930bebee2134d31a317"
+          },
+          "sha256": "d08315437c6b07040d1b7e12d7bd7d6e966c976a286f05a9788098cfdd9754c7",
+          "size": 40009
+        },
+        "vllm.v1.core.sched.scheduler": {
+          "path": "vllm/v1/core/sched/scheduler.py",
+          "points": {
+            "Scheduler._drain_deferred_frees": "5d9af301abf865485b9b6e81cadd50d4ddca378a13158a76cc3ed56af7c5a7bf",
+            "Scheduler._free_request_blocks": "f9d3b176634c76466e6bc5e8b4fc0040fda8c83ea9f12a2f749a943fbeae57d2",
+            "Scheduler._preempt_request": "dcf41a290e55a5ca642ef9fc6640e975ede6f2160b1822cf41ad4b4fc1b25867",
+            "Scheduler.finish_requests": "761922a284e2b1517ff192ec0a2871b8a273f298d3ecb5ef5ac531a02c43b79f",
+            "Scheduler.update_from_output": "c65c1ef71f7a3a678e8041383fe1737e06b6a42f5757cd4067069752965f530f"
+          },
+          "sha256": "d9a39870286c424cef2fc0730e24092ee3df67e848608e2278944846bab804ae",
+          "size": 161925
+        },
+        "vllm.v1.core.single_type_kv_cache_manager": {
+          "path": "vllm/v1/core/single_type_kv_cache_manager.py",
+          "points": {
+            "SingleTypeKVCacheManager.free": "4c84fccc67e25315abea986ce5c7d1c1e71351b9105ac1c839702979c324ebd9",
+            "SingleTypeKVCacheManager.pop_blocks_for_free": "a1e7ed90b7c6a80d1cd9fd03287dcc48ae0a4e23c3687b2bed42b74d5dc3cab5"
+          },
+          "sha256": "fe38816a388bb5b615231f621adc208e3893d20349865d041cc4f646d4d89b0a",
+          "size": 117082
+        },
+        "vllm.v1.engine.async_llm": {
+          "path": "vllm/v1/engine/async_llm.py",
+          "points": {
+            "AsyncLLM.abort": "738a766131c0e5e97379496c43209c2b171057b3dcc149677e9a54e8cd70dc73",
+            "AsyncLLM.check_health": "8d80c4433310588f0ac026908efc4cc7ae5a86bb27610feaae04a229edfae025"
+          },
+          "sha256": "3491dde64ef226b9f65e4341c944615cf6ebd23de3210293dc66767c4c18365c",
+          "size": 56563
+        },
+        "vllm.v1.engine.core": {
+          "path": "vllm/v1/engine/core.py",
+          "points": {
+            "EngineCore.abort_requests": "9723262add228b6a203d0a2e4512ad2254e92d71ba3e9370495fa381b86346bf",
+            "EngineCore.add_lora": "eac0a07cd2d1e90378f8a634501ca370205982d957e8d6e4f9d3225b7e4d8169",
+            "EngineCore.collective_rpc": "590bceb844761989feb0ca21caaa5cdc2d2f8cdeb06f927ef290bdb2875acdd5",
+            "EngineCore.pause_scheduler": "b4f20cecb41fb6ae7cd238046abd49649cb10372febee9fefbf74f5e2e3b4829",
+            "EngineCore.remove_lora": "34a1971b99805487b37488b5045d93bcd4b987e165a90f6ca2287c7872d1f93e",
+            "EngineCore.reset_prefix_cache": "8742168950438b70d005bbb7178fe17458c366edb41137d241e8d5ca18a42844",
+            "EngineCore.resume_scheduler": "6bf7e4b4abd77d3602792c3f25e9a202fe3af562a23d169cb68b0b89ad14f869",
+            "EngineCore.set_weight_version": "78de1f4c642fa15d234fee4f987099f4e51c2cb98fe0173c0e64eec1cc761dee",
+            "EngineCore.sleep": "c4e2c977a32ca47f28b52282f695750ce57c4642befc22654c5c2700a358dd71",
+            "EngineCore.wake_up": "f01282dfc2d2fbf656ea0bc4a109ab2668317ec044fd9b1e4e3a0178c2f15dd7",
+            "EngineCoreProc._handle_client_request": "ac3b9d081217d827e51eb1295e1cb4b9c1209c225d49ce64a1ea33ab313c9e72",
+            "EngineCoreProc._send_engine_dead": "b6a1d4df931c25a3bd7073ef9985c4546d9188ce3fa8bcd7def9127d7bfae7e0",
+            "EngineCoreProc.pause_scheduler": "4aa04df56218581f03d404ce99a1e9129e932aaca4ff3979a55fa0b28c625d3f"
+          },
+          "sha256": "458fd729771681b124d3a4d5b1c575f689bf789a5e0c8cc9f5c524eb6ec84f87",
+          "size": 113700
+        },
+        "vllm.v1.engine.input_processor": {
+          "path": "vllm/v1/engine/input_processor.py",
+          "points": {
+            "InputProcessor._validate_model_input": "60e0ab8fe048ce9e1800fcd5ff6f3d1a0cd4edf8b714ece2100dd43ace129bd6",
+            "InputProcessor._validate_params": "c6ea1dff6dfe9895c4e7fc8a2a417be99b2aebee1fa18b06ec2bb2a9c222c8f0",
+            "InputProcessor._validate_prompt_len": "e7cd9c69065505024da33b7c26c0e4cb022f279c7d38ace40281b933bf13c2f0",
+            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3",
+            "InputProcessor.process_inputs": "4654805a4c7790ff40dc752ad13db7e1681447802865946c0f5028c004ab00c6"
+          },
+          "reviewed_changes": {
+            "InputProcessor._validate_model_input": "관측기는 진입 인자(prompt_token_ids)만 읽는다. 범위 밖 token ID 검증이 renderer.validate_token_ids로 옮겨졌고 이 함수 안에서 같은 예외로 끝난다.",
+            "InputProcessor._validate_params": "관측기는 진입 인자(params)만 읽는다. 반환값으로 watermark 설정을 돌려주게 됐지만 관측기는 반환을 읽지 않는다.",
+            "InputProcessor.process_inputs": "관측기는 진입 인자(request_id)만 읽는다. watermark 해석과 prompt_logprob_token_ids 행 수 검증이 더해졌을 뿐 인자 형태는 같다."
+          },
+          "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+          "size": 28644
+        },
+        "vllm.v1.engine.output_processor": {
+          "path": "vllm/v1/engine/output_processor.py",
+          "points": {
+            "OutputProcessor._finish_request": "9a0c9a7d618424e0c19a33560c06e61fcc0385012a8908b4e794a49d690ad0d0",
+            "OutputProcessor.abort_requests": "2bb4bcfce435f2f53a5519efb753623f33478eb83b4858da05b82c49d1df339b",
+            "OutputProcessor.add_request": "089a3b0fe552e8ef4616c1330f1fe949b7ddaafe809d3e252fb988772247b394"
+          },
+          "sha256": "e78c5af6b0db10c93f19af359d4cb003a82f7ddfde1ae2c58084a53a56d0adb4",
+          "size": 39790
+        },
+        "vllm.v1.executor.multiproc_executor": {
+          "path": "vllm/v1/executor/multiproc_executor.py",
+          "points": {
+            "FutureWrapper.__init__": "03cd24080028d912e068634c372c59a69ca91dcd6efc98218c04631d36b4e70b",
+            "FutureWrapper._wait_for_response": "8bd13f16fa0048e274d03f8fe224dee0182b0690bc4a7c72edb9c36cae16da0f",
+            "FutureWrapper.result": "751dfb421f6ce00aaf95fc00a023ead171c79dafde017762bd1271856451fd3a",
+            "MultiprocExecutor.collective_rpc": "cba624e2202c2512e625f16e4fb1338393a8e09af140070a10b5df5558f3f6ad",
+            "MultiprocExecutor.execute_model": "0f6063cffd50ce6c0935e8da76cba7c5fafd1af168b46c8512f96c4e18ae4790",
+            "MultiprocExecutor.shutdown": "aec13b8678ed4880900281d7b934ed9a6aade9e4d67a34a690bd43839c34c3cf",
+            "WorkerProc._execute_worker_rpc": "378e1618e52958efb95f099b6b8949f1bde19f834be97845732cc4197abbfaa5",
+            "WorkerProc.enqueue_output": "05ed9c469ab28fc2acac53602abd552cd365f278971bdba7011f78c5808ea6f8",
+            "WorkerProc.handle_output": "e975aaeb09fcdb8a262badf7893abe77302ba24d3fcf7f3a160a1a8758adb577",
+            "WorkerProc.monitor_death_pipe": "c1963488b3d3a8a2549170919f131639578f0ffc31b139003fc6817548bf909f"
+          },
+          "sha256": "948c15e09617b02e2d0746d9ee20b43168b083da71313d05f06b29a753f8570b",
+          "size": 45633
+        },
+        "vllm.v1.sample.sampler": {
+          "path": "vllm/v1/sample/sampler.py",
+          "points": {
+            "Sampler.apply_temperature": "bd866eeca28f99ea5660a43e8f737110bc948d688797d31dd3ce30536ffc2696",
+            "Sampler.forward": "4c08c251320211fa4e75f4afe07dd8f38f1fb8b9701a972f5ff4751051fde9b9",
+            "Sampler.sample": "074326ddebfd8c979f277324ef08b0ba3b794eadb0621ce81cb522ed7b7e4000"
+          },
+          "sha256": "a67286eb78aac98185b6922ac33d8c754ca5ff9788d893965ba52f2b5a0e18d1",
+          "size": 18160
+        },
+        "vllm.v1.structured_output.utils": {
+          "path": "vllm/v1/structured_output/utils.py",
+          "points": {
+            "apply_grammar_bitmask": "024dc04006de0a4a1df3b70ec3fb9ca223ea741cd0a10481692de4fcbd2fc218"
+          },
+          "sha256": "4c16c4f5faa22b2d53f0712a2f2de647d36de9e908fcba4114397eaeebdba4fc",
+          "size": 16707
+        },
+        "vllm.v1.worker.cpu_model_runner": {
+          "path": "vllm/v1/worker/cpu_model_runner.py",
+          "points": {
+            "CPUModelRunner.get_model": "cbf96236fbf0a5f50f75e28ca1311b5253b2c411a599b7935b725683ccfea87b",
+            "CPUModelRunner.load_model": "09f076e21f42a94c6a1d592b75971e1b349d284554b33455817e468e845b4a89"
+          },
+          "sha256": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
+          "size": 6978
+        },
+        "vllm.v1.worker.gpu.async_utils": {
+          "path": "vllm/v1/worker/gpu/async_utils.py",
+          "points": {
+            "AsyncOutput.__init__": "1ea1f00f87d85ed935f42b8d69b36a88ff358a28751e44b7441f3f52b06da327"
+          },
+          "sha256": "1797a8abdb46bba9d30d0507d725796ec72ad836f6778a1ece4590fd74b911c9",
+          "size": 11129
+        },
+        "vllm.v1.worker.gpu.cudagraph_utils": {
+          "path": "vllm/v1/worker/gpu/cudagraph_utils.py",
+          "points": {
+            "ModelCudaGraphManager.run_fullgraph": "c1703cfda455b2bb2d240408a1dd440bdbbc6e004754e062b928cd86403a93d2"
+          },
+          "sha256": "ef2aae2eb3ec5ea97d4732f65c886b7a4688247721aacf23e536485e0ffc05ab",
+          "size": 47768
+        },
+        "vllm.v1.worker.gpu.input_batch": {
+          "path": "vllm/v1/worker/gpu/input_batch.py",
+          "points": {
+            "prepare_pos_seq_lens": "83c09831f1e7cd074760caf41c1103597ee796e7494139a20fbf27e81df7af9a",
+            "prepare_prefill_inputs": "a75722e47b5b1a49d53e0f7ab5f9096498699c51a64277e392701a42904808f5"
+          },
+          "sha256": "2e4c2ebdb2c1ce04026d15288f5408624d880f335735636985efa3a3209a56f2",
+          "size": 25374
+        },
+        "vllm.v1.worker.gpu.model_runner": {
+          "path": "vllm/v1/worker/gpu/model_runner.py",
+          "points": {
+            "GPUModelRunner._remove_request": "7b7441e1dbebf32d4ff99a2db892938e19894e91fffac5d2ac259b6a70bec097",
+            "GPUModelRunner.add_requests": "bb2f83aaef7e3b830fba3e8233d19a7a3f46bd18564c7d4b9faf1a6190c0b1e2",
+            "GPUModelRunner.finish_requests": "8332ecd1962d8fa71ff7984ed1b617b170c4b0cdb55520b747d3bfc404f8f1b2",
+            "GPUModelRunner.sample": "7148c8dbf38494858d36cb7c4977b798d673c708a1196b170f0e486422a42a3c"
+          },
+          "reviewed_changes": {
+            "GPUModelRunner.sample": "투기적 디코딩용 grammar invalid_drafts를 sampler에 넘기는 줄만 더해졌다. 관측기가 읽는 진입 인자(hidden_states·input_batch)와 sampler·req_states 상태는 같다."
+          },
+          "sha256": "5240fe8d62d403e466a4aa07a28fb7af5c0f1e9b9c3bb08c4003185bde461f87",
+          "size": 108371
+        },
+        "vllm.v1.worker.gpu.sample.sampler": {
+          "path": "vllm/v1/worker/gpu/sample/sampler.py",
+          "points": {
+            "Sampler.__call__": "e59b1f04eab0cd566166bdcf1cb30590660a33bbf920cb6664ef9a4aacfdac41",
+            "Sampler.add_request": "cd6d6b97f2b244a931a3f85500a75b51d0d5bed42936293e8406e3f1ead0df48"
+          },
+          "reviewed_changes": {
+            "Sampler.__call__": "sampling mask 생성에 input_batch.cu_num_logits 인자가 더해졌다. 진입 시점에 읽는 idx_mapping_np·logit bias 상태·needs_logits_processing은 같다."
+          },
+          "sha256": "620b0ff1bea504ebe61794b91ab07cdc243d3d05f8dea4c4044c374add76270b",
+          "size": 14140
+        },
+        "vllm.v1.worker.gpu.states": {
+          "path": "vllm/v1/worker/gpu/states.py",
+          "points": {
+            "RequestState.add_request": "df44364b9fb62037be1c5c87c12ba53d0271cf5e04a2f356285c4b0ce5933f8e",
+            "RequestState.remove_request": "306fb0a5439aec69158800a64c6677cc2c98f22f97ff693df5eae6d13185f2ff"
+          },
+          "sha256": "5ca84b57d4f4233ba4013ed42f44b7917cdd7a14b6ea4dabf4ba8de5c9d5f4d6",
+          "size": 5427
+        },
+        "vllm.v1.worker.gpu_input_batch": {
+          "path": "vllm/v1/worker/gpu_input_batch.py",
+          "points": {
+            "InputBatch.add_request": "ae32fca237694710adfce54745f64aaaf036a9167d25f1f588b5de893e2a82a1",
+            "InputBatch.remove_request": "cc313693e9373e49bc6ba5c51ecdec4ca22c35066fd382a20b8809b21c0467fc"
+          },
+          "sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+          "size": 48601
+        },
+        "vllm.v1.worker.gpu_model_runner": {
+          "path": "vllm/v1/worker/gpu_model_runner.py",
+          "points": {
+            "AsyncGPUModelRunnerOutput.get_output": "dcadd640f7a81901fbd61cbe99cc61a8594f0399b8b3f875da536975fa4ca277",
+            "AsyncGPUPoolingModelRunnerOutput.get_output": "1257ba2b4f578575a2af4da587b14d0455fa63dcb8125130d7bffbdca7091315",
+            "GPUModelRunner._gather_mm_embeddings": "c9a031db3b71f3ed653260e8575656fbfef355c24aa306612d1448921c5a7d10",
+            "GPUModelRunner._model_forward": "093af29cb409622a346b9c83dd0046b2c695cc8849926c4c04ef460a44972a07",
+            "GPUModelRunner._preprocess": "e28d585d273c9258cb693fd8d7a60c54caf1efcf08f9205324cb125ed7278434",
+            "GPUModelRunner._sample": "bc7c6d8dc04a12111c2d2632e11ac28fdd61d7b2ace07edcb3583a58fa3b0352",
+            "GPUModelRunner._update_states": "8dd1b36d2178dc9b9f6cb1af53e327493d944c1859cc47cdb20f193d3ca0856a",
+            "GPUModelRunner.get_model": "5677aba63fdf0a3b95d87be99ba6ff1e00680e16f637eba45fedf5ecaf0b2503",
+            "GPUModelRunner.sample_tokens": "8c5d5723725fcbb0a28c40bfdd1c7a4f761807243215f87bdd169655aa3a8d5f"
+          },
+          "sha256": "4cf95efe4ea8caa3110dcd231ff95ceb97e8136f5056e6bdd388300a484c4a81",
+          "size": 322175
+        }
+      },
+      "pin_status": "image_pin",
+      "reference": "0.31.0",
+      "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "source_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be"
+    },
+    "0.33.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "modules": {
+        "vllm.distributed.device_communicators.custom_all_reduce": {
+          "path": "vllm/distributed/device_communicators/custom_all_reduce.py",
+          "points": {
+            "CustomAllreduce.close": "b77e4b61d85343cd1c3843fd7842613ded4da936bbc0cf26cb29b24565c9304e",
+            "CustomAllreduce.register_graph_buffers": "ec77ff3bdc2ea8fb2b466fbe7d90ee6e91412a7c7d5184d0628ee3045cf0de23"
+          },
+          "sha256": "452b0677216e24ddbe9b43a4d3a2c0fe1b925405604097012818d53cbc47cbb6",
+          "size": 30220
+        },
+        "vllm.entrypoints.generate.base.protocol": {
+          "path": "vllm/entrypoints/generate/base/protocol.py",
+          "points": {
+            "validate_request_mm_kwargs": "24da7ba136584426b16939353db191644c13a46d88ec1ff3ba68f5062ea6887d"
+          },
+          "sha256": "0c07e689fdbbb59929fc8599f714b8041eec0dcd7fb16d87bb59bc80c5874803",
+          "size": 12181
+        },
+        "vllm.entrypoints.generate.base.serving": {
+          "path": "vllm/entrypoints/generate/base/serving.py",
+          "points": {
+            "GenerateBaseServing._get_data_parallel_rank": "dfca0844c40a4140df1e1db6eaa2acc80efff020002e95d00e105412b2b77143",
+            "GenerateBaseServing._get_priority": "4e95ef6e59f56c725176b4bc2a010969d7a8f9c819f9b04a9905a14027896967",
+            "GenerateBaseServing._get_session_id": "6ea0bcb0b18465b13ef8bbdc5b0f828d7310fbe860d6901b670316ed49517933",
+            "GenerateBaseServing._get_session_id_from_headers": "c40bad4013c29f70fc2a744c8048d240565bb468398179e62cb511520010b179"
+          },
+          "sha256": "779bca23fdde29e926deffdc335a88cab960c29b9368b73fd6bf1b9da5c4d14d",
+          "size": 14591
+        },
+        "vllm.entrypoints.openai.completion.api_router": {
+          "path": "vllm/entrypoints/openai/completion/api_router.py",
+          "points": {
+            "create_completion": "51eeac74585f51bb6334171f604f7effd277a5ee2bbe16adeae78baa53aa7a09"
+          },
+          "sha256": "1a165944d49b0255bae3fff1da204b83afefe0bfd4063932a2fe0f0b11310605",
+          "size": 2692
+        },
+        "vllm.entrypoints.openai.models.api_router": {
+          "path": "vllm/entrypoints/openai/models/api_router.py",
+          "points": {
+            "models": "fb9993c8eb8a66580e10bdd5b321cc5838f877ccc00ae3a473a062d5e9197b97",
+            "show_available_models": "297cc3a72819cc4ce0bb2794ba3739627da6561b6cf53d02632f06958c3d91eb"
+          },
+          "sha256": "58d7bf90b7dd2a896441d3085b8a4467c12412120f21fe53d838109b7b85f48b",
+          "size": 758
+        },
+        "vllm.entrypoints.openai.models.serving": {
+          "path": "vllm/entrypoints/openai/models/serving.py",
+          "points": {
+            "OpenAIServingModels.show_available_models": "46389bcea10585ac6d58f46e4344af61c44683e1877ec81e06765b721ab2b6e7"
+          },
+          "sha256": "12cb693f1bb11da87de829fc8a096ca905f45e97325c0f695ef2fc9e7a6e88df",
+          "size": 14354
+        },
+        "vllm.entrypoints.serve.engine.serving": {
+          "path": "vllm/entrypoints/serve/engine/serving.py",
+          "points": {
+            "BaseServing._base_request_id": "87f84d746ef32d2ca1cff930a22e2cdcc1b4fbe5d7c123a82f3891a547263d26"
+          },
+          "sha256": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+          "size": 7863
+        },
+        "vllm.entrypoints.serve.middleware.authenticate": {
+          "path": "vllm/entrypoints/serve/middleware/authenticate.py",
+          "points": {
+            "AuthenticationMiddleware.__call__": "4e684a2f28876012ef3a7534cddec86e1d56440ba29c700bfeb891ec8391d3b3",
+            "AuthenticationMiddleware.verify_token": "9bc0c0068b66c55defe8a93246ac59c0307748003a445c6c0eaa52ad4b83babe"
+          },
+          "sha256": "ceb576aa3c053a5bcf145cfbe3f81def0f7213480c4aa1531fc4c00e32955225",
+          "size": 2355
+        },
+        "vllm.model_executor.model_loader.default_loader": {
+          "path": "vllm/model_executor/model_loader/default_loader.py",
+          "points": {
+            "DefaultModelLoader._prepare_weights": "f67ec3b5f9e0c617e07f78d179fda544b6c326927fd51bf29a04360b1ef80632",
+            "DefaultModelLoader.track_weights_loading": "fb43c0c57e0e7fc84951acf8566376b06258ca9e8ee54a8018471a6adf0d6b2a"
+          },
+          "reviewed_changes": {
+            "DefaultModelLoader._prepare_weights": "allow 패턴 덮어쓰기가 있을 때만 index 중복 제거를 건너뛴다. 관측기가 읽는 반환(가중치 파일 목록·index 파일)은 기본 구성에서 같다.",
+            "DefaultModelLoader.track_weights_loading": "키워드 인자 quantized가 생겼다. 관측기는 인자를 읽지 않고 반환·예외(적재 완료·누락 텐서)만 기록한다."
+          },
+          "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+          "size": 23864
+        },
+        "vllm.model_executor.model_loader.weight_cache.daemon": {
+          "path": "vllm/model_executor/model_loader/weight_cache/daemon.py",
+          "points": {
+            "WeightCacheDaemon._handle_release": "70f7c90d2a1ea4980f499da128b39b90ab2d2f93d4eb4f8e6e4018290ec04c4a"
+          },
+          "sha256": "ba10b44d3e0b77128a38d15d8bcec2431aa0ffa296ca4e94fc2acb7baef8c85b",
+          "size": 27495
+        },
+        "vllm.model_executor.model_loader.weight_cache.ipc_loader": {
+          "path": "vllm/model_executor/model_loader/weight_cache/ipc_loader.py",
+          "points": {
+            "IpcModelLoader._fallback_load": "80110c99517a48b7f60b14c10b9302b8fb7f75f54eec954de29d3606a3a522ff"
+          },
+          "sha256": "31fc16230d5dcc43b4d4d223a096bfe4e77fbb1965a20a547d9a6ef10524c3f1",
+          "size": 26443
+        },
+        "vllm.model_executor.model_loader.weight_utils": {
+          "path": "vllm/model_executor/model_loader/weight_utils.py",
+          "points": {
+            "fastsafetensors_weights_iterator": "d2174357737ab837a0ae3f227afd70bad01ed0895b593407edee045cf458eccf",
+            "filter_duplicate_safetensors_files": "dd9e13c3158721d21a174d4b5904b2b3592553dd6851f83839a7a5762941ca81",
+            "multi_thread_pt_weights_iterator": "b09e4fdda0c62f1d5ef2bbb8ff2547cb772159cea279c51e3fcf1e6a46724db4",
+            "multi_thread_safetensors_weights_iterator": "a9f5040d5db4430c23fae14ff1806e8ee3d01d161c58b7a69000e64b544958fb",
+            "np_cache_weights_iterator": "96ae0b6f5668978d87fcaf95b8ef5228d98d385d0dfda9df2e5044698ff2eafb",
+            "pt_weights_iterator": "9404c9a38a6f43a05e8b3da30a8a060c1b2852462ef403b8051395cde063b7c1",
+            "safetensors_weights_iterator": "5cbbc0eb30bdd6da0e001546b04af7ed5dc92002a3bf5883615c30649f53c698"
+          },
+          "sha256": "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
+          "size": 73098
+        },
+        "vllm.model_executor.models.utils": {
+          "path": "vllm/model_executor/models/utils.py",
+          "points": {
+            "AutoWeightsLoader._load_module": "80af538c8989e6e06a62dc9c913c56d2a3e76c3b3f2c831e5ebf49fed3ae5236"
+          },
+          "sha256": "4b30956a7b5b16c27d82f785c83ec35cbf5115f300d7f292b869d2a91b26da4b",
+          "size": 45351
+        },
+        "vllm.profiler.wrapper": {
+          "path": "vllm/profiler/wrapper.py",
+          "points": {
+            "TorchProfilerWrapper._profiler_step": "739a83f301d1a45ac3f75e70cfcd57f5ac0847b0ab9f29e6b4b1667b52aff7ee",
+            "TorchProfilerWrapper._start": "ed169d5c3d4db794af459f6a8fed5b639644f921082daa4e31e4965d6aed0d53",
+            "WorkerProfiler._call_start": "23bceb260ae313c973bb8240588137fdfa4a4cf553c9170aad3202051daf91ec",
+            "WorkerProfiler._call_stop": "fb5d0f1a83a8e313071082f703c0974b450ce5239a7015f22e358dc632b539fb",
+            "WorkerProfiler.shutdown": "09e4f130c8347cb771878b38f32bdb290e263bba3c8187237aafca6489738019",
+            "WorkerProfiler.step": "1e37e48a252066bdb6b4cb98dde565830bf30ddfad4060a59863c3b175ac42a6"
+          },
+          "sha256": "ab1c4ce061a32e97b8226d093d5810595ac49802c64a3d64c294bb970d416f8a",
+          "size": 31177
+        },
+        "vllm.renderers.online_renderer": {
+          "path": "vllm/renderers/online_renderer.py",
+          "points": {
+            "OnlineRenderer.render_chat": "87a6beb9965cf2966b1169531f148ed2c6a5aebfab664ec83a6306a97dd058bc",
+            "OnlineRenderer.validate_chat_template": "66e8c20da65b0205185d6ee792b6c72a7b29c35e4515d63d815f698dc89d18d7"
+          },
+          "sha256": "d3bdba4043fcb4f6261526897234034cb8082d0bc67d21a5017857bf61f9ee35",
+          "size": 34817
+        },
+        "vllm.v1.core.block_pool": {
+          "path": "vllm/v1/core/block_pool.py",
+          "points": {
+            "BlockHashToBlockMap.get_one_block": "b2ec54a8c40adffbe5d5d63dffbdc6173ad97b546437f4990b077b974acabe15",
+            "BlockPool.get_cached_block": "e94149826812f7942ca23fdff3f6283768fb4c72cfbd811198fdf2fa19fdc115"
+          },
+          "sha256": "64d304d2b431a6ce9a0a0425610122354e1ac11b6aff1ca7d467d4218183774c",
+          "size": 38330
+        },
+        "vllm.v1.core.kv_cache_manager": {
+          "path": "vllm/v1/core/kv_cache_manager.py",
+          "points": {
+            "KVCacheManager.free": "6c171292c057995a2367527e1403a0aaad390ccb3fb8deda0f8b02f09de7c12a",
+            "KVCacheManager.pop_blocks_for_free": "ba8bdf5b2006ad543c0bb5fc1355d390411cca7605036611e22fb3e9645a7c58"
+          },
+          "sha256": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
+          "size": 40553
+        },
+        "vllm.v1.core.sched.scheduler": {
+          "path": "vllm/v1/core/sched/scheduler.py",
+          "points": {
+            "Scheduler._drain_deferred_frees": "9391f49710aeffb4d21d64ca2d4b36b475fececfb21b9edd6ed21f1dea17ab22",
+            "Scheduler._free_request_blocks": "e3ae9a3e03cd1c8cd87ae752137e6fd827d236656bc858ac5573e20f24154468"
+          },
+          "sha256": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+          "size": 180180
+        },
+        "vllm.v1.core.single_type_kv_cache_manager": {
+          "path": "vllm/v1/core/single_type_kv_cache_manager.py",
+          "points": {
+            "SingleTypeKVCacheManager.free": "6c7539113d5ebf7b916e5f13b2bf1c4834b192c2af9c4c7c53b135b4ee3d1d73"
+          },
+          "sha256": "4b8c34ff759855b94a5a3a4a3a1b4784077f27077539e01509c1b3f72e75455f",
+          "size": 118399
+        },
+        "vllm.v1.engine.async_llm": {
+          "path": "vllm/v1/engine/async_llm.py",
+          "points": {
+            "AsyncLLM.abort": "c1169ca972161ffbb622c70be9b94c3868c62ccd86e7e51208d57792ca59407e"
+          },
+          "sha256": "73ef3bfe5352efa4104fd36a6053e5044f5347b36b197a745361dfe195d5800e",
+          "size": 59795
+        },
+        "vllm.v1.engine.core": {
+          "path": "vllm/v1/engine/core.py",
+          "points": {
+            "EngineCore.abort_requests": "e1a10889d2cb4fb5f672c6a8fa435f9aa8fedc1b0a62dd56969f28a42fc0d72c",
+            "EngineCore.add_lora": "53f01a26a0cc03b03bef84f0a9d8f5e0bca7d38ee0a195c35fc48785d2681759",
+            "EngineCore.collective_rpc": "0bdfbf38955906730f11bf7cff142c9dd4330ab3c43c92198c058696dc7ea35e",
+            "EngineCore.pause_scheduler": "abb5d5d34b1e683a4513d8fa981239e9b32c494fed3c50160ae7f8386f338e47",
+            "EngineCore.remove_lora": "73cb0801f73732e593876f41d2c99e4bae6623cd1cedeaa7e3ba3251bacd7594",
+            "EngineCore.reset_prefix_cache": "41ecc9206c94f118035eb9cf84105f5f05717113f4520f331699ad6e8c98cbb0",
+            "EngineCore.resume_scheduler": "50fa2eb924ef2a0d1bbacefb6a2ac3444c6b8d571110df534514f2e00854c4cb",
+            "EngineCore.set_weight_version": "c93f254c75bfec59f81e776fcc34f516955be92cfdddbf24b25f3b4246a5d6f7",
+            "EngineCore.sleep": "69a2f332dbed421dca0d0866505db732b16f9031f1f69f25810a5d5347f9227c",
+            "EngineCoreProc._send_engine_dead": "f0f954d367e7a636e8638ac91b37f3f07620c3b39c4de9f7b32f48ffe47ef3ad",
+            "EngineCoreProc.pause_scheduler": "a5454fac72fbf644cea085d370594f2c51cbff1a4a18cb85a05831185a1a2f79"
+          },
+          "sha256": "d02d32df5d15f0a8b8ffc731ed4bc6f7fcb68b8a9273ec5e4c5d1ab4bd7d7e01",
+          "size": 120113
+        },
+        "vllm.v1.engine.input_processor": {
+          "path": "vllm/v1/engine/input_processor.py",
+          "points": {
+            "InputProcessor._validate_model_input": "60e0ab8fe048ce9e1800fcd5ff6f3d1a0cd4edf8b714ece2100dd43ace129bd6",
+            "InputProcessor._validate_params": "c6ea1dff6dfe9895c4e7fc8a2a417be99b2aebee1fa18b06ec2bb2a9c222c8f0",
+            "InputProcessor._validate_prompt_len": "e7cd9c69065505024da33b7c26c0e4cb022f279c7d38ace40281b933bf13c2f0",
+            "InputProcessor.assign_request_id": "ef4acf6868f5f6d60e02e4ae0af3f1e5c75c6d20586d39cd07c44bd680e3d9b3",
+            "InputProcessor.process_inputs": "4654805a4c7790ff40dc752ad13db7e1681447802865946c0f5028c004ab00c6"
+          },
+          "reviewed_changes": {
+            "InputProcessor._validate_model_input": "관측기는 진입 인자(prompt_token_ids)만 읽는다. 범위 밖 token ID 검증이 renderer.validate_token_ids로 옮겨졌고 이 함수 안에서 같은 예외로 끝난다.",
+            "InputProcessor._validate_params": "관측기는 진입 인자(params)만 읽는다. 반환값으로 watermark 설정을 돌려주게 됐지만 관측기는 반환을 읽지 않는다.",
+            "InputProcessor.process_inputs": "관측기는 진입 인자(request_id)만 읽는다. watermark 해석과 prompt_logprob_token_ids 행 수 검증이 더해졌을 뿐 인자 형태는 같다."
+          },
+          "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+          "size": 28644
+        },
+        "vllm.v1.engine.output_processor": {
+          "path": "vllm/v1/engine/output_processor.py",
+          "points": {
+            "OutputProcessor.abort_requests": "8286228f08905e1c2cc32f4eae39ad8391bddaacdb9d4ca687d65013653f3325",
+            "OutputProcessor.add_request": "e528b1f0455887a86a76abe1499346c7e01747927654c74663b0054cabc7cc51"
+          },
+          "sha256": "f855e23e61ad572dd463b2f97e0cb5c6786f7530b15eb05cdf5bf27c3b0c35a1",
+          "size": 42396
+        },
+        "vllm.v1.executor.multiproc_executor": {
+          "path": "vllm/v1/executor/multiproc_executor.py",
+          "points": {
+            "FutureWrapper.__init__": "ffdeb4b55f3dcbcde5df9431e3f85c5e79ef36f13e34eebc2c1caab62e13180a",
+            "FutureWrapper._wait_for_response": "c611e9935a9c0aa6b695ecdf566f4d6165ac0f50d51c211a80aa0fd11c5cd586",
+            "FutureWrapper.result": "683464aaefd0008dcccd2a56bf998f7dd539569dc77e709f9a46d99dc037e54f",
+            "MultiprocExecutor.execute_model": "ead04f2263295fd8af02f91bd4a9f40888c36e518000d177310a8a241f6ee195",
+            "MultiprocExecutor.shutdown": "89ee8564297875c64aedc3929cbd1afb9dae36119be631508c5472a3e3abb0f5",
+            "WorkerProc.handle_output": "9be39dd0779406a9cf6f5378f88f0d06b0cf2bb6f9206a7d211921cb4ee53e81",
+            "WorkerProc.monitor_death_pipe": "1801b211e18238707eb9d5c1e9d1e4b4fdd9d0f7a5e3b3d2f1a347e0be034a94"
+          },
+          "reviewed_changes": {
+            "WorkerProc.monitor_death_pipe": "부모 종료(EOFError) 때 watchdog 종료 처리만 더해졌다. worker_main에서 READY 전송 바로 앞에 호출되는 위치와 인자는 같다."
+          },
+          "sha256": "d1de4acfa99d63325c7449e61aef24dbe96c16291ef7347836695faee8faa3fc",
+          "size": 51084
+        },
+        "vllm.v1.sample.sampler": {
+          "path": "vllm/v1/sample/sampler.py",
+          "points": {
+            "Sampler.apply_temperature": "d5fa8762e7d38a91b11a69192153cbf45ccb044ea65d26fd5b73b1038bf004d0",
+            "Sampler.sample": "e0a39ae05c5dcb207b44a4a66abe9009a5ef7f2c656e14b670bc4039d88f9887"
+          },
+          "sha256": "7d3d001b8b6e1f25f02572df29609a4ab5c50abb023b48f5ebdb4752a2b5f7c5",
+          "size": 20275
+        },
+        "vllm.v1.worker.cpu_model_runner": {
+          "path": "vllm/v1/worker/cpu_model_runner.py",
+          "points": {
+            "CPUModelRunner.get_model": "cbf96236fbf0a5f50f75e28ca1311b5253b2c411a599b7935b725683ccfea87b",
+            "CPUModelRunner.load_model": "09f076e21f42a94c6a1d592b75971e1b349d284554b33455817e468e845b4a89"
+          },
+          "sha256": "d2810a0bae39552342cb447d4e864763e76c5802422d830a9022d084263fc50c",
+          "size": 6978
+        },
+        "vllm.v1.worker.gpu.async_utils": {
+          "path": "vllm/v1/worker/gpu/async_utils.py",
+          "points": {
+            "AsyncOutput.__init__": "2500c19723404a40023450288cc0025cabda309e5bc53e1d59cde59ec979f9ed"
+          },
+          "sha256": "af54328bad11b63b09ea8fff7756354c59c58a6713499e7e94b566309331896c",
+          "size": 11538
+        },
+        "vllm.v1.worker.gpu.cudagraph_utils": {
+          "path": "vllm/v1/worker/gpu/cudagraph_utils.py",
+          "points": {
+            "ModelCudaGraphManager.run_fullgraph": "7770240c0ca181596dc964781e3319a77f9e2c8099aa171cf311e0a863482376"
+          },
+          "sha256": "1ff1655db4ca85ad2efcd8de9b3de37f053eb68d1d22202d45301c11866b0d40",
+          "size": 49390
+        },
+        "vllm.v1.worker.gpu.input_batch": {
+          "path": "vllm/v1/worker/gpu/input_batch.py",
+          "points": {
+            "prepare_pos_seq_lens": "2e8f06bc6bfa3d05bc5812792eaa0d99d4d1938daf2c97058d290351ae29f402",
+            "prepare_prefill_inputs": "35e11ab9fd2fa7cd0714a2ebbb683941e9be35c75a838e022abb640f5a010573"
+          },
+          "sha256": "ada7b6827bcd5a1df8d7ba855d9d423a073745f3fbde4673417ad203016a4d54",
+          "size": 26746
+        },
+        "vllm.v1.worker.gpu.model_runner": {
+          "path": "vllm/v1/worker/gpu/model_runner.py",
+          "points": {
+            "GPUModelRunner._remove_request": "b6adca32a156d824b4e9d8050789dad71e022bb800f70a833f1b09a0d8ae75c7",
+            "GPUModelRunner.add_requests": "458abfc4d851a457001468122c25740c6776248da39688b40ca64d202bb1950f",
+            "GPUModelRunner.finish_requests": "1a446a67bd878b0c065d1ba3a7f7df27135928d4ed34368dc80973affaff1383",
+            "GPUModelRunner.sample": "bb9ffad3852f5fc49fa17a9a06d98a4a895eeba4d6619b16ca2caee43b66df3a"
+          },
+          "reviewed_changes": {
+            "GPUModelRunner.sample": "투기적 디코딩용 grammar invalid_drafts를 sampler에 넘기는 줄만 더해졌다. 관측기가 읽는 진입 인자(hidden_states·input_batch)와 sampler·req_states 상태는 같다."
+          },
+          "sha256": "9145e2601f9e93db5e6c7e648c6741cff55f2a49f046800f79311e4977550121",
+          "size": 111987
+        },
+        "vllm.v1.worker.gpu.sample.sampler": {
+          "path": "vllm/v1/worker/gpu/sample/sampler.py",
+          "points": {
+            "Sampler.__call__": "e59b1f04eab0cd566166bdcf1cb30590660a33bbf920cb6664ef9a4aacfdac41",
+            "Sampler.add_request": "cd6d6b97f2b244a931a3f85500a75b51d0d5bed42936293e8406e3f1ead0df48"
+          },
+          "reviewed_changes": {
+            "Sampler.__call__": "sampling mask 생성에 input_batch.cu_num_logits 인자가 더해졌다. 진입 시점에 읽는 idx_mapping_np·logit bias 상태·needs_logits_processing은 같다."
+          },
+          "sha256": "7f9941f9d7d04a7481ec393925ed5d000d4d77ee6db2ca6a8d9547c211d00a09",
+          "size": 14313
+        },
+        "vllm.v1.worker.gpu.states": {
+          "path": "vllm/v1/worker/gpu/states.py",
+          "points": {
+            "RequestState.add_request": "87cf74587399f4eb160ae6aa56a0a61a3070cda96a4dd5d6087f31876087681f",
+            "RequestState.remove_request": "a16420c4c75a12be732a4a1fc626c7a6430e4fb40c72dee6259f0f4a531e7024"
+          },
+          "reviewed_changes": {
+            "RequestState.add_request": "num_speculative_steps > 0일 때만 draft_tokens 자리를 비운다. req_id_to_index 배정과 반환 뒤 상태는 같다."
+          },
+          "sha256": "ae5d600c17fbad3a529a27b234ca48ffd3ffe21a99e6866c9570906a76f3115f",
+          "size": 5474
+        },
+        "vllm.v1.worker.gpu_input_batch": {
+          "path": "vllm/v1/worker/gpu_input_batch.py",
+          "points": {
+            "InputBatch.add_request": "ae32fca237694710adfce54745f64aaaf036a9167d25f1f588b5de893e2a82a1",
+            "InputBatch.remove_request": "cc313693e9373e49bc6ba5c51ecdec4ca22c35066fd382a20b8809b21c0467fc"
+          },
+          "sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+          "size": 48601
+        },
+        "vllm.v1.worker.gpu_model_runner": {
+          "path": "vllm/v1/worker/gpu_model_runner.py",
+          "points": {
+            "AsyncGPUModelRunnerOutput.get_output": "dcadd640f7a81901fbd61cbe99cc61a8594f0399b8b3f875da536975fa4ca277",
+            "AsyncGPUPoolingModelRunnerOutput.get_output": "a13ea3bd673ecb59bae9a84fd0f5b205824c2810ce2224c0aee7bc368377ef5b",
+            "GPUModelRunner._gather_mm_embeddings": "11cfbd5b0ac2b33dc24624ea9003d104c4bdaee781445ce0763ec9b215a7db43",
+            "GPUModelRunner._model_forward": "2edb2dbfa26272ab435ee833d06f7a305083f59ecadf65e2cdd9569f895aefe0",
+            "GPUModelRunner._preprocess": "30a98863ac55b991f7c9655c7de3b6cfc590ae5a1ae6fe6982aebedbb685eaa3",
+            "GPUModelRunner._sample": "1f121b9bc4494f7c4ecdb492eb28e6f4ed3d1ea4d92bb9272df4905d1d096446",
+            "GPUModelRunner._update_states": "b861ce32edead8c32599ffbe254677c0f6733c99211bad2a0215f2cc081791a6",
+            "GPUModelRunner.get_model": "78983e97ba05d513dec725b3cf399eeb8f28d333ef3fa3d2e03744947ff7f994",
+            "GPUModelRunner.sample_tokens": "c11da4d1cad68a02fb74894599639f8a4808876018916ecf7f2cfe995545e486"
+          },
+          "sha256": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d",
+          "size": 318987
+        }
+      },
+      "pin_status": "image_pin",
+      "reference": "0.31.0",
+      "review": "docs/dev-1/vllm-032-033-pin-compare.md",
+      "source_commit": "4ba787ec9959e566d3b587a796dff07673324da5"
+    }
+  },
+  "schema": "guard-observer-release-rows/1"
+}

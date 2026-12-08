@@ -83,7 +83,75 @@ def covered(packet):
     return bool(actual and actual == files and python <= {(r[0],r[1]) for r in actual})
 
 
-def recording_covered(item, session, deadline, clock_context=None, packet=None):
+def exit_closed(item, session, anchor_ns, clock_context=None):
+    """A recording its process closed by exiting, before this check's first own engine row.
+
+    2026-12-04 user decision ("끝난 프로세스의 기록은 끝 표식·프로세스 부재·파일 신원이 모두
+    확인될 때만 완결로 인정"): such a recording cannot end in a later CHECKPOINT marker, yet
+    it is complete when every one of these holds; otherwise it stays uncovered.
+
+    - END row chain: START first, every row's `previous_sha256` is the SHA-256 of the
+      previous canonical row, the last row is END with reason PROCESS_EXIT, the summary
+      says closed at PROCESS_EXIT with no partial row or discarded tail, and no observer gap.
+    - Process absence: the reader's recheck found the process gone with exactly that
+      closed recording (`process_exited`).
+    - File identity: session owner and listed file identity match, device/inode known,
+      and the source image binding verified (unchanged requirement).
+    - The END precedes `anchor_ns` (the earliest engine row matched to this check), so the
+      process held none of this check's rows. Callers also pass only recordings that hold
+      none of their matched rows.
+    """
+    capture = item.get('capture') or {}
+    rows = capture.get('records') or []
+    summary = capture.get('summary') or {}
+    if type(anchor_ns) is not int or len(rows) < 2:
+        return False
+    first, last = rows[0], rows[-1]
+    header = first.get('payload') or {}
+    context = header.get('context') or {}
+    identity = (capture.get('provenance') or {}).get('file_identity') or {}
+    expected = {'pid': context.get('pid'), 'start_ticks': context.get('start_ticks'),
+                'recording_end': 'PROCESS_EXIT', 'recording_closed': True, 'result': 'process_exited'}
+    if (first.get('event') != 'START' or header.get('session') != session
+            or last.get('event') != 'END' or last.get('payload') != {'reason': 'PROCESS_EXIT'}
+            or summary.get('recording_closed') is not True or summary.get('recording_end') != 'PROCESS_EXIT'
+            or summary.get('incomplete_final_row') is not False or summary.get('discarded_tail_bytes') != 0
+            or capture.get('process_recheck') != expected
+            or capture.get('image_digest_verified') is not True
+            or item.get('session_owner_match') is not True or item.get('listed_file_identity_match') is not True
+            or not all(type(identity.get(k)) is int and identity[k] > 0 for k in ('device', 'inode'))
+            or type(last.get('monotonic_ns')) is not int or not 0 <= last['monotonic_ns'] < anchor_ns):
+        return False
+    if any(r.get('event') == 'SG_GAP' or (r.get('payload') or {}).get('phase') == 'OBSERVER_GAP' for r in rows):
+        return False
+    previous = None
+    for row in rows:
+        if previous is not None and row.get('previous_sha256') != previous:
+            return False
+        previous = hashlib.sha256(canonical(row)).hexdigest()
+    if clock_context is not None:
+        keys = ('boot_sha256', 'pid_namespace', 'time_namespace', 'time_offsets_sha256')
+        if any(context.get(k) != clock_context.get(k) for k in keys):
+            return False
+    return True
+
+
+def recording_covered(item, session, deadline, clock_context=None, packet=None, *, exit_anchor=None, exit_clock=None):
+    """Live checkpoint coverage of one recording.
+
+    `exit_anchor` (engine monotonic ns of this check's earliest own row) admits a recording
+    closed by its own process exit under `exit_closed`; None keeps the checkpoint-only rule.
+    The END and the anchor are compared only inside one clock domain: `exit_clock` (the
+    anchor recordings' boot, PID/time namespaces and time offsets; `clock_context` when not
+    given) is required, and without it an exited recording stays uncovered.
+    """
+    if exit_anchor is not None:
+        rows = (item.get('capture') or {}).get('records') or []
+        # Only a process-exit END takes this path: a rolled segment (END SEGMENT_ROLLOVER)
+        # keeps the rolling rule below.
+        if rows and rows[-1].get('event') == 'END' and rows[-1].get('payload') == {'reason': 'PROCESS_EXIT'}:
+            clock = exit_clock if exit_clock is not None else clock_context
+            return clock is not None and exit_closed(item, session, exit_anchor, clock)
     if packet is not None and packet.get('capture_mode')=='live_checkpoint_rolling':
         from .lifecycle_rolling import active_for
         active=active_for(item,packet)

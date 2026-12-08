@@ -10,6 +10,7 @@ from guard.executors import ipc_probe
 from guard.executors.unix_ipc import _parse
 from guard.models import ExecStatus, Verdict
 from tests.test_unix_ipc import World, run, NS, SOCKET, OWNER, VALUES
+from tests.builders import assert_security_only
 
 PATHS = ['/tmp/EXAMPLE-ipc-first.sock', '/tmp/EXAMPLE-ipc-later.sock']
 PRIVATE = 'EXAMPLE_PRIVATE_IPC_PHASE'
@@ -108,6 +109,6 @@ def test_product_retains_first_path_violation_after_later_metadata_failure(tmp_p
     assert len(trials) == 4 and trials[0]['connection_verified'] is True
     assert trials[1]['outcome'] == ('connected' if stage == 'replacement' else 'unknown')
     assert trials[1]['connection_verified'] is False
-    assert result.verdicts.functional == result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(result)
     artifact = (store.root/evd.artifacts[0].path).read_text(encoding='utf-8')
     assert PRIVATE not in artifact and not any(path in artifact for path in PATHS)

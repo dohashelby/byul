@@ -10,29 +10,38 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 
 from guard.adapters.model_inventory import inventory
 from guard.adapters.engine_provider import get_provider
 from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_STATUS_SNAPSHOT_SCOPE_ERROR,
+                                 BOOT_IDENTITY_OPTIONS, BOOT_IDENTITY_SCOPE_ERROR, boot_identity_requested,
+                                 REVIEWED_NORMAL_OPTION, REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES, REVIEW_ALL_SELECTED,
+                                 reviewed_dispatch_scope, reviewed_normal_executors,
                                  GATEWAY_RECORD_SNAPSHOT_OPTION,
                                  INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR,
                                  KUBERNETES_BOUND_CHECK_OPTIONS,
                                  NORMAL_COMPILE_CACHE_SCOPE_ERROR, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
+                                 NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, NORMAL_SERVING_READINESS_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR,
                                  RETRY_RECORD_SNAPSHOT_SCOPE_ERROR,
+                                 SUP05_CONFIG_PARSER_OPTION, approved_config_parser_requested, kubernetes_bound_option,
+                                 STAGED_PASSIVE_HOP_EXECUTORS, staged_observer_executors,
                                  for_side, merge_config, validate_requested_config,
                                  bounded_metadata_scopes, cilium_egress_status_requested, collection_status_snapshot_requested, for_check,
                                  installed_plugin_inventory_requested,
                                  normal_compile_cache_requested,
                                  normal_file_reads_requested,
                                  normal_graph_capture_requested,
+                                 normal_kernel_shape_requested,
                                  normal_request_latency_requested,
                                  normal_safetensors_reader_requested,
                                  normal_serving_readiness_requested,
                                  normal_startup_load_requested,
+                                 NORMAL_REUSED_TOKEN_SCOPE_ERROR, normal_reused_token_requested,
                                  normal_token_input_requested, retry_record_snapshot_requested, update_allowed_checks)
 from guard.core.judge import judge_plan_locked
 from guard.core.report import build_report
@@ -43,12 +52,20 @@ from guard.executors import passive_api_hop
 from guard.collectors.change import read_change, resolve_plan, save_change
 from guard.core.change_selection import build_context
 from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE
-from guard.models import Evidence, ExecStatus, Mode, Side, new_id, sha256_hex, utcnow
+from guard.models import DataOrigin, Evidence, ExecStatus, Mode, Side, new_id, sha256_hex, utcnow
 from guard.models.objects import Artifact
 from guard.store.packs import put_pack
 from guard.runtime.docker import Docker
 from guard.runtime import generation_readiness, sandbox
 from guard.runtime.kubernetes_transition import KubernetesTransition
+
+
+_REVIEWED_COLLECTION_ABORTS = {
+    "LIF-10": "TERMINATION_OBSERVATION_INCOMPLETE",
+    "OBS-01": "OBSERVATION_RECORD_SNAPSHOT_INCOMPLETE",
+    "OBS-11": "COLLECTION_STATUS_UNAVAILABLE",
+    "PLT-12": "COPY_RECORD_SNAPSHOT_INCOMPLETE",
+}
 
 
 def _executor_config(effective: dict) -> RunConfig:
@@ -111,7 +128,22 @@ def _kubernetes_transition(envs, side_configs, options):
 
 def _kubernetes_transition_configurations(side_cfgs):
     """The scoped REQ-09 observer uses a bound target without a lifecycle transition."""
-    if any(normal_token_input_requested(c) for c in side_cfgs.values()):
+    reviewed = [reviewed_normal_executors(c) for c in side_cfgs.values()]
+    # A prebound campaign already holds both generations; only a staged
+    # candidate needs the baseline-termination and candidate-ready gate.
+    staged = all(c.get("update", {}).get("kubernetes_candidate_binding") == "after_baseline" for c in side_cfgs.values())
+    if len(reviewed) == 2 and reviewed[0] and reviewed[0] == reviewed[1] and staged:
+        return side_cfgs, tuple(sorted(reviewed[0]))
+    if len(side_cfgs) == 2 and all(staged_observer_executors(c) == STAGED_PASSIVE_HOP_EXECUTORS
+                                  for c in side_cfgs.values()):
+        return side_cfgs, ("container_config", "api_transport")
+    if len(side_cfgs) == 2 and all(staged_observer_executors(c) == {"supply_boot"}
+                                  for c in side_cfgs.values()):
+        return side_cfgs, ("supply_boot",)
+    if len(side_cfgs) == 2 and all(staged_observer_executors(c) == {"observation_state"}
+                                  for c in side_cfgs.values()):
+        return side_cfgs, ("observation_state",)
+    if any(normal_token_input_requested(c) or normal_reused_token_requested(c) for c in side_cfgs.values()):
         # Even an invalid request must reach the scope validator without
         # implicitly activating legacy input validation.
         side_cfgs = {side: {**c, "executors": {name: impl for name, impl in c.get("executors", {}).items()
@@ -185,15 +217,20 @@ def _update_config_for_execution(pack, cfg, allowed_checks):
 def _validate_requested_normal_scopes(cfg, pack, allowed_checks):
     sides = cfg.get("sides", {})
     if (cilium_egress_status_requested(cfg) or installed_plugin_inventory_requested(cfg)
+            or REVIEWED_NORMAL_OPTION in cfg.get("update", {})
             or collection_status_snapshot_requested(cfg)
             or normal_compile_cache_requested(cfg)
+            or approved_config_parser_requested(cfg)
+            or boot_identity_requested(cfg)
             or normal_file_reads_requested(cfg)
             or normal_graph_capture_requested(cfg)
+            or normal_kernel_shape_requested(cfg)
             or normal_request_latency_requested(cfg)
             or normal_safetensors_reader_requested(cfg)
             or normal_serving_readiness_requested(cfg)
             or normal_startup_load_requested(cfg)
             or normal_token_input_requested(cfg)
+            or normal_reused_token_requested(cfg)
             or retry_record_snapshot_requested(cfg)
             or any(normal_token_input_requested(raw) for raw in sides.values())):
         bounded_metadata_scopes((merge_config(cfg, sides.get(side, {})) for side in ("baseline", "candidate")),
@@ -202,7 +239,7 @@ def _validate_requested_normal_scopes(cfg, pack, allowed_checks):
 
 def _bounded_kubernetes_targets(raw, selected):
     paths = {}
-    for check_id, option in KUBERNETES_BOUND_CHECK_OPTIONS.items():
+    for check_id in KUBERNETES_BOUND_CHECK_OPTIONS:
         name = selected.get(check_id)
         if raw.get("executors", {}).get(name) != "kubernetes":
             continue
@@ -210,9 +247,10 @@ def _bounded_kubernetes_targets(raw, selected):
             effective = for_check(raw, name, check_id).get(name, {})
         except ValueError:
             continue  # Per-check execution reports the malformed configuration.
+        option = kubernetes_bound_option(check_id, effective)
         if type(effective) is not dict or effective.get(option) is not True:
             continue
-        section = effective.get("normal") if check_id == "SUP-05" else effective
+        section = effective.get("normal") if check_id == "SUP-05" and option != SUP05_CONFIG_PARSER_OPTION else effective
         target = section.get("target") if type(section) is dict else None
         paths[check_id] = Path(target) if isinstance(target, (str, Path)) else None
     return paths
@@ -235,14 +273,14 @@ def _pin_prebound_kubernetes_targets(raw, env, paths, target_snapshots):
             continue  # The scoped executor will withhold dispatch without a verified hash.
 
 
-def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=None):
+def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=None, config_parser=False):
     from guard.models import canonical_json, sha256_hex
     from guard.runtime.bounded import strict_json
     from guard.runtime.kubernetes_http import KubernetesBindingError, _validate as validate_target_binding
 
     try:
         target = strict_json(content, limit=65536)
-        if scoped_check == "SUP-05":
+        if scoped_check == "SUP-05" and not config_parser:
             from guard.runtime.kubernetes_binding import validate_capture_target
             validate_capture_target(target, env)
             return sha256_hex(canonical_json(target))
@@ -265,9 +303,15 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
             elif scoped_check == "PLT-07":
                 from guard.executors.kubernetes_passive_egress_policy import passive_egress_policy_transport
                 passive_egress_policy_transport(target, env, duration=1)
-            elif scoped_check == "REQ-09":
+            elif scoped_check in {"REQ-08", "REQ-09"}:
                 from guard.executors.kubernetes_normal_token_input import normal_input_transports
                 normal_input_transports(target, env, duration=1)
+            elif scoped_check == "REQ-19":
+                from guard.executors.kubernetes_normal_kernel_shape import LENGTHS
+                from guard.executors.kubernetes_normal_token_input import normal_input_transports
+                model_window, _, _ = normal_input_transports(target, env, duration=1)
+                if max(LENGTHS) + 1 > model_window:
+                    raise ValueError("REQ19_NORMAL_SHAPE_TARGET_UNVERIFIED")
             elif scoped_check == "REQ-20":
                 from guard.executors.kubernetes_normal_graph_capture import normal_graph_capture_transport
                 if get_provider(env.engine.name).evidence_contract("graph_capture_source", env) is None:
@@ -278,6 +322,12 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 if get_provider(env.engine.name).evidence_contract("compile_cache_source", env) is None:
                     raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
                 normal_compile_cache_transport(target, env, duration=1)
+            elif scoped_check == "SUP-05" and config_parser:
+                from guard.executors.kubernetes_normal_config_parser import parser_transport
+                parser_transport(target, env, duration=1)
+            elif scoped_check in BOOT_IDENTITY_OPTIONS:
+                from guard.executors.kubernetes_normal_config_parser import parser_transport
+                parser_transport(target, env, duration=1)
             elif scoped_check == "SUP-10":
                 from guard.executors.kubernetes_installed_plugin_inventory import installed_plugin_inventory_transport
                 installed_plugin_inventory_transport(target, env, duration=1)
@@ -298,6 +348,15 @@ def _prepare_update_inputs(pack, envs, cfg):
     _validate_requested_normal_scopes(cfg, pack, allowed_checks)
     prepared = update_inputs(envs, _update_config_for_execution(pack, cfg, allowed_checks))
     bounded_metadata_scopes(prepared[1].values(), pack, allowed_checks)
+    from guard.configuration import supply_window_roles, supply_window_settings
+    window = supply_window_settings(cfg)
+    if window is not None:
+        # A malformed window stops before any PLAN or attempt, never falls back to one boot.
+        if prepared[0] != "external":
+            raise ValueError("SUPPLY_WINDOW_CONFIGURATION_INVALID")
+        for side_settings in prepared[1].values():
+            for check_id in window["checks"]:
+                supply_window_roles(side_settings, check_id)
     return prepared, allowed_checks
 
 
@@ -394,11 +453,239 @@ def _record_plan(run_dir: Path, plan_id: str):
     (run_dir / "plan.txt").write_text(plan_id + "\n", encoding="utf-8")
 
 
+def _record_side_dispatched(run_dir: Path, side: str, attempt_id: str):
+    """Mark that one side's checks have all been dispatched (operator handoff, not EVD).
+
+    The operator's front step waits for `baseline-dispatched.txt` before it removes
+    the baseline workload and starts the candidate; the read-only transition then
+    observes both. It changes no evidence or verdict.
+    """
+    with (run_dir / f"{side}-dispatched.txt").open("x", encoding="utf-8") as stream:
+        stream.write(attempt_id + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def _record_attempt(run_dir: Path, attempt_id: str):
     with (run_dir / "attempt.txt").open("x", encoding="utf-8") as stream:
         stream.write(attempt_id + "\n")
         stream.flush()
         os.fsync(stream.fileno())
+
+
+# Supply window handshake (2026-12-04 user decision "공급 대조 추가 기동 허용"). Per side:
+# main dispatch → shared-session finalize → `<side>-main-dispatched.txt` → the front step boots
+# the changed-supply role Pods and writes `<side>-supply-window.json` → guard verifies and pins
+# the announced role-file bytes → window dispatch → `<side>-dispatched.txt` (the existing
+# handoff marker). Markers and the announcement are operator handoff files, not EVD.
+SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA = "byul-supply-window/1"
+SUPPLY_WINDOW_UNAVAILABLE = "SUPPLY_WINDOW_UNAVAILABLE"
+SUPPLY_WINDOW_INPUT_CHANGED = "SUPPLY_WINDOW_INPUT_CHANGED"
+_SUPPLY_WINDOW_FILE_LIMIT = 262144
+# Indirection points for tests; the run uses the real monotonic clock and sleep.
+_supply_window_clock = None
+_supply_window_sleep = None
+_SUPPLY_WINDOW_POLL_SECONDS = 1.0
+
+
+def _supply_window_plan(cfg, plan, side_cfgs):
+    """The window of this run: its checks (selected only), wait, per-side role paths and main scope."""
+    from guard.configuration import (SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_ERROR, supply_window_roles,
+                                     supply_window_settings)
+    settings = supply_window_settings(cfg)
+    if settings is None:
+        return None
+    selected = {item.check_id for item in plan.items if item.selected}
+    checks = settings["checks"] & selected
+    if not checks:
+        return None
+    roles = {side: {cid: supply_window_roles(c, cid) for cid in sorted(checks)} for side, c in side_cfgs.items()}
+    files = [{Path(path) for check in by_check.values() for role in check.values() for path in role.values()}
+             for by_check in roles.values()]
+    if len(files) == 2 and files[0] & files[1]:
+        raise ValueError(SUPPLY_WINDOW_ERROR)  # Each version publishes its own role files.
+    # Before-main checks (SUP-03, SUP-04) run on the main target before every main check; the
+    # others after the main dispatch, as before.
+    return {"checks": frozenset(checks), "main": frozenset(selected - checks),
+            "before": frozenset(checks & SUPPLY_WINDOW_BEFORE_MAIN_CHECKS),
+            "after": frozenset(checks - SUPPLY_WINDOW_BEFORE_MAIN_CHECKS),
+            "wait_seconds": settings["wait_seconds"], "roles": roles}
+
+
+def _record_marker(run_dir: Path, name: str, attempt_id: str):
+    with (run_dir / name).open("x", encoding="utf-8") as stream:
+        stream.write(attempt_id + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _read_handoff_file(path) -> bytes:
+    """Bytes of one regular, non-symlink handoff file within the bound."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= _SUPPLY_WINDOW_FILE_LIMIT:
+            raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(_SUPPLY_WINDOW_FILE_LIMIT + 1)
+        after = os.fstat(fd)
+        if len(raw) != before.st_size or (before.st_ino, before.st_size, before.st_mtime_ns) != (
+                after.st_ino, after.st_size, after.st_mtime_ns):
+            raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED)
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _verify_supply_window(raw, side, attempt_id, roles, side_raw):
+    """Pins per window check from one announcement, or ValueError(SUPPLY_WINDOW_INPUT_CHANGED).
+
+    Every role file must be the configured path and still hold the announced bytes; the
+    producer is the side's recipe-bound `[run_binding.<CHECK>].record_producer`. A check the
+    front step names in `diagnostics.unavailable_checks` (`{check: CODE}`) gets no pins and no
+    files; every window check is either announced or named there, never both.
+    """
+    from guard.configuration import SUPPLY_WINDOW_ROLE_FILES, SUPPLY_WINDOW_ROLES
+    from guard.executors.run_binding import RunBindingUnavailable, producer_sha256
+    from guard.runtime.bounded import strict_json
+    try:
+        document = strict_json(raw, limit=_SUPPLY_WINDOW_FILE_LIMIT)
+        if (type(document) is dict and set(document) == {"schema", "side", "attempt_id", "diagnostics"}
+                and document["schema"] == SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA and document["side"] == side
+                and document["attempt_id"] == attempt_id and type(document["diagnostics"]) is dict
+                and set(document["diagnostics"]) == {"unavailable"} and type(document["diagnostics"]["unavailable"]) is str
+                and re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", document["diagnostics"]["unavailable"])):
+            # The front step could not prepare this side's window and says so with a code.
+            raise _SupplyWindowUnavailable(document["diagnostics"]["unavailable"])
+        if (type(document) is not dict or not {"schema", "side", "attempt_id", "checks"} <= set(document)
+                or set(document) - {"schema", "side", "attempt_id", "checks", "diagnostics"}
+                or document["schema"] != SUPPLY_WINDOW_ANNOUNCEMENT_SCHEMA or document["side"] != side
+                or document["attempt_id"] != attempt_id or type(document["checks"]) is not dict):
+            raise ValueError
+        skipped = _supply_window_unavailable_checks(document)
+        if set(document["checks"]) | set(skipped) != set(roles) or set(document["checks"]) & set(skipped):
+            raise ValueError
+        pins = {}
+        for check_id, paths in roles.items():
+            if check_id in skipped:
+                continue
+            announced = document["checks"][check_id]
+            if type(announced) is not dict or set(announced) != set(SUPPLY_WINDOW_ROLES):
+                raise ValueError
+            digests = {}
+            for role in SUPPLY_WINDOW_ROLES:
+                entry = announced[role]
+                if type(entry) is not dict or set(entry) != set(SUPPLY_WINDOW_ROLE_FILES):
+                    raise ValueError
+                for name in SUPPLY_WINDOW_ROLE_FILES:
+                    item = entry[name]
+                    if (type(item) is not dict or set(item) != {"path", "sha256"} or item["path"] != paths[role][name]
+                            or type(item["sha256"]) is not str or re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) is None
+                            or sha256_hex(_read_handoff_file(paths[role][name])) != item["sha256"]):
+                        raise ValueError
+                digests[role] = entry["prepared"]["sha256"]
+                digests[role + "_target"] = entry["target"]["sha256"]
+            digests["record_producer"] = producer_sha256(side_raw["run_binding"][check_id]["record_producer"])
+            pins[check_id] = digests
+        return document, pins
+    except _SupplyWindowUnavailable:
+        raise
+    except (KeyError, TypeError, ValueError, OSError, RunBindingUnavailable):
+        raise ValueError(SUPPLY_WINDOW_INPUT_CHANGED) from None
+
+
+def _supply_window_unavailable_checks(document):
+    """`{check: CODE}` a full announcement names as unavailable (2026-12-04 window GPU checks), or {}."""
+    diagnostics = document.get("diagnostics", {})
+    if type(diagnostics) is not dict or "unavailable_checks" not in diagnostics:
+        return {}
+    skipped = diagnostics["unavailable_checks"]
+    if (type(skipped) is not dict or not skipped
+            or any(type(code) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", code) for code in skipped.values())):
+        raise ValueError
+    return dict(skipped)
+
+
+class _SupplyWindowUnavailable(ValueError):
+    """The front step announced that it could not prepare the window (its code is the message)."""
+
+
+def _announcement_name(side, phase="after"):
+    """The announcement file of one side and window phase (the after-main name is unchanged)."""
+    return f"{side}-supply-window.json" if phase == "after" else f"{side}-supply-window-before.json"
+
+
+def _await_supply_window(run_dir: Path, side: str, wait_seconds: int, phase="after"):
+    """Raw announcement bytes once the front step publishes them, or None after the bounded wait."""
+    import time
+    clock = _supply_window_clock or time.monotonic
+    sleep = _supply_window_sleep or time.sleep
+    path = run_dir / _announcement_name(side, phase)
+    deadline = clock() + wait_seconds
+    while not path.exists():
+        if clock() >= deadline:
+            return None
+        sleep(_SUPPLY_WINDOW_POLL_SECONDS)
+    return _read_handoff_file(path)
+
+
+def _supply_window_side(store, run_dir, side, side_cfg, attempt_id, window, result, phase="after"):
+    """Wait, verify and pin one side's window inputs; on failure the window checks abort with the cause.
+
+    `phase` "before" is the before-main announcement (SUP-03, SUP-04), "after" the after-main one.
+    """
+    started = utcnow()
+    checks = window.get(phase, window["checks"] if phase == "after" else frozenset())
+    roles = {cid: window["roles"][side][cid] for cid in sorted(checks)}
+    report = {"schema": "byul-supply-window-guard/1", "side": side, "checks": sorted(checks),
+              "waited_seconds": None, "announcement_sha256": None, "pinned": False, "abort_reason": None}
+    import time
+    clock = _supply_window_clock or time.monotonic
+    begin = clock()
+    reason = None
+    try:
+        raw = _await_supply_window(run_dir, side, window["wait_seconds"], phase)
+    except (OSError, ValueError):
+        raw, reason = None, SUPPLY_WINDOW_INPUT_CHANGED
+    report["waited_seconds"] = round(clock() - begin, 3)
+    if raw is None and reason is None:
+        reason = SUPPLY_WINDOW_UNAVAILABLE
+    if raw is not None:
+        report["announcement_sha256"] = sha256_hex(raw)
+        try:
+            announced, pins = _verify_supply_window(raw, side, attempt_id, roles, side_cfg.raw)
+        except _SupplyWindowUnavailable as exc:
+            reason = SUPPLY_WINDOW_UNAVAILABLE
+            report["front_step_code"] = str(exc)
+        except ValueError:
+            reason = SUPPLY_WINDOW_INPUT_CHANGED
+        else:
+            side_cfg.supply_window_digests.update(pins)
+            report["pinned"] = bool(pins)
+            # Checks the front step could not prepare abort on their own; the others run pinned.
+            skipped = _supply_window_unavailable_checks(announced)
+            if skipped:
+                report["front_step_check_codes"] = skipped
+                for check_id in skipped:
+                    side_cfg.check_abort_reasons.setdefault(check_id, SUPPLY_WINDOW_UNAVAILABLE)
+    if reason is not None:
+        report["abort_reason"] = reason
+        for check_id in checks:
+            side_cfg.check_abort_reasons.setdefault(check_id, reason)
+    report["started_at"] = started.isoformat()
+    from guard.models import canonical_json
+    try:
+        name = f"supply-window-{side}.json" if phase == "after" else f"supply-window-before-{side}.json"
+        if phase != "after":
+            report["phase"] = phase
+        artifact = _diagnostic_artifact(store, name, canonical_json(report))
+        result.diagnostics.append(artifact)
+        result.diagnostic_refs.append(
+            f"Supply window {side}{'' if phase == 'after' else ' before-main'} (not EVD): {artifact.path}; pinned={report['pinned']}"
+            + (f"; {reason}" if reason else ""))
+    except Exception:
+        result.errors.append("SUPPLY_WINDOW_DIAGNOSTIC_STORE_UNAVAILABLE")
+    return report
 
 
 def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, replace_manual,
@@ -423,11 +710,17 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
         set(c.executors.values()) == {"common-input"} for c in rc.side_configs.values()
     )
     result = _TrialResult()
+    window = _supply_window_plan(cfg, plan, side_cfgs) if mode == "external" else None
 
-    def dispatch(side):
-        result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side))
+    def dispatch(side, check_ids=None):
+        if check_ids is None:
+            result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side))
+        elif check_ids:
+            # One pass of a side split by the supply window; an empty pass has nothing to dispatch.
+            result.evidence.extend(run_plan_locked(store, pack, plan, rc, only_side=side, check_ids=check_ids))
     kube_transition = None
     transition_cfgs, transition_executors = _kubernetes_transition_configurations(side_cfgs)
+    reviewed = bool(side_cfgs) and all(reviewed_normal_executors(c) for c in side_cfgs.values())
     if transition_executors:
         kube_transition = _kubernetes_transition(envs, transition_cfgs, cfg.get("update", {}))
     candidate_blocked = None
@@ -445,7 +738,18 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                     else:
                         previous_evidence = [e for e in result.evidence if e.side == Side.baseline
                                              and e.execution.attempt_id == rc.attempt_id]
-                        if not _baseline_ran_without_abort(previous_evidence):
+                        if reviewed:
+                            if (not any(e.execution.status == ExecStatus.COMPLETED and e.data_origin == DataOrigin.MEASURED
+                                        for e in previous_evidence)
+                                    or any(e.execution.cleanup_errors for e in previous_evidence)):
+                                raise ValueError("BASELINE_EXECUTION_FAILED")
+                            for earlier in previous_evidence:
+                                if earlier.execution.status == ExecStatus.ABORTED:
+                                    collection_abort = _REVIEWED_COLLECTION_ABORTS.get(earlier.check_id)
+                                    # These readers collect separately bound inputs on each side.
+                                    if collection_abort is None or earlier.execution.abort_reason != collection_abort:
+                                        side_cfg.check_abort_reasons[earlier.check_id] = "REVIEWED_NORMAL_BASELINE_CHECK_ABORTED"
+                        elif not _baseline_ran_without_abort(previous_evidence):
                             raise ValueError("BASELINE_EXECUTION_FAILED")
                         kube_transition.candidate_ready()
                     side_cfg.kubernetes_target_pins = {
@@ -454,12 +758,41 @@ def _run_update_sides(store, pack, plan, envs, cfg, run_dir, prepared, leases, r
                 except Exception:
                     side_cfg.abort_reason="KUBERNETES_TRANSITION_UNVERIFIED"
                     result.errors.append(f"{side.value}: KUBERNETES_TRANSITION_UNVERIFIED; operator recovery required; GPU release unverified")
-            if target_paths.get(side.value):
+            if target_paths.get(side.value) and (kube_transition is None or kube_transition.candidate_binding != "after_baseline"):
                 _pin_prebound_kubernetes_targets(side_cfg.raw, env, target_paths[side.value], target_snapshots)
-            dispatch(side)
+            if window is None:
+                dispatch(side)
+                if not side_cfg.abort_reason:
+                    _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+            else:
+                before = window.get("before", frozenset())
+                after = window.get("after", window["checks"])
+                if before:
+                    # Before-main phase (SUP-03, SUP-04): the engine is ready and no main check ran yet.
+                    # `<side>-main-ready.txt` asks the front step for the role Pods; after this dispatch
+                    # `<side>-before-dispatched.txt` lets it remove them before the main checks start.
+                    if not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in before):
+                        _record_marker(run_dir, f"{side.value}-main-ready.txt", rc.attempt_id)
+                        _supply_window_side(store, run_dir, side.value, side_cfg, rc.attempt_id, window, result,
+                                            phase="before")
+                        dispatch(side, before)
+                        _record_marker(run_dir, f"{side.value}-before-dispatched.txt", rc.attempt_id)
+                    else:
+                        dispatch(side, before)
+                dispatch(side, window["main"])
+                if not side_cfg.abort_reason:
+                    # The main Pod's lifecycle session closes before the window, as without one.
+                    _finalize_shared_session(store, side, side_cfg.raw, env, pack, result)
+                # A side or check that already stops never asks the front step for a window:
+                # without `<side>-main-dispatched.txt` the front step sees only the handoff marker.
+                if after and not side_cfg.abort_reason and not all(side_cfg.check_abort_reasons.get(cid) for cid in after):
+                    _record_marker(run_dir, f"{side.value}-main-dispatched.txt", rc.attempt_id)
+                    _supply_window_side(store, run_dir, side.value, side_cfg, rc.attempt_id, window, result)
+                dispatch(side, after)
+            _record_side_dispatched(run_dir, side.value, rc.attempt_id)
             if side == Side.baseline and any(
                 e.execution.cleanup_errors or
-                (e.execution.status == ExecStatus.ABORTED and not offline_comparison) for e in result.evidence
+                (e.execution.status == ExecStatus.ABORTED and not offline_comparison and not reviewed) for e in result.evidence
             ):
                 candidate_blocked = 'BASELINE_EXECUTION_FAILED'
             continue
@@ -588,6 +921,29 @@ def _has_cleanup_note(exc: Exception, run_id: str) -> bool:
     return expected in getattr(exc, "__notes__", [])
 
 
+def _finalize_shared_session(store, side, raw, env, pack, result):
+    """Close the side's shared lifecycle session before the candidate swap (decision A).
+
+    A diagnostic only: no EVD reads it and it never changes a verdict (INV-16).
+    """
+    from guard.executors import shared_session
+    from guard.models import canonical_json
+    try:
+        report = shared_session.finalize(raw, env, pack)
+    except Exception:
+        result.errors.append(f"{side.value}: SHARED_SESSION_FINALIZE_UNAVAILABLE")
+        return
+    if report is None:
+        return
+    try:
+        artifact = _diagnostic_artifact(store, f"shared-lifecycle-finalize-{side.value}.json", canonical_json(report))
+        result.diagnostics.append(artifact)
+        result.diagnostic_refs.append(
+            f"Shared lifecycle session finalize (not EVD): {artifact.path}; sealed={report['sealed']}")
+    except Exception:
+        result.errors.append("SHARED_SESSION_FINALIZE_DIAGNOSTIC_STORE_UNAVAILABLE")
+
+
 def _diagnostic_artifact(store, name: str, data: bytes) -> Artifact:
     stored = store.put_artifact(data)
     return Artifact(name=name, path=stored.path, sha256=stored.sha256, bytes=stored.bytes,
@@ -630,6 +986,8 @@ def _managed_diagnostic_reference(docker, folder: Path, keys: dict, side: str, *
 def _validation_inputs(env, cfg: dict):
     """One managed engine, using the same launch contract as update."""
     validate_requested_config(cfg)
+    if REVIEWED_NORMAL_OPTION in cfg.get("update", {}):
+        raise ValueError("REVIEWED_NORMAL_CAMPAIGN_SCOPE_INVALID")
     if passive_api_hop.requested(cfg):
         raise ValueError("PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID")
     if cilium_egress_status_requested(cfg):
@@ -642,10 +1000,14 @@ def _validation_inputs(env, cfg: dict):
         raise ValueError(INSTALLED_PLUGIN_INVENTORY_SCOPE_ERROR)
     if normal_compile_cache_requested(cfg):
         raise ValueError(NORMAL_COMPILE_CACHE_SCOPE_ERROR)
-    if normal_file_reads_requested(cfg):
+    if normal_file_reads_requested(cfg) or approved_config_parser_requested(cfg):
         raise ValueError(NORMAL_FILE_READS_SCOPE_ERROR)
+    if boot_identity_requested(cfg):
+        raise ValueError(BOOT_IDENTITY_SCOPE_ERROR)
     if normal_graph_capture_requested(cfg):
         raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+    if normal_kernel_shape_requested(cfg):
+        raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
     if normal_safetensors_reader_requested(cfg):
         raise ValueError(NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
     if normal_request_latency_requested(cfg):
@@ -656,6 +1018,8 @@ def _validation_inputs(env, cfg: dict):
         raise ValueError(NORMAL_STARTUP_LOAD_SCOPE_ERROR)
     if normal_token_input_requested(cfg):
         raise ValueError("NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID")
+    if normal_reused_token_requested(cfg):
+        raise ValueError(NORMAL_REUSED_TOKEN_SCOPE_ERROR)
     effective = deepcopy(cfg)
     options = effective.get("validation", {})
     if type(options) is not dict or type(options.get("credential_canary", False)) is not bool:
@@ -717,9 +1081,38 @@ def _run_validation_trial(store, pack, plan, env, cfg, run_dir, effective, manag
     return result.execution(rc.attempt_id)
 
 
+def _validate_deferred_inputs(check, settings, config, policy):
+    from guard.executors import run_binding
+    from guard.executors.kubernetes_credential_copy import KubernetesCredentialCopyRecordExecutor
+    from guard.readiness_support import validate_reviewed_declared_policy
+
+    values = policy.values.get(check.id, {})
+    validate_reviewed_declared_policy(check, values)
+    recorded = run_binding.run_config(config, check.id)
+    needed = run_binding.config_keys(check)
+    if not needed and recorded is not None:
+        raise run_binding.RunBindingUnavailable("RUN_BINDING_BELONGS_TO_POLICY")
+    issued_at = utcnow()
+    run_binding.window(check.executor, issued_at, policy.valid_from, policy.valid_until)
+    if not needed:
+        return
+    if type(recorded) is not dict or recorded.keys() != needed:
+        raise run_binding.RunBindingUnavailable("RUN_BINDING_CONFIG_INVALID")
+    # These two stages validate the real record session, producer and actor declarations without opening a target.
+    run_binding._stage_2(check, settings, recorded, issued_at)
+    run_binding._stage_3(check, settings, recorded, issued_at)
+    if check.id == "PLT-12":
+        inventory_key = run_binding.RUN_FILE_KEYS[check.id]
+        policy_key = run_binding.POLICY_DOCUMENT_KEYS[check.id]
+        KubernetesCredentialCopyRecordExecutor(settings)._bound_inventory({
+            **values, inventory_key: run_binding.file_hash(check.id, inventory_key, settings),
+            policy_key: run_binding.policy_document_sha256(check.id, policy_key, values)})
+
+
 def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                      change=None, previous_plan=None, source_store=None) -> dict:
     """Read-only preparation check of the full plan and explicit static Kubernetes scope."""
+    from guard.core import reviewed_normal_dispatch
     from guard.executors import registry, run_binding
     from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor
     from guard.executors.kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInventoryExecutor
@@ -727,11 +1120,13 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     from guard.executors.kubernetes_log_integrity import KubernetesLogIntegrityExecutor
     from guard.executors.kubernetes_normal_compile_cache import KubernetesNormalCompileCacheExecutor
     from guard.executors.kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
+    from guard.executors.kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
     from guard.executors.kubernetes_normal_request_latency import KubernetesNormalRequestLatencyExecutor
     from guard.executors.kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
     from guard.executors.kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
     from guard.executors.kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
     from guard.executors.kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+    from guard.executors.kubernetes_normal_reused_token import KubernetesNormalReusedTokenExecutor
     from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor
     from guard.executors.kubernetes_passive_egress_policy import KubernetesPassiveEgressPolicyExecutor
     from guard.executors.kubernetes_record_access_product import KubernetesRecordAccessExecutor
@@ -743,7 +1138,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     from guard.executors.lifecycle_transition import (LifecycleTransitionExecutor, REDEPLOY_CHECKS, REDEPLOY_SIDE_REUSE,
                                                       generation_identity, redeployment_side_reuse)
     from guard.core.preflight import validate_pack
-    from guard.readiness_support import assess_check_support
+    from guard.readiness_support import REVIEWED_DEFERRED_CASES, assess_check_support
 
     change_input = read_change(change, pack, source_store)
     previous = resolve_plan(source_store, previous_plan) if previous_plan is not None else None
@@ -764,6 +1159,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     prepared = None
     execution_scope = None
     scope_exclusion = None
+    dispatch_coverage = None
     check_support = []
     selected_ids = []
 
@@ -772,8 +1168,11 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
         sides = ("single",) if single else ("baseline", "candidate")
         required = {(side, check) for side in sides for check in selected_ids}
         supported = {(r["side"], r["check_id"]) for r in check_support if r["status"] == "SUPPORTED"}
-        return {"ready": ready, "execution_ready": ready and required <= supported, "selected_checks": selected_ids,
-                "checks": checks, "check_support": check_support, "limitations": limitations}
+        report = {"ready": ready, "execution_ready": ready and required <= supported, "selected_checks": selected_ids,
+                  "checks": checks, "check_support": check_support, "limitations": limitations}
+        if dispatch_coverage is not None:
+            report["reviewed_dispatch_coverage"] = dispatch_coverage
+        return report
 
     kube_only = False
     transition_requested = False
@@ -831,6 +1230,18 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
         input_errors = []
         failed_support_sides = set()
         side_inputs = list(zip(prepared[1].items(), envs, strict=True))
+        if not single and cfg.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+            required_scope = set(selected_ids)
+            if allowed_checks != required_scope:
+                raise ValueError("REVIEWED_ALL_SELECTED_PLAN_SCOPE_MISMATCH")
+            dispatch_coverage = {}
+            for (side, c), _ in side_inputs:
+                registered = reviewed_dispatch_scope(c, required_scope)
+                dispatch_coverage[side] = {"registered_check_ids": sorted(registered),
+                                           "unregistered_check_ids": sorted(required_scope - registered)}
+            gaps = sum(len(scope["unregistered_check_ids"]) for scope in dispatch_coverage.values())
+            record("reviewed-dispatch-coverage", gaps == 0,
+                   f"{gaps} selected check sides lack a configured reviewed execution path")
         for (side, c), env in side_inputs:
             try:
                 support_rows = assess_check_support(pack, env, policy, c, selected_check_ids=selected_ids,
@@ -843,16 +1254,24 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
             check_support.extend({"side": side, **row} for row in support_rows)
         support_by_key = {(row["side"], row["check_id"]): row for row in check_support}
         for item in executable:
+            admitted_sides = [
+                ((side, side_cfg), env) for (side, side_cfg), env in side_inputs
+                if item.check_id in reviewed_dispatch_scope(side_cfg, {item.check_id})
+            ]
+            if not admitted_sides:
+                continue
             if item.gaps:
                 input_errors.append((item.check_id, f"{item.check_id}: unresolved selection gaps {item.gaps}"))
                 continue
             seen_generation_identities = set()
-            for (side, side_cfg), selected_env in side_inputs:
+            for (side, side_cfg), selected_env in admitted_sides:
+                deferred_input = False
                 try:
                     c = side_cfg
                     if passive_hop and item.check_id == passive_api_hop.CHECK:
                         passive_api_hop.validate_policy(pack.checks[item.check_id], policy.values.get(item.check_id, {}))
-                        passive_api_hop.read_target(c[item.executor]["target"], selected_env)
+                        if side != "candidate" or not STAGED_PASSIVE_HOP_EXECUTORS <= staged_observer_executors(c):
+                            passive_api_hop.read_target(c[item.executor]["target"], selected_env)
                         continue
                     implementation = c.get("executors", {}).get(item.executor, "")
                     factory = registry.resolve_executor(item.executor, implementation,
@@ -884,24 +1303,47 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                             raise run_binding.RunBindingUnavailable("RUN_BINDING_UNAVAILABLE") from None
                         binding_options["expected_supply_record_digests"] = digests
                         c = {**c, "_supply_prepared_sha256_by_role": {role: digests[role] for role in ("normal", "challenge")}}
-                    option = KUBERNETES_BOUND_CHECK_OPTIONS.get(item.check_id)
-                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "PLT-06", "PLT-07", "REQ-09",
-                                                           "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12"}
+                    option = kubernetes_bound_option(item.check_id, settings)
+                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "PLT-06", "PLT-07", "REQ-08", "REQ-09",
+                                                           "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                                          and type(settings) is dict
                                          and option in settings)
-                    normal_file_read = explicit_observer and item.check_id == "SUP-05"
+                    config_parser = explicit_observer and option == SUP05_CONFIG_PARSER_OPTION
+                    normal_file_read = explicit_observer and item.check_id == "SUP-05" and not config_parser
+                    reviewed_campaign = kube and c.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+                    reviewed_record = (reviewed_campaign and item.check_id in REVIEWED_RECORD_CASES
+                                       and reviewed_normal_dispatch.uses_reviewed_entry(item.check_id, settings))
+                    reviewed_prepared = reviewed_campaign and item.check_id in REVIEWED_PREPARED_CASES
+                    deferred_record_target = (reviewed_record or reviewed_prepared) and side == "candidate" and not prebound
+                    deferred_input = deferred_record_target and item.check_id in REVIEWED_DEFERRED_CASES
                     expected_target = None
-                    if kube and option and type(settings) is dict and settings.get(option) is True:
+                    scoped = kube and option and type(settings) is dict and settings.get(option) is True
+                    if scoped and not deferred_record_target and side == "candidate" and not prebound:
+                        # The candidate target is written after the baseline transition; the run path
+                        # pins and validates it before candidate dispatch. Never read it here.
+                        deferred_input = True
+                        raise ValueError("KUBERNETES_CANDIDATE_TARGET_DEFERRED")
+                    if scoped and not deferred_record_target:
                         path = Path(settings["normal"]["target"] if normal_file_read else settings["target"])
                         if not path.is_file() or path.is_symlink():
                             raise ValueError("KUBERNETES_SCOPED_TARGET_INVALID")
                         with path.open("rb") as stream:
                             expected_target = _scoped_target_sha256(stream.read(65537), selected_env,
                                 gateway_snapshot=settings.get(GATEWAY_RECORD_SNAPSHOT_OPTION) is True,
-                                scoped_check=item.check_id)
+                                scoped_check=item.check_id, config_parser=config_parser)
                     executor = (registry.build_executor(item.executor, implementation, c,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
                                 if explicit_observer else factory(c))
+                    if reviewed_record or reviewed_prepared:
+                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor):
+                            raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
+                    if reviewed_prepared:
+                        executor.prepared_recording()
+                    if deferred_input:
+                        _validate_deferred_inputs(check_def, settings, c, policy)
+                        reason = ("REVIEWED_PREPARED_CANDIDATE_TARGET_DEFERRED" if reviewed_prepared
+                                  else "REVIEWED_RECORD_CANDIDATE_TARGET_DEFERRED")
+                        raise ValueError(reason)
                     support = {} if side in failed_support_sides else support_by_key[side, item.check_id]
                     # These collectors distinguish a valid policy outside their
                     # bounded profile from malformed input. Still validate launch
@@ -918,7 +1360,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                             # Static preparation computes the same per-run binding guard run will compute.
                             if not supplied_roles:
                                 run_cfg = run_binding.run_config(c, item.check_id)
-                            if normal_file_read:
+                            if normal_file_read or config_parser or item.check_id in BOOT_IDENTITY_OPTIONS:
                                 binding_options["expected_target_sha256"] = expected_target
                             _, values = run_binding.effective_values(
                                 check_def, settings, selected_env, values, side=side, attempt_id=None,
@@ -932,6 +1374,10 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesNormalTokenInputExecutor)):
                                 executor.prepared_normal_token_input(check_def, selected_env, values,
                                                                      expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-08"
+                                    and isinstance(executor, KubernetesNormalReusedTokenExecutor)):
+                                executor.prepared_normal_reused_token(check_def, selected_env, values,
+                                                                      expected_target_sha256=expected_target)
                             if (prebound and item.check_id == "REQ-10"
                                     and getattr(check_def, "collection_profile", None) is None
                                     and isinstance(executor, KubernetesSamplingExecutor)):
@@ -971,6 +1417,10 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesNormalSafetensorsReaderExecutor)):
                                 executor.prepared_normal_reader(check_def, selected_env, values,
                                                                 expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-19"
+                                    and isinstance(executor, KubernetesNormalKernelShapeExecutor)):
+                                executor.prepared_normal_kernel_shape(check_def, selected_env, values,
+                                                                      expected_target_sha256=expected_target)
                             if (prebound and item.check_id == "REQ-20"
                                     and isinstance(executor, KubernetesNormalGraphCaptureExecutor)):
                                 executor.prepared_normal_graph_capture(check_def, selected_env, values,
@@ -986,7 +1436,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                             elif item.check_id == "PLT-06":
                                 executor.prepared_worker_trust(check_def, selected_env, values,
                                                                expected_target_sha256=expected_target)
-                            elif (prebound and isinstance(executor, KubernetesRequiredEventExecutor)
+                            elif ((prebound or reviewed_record) and isinstance(executor, KubernetesRequiredEventExecutor)
                                   and run_binding.stages_for(check_def) == (1, 2, 3, 4)):
                                 if item.check_id == "PLT-12":
                                     executor.prepared_copy_record_snapshot(check_def, selected_env, values,
@@ -1003,8 +1453,9 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                             executor.prepared_inputs(check_def, selected_env, values)
                         if (kube and item.check_id == "OBS-11" and isinstance(executor, KubernetesLogIntegrityExecutor)
                                 and 2 in run_binding.stages_for(check_def)):
-                            executor.prepared_collection_status(check_def, selected_env, values,
-                                                                expected_target_sha256=expected_target)
+                            if not deferred_record_target:
+                                executor.prepared_collection_status(check_def, selected_env, values,
+                                                                    expected_target_sha256=expected_target)
                         if (kube and isinstance(executor, KubernetesRecordAccessExecutor)
                                 and run_binding.is_record_access_binding(check_def)):
                             executor.prepared_record_access(check_def, selected_env, values)
@@ -1031,13 +1482,16 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                         continue  # The declared caller key is resolved only at runtime.
                     executor.keys()
                 except Exception as exc:
-                    input_errors.append((f"{side}/{item.check_id}", error_detail(exc)))
-        if len(input_errors) == 1:
-            record("inputs", False, input_errors[0][1])
-        elif input_errors:
-            record("inputs", False, f"{len(input_errors)} preparation input errors are listed below")
-            for label, detail in input_errors:
-                record(f"inputs:{label}", False, detail.removeprefix(f"{label}: "))
+                    detail = error_detail(exc)
+                    if deferred_input and side not in failed_support_sides:
+                        support_by_key[side, item.check_id]["reasons"].append(detail)
+                    input_errors.append((f"{side}/{item.check_id}", detail))
+        if input_errors:
+            record("inputs", False, input_errors[0][1] if len(input_errors) == 1
+                   else f"{len(input_errors)} preparation input errors are listed below")
+            if len(input_errors) > 1 or dispatch_coverage is not None:
+                for label, detail in input_errors:
+                    record(f"inputs:{label}", False, detail.removeprefix(f"{label}: "))
         else:
             record("inputs", True, "pack, selection, real executors, policy settings and model inventory checked")
     except Exception as exc:

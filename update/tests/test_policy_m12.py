@@ -16,7 +16,7 @@ from guard.judges.declared import DeclaredJudge
 from guard.judges import manual_cache_context as cache
 from guard.models.objects import CpuProfile, ExecutorInfo, Observation
 from guard.store import Store
-from tests.builders import PACK_DIR, ROOT, T0, assert_unconfirmed_security_failure, baseline_pack, environment, policy
+from tests.builders import PACK_DIR, ROOT, T0, assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy
 from tests.prepared_fixtures import manual_setup_seed, put_baseline_snapshot
 from tests.test_policy_m2 import _manual_evidence
 from tests.test_policy_m4 import fill, snapshot, write
@@ -229,7 +229,8 @@ def test_actual_import_rejudge_history_hash_sides_and_report(tmp_path,pack,versi
     if version==1: doc.pop("policy");doc.pop("pack")
     path=write_input(tmp_path,doc);import_evidence(st,pack,path,now=T0)
     good=judge_plan(st,pack,plan,T0)
-    assert all(r.verdicts.security==r.verdicts.functional=="PASS" and r.verdicts.performance=="UNKNOWN" for r in good)
+    assert all(r.verdicts.security=="PASS" for r in good)
+    for r in good: assert_security_only(r)
     before=snapshot(st)
     side="candidate" if mode=="update" else "single"
     previous=next(e for e in st.find_latest("EVD",lambda e:e.side==side))

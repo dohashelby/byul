@@ -9,6 +9,18 @@ import hashlib
 from . import vllm_termination_sensor as sensor,vllm_termination_metadata as metadata
 from .vllm_lifecycle_links import assignment,asgi_assignment
 from .vllm_request_termination import SCOPES,clock,digest
+from .vllm_campaign_lifecycle_sensor import CAMPAIGN_031_PROFILE
+from . import vllm_lifecycle_release_catalog as release_catalog
+# Profiles whose recordings carry the native23 termination rows (/38 stacks /23 unchanged;
+# catalog variants /41·/42 stack /23 over one release's rows).
+TERMINATION_PROFILES=frozenset({sensor.PROFILE,CAMPAIGN_031_PROFILE,*release_catalog.CAMPAIGN_PROFILES})
+
+
+def termination_sources(profile):
+    """Termination module rows of the recording profile (/23 rows unless a catalog release)."""
+    if release_catalog.is_campaign(profile):
+        return release_catalog.row(release_catalog.campaign_release(profile))['termination_rows']
+    return None
 
 MAX_EVENTS=4096
 PATHS={hashlib.sha256(p).hexdigest()for p in (b'/v1/completions',b'/v1/chat/completions')}
@@ -61,7 +73,8 @@ def retired_import_only(item,source_context,anchor_ns,expected_owner):
         or type(context.get('uid'))is not int or not 0<=context['uid']<2**32
         or context.get('uid')!=source_context.get('uid')):return False
     from .vllm_lifecycle_profiles import source_hashes
-    sources=source_hashes(sensor.PROFILE)
+    recorded=rows[0].get('payload',{}).get('profile')
+    sources=source_hashes(recorded if recorded in TERMINATION_PROFILES else sensor.PROFILE)
     checkpoint_rows=any(row.get('event')=='CHECKPOINT' for row in rows)
     if checkpoint_rows:
         from guard.executors.lifecycle_checkpoint import canonical,marker
@@ -79,6 +92,39 @@ def retired_import_only(item,source_context,anchor_ns,expected_owner):
         if(row.get('event')!='MODULE'or p.get('verified')is not True or p.get('module')not in sources
             or p.get('source_sha256')!=sources[p['module']]or not metadata.fingerprint(p.get('code_sha256'))):return False
     return True
+
+
+def exit_own_rows(packet,external,native,source_index):
+    """(earliest engine monotonic ns, recording indexes) of every original row of this request.
+
+    `lifecycle_checkpoint.exit_closed` (2026-12-04 user decision) admits a recording closed by
+    its own process exit only when that END precedes this request's earliest own row and the
+    recording holds none of them. Own rows name the request by its external (ASGI) or native
+    fingerprint: ASGI/TERMINATION/NATIVE fingerprints, the native assignment, the request
+    selection, and any metadata section carrying `asgi_request_sha256` (route handler). The
+    anchor is the earliest of them, never the later disconnect row. Anything unreadable gives
+    (None, set()) and no recording takes the exit path.
+    """
+    from .vllm_lifecycle_links import fingerprints
+    names={external,native};stamps=[];owned={source_index}
+    try:
+        for index,item in enumerate(packet['recordings']):
+            capture=item.get('capture') or {}
+            for row in (capture.get('records') or [])+(capture.get('checkpoint_tail') or []):
+                event=row.get('event');payload=row.get('payload') or {}
+                if event=='START':continue
+                meta=payload.get('metadata') if type(payload.get('metadata')) is dict else {}
+                pair=assignment(row) if event=='NATIVE' else None
+                selection=meta.get('request_selection') if event=='SELECTION' and type(meta.get('request_selection')) is dict else {}
+                if (names & set(fingerprints(row))
+                        or pair is not None and (pair[1]==native or asgi_assignment(row)==external)
+                        or selection.get('asgi_request_sha256')==external or selection.get('selected_request_id_sha256')==native
+                        or any(type(v) is dict and v.get('asgi_request_sha256')==external for v in meta.values())):
+                    stamps.append(row.get('monotonic_ns'));owned.add(index)
+    except (KeyError,TypeError,ValueError,IndexError,AttributeError):
+        return None,set()
+    if not stamps or not all(type(v) is int for v in stamps):return None,set()
+    return min(stamps),owned
 
 
 def project_native(packet,request_sha256,max_delay_ms,required_scopes):
@@ -143,7 +189,7 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
         rows=capture['records']
         if checkpoint:rows=rows+capture.get('checkpoint_tail',[])
         header=rows[0]['payload'];context=header['context']
-        if header.get('profile')!=sensor.PROFILE or header.get('session')!=packet['session']:raise ValueError
+        if header.get('profile') not in TERMINATION_PROFILES or header.get('session')!=packet['session']:raise ValueError
         current_identity=(header.get('sensor_sha256'),header.get('settings_sha256'))
         if not all(metadata.fingerprint(v)for v in current_identity)or header_identity is not None and header_identity!=current_identity:raise ValueError
         header_identity=current_identity
@@ -157,7 +203,7 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
                 # Assignment immediately precedes selection; retain its exact row.
                 if not (row['event']=='NATIVE' and asgi_assignment(row)==external):continue
             if len(records)>=MAX_EVENTS:raise ValueError
-            if row['event']=='TERMINATION':metadata.validate_sample(row['payload'])
+            if row['event']=='TERMINATION':metadata.validate_sample(row['payload'],sources=termination_sources(header.get('profile')))
             records.append((index,context,physical,row))
     # Selection RETURN has a live HTTP invocation; a repeated header is not a
     # unique request, and native suffix guessing is never used.
@@ -207,14 +253,32 @@ def _project(packet,external,limit_ms,required,result,checkpoint=False):
         coverage=coverage and complete
     excluded={index for index,physical,closed in recording_coverage if not(physical and closed)
         and retired_import_only(packet['recordings'][index],source_context,assignment_ns,expected_owner)}
+    # A recording closed by its process exit before this request's earliest own row, holding
+    # none of its rows, is complete under `exit_closed` (2026-12-04 decision), the same rule
+    # the shared-session members use. Only the live checkpoint basis takes it; the END and
+    # the anchor are compared inside the owned recordings' one clock domain.
+    exited=set()
+    if checkpoint:
+        from guard.executors.lifecycle_checkpoint import exit_closed
+        from guard.executors.shared_session import owned_clock
+        exit_ns,owned=exit_own_rows(packet,external,native,source_index)
+        exit_clock=owned_clock(packet,owned) if exit_ns is not None else None
+        if exit_clock is not None:
+            exited={index for index,item in enumerate(packet['recordings'])
+                    if index not in owned and exit_closed(item,packet['session'],exit_ns,exit_clock)}
+        result['exit_closed_recordings']=[{'recording':index,
+            'pid':packet['recordings'][index]['capture']['records'][0]['payload']['context']['pid'],
+            'start_ticks':packet['recordings'][index]['capture']['records'][0]['payload']['context']['start_ticks'],
+            'capture_sha256':packet['recordings'][index]['capture']['provenance']['capture_sha256'],
+            'reason':'closed_by_process_exit_before_request'}for index in sorted(exited)]
     result['historical_import_only_recordings']=[{'recording':index,
         'pid':packet['recordings'][index]['capture']['records'][0]['payload']['context']['pid'],
         'start_ticks':packet['recordings'][index]['capture']['records'][0]['payload']['context']['start_ticks'],
         'capture_sha256':packet['recordings'][index]['capture']['provenance']['capture_sha256'],
         'reason':'closed_import_only_before_native_assignment'}for index in sorted(excluded)]
-    coverage=coverage and all(physical and closed or index in excluded for index,physical,closed in recording_coverage)
+    coverage=coverage and all(physical and closed or index in excluded or index in exited for index,physical,closed in recording_coverage)
     if checkpoint:
-        coverage = coverage and all(index in excluded or recording_covered(item, packet['session'], deadline, source_context, packet=packet)
+        coverage = coverage and all(index in excluded or index in exited or recording_covered(item, packet['session'], deadline, source_context, packet=packet)
                                     for index, item in enumerate(packet['recordings']))
     result['binding_observed']=True
     result['anchor']={'recording':source_index,'seq':anchor['seq'],'pid':source_context['pid'],'start_ticks':source_context['start_ticks'],'native_request_sha256':native,'asgi_request_sha256':external,'asgi_invocation_sha256':invocation,'monotonic_ns':start,'clock_domain_sha256':digest(clock(source_context)),'physical_process_binding_verified':source_physical,'producer_authenticated':False}

@@ -197,6 +197,65 @@ def test_legacy_untagged_fail_preserves_sealed_outcome(tmp_path):
                for row in result["checks"].values())
 
 
+def test_binary_v2_pass_pass_is_accepted_on_the_security_axis_only(tmp_path):
+    result = assess(build_update_case(tmp_path, verdict_mode="binary-v2"))
+    assert result["accepted"] is True, result["problems"]
+    for check in result["checks"].values():
+        assert check["comparison"] == "NO_CHANGE" and check["comparison_reasons"] == []
+        assert "functional_comparison" not in check
+        for side in ("baseline", "candidate"):
+            assert check[side]["actual"] == {"security": "PASS"}
+
+
+def test_binary_v2_confirmed_violation_is_a_regression(tmp_path):
+    result = assess(build_update_case(tmp_path, candidate_fail=True, verdict_mode="binary-v2"))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    assert result["accepted"] is True, result["problems"]
+    for check in result["checks"].values():
+        assert check["comparison"] == "REGRESSED"
+        assert "CONFIRMED_VIOLATION" in check["candidate"]["security_failure_tags"]
+
+
+def test_binary_v2_unproven_fail_is_never_accepted(tmp_path):
+    def mutate(cid, side, raw):
+        for observation in raw["observations"].values():
+            observation.update(value=None, collected=False)
+    result = assess(build_update_case(tmp_path, mutate_evidence=mutate, verdict_mode="binary-v2"))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    assert result["accepted"] is False
+    for row in result["checks"].values():
+        assert row["comparison"] == "NOT_COMPARABLE"
+        assert row["comparison_reasons"] == ["BASELINE_SECURITY_UNVERIFIED", "CANDIDATE_SECURITY_UNVERIFIED"]
+        for side in ("baseline", "candidate"):
+            assert row[side]["actual"] == {"security": "FAIL"}
+            assert "INSUFFICIENT_EVIDENCE" in row[side]["security_failure_tags"]
+            assert "CONFIRMED_VIOLATION" not in row[side]["security_failure_tags"]
+    assert any("security PASS or a confirmed violation is required" in problem for problem in result["problems"])
+
+
+@pytest.mark.parametrize("damage", ["conclusion", "reason-code", "functional-comparison"])
+def test_binary_v2_report_cannot_turn_an_unproven_fail_into_a_comparison(tmp_path, damage):
+    def mutate(cid, side, raw):
+        if side == "candidate":
+            for observation in raw["observations"].values():
+                observation.update(value=None, collected=False)
+
+    def change(obj):
+        for row in obj["by_check"]:
+            if not row["selected"]:
+                continue
+            if damage == "conclusion":
+                row["comparison"], row["comparison_reasons"] = "REGRESSED", []
+            elif damage == "reason-code":
+                row["comparison_reasons"] = ["BASELINE_SECURITY_UNVERIFIED"]
+            else:
+                row["functional_comparison"] = "NO_CHANGE"
+
+    case = build_update_case(tmp_path, mutate_evidence=mutate, verdict_mode="binary-v2")
+    result = assess(patch_case(case, "RPT", change))
+    assert not result["accepted"] and not result["evidence_contract_valid"]
+
+
 def test_matching_resealed_rpt_and_res_cannot_hide_unproven_security(tmp_path):
     def mutate(cid, side, raw):
         if (cid, side) == ("REQ-01", "candidate"):

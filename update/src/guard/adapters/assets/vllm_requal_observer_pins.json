@@ -1,0 +1,37 @@
+{
+  "schema": "guard-requal-observer-pins/1",
+  "note": "Exact installed bytes read from each release image (13th campaign export image-sources.json). Candidate pins for the REQ-10 sampling-limits and REQ-19/20 V1 kernel/graph observers; no producer registration implied.",
+  "modules": {
+    "vllm.v1.engine.core": {
+      "path": "vllm/v1/engine/core.py",
+      "rows": [
+        {"version": "0.30.0", "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+         "sha256": "268bf40534a853812867ae8e80040f190983cb364b41182b55969aace20c93f5", "size": 106584},
+        {"version": "0.31.0", "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+         "sha256": "f116962c35d9d312b20b0b76c34a8cdaa6d3f1d31f2036db4e123957d2d1555b", "size": 109767}
+      ]
+    },
+    "vllm.v1.worker.gpu_model_runner": {
+      "path": "vllm/v1/worker/gpu_model_runner.py",
+      "rows": [
+        {"version": "0.30.0", "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+         "sha256": "87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51", "size": 340999},
+        {"version": "0.31.0", "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+         "sha256": "bb903dffcb5a6e5b8a477daf0854b3812e135349d61fc20c6133f91cd3c9752a", "size": 335342}
+      ]
+    }
+  },
+  "pending": {
+    "source_reviewed": false,
+    "reason": "Not in the 13th campaign image-source collection; added to IMAGE_SOURCE_PATHS (stage 0). Observation points in these files stay unpinned and are not installed.",
+    "paths": [
+      "vllm/v1/core/sched/utils.py",
+      "vllm/v1/sample/logits_processor/builtin.py",
+      "vllm/sampling_params.py",
+      "vllm/v1/worker/block_table.py",
+      "vllm/compilation/cuda_graph.py",
+      "vllm/v1/cudagraph_dispatcher.py",
+      "vllm/forward_context.py"
+    ]
+  }
+}

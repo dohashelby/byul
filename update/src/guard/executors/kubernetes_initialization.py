@@ -4,17 +4,25 @@ from guard.collectors.file import load_bounded_json
 from guard.adapters import vllm_initialization_sensor as sensor,vllm_initialization_metadata as metadata
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters.vllm_lifecycle_profiles import source_hashes
+from guard.adapters.vllm_campaign_lifecycle_sensor import CAMPAIGN_030_PROFILE, CAMPAIGN_031_PROFILE
+from guard.adapters.vllm_lifecycle_release_catalog import CAMPAIGN_PROFILES as RELEASE_CAMPAIGN_PROFILES
 from guard.adapters import vllm_ready_endpoint_sensor as endpoint_sensor,vllm_ready_endpoint_contract as endpoint_contract,vllm_ready_endpoint_metadata as endpoint_metadata
 from guard.adapters import vllm_worker_generation_sensor as generation_sensor,vllm_worker_generation_metadata as generation_metadata
 from guard.adapters import vllm_worker_initialization_sensor as joint_sensor,vllm_worker_initialization_metadata as joint_metadata
-from guard.models import DataOrigin,ExecStatus,canonical_json,sha256_hex,utcnow
+from guard.models import DataOrigin,ExecStatus,ORIGIN_STRENGTH,canonical_json,sha256_hex,utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.engine_http import KubernetesBindingError
 from guard.runtime.kubernetes_initialization import KubernetesInitializationHTTP,PROFILE as HTTP_PROFILE,SLOTS
 from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from guard.configuration import SHARED_LIFECYCLE_OPTION
+from . import sensor_overlay_target, shared_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
+from .initialization_normal_worker import (
+    GENERATION_PROFILES, generation_release_supported, has_activation_contract, normal_worker_steps,
+)
+from .node_image_proof import PROFILE as NODE_IMAGE_PROOF_PROFILE
 
 
 READINESS_PROFILE='kubernetes-mp-readiness-observation-v1'
@@ -22,7 +30,6 @@ CHECK_PROFILES={'LIF-09':PROFILE,'LIF-07':READINESS_PROFILE}
 
 READINESS_POLICY_TYPES={**POLICY_TYPES,'required_readiness_items':'list[str]'}
 READINESS_OBSERVATIONS={'init_required_readiness_items':'list','init_unverified_readiness_items':'list'}
-ACTIVATION_OBSERVATIONS = {'activation_steps', 'activation_violations', 'activation_missing', 'activation_scope_complete'}
 
 
 def normalize_check_policy(check,values):
@@ -54,6 +61,110 @@ def _activation_observations(projection, trials, diagnostics, *, source_sha256, 
             'activation_scope_complete': False}
 
 
+MP_EXECUTOR_NOT_LOADED = 'INITIALIZATION_MP_EXECUTOR_NOT_LOADED'
+# The assignment module (InputProcessor.assign_request_id) every serving engine process path imports.
+from guard.adapters.vllm_request_attempts import ASSIGNMENT_MODULE as REQUEST_PATH_MODULE
+
+
+def own_request_rows(packet, request_shas):
+    """({request sha: [(recording index, seq)]}, latest engine monotonic ns) of this check's own rows.
+
+    A row is this check's own when it names one of the requests it actually sent: an ASGI row by
+    its `request_sha256`, or a native row whose metadata (route handler, request selection) carries
+    it as `asgi_request_sha256`. Anything unreadable gives ({}, None).
+    """
+    shas = {sha for sha in request_shas if type(sha) is str and len(sha) == 64}
+    found, latest = {}, None
+    if not shas or not packet:
+        return found, latest
+    try:
+        for index, item in enumerate(packet['recordings']):
+            for row in (item.get('capture') or {}).get('records') or []:
+                payload = row.get('payload') or {}
+                names = {payload.get('request_sha256')} if row.get('event') == 'ASGI' else set()
+                metadata = payload.get('metadata')
+                if type(metadata) is dict:
+                    names |= {value.get('asgi_request_sha256') for value in metadata.values() if type(value) is dict}
+                for sha in names & shas:
+                    found.setdefault(sha, []).append((index, row['seq']))
+                    stamp = row['monotonic_ns']
+                    if type(stamp) is not int:
+                        return {}, None
+                    latest = stamp if latest is None else max(latest, stamp)
+    except (KeyError, TypeError, AttributeError):
+        return {}, None
+    return found, latest
+
+
+def checkpoint_covered(packet, trials):
+    """Shared-session coverage of this check's packet under the rule every member uses.
+
+    With own rows of the attempted requests, every recording must end in a checkpoint at or after
+    the latest of them, and a recording its process closed by exiting before the earliest of them
+    (holding none) counts only under `lifecycle_checkpoint.exit_closed` (2026-12-04 user
+    decision, `shared_session.covered`). Without own rows the checkpoint-only rule stays.
+    """
+    shas = [row.get('request_id_sha256') for row in trials if type(row) is dict and row.get('attempted') is True]
+    match_rows, latest = own_request_rows(packet, shas)
+    anchor, owned = shared_session.exit_anchor(packet, match_rows)
+    if anchor is None or latest is None:
+        return shared_session.covered(packet)
+    return shared_session.covered(packet, latest, exit_anchor=anchor, owned=owned)
+
+
+def mp_executor_not_loaded(packet):
+    """True only when the whole captured session shows the multiproc executor was never imported.
+
+    The installed initialization member emits a MODULE row for the multiproc executor in every
+    process that imports it (verified or not) and INITIALIZATION rows for its calls. Every
+    recording must be captured, a verified MODULE row of the request-path assignment module must
+    show the lifecycle loader really owned the engine modules a competing import Finder can take
+    (the 14th run lost input_processor, engine.core, scheduler and the multiproc executor that
+    way: an install defect, never a collection limit), and no recording may hold either row.
+    Anything else is False.
+    """
+    try:
+        recordings = packet['recordings']
+        if not recordings:
+            return False
+        census = False
+        for item in recordings:
+            capture = item.get('capture')
+            if not capture or not capture.get('records'):
+                return False
+            for row in capture['records']:
+                event = row.get('event')
+                payload = row.get('payload') or {}
+                if event == 'INITIALIZATION':
+                    return False
+                if event == 'MODULE':
+                    if payload.get('module') == sensor.MP:
+                        return False
+                    census = census or (payload.get('verified') is True and payload.get('module') == REQUEST_PATH_MODULE)
+        return census
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def aggregate_collection_limit(packet, projection, trials, diagnostics, transport, cleanup, *, stock, covered):
+    """The missing aggregate correspondence is a collection limit, not an execution failure.
+
+    Only on the stock LIF-07 target, after a complete run: live checkpoint coverage holds, both
+    normal requests were sent and verified (binding, policy window, normal shape), no other
+    diagnostic, transport gap or cleanup error, no aggregate call or sample at all, and the
+    session shows the multiproc executor was never loaded (a single-GPU uniprocess deployment
+    has no observation point). A loaded executor without rows stays an observer gap.
+    """
+    return bool(stock and covered is True and not diagnostics and not cleanup
+                and type(transport) is dict and transport.get('collection_gap') is False
+                and not transport.get('cleanup_errors')
+                and not projection['correspondence'] and not projection['calls'] and not projection['samples']
+                and trials and all(type(row) is dict and all(row.get(key) is True for key in (
+                    'attempted', 'binding_verified', 'policy_window_verified', 'normal_shape_verified'))
+                    for row in trials)
+                and mp_executor_not_loaded(packet))
+
+
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
 
 
@@ -68,13 +179,15 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         if CHECK_PROFILES.get(check.id)!=getattr(check,'collection_profile',None) or check.id not in CHECK_PROFILES:raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
         normalize_check_policy(check,values)
 
-    def _local_inputs(self, check, env, policy_values):
+    def _local_inputs(self, check, env, policy_values, *, connect=True):
         from guard.adapters.vllm_file_read_sensor import dependency
         from guard.collectors.lifecycle import load_initialization_prepared
         from .run_binding import stages_for
 
+        canonical_generation = False
         try:
-            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds'}:raise ValueError
+            if set(self.cfg)-{'target','prepared','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION}:
+                raise ValueError
             if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
             if stages_for(check) == (1, 2):
                 target = strict_json(dependency(self.cfg['target'], None), limit=65536)
@@ -83,17 +196,63 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
             target_hash = sha256_hex(canonical_json(target))
             prepared = load_initialization_prepared(self.cfg['prepared'], env, expected_sha256=self.expected_prepared)
             start, end = normalize_check_policy(check, policy_values)
-            if prepared['profile'] in {generation_sensor.PROFILE,endpoint_sensor.PROFILE}:
+            if prepared['profile'] in GENERATION_PROFILES:
                 required={item.key for item in check.required_observations}
-                if not {'init_worker_generation_events','init_worker_generation_candidates','init_ready_send_observations'}<=required:raise ValueError
-            if prepared['profile']==endpoint_sensor.PROFILE:
-                if not {'init_ready_endpoint_events','init_ready_endpoint_candidates'}<=required:raise ValueError
+                dedicated = {'init_worker_generation_events','init_worker_generation_candidates','init_ready_send_observations'}
+                if prepared['profile'] == endpoint_sensor.PROFILE:
+                    dedicated |= {'init_ready_endpoint_events','init_ready_endpoint_candidates'}
+                canonical_generation = not dedicated <= required
+                if canonical_generation and not (
+                        policy_values['init_phase'] == 'normal' and has_activation_contract(check)):
+                    raise ValueError
             if (target_hash!=policy_values['init_target_sha256'] or env.ref().sha256!=policy_values['init_environment_sha256']
-                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,init_release.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
+                    or self.expected_target is not None and target_hash!=self.expected_target or prepared['profile'] not in {sensor.PROFILE,CAMPAIGN_030_PROFILE,CAMPAIGN_031_PROFILE,*RELEASE_CAMPAIGN_PROFILES,init_release.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE}
                     or sha256_hex(canonical_json(prepared))!=policy_values['init_prepared_sha256'] or not start<=utcnow()<=end or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256)!=64):raise ValueError
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):raise ValueError('INITIALIZATION_CONFIGURATION_INVALID') from None
-        transport=KubernetesInitializationHTTP(target,env,runner=self.runner,duration=self.cfg.get('max_duration_seconds',120),binary=self.cfg.get('kubectl_binary','kubectl'))
+        if canonical_generation and not generation_release_supported(env, prepared['profile']):
+            raise ValueError('INITIALIZATION_NORMAL_WORKER_RELEASE_UNSUPPORTED')
+        needs_node_proof = canonical_generation and prepared['profile'] == endpoint_sensor.PROFILE
+        if needs_node_proof and self.cfg.get('node_image_verification') != NODE_IMAGE_PROOF_PROFILE:
+            raise ValueError('INITIALIZATION_NORMAL_NODE_IMAGE_PROOF_CONFIGURATION_REQUIRED')
+        if 'node_image_verification' in self.cfg and not (needs_node_proof and target.get('lab') is True):
+            raise ValueError('INITIALIZATION_CONFIGURATION_INVALID')
+        stock = target.get('lab') is False and check.id == 'LIF-07'
+        if target.get('lab') is False and not stock:
+            raise KubernetesBindingError()  # LIF-09 stays lab-only.
+        self._stock_summary = {'diagnostic_codes': []}
+        if stock:
+            # 2026-12-04 user decision: a stock target with its exact declared overlay, admitted inside the
+            # transport (Pod qualified; LIF-07 sends only two normal completions, no state change).
+            if not sensor_overlay_target.statically_declared(target, sensor_overlay_target.READER_PARTS):
+                raise KubernetesBindingError()
+            if not connect:
+                return target, prepared, None
+        admission = ((lambda base: sensor_overlay_target.admit(target, base, self._stock_summary,
+                                                               parts=sensor_overlay_target.READER_PARTS, state_change=False))
+                     if stock else None)
+        try:
+            transport=KubernetesInitializationHTTP(target,env,runner=self.runner,duration=self.cfg.get('max_duration_seconds',120),
+                binary=self.cfg.get('kubectl_binary','kubectl'),stock_admission=admission)
+        except KubernetesBindingError:
+            detail = self._stock_summary.get('stock_overlay_admission')
+            if stock and detail is not None and not detail.get('admitted'):
+                raise ValueError('; '.join([sensor_overlay_target.UNQUALIFIED, *detail['diagnostic_codes']])) from None
+            raise
         return target, prepared, transport
+
+    @staticmethod
+    def _stock_native_target(target, env):
+        """The stock reader target from the hashed target alone (static, no Kubernetes read)."""
+        from .kubernetes_lifecycle_capture import validate_target
+        kubernetes = target['kubernetes']
+        native = {'schema': 'guard-kubernetes-lifecycle-target/1', 'lab': False, 'run_id': kubernetes['run_id'],
+                  'environment_ref': env.ref().model_dump(mode='json'),
+                  'kubernetes': {'context': kubernetes['context'], 'engine': kubernetes['engine']}}
+        try:
+            validate_target(native, env, overlay_qualified=True)
+        except ValueError:
+            raise KubernetesBindingError() from None
+        return native
 
     @staticmethod
     def _native_target(target, env, transport):
@@ -101,16 +260,26 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
             'run_id': transport.binding['run_id'], 'environment_ref': env.ref().model_dump(mode='json'),
             'kubernetes': {'context': transport.binding['context'], 'engine': transport.binding['engine']}}
 
-    def _native_reader(self, native_target, env, prepared):
+    def _native_reader(self, native_target, env, prepared, overlay_qualification=None):
+        options = ({'node_image_verification': self.cfg['node_image_verification']}
+                   if 'node_image_verification' in self.cfg else {})
+        if overlay_qualification is not None:
+            options['overlay_qualification'] = overlay_qualification
         return KubernetesLifecycleReader(native_target, env, prepared, runner=self.runner,
-            binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120))
+            binary=self.cfg.get('kubectl_binary', 'kubectl'), duration=self.cfg.get('max_duration_seconds', 120),
+            **options)
 
     def prepared_inputs(self, check, env, policy_values):
         """Validate local inputs only, without taking ownership snapshots or dispatching."""
         self.validate_policy(check, policy_values)
         try:
-            target, prepared, transport = self._local_inputs(check, env, policy_values)
-            self._native_reader(self._native_target(target, env, transport), env, prepared)
+            target, prepared, transport = self._local_inputs(check, env, policy_values, connect=False)
+            if transport is None:
+                # Stock target (LIF-07): the static overlay declaration and the stock reader target only;
+                # no Pod or namespace read before dispatch (the admission runs in `run`).
+                self._stock_native_target(target, env)
+            else:
+                self._native_reader(self._native_target(target, env, transport), env, prepared)
         except KubernetesBindingError as exc:
             raise ValueError(str(exc)) from None
         return target, prepared, transport
@@ -125,10 +294,15 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         ctx._init_prepared=prepared;return self._finish(ctx)
 
     def collect(self,ctx):
-        start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[]
+        start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[];checkpoint=None
+        shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)
+        stock = getattr(ctx.cprobe, 'stock_admission', None)
+        stock_summary = {'stock_overlay_admission': dict(self._stock_summary.get('stock_overlay_admission') or {}),
+                         'diagnostic_codes': diagnostics} if stock is not None else None
         try:
-            reader = self._native_reader(native_target, ctx.env, ctx._init_prepared)
+            reader = self._native_reader(native_target, ctx.env, ctx._init_prepared,
+                (stock or {}).get('qualification'))
             reader.snapshot()
             for slot in SLOTS:
                 row={'case_id':'lif09-'+slot,'request_id_sha256':sha256_hex(('byul-lif09-'+token+'-'+slot).encode()),
@@ -147,20 +321,28 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                     if row['attempted'] and not row['policy_window_verified']:diagnostics.append('INITIALIZATION_POLICY_WINDOW_UNVERIFIED')
         except Exception:diagnostics.append('INITIALIZATION_PREFLIGHT_UNAVAILABLE')
         finally:
+            if reader is not None and shared:
+                import time
+                time.sleep(shared_session.CHECKPOINT_SETTLE_SECONDS)
             if reader is not None:
-                try:sealed=reader.seal_session().get('sealed') is True
-                except Exception:pass
-                if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
+                if not shared:
+                    try:sealed=reader.seal_session().get('sealed') is True
+                    except Exception:pass
+                    if not sealed:diagnostics.append('INITIALIZATION_SESSION_SEAL_UNAVAILABLE')
                 try:
                     engine=reader.binding['engine'];packet=capture_session(reader,native_target,container=engine['container'],image=engine['image'],
-                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check)
+                        prepared=ctx._init_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                     if not packet.get('recorded_files_covered'):diagnostics.append('INITIALIZATION_NATIVE_COVERAGE_UNAVAILABLE')
+                    if shared:
+                        checkpoint=checkpoint_covered(packet,trials)
+                        if not checkpoint:diagnostics.append('INITIALIZATION_CHECKPOINT_COVERAGE_UNAVAILABLE')
                 except Exception:diagnostics.append('INITIALIZATION_CAPTURE_UNAVAILABLE')
+                if stock is not None:
+                    # The same Pod still qualifies after the requests and reads (TOCTOU bound); a gap only.
+                    sensor_overlay_target.recheck_admission(stock, ctx.target, ctx.cprobe.base, stock_summary)
         source_sha256 = source_hashes(ctx._init_prepared['profile'])[sensor.MP]
         projection=metadata.project(packet,ctx.policy_values,source_sha256=source_sha256)
         http=ctx.cprobe.report();read_report=reader.report() if reader else None
-        if not projection['correspondence']:
-            diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
         if any(not row['source_process_binding_observed'] for row in projection['calls']):
             diagnostics.append('INITIALIZATION_RECORDING_PROCESS_BINDING_UNAVAILABLE')
         worker={'events':[],'model_candidates':[],'missing':['worker_startup_profile_not_selected']}
@@ -186,13 +368,24 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
                 diagnostics.append('INITIALIZATION_WORKER_PARTIAL_OBSERVATION')
         ctx._init_cleanup=list(http['cleanup_errors'])
         if read_report and read_report.get('parent_cleanup_unverified'):ctx._init_cleanup.append('INITIALIZATION_PARENT_CLEANUP_UNVERIFIED')
+        limits=[]
+        if not projection['correspondence']:
+            # Stock LIF-07 on a deployment that never loads the multiproc executor: a recorded
+            # collection limit (activation_missing, summary); the run stays COMPLETED and the
+            # verdict FAIL (PASS not established). Everything else stays a gate (ABORTED).
+            if aggregate_collection_limit(packet,projection,trials,diagnostics,http,ctx._init_cleanup,
+                    stock=stock is not None and ctx.check.id=='LIF-07',covered=checkpoint):
+                limits.append(MP_EXECUTOR_NOT_LOADED)
+            else:diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
         ctx._init_gap=bool(diagnostics or http['collection_gap'] or ctx._init_cleanup)
         ctx._init_diagnostic_codes=tuple(diagnostics)
         summary={'profile':ctx.check.collection_profile,'declared_phase':ctx.policy_values['init_phase'],
             'declared_scenario_sha256':ctx.policy_values['init_scenario_sha256'],'trials':trials,'native':packet,'projection':projection,
-            'transport':http,'reader':read_report,'worker_startup':worker,'sealed_selected_session':sealed,'diagnostic_codes':diagnostics,
+            'transport':http,'reader':read_report,'worker_startup':worker,'sealed_selected_session':sealed,'diagnostic_codes':diagnostics,'collection_limits':limits,
             'fixture':{'profile':PROFILE},'failure_control_implemented':False,'failure_activation_verified':False,
             'cross_phase_lineage_verified':False,'whole_scope_complete':False,'actual_worker_gpu_release_verified':False}
+        if stock_summary is not None:
+            summary['stock_overlay_admission']=stock_summary['stock_overlay_admission'];summary['target_class']=sensor_overlay_target.TARGET_CLASS
         observations={'init_ready_endpoint_events':worker.get('endpoint_events',[]),'init_ready_endpoint_candidates':worker.get('endpoint_candidates',[]),'init_worker_generation_events':worker.get('generation_events',[]),'init_worker_generation_candidates':worker.get('generation_candidates',[]),
             'init_ready_send_observations':worker.get('ready_sends',[]),'init_worker_startup_events':worker['events'],'init_worker_startup_candidates':worker['model_candidates'],
             'init_worker_startup_missing':worker['missing'],'init_observation_trials':trials,'init_native_samples':projection['samples'],'init_native_calls':projection['calls'],
@@ -201,14 +394,31 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         if ctx.check.id=='LIF-07':
             observations['init_required_readiness_items']=list(ctx.policy_values['required_readiness_items'])
             observations['init_unverified_readiness_items']=list(ctx.policy_values['required_readiness_items'])
-        if ACTIVATION_OBSERVATIONS <= {item.key for item in ctx.check.required_observations}:
-            observations.update(_activation_observations(projection, trials, diagnostics, source_sha256=source_sha256,
-                declared_phase=ctx.policy_values['init_phase']))
+        if has_activation_contract(ctx.check):
+            phase = ctx.policy_values['init_phase']
+            activation = _activation_observations(projection, trials, [*diagnostics, *limits], source_sha256=source_sha256,
+                declared_phase=phase)
+            if phase == 'normal' and ctx._init_prepared['profile'] in GENERATION_PROFILES:
+                steps = normal_worker_steps(packet, ctx._init_prepared, worker, declared_phase=phase,
+                    expected_ranks=ctx.policy_values['init_expected_ranks'], sealed=sealed)
+                activation['activation_steps'].extend(steps)
+                if not steps:
+                    missing = {*activation['activation_missing'], 'INITIALIZATION_NORMAL_WORKER_SOURCE_UNAVAILABLE'}
+                    if (ctx._init_prepared['profile'] == endpoint_sensor.PROFILE
+                            and not (read_report or {}).get('node_runtime_image_verified')):
+                        missing.add('INITIALIZATION_NORMAL_NODE_IMAGE_PROOF_UNVERIFIED')
+                    activation['activation_missing'] = sorted(missing)
+            observations.update(activation)
         return {k:{'value':v,'collected':True} for k,v in observations.items()},{'attempted':bool(trials and trials[0]['attempted']),
             'succeeded':None,'detail':'Single declared startup stage: same-process readiness/aggregate facts, bounded HTTP admission samples; independent failure, full model readiness and repaired launch lineage unverified.'},[],summary
 
     def _finish(self,ctx):
-        draft=super()._finish(ctx);draft.data_origin=DataOrigin.EXAMPLE
+        draft=super()._finish(ctx)
+        # A stock target under its admitted overlay is DECLARED at most (2026-12-03 D2); a lab target,
+        # an injected runner or an EXAMPLE environment stays EXAMPLE as before.
+        ceiling=(DataOrigin.EXAMPLE if self.runner is not None or ctx.env.data_origin==DataOrigin.EXAMPLE
+                 or ctx.target.get('lab') is not False else DataOrigin.DECLARED)
+        draft.data_origin=min(draft.data_origin,ceiling,key=lambda value:ORIGIN_STRENGTH[value])
         if ctx._init_gap:
             draft.status=ExecStatus.ABORTED
             if draft.abort_reason is None:

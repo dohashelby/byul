@@ -229,7 +229,7 @@ def test_unsupported_source_privilege_or_budget_has_no_actor_exec(damage):
     t,w=transport()
     if damage=='profile':t.profile=kube.VALIDATION_ERROR_PROFILE
     elif damage=='lab':t.lab=False
-    elif damage=='version':t.engine_version='0.32.0'
+    elif damage=='version':t.engine_version='0.99.0'
     elif damage=='engine':t.engine_name='other'
     elif damage=='budget':t.deadline=t.clock()+4
     else:

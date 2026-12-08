@@ -14,7 +14,8 @@ POINT_MODULES['ASGI.request']='observer.asgi'
 def fingerprint(value):return type(value)is str and re.fullmatch('[0-9a-f]{64}',value)is not None
 
 
-def validate_sample(value):
+def validate_sample(value, sources=None):
+    """sources: the recording profile's termination module rows (default: the /23 0.31.0 rows)."""
     try:
         if (type(value)is not dict or set(value)!=FIELDS or value['schema']!=sensor.EVENT_SCHEMA
                 or value['point']not in POINT_MODULES or value['source_module']!=POINT_MODULES[value['point']]
@@ -22,7 +23,7 @@ def validate_sample(value):
                 or not fingerprint(value['observer_code_sha256'])or value['observer_code_sha256']!=sensor.RUNTIME_CODE_CONTRACTS[value['observer_runtime']]
                 or not fingerprint(value['call_sha256'])or not fingerprint(value['body_code_sha256'])
                 or not fingerprint(value['source_sha256'])or type(value['stream_set_complete'])is not bool or type(value['caller_stream_bound'])is not bool):raise ValueError
-        if value['source_module']!='observer.asgi'and value['source_sha256']!=sensor.SOURCE_ADDITIONS[value['source_module']]:raise ValueError
+        if value['source_module']!='observer.asgi'and value['source_sha256']!=(sources or sensor.SOURCE_ADDITIONS)[value['source_module']]:raise ValueError
         if type(value['operation_started_ns'])is not int or not 0<=value['operation_started_ns']<2**63:raise ValueError
         if value['phase']=='CALL':
             if value['operation_finished_ns']is not None:raise ValueError

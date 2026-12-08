@@ -202,6 +202,20 @@
       "bytes": 41138,
       "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
       "provenance": "Installed Linux amd64 OCI source receipt guard-oci-installed-source-readback/1; SHA256 3d2e056b7316b416a9cb9ab30a526778cc51400f29d8ad31d3adf8b4aa8d1f44"
+    },
+    "vllm/entrypoints/serve/engine/serving.py.txt": {
+      "source": "vllm/entrypoints/serve/engine/serving.py",
+      "sha256": "70143311acc2230b925e7f3603b8b9314f029ff5e98d5af990b3bdca691331f1",
+      "bytes": 7253,
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/baseline/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 440978ac9dc2b92cdec42fa543d57979b92d9062d543f98b2d6c312fedf39dee"
+    },
+    "vllm/entrypoints/openai/chat_completion/protocol.py.txt": {
+      "source": "vllm/entrypoints/openai/chat_completion/protocol.py",
+      "sha256": "51fb06a943201ffdc0a0bbae44b79a996bdd6ae3373593a67666868d996451b2",
+      "bytes": 48443,
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "provenance": "14th campaign export (campaign-f07de69ea28a) export/capture/baseline/image-sources.json byul-image-sources/1, probe Pod python3 -I -B read of the installed file; export SHA256 440978ac9dc2b92cdec42fa543d57979b92d9062d543f98b2d6c312fedf39dee"
     }
   },
   "pin_status": "candidate: tag source bytes, not yet compared with the image install file"

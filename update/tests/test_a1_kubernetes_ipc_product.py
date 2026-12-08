@@ -8,7 +8,7 @@ from guard.cli import app
 from guard.models import canonical_json,load_pack
 from guard.runtime import kubernetes_http as http
 from guard.store import Store
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_model_preparation_integration import full_inputs
 from tests.test_kubernetes_unix_ipc_consumer import IPCWorld,VALUES,ACTORS,KW,PRIVATE
 from tests.test_kubernetes_process_consumers import PRIVATE as NORMAL_PRIVATE
@@ -24,7 +24,7 @@ def inputs(tmp_path,mode):
         'total_timeout':KW['total_timeout'],'max_duration_seconds':30}
     if mode=='lab-false':target['lab']=False
     if mode=='version032':
-        env=env.model_copy(deep=True);env.engine.version='0.32.0';env=env.seal();target['environment_ref']=env.ref().model_dump(mode='json')
+        env=env.model_copy(deep=True);env.engine.version='0.99.0';env=env.seal();target['environment_ref']=env.ref().model_dump(mode='json')
     return env,target,world,pack,cfg
 
 
@@ -73,7 +73,7 @@ def test_real_registered_factory_canonical_cli_independent_fail_and_exact_refs(t
     fail=mode in {'violation','partial','later-metadata','cleanup','child-reap','normal-wrong-id','normal-wrong-model','normal-cleanup','normal-exception','attachment','report-error'}
     assert res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) is fail
-    assert res.verdicts.functional.value==res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     assert e.data_origin.value=='EXAMPLE' and (VALUES,ACTORS)==before
     if mode in {'lab-false','version032'}:
         assert world.ipc_reads==0 and not world.packets and e.execution.status.value==('NOT_RUN' if mode=='version032' else 'ABORTED')

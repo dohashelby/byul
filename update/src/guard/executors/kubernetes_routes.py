@@ -32,10 +32,18 @@ class _KubernetesRoutes:
         self.validate_policy(check, policy_values)
         try:
             allowed = {'target','roles','allowed_key_env','denied_key_env','wrong_key_env','admin_role',
-                       'principals_policy','comparison_routes','request_timeout','kubectl_binary','max_duration_seconds'}
+                       'principals_policy','comparison_routes','request_timeout','kubectl_binary','max_duration_seconds',
+                       'functional_roles'}
             if type(self.cfg) is not dict or set(self.cfg)-allowed or adapter is None:
                 raise ValueError
             if any(re.fullmatch('[A-Za-z0-9_.-]{1,64}', role) is None for role in self.roles()):
+                raise ValueError
+            # The pack's functional probe role names the configured principal that sends the normal
+            # control; that principal is a configured role and so already one of the policy's callers.
+            functional_roles = self.cfg.get('functional_roles', {})
+            if (type(functional_roles) is not dict
+                    or any(type(name) is not str or type(role) is not str or role not in self.roles()
+                           for name, role in functional_roles.items())):
                 raise ValueError
             target = load_bounded_json(self.cfg['target'])
             if self._target_pin is not None and sha256_hex(canonical_json(target)) != self._target_pin:
@@ -53,7 +61,7 @@ class _KubernetesRoutes:
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
                   timeout=float(timeout), allow_mutating=False,
                   keys=keys, secrets=[x for x in keys.values() if x], cprobe=transport,
-                  workdir=workdir, started=utcnow(), http_probe_profile=PROFILE)
+                  workdir=workdir, started=utcnow(), http_probe_profile=PROFILE, functional_roles=dict(functional_roles))
         draft = self._finish(ctx)
         draft.cleanup_errors.extend(transport.report()['cleanup_errors'])
         if transport.injected:

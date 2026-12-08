@@ -55,6 +55,16 @@ class Settings:
     session_idle_seconds: int = 7200
     session_max_seconds: int = 43200
     cookie_secure: bool = False
+    # 실측 실행 버튼(2026-12-01 사용자 결정): 비용을 보여 주고 확인을 받은 뒤 GitHub 워크플로를 실행한다.
+    # 플랫폼에는 AWS 자격 증명이 없다. 토큰은 워크플로 실행 권한만 가진 것을 쓴다.
+    measure_repository: str | None = None
+    measure_workflow: str = "campaign-measure.yml"
+    measure_ref: str = "main"
+    measure_token: str | None = field(default=None, repr=False)
+    measure_hourly_usd: str | None = None
+    measure_expected_hours: str | None = None
+    measure_budget_usd: str | None = None
+    measure_instance_type: str | None = None
 
     @property
     def evidence_export_configured(self) -> bool:
@@ -106,4 +116,12 @@ class Settings:
             session_idle_seconds=int(os.environ.get("BYUL_SESSION_IDLE_SECONDS", "7200")),
             session_max_seconds=int(os.environ.get("BYUL_SESSION_MAX_SECONDS", "43200")),
             cookie_secure=os.environ.get("BYUL_COOKIE_SECURE") == "1",
+            measure_repository=os.environ.get("BYUL_MEASURE_REPOSITORY", "").strip() or None,
+            measure_workflow=os.environ.get("BYUL_MEASURE_WORKFLOW", "").strip() or "campaign-measure.yml",
+            measure_ref=os.environ.get("BYUL_MEASURE_REF", "").strip() or "main",
+            measure_token=os.environ.get("BYUL_MEASURE_GITHUB_TOKEN", "").strip() or None,
+            measure_hourly_usd=os.environ.get("BYUL_MEASURE_HOURLY_USD", "").strip() or None,
+            measure_expected_hours=os.environ.get("BYUL_MEASURE_EXPECTED_HOURS", "").strip() or None,
+            measure_budget_usd=os.environ.get("BYUL_MEASURE_BUDGET_USD", "").strip() or None,
+            measure_instance_type=os.environ.get("BYUL_MEASURE_INSTANCE_TYPE", "").strip() or None,
         )

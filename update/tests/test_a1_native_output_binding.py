@@ -280,7 +280,7 @@ def test_old_profiles_refuse_output_namespace(world,old):
 def test_reader11_keeps_source_image_lab_and_engine_boundaries(group,target):
     prepared={**group.prepared,'profile':output.PROFILE};calls=[]
     reader=KubernetesLifecycleReader(target,group.env,prepared,runner=lambda *a,**kw:calls.append(a));assert reader.file_read_limit==output.MAX_BYTES
-    changed=group.env.model_copy(deep=True);changed.engine.version='0.32.0';changed=changed.seal()
+    changed=group.env.model_copy(deep=True);changed.engine.version='0.99.0';changed=changed.seal()
     with pytest.raises(KubernetesCaptureError):KubernetesLifecycleReader({**target,'environment_ref':changed.ref().model_dump(mode='json')},changed,prepared,runner=lambda *a,**kw:calls.append(a))
     with pytest.raises(ValueError):KubernetesLifecycleReader({**target,'lab':False},group.env,prepared,runner=lambda *a,**kw:calls.append(a))
     assert not calls

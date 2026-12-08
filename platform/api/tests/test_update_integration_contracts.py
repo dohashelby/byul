@@ -354,7 +354,10 @@ def test_sup04_executor_to_rpt_preserves_contract_verdicts_and_exact_refs(
     target_path.write_text(json.dumps(target), encoding="utf-8")
     pol = Policy(id=new_id("POL"), created_at=T0, data_origin="EXAMPLE", status="DRAFT",
                  pack=current_pack.ref(), scope={"include": ["SUP-04"], "exclude": []},
-                 values={"SUP-04": {"approved_image_digests": [pinned if approved_matches else other]}}).seal()
+                 # PACK-BASELINE@41: SUP-04 also declares the approved launch (EXAMPLE value).
+                 values={"SUP-04": {"approved_image_digests": [pinned if approved_matches else other],
+                                    "approved_launch": {"entrypoint": ["/usr/local/bin/vllm-nonroot-entrypoint.sh"],
+                                                        "code_selection_args": [], "code_selection_env": []}}}).seal()
     store.put_many([env, pol])
     plan = select(current_pack, [env], pol)
     store.put(plan)
@@ -409,7 +412,9 @@ def test_sup03_saved_observation_projects_evidence_gap_without_consumption_claim
                       engine={"name": "vllm", "version": "0.31.0"}, model={"id": "EXAMPLE-model"}).seal()
     pol = Policy(id=new_id("POL"), created_at=T0, data_origin="EXAMPLE", status="DRAFT",
                  pack=current_pack.ref(), scope={"include": ["SUP-03"], "exclude": []},
-                 values={"SUP-03": {"allowed_template_sha256": ["a" * 64] if approved else []}}).seal()
+                 # PACK-BASELINE@41: SUP-03 also declares the approved supply files (EXAMPLE value).
+                 values={"SUP-03": {"allowed_template_sha256": ["a" * 64] if approved else [],
+                                    "approved_supply_files": {"chat_template": "a" * 64}}}).seal()
     store.put_many([env, pol])
     plan = select(current_pack, [env], pol)
     store.put(plan)
@@ -441,7 +446,9 @@ def test_sup03_saved_observation_projects_evidence_gap_without_consumption_claim
     assert side["security"] == ("FAIL" if binary_security else "UNKNOWN")
     assert side["functional"] == side["performance"] == "UNKNOWN"
     if binary_security:
-        assert set(side["security_failure_tags"]) == {"INSUFFICIENT_EVIDENCE", "NO_PASS_RULE"}
+        # @41 has PASS rules: the uncollected scope, challenge and unapproved list are evidence gaps and the
+        # observed false consumer and scope flags are unmet conditions; no confirmed violation is claimed.
+        assert set(side["security_failure_tags"]) == {"INSUFFICIENT_EVIDENCE", "CONDITIONS_UNMET"}
     else:
         assert "security_failure_tags" not in side
     assert side["result_ref"] == result.ref().model_dump(mode="json")

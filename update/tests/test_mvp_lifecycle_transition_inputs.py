@@ -362,7 +362,10 @@ def test_explicit_prebound_metadata_pair_keeps_its_own_pins_and_scope(external, 
         monkeypatch.setattr(kubernetes_log_integrity, '_read_collection_status', no_status_read)
 
     pack, envs, _, cfg = fixture._configuration(external, check_id, mvp_inputs=True, lab=False)
-    policy_values = {'SUP-04': {'approved_image_digests': [env.engine.image_digest for env in envs]}}
+    # PACK-BASELINE@41: SUP-04 also declares the approved launch (EXAMPLE value).
+    policy_values = {'SUP-04': {'approved_image_digests': [env.engine.image_digest for env in envs],
+                                'approved_launch': {'entrypoint': ['/usr/local/bin/vllm-nonroot-entrypoint.sh'],
+                                                    'code_selection_args': [], 'code_selection_env': []}}}
     stock_checks = ['SUP-04']
     status_sessions = None
     observation_bindings = None

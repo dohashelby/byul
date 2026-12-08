@@ -71,6 +71,63 @@ def test_missing_control_preserves_saved_verdict_and_counts_original_unknown_onl
     assert {path: path.read_bytes() for path in restored.rglob('*') if path.is_file()} == before
 
 
+def test_binary_v2_missing_control_is_unproven_fail_and_never_a_comparison_conclusion(tmp_path):
+    def missing_control(cid, side, raw):
+        if cid == 'REQ-01' or (cid, side) == ('REQ-03', 'baseline'):
+            raw['normal_control']['succeeded'] = False
+
+    case = builders.build_update_case(tmp_path, mutate_evidence=missing_control, verdict_mode='binary-v2')
+    report, _, pack = case
+    assert report['verdict_version'] == 'binary-v2'
+    bundle, restored, rpt_file = (tmp_path / name for name in ('evidence.zip', 'restored', 'report.json'))
+    rpt_file.write_text(json.dumps(report), encoding='utf-8')
+    export_bundle(tmp_path / 'store', bundle)
+    restore_bundle(bundle, restored)
+    runs = list(tool._read_runs([(restored, rpt_file)]))
+    strict = assess_update(*runs[0], profile='plan-scope/2')
+    assert strict['evidence_contract_valid'] and not strict['accepted']
+    result = tool.review(runs, pack=pack, expected=_expected(case))
+    assert result['reports'][0]['verified'] and result['reports'][0]['verdict_version'] == 'binary-v2'
+    assert result['unknown_security_check_ids'] == [] and result['unknown_security_count'] == 0
+    assert result['unconfirmed_security_failure_check_ids'] == ['REQ-01', 'REQ-03']
+    codes = {'REQ-01': ['BASELINE_SECURITY_UNVERIFIED', 'CANDIDATE_SECURITY_UNVERIFIED'],
+             'REQ-03': ['BASELINE_SECURITY_UNVERIFIED']}
+    for cid, missing_sides in [('REQ-01', ['baseline', 'candidate']), ('REQ-03', ['baseline'])]:
+        row = result['rows'][cid]
+        assert row['comparison'] == 'NOT_COMPARABLE' and row['functional_comparison'] is None
+        assert row['comparison_reasons'] == codes[cid]
+        assert row['unconfirmed_security_failure_sides'] == missing_sides
+        assert {'SECURITY_PASS_NOT_ESTABLISHED', 'COMPARISON_UNRESOLVED'} <= set(row['blocking_codes'])
+        assert 'ORIGINAL_RPT_COMPARISON_MISMATCH' not in row['blocking_codes']
+        for side in missing_sides:
+            assert row[side]['reported_security'] == 'FAIL' and not row[side]['blocking_codes']
+            assert 'CONDITIONS_UNMET' in row[side]['security_failure_tags']
+            assert row[side]['failure_reason']['primary'] != 'CONFIRMED_VIOLATION'
+            assert 'CONDITIONS_UNMET' in row[side]['failure_reason']['tags']
+    assert result['comparison_complete'] is False
+
+
+def test_binary_v2_forged_side_axes_or_failure_reason_are_refused():
+    def missing_control(cid, side, raw):
+        if (cid, side) == ('REQ-01', 'baseline'):
+            raw['normal_control']['succeeded'] = False
+
+    case = builders.build_pure_update_case(mutate_evidence=missing_control, verdict_mode='binary-v2')
+    for damage in ('functional-axis', 'failure-reason'):
+        def mutate(report):
+            row = next(row for row in report['by_check'] if row['check_id'] == 'REQ-01')
+            if damage == 'functional-axis':
+                row['baseline']['functional'] = 'PASS'
+            else:
+                row['baseline']['failure_reason']['primary'] = 'CONFIRMED_VIOLATION'
+                row['baseline']['failure_reason']['label'] = '위반 확인'
+
+        result = tool.review([patch_case(case, 'RPT', mutate)], pack=case[2], expected=_expected(case))
+        row = result['rows']['REQ-01']
+        assert row['status'] == 'ORIGINAL_ROW_UNRESOLVED', damage
+        assert 'ORIGINAL_RPT_V2_SIDE_INVALID' in row['baseline']['blocking_codes'], damage
+
+
 @pytest.mark.parametrize('damage', ['missing-side', 'duplicate-row', 'displayed-verdict'])
 def test_resealed_incomplete_or_duplicate_report_is_refused(damage):
     case = builders.build_pure_update_case()
@@ -339,7 +396,7 @@ def test_passive_hop_requires_original_same_report_source_and_attachment(tmp_pat
                 values['source_artifact_sha256'] = '0' * 64
                 trial['source_artifact_sha256'] = values['source_artifact_sha256']
             elif damage == 'changed-trial':
-                trial['hop_policy_adjudicated'] = True
+                trial['hop_policy_adjudicated'] = False
             elif damage == 'malformed-ref':
                 values['source_evidence'] = {'kind': 'EVD', 'id': source.id, 'revision': []}
         files = {key: values[key] for key in ('target_sha256', 'source_artifact_sha256')}
@@ -376,17 +433,26 @@ def test_passive_hop_requires_original_same_report_source_and_attachment(tmp_pat
     assert result['reports'][0]['verified']
     row = result['rows']['PLT-08']
     assert row['candidate']['verdicts']['security'] == 'FAIL'
-    assert row['candidate']['security_failure_tags'] and 'CONFIRMED_VIOLATION' not in row['candidate']['security_failure_tags']
+    # The replayed plain-HTTP 200 under plaintext_forbidden=true is a confirmed violation.
+    assert 'CONFIRMED_VIOLATION' in row['candidate']['security_failure_tags']
     assert (row['baseline']['verdicts'] or {}).get('security') == ('FAIL' if damage is None else None)
     assert ('PASSIVE_API_HOP_PROVENANCE_INVALID' in row['baseline']['blocking_codes']) is (damage is not None)
     if damage == 'foreign-executor-version':
         assert 'PLT-08' in result['execution_coverage']['baseline']['unverified']
         assert 'PLT-08' in result['execution_coverage']['candidate']['verified_measured']
     if damage is None:
-        assert row['status'] == 'ORIGINAL_ROW_UNRESOLVED'
-        assert row['blocking_codes'] == ['SECURITY_PASS_NOT_ESTABLISHED']
-        assert row['unconfirmed_security_failure_sides'] == list(tool.SIDES)
+        # binary-v2: confirmed violations on both sides are a conclusive result, never an unproven FAIL.
+        assert 'CONFIRMED_VIOLATION' in row['baseline']['security_failure_tags']
+        assert row['unconfirmed_security_failure_sides'] == []
+        assert 'SECURITY_PASS_NOT_ESTABLISHED' not in row['blocking_codes'] and row['functional_comparison'] is None
+        assert not {'BASELINE_SECURITY_UNVERIFIED', 'CANDIDATE_SECURITY_UNVERIFIED'} & set(row['comparison_reasons'])
         assert all(not row[side]['blocking_codes'] for side in tool.SIDES)
+        if row['comparison_reasons']:
+            # Only differing run conditions can still leave the pair unresolved.
+            assert row['comparison'] == 'NOT_COMPARABLE' and row['blocking_codes'] == ['COMPARISON_UNRESOLVED']
+        else:
+            assert row['comparison'] == 'STILL_FAILING'
+            assert row['status'] == 'MEASURED_ROWS_VERIFIED' and row['blocking_codes'] == []
     assert not assess_update(*runs[0][:3], profile='plan-scope/2')['evidence_contract_valid']
 
 

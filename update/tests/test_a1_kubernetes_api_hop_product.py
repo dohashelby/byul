@@ -15,7 +15,7 @@ from guard.executors.kubernetes_api_transport import KubernetesAPITransportExecu
 from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.store import Store
 from guard.runtime import kubernetes_api_hop as hop,kubernetes_http
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_a1_kubernetes_api_hop import setup
 from tests.test_kubernetes_sampling import PRIVATE
 from tools.build_kubernetes_api_pack import derive,SEED_REF,PACK_ID
@@ -86,7 +86,7 @@ def test_registered_api_hop_cli_exact_refs_and_source_ceiling(tmp_path,monkeypat
     assert e.normal_control.attempted and e.normal_control.succeeded is normal
     assert res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) == (mode in {'forbidden', 'attachment', 'cleanup'})
-    assert res.verdicts.functional.value==res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     trial,=e.observations['api_transport_trials'].value
     assert e.observations['api_transport_scope_complete'].value is False
     assert not trial['internal_IPC_TP_scope_complete'] and not trial['deployed_caller_path_verified']

@@ -6,6 +6,7 @@ from guard.core.select import _in_scope
 from guard.models import DataOrigin, PolicyStatus, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.store import AppendOnlyError, Store
+from tools.campaign_config import ENTERPRISE_DECISIONS, decision_chain_reaches
 
 ROOT = Path(__file__).resolve().parents[1]
 AMENDMENT = ROOT / 'docs/dev-1/mvp-enterprise-policy-20261118.json'
@@ -21,7 +22,9 @@ def approved_rules(policy, pack, check_id):
     if (not policy.hash_ok() or policy.pack != pack.ref() or policy.status != PolicyStatus.CONFIRMED
             or policy.data_origin != DataOrigin.DECLARED or not _in_scope(check_id, policy)
             or policy.source_document_sha256 != sha256_hex(amendment_raw)
-            or amendment['status'] != 'CONFIRMED' or amendment['pack_ref'] != policy.pack.model_dump(mode='json')
+            or amendment['status'] != 'CONFIRMED' or tuple(ENTERPRISE_DECISIONS[:2]) != (BASE_DECISIONS, AMENDMENT)
+            # The amendment named the pack it was decided against; later amendments carry it onto the current pack.
+            or not decision_chain_reaches(policy.pack.model_dump(mode='json'))
             or base['status'] != 'CONFIRMED' or amendment['base_document']['id'] != base['id']
             or amendment['base_document']['file_sha256'] != sha256_hex(base_raw)):
         raise ValueError('MVP_APPROVED_POLICY_REQUIRED')

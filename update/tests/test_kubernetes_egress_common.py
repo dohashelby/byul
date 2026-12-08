@@ -130,7 +130,7 @@ def test_bad_input_has_no_network_or_helper_execution(bad):
     if bad=='version':
         # Keep every other exact Ref coherent so the selected capability's
         # native0.32 rejection, rather than an earlier mapping mismatch, is tested.
-        env=env.model_copy(deep=True);env.engine.version='0.32.0';env=env.seal()
+        env=env.model_copy(deep=True);env.engine.version='0.99.0';env=env.seal()
         target['environment_ref']=env.ref().model_dump(mode='json')
         target['model_mapping']['environment_ref']=env.ref().model_dump(mode='json')
         receiver['environment_ref']=env.ref().model_dump(mode='json')

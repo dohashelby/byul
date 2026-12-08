@@ -18,7 +18,7 @@ from guard.models import DataOrigin, Evidence, canonical_json, load_pack, sha256
 from guard.runtime import kubernetes_http as http
 from guard.runtime import resource_group_source
 from guard.store import Store
-from tests.builders import dummy_ref, policy,T0
+from tests.builders import assert_security_only, dummy_ref, policy,T0
 from tests.test_a1_resource_recovery_product import inputs
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_lifecycle_capture import case,external
@@ -65,7 +65,8 @@ def test_namespace_census_survives_native_evd_report_export_with_selected_absenc
     invoke(['run','--plan',plan.id,'--pack',pack.path]);invoke(['judge','--plan',plan.id,'--as-of',T0.isoformat()])
     invoke(['report','--plan',plan.id,'--as-of',T0.isoformat()]);invoke(['verify'])
     store=Store.read_only(tmp_path/'store');evidence,=store.iter_kind('EVD');result,=store.iter_kind('RES')
-    assert evidence.data_origin.value=='EXAMPLE'and result.verdicts.functional.value=='UNKNOWN'
+    assert evidence.data_origin.value=='EXAMPLE'
+    assert_security_only(result)
     assert evidence.observations['recovery_selected_absence_observed'].value is True
     assert evidence.observations['recovery_global_resources_released'].value is False
     artifact,=evidence.artifacts;summary=json.loads((tmp_path/'store'/artifact.path).read_text().splitlines()[-1])

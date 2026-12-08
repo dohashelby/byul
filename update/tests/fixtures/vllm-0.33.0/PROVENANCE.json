@@ -1,0 +1,118 @@
+{
+  "files": {
+    "vllm/compilation/backends.py.txt": {
+      "sha256": "5b860bbb94374d83bdc9a4a050d33faaf44384b9c44193741b0e75009c1145c1",
+      "source": "vllm/compilation/backends.py"
+    },
+    "vllm/compilation/decorators.py.txt": {
+      "sha256": "cec7c84bb2d4c36349a25048ee546fb6f8104215ad8c72f263ff28537e19247e",
+      "source": "vllm/compilation/decorators.py"
+    },
+    "vllm/compilation/monitor.py.txt": {
+      "sha256": "c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b",
+      "source": "vllm/compilation/monitor.py"
+    },
+    "vllm/entrypoints/serve/profile/api_router.py.txt": {
+      "sha256": "162858008923e9612300693586e81f466308840d3dc8a3954283aa10a773cec8",
+      "source": "vllm/entrypoints/serve/profile/api_router.py"
+    },
+    "vllm/entrypoints/serve/utils/request_logger.py.txt": {
+      "sha256": "9be6a0c0351839ca8cbe61e758cb9f966ab57440e47eed3660996c41ed977fdc",
+      "source": "vllm/entrypoints/serve/utils/request_logger.py"
+    },
+    "vllm/logger.py.txt": {
+      "sha256": "316735df005efddfbfe6eae6919e4bbb830757a67e183c543de24046aaab6fad",
+      "source": "vllm/logger.py"
+    },
+    "vllm/logging_utils/formatter.py.txt": {
+      "sha256": "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6",
+      "source": "vllm/logging_utils/formatter.py"
+    },
+    "vllm/model_executor/model_loader/base_loader.py.txt": {
+      "sha256": "cba765f6e669c51834ea5ac4146d5de9648635cfbc00c987601009865e869b36",
+      "source": "vllm/model_executor/model_loader/base_loader.py"
+    },
+    "vllm/model_executor/model_loader/default_loader.py.txt": {
+      "sha256": "995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+      "source": "vllm/model_executor/model_loader/default_loader.py"
+    },
+    "vllm/model_executor/model_loader/weight_cache/daemon.py.txt": {
+      "sha256": "ba10b44d3e0b77128a38d15d8bcec2431aa0ffa296ca4e94fc2acb7baef8c85b",
+      "source": "vllm/model_executor/model_loader/weight_cache/daemon.py"
+    },
+    "vllm/model_executor/model_loader/weight_cache/ipc_loader.py.txt": {
+      "sha256": "31fc16230d5dcc43b4d4d223a096bfe4e77fbb1965a20a547d9a6ef10524c3f1",
+      "source": "vllm/model_executor/model_loader/weight_cache/ipc_loader.py"
+    },
+    "vllm/model_executor/model_loader/weight_utils.py.txt": {
+      "sha256": "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7",
+      "source": "vllm/model_executor/model_loader/weight_utils.py"
+    },
+    "vllm/profiler/wrapper.py.txt": {
+      "sha256": "ab1c4ce061a32e97b8226d093d5810595ac49802c64a3d64c294bb970d416f8a",
+      "source": "vllm/profiler/wrapper.py"
+    },
+    "vllm/v1/core/block_pool.py.txt": {
+      "sha256": "64d304d2b431a6ce9a0a0425610122354e1ac11b6aff1ca7d467d4218183774c",
+      "source": "vllm/v1/core/block_pool.py"
+    },
+    "vllm/v1/core/kv_cache_manager.py.txt": {
+      "sha256": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
+      "source": "vllm/v1/core/kv_cache_manager.py"
+    },
+    "vllm/v1/core/sched/scheduler.py.txt": {
+      "sha256": "d76cc22257550972137df9c893505d0bd0f5d482374691e6eca4372772de501a",
+      "source": "vllm/v1/core/sched/scheduler.py"
+    },
+    "vllm/v1/engine/input_processor.py.txt": {
+      "sha256": "97f66659814177d3f7b72b959f09201cbdd1794de21ec1542fe8970f18a1a2b6",
+      "source": "vllm/v1/engine/input_processor.py"
+    },
+    "vllm/v1/executor/multiproc_executor.py.txt": {
+      "sha256": "d1de4acfa99d63325c7449e61aef24dbe96c16291ef7347836695faee8faa3fc",
+      "source": "vllm/v1/executor/multiproc_executor.py"
+    },
+    "vllm/v1/worker/gpu/async_utils.py.txt": {
+      "sha256": "af54328bad11b63b09ea8fff7756354c59c58a6713499e7e94b566309331896c",
+      "source": "vllm/v1/worker/gpu/async_utils.py"
+    },
+    "vllm/v1/worker/gpu/cudagraph_utils.py.txt": {
+      "sha256": "1ff1655db4ca85ad2efcd8de9b3de37f053eb68d1d22202d45301c11866b0d40",
+      "source": "vllm/v1/worker/gpu/cudagraph_utils.py"
+    },
+    "vllm/v1/worker/gpu/input_batch.py.txt": {
+      "sha256": "ada7b6827bcd5a1df8d7ba855d9d423a073745f3fbde4673417ad203016a4d54",
+      "source": "vllm/v1/worker/gpu/input_batch.py"
+    },
+    "vllm/v1/worker/gpu/model_runner.py.txt": {
+      "sha256": "9145e2601f9e93db5e6c7e648c6741cff55f2a49f046800f79311e4977550121",
+      "source": "vllm/v1/worker/gpu/model_runner.py"
+    },
+    "vllm/v1/worker/gpu/sample/sampler.py.txt": {
+      "sha256": "7f9941f9d7d04a7481ec393925ed5d000d4d77ee6db2ca6a8d9547c211d00a09",
+      "source": "vllm/v1/worker/gpu/sample/sampler.py"
+    },
+    "vllm/v1/worker/gpu/states.py.txt": {
+      "sha256": "ae5d600c17fbad3a529a27b234ca48ffd3ffe21a99e6866c9570906a76f3115f",
+      "source": "vllm/v1/worker/gpu/states.py"
+    },
+    "vllm/v1/worker/gpu_input_batch.py.txt": {
+      "sha256": "79f1dad9d093f404ad84d8e94906227d69620d356175654e4e8dd1377b55f388",
+      "source": "vllm/v1/worker/gpu_input_batch.py"
+    },
+    "vllm/v1/worker/gpu_model_runner.py.txt": {
+      "sha256": "3ba41733f7062b9b70801025ee263979a0b11b8c0cea418d5d18caa26de6524d",
+      "source": "vllm/v1/worker/gpu_model_runner.py"
+    },
+    "vllm/v1/worker/gpu_worker.py.txt": {
+      "sha256": "e46a2659842b5b0238ca5d13ecb4a2dcff91f028493a7117d666edb0785a742c",
+      "source": "vllm/v1/worker/gpu_worker.py"
+    }
+  },
+  "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+  "image_bytes_match": "태그 원본 bytes의 SHA-256이 이미지 설치 파일(engine-image-pins.yml 추출)과 모두 같다",
+  "license": "Apache-2.0 (LICENSE.txt)",
+  "repository": "https://github.com/vllm-project/vllm",
+  "tag": "v0.33.0",
+  "tag_commit": "4ba787ec9959e566d3b587a796dff07673324da5"
+}

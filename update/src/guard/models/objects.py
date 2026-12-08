@@ -536,8 +536,13 @@ class JudgeInfo(PluginInfo):
 
 class Verdicts(Strict):
     security: Verdict
-    functional: Verdict
-    performance: Verdict
+    # binary-v2 results judge only the security axis and leave these out; older results keep them.
+    functional: Verdict | None = None
+    performance: Verdict | None = None
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler):
+        return _drop_none(handler(self), ("functional", "performance"))
 
 
 class ExceptionMark(Strict):
@@ -560,10 +565,21 @@ class Result(GuardObject):
     evaluation_mode: Literal["carryover"] | None = None
     security_verdict_version: Literal["binary-v1"] | None = None
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
+    # binary-v2 (2026-12-04): the security verdict is the only verdict and is PASS or FAIL;
+    # functional and performance are not judged. Omitted when None so older hashes hold.
+    verdict_version: Literal["binary-v2"] | None = None
 
     @model_validator(mode="after")
     def _security_verdict_contract(self) -> "Result":
         tags = self.security_failure_tags
+        if self.verdict_version is None:
+            if self.verdicts.functional is None or self.verdicts.performance is None:
+                raise ValueError("functional and performance verdicts are required before binary-v2")
+        else:
+            if self.security_verdict_version != "binary-v1":
+                raise ValueError("binary-v2 verdicts keep security verdict version binary-v1")
+            if self.verdicts.functional is not None or self.verdicts.performance is not None:
+                raise ValueError("binary-v2 judges only the security axis")
         if self.security_verdict_version is None:
             if tags:
                 raise ValueError("security failure tags require a verdict version")
@@ -576,13 +592,26 @@ class Result(GuardObject):
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
-        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version"))
+        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version", "verdict_version"))
         if not self.security_failure_tags:
             data.pop("security_failure_tags", None)
         return data
 
 
 # --- 4.7 RPT -----------------------------------------------------------------
+
+
+class FailureReason(Strict):
+    """Human-readable reason of one security FAIL (binary-v2 reports).
+
+    Derived only from the failure tags: ``primary`` is the first tag in the fixed priority order,
+    ``label`` its Korean label, ``tags`` every tag in that order and ``causes`` their labels.
+    """
+
+    primary: SecurityFailureTag
+    label: str
+    tags: list[SecurityFailureTag]
+    causes: list[str]
 
 
 class SideResult(Strict):
@@ -597,17 +626,22 @@ class SideResult(Strict):
     execution_status: ExecStatus | None = None
     data_origin: DataOrigin | None = None
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
+    # binary-v2 reports: Korean reason of a security FAIL, derived only from its tags.
+    failure_reason: FailureReason | None = None
 
     @model_validator(mode="after")
     def _security_failure_tag_contract(self) -> "SideResult":
         tags = self.security_failure_tags
         if tags and (self.security != Verdict.FAIL or len(set(tags)) != len(tags)):
             raise ValueError("security failure tags must be unique and apply to security FAIL")
+        if self.failure_reason is not None and self.security != Verdict.FAIL:
+            raise ValueError("a failure reason applies only to a security FAIL")
         return self
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
-        data = _drop_none(handler(self), ("reasons", "evidence_ref", "execution_status", "data_origin"))
+        data = _drop_none(handler(self), ("reasons", "evidence_ref", "execution_status", "data_origin",
+                                          "failure_reason"))
         if not self.security_failure_tags:
             data.pop("security_failure_tags", None)
         return data
@@ -677,6 +711,26 @@ class EvidenceCount(Strict):
 class AxisSummary(Strict):
     security: Verdict
     inventory_complete: bool | None = None
+    # binary-v2 reports only: why an aggregated FAIL is FAIL. Omitted otherwise so older hashes hold.
+    failure_basis: Literal["CONFIRMED_VIOLATION", "UNVERIFIED"] | None = None
+    failure_reason: FailureReason | None = None
+
+    @model_validator(mode="after")
+    def _failure_basis_contract(self) -> "AxisSummary":
+        if (self.failure_basis is None) != (self.failure_reason is None):
+            raise ValueError("failure basis and failure reason go together")
+        if self.failure_basis is not None and self.security != Verdict.FAIL:
+            raise ValueError("failure basis applies only to an aggregated FAIL")
+        if self.failure_reason is not None and (
+                (self.failure_basis == "CONFIRMED_VIOLATION")
+                != (SecurityFailureTag.CONFIRMED_VIOLATION in self.failure_reason.tags)):
+            raise ValueError("failure basis and failure reason tags disagree")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler):
+        # inventory_complete keeps its explicit null; only the new optional fields are dropped.
+        return _drop_none(handler(self), ("failure_basis", "failure_reason"))
 
 
 class NotSelected(Strict):
@@ -713,12 +767,19 @@ class Report(GuardObject):
     as_of: datetime | None = None
     diagnostic_artifacts: list[Artifact] | None = None
     security_verdict_version: Literal["binary-v1"] | None = None
+    verdict_version: Literal["binary-v2"] | None = None
+
+    @model_validator(mode="after")
+    def _verdict_version_contract(self) -> "Report":
+        if self.verdict_version is not None and self.security_verdict_version != "binary-v1":
+            raise ValueError("binary-v2 reports keep security verdict version binary-v1")
+        return self
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
         return _drop_none(handler(self), ("evidence_counts", "change_summary", "carry_counts",
                                           "execution_attempt_id", "as_of", "diagnostic_artifacts",
-                                          "security_verdict_version"))
+                                          "security_verdict_version", "verdict_version"))
 
 
 OBJECT_CLASSES: dict[str, type[GuardObject]] = {

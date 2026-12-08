@@ -15,7 +15,7 @@ import stat
 import sqlite3
 from types import SimpleNamespace
 
-from guard.core.judge import judge_evidence, pass_gate
+from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
 from guard.executors import kubernetes_log_analysis, passive_api_hop, run_binding
 from guard.executors.kubernetes_log_integrity import SOURCE_PROFILE as K8S_NATIVE_SOURCE_PROFILE
 from guard.executors.log_analysis_contract import LEGACY_JSON_PROFILE, STRICT_JSON_PROFILE, analyze_log_captures, strict_json_loads
@@ -134,7 +134,7 @@ def _passive_hop_source_ref(evd, plan, evidence_refs, resolve):
     binding = execution.run_binding
     if (evd.check_id != passive_api_hop.CHECK or execution.status.value != "COMPLETED"
             or execution.executor is None or execution.executor.name != passive_api_hop.EXECUTOR
-            or execution.executor.version != passive_api_hop.VERSION or evd.artifacts or not isinstance(binding, dict)):
+            or execution.executor.version not in passive_api_hop.RECORDED_VERSIONS or evd.artifacts or not isinstance(binding, dict)):
         raise ValueError("saved evidence refs differ from exact PLAN/environment")
     values = binding.get("values")
     if (type(values) is not dict or set(values) != {"profile", "source_evidence", "source_artifact_sha256", "target_sha256"}
@@ -482,7 +482,7 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
         expected_refs = [plan.ref(), evd.environment]
         executor = evd.execution.executor
         if len(evd.refs) == 3 or (evd.check_id == passive_api_hop.CHECK and executor is not None
-                                  and executor.version == passive_api_hop.VERSION):
+                                  and executor.version in passive_api_hop.RECORDED_VERSIONS):
             expected_refs.append(_passive_hop_source_ref(evd, plan, evidence_refs, resolve))
         if (evd.plan != plan.ref() or evd.environment not in plan.inputs.environments
                 or len(evd.refs) != len(expected_refs) or {_key(ref) for ref in evd.refs} != {_key(ref) for ref in expected_refs}):
@@ -533,6 +533,7 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             if side_row.verification_level != res.verification_level:
                 raise ValueError("report verification level differs from pinned result")
             if (res.security_verdict_version != report.security_verdict_version
+                    or res.verdict_version != report.verdict_version
                     or side_row.security_failure_tags != res.security_failure_tags
                     or any(getattr(side_row, axis) != getattr(res.verdicts, axis)
                            for axis in ("security", "functional", "performance"))):
@@ -614,9 +615,12 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             expected_tags = []
             if res.security_verdict_version is not None:
                 current = judge_evidence(check, evd, policy, report.as_of or res.as_of or report.created_at,
-                                         plan=plan, binary_security=True)
+                                         plan=plan, verdict_mode=verdict_mode_of(res))
                 expected["security"] = current.verdicts.security.value
                 expected_tags = current.security_failure_tags
+                if res.verdict_version == VERDICT_V2:
+                    # binary-v2 judges only the security axis.
+                    expected = current.verdicts.model_dump(mode="json")
             if expected != res.verdicts.model_dump(mode="json") or expected_tags != res.security_failure_tags:
                 raise ValueError("pinned result differs from fixed-rule replay")
             row.update(status="PROJECTION_REPLAY_MATCH" if row.get("replay_basis") else "REPLAY_MATCH",

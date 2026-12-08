@@ -34,7 +34,7 @@
 
 - 기준 브랜치: `codex/gua-integration-20261021`.
 - Phase 1 검토 HEAD 및 당시 fetch 후 원격 HEAD: `58b1539a170894ec261c14ee0dac02f286c15a62`.
-- 작업 경로: `LOCAL_HOME/.codex/.chatgpt-projects/g-p-6ad495c4b4b88191a115b83333cdb9c3/gua/.assessment/integration-20261021`.
+- 작업 경로: `C:/Users/dudwh/.codex/.chatgpt-projects/g-p-6ad495c4b4b88191a115b83333cdb9c3/gua/.assessment/integration-20261021`.
 - origin: `https://github.com/dohashelby/gua.git`; 원격 main: `d9e9729116eeb16299247ecb9e7df8ff16d882ec`.
 - 기존 기본 작업 트리는 main이고 `.assessment/`가 미추적이었다. 기존 통합 작업 트리는 깨끗했으므로 그 경로를 사용했다. fetch 후 통합 브랜치 앞섬/뒤짐 `0/0`; `git pull --ff-only`는 `Already up to date.`. 원격 main만을 기준으로 삼지 않았다. 다른 두 작업 트리는 수정하지 않았다.
 - 사용자 추가 참고: [체크리스트와 보완 가이드](https://github.com/mg-princess/serving-security-framework/blob/cdfea2401007091f8e5452d87d4ff2fbfaf1219f/03_체크리스트와_보완가이드.md)의 고정 커밋 `cdfea2401007091f8e5452d87d4ff2fbfaf1219f`. 팀 참조 기준 28개와 최신 CHK 연결·변경 사항은 §14에 정리했다.

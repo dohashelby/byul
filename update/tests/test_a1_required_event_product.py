@@ -20,7 +20,7 @@ from guard.executors.registry import build_executor
 from guard.executors.kubernetes_lifecycle_capture import supervised_source
 from guard.store import Store
 from tests.run_binding_support import for_pack, run_table_toml
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_kubernetes_gateway_observation import ordinary_gateway_record
 from tests.test_kubernetes_request_binding import env,target
 from tests.test_kubernetes_sampling import World as PodWorld
@@ -290,7 +290,7 @@ def test_existing_cli_records_and_exact_refs_preserve_unknown_and_followup_facts
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.normal_control.succeeded is None
     for key in ('required_event_producer_authenticated','required_event_independent_trigger_verified','required_event_scope_complete'):assert e.observations[key].value is False
     assert e.execution.status.value==('COMPLETED' if mode in {'normal','deadline-boundary'} else 'ABORTED')
@@ -341,8 +341,8 @@ def test_configuration_refuses_before_any_io(tmp_path,damage):
     environment,world,values,pack,_=inputs(tmp_path)
     if damage=='lab':world.target['lab']=False;values['observation_target_sha256']=sha256_hex(canonical_json(world.target))
     elif damage=='native032':
-        environment=environment.model_copy(deep=True);environment.engine.version='0.32.0';environment=environment.seal()
-        world.target['environment_ref']=environment.ref().model_dump(mode='json');world.target['observed_version']='0.32.0'
+        environment=environment.model_copy(deep=True);environment.engine.version='0.99.0';environment=environment.seal()
+        world.target['environment_ref']=environment.ref().model_dump(mode='json');world.target['observed_version']='0.99.0'
         values['observation_environment_sha256']=environment.ref().sha256;values['observation_target_sha256']=sha256_hex(canonical_json(world.target))
     elif damage=='target':values['observation_target_sha256']='0'*64
     elif damage=='environment':values['observation_environment_sha256']='0'*64

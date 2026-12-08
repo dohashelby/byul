@@ -352,7 +352,7 @@ def prepare_many(policy_path, selections, output, *, pack, store=None, prebound_
     policy_path = _plain_path(Path(policy_path))
     policy_raw, policy_identity = _read(policy_path, max_bytes=262144)
     policy = Policy.model_validate(strict_json(policy_raw, limit=262144))
-    if (pack.manifest.pack_id != 'PACK-BASELINE' or pack.manifest.revision != 39
+    if (pack.manifest.pack_id != 'PACK-BASELINE' or pack.manifest.revision != 41
             or not policy.hash_ok() or policy.pack != pack.ref() or policy.status != 'CONFIRMED'
             or policy.data_origin == 'EXAMPLE'):
         raise ValueError('MVP_TRANSITION_CONFIRMED_POLICY_REQUIRED')

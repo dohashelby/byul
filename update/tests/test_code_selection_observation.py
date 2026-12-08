@@ -16,7 +16,7 @@ from guard.judges.rule_table import RuleTableJudge
 from guard.models import Evidence, Verdict, load_pack
 from guard.runtime import kubernetes_http
 from guard.runtime.kubernetes_http import INPUT_VALIDATION_PROFILE, ONLINE_INPUT_PROFILE, KubernetesBindingError
-from tests.builders import ROOT, evidence
+from tests.builders import ROOT, assert_security_only, evidence
 from tests.test_kubernetes_input_validation import CHAT, request, transport
 from tools.build_code_selection_pack import derive
 
@@ -37,7 +37,7 @@ def inv(*revisions, present=True, complete=True, marker_revisions=None):
 
 @pytest.mark.parametrize("version,feature,available", [
     ("0.7.0", "native_input", True), ("0.30.0", "native_input", True), ("0.31.0", "native_input", True),
-    ("0.32.0", "native_input", False), ("0.30.0", "online_input", False), ("0.31.0", "online_input", True)])
+    ("0.99.0", "native_input", False), ("0.30.0", "online_input", False), ("0.31.0", "online_input", True)])
 def test_catalog_adds_only_input_validation_for_older_releases(version, feature, available):
     assert engine_profiles.supports("vllm", version, feature) is available
 
@@ -211,7 +211,7 @@ def test_derived_pack_judges_observed_module_selection(code_pack, state, verdict
 
 def test_baseline_pack_is_untouched(code_pack):
     base = load_pack(ROOT / "packs/PACK-BASELINE")
-    assert base.checks["SUP-08"].revision == 5 and base.manifest.revision == 39
+    assert base.checks["SUP-08"].revision == 5 and base.manifest.revision == 41
     assert {k: deepcopy(v.model_dump()) for k, v in base.checks.items() if k != "SUP-08"} == \
            {k: deepcopy(v.model_dump()) for k, v in code_pack.checks.items() if k != "SUP-08"}
 
@@ -281,7 +281,9 @@ def _pipeline(tmp_path, pack, engine):
 def test_pipeline_reports_consumed_revision_as_fail(tmp_path, code_pack, engine, security):
     fake = FakeEngine(**engine)
     evd, result, report = _pipeline(tmp_path, code_pack, fake)
-    assert result.verdicts.security.value == security and result.verdicts.functional.value == "PASS"
+    assert result.verdicts.security.value == security
+    assert ("CONFIRMED_VIOLATION" in result.security_failure_tags) is (security == "FAIL")
+    assert_security_only(result)
     challenge = [b for b in fake.bodies if "mm_processor_kwargs" in b]
     assert challenge == [{**challenge[0], "mm_processor_kwargs": {"code_revision": "refs/pr/1"}}]
     assert all(b["messages"][-1]["content"][1]["image_url"]["url"] == IMAGE for b in fake.bodies)

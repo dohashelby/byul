@@ -201,7 +201,7 @@ def test_helper_decoded_utf8_hash_is_distinct_from_a_raw_wire_hash(inputs):
 
 
 def test_other_engine_version_is_unsupported_before_any_transport(inputs):
-    env,target=inputs;env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.32.0'})}).seal()
+    env,target=inputs;env=env.model_copy(update={'engine':env.engine.model_copy(update={'version':'0.99.0'})}).seal()
     target['environment_ref']=env.ref().model_dump(mode='json')
     def forbidden(*a,**kw):raise AssertionError('UNSUPPORTED_DISPATCH')
     result=capture.capture_validation_error(env,target,_transport_factory=forbidden)

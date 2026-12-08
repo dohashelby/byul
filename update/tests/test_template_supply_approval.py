@@ -14,7 +14,8 @@ from guard.executors.template_validation import TemplateValidationExecutor
 from guard.judges.declared import DeclaredJudge
 from guard.judges.rule_table import RuleTableJudge
 from guard.models import CheckDef, Evidence, Verdict
-from tests.builders import T0, environment, evidence
+from guard.core.failure_reason import failure_reason
+from tests.builders import T0, assert_security_only, environment, evidence
 from tests.test_template_validation import IMAGE, SHA, World, target
 
 
@@ -279,7 +280,7 @@ def test_manual_pass_is_unsupported_while_declared_fail_unknown_survive(tmp_path
     raw["artifacts"] = [{"name": "EXAMPLE-attachment", "path": "EXAMPLE-attachment", "sha256": "e" * 64,
                          "bytes": 1, "collected_at": T0, "collector": "EXAMPLE"}]
     claimed = Evidence.model_validate(raw).seal()
-    out = DeclaredJudge().judge(check, claimed, {}, VALUES)
+    out = DeclaredJudge().judge(check, claimed, {}, {**VALUES, "approved_supply_files": {"chat_template": SHA}})
     assert out.verdicts["security"] == expected
     if claim == "PASS":
         assert any("AUTOMATION_MANUAL_POLICY_UNRESOLVED" in reason for reason in out.reasons)
@@ -312,10 +313,11 @@ def test_static_executor_version_and_no_dynamic_fixture_preview(tmp_path):
 def test_original_checklist_challenges_are_preserved_and_never_claimed_complete():
     original = yaml.safe_load((ROOT / "reference/pack-seeds/PACK-BASELINE-31/checks/SUP-03.yaml").read_text(encoding="utf-8"))
     assert definition().challenge_steps == original["challenge_steps"]
-    assert definition().judge.params["pass_when_all"] == []
-    assert definition().judge.params["fail_when_any"] == []
-    assert definition().policy_params[0].key == "allowed_template_sha256"
-    assert len(definition().policy_params) == 1
+    # PACK-BASELINE@41 (2026-12-04 decision): PASS needs the observed supply scope and the challenge; the only
+    # FAIL is a collected unapproved consumption, which this real API-projection executor never collects.
+    assert {"obs": "supply_exclusion_challenge_detected", "op": "eq", "value": True} in definition().judge.params["pass_when_all"]
+    assert definition().judge.params["fail_when_any"] == [{"obs": "consumed_supply_unapproved", "op": "nonempty"}]
+    assert [p.key for p in definition().policy_params] == ["allowed_template_sha256", "approved_supply_files"]
 
 
 def test_product_pipeline_and_portable_saved_pack_preserve_observation_only_contract(tmp_path, monkeypatch):
@@ -362,7 +364,8 @@ def test_product_pipeline_and_portable_saved_pack_preserve_observation_only_cont
     assert evd.observations["template_consumer_verified"].value is False
     assert evd.normal_control.succeeded is True
     assert evd.challenges and not any(item.attempted for item in evd.challenges)
-    assert result.verdicts.security == Verdict.FAIL and result.verdicts.functional == Verdict.UNKNOWN
+    assert result.verdicts.security == Verdict.FAIL
+    assert_security_only(result)
     assert "NO_PASS_RULE" in result.security_failure_tags
     assert "CONFIRMED_VIOLATION" not in result.security_failure_tags
     assert len(world.calls) == 2
@@ -372,7 +375,9 @@ def test_product_pipeline_and_portable_saved_pack_preserve_observation_only_cont
     assert rpt.official is False and rpt.data_origin.value == "EXAMPLE"
     assert row.selected is True and row.evidence_source == "automated"
     assert row.single.result == result.ref()
-    assert row.single.security == Verdict.FAIL and row.single.functional == Verdict.UNKNOWN
+    assert row.single.security == Verdict.FAIL and row.single.functional is None and row.single.performance is None
+    assert row.single.failure_reason == failure_reason(result.security_failure_tags) and rpt.verdict_version == "binary-v2"
+    assert "NO_PASS_RULE" in row.single.failure_reason.tags
     assert row.single.security_failure_tags == result.security_failure_tags
     original = evd.to_dict()
     report_original = rpt.to_dict()

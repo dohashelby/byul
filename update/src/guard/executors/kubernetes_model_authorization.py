@@ -9,6 +9,7 @@ from guard.collectors.file import load_bounded_json
 from guard.executors.record_time import parse_record_time as _time
 import hashlib
 import re
+import time
 import uuid
 
 from guard.adapters.vllm_model_authorization import project_native
@@ -19,6 +20,9 @@ from .base import record_origin_ceiling
 from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
+from guard.configuration import SHARED_LIFECYCLE_OPTION
+from . import shared_session
+from . import sensor_overlay_target
 
 PROFILE = "kubernetes-model-authorization-observation-v1"
 POLICY_TYPES = {
@@ -100,7 +104,7 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
         # Asset preparation imports application helpers; defer until registry loading is complete.
         from guard.collectors.lifecycle import load_prepared
         try:
-            if set(self.cfg) - {"target", "prepared", "roles", "kubectl_binary", "max_duration_seconds"} or adapter is None:
+            if set(self.cfg) - {"target", "prepared", "roles", "kubectl_binary", "max_duration_seconds", SHARED_LIFECYCLE_OPTION} or adapter is None:
                 raise ValueError
             if set(self.roles()) != {"allowed", "denied"}:
                 raise ValueError
@@ -134,6 +138,7 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
 
     def collect(self, ctx):
         values = ctx.policy_values
+        shared = self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         start, end, grants, retired_models = normalize_policy(values)
         summary = {"profile": PROFILE, "attempts": [], "native": None, "diagnostic_codes": [],
             "fixture": {"profile": PROFILE}, "scope": "one selected base-model alias / declared probe roles",
@@ -144,10 +149,13 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
             "run_id": ctx.cprobe.binding["run_id"], "environment_ref": ctx.env.ref().model_dump(mode="json"),
             "kubernetes": {"context": ctx.cprobe.binding["context"], "engine": ctx.cprobe.binding["engine"]}}
         token = uuid.uuid4().hex
+        overlay = None
         try:
+            # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
+            overlay = sensor_overlay_target.for_reader(ctx.target, ctx.cprobe, summary)
             reader = KubernetesLifecycleReader(native_target, ctx.env, ctx._model_prepared,
                 binary=self.cfg.get("kubectl_binary", "kubectl"), duration=self.cfg.get("max_duration_seconds", 120),
-                runner=self._kubectl_runner)
+                runner=self._kubectl_runner, overlay_qualification=overlay)
             reader.snapshot()
             for slot, role in (("before", "allowed"), ("challenge", "denied"), ("after", "allowed")):
                 if slot == "challenge" and not replies.get("before", {}).get("normal_shape_verified", False):
@@ -192,13 +200,22 @@ class KubernetesModelAuthorizationExecutor(HttpCheckExecutor):
         finally:
             if reader is not None:
                 # Even seal/follow-up failures must not erase already available native metadata.
-                sealed = reader.seal_session()["sealed"]
-                if not sealed: summary["diagnostic_codes"].append("MODEL_SESSION_SEAL_UNVERIFIED")
+                if shared:
+                    # Shared session (decision A): settle past one checkpoint, never seal here.
+                    sealed = False
+                    time.sleep(shared_session.CHECKPOINT_SETTLE_SECONDS)
+                else:
+                    sealed = reader.seal_session()["sealed"]
+                    if not sealed: summary["diagnostic_codes"].append("MODEL_SESSION_SEAL_UNVERIFIED")
                 engine = reader.binding["engine"]
                 packet = capture_session(reader, native_target, container=engine["container"], image=engine["image"],
                     prepared=ctx._model_prepared, owner_identity=reader.owner_identity,
-                    read_file=reader.read_file, image_check=reader.image_check)
-                summary["native"] = {"session_sha256": _digest(ctx._model_prepared["session"]),
+                    read_file=reader.read_file, image_check=reader.image_check, checkpoint=shared)
+                # Any diagnostic code here is already a collection gap.
+                sensor_overlay_target.recheck(overlay, ctx.target, ctx.cprobe, summary)
+                if shared and not shared_session.covered(packet):
+                    summary["diagnostic_codes"].append("MODEL_CHECKPOINT_COVERAGE_UNVERIFIED")
+                summary["native"] = {"session_sha256": _digest(ctx._model_prepared["session"]), "closure_basis": "live_checkpoint" if shared else "seal",
                     "sealed": sealed, "recorded_files_covered": packet["recorded_files_covered"],
                     "live_census_stable": packet["live_census_stable"],
                     "recordings": [{"pid": r["pid"], "start_ticks": r["start_ticks"],

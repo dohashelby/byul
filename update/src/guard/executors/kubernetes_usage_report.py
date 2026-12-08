@@ -72,12 +72,16 @@ def file_metadata(path):
                 child = os.open(name, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=opened[-1][1])
             except FileNotFoundError:
                 return checked_row(dict(path=path, exists=False, readable=True), opened, missing=name)
+            except PermissionError:
+                return dict(row, access='permission_denied')
             opened.append((name, child))
         directory = opened[-1][1]
         try:
             metadata = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             return checked_row(dict(path=path, exists=False, readable=True), opened, missing=parts[-1])
+        except PermissionError:
+            return dict(row, access='permission_denied')
         if not stat.S_ISREG(metadata.st_mode):
             return row
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
@@ -166,6 +170,12 @@ def _local_snapshot_value(value, paths, allow_cache):
             raise ValueError("USAGE_LOCAL_SNAPSHOT_INVALID")
         common = {"path", "exists", "readable"}
         exists, readable = row.get("exists"), row.get("readable")
+        if "access" in row:
+            # The reader's own open/stat of a parent directory failed with EACCES: neither presence nor absence.
+            if (row["access"] != "permission_denied" or exists is not None or readable is not False
+                    or not allow_cache and path == _EFFECTIVE_PATHS["cache-xdg"]):
+                raise ValueError("USAGE_LOCAL_SNAPSHOT_INVALID")
+            common.add("access")
         if not allow_cache and path == _EFFECTIVE_PATHS["cache-xdg"] and (exists is not None or readable is not False):
             raise ValueError("USAGE_LOCAL_SNAPSHOT_INVALID")
         if readable is True:
@@ -198,6 +208,17 @@ def _stable_local_reports(before, after):
         # Losing a prior ancestor also prevents comparing this path.
         stable_files.append(row if chain[:len(prior_chain)] == prior_chain else {**row, "readable": False})
     return new_reports(before, {"files": stable_files})
+
+
+def _fresh_process(settings_stable, before, engine_binding):
+    """Opt-outs present in PID 1's exec-time environment, on the container's first start, unchanged across the check.
+
+    `settings_stable` already means both snapshots were read with the bound Pod/container identity (container id,
+    restart count, start time) verified before and after, with one PID 1 start and the same opt-outs and report root.
+    """
+    restart_count = engine_binding.get("restart_count") if type(engine_binding) is dict else None
+    return bool(settings_stable and before and before["settings"] and all(before["settings"].values())
+                and type(restart_count) is int and restart_count == 0)
 
 
 def _usage_source(ctx):
@@ -473,9 +494,16 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                                and before["report_root"] == after["report_root"])
         if before and after and not settings_stable:
             diagnostics.append("USAGE_PROCESS_OR_SETTINGS_CHANGED")
+        fresh_process = _fresh_process(settings_stable, before, reader.binding["engine"])
         fresh, gaps = _stable_local_reports(before, after) if settings_stable and outcome == "pass" else ([], paths)
         if gaps:
             diagnostics.append("USAGE_LOCAL_PATHS_UNAVAILABLE")
+        # EACCES stays an unverified path; whether it may count as coverage is not decided here.
+        permission_denied = {stage: sorted(sha256_hex(row["path"].encode()) for row in snapshot["files"]
+                                           if row.get("access") == "permission_denied")
+                             for stage, snapshot in (("before", before), ("after", after)) if snapshot is not None}
+        if any(permission_denied.values()):
+            diagnostics.append("USAGE_LOCAL_PATH_PERMISSION_DENIED")
         reader_report = reader.report()
         ctx._usage_local_cleanup = (["USAGE_READER_PARENT_CLEANUP_UNVERIFIED"]
                                     if reader_report.get("parent_cleanup_unverified") else [])
@@ -492,7 +520,7 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         observation_values = {
             "usage_policy_forbidden": (True, True),
             "usage_effective_settings": (settings, settings is not None),
-            "usage_settings_fresh_process": (None, False),
+            "usage_settings_fresh_process": (True, True) if fresh_process else (None, False),
             "usage_new_local_reports": (reports if reports or not gaps else None, bool(reports or not gaps)),
             "usage_sink_receipts": (None, False),
             "usage_send_sensor_available": (False, True),
@@ -503,7 +531,12 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                         for key, (value, collected) in observation_values.items()}
         normal = {"attempted": attempted, "succeeded": outcome == "pass" if attempted else None,
                   "detail": "One fixed inference between local report snapshots."}
-        challenges = [{"step": step, "attempted": False} for step in ctx.check.challenge_steps]
+        # Steps in pack order: PID 1 opt-out/start read, the one inference, send observation (no sensor here).
+        performed = (before is not None, attempted, False)
+        steps = ctx.check.challenge_steps
+        challenges = [{"step": step, "attempted": len(steps) == len(performed) and performed[index],
+                       **({"observations": {"send_observation_available": False}} if index == 2 else {})}
+                      for index, step in enumerate(steps)]
         summary = {"profile": SILENCE_PROFILE, "local_observation_only": True, "target_sha256": transport.target_sha256,
                    "diagnostic_codes": diagnostics, "owner_and_optouts_stable": settings_stable,
                    "effective_report_path_observed": effective_verified,
@@ -517,7 +550,9 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                    "local_snapshot_presence": {
                        stage: {sha256_hex(row["path"].encode()): row["exists"] for row in snapshot["files"]}
                        for stage, snapshot in (("before", before), ("after", after)) if snapshot is not None},
-                   "send_observation_available": False, "fresh_process_verified": False, "settings_subject": "engine-container-pid-1",
+                   "local_snapshot_permission_denied": permission_denied,
+                   "send_observation_available": False, "fresh_process_verified": fresh_process,
+                   "settings_subject": "engine-container-pid-1",
                    "fixture": {"profile": SILENCE_PROFILE, "scope": "owned-local-report-files-and-one-normal-inference",
                                "reader_sha256": sha256_hex(_LOCAL_READER.encode()),
                                "probe_source_sha256": transport.source_sha256}}

@@ -15,6 +15,7 @@ import re
 from guard.automation_policy import (string_list, validate_log_integrity_policy,
                                      validate_request_binding_policy, validate_template_policy)
 from guard.configuration import (GATEWAY_RECORD_SNAPSHOT_OPTION, KUBERNETES_BOUND_CHECK_OPTIONS,
+                                 REVIEWED_PREPARED_CASES, REVIEW_ALL_SELECTED,
                                  UPDATE_CHECK_OUTSIDE_SCOPE, for_check)
 from guard.core.select import check_policy_value
 from guard.executors import ipc_trust_scope, log_collection_gap, passive_api_hop, registry, request_field_probe, run_binding
@@ -52,6 +53,26 @@ _COMMON_LIMIT = (
     "Static guidance only: support is not a verdict, observed identity or completed challenge. "
     "EVD COMPLETED/MEASURED alone does not establish challenge coverage or PASS."
 )
+
+REVIEWED_DEFERRED_CASES = {"LIF-10", "OBS-01", "PLT-12"}
+
+
+def validate_reviewed_declared_policy(check, values):
+    """Validate the supplied POL for a reviewed candidate whose target does not yet exist."""
+    from guard.executors import credential_copy_contract, kubernetes_request_termination, observation_contract
+
+    validators = {"LIF-10": kubernetes_request_termination.validate_declared_policy,
+                  "OBS-01": observation_contract.validate_declared_policy,
+                  "PLT-12": credential_copy_contract.validate_declared_policy}
+    if type(values) is not dict:
+        raise ValueError("REVIEWED_DECLARED_POLICY_INVALID")
+    if set(values) & run_binding.owned_keys(check):
+        raise ValueError("RUN_BINDING_BELONGS_TO_EXECUTION")
+    if set(values) != {param.key for param in check.policy_params}:
+        raise ValueError("REVIEWED_DECLARED_POLICY_INVALID")
+    validators[check.id](values)
+    if check.id == "PLT-12" and not values[credential_copy_contract.DECISION_KEY]:
+        raise ValueError("COPY_RECORD_SNAPSHOT_POLICY_UNVERIFIED")
 
 
 def _policy_shape(check, values, *, kubernetes_template=False):
@@ -155,6 +176,8 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
         values = policy.values.get(check_id, {})
         try:
             _policy_shape(check, values, kubernetes_template=kube_template)
+            if kube and check_id in REVIEWED_DEFERRED_CASES and cfg.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+                validate_reviewed_declared_policy(check, values)
         except (ValueError, TypeError):
             row["policy_valid"] = False
             row["reasons"].append("required policy values are missing or malformed; support cannot be determined")
@@ -187,8 +210,19 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
             row["reasons"].append("CHECK_CONFIG_INVALID")
             continue
         executor_cfg = check_cfg.get(executor, {})
+        if kube and check_id in REVIEWED_PREPARED_CASES and cfg.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+            row["scope"] = "one owned request disconnect with ordinary controls and a prepared native recording"
+            row["profile_available"] = True
+            row["reasons"].append("requires the exact target and prepared recording for this side")
+            continue
+        if kube and check_id == "OBS-11" and cfg.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+            row["scope"] = "read-only collection status for the current owned probe Pod and selected record session"
+            row["profile_available"] = True
+            row["reasons"].append("requires a current owned status record for this side and session")
+            row["limitations"].append("producer authentication and independent event verification require separate evidence")
+            continue
         if kube and check_id in {'OBS-01', 'OBS-02', 'PLT-02', 'PLT-07', 'PLT-12', 'LIF-01', 'LIF-03', 'LIF-04',
-                                 'REQ-09', 'REQ-10', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12'}:
+                                 'REQ-08', 'REQ-09', 'REQ-10', 'REQ-19', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12'}:
             effective = executor_cfg
             setting = KUBERNETES_BOUND_CHECK_OPTIONS[check_id]
             if type(effective) is dict and effective.get(setting) is True:
@@ -230,9 +264,19 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
                 elif check_id == 'LIF-04':
                     row["scope"] = "ordinary stream framing and fixed owned container memory observations"
                     row["limitations"].append("bounded normal stream only; backpressure, debug behavior and release stay unverified")
+                elif check_id == 'REQ-08':
+                    row["scope"] = ("owned tokenization and the ordinary chat control before and after each declared "
+                                    "reused token field, frontend HTTP only")
+                    row["limitations"].append("rejection, renderer branch and native consumption stay unverified; "
+                                              "every trial stays accepted_unverified")
                 elif check_id == 'REQ-09':
                     row["scope"] = "owned tokenization and one ordinary completion using the returned token IDs"
                     row["limitations"].append("rejection boundaries and native processor consumption stay unverified")
+                elif check_id == 'REQ-19':
+                    row["scope"] = ("owned tokenization and repeated ordinary completions at fixed valid prompt "
+                                    "lengths, API-reported counts only")
+                    row["limitations"].append("active kernel, buffer bounds, initialization, boundary variants and "
+                                              "a reference-output control stay unverified")
                 elif check_id == 'REQ-20':
                     row["scope"] = "source-checked ordinary CUDA graph capture completion in the owned startup log"
                     row["limitations"].append("capture inputs, replay, output use and buffer lifetime require separate observations")

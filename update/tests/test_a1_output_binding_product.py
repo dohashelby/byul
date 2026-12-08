@@ -15,7 +15,7 @@ from guard.models import canonical_json,load_pack,sha256_hex,utcnow
 from guard.runtime import kubernetes_http as http
 from guard.executors.session_seal import SESSION_SEALER
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -119,7 +119,7 @@ def test_product11_output_binding_and_exact_ref_roundtrip(tmp_path,group,native_
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     for key in ('late_delivery_verified','automatic_retry_verified','request_attempt_scope_complete'):assert e.observations[key].value is False
     output_events=e.observations['request_attempt_output_events'].value
     if mode=='normal':

@@ -19,7 +19,7 @@ from guard.runtime import kubernetes_http as http
 from guard.runtime.kubernetes_rank_failure import KubernetesRankFailureHTTP,SLOTS
 from guard.runtime.bounded import capture_pipes
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, dummy_ref, policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, dummy_ref, policy,T0
 from tests.test_a1_kubernetes_model_authorization_product import World as BaseWorld
 from tests.test_a1_rank_failure_sensor import make_world,invoke,REPO
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -92,7 +92,7 @@ class NormalWorld(World):
 
 def inputs(tmp_path,group,target,mode,*,world_type=World,release=None):
     environment=group.env.model_copy(deep=True);environment.model.id='EXAMPLE-model';environment.model.revision='EXAMPLE-revision'
-    if mode=='version032':environment.engine.version='0.32.0'
+    if mode=='version032':environment.engine.version='0.99.0'
     target=deepcopy(target)
     observer_kwargs=None
     profile,schema,commit=sensor.PROFILE,sensor.SCHEMA,sensor.COMMIT
@@ -154,7 +154,7 @@ def test_registered_cli_selected_mp_facts_four_missing_faults_and_exact_refs(tmp
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.normal_control.succeeded is None
     flags=('rank_producer_authenticated','rank_normal_all_ranks_verified','rank_upper_client_receipt_verified','rank_scope_complete')
     if mode in {'actual-lab-false','version032'}:

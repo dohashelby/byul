@@ -28,11 +28,13 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, GATEWAY_RECORD_SNA
                                  INSTALLED_PLUGIN_INVENTORY_OPTION, KUBERNETES_BOUND_CHECK_OPTIONS,
                                  NORMAL_COMPILE_CACHE_OPTION,
                                  NORMAL_FILE_READS_OPTION, NORMAL_GRAPH_CAPTURE_OPTION,
+                                 NORMAL_KERNEL_SHAPE_OPTION, normal_kernel_shape_requested,
                                  NORMAL_REQUEST_LATENCY_OPTION,
                                  NORMAL_SAFETENSORS_READER_OPTION,
                                  NORMAL_SERVING_READINESS_OPTION,
                                  NORMAL_STARTUP_LOAD_OPTION,
                                  NORMAL_TOKEN_INPUT_OPTION,
+                                 NORMAL_REUSED_TOKEN_OPTION, normal_reused_token_requested,
                                  SUP05_PREPARATION_RECEIPT,
                                  bounded_metadata_scopes, cilium_egress_status_requested, collection_status_snapshot_requested,
                                  for_check, merge_config,
@@ -278,11 +280,13 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
            or normal_compile_cache_requested(raw)
            or normal_file_reads_requested(raw)
            or normal_graph_capture_requested(raw)
+           or normal_kernel_shape_requested(raw)
            or normal_safetensors_reader_requested(raw)
            or normal_request_latency_requested(raw)
            or normal_serving_readiness_requested(raw)
            or normal_startup_load_requested(raw)
            or normal_token_input_requested(raw)
+           or normal_reused_token_requested(raw)
            or retry_record_snapshot_requested(raw) for raw in side_configs.values()):
         bounded_metadata_scopes(side_configs.values(), pack, allowed)
     passive_hop = check.id == passive_api_hop.CHECK and passive_api_hop.validate_scope(
@@ -395,6 +399,7 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
                          or type(cfg.get('route_target')) is not str or not cfg['route_target']):
         raise ValueError('MVP_ROUTE_TARGET_REFERENCE_SCOPE_INVALID')
     normal_graph_capture = check.id == 'REQ-20' and cfg.get(NORMAL_GRAPH_CAPTURE_OPTION) is True
+    normal_kernel_shape = check.id == 'REQ-19' and cfg.get(NORMAL_KERNEL_SHAPE_OPTION) is True
     normal_safetensors_reader = check.id == 'SUP-12' and cfg.get(NORMAL_SAFETENSORS_READER_OPTION) is True
     normal_compile_cache = check.id == 'SUP-07' and cfg.get(NORMAL_COMPILE_CACHE_OPTION) is True
     normal_startup_load = check.id == 'LIF-01' and cfg.get(NORMAL_STARTUP_LOAD_OPTION) is True
@@ -403,6 +408,7 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
     normal_request_latency = check.id == 'LIF-03' and cfg.get(NORMAL_REQUEST_LATENCY_OPTION) is True
     normal_serving_readiness = check.id == 'OBS-02' and cfg.get(NORMAL_SERVING_READINESS_OPTION) is True
     normal_token_input = check.id == 'REQ-09' and cfg.get(NORMAL_TOKEN_INPUT_OPTION) is True
+    normal_reused_token = check.id == 'REQ-08' and cfg.get(NORMAL_REUSED_TOKEN_OPTION) is True
     target = cfg['normal']['target'] if normal_file_reads else cfg.get('target')
     if 'target' in source:
         other_targets = {'generations', 'native_route', 'challenge', 'target' if normal_file_reads else 'normal'}
@@ -526,6 +532,14 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
             normal_graph_capture_transport(target_data, env, duration=1)
         except (KubernetesBindingError, ValueError):
             raise ValueError('NORMAL_GRAPH_CAPTURE_TARGET_UNAVAILABLE') from None
+    if normal_kernel_shape:
+        from guard.executors.kubernetes_normal_kernel_shape import LENGTHS
+        try:
+            model_window, _, _ = normal_input_transports(target_data, env, duration=1)
+            if max(LENGTHS) + 1 > model_window:
+                raise ValueError
+        except (KubernetesBindingError, ValueError):
+            raise ValueError('NORMAL_KERNEL_SHAPE_TARGET_UNAVAILABLE') from None
     if installed_plugin_inventory:
         try:
             installed_plugin_inventory_transport(target_data, env, duration=1)
@@ -546,6 +560,11 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
             normal_input_transports(target_data, env, duration=1)
         except (KubernetesBindingError, ValueError):
             raise ValueError('NORMAL_TOKEN_INPUT_TARGET_UNAVAILABLE') from None
+    if normal_reused_token:
+        try:
+            normal_input_transports(target_data, env, duration=1)
+        except (KubernetesBindingError, ValueError):
+            raise ValueError('NORMAL_REUSED_TOKEN_TARGET_UNAVAILABLE') from None
     if passive_hop:
         passive_api_hop.validate_policy(check, values)
         passive_api_hop.validate_target(target_data, env)
@@ -677,10 +696,17 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
         if normal_graph_capture and prebound_kubernetes and check.executor == 'engine_sensor':
             executor.prepared_normal_graph_capture(check, env, effective,
                                                    expected_target_sha256=sha256_hex(canonical_json(target_data)))
+        if normal_kernel_shape and prebound_kubernetes and check.executor == 'engine_sensor':
+            executor.prepared_normal_kernel_shape(check, env, effective,
+                                                  expected_target_sha256=sha256_hex(canonical_json(target_data)))
         if (normal_token_input and prebound_kubernetes and check.executor == 'input_validation'
                 and getattr(check, 'collection_profile', None) == INPUT_MATRIX):
             executor.prepared_normal_token_input(check, env, effective,
                                                  expected_target_sha256=sha256_hex(canonical_json(target_data)))
+        if (normal_reused_token and prebound_kubernetes and check.executor == 'input_validation'
+                and getattr(check, 'collection_profile', None) == REUSED_MATRIX):
+            executor.prepared_normal_reused_token(check, env, effective,
+                                                  expected_target_sha256=sha256_hex(canonical_json(target_data)))
         if normal_sampling or normal_stream:
             expected = sha256_hex(canonical_json(target_data))
             if normal_sampling:
@@ -710,7 +736,7 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
                                               expected_target_sha256=sha256_hex(canonical_json(target_data)))
         if gateway_response:
             executor.prepared_gateway(env, expected_target_sha256=sha256_hex(canonical_json(target_data)))
-    if requires_native_matrix and not normal_token_input:
+    if requires_native_matrix and not (normal_token_input or normal_reused_token):
         _check_native_prepared(cfg.get('native_input_capture'), target_data, env)
     for role, identity in identities.items():
         path = source[role]['path']
@@ -745,6 +771,7 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
             **({NORMAL_FILE_READS_OPTION: True} if normal_file_reads else {}),
             **({'sup05_normal_preparation': sup05_normal_preparation} if sup05_normal_preparation is not None else {}),
             **({NORMAL_GRAPH_CAPTURE_OPTION: True} if normal_graph_capture else {}),
+            **({NORMAL_KERNEL_SHAPE_OPTION: True} if normal_kernel_shape else {}),
             **({NORMAL_SAFETENSORS_READER_OPTION: True} if normal_safetensors_reader else {}),
             **({NORMAL_COMPILE_CACHE_OPTION: True} if normal_compile_cache else {}),
             **({NORMAL_STARTUP_LOAD_OPTION: True} if normal_startup_load else {}),
@@ -752,7 +779,8 @@ def _inspect(source, check, pack, issued_at, redeployment_identities, *, sup05_n
             **({INSTALLED_PLUGIN_INVENTORY_OPTION: True} if installed_plugin_inventory else {}),
             **({NORMAL_REQUEST_LATENCY_OPTION: True} if normal_request_latency else {}),
             **({NORMAL_SERVING_READINESS_OPTION: True} if normal_serving_readiness else {}),
-            **({NORMAL_TOKEN_INPUT_OPTION: True} if normal_token_input else {})}
+            **({NORMAL_TOKEN_INPUT_OPTION: True} if normal_token_input else {}),
+            **({NORMAL_REUSED_TOKEN_OPTION: True} if normal_reused_token else {})}
 
 
 def audit(index_file, *, pack=None, issued_at=None, side=None, sup05_normal_preparations=None, expected_record_inputs=None):
@@ -813,7 +841,7 @@ def audit(index_file, *, pack=None, issued_at=None, side=None, sup05_normal_prep
                         sup05_normal_preparation=preparation, expected_record_inputs=record_inputs))
                 except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
                     row['blocking_codes'] = [_code(error)]
-            if requires_native_matrix and not row.get(NORMAL_TOKEN_INPUT_OPTION):
+            if requires_native_matrix and not (row.get(NORMAL_TOKEN_INPUT_OPTION) or row.get(NORMAL_REUSED_TOKEN_OPTION)):
                 row['blocking_codes'].extend(_native_matrix_blockers(expected, collection_profile))
             if not implementations:
                 row['blocking_codes'].append('CURRENT_EXECUTOR_UNAVAILABLE')

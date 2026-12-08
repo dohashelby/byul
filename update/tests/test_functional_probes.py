@@ -92,4 +92,4 @@ def test_direct_security_pass_withheld_but_independent_violation_kept_if_inferen
     assert res.verdicts.security == Verdict.FAIL
     assert 'CONDITIONS_UNMET' in res.security_failure_tags
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) is exposed
-    assert res.verdicts.functional.value == "UNKNOWN"
+    assert res.verdicts.functional is None  # binary-v2 does not judge the functional axis

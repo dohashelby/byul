@@ -161,7 +161,9 @@ def test_empty_projection_registry_cannot_borrow_native_sdk_registration(tmp_pat
     selected,=json.loads(projection.PROFILES.read_bytes())['profiles']
     status=qualification.status(selected['engine'],selected['version'],selected['image'])
     assert not status['registered']and not status['full_check_scope_qualified']and not status['whole69_complete']
-    assert native.producer()['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6'
+    # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
+    # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
+    assert native.producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
 
 
 @pytest.mark.parametrize('damage',[None,'normal','source','scope','whole69','dependency','hash','duplicate','extra-field'])

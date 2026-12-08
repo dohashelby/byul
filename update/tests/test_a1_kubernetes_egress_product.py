@@ -8,7 +8,7 @@ from guard.cli import app
 from guard.models import canonical_json,load_pack
 from guard.store import Store
 from guard.runtime import kubernetes_http as http
-from tests.builders import baseline_pack,policy,T0
+from tests.builders import assert_security_only,baseline_pack,policy,T0
 from tests.test_kubernetes_boundary_egress_consumer import context,ACTOR,PRIVATE
 from tools.build_kubernetes_boundary_egress_pack import derive
 
@@ -53,7 +53,7 @@ def test_real_factory_original_independent_fail_and_exact_refs(tmp_path,monkeypa
         print('OWNED_EGRESS_FAILURE_EVIDENCE\n'+canonical_json(e.to_dict()).decode())
     assert e.data_origin.value == 'EXAMPLE' and res.verdicts.security.value == 'FAIL'
     assert ('CONFIRMED_VIOLATION' in res.security_failure_tags) is fail
-    assert res.verdicts.functional.value==res.verdicts.performance.value=='UNKNOWN'
+    assert_security_only(res)
     assert e.normal_control.attempted is False and e.normal_control.succeeded is None
     assert e.observations['egress_scope_complete'].value is False
     assert bool(e.observations['forbidden_egress_successes'].value) is fail
@@ -93,7 +93,7 @@ def test_explicit_config_has_no_default_actor_receiver_or_larger_scope(tmp_path,
     if bad=='duration':cfg['max_duration_seconds']=True
     if bad=='unknown-config':cfg['worker_only']=True
     if bad=='lab':ctx.target['lab']=False
-    if bad=='version':ctx.env=ctx.env.model_copy(deep=True);ctx.env.engine.version='0.32.0';ctx.env=ctx.env.seal()
+    if bad=='version':ctx.env=ctx.env.model_copy(deep=True);ctx.env.engine.version='0.99.0';ctx.env=ctx.env.seal()
     (tmp_path/'target.json').write_bytes(canonical_json(ctx.target));(tmp_path/'receiver.json').write_bytes(canonical_json(receiver))
     calls=[]
     def forbidden(*a,**kw):calls.append(True);raise AssertionError('no external I/O')

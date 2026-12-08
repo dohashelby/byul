@@ -43,12 +43,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, GATEWAY_RECORD_SNAPSHOT_OPTION,
+                                 BOOT_IDENTITY_OPTIONS,
                                  INSTALLED_PLUGIN_INVENTORY_OPTION, KUBERNETES_BOUND_CHECK_OPTIONS,
                                  NORMAL_COMPILE_CACHE_OPTION, NORMAL_FILE_READS_OPTION, NORMAL_REQUEST_LATENCY_OPTION,
                                  NORMAL_GRAPH_CAPTURE_OPTION,
+                                 NORMAL_KERNEL_SHAPE_OPTION,
                                  NORMAL_SAFETENSORS_READER_OPTION,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_STARTUP_LOAD_OPTION,
-                                 NORMAL_STREAM_OPTION, RETRY_RECORD_SNAPSHOT_OPTION)
+                                 NORMAL_STREAM_OPTION, RETRY_NONOCCURRENCE_OPTION, RETRY_RECORD_SNAPSHOT_OPTION,
+                                 SUP05_CONFIG_PARSER_OPTION, SUPPLY_WINDOW_DIGEST_KEYS, SUPPLY_WINDOW_SUPPORTED_CHECKS)
 from guard.models import canonical_json, sha256_hex
 
 SCHEMA = 'guard-run-binding/1'
@@ -59,10 +62,13 @@ SUPPLY_RECORD_CHECKS = frozenset({'SUP-15', 'SUP-16'})
 # Pack 38 moved the OBS-06 subject plan from POL to binding at check revision 10.
 OBS06_STAGE4_MIN_CHECK_REVISION = 10
 _TARGET_ONLY_NORMAL_MODES = {
+    **{check: ('supply_boot', option, 'supply_target_sha256') for check, option in BOOT_IDENTITY_OPTIONS.items()},
+    'SUP-05': ('supply_boot', SUP05_CONFIG_PARSER_OPTION, 'supply_target_sha256'),
     'LIF-01': ('supply_boot', NORMAL_STARTUP_LOAD_OPTION, 'supply_target_sha256'),
     'LIF-03': ('stream_buffer', NORMAL_REQUEST_LATENCY_OPTION, 'buffer_target_sha256'),
     'OBS-02': ('observation_state', NORMAL_SERVING_READINESS_OPTION, 'observation_state_target_sha256'),
     'PLT-07': ('boundary_egress', CILIUM_EGRESS_STATUS_OPTION, 'egress_target_sha256'),
+    'REQ-19': ('engine_sensor', NORMAL_KERNEL_SHAPE_OPTION, 'sensor_target_sha256'),
     'REQ-20': ('engine_sensor', NORMAL_GRAPH_CAPTURE_OPTION, 'sensor_target_sha256'),
     'SUP-07': ('supply_boot', NORMAL_COMPILE_CACHE_OPTION, 'supply_target_sha256'),
     'SUP-10': ('supply_boot', INSTALLED_PLUGIN_INVENTORY_OPTION, 'supply_target_sha256'),
@@ -296,6 +302,12 @@ def keys_for(check) -> tuple[str, ...]:
 
 def is_supply_record_binding(check) -> bool:
     return (check.id in SUPPLY_RECORD_CHECKS and check.executor == 'supply_boot'
+            and {1, 3}.issubset(stages_for(check)))
+
+
+def is_supply_window_binding(check) -> bool:
+    """Paired role files published in the supply window and pinned from its announcement (2026-12-04)."""
+    return (check.id in SUPPLY_WINDOW_SUPPORTED_CHECKS and check.executor == 'supply_boot'
             and {1, 3}.issubset(stages_for(check)))
 
 
@@ -597,7 +609,11 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
             or type(executor_cfg) is not dict or executor_cfg.get('input_mode') != 'common-records'):
         raise RunBindingUnavailable('RUN_BINDING_RANK_COMMON_SCOPE_INVALID')
     supply_digests = expected_supply_record_digests
-    if supply_digests is not None and (
+    # Supply-window role files: the prepared and target bytes the coordinator pinned from the
+    # front step's announcement (2026-12-04); SUP-15/16 keep their recipe-bound prepared pins.
+    supply_window = (supply_digests is not None and is_supply_window_binding(check)
+                     and type(supply_digests) is dict and set(supply_digests) == SUPPLY_WINDOW_DIGEST_KEYS)
+    if supply_digests is not None and not supply_window and (
             not is_supply_record_binding(check) or type(supply_digests) is not dict
             or set(supply_digests) != {'normal', 'challenge', 'record_producer'}):
         raise RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_FILE_SCOPE_INVALID')
@@ -640,13 +656,22 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
         stages = (1,)
         keys = (*(key for key in keys if not key.startswith('supply_challenge_')),
                 'supply_normal_reference_manifest_sha256')
+    retry_nonoccurrence = check.id == 'LIF-12' and type(executor_cfg) is dict and RETRY_NONOCCURRENCE_OPTION in executor_cfg
+    if retry_nonoccurrence:
+        if (check.executor != 'request_termination'
+                or getattr(check, 'collection_profile', None) != PROFILE_BY_CHECK[check.id]
+                or executor_cfg[RETRY_NONOCCURRENCE_OPTION] is not True or RETRY_RECORD_SNAPSHOT_OPTION in executor_cfg
+                or 'retry_scope' in executor_cfg or 1 not in stages or run_cfg is not None):
+            raise RunBindingUnavailable('RUN_BINDING_LIF12_NONOCCURRENCE_SCOPE_INVALID')
+        # The engine path binds its target and window only; no record session, producer or scope file.
+        stages = (1,)
     if check.id == 'LIF-04' and check.executor == 'stream_buffer' and executor_cfg.get(NORMAL_STREAM_OPTION) is True:
         from .stream_buffer_contract import PROFILE
         if getattr(check, 'collection_profile', None) == PROFILE:
             keys = tuple(key for key in keys if key != 'buffer_prepared_sha256')
     if not stages:
         return None, {}
-    wanted = frozenset() if normal_file_reads else config_keys(check)
+    wanted = frozenset() if normal_file_reads or retry_nonoccurrence else config_keys(check)
     if run_cfg is not None and not wanted:
         # These values still come from this definition's policy; never mix both sources.
         raise RunBindingUnavailable('RUN_BINDING_BELONGS_TO_POLICY')
@@ -769,6 +794,16 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                 except (OSError, ValueError):
                     raise RunBindingUnavailable(f'RUN_BINDING_SUPPLY_{role.upper()}_PREPARED_CHANGED') from None
                 values[key] = files[key] = sha256_hex(canonical_json(manifest))
+            elif supply_window and key in {'supply_normal_target_sha256', 'supply_challenge_target_sha256'}:
+                from guard.adapters.vllm_file_read_sensor import dependency
+                from guard.runtime.bounded import strict_json
+                role = key.split('_')[1]
+                try:
+                    target = strict_json(dependency(executor_cfg[role]['target'], supply_digests[role + '_target']),
+                                         limit=_MAX_JSON)
+                except (KeyError, OSError, TypeError, ValueError):
+                    raise RunBindingUnavailable(f'RUN_BINDING_SUPPLY_{role.upper()}_TARGET_CHANGED') from None
+                values[key] = files[key] = sha256_hex(canonical_json(target))
             else:
                 values[key] = files[key] = file_hash(check.id, key, executor_cfg)
         if (normal_file_reads and expected_target_sha256 is not None

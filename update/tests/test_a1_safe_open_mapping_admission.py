@@ -49,7 +49,7 @@ def test_target_and_model_generation_gate_before_any_probe(tmp_path,group,native
     prepared=load_prepared(tmp_path/'assets/manifest.json');other=env.model_copy(deep=True);selected=deepcopy(target)
     if changed=='env':other.id='ENV-OTHER'
     elif changed=='target':selected['kubernetes']['engine']['pod_uid']='EXAMPLE-other-generation'
-    elif changed=='version':other.engine.version='0.32.0'
+    elif changed=='version':other.engine.version='0.99.0'
     else:setattr(other.model,{'model':'id','revision':'revision','inventory':'inventory_sha256'}[changed],'f'*64)
     other=other.seal()
     with pytest.raises(KubernetesCaptureError if changed=='version' else ValueError):

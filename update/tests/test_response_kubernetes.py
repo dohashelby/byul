@@ -12,7 +12,7 @@ from guard.executors import registry
 from guard.executors.response_error_contract import observe_error_response
 from guard.models import DataOrigin, Policy
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure
 from tests.test_kubernetes_request_binding import env, target
 from tools import b2_response_kubernetes as producer
 
@@ -84,7 +84,7 @@ def test_allowed_error_remains_partial_unknown_and_exact_ref_restore(tmp_path, i
     assert calls[0][2]['forbidden_contexts'] is None and calls[0][2]['binary'] == 'kubectl'
     assert summary['collector_status'] == 'completed' and summary['execution_status'] == 'ABORTED'
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional.value == 'UNKNOWN'
+    assert_security_only(result)
     assert evidence.data_origin == DataOrigin.EXAMPLE and evidence.normal_control.succeeded
     assert evidence.observations['response_coverage_complete'].value is False
     for key in ('error_fields_seen', 'response_fields_seen', 'response_options_returned',
@@ -307,7 +307,7 @@ def test_unsupported_capability_keeps_zero_request_metadata_without_api_identity
 
 def test_unsupported_engine_version_cannot_promote_error_facts(tmp_path, inputs):
     args = list(inputs)
-    engine = args[0].engine.model_copy(update={'version': '0.32.0'})
+    engine = args[0].engine.model_copy(update={'version': '0.99.0'})
     args[0] = args[0].model_copy(update={'engine': engine}).seal()
     args[3] = target(args[0])
     _, _, _, evidence, result = run(tmp_path, args, error_record(args, violation=True))

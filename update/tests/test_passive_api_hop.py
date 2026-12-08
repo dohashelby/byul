@@ -18,7 +18,7 @@ from guard.models import DataOrigin, ExecStatus, Side, canonical_json, load_pack
 from guard.models.objects import Operator
 from guard.runtime.kubernetes_http import KubernetesHTTP
 from guard.store import Store
-from tests.builders import T0, assert_unconfirmed_security_failure, policy
+from tests.builders import T0, policy
 from tests.test_kubernetes_process_consumers import PERMISSION_VALUES, PRIVATE, ProcessWorld
 from tests.test_model_preparation_integration import full_inputs
 from tests.update_builders import GPU_RUNTIME
@@ -108,12 +108,41 @@ def test_sealed_product_control_projects_one_hop_without_new_calls(original):
     assert row['original_source_data_origin'] == 'EXAMPLE'
     assert row['source_evidence'] == source.ref().model_dump(mode='json')
     assert row['source_artifact_sha256'] == source.artifacts[0].sha256
-    assert row['global_plaintext_forbidden'] and not row['hop_policy_adjudicated']
-    assert not projected['forbidden_plaintext_successes']['collected']
+    assert row['global_plaintext_forbidden'] and row['hop_policy_adjudicated']
+    assert not row['deployed_caller_path_verified']
+    # The verified plain-HTTP 200 under the explicit prohibition is the pack's violation.
+    assert projected['forbidden_plaintext_successes'] == {'value': ['owned_kubernetes_direct_api_plaintext'],
+                                                          'collected': True}
     assert not projected['api_transport_scope_complete']['value']
     assert len(world.packets) == world.process_reads == 1
     body = json.dumps(projected)
     assert scope['target']['engine']['trusted_url'] not in body and PRIVATE not in body
+
+
+def test_only_the_explicit_policy_value_decides_the_verified_hop():
+    """No default prohibition; an allowed plaintext hop never becomes a PASS or a violation."""
+    assert subject.forbidden_plaintext_successes(True) == ['owned_kubernetes_direct_api_plaintext']
+    assert subject.forbidden_plaintext_successes(False) == []
+    for value in (None, 1, 'true'):
+        with pytest.raises(subject.PassiveApiHopUnavailable, match='PASSIVE_API_HOP_POLICY_UNVERIFIED'):
+            subject.forbidden_plaintext_successes(value)
+
+
+def test_allowed_plaintext_hop_is_not_a_violation_and_not_a_pass(original):
+    store, source, scope, _ = original
+    check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['PLT-08']
+    draft = subject.draft_passive_api_hop(Store.read_only(store.root), **scope)
+    pol = store.resolve(store.resolve(scope['plan_ref']).inputs.policy)
+    allowed = pol.model_copy(update={'revision': pol.revision + 1,
+                                     'values': {**pol.values, 'PLT-08': {'plaintext_forbidden': False}}}).seal()
+    recorded = draft.observations['forbidden_plaintext_successes']
+    allowed_hop = recorded.model_copy(update={'value': subject.forbidden_plaintext_successes(False)})
+    observations = {**draft.observations, 'forbidden_plaintext_successes': allowed_hop}
+    projected = source.model_copy(update={'check_id': 'PLT-08', 'normal_control': draft.normal_control,
+                                         'observations': observations, 'challenges': [], 'artifacts': []}).seal()
+    result = judge_evidence(check, projected, allowed, T0, binary_security=True)
+    assert result.verdicts.security.value == 'FAIL'
+    assert 'CONFIRMED_VIOLATION' not in result.security_failure_tags
 
 
 @pytest.mark.parametrize('mutation', ['attempt', 'side', 'ref', 'target', 'artifact', 'symlink'])
@@ -163,6 +192,30 @@ def test_even_sealed_original_requires_consistent_bound_control_metadata(origina
         subject.read_passive_api_hop(Store.read_only(store.root), **scope)
 
 
+@pytest.mark.parametrize('mutation', ['missing', 'duplicate', 'wrong-route', 'outcome'])
+def test_passive_hop_requires_the_persisted_functional_receipt(original, mutation):
+    store, source, scope, world = original
+    old, = source.artifacts
+    rows = [json.loads(line) for line in (store.root / old.path).read_bytes().splitlines()]
+    index, = (i for i, row in enumerate(rows) if row.get('via') == 'functional-engine')
+    if mutation == 'missing':
+        del rows[index]
+    elif mutation == 'duplicate':
+        rows.insert(index, rows[index].copy())
+    elif mutation == 'wrong-route':
+        rows[index]['route'] = 'POST /v1/chat/completions'
+    else:
+        rows[index]['outcome'] = 503
+    # A valid seal does not establish agreement between the receipt and summary.
+    artifact = store.put_artifact(b'\n'.join(canonical_json(row) for row in rows) + b'\n')
+    updated = old.model_copy(update={'path': artifact.path, 'sha256': artifact.sha256, 'bytes': artifact.bytes})
+    alternate = source.model_copy(update={'revision': source.revision + 1, 'artifacts': [updated]}).seal()
+    store.put(alternate)
+    with pytest.raises(subject.PassiveApiHopUnavailable, match='PASSIVE_API_HOP_ARTIFACT_UNVERIFIED'):
+        subject.read_passive_api_hop(Store.read_only(store.root), **{**scope, 'source_ref': alternate.ref()})
+    assert len(world.packets) == world.process_reads == 1
+
+
 def test_passive_draft_inherits_both_sides_and_never_runs_a_normal_control(paired_original):
     check = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE').checks['PLT-08']
     _, baseline, baseline_scope, _ = paired_original[Side.baseline]
@@ -180,14 +233,14 @@ def test_passive_draft_inherits_both_sides_and_never_runs_a_normal_control(paire
         assert not draft.challenges and not draft.artifacts
         recorded, = draft.observations['api_transport_trials'].value
         assert recorded['source_evidence'] == source.ref().model_dump(mode='json')
-        assert not draft.observations['forbidden_plaintext_successes'].collected
+        assert draft.observations['forbidden_plaintext_successes'].value == ['owned_kubernetes_direct_api_plaintext']
         assert draft.observations['api_transport_scope_complete'].value is False
         # Exercise the real judge on the caller's projected shape without
         # publishing an integration artifact or changing either original EVD.
         pol = store.resolve(store.resolve(scope['plan_ref']).inputs.policy)
         projected = source.model_copy(update={'check_id': 'PLT-08', 'normal_control': draft.normal_control,
                                              'observations': draft.observations, 'challenges': [], 'artifacts': []}).seal()
-        assert judge_evidence(check, projected, pol, T0).verdicts.security.value == 'UNKNOWN'
+        assert judge_evidence(check, projected, pol, T0).verdicts.security.value == 'FAIL'
         assert len(world.packets) == world.process_reads == 1
     store, _, scope, _ = paired_original[Side.candidate]
     with pytest.raises(subject.PassiveApiHopUnavailable, match='PASSIVE_API_HOP_SOURCE_SCOPE_UNVERIFIED'):
@@ -259,13 +312,14 @@ def test_product_update_projects_only_the_newly_committed_side_controls(tmp_path
                           'target_sha256': scope['expected_target_sha256'],
                           'source_artifact_sha256': source.artifacts[0].sha256}
         assert binding['files'] == {key: values[key] for key in ('target_sha256', 'source_artifact_sha256')}
-        assert not derived.observations['forbidden_plaintext_successes'].collected
+        assert derived.observations['forbidden_plaintext_successes'].value == ['owned_kubernetes_direct_api_plaintext']
         assert not derived.observations['api_transport_scope_complete'].value
         shown = getattr(by_id['PLT-08'], side.value)
         assert shown.security.value == 'FAIL'
         result = store.resolve(shown.result)
         assert shown.security_failure_tags == result.security_failure_tags
-        assert_unconfirmed_security_failure(result)
+        # A measured forbidden plaintext success is a confirmed violation; PASS stays unestablished.
+        assert 'CONFIRMED_VIOLATION' in result.security_failure_tags
         assert rows['PLT-09'].execution.abort_reason == 'UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE'
         assert len(world.packets) == world.process_reads == 2
         body = json.dumps(derived.to_dict())
@@ -294,6 +348,85 @@ def test_product_update_withholds_projection_if_source_has_not_been_committed(pa
             assert evd.execution.status == ExecStatus.COMPLETED
 
 
+@pytest.mark.parametrize('mode', ['fresh', 'missing', 'changed-after-proof', 'missing-projection-pin'])
+def test_product_update_stages_only_verified_same_attempt_controls(
+        tmp_path, passive_update, paired_original, monkeypatch, mode):
+    from guard.runtime.kubernetes_transition import KubernetesTransition
+    from tests.test_kubernetes_transition import Clock
+
+    store, pack, envs, pol, config, _ = passive_update
+    config['update'].update(kubernetes_candidate_binding='after_baseline',
+                            transition_timeout=0.05, transition_poll_interval=0.01)
+    path = Path(config['sides']['candidate']['api_transport']['target'])
+    baseline = paired_original[Side.baseline][3]
+    candidate = paired_original[Side.candidate][3]
+    raw = path.read_bytes()
+    # Deferred selection can only start before the candidate target exists.
+    with pytest.raises(ValueError, match='KUBERNETES_TRANSITION_CONFIGURATION_INVALID'):
+        application.update_inputs(envs, config)
+    path.unlink()
+    observed = {'retired': False}
+    clock = Clock()
+
+    def runner(argv, **kwargs):
+        if 'namespace' in argv:
+            owner = baseline.target['kubernetes']['engine']
+            body = {'metadata': {'name': owner['namespace'], 'uid': owner['namespace_uid']}}
+            return {'returncode': 0, 'stdout_bytes': canonical_json(body), 'stderr_bytes': b'',
+                    'capture': {'complete': True}}
+        if '--ignore-not-found' in argv:
+            assert observed['retired']
+            return {'returncode': 0, 'stdout_bytes': b'', 'stderr_bytes': b'', 'capture': {'complete': True}}
+        current = candidate if observed['retired'] and path.is_file() else baseline
+        return current.runner(argv, **kwargs)
+
+    def sleep(delay):
+        clock.sleep(delay)
+        if mode != 'missing' and not path.exists():
+            path.write_bytes(raw)
+
+    def gate(*args, **kwargs):
+        selected = KubernetesTransition(*args, **kwargs, runner=runner, clock=clock, sleep=sleep)
+        advance = selected.candidate_ready
+
+        def candidate_ready():
+            observed['retired'] = True
+            advance()
+            if mode == 'changed-after-proof':
+                altered = json.loads(raw)
+                altered['engine']['command'] = ['changed']
+                path.write_bytes(canonical_json(altered))
+            elif mode == 'missing-projection-pin':
+                selected.executors = tuple(name for name in selected.executors if name != 'api_transport')
+
+        selected.candidate_ready = candidate_ready
+        return selected
+
+    monkeypatch.setattr(application, 'KubernetesTransition', gate)
+    report, _ = application.execute_update(store, pack, envs, pol, config, tmp_path / 'staged', T0)
+    row = next(row for row in report.by_check if row.check_id == 'PLT-08')
+    control_row = next(row for row in report.by_check if row.check_id == 'PLT-01')
+    for side in (Side.baseline, Side.candidate):
+        result = store.resolve(getattr(row, side.value).result)
+        source = store.resolve(store.resolve(getattr(control_row, side.value).result).evidence)
+        derived = store.resolve(result.evidence)
+        if side == Side.baseline or mode == 'fresh':
+            assert derived.execution.status == ExecStatus.COMPLETED
+            assert derived.refs[-1] == source.ref()
+            assert source.execution.attempt_id == derived.execution.attempt_id == report.execution_attempt_id
+            assert source.plan == derived.plan and source.environment == derived.environment
+            assert not derived.normal_control.attempted and not derived.observations['api_transport_scope_complete'].value
+        elif mode == 'missing-projection-pin':
+            assert source.execution.status == ExecStatus.COMPLETED
+            assert derived.execution.status == ExecStatus.NOT_RUN
+            assert derived.execution.abort_reason == 'KUBERNETES_STAGED_TARGET_UNVERIFIED'
+            assert derived.refs == [derived.plan, derived.environment]
+        else:
+            assert derived.execution.status != ExecStatus.COMPLETED
+    assert len(baseline.packets) == 2
+    assert len(candidate.packets) == (2 if mode in {'fresh', 'missing-projection-pin'} else 1)
+
+
 def test_product_update_rejects_scope_or_recipe_runtime_fallback(passive_update):
     store, pack, envs, pol, config, _ = passive_update
     extra = deepcopy(config)
@@ -315,3 +448,16 @@ def test_product_update_rejects_scope_or_recipe_runtime_fallback(passive_update)
     store.put(audit)
     with pytest.raises(subject.PassiveApiHopUnavailable, match='PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID'):
         run_plan(store, pack, audit, application.run_config(config))
+
+
+def test_legacy_records_replay_as_they_were_written():
+    # 0.1.0 records (12th campaign and earlier) left the hop unadjudicated; they stay readable as stored.
+    from guard.executors import passive_api_hop as hop
+    assert hop.LEGACY_VERSION in hop.RECORDED_VERSIONS and hop.VERSION in hop.RECORDED_VERSIONS
+    assert hop.recorded_adjudication(hop.LEGACY_VERSION, True) == (False, {'value': None, 'collected': False})
+    assert hop.recorded_adjudication(hop.VERSION, True) == (
+        True, {'value': ['owned_kubernetes_direct_api_plaintext'], 'collected': True})
+    assert hop.recorded_adjudication(hop.VERSION, False) == (True, {'value': [], 'collected': True})
+    import pytest
+    with pytest.raises(ValueError):
+        hop.recorded_adjudication('9.9.9+passive-api-hop', True)

@@ -20,7 +20,7 @@ from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, loa
 from guard.store import Store
 from guard.store.packs import put_pack, get_pack
 from guard.store.bundle import export_bundle, restore_bundle
-from tests.builders import assert_unconfirmed_security_failure, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, environment, policy
 from tests.test_gpu_input_producers import POD, R1, lifecycle, row, trow, sched, hrow, prow
 from tests.test_ipc_ownership import observed
 from tests.test_group_resources import before, restarted, trigger_for
@@ -525,7 +525,7 @@ def test_lif11_lineage_keeps_original_selected_fd_deadline_fail_and_axis(tmp_pat
     monkeypatch.setattr('guard.executors.kubernetes_lifecycle_capture.capture_pipes',world.runner)
     store, evd, result = pipeline(tmp_path/'product',pack,group.env,'LIF-11',values,
         {'target':str(target),'prepared':str(group.manifest_path),'selection':str(selection),'common_inputs':descriptor})
-    assert result.verdicts.functional.value == ('UNKNOWN' if mode=='released-descriptors' else 'FAIL')
+    assert_security_only(result)
     assert_unconfirmed_security_failure(result)
     assert evd.observations['recovery_absolute_deadline_violated'].value is (mode!='released-descriptors')
     assert not evd.observations['recovery_global_resources_released'].value

@@ -65,12 +65,15 @@ def sources(tmp_path):
                        'target': _write(tmp_path / f'{side}-target.json', target)}
     confirmed = policy(pack.ref(), status='CONFIRMED', data_origin='DECLARED',
         confirmed_by='Fixture owner', confirmed_at=T0, values={
-            'SUP-04': {'approved_image_digests': [d['image'] for d in release.values()]},
+            # PACK-BASELINE@41: SUP-04 approved launch and SUP-03 approved supply files (fixture values).
+            'SUP-04': {'approved_image_digests': [d['image'] for d in release.values()],
+                       'approved_launch': {'entrypoint': ['/usr/local/bin/vllm-nonroot-entrypoint.sh'],
+                                           'code_selection_args': [], 'code_selection_env': []}},
             'PLT-01': {'allowed_capabilities': [], 'allowed_mounts': [], 'allowed_devices': [],
                        'require_non_root': True, 'allowed_exec_writable_paths': []},
             'PLT-04': {'forbidden_env_names': ['FIXTURE_NAME'], 'forbidden_mount_paths': ['/fixture'],
                        'credential_candidate_paths': ['/fixture/candidate']},
-            'SUP-03': {'allowed_template_sha256': [SHA]},
+            'SUP-03': {'allowed_template_sha256': [SHA], 'approved_supply_files': {'chat_template': SHA}},
             'REQ-07': {'allowed_template_sha256': [SHA], 'max_rendered_input_tokens': 128,
                        'request_template_override_allowed': False},
             'SUP-13': {'forbidden_template_attributes': []},
@@ -165,9 +168,12 @@ def test_shared_template_siblings_stop_before_any_target_or_transport_access(tmp
             decision = checks['SUP-03']['shared_executor_checks']['SUP-13'][side]
             assert decision == {'expected_if_invoked': 'NOT_RUN', 'reason': 'UPDATE_CHECK_OUTSIDE_EXECUTION_SCOPE',
                                 'transport_dispatched': False}
-            for check_id in ('REQ-07', 'SUP-13'):
-                with pytest.raises(ValueError, match='KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED'):
-                    executor.run(pack.checks[check_id], env, {}, object(), tmp_path / 'unused')
+            with pytest.raises(ValueError, match='KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED'):
+                executor.run(pack.checks['SUP-13'], env, {}, object(), tmp_path / 'unused')
+            # REQ-07 has a Kubernetes challenge path since 2026-12-01; an invalid policy still stops
+            # before any target read or transport (the forbidden stubs above would raise AssertionError).
+            with pytest.raises(ValueError):
+                executor.run(pack.checks['REQ-07'], env, {}, object(), tmp_path / 'unused')
 
 
 def test_staged_configuration_requires_a_fresh_candidate_before_hash_binding(tmp_path, sources):
@@ -212,7 +218,7 @@ def test_staged_configuration_requires_a_fresh_candidate_before_hash_binding(tmp
 def test_template_wiring_requires_the_configured_hash_in_approved_policy(tmp_path, sources):
     pack, sides, policy_path = sources
     original = tool.Policy.model_validate_json(policy_path.read_bytes())
-    values = {**original.values, 'SUP-03': {'allowed_template_sha256': []},
+    values = {**original.values, 'SUP-03': {**original.values['SUP-03'], 'allowed_template_sha256': []},
               'REQ-07': {**original.values['REQ-07'], 'allowed_template_sha256': ['f' * 64]}}
     _write(policy_path, original.model_copy(update={'values': values}).seal().to_dict())
     config, _, checks = tool.assemble(sides, policy_path, pack=pack, store=tmp_path / 'store')
@@ -2111,7 +2117,7 @@ def test_obs01_preparation_preserves_side_run_bindings_and_holds_plt12(tmp_path,
     assert configuration_sha256(staged, envs) != recipe
 
 
-def test_copy_and_observation_share_executor_with_separate_pinned_record_inputs(tmp_path, sources):
+def _audit_and_copy_inputs(tmp_path, sources, *, extra_checks=()):
     pack, sides, policy_path = sources
     original = tool.Policy.model_validate_json(policy_path.read_bytes())
     env_by_side = {side: tool.Environment.model_validate_json(settings['environment'].read_bytes())
@@ -2121,7 +2127,7 @@ def test_copy_and_observation_share_executor_with_separate_pinned_record_inputs(
                              'observation_required_fields': ['actor_sha256', 'target_sha256', 'run_sha256', 'policy_sha256'],
                              'observation_max_delay_ms': 5000}, 'PLT-12': {'copy_max_record_delay_ms': 5000}},
         'source_document_sha256': sha256_hex(AMENDMENT.read_bytes()),
-        'scope': original.scope.model_copy(update={'include': ['OBS-01', 'PLT-12']}),
+        'scope': original.scope.model_copy(update={'include': ['OBS-01', 'PLT-12', *extra_checks]}),
     }).seal()
     policy, inventory = copy_inputs.materialize(base, pack, env_by_side, {
         'schema': copy_inputs.SELECTION_SCHEMA, 'base_policy_ref': base.ref().model_dump(mode='json'),
@@ -2143,6 +2149,102 @@ def test_copy_and_observation_share_executor_with_separate_pinned_record_inputs(
                         'copy_inventory': str(_write(tmp_path / f'{side}-copy-inventory.json', inventory))}
     cfg, _, decisions = tool.assemble(sides, policy_path, pack=pack, store=tmp_path / 'store',
                                       observation_run_bindings=observation, copy_record_inputs=copies)
+    return pack, sides, base, policy, env_by_side, cfg, decisions, observation, copies, inventory
+
+
+@pytest.mark.parametrize(('damage', 'failed', 'diagnostic'), [
+    ('none', None, None),
+    ('manifest', 'LIF-10', 'TERMINATION_PREPARED_UNAVAILABLE'),
+    ('termination-policy', 'LIF-10', 'TERMINATION_POLICY_INVALID'),
+    ('audit-session', 'OBS-01', 'RUN_BINDING_CONFIG_INVALID'),
+    ('audit-producer', 'OBS-01', 'RUN_BINDING_FILE_UNAVAILABLE'),
+    ('actors', 'OBS-01', 'RUN_BINDING_CONFIG_INVALID'),
+    ('audit-policy', 'OBS-01', 'OBSERVATION_POLICY_INVALID'),
+    ('copy-session', 'PLT-12', 'RUN_BINDING_CONFIG_INVALID'),
+    ('copy-producer', 'PLT-12', 'RUN_BINDING_FILE_UNAVAILABLE'),
+    ('copy-inventory', 'PLT-12', 'COPY_CONFIGURATION_INVALID'),
+    ('copy-inventory-missing', 'PLT-12', 'RUN_BINDING_FILE_UNAVAILABLE'),
+    ('copy-treatment', 'PLT-12', 'COPY_CONFIGURATION_INVALID'),
+    ('copy-policy', 'PLT-12', 'COPY_POLICY_INVALID'),
+])
+def test_staged_reviewed_readiness_checks_all_available_candidate_inputs(tmp_path, sources, monkeypatch,
+                                                                        damage, failed, diagnostic):
+    from guard.collectors import lifecycle
+    from guard.configuration import REVIEW_ALL_SELECTED, REVIEWED_NORMAL_OPTION
+
+    checks = ['LIF-10', 'OBS-01', 'PLT-12']
+    pack, sides, _, initial, envs, prebound, _, _, copies, _ = _audit_and_copy_inputs(tmp_path, sources)
+    fresh = tmp_path / 'unpublished-candidate.json'
+    cfg = tool.staged_config(prebound, fresh)
+    cfg['update'].update(allowed_checks=checks, **{REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True})
+    cfg['executors']['request_termination'] = 'kubernetes'
+    values = deepcopy(initial.values)
+    values['LIF-10'] = {'termination_max_delay_ms': 500, 'termination_required_scopes': ['frontend_request']}
+    for side in sides:
+        directory = tmp_path / (side + '-prepared')
+        lifecycle.prepare_assets(directory, REPOSITORY)
+        cfg['sides'][side]['request_termination'] = {
+            'target': str(sides[side]['target'] if side == 'baseline' else fresh),
+            'prepared': str(directory / 'manifest.json')}
+    candidate = cfg['sides']['candidate']
+    if damage == 'manifest':
+        (tmp_path / 'candidate-prepared' / 'guard_lifecycle_sensor.py').write_text('# changed')
+    elif damage == 'termination-policy':
+        values['LIF-10']['termination_required_scopes'] = ['unrecognized-scope']
+    elif damage == 'audit-policy':
+        values['OBS-01']['observation_required_events'] = ['APPROVAL']
+    elif damage == 'copy-policy':
+        values['PLT-12']['copy_max_record_delay_ms'] = 600001
+    elif damage.endswith('-session'):
+        candidate['run_binding'][failed]['record_session'] = 'not-a-session'
+    elif damage.endswith('-producer'):
+        candidate['run_binding'][failed]['record_producer'] = str(tmp_path / 'absent-producer')
+    elif damage == 'actors':
+        actors = candidate['run_binding']['OBS-01']['test_actors']
+        actors['denied'] = actors['allowed']
+    elif damage == 'copy-inventory-missing':
+        Path(copies['candidate']['copy_inventory']).unlink()
+    elif damage in ('copy-inventory', 'copy-treatment'):
+        path = Path(copies['candidate']['copy_inventory'])
+        inventory = json.loads(path.read_bytes())
+        if damage == 'copy-inventory':
+            inventory['policy_sha256'] = '0' * 64
+        else:
+            inventory['copies'][0]['deadline_at'] = '2033-01-01T00:00:00Z'
+        _write(path, inventory)
+    policy = initial.model_copy(update={'scope': initial.scope.model_copy(update={'include': checks}),
+                                        'values': values}).seal()
+    original_open = Path.open
+
+    def checked_open(path, *args, **kwargs):
+        assert path != fresh, 'candidate target was read before the baseline transition'
+        return original_open(path, *args, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('static readiness attempted runtime I/O')
+
+    monkeypatch.setattr(Path, 'open', checked_open)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    result = application.update_readiness(pack, list(envs.values()), policy, cfg)
+    expected = {cid: 'REVIEWED_RECORD_CANDIDATE_TARGET_DEFERRED' for cid in checks}
+    expected['LIF-10'] = 'REVIEWED_PREPARED_CANDIDATE_TARGET_DEFERRED'
+    if failed is not None:
+        expected[failed] = diagnostic
+    assert {row['check'].split('/')[-1]: row['detail'] for row in result['checks']
+            if row['check'].startswith('inputs:candidate/')} == expected, result['checks']
+    rows = {row['check_id']: row for row in result['check_support'] if row['side'] == 'candidate'}
+    for cid in checks:
+        assert expected[cid] in rows[cid]['reasons']
+        assert rows[cid]['runtime_qualified'] is False
+    if damage.endswith('-policy'):
+        assert rows[failed]['policy_valid'] is False
+    assert not result['execution_ready'] and not fresh.exists()
+
+
+def test_copy_and_observation_share_executor_with_separate_pinned_record_inputs(tmp_path, sources):
+    pack, sides, _, policy, env_by_side, cfg, decisions, observation, copies, inventory = _audit_and_copy_inputs(
+        tmp_path, sources)
     assert cfg['update']['allowed_checks'] == ['OBS-01', 'PLT-12']
     assert cfg['executors'] == {'required_event_record': 'kubernetes'}
     assert all(decisions[cid]['configuration_enabled'] for cid in ('OBS-01', 'PLT-12'))
@@ -2186,6 +2288,170 @@ def test_copy_and_observation_share_executor_with_separate_pinned_record_inputs(
     assert next(row for row in invalid['checks'] if row['check'] == 'inputs')['detail'] == 'COPY_CONFIGURATION_INVALID'
 
 
+@pytest.mark.parametrize('case', [
+    'exact', 'changed-pin', 'missing-recipe', 'audit-only', 'changed-producer-binding', 'changed-inventory-binding',
+])
+def test_reviewed_batch_reads_only_selected_audit_and_copy_records(tmp_path, sources, monkeypatch, case):
+    from guard.configuration import REVIEW_ALL_SELECTED, REVIEWED_NORMAL_OPTION, for_side
+    from guard.core import run
+    from guard.executors import observation_contract, run_binding
+    from guard.executors.kubernetes_observation import KubernetesRequiredEventExecutor, RequiredEventReader
+    from guard.models import Mode
+    from guard.store.packs import put_pack
+    from tests.test_a1_credential_copy_contract import example
+
+    pack, sides, base, approved, env_by_side, cfg, *_ = _audit_and_copy_inputs(
+        tmp_path, sources, extra_checks=('OBS-09',))
+    envs = list(env_by_side.values())
+    checks = ['OBS-01', 'OBS-09', 'PLT-12']
+    cfg['update'].update(allowed_checks=checks, **{REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True})
+    if case == 'exact':
+        # The recipe indexes file pins using pathlib's lexical representation.
+        binding = cfg['sides']['candidate']['run_binding']['OBS-01']
+        producer = Path(binding['record_producer'])
+        binding['record_producer'] = f'{producer.parent}/./{producer.name}'
+    if case == 'audit-only':
+        cfg['check_config'].pop('PLT-12')
+        for settings in cfg['sides'].values():
+            settings.pop('check_config')
+            settings['run_binding'].pop('PLT-12')
+    candidate = tmp_path / 'candidate-after-baseline.json'
+    cfg = tool.staged_config(cfg, candidate)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('record snapshots must not send requests or launch a process in this regression')
+
+    monkeypatch.setattr(socket, 'socket', forbidden)
+    monkeypatch.setattr(subprocess, 'Popen', forbidden)
+    initialize = KubernetesRequiredEventExecutor.__init__
+
+    def isolated_record_reader(self, *args, **kwargs):
+        initialize(self, *args, runner=forbidden, **kwargs)
+
+    monkeypatch.setattr(KubernetesRequiredEventExecutor, '__init__', isolated_record_reader)
+    ready = application.update_readiness(pack, envs, approved, cfg)
+    configured = {'OBS-01'} if case == 'audit-only' else {'OBS-01', 'PLT-12'}
+    for side in sides:
+        # Every selected check has an execution path; no reviewed subset holds one back.
+        coverage = ready['reviewed_dispatch_coverage'][side]
+        assert coverage['registered_check_ids'] == sorted(checks)
+        assert coverage['unregistered_check_ids'] == []
+    assert len(ready['check_support']) == 6 and not ready['ready'] and not candidate.exists()
+    input_rows = {row['check']: row['detail'] for row in ready['checks'] if row['check'].startswith('inputs:')}
+    assert {label: detail for label, detail in input_rows.items() if label.rsplit('/', 1)[-1].removeprefix('inputs:') in configured} == {
+        f'inputs:candidate/{check}': 'REVIEWED_RECORD_CANDIDATE_TARGET_DEFERRED' for check in configured}
+    # Unconfigured checks (OBS-09, and PLT-12 without its snapshot mode) are now
+    # prepared like any selected check and may report only their own inputs.
+    unconfigured = set(checks) - configured
+    assert all(label.rsplit('/', 1)[-1].removeprefix('inputs:') in unconfigured
+               for label in input_rows if label.rsplit('/', 1)[-1].removeprefix('inputs:') not in configured)
+
+    store = Store(tmp_path / 'store')
+    put_pack(store, pack.path)
+    plan = select(pack, envs, approved, mode=Mode.update)
+    if case != 'missing-recipe':
+        plan = bind_recipe(plan, cfg, envs)
+    store.put_many([*envs, base, approved, plan])
+    targets = {side: json.loads(entry['target'].read_bytes()) for side, entry in sides.items()}
+    _write(candidate, targets['candidate'])
+    config = application.run_config(cfg)
+    packets, target_pins, expected_reads = {}, {}, set()
+    mismatched_file = {
+        'changed-producer-binding': ('OBS-01', 'record_producer_sha256'),
+        'changed-inventory-binding': ('PLT-12', 'copy_inventory_sha256'),
+    }.get(case)
+
+    def has_bound_inputs(side, check_id):
+        return (case != 'missing-recipe' and not (case == 'changed-pin' and side == 'candidate')
+                and not (mismatched_file and side == 'candidate' and check_id == mismatched_file[0]))
+
+    for side, env in env_by_side.items():
+        target = targets[side]
+        digest = target_pins[side] = sha256_hex(canonical_json(target))
+        config.side_configs[side].kubernetes_target_pins = {
+            'required_event_record': 'f' * 64 if case == 'changed-pin' and side == 'candidate' else digest}
+        for cid in sorted(configured):
+            name = 'required_event_record'
+            side_cfg = for_side(cfg, side)
+            settings = for_check(side_cfg, name, cid)[name]
+            _, values = run_binding.effective_values(pack.checks[cid], settings, env, approved.values[cid],
+                side=side, attempt_id=None, issued_at=utcnow(), run_cfg=side_cfg['run_binding'][cid],
+                policy_ref=approved.ref())
+            envelope = {'environment_ref': env.ref().model_dump(mode='json'), 'target_sha256': digest}
+            if cid == 'OBS-01':
+                session = values['observation_session']
+                source = values['observation_expected_source_sha256']
+                event = dict.fromkeys(observation_contract.FIELDS)
+                event.update(seq=0, event_id_sha256='1' * 64, event='ACCESS_ALLOWED',
+                             actor_sha256=values['observation_allowed_actor_sha256'], target_sha256=digest,
+                             run_sha256=sha256_hex(target['kubernetes']['run_id'].encode()),
+                             policy_sha256=values['observation_event_policy_sha256'])
+                packet = dict(envelope, schema=observation_contract.SCHEMA, session=session,
+                              producer_source_sha256=source, producer_authenticated=False,
+                              source_ended=True, dropped_events=0, events=[event])
+            else:
+                session = values['copy_record_session']
+                _, _, packet, _ = example()
+                packet.update(envelope, session=session,
+                              source_sha256=values['copy_record_source_sha256'],
+                              inventory_sha256=values['copy_inventory_sha256'], policy_sha256=values['copy_policy_sha256'])
+                packet['events'] = packet['events'][:1]
+            key = (digest, session)
+            packets[key] = packet
+            if has_bound_inputs(side, cid):
+                expected_reads.add(key)
+
+    reads = []
+
+    def read_record(self, target):
+        key = (sha256_hex(canonical_json(target)), self.session)
+        packet = packets[key]
+        if 'recorded_at' in packet:
+            # The fixture is published during this collection window.
+            packet = {**packet, 'recorded_at': utcnow().isoformat()}
+        raw = canonical_json(packet)
+        reads.append(key)
+        return raw, {'owner_binding_verified': True, 'capture_sha256': sha256_hex(raw), 'bytes': len(raw)}
+
+    monkeypatch.setattr(RequiredEventReader, 'read_record', read_record)
+    if mismatched_file is not None:
+        effective_values = run_binding.effective_values
+
+        def changed_binding(check, *args, **kwargs):
+            binding, values = effective_values(check, *args, **kwargs)
+            if check.id == mismatched_file[0] and kwargs['side'] == 'candidate':
+                binding['files'][mismatched_file[1]] = 'f' * 64
+            return binding, values
+
+        monkeypatch.setattr(run_binding, 'effective_values', changed_binding)
+
+    rows = run.run_plan_locked(store, pack, plan, config)
+    assert len(rows) == 6 and all(row.hash_ok() for row in rows)
+    assert set(reads) == expected_reads and len(reads) == len(expected_reads)
+    for row in rows:
+        side = row.side.value
+        receipt = store.root / 'reviewed-normal-dispatch' / config.attempt_id / row.check_id / side / 'entered.json'
+        assert not row.normal_control.attempted and not any(step.attempted for step in row.challenges)
+        if row.check_id not in configured:
+            # It reached its own executor resolution and stopped there, without a reviewed receipt.
+            assert row.execution.status == ExecStatus.NOT_RUN and not receipt.exists()
+            assert row.execution.abort_reason != 'REVIEWED_NORMAL_PATH_UNAVAILABLE'
+        elif case == 'missing-recipe':
+            assert row.execution.abort_reason == 'RUN_BINDING_REVIEWED_RECORD_RECIPE_UNAVAILABLE' and not receipt.exists()
+        elif case == 'changed-pin' and side == 'candidate':
+            assert row.execution.status == ExecStatus.NOT_RUN and not receipt.exists()
+        elif mismatched_file is not None and side == 'candidate' and row.check_id == mismatched_file[0]:
+            assert row.execution.status == ExecStatus.NOT_RUN and not receipt.exists()
+            assert row.execution.abort_reason == 'RUN_BINDING_REVIEWED_RECORD_FILES_CHANGED'
+        else:
+            assert row.execution.status == ExecStatus.COMPLETED and receipt.exists(), (
+                row.check_id, side, row.execution.abort_reason)
+            assert row.data_origin is not DataOrigin.MEASURED
+            assert json.loads(receipt.read_bytes())['target_sha256'] == target_pins[side]
+            proof = 'required_event_producer_authenticated' if row.check_id == 'OBS-01' else 'copy_producer_authenticated'
+            assert row.observations[proof].value is False
+
+
 def _obs11_inputs(sources):
     pack, sides, policy_path = sources
     original = tool.Policy.model_validate_json(policy_path.read_bytes())
@@ -2211,6 +2477,109 @@ def test_obs11_canonical_prepare_uses_exact_side_sessions_without_default_activa
     cfg['sides']['candidate']['run_binding'] = {}
     blocked = application.update_readiness(pack, envs, policy, cfg)
     assert next(row for row in blocked['checks'] if row['check'] == 'inputs')['detail'] == 'RUN_BINDING_CONFIG_INVALID'
+
+
+@pytest.mark.parametrize('case', ['exact', 'missing-pin', 'changed-target', 'wrong-session', 'unsealed'])
+def test_obs11_reviewed_campaign_reads_each_current_side_and_leaves_obs09_to_its_own_path(
+        tmp_path, monkeypatch, sources, case):
+    from guard.configuration import COLLECTION_STATUS_SNAPSHOT_OPTION, REVIEW_ALL_SELECTED, REVIEWED_NORMAL_OPTION
+    from guard.core import run
+    from guard.executors import kubernetes_log_integrity as observer
+    from guard.models import Mode
+    from guard.runtime.kubernetes_http import KubernetesHTTP, LOG_INTEGRITY_PROFILE
+    from guard.store.packs import put_pack
+
+    def forbid_io(*_args, **_kwargs):
+        pytest.fail('The status snapshot fixture must not send requests or use runtime I/O')
+
+    monkeypatch.setattr(socket, 'socket', forbid_io)
+    monkeypatch.setattr(subprocess, 'Popen', forbid_io)
+    pack, sides, pol, cfg, envs = _obs11_inputs(sources)
+    checks = ['OBS-09', 'OBS-11']
+    pol = pol.model_copy(update={'scope': pol.scope.model_copy(update={'include': checks})}).seal()
+    cfg['update'].update(allowed_checks=checks, kubernetes_candidate_binding='after_baseline',
+                         **{REVIEWED_NORMAL_OPTION: True, REVIEW_ALL_SELECTED: True})
+    cfg['check_config'] = {'OBS-11': {COLLECTION_STATUS_SNAPSHOT_OPTION: True}}
+    candidate = tmp_path / 'fresh-candidate.json'
+    cfg['sides']['candidate']['log_integrity']['target'] = str(candidate)
+
+    readiness = application.update_readiness(pack, envs, pol, cfg)
+    # OBS-09 is prepared like any selected check; only its own inputs may be reported.
+    assert all(row['check'].endswith('OBS-09') for row in readiness['checks']
+               if row['check'].startswith('inputs:') and not row['ok']), readiness
+    assert {row['check_id'] for row in readiness['check_support']} == set(checks)
+    assert all(not row['runtime_qualified'] for row in readiness['check_support'])
+    assert not candidate.exists()
+
+    store = Store(tmp_path / 'store')
+    put_pack(store, pack.path)
+    plan = select(pack, envs, pol, mode=Mode.update)
+    if case != 'unsealed':
+        plan = bind_recipe(plan, cfg, envs)
+    store.put_many([*envs, pol, plan])
+
+    targets = {side: json.loads(row['target'].read_bytes()) for side, row in sides.items()}
+    _write(candidate, targets['candidate'])
+    config = application.run_config(cfg)
+    target_pins = {side: sha256_hex(canonical_json(target)) for side, target in targets.items()}
+    for side in ('baseline', 'candidate'):
+        if side != 'candidate' or case != 'missing-pin':
+            config.side_configs[side].kubernetes_target_pins = {'log_integrity': target_pins[side]}
+    if case == 'changed-target':
+        _write(candidate, {**targets['candidate'], 'observed_version': 'changed-after-verification'})
+
+    def isolated_transport(self, target, env):
+        return KubernetesHTTP(target, env, duration=1, runner=forbid_io, profile=LOG_INTEGRITY_PROFILE)
+
+    session_by_environment = {
+        env.ref().sha256: cfg['sides'][side]['run_binding']['OBS-11']['record_session']
+        for side, env in zip(('baseline', 'candidate'), envs, strict=True)
+    }
+    seen = []
+
+    def status_record(ctx, session):
+        environment = ctx.env.ref()
+        assert session == session_by_environment[environment.sha256]
+        assert ctx.cprobe.target_sha256 == target_pins['baseline' if ctx.env == envs[0] else 'candidate']
+        seen.append(environment)
+        events = [{'record': name, 'event_at_ms': 1, 'arrived_at_ms': 1, 'clock_uncertainty_ms': 0,
+                   'gap_marked_at_ms': None, 'alert_at_ms': None, 'dependent_result': None}
+                  for name in ctx.policy_values['required_records']]
+        document = {'schema': 'guard-collection-status/1', 'environment_ref': environment.model_dump(mode='json'),
+                    'session': 'f' * 32 if case == 'wrong-session' and ctx.env == envs[1] else session, 'events': events}
+        raw = canonical_json(document)
+        return document, {'file_sha256': sha256_hex(raw), 'file_bytes': len(raw), 'owner_binding_verified': True}
+
+    monkeypatch.setattr(observer.KubernetesLogIntegrityExecutor, '_transport', isolated_transport)
+    monkeypatch.setattr(observer, '_read_collection_status', status_record)
+    evidence = run.run_plan_locked(store, pack, plan, config)
+    assert len(evidence) == 4 and all(row.hash_ok() for row in evidence)
+    rows = {(row.check_id, row.side.value): row for row in evidence}
+    for side, env in zip(('baseline', 'candidate'), envs, strict=True):
+        sibling = rows['OBS-09', side]
+        # The sibling reaches its own executor checks instead of a reviewed-subset stop.
+        assert sibling.execution.abort_reason != 'REVIEWED_NORMAL_PATH_UNAVAILABLE'
+        assert not (store.root / 'reviewed-normal-dispatch' / config.attempt_id / 'OBS-09').exists()
+        row = rows['OBS-11', side]
+        receipt = store.root / 'reviewed-normal-dispatch' / config.attempt_id / 'OBS-11' / side / 'entered.json'
+        if case == 'unsealed' or side == 'candidate' and case in {'missing-pin', 'changed-target'}:
+            assert row.execution.status == ExecStatus.NOT_RUN
+            assert row.execution.abort_reason == 'RUN_BINDING_COLLECTION_STATUS_TARGET_UNAVAILABLE'
+            assert env.ref() not in seen and not receipt.exists()
+        else:
+            assert env.ref() in seen and row.data_origin == DataOrigin.EXAMPLE
+            assert not any(challenge.attempted for challenge in row.challenges)
+            assert row.execution.run_binding['files']['collection_target_sha256'] == target_pins[side]
+            assert row.execution.run_binding['values']['collection_session'] == session_by_environment[env.ref().sha256]
+            assert json.loads(receipt.read_bytes())['execution_attempt_id'] == row.execution.attempt_id == config.attempt_id
+            if case == 'wrong-session' and side == 'candidate':
+                assert row.execution.status == ExecStatus.ABORTED
+                assert row.execution.abort_reason == 'COLLECTION_STATUS_UNAVAILABLE'
+                assert not row.observations['collection_normal_arrivals'].collected
+            else:
+                assert row.execution.status == ExecStatus.COMPLETED
+                assert row.observations['collection_producer_authenticated'].value is False
+                assert row.observations['collection_normal_arrivals'].value == sorted(pol.values['OBS-11']['required_records'])
 
 
 @pytest.mark.parametrize('case', ['exact', 'unsealed', 'replacement', 'audit', 'changed-session', 'sibling'])

@@ -262,8 +262,8 @@ def test_product_cli_stores_exact_binding_judges_reports_and_verifies(tmp_path, 
         if command[0] == "run":
             assert get_pack(store, plan.inputs.pack).ref() == plan.inputs.pack
     row, = [r for r in json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))["by_check"] if r["check_id"] == "REQ-10"]
-    assert {axis: row["single"][axis] for axis in ("security", "functional", "performance")} == {
-        "security": "FAIL", "functional": "PASS", "performance": "UNKNOWN"}
+    assert row["single"]["security"] == "FAIL"
+    assert row["single"].get("functional") is None and row["single"].get("performance") is None
     assert row["single"]["security_failure_tags"]
     assert "CONFIRMED_VIOLATION" not in row["single"]["security_failure_tags"]
     assert row["single"]["verification_level"] == "EXAMPLE"

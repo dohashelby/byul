@@ -19,7 +19,7 @@ from guard.runtime.bounded import capture_pipes
 from guard.executors import kubernetes_observation_state as state
 from guard.executors.session_seal import SESSION_SEALER
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -137,7 +137,7 @@ def run_cli(tmp_path,world,values,pack,monkeypatch):
     cli(['verify',*common]);store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     for k in ('state_scope_complete','independent_worker_state_verified','state_semantics_verified'):assert e.observations[k].value is False
     assert e.normal_control.succeeded is None
     assert PRIVATE not in canonical_json(e.to_dict()).decode()
@@ -294,7 +294,7 @@ def test_actual_or_unreviewed_engine_cannot_open_state_profile(damage):
     else:
         env=env.model_copy(deep=True)
         if damage=='engine':env.engine.name='other'
-        else:env.engine.version='0.32.0'
+        else:env.engine.version='0.99.0'
         env=env.seal()
     with pytest.raises(http.KubernetesBindingError):http.KubernetesHTTP(target,env,duration=30,runner=world.runner,profile=http.OBSERVATION_STATE_PROFILE)
     assert not world.calls

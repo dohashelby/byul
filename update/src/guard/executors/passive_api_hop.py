@@ -5,7 +5,10 @@ from pathlib import Path
 import re
 import stat
 
-from guard.configuration import KUBERNETES_BOUND_CHECK_OPTIONS, for_check, merge_config
+from guard.configuration import (
+    KUBERNETES_BOUND_CHECK_OPTIONS, STAGED_PASSIVE_HOP_EXECUTORS, for_check, merge_config, staged_observer_executors,
+    reviewed_entry_scope,
+)
 from guard.models import DataOrigin, Environment, Evidence, ExecStatus, Kind, Mode, Plan, Policy, Side, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_functional import LOGICAL_ID, PROFILE as CONTROL_PROFILE, WIRE_ID
@@ -16,7 +19,10 @@ from .base import EvidenceDraft
 from .run_binding import SCHEMA_2, _stamp
 
 PROFILE = 'passive-owned-api-hop-v1'
-VERSION = '0.1.0+passive-api-hop'
+VERSION = '0.2.0+passive-api-hop'
+# Records written before the hop was adjudicated (0.1.0) stay readable as stored (2026-12-04).
+LEGACY_VERSION = '0.1.0+passive-api-hop'
+RECORDED_VERSIONS = frozenset({LEGACY_VERSION, VERSION})
 CHECK = 'PLT-08'
 SOURCE_CHECK = 'PLT-01'
 EXECUTOR = 'api_transport'
@@ -59,9 +65,11 @@ def validate_scope(pack, configurations, allowed_checks, *, plan=None, explicitl
     if not explicitly_requested and not any(requested(raw) for raw in configurations):
         return False
     required = {CHECK, SOURCE_CHECK}
-    _require(len(configurations) == 2 and allowed_checks is not None and required <= allowed_checks
-             and {cid for cid in allowed_checks if pack.checks[cid].executor == EXECUTOR} == {CHECK},
-             'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')
+    _require(len(configurations) == 2, 'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')
+    scopes = [reviewed_entry_scope(raw, allowed_checks) for raw in configurations]
+    _require(all(scope is not None and required <= scope
+                 and {cid for cid in scope if pack.checks[cid].executor == EXECUTOR} == {CHECK}
+                 for scope in scopes), 'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')
     if plan is not None:
         _require(plan.mode == Mode.update and required <= {item.check_id for item in plan.items if item.selected},
                  'PASSIVE_API_HOP_EXECUTION_SCOPE_INVALID')
@@ -79,6 +87,8 @@ def validate_scope(pack, configurations, allowed_checks, *, plan=None, explicitl
                  and type(section) is dict and set(section) == {'target'}
                  and type(producer) is dict and isinstance(section['target'], (str, Path))
                  and producer.get('target') == section['target'], code)
+        if update.get('kubernetes_candidate_binding') == 'after_baseline':
+            _require(STAGED_PASSIVE_HOP_EXECUTORS <= staged_observer_executors(raw), code)
     return True
 
 
@@ -200,6 +210,15 @@ def _read_summary(store, source):
     decoded = [strict_json(line, limit=_MAX_ARTIFACT_BYTES) for line in lines]
     summaries = [row for row in decoded if type(row) is dict and row.get('summary') is True]
     _require(len(summaries) == 1 and summaries[0] is decoded[-1], code)
+    # PLT-01 writes its functional outcome before the final transport summary.
+    # A sealed, internally inconsistent artifact cannot establish the hop.
+    controls = [row for row in decoded[:-1] if type(row) is dict and row.get('via') == 'functional-engine']
+    _require(len(controls) == 1, code)
+    control, = controls
+    _require(control.get('origin') == 'trusted' and control.get('key') == 'allowed'
+             and control.get('method') == 'POST' and control.get('route') == LOGICAL_ID.removeprefix('func|')
+             and control.get('basis') == 'http' and type(control.get('outcome')) is int and control['outcome'] == 200,
+             code)
     return summaries[0], artifact.sha256
 
 
@@ -234,6 +253,29 @@ def _bound_request(summary, source, binding, target_sha256):
     return first, last
 
 
+def forbidden_plaintext_successes(prohibited):
+    """Adjudicate the verified hop against the pack's required policy value.
+
+    Only a fully verified plain-HTTP 200 on the owner-bound probe-to-engine
+    hop reaches this point. Since PLT-08 r8 (PACK-BASELINE@36) the hop
+    identity is an execution binding and the policy carries only the explicit
+    prohibition, so that value alone decides this one hop; no default is
+    assumed. The pack's challenge contrasts exactly such a forbidden plaintext
+    connection from a test client. An empty list covers this hop only, never
+    the deployed caller path or IPC/TP, and is not a PASS basis.
+    """
+    _require(type(prohibited) is bool, 'PASSIVE_API_HOP_POLICY_UNVERIFIED')
+    return ['owned_kubernetes_direct_api_plaintext'] if prohibited else []
+
+
+def recorded_adjudication(version, prohibited):
+    """(hop_policy_adjudicated, forbidden_plaintext_successes observation) as the given version wrote them."""
+    if version == LEGACY_VERSION:
+        return False, {'value': None, 'collected': False}
+    _require(version == VERSION, 'PASSIVE_API_HOP_VERSION_UNKNOWN')
+    return True, {'value': forbidden_plaintext_successes(prohibited), 'collected': True}
+
+
 def _verified_projection(store, *, plan_ref, side, attempt_id, source_ref, target, expected_target_sha256):
     try:
         source, env, prohibited = _source(store, plan_ref, side, attempt_id, source_ref)
@@ -254,10 +296,10 @@ def _verified_projection(store, *, plan_ref, side, attempt_id, source_ref, targe
              'destination_role': 'selected_owned_kubernetes_engine_pod', 'method': 'POST', 'route': '/v1/completions',
              'outcome': 200, 'capture_complete': True, 'owner_binding_verified_before_after': True,
              'started_at': first.isoformat(), 'finished_at': last.isoformat(), 'global_plaintext_forbidden': prohibited,
-             'hop_policy_adjudicated': False, 'deployed_caller_path_verified': False}
+             'hop_policy_adjudicated': True, 'deployed_caller_path_verified': False}
     return source, {
         'api_transport_trials': {'value': [trial], 'collected': True},
-        'forbidden_plaintext_successes': {'value': None, 'collected': False},
+        'forbidden_plaintext_successes': {'value': forbidden_plaintext_successes(prohibited), 'collected': True},
         'api_transport_scope_complete': {'value': False, 'collected': True},
     }
 

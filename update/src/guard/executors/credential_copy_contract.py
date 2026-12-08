@@ -53,18 +53,28 @@ def restrictions(value):
     return type(value) is list and len(value)<=len(RESTRICTIONS) and all(type(v) is str and v in RESTRICTIONS for v in value) and len(value)==len(set(value))
 
 
+def validate_declared_policy(values):
+    """Validate the treatment decisions and time budget without a target or live records."""
+    try:
+        if DECISION_KEY in values:
+            validate_treatments(values[DECISION_KEY])
+        delay = values['copy_max_record_delay_ms']
+        if type(delay) is not int or not 0 <= delay <= 600000:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('COPY_POLICY_INVALID') from None
+
+
 def normalize_policy(values):
     try:
         # @38 (RB3-Q4): per-copy treatment decisions are the enterprise's policy key; the inventory must repeat them.
         if type(values) is not dict or set(values) not in (set(POLICY_TYPES),set(POLICY_TYPES)|{DECISION_KEY}):raise ValueError
-        if DECISION_KEY in values:validate_treatments(values[DECISION_KEY])
+        validate_declared_policy(values)
         for key in ('copy_environment_sha256','copy_target_sha256','copy_inventory_sha256','copy_policy_sha256','copy_record_source_sha256'):
             if not fingerprint(values[key]):raise ValueError
         if not opaque(values['copy_record_session']):raise ValueError
         start,end=stamp(values['copy_validity_start']),stamp(values['copy_validity_end'])
         if not 0<(end-start).total_seconds()<=600:raise ValueError
-        delay=values['copy_max_record_delay_ms']
-        if type(delay) is not int or not 0<=delay<=600000:raise ValueError
         return start,end
     except (KeyError,TypeError,ValueError):raise ValueError('COPY_POLICY_INVALID') from None
 

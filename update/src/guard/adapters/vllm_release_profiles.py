@@ -29,8 +29,26 @@ class InitializationPreparationMismatch(ValueError):
 def validate_initialization_preparation(env, profile):
     """Bind the exact release preparation to ENV before checking its installation."""
     from . import vllm_initialization_release_sensor, vllm_lifecycle_release_sensor
+    from . import vllm_lifecycle_release_catalog as catalog
 
-    if profile != vllm_initialization_release_sensor.PROFILE:
+    if catalog.is_campaign(profile):
+        # Catalog campaign variants (/41, /42) carry one release's rows; bind the same exact release.
+        selected = catalog.row(catalog.campaign_release(profile))
+        row = release_profile(selected['version'])
+        engine = env.engine
+        observed = engine.source_commit
+        modes = [value.strip() for field in (env.runtime.platform or '').split(';')
+                 for name, _, value in [field.partition('=')] if name.strip() == 'engine_requested']
+        if (row is None or not catalog.matches(selected['profile'], engine.name, engine.version, engine.image_digest)
+                or engine.image_digest not in row['images']
+                or observed is not None and not selected['commit'].startswith(observed)
+                or engine.expected_source_commit not in (None, selected['commit'])
+                or engine.source_commit_status == 'MISMATCH'
+                or modes and modes != [row['launch']['engine']]):
+            raise InitializationPreparationMismatch('INITIALIZATION_PREPARED_RELEASE_MISMATCH')
+        return
+    # /37 carries the same 0.30.0 release rows as /26 (campaign composite, decision A).
+    if profile not in {vllm_initialization_release_sensor.PROFILE, 'vllm-native-lifecycle-metadata/37'}:
         return
     row = release_profile('0.30.0')
     commit = vllm_lifecycle_release_sensor.COMMIT

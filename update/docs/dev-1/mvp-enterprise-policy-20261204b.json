@@ -1,0 +1,89 @@
+{
+  "schema": "byul-owned-mvp-policy-amendment/1",
+  "id": "POLICY-MVP-VE-NURI-20261204-V6",
+  "status": "CONFIRMED",
+  "authority": {
+    "decided_by": "user",
+    "instruction": "남은 PASS 경로 세 갈래를 연다(선택지 \"모두 허용\")",
+    "decision_record": "update/DECISIONS.md 2026-12-04 \"남은 PASS 경로 세 갈래를 연다\" 둘째 항목(SUP-03·SUP-04)",
+    "recorded_by": "Claude",
+    "decided_at": "2026-12-04T00:00:00Z",
+    "decided_at_precision": "date"
+  },
+  "scope": "팩 판본 이행 기록이다. 사용자 결정(2026-12-04)에 따라 PACK-BASELINE@41에서 SUP-03(r7)·SUP-04(r5)에 PASS·FAIL 규칙과 정책 키 approved_supply_files·approved_launch를 더했다. 두 키의 값은 새로 만든 기업 값이 아니라 가공 시험 기업 VE-NURI 정책 문서(examples/virtual-enterprise-ve-nuri/policy-vllm0300.json·policy-vllm0310.json)의 요구사항 2.1 기존 값을 사용자 결정이 허락한 대로 해석한 것이다. 20261116→20261118→20261130→20261202→20261204 결정 연쇄를 새 팩으로 잇는다.",
+  "base_document": {
+    "path": "docs/dev-1/mvp-enterprise-policy-20261204.json",
+    "id": "POLICY-MVP-VE-NURI-20261204-V5",
+    "file_sha256": "88f4c584c81db0f0dc5c4d93a2ff0ca2ce86432f4e49107f45104d974b213081"
+  },
+  "previous_pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 40,
+    "sha256": "b7d4aa14315506a2cdf3f2a74d871b8c968b3082a8e5abe7d1678af7e47a3197"
+  },
+  "pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 41,
+    "sha256": "e10944da59b70c5b2e92e7484597633ce40b0f394e02454f63c1f97ec54cc68e"
+  },
+  "pack_changes": [
+    {
+      "check_id": "SUP-03",
+      "revision_before": 6,
+      "revision_after": 7,
+      "policy_params_changed": true
+    },
+    {
+      "check_id": "SUP-04",
+      "revision_before": 4,
+      "revision_after": 5,
+      "policy_params_changed": true
+    }
+  ],
+  "inheritance": "앞선 연쇄의 확정값·runtime 결합 규칙·VE-NURI 결정을 모두 유지한다. allowed_template_sha256·approved_image_digests는 그대로다. 새 키 두 개만 아래 decisions로 정한다. decided_at은 결정 날짜만 기록한 값이다(시각 미기록).",
+  "runtime_identity_fabricated": false,
+  "observed_values_used_to_relax_policy": false,
+  "source_projection_registered": false,
+  "engine_executed": false,
+  "decisions": [
+    {
+      "check_id": "SUP-03",
+      "key": "approved_supply_files",
+      "type": "dict",
+      "required": true,
+      "value": {
+        "model/chat_template.json": "ad60d90252ed0b0705ba14e2d0ad0fec0beac1ea955642b54059b36052d8bc96",
+        "model/config.json": "422adefa19e62dd175961cec85bc0400344fe5bf9b22bd1182e05aaae78556e0",
+        "model/generation_config.json": "d2864bf1edea5863d331edfff48106b586a366f5a2c41aa77731fadc53aa25d2",
+        "model/merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+        "model/model-00001-of-00002.safetensors": "994ac2b03f97de8bc647d0fe5eba2e4b632b3e28dc03574c29bdfc36cf47e1b9",
+        "model/model-00002-of-00002.safetensors": "92540d8353c8d226a589a3b179bdb33851c970ee2cc2ac7ba035f79425e7b833",
+        "model/model.safetensors.index.json": "260ab9fa1418d6d6ab79daa1d9da2c47264f3b72edb4630fc799077ac67d27c6",
+        "model/preprocessor_config.json": "b5eaad0c2815f07631535dcc58f3c462b0d73693638ad21d19f3c50820eae1cc",
+        "model/tokenizer.json": "cb63a0a23eef3d5b01063a9880a1925a65aaf4d1591d519910ee3527852950a0",
+        "model/tokenizer_config.json": "ff5c4fd898fe8c39591eb70e5d39d2782802d4204d6ae9ba1223252f354842a0",
+        "model/vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+        "chat_template": "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e"
+      },
+      "decision_state": "USER_DECIDED_REINTERPRETATION_OF_VIRTUAL_ENTERPRISE_VALUES",
+      "basis": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1의 기존 값 해석. approved_files의 파일 행 11개(첫 inventory 요약 행 제외)를 \"model/<모델 폴더 안 상대 경로>\": SHA-256 쌍으로 옮기고, --chat-template 파일은 approved_files에 없고 approved_template_sha256(e5b96cc7…dc2e)에 따로 있으므로 \"chat_template\" 키로 더했다. 새 파일·해시는 만들지 않았다. 한계: 승인 해시는 10회차 실측 inventory(ad73950f…d432)에서 옮긴 값이라 모델 폴더 안 파일은 구성상 거의 항상 승인 안에 있다. 정상 PASS가 실제로 가려내는 범위는 모델 폴더 밖 2차 공급원과 해시 변경이다."
+    },
+    {
+      "check_id": "SUP-04",
+      "key": "approved_launch",
+      "type": "dict",
+      "required": true,
+      "value": {
+        "entrypoint": [
+          "/usr/local/bin/vllm-nonroot-entrypoint.sh"
+        ],
+        "code_selection_args": [],
+        "code_selection_env": []
+      },
+      "decision_state": "USER_DECIDED_REINTERPRETATION_OF_VIRTUAL_ENTERPRISE_VALUES",
+      "basis": "VE-NURI(가공 회사·시험용) 정책 요구사항 2.1 approved_settings의 기존 값 해석. entrypoint는 approved_settings.entrypoint 그대로다. approved_settings에는 코드 선택 인자·env가 하나도 없으므로 \"검토 목록의 코드 선택 인자·env 없음\"을 빈 목록으로 적었다. 이것은 새 값이 아니라 해석이며, guard가 붙이는 lifecycle middleware 인자는 승인 기동 값이 아니라 해시된 선언 오버레이(guard_overlay_code)로만 분류된다. 운영 인자(--host·--port·OBS-09 로그 인자 등)는 코드 선택이 아니어서 대조 대상이 아니다."
+    }
+  ]
+}

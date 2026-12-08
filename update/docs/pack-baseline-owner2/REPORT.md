@@ -67,7 +67,7 @@ cache/distributed 콜백은 원 메서드를 한 번만 호출하고 반환 객�
 
 현재 제품 소스 고정 커밋은 `2247aabb3447ccb3210b100cade06bce51ed771e`다. `update/out/pack-owner2/source-snapshot-2247aab.json`은 변경 소스 27파일의 관측 해시이며 기존 gate의 승인값을 대체하지 않는다. 명령·pytest 시간·부모 벽시계와 원문은 같은 폴더의 `*-timing.json`, `*.log`에 보존한다.
 
-기본 전체 시험 첫 명령 `uv run pytest -q --basetemp=LOCAL_HOME/.codex/tmp/pack-owner2-full-20261101`은 기존 test_b_produced_ids.py의 encoding 없는 read_text에서 cp949 UnicodeDecodeError로 collection 중단됐다(19 deselected, 1 error, pytest 12.21초 / 부모 13.453초). 원문은 `full-suite-initial-cp949-error.log`에 보존했다. 기존 테스트·assert를 바꾸지 않고 다음 실행은 `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8` 환경에서 수행한다. 저장소 내부 준비물 생성 금지 방어도 유지하며 pytest 임시 경로만 저장소 밖으로 지정한다.
+기본 전체 시험 첫 명령 `uv run pytest -q --basetemp=C:/Users/dudwh/.codex/tmp/pack-owner2-full-20261101`은 기존 test_b_produced_ids.py의 encoding 없는 read_text에서 cp949 UnicodeDecodeError로 collection 중단됐다(19 deselected, 1 error, pytest 12.21초 / 부모 13.453초). 원문은 `full-suite-initial-cp949-error.log`에 보존했다. 기존 테스트·assert를 바꾸지 않고 다음 실행은 `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8` 환경에서 수행한다. 저장소 내부 준비물 생성 금지 방어도 유지하며 pytest 임시 경로만 저장소 밖으로 지정한다.
 
 Windows UTF-8 기본 전체 시험은 고정 소스 `3a54ffa`에서 **10150 passed, 71 failed, 13 skipped, 19 deselected, 2 errors**, pytest **2578.14초** / 부모 **2580.55462초**였다. 최종 FAILED/ERROR 목록을 정본으로 시작 기준 `c8265f1`의 깨끗한 worktree와 대조했다. progress의 setup/teardown 두 E를 서로 다른 점검으로 세지 않는다.
 
@@ -110,7 +110,7 @@ $env:PYTHONUTF8='1'
 $env:PYTHONIOENCODING='utf-8'
 uv run python -m tools.pack_owner2_readiness --check
 uv run python -m tools.checklist_status --check
-uv run pytest -q --basetemp=LOCAL_HOME/.codex/tmp/pack-owner2-full-20261101
+uv run pytest -q --basetemp=C:/Users/dudwh/.codex/tmp/pack-owner2-full-20261101
 ```
 
 `pack_owner2_readiness --check`는 23개 실제 연결이 없으면 실패하는 준비 상태 검사다. 현재 0/23이므로 실패가 예상되며, 이를 테스트 회귀 통과나 전체 완료로 표현하지 않는다. 공통 선행 조건·미구현 producer·정책/실험 입력 부족을 해소하기 전에는 69개 전체 연결 또는 시험 전체 완료를 선언하지 않는다.

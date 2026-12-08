@@ -12,7 +12,8 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
                          transition_manifests=None, plan=None, initialization_digests=None,
                          response_route_digests=None, supply_record_digests=None,
                          missing_native_route_prepared_sides=None, rank_common_files=None,
-                         record_access_digests=None, retry_snapshot_digests=None,
+                         record_access_digests=None, retry_snapshot_digests=None, reviewed_record_file_hashes=None,
+                         reviewed_termination_file_hashes=None,
                          preselection=None, record_reads: dict[Path, VerifiedRecord] | None = None,
                          software_digests: dict[Path, tuple[bytes, str]] | None = None):
     """Commit values and explicitly submitted input bytes, without saving secrets.
@@ -66,7 +67,9 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
     normal_file_reads = normal_file_reads_requested(cfg)
     for location, path, deferred in requested_input_paths(cfg):
         if deferred:
-            inputs.setdefault(str(path), {'binding': 'owned-candidate-after-baseline/1'})
+            # A string names its own late binding (supply window); True is the staged candidate.
+            binding = deferred if isinstance(deferred, str) else 'owned-candidate-after-baseline/1'
+            inputs.setdefault(str(path), {'binding': binding})
             continue
         normal_file = (normal_file_reads and location[-1] in {'prepared', 'reference_manifest'}
                        and location[-3:-1] in {('supply_boot', 'normal'), ('SUP-05', 'normal')})
@@ -82,6 +85,8 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
             inputs[str(path)] = digest
             if normal_file and normal_file_hashes is not None:
                 normal_file_hashes[str(path)] = digest
+            if (record_source or copy_inventory) and reviewed_record_file_hashes is not None:
+                reviewed_record_file_hashes[str(path)] = digest
             continue
         common_record = (location[-2:-1] == ('records',) and 'common_inputs' in location
                          or location[-2:] in {('runner_input', 'path'), ('supply_reads_input', 'path')})
@@ -168,6 +173,12 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
     for side, env in sides.items():
         effective = for_side(cfg, side)
         factories(effective, side, env)
+        if reviewed_termination_file_hashes is not None:
+            settings = for_check(effective, 'request_termination', 'LIF-10').get('request_termination', {})
+            prepared = settings.get('prepared') if type(settings) is dict else None
+            if isinstance(prepared, (str, Path)) and prepared:
+                path = str(Path(prepared))
+                reviewed_termination_file_hashes[side, path] = inputs.get(path)
         if rank_update and side in ('baseline', 'candidate'):
             bind_rank_sources(side, effective)
         bindings = effective.get('run_binding')

@@ -16,7 +16,7 @@ def env(name="vllm", version="0.31.0", image=None):
 
 
 @pytest.mark.parametrize("name,version,image", [
-    ("vllm", "0.32.0", None), ("sglang", "0.5.22", None),
+    ("vllm", "0.99.0", None), ("sglang", "0.5.22", None),
     ("vllm", "0.31.0", "EXAMPLE/wrong-image"),
 ])
 def test_unsupported_capture_rejected_before_tool_or_native_io(monkeypatch, name, version, image):
@@ -108,3 +108,55 @@ def test_candidate_capture_file_rows_match_reviewed_candidate_image_table():
     for name in ("v1/engine/input_processor.py", "v1/worker/gpu_model_runner.py", "v1/worker/gpu_input_batch.py"):
         fixture = root / "tests/fixtures/vllm-0.30.0/vllm" / (name + ".txt")
         assert sha256_hex(fixture.read_bytes()) == table[name]
+
+
+DOCKER_HUB = "docker.io/"
+
+
+@pytest.mark.parametrize("version", ["0.31.0", "0.30.0"])
+def test_reviewed_manifest_is_accepted_in_both_docker_hub_spellings(version):
+    # The Kubernetes target, ENV record and Pod spec name the GPU manifest as docker.io/...
+    selected = profile(version)
+    short = selected.image.removeprefix(DOCKER_HUB)
+    for image in (short, DOCKER_HUB + short):
+        assert selected.accepts_image(image)
+        assert capture._profile(env("vllm", version, image)) is selected
+
+
+@pytest.mark.parametrize("image", [
+    DOCKER_HUB + profile("0.30.0").image.removeprefix(DOCKER_HUB),  # other reviewed digest
+    "quay.io/" + profile("0.31.0").image,  # other registry
+    DOCKER_HUB + DOCKER_HUB + profile("0.31.0").image,
+    DOCKER_HUB + profile("0.31.0").image.replace("vllm/vllm-openai@", "vllm/vllm-openai-cpu@"),
+])
+def test_docker_hub_spelling_does_not_widen_the_reviewed_manifest(image):
+    assert not profile("0.31.0").accepts_image(image)
+    assert not profile("0.31.0").accepts_image(None)
+    with pytest.raises(ValueError, match="^B_REQ_CAPTURE_SCOPE_INVALID$"):
+        capture._profile(env("vllm", "0.31.0", image))
+
+
+def _snapshot_runner(image):
+    selected = profile("0.31.0")
+    runner = object.__new__(capture.Capture)
+    runner.profile = selected
+    runner.roots = ["/EXAMPLE/site-packages/vllm", selected.callback_root]
+    runner.expected_files = {(0, name): digest for name, digest in selected.sources.items()}
+    pod = {"metadata": {"uid": "EXAMPLE-uid"},
+           "spec": {"containers": [{"name": "engine", "image": image,
+               "env": [*({"name": key, "value": value} for key, value in selected.required_environment.items()),
+                       {"name": "PYTHONPATH", "value": selected.callback_root}],
+               "volumeMounts": [{"mountPath": selected.callback_root, "readOnly": True}]}]},
+           "status": {"containerStatuses": [{"name": "engine", "containerID": "EXAMPLE://c", "restartCount": 0,
+                                             "state": {"running": {"startedAt": "EXAMPLE"}}}]}}
+    runner.transport = SimpleNamespace(engine_pod_document=lambda: pod, binding={"engine": {"container": "engine"}},
+        engine_supply_hashes=lambda roots, files: [{**row, "state": "hashed", "size": 1,
+            "sha256": runner.expected_files[(row["root"], row["relative"])]} for row in files])
+    return runner
+
+
+def test_runtime_pod_image_check_accepts_docker_hub_spelling_of_the_same_manifest():
+    image = DOCKER_HUB + profile("0.31.0").image
+    assert _snapshot_runner(image)._snapshot()["image"] == image
+    with pytest.raises(ValueError, match="^B_REQ_VERIFIED_LAB_V1_ENV_REQUIRED$"):
+        _snapshot_runner(DOCKER_HUB + profile("0.30.0").image.removeprefix(DOCKER_HUB))._snapshot()

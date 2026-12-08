@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { mockApi, renderAt } from "./helpers";
-import { FullReport, markText } from "../src/pages/ReportView";
+import { FullReport, markText, primaryFailureReason } from "../src/pages/ReportView";
 import type { ReportCheck, ReportView } from "../src/api/types";
 
 const side = (security: string) => ({ result_id: "RES-01M598RQXY78K2P5F8YDVJB902", result_revision: 1, security, functional: "PASS", performance: "UNKNOWN", verification_level: "EXAMPLE", reasons: [] as string[] });
@@ -43,6 +43,8 @@ const report: ReportView = {
   counts: { selected: 3, fail: 2, unknown: 1, pass: 0, not_applicable: 0, manual_required: 1, not_selected: 0, regressed: 1 },
   incomplete_areas: ["OBS"],
   focus: { regressed: ["REQ-01"], fail: ["REQ-02"], unknown: ["REQ-03"] },
+  failures: { confirmed: ["REQ-01", "REQ-02"], unverified: [], unverified_by_reason: {} },
+  verdict_version: null,
   by_area: [{ name: "REQ", security: "FAIL", inventory_complete: true }],
   by_purpose: [{ name: "요청·대상 접근 권한", security: "FAIL", inventory_complete: true }],
   evidence_counts: { REQ: { manual: 1, automated: 2, not_run: 0 } },
@@ -73,6 +75,9 @@ describe("검증 보고서 화면", () => {
     expect(screen.getByText("미충족 1건")).toBeTruthy();
     expect(screen.getByText("미확인 1건")).toBeTruthy();
     expect(screen.getByText("점검 목록 미완결: OBS")).toBeTruthy();
+    // 이전(v1) 보고서는 binary-v2 나눔 문구 없이 이전처럼 보인다
+    expect(container.textContent).not.toContain("PASS 미입증");
+    expect(container.textContent).toContain("PASS 충족 · FAIL 미충족 · UNKNOWN 미확인");
     // 질문은 텍스트로만 들어간다
     expect(document.querySelector("b")).toBeNull();
     expect(screen.getAllByText("REQ-01 질문 <b>굵게</b>?").length).toBeGreaterThan(0);
@@ -278,6 +283,83 @@ describe("검증 보고서 화면", () => {
     expect(candidateCard.getByText("PASS 규칙 미정의")).toBeTruthy();
     expect(candidateCard.queryByText("위반 확인")).toBeNull();
     expect(screen.getByText("보안 비교에서 변화가 확인된 점검 0건")).toBeTruthy();
+  });
+
+  // binary-v2(2026-12-04 결정): 보안 PASS/FAIL만, FAIL은 위반 확인과 PASS 미입증(대표 사유)으로 나눈다.
+  const v2Side = (security: string, tags: NonNullable<ReportCheck["candidate"]>["security_failure_tags"] = []) =>
+    ({ ...side(security), security_failure_tags: tags });
+  const v2Report: ReportView = {
+    ...report,
+    verdict_version: "binary-v2",
+    security_verdict_version: "binary-v1",
+    counts: { selected: 4, fail: 3, unknown: 0, pass: 1, not_applicable: 0, manual_required: 0, not_selected: 0, regressed: 1 },
+    focus: { regressed: ["REQ-01"], fail: ["REQ-02"], unknown: [] },
+    failures: { confirmed: ["REQ-01", "REQ-02"], unverified: ["REQ-03"], unverified_by_reason: { INSUFFICIENT_EVIDENCE: ["REQ-03"] } },
+    manual_required: [],
+    checks: [
+      check("REQ-01", { headline: "FAIL", baseline: v2Side("PASS"), candidate: v2Side("FAIL", ["CONFIRMED_VIOLATION"]),
+        comparison: "REGRESSED", functional_comparison: null }),
+      check("REQ-02", { headline: "FAIL", baseline: v2Side("FAIL", ["CONFIRMED_VIOLATION"]),
+        candidate: v2Side("FAIL", ["CONFIRMED_VIOLATION"]), comparison: "STILL_FAILING", functional_comparison: null }),
+      // 화면은 기능·성능 값이 남아 있어도(서버가 지웠어야 함) 보이지 않는다.
+      check("REQ-03", { headline: "FAIL", baseline: v2Side("PASS"), candidate: v2Side("FAIL", ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]),
+        comparison: "NOT_COMPARABLE", comparison_reasons: ["CANDIDATE_SECURITY_UNVERIFIED"], functional_comparison: "NO_CHANGE" }),
+      check("REQ-04", { headline: "PASS", baseline: v2Side("PASS"), candidate: v2Side("PASS"), functional_comparison: null }),
+    ],
+  };
+
+  it("binary-v2 대표 사유는 정해진 순서의 첫 태그이고, 태그 없는 FAIL은 위반 확인이다", () => {
+    expect(primaryFailureReason(v2Side("FAIL", ["ABORTED", "CONDITIONS_UNMET", "NO_PASS_RULE"]))).toBe("NO_PASS_RULE");
+    expect(primaryFailureReason(v2Side("FAIL", ["NOT_RUN", "INSUFFICIENT_EVIDENCE"]))).toBe("INSUFFICIENT_EVIDENCE");
+    expect(primaryFailureReason(v2Side("FAIL", ["ABORTED", "CONFIRMED_VIOLATION"]))).toBe("CONFIRMED_VIOLATION");
+    expect(primaryFailureReason(v2Side("FAIL"))).toBe("CONFIRMED_VIOLATION");
+    expect(primaryFailureReason(v2Side("PASS"))).toBeNull();
+    expect(primaryFailureReason(null)).toBeNull();
+  });
+
+  it("binary-v2 보고서는 FAIL을 위반 확인과 PASS 미입증(대표 사유별)으로 나누고 미확인 칸을 두지 않는다", () => {
+    mockApi({});
+    const { container } = renderAt("/update/results", "/update/results", <FullReport report={v2Report} rawChecks={null} selected={null} onSelect={() => {}} />);
+    expect(screen.getByText("위험 1건")).toBeTruthy();
+    expect(screen.getByText("위반 확인 1건")).toBeTruthy();
+    expect(screen.queryByText("미충족 1건")).toBeNull();
+    expect(screen.queryByText(/^미확인 \d+건/)).toBeNull();
+    const unverified = screen.getByText("PASS 미입증 · 증거 부족 1건").closest("section")!;
+    expect(within(unverified).getByText("REQ-03")).toBeTruthy();
+    expect(within(unverified).getByText("PASS 미입증 · 대표 사유 증거 부족")).toBeTruthy();
+    expect(within(unverified).getByText("위반 확인 아님", { exact: false })).toBeTruthy();
+    // 기능·성능 축은 보이지 않는다
+    expect(container.textContent).not.toContain("기능 충족");
+    expect(container.textContent).not.toContain("성능 미확인");
+    expect(container.textContent).toContain("PASS 미입증 대표 사유 · 증거 부족 1건");
+    expect(container.textContent).toContain("기준 충족 → 후보 위반 확인");
+    expect(container.textContent).not.toContain("UNKNOWN 미확인");
+    const candidate = screen.getByRole("article", { name: "후보 환경" });
+    expect(candidate.textContent).toContain("위반 확인 2 · PASS 미입증 1");
+    expect(candidate.textContent).not.toContain("미확인 0");
+    expect(candidate.textContent).toContain("보안 FAIL 사유 태그별 집계");
+  });
+
+  it("binary-v2 상세는 기능 비교를 감추고 PASS 미입증 비교 사유를 보인다", () => {
+    mockApi({});
+    renderAt("/update/results", "/update/results", <FullReport report={v2Report} rawChecks={null} selected="REQ-03" onSelect={() => {}} />);
+    const drawer = within(screen.getByLabelText("상세"));
+    expect(drawer.getByText(/후보 판본의 보안 FAIL이 PASS 미입증\(위반 확인 아님\)이라 비교 결론을 내지 않았습니다/)).toBeTruthy();
+    const candidateCard = within(drawer.getByText("후보 · 엔진 판본 기록 없음").parentElement!);
+    expect(candidateCard.getByText("PASS 미입증 · 대표 사유 증거 부족")).toBeTruthy();
+    expect(candidateCard.getByText("증거 부족")).toBeTruthy();
+    expect(candidateCard.getByText("미실행")).toBeTruthy();
+    expect(candidateCard.queryByText(/^기능/)).toBeNull();
+    const details = drawer.getByText("상세 근거").closest("details")!;
+    expect(details.textContent).toContain("보안 비교");
+    expect(details.textContent).not.toContain("기능 비교");
+  });
+
+  it("이전(v1) 보고서 상세는 기능 비교를 그대로 보인다", () => {
+    mockApi({});
+    renderAt("/update/results", "/update/results", <FullReport report={report} rawChecks={null} selected="REQ-02" onSelect={() => {}} />);
+    const details = within(screen.getByLabelText("상세")).getByText("상세 근거").closest("details")!;
+    expect(details.textContent).toContain("기능 비교");
   });
 
   it("표시 항목 문구 — 예외는 상태대로(만료를 승인됨으로 쓰지 않음)", () => {

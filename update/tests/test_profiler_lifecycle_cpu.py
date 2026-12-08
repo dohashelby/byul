@@ -11,7 +11,7 @@ import pytest
 from guard.executors import profiler_lifecycle_cpu as module
 from guard.judges.rule_table import RuleTableJudge
 from guard.models import DataOrigin, ExecStatus, Verdict
-from tests.builders import baseline_pack, environment, evidence
+from tests.builders import assert_security_only, baseline_pack, environment, evidence
 from tools import lif14_profiler_cpu as tool
 
 
@@ -188,7 +188,8 @@ def test_parent_postcheck_failure_keeps_qualified_fail_through_core(tmp_path, mo
     assert all(item.attempted for item in evd.challenges)
     assert evd.observations['profiler_cpu_stop_mismatch'].value is True
     judged = judge_evidence(selected,evd,pol,plan.created_at,plan=plan)
-    assert judged.verdicts.functional == Verdict.FAIL and judged.verdicts.security == Verdict.FAIL
+    assert judged.verdicts.security == Verdict.FAIL
+    assert_security_only(judged)
     assert {'ABORTED', 'NO_PASS_RULE'} <= set(judged.security_failure_tags)
     assert 'CONFIRMED_VIOLATION' not in judged.security_failure_tags
     artifact = json.loads((store.root / evd.artifacts[0].path).read_text())

@@ -11,7 +11,7 @@ from guard.judges.declared import DeclaredJudge
 from guard.judges.rule_table import RuleTableJudge
 from guard.models import Evidence
 from guard.models.checkdef import JudgeSpec
-from tests.builders import T0, assert_unconfirmed_security_failure, baseline_pack, policy
+from tests.builders import T0, assert_security_only, assert_unconfirmed_security_failure, baseline_pack, policy
 from tests.test_policy_m2 import _manual_evidence
 from tests.test_policy_m4 import snapshot, write
 from tests.test_policy_m10 import fixture_evidence, manual_setup, values
@@ -117,7 +117,9 @@ def test_real_manual_import_rejudge_history_sides_and_reports(tmp_path, pack, ve
     if version == 1: doc.pop("policy"); doc.pop("pack")
     path = write(tmp_path, doc); import_evidence(st, pack, path, now=T0)
     first = judge_plan(st, pack, plan, T0)
-    assert all(r.verdicts.security == r.verdicts.functional == "PASS" for r in first)
+    assert all(r.verdicts.security == "PASS" for r in first)
+    for r in first:
+        assert_security_only(r)
     original = snapshot(st)
     # Make only the candidate inconsistent in update mode; baseline is independent.
     side = "candidate" if mode == "update" else "single"
@@ -134,13 +136,14 @@ def test_real_manual_import_rejudge_history_sides_and_reports(tmp_path, pack, ve
     assert previous.content_sha256 != latest.content_sha256
     assert previous.execution.executor.config_sha256 == latest.execution.executor.config_sha256
     results = judge_plan(st, pack, plan, T0)
-    axis = "security" if scenario == "security_fail" else "functional"
     for r in results:
+        # binary-v2 judges only the security axis; a functional conflict leaves no functional verdict.
+        assert_security_only(r)
         affected = r.check_id == "REQ-09" and r.side == side
-        if affected and axis == "security":
+        if affected and scenario == "security_fail":
             assert_unconfirmed_security_failure(r)
-        else:
-            assert r.verdicts.model_dump()[axis] == ("UNKNOWN" if affected else "PASS")
+        elif not affected:
+            assert r.verdicts.security == "PASS"
     rpt = build_report(st, pack, plan, T0)
     assert not rpt.official and any("REQ09_MANUAL_OBSERVATION_CONFLICT" in x for x in rpt.limitations)
     assert "REQ09_MANUAL_OBSERVATION_CONFLICT" in json.dumps(rpt.to_dict(), ensure_ascii=False)

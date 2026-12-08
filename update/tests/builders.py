@@ -94,6 +94,13 @@ def assert_unconfirmed_security_failure(result):
     assert "CONFIRMED_VIOLATION" not in result.security_failure_tags
 
 
+def assert_security_only(result):
+    """binary-v2 judges only the security axis; functional and performance stay unset."""
+    assert result.verdict_version == "binary-v2", result.reasons
+    assert result.verdicts.functional is None and result.verdicts.performance is None, result.verdicts
+    assert not any(reason.startswith(("functional:", "performance:")) for reason in result.reasons), result.reasons
+
+
 def environment(facts: dict[str, dict] | None = None, origin: DataOrigin = DataOrigin.EXAMPLE, **kw) -> Environment:
     return Environment(
         id=kw.pop("id", "ENV-TEST"),

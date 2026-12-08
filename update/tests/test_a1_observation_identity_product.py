@@ -14,7 +14,7 @@ from guard.executors import observation_identity_contract as contract
 from guard.executors.observation_contract import SCHEMA,FIELDS
 from guard.adapters import vllm_lifecycle_sensor as sensor
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_lifecycle_sensor import writer_factory
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -101,7 +101,7 @@ class World(StateWorld):
 
 def inputs(tmp_path,group,native_target,monkeypatch,mode):
     if mode=='version032':
-        env=group.env.model_copy(deep=True);env.engine.version='0.32.0';group.env=env.seal()
+        env=group.env.model_copy(deep=True);env.engine.version='0.99.0';group.env=env.seal()
         native_target=deepcopy(native_target);native_target['environment_ref']=group.env.ref().model_dump(mode='json')
     world,values,_,_=state_inputs(tmp_path,group,native_target,monkeypatch,mode)
     if mode=='actual-lab-false':world.target['lab']=False
@@ -143,7 +143,7 @@ def test_registered_identity_records_native_candidates_and_exact_refs(tmp_path,g
     store=Store.read_only(tmp_path/'store');e,=store.iter_kind('EVD');res,=store.iter_kind('RES')
     assert e.data_origin.value=='EXAMPLE'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.normal_control.succeeded is None
     preflight=mode in {'version032','prepared-mismatch','actual-lab-false'}
     if preflight:

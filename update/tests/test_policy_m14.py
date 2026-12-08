@@ -20,7 +20,7 @@ from guard.models.objects import CpuProfile
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import get_pack
-from tests.builders import PACK_DIR, ROOT, T0, baseline_pack, environment, policy
+from tests.builders import PACK_DIR, ROOT, T0, assert_security_only, baseline_pack, environment, policy
 from tests.prepared_fixtures import manual_setup_seed, put_baseline_snapshot
 from tests.req15_builders import AXES, ATTACHMENT, GROUPS, payload, policy_values, unit
 from tests.test_policy_m4 import fill, snapshot, write
@@ -268,7 +268,8 @@ def test_g19_actual_import_sides_exact_bytes_refs_rejudge_and_report(tmp_path, p
     path = write(tmp_path, doc); (tmp_path / "EXAMPLE.txt").write_bytes(data)
     import_evidence(st, pack, path, now=T0)
     original = snapshot(st); first = judge_plan(st, pack, plan, T0)
-    assert all(r.verdicts.security == r.verdicts.functional == "PASS" and r.verdicts.performance == "UNKNOWN" for r in first)
+    assert all(r.verdicts.security == "PASS" for r in first)
+    for r in first: assert_security_only(r)
     evds = list(st.iter_kind("EVD"))
     assert all(e.artifacts[0].sha256 == hashlib.sha256(data).hexdigest() and e.artifacts[0].bytes == len(data) for e in evds)
     after = snapshot(st); judge_plan(st, pack, plan, T0); assert snapshot(st) == after
@@ -285,7 +286,8 @@ def test_g19_actual_import_sides_exact_bytes_refs_rejudge_and_report(tmp_path, p
     current = next(e for e in st.find_latest("EVD", lambda e: e.plan == plan.ref()) if e.side == side)
     assert current.ref() != previous.ref() and current.execution.executor.config_sha256 == previous.execution.executor.config_sha256
     got = judge_plan(st, pack, plan, T0)
-    assert all(r.verdicts.security == "PASS" and r.verdicts.functional == ("UNKNOWN" if r.side == side else "PASS") for r in got)
+    assert all(r.verdicts.security == "PASS" for r in got)
+    for r in got: assert_security_only(r)  # binary-v2: no functional verdict for the inference gap
     assert not st.verify() and st.resolve(previous.ref()).to_dict() == previous.to_dict()
 
 
@@ -308,5 +310,6 @@ def test_cli_saved_pack_bundle_restore_judge_report_and_original_preservation(tm
         "--as-of", T0.isoformat()])
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert not report["official"] and "CACHE_GROUP_DECLARED_ONLY" in (tmp_path / "report.json").read_text(encoding="utf-8")
-    assert all(r.verdicts.security == r.verdicts.functional == "PASS" for r in restored.iter_kind("RES"))
+    assert all(r.verdicts.security == "PASS" for r in restored.iter_kind("RES"))
+    for r in restored.iter_kind("RES"): assert_security_only(r)
     assert {p.relative_to(st.root): p.read_bytes() for p in st.root.rglob("*") if p.is_file()} == before

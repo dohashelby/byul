@@ -57,13 +57,18 @@ def preview_inputs(check, env, values: dict, cfg: dict) -> ExecutionPreview | No
                 return None
             keys = executor.keys()
             secrets = [value for value in keys.values() if value]
-            config = mask(execution_conditions(target, {
+            settings = {
                 **executor.cfg,
                 "request_timeout": float(executor.cfg.get("request_timeout", 3.0)),
                 "allow_mutating_routes": bool(executor.cfg.get("allow_mutating_routes", False)),
                 "http_probe_profile": executor.cfg.get("http_probe_profile", "http-probe/2"),
-            }, list(executor.roles())), secrets)
-            comparison = sha256_hex(canonical_json(config)) if target.get("comparison_config") else None
+            }
+            roles = list(executor.roles())
+            config = mask(execution_conditions(target, settings, roles), secrets)
+            # The comparison condition drops per-side input locations exactly as the run does (http_common._finish).
+            compared = config if not executor.comparison_location_settings else mask(
+                execution_conditions(target, executor.comparison_settings_view(settings), roles), secrets)
+            comparison = sha256_hex(canonical_json(compared)) if target.get("comparison_config") else None
             fixture = _http_fixture(executor, check, env, values, adapter, target, keys)
             if fixture is None:
                 return None

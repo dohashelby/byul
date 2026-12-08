@@ -6,7 +6,7 @@ data_origin: EXAMPLE
 status: DRAFT
 pack:
   id: PACK-BASELINE
-  revision: 39  # 2026-11-18 입력 matrix 정의 추가. 과거 실측은 당시 팩 Ref를 보존한다.
+  revision: 41  # 2026-12-04 SUP-03·SUP-04 PASS·FAIL 규칙(@41, 그 전 @40 공급 6개 점검 기록 인증 PASS 조건 제외). 과거 실측은 당시 팩 Ref를 보존한다.
 values:
   REQ-08:
     reused_token_field: prompt_token_ids

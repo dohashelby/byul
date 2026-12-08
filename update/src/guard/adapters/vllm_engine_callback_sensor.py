@@ -42,6 +42,8 @@ from . import vllm_baseline_slot_sampling as slot_sampling
 from . import vllm_baseline_graph_callback as baseline_graph
 from . import vllm_baseline_attention_metadata as attention_metadata
 from . import vllm_baseline_profiler_local as profiler_local
+from . import vllm_sampling_limits_callback as sampling_limits
+from . import vllm_v1_kernel_graph_callback as v1_kernel_graph
 
 PROFILE = 'vllm-engine-callback-metadata/1'
 SCHEMA = 'guard-engine-callback-events/1'
@@ -90,20 +92,27 @@ for _name, _points in transition_dispatch.TARGETS.items():
     MODULES[_name] = tuple(dict.fromkeys(MODULES.get(_name, ()) + _points))
 for _name, _points in execution_link.TARGETS.items():
     MODULES[_name] = tuple(dict.fromkeys(MODULES.get(_name, ()) + _points))
+# 2026-12-04 re-qualification candidates (REQ-10 sampling limits, REQ-19·REQ-20 V1 runner): only when the
+# prepared settings turn them on; their points live in modules the callback Finder already claims.
+for _targets in (sampling_limits.TARGETS, v1_kernel_graph.TARGETS):
+    for _name, _points in _targets.items():
+        MODULES[_name] = tuple(dict.fromkeys(MODULES.get(_name, ()) + _points))
 for _name in auxiliary_link.MODULES:
     MODULES.setdefault(_name, ())
 # 선택 관측(이름, 대상): 같은 모듈에 여러 개가 있을 수 있어 지점별로 관측기를 고른다.
 OPTIONAL = (('link', execution_link.TARGETS), ('attempt', attempt.TARGETS), ('transition', transition.TARGETS), ('health', health.TARGETS), ('profiler', profiler.TARGETS),
             ('consumption', consumption.TARGETS), ('consumption_v2', consumption_v2.TARGETS), ('shard', worker_shard.TARGETS),
             ('dispatch', transition_dispatch.TARGETS), ('slot_sampling', slot_sampling.TARGETS),
-            ('baseline_graph', baseline_graph.TARGETS), ('attention_metadata', attention_metadata.TARGETS))
+            ('baseline_graph', baseline_graph.TARGETS), ('attention_metadata', attention_metadata.TARGETS),
+            ('sampling_limits', sampling_limits.TARGETS), ('v1_kernel_graph', v1_kernel_graph.TARGETS))
 OPTIONAL_MODULES = frozenset(name for _, targets in OPTIONAL for name in targets)
 # Local profiler segments stage only modules the engine actually loads.
 for _name in profiler_local.SPECS:
     MODULES.setdefault(_name, ())
 # Engine request ids carry generated prefixes and suffixes around this tag.
 TAG = re.compile(r'byul-cb-[0-9a-f]{32}')
-MAX_FILE_BYTES = 16 * 1024 ** 2
+# One boot per version writes every callback check (REQ-17 timing groups alone ~24 MB, run 9, 2026-12-01).
+MAX_FILE_BYTES = 64 * 1024 ** 2
 FAULT_POINT = '_execute_worker_rpc'
 FAULT_FILE = 'lab-fault-exception'
 
@@ -343,6 +352,14 @@ class ProfilerObserver(_Keyed, profiler.ProfilerObserver):
     pass
 
 
+class SamplingLimitsObserver(_Keyed, sampling_limits.SamplingLimitsObserver):
+    pass
+
+
+class V1KernelGraphObserver(_Keyed, v1_kernel_graph.V1KernelGraphObserver):
+    pass
+
+
 class ConsumptionObserver(_Keyed, consumption.ConsumptionObserver):
     pass
 
@@ -399,7 +416,8 @@ class EngineCallbacks:
                  request_attempts=False, generation_transitions=False, health_causal=False, profiler_control=False,
                  runner_consumption=False, worker_shards=False, transition_dispatches=False, execution_links=False,
                  auxiliary_roots=None, scoped_runner_consumption=False, execution_link_content_hashes=False, baseline_slot_sampling=False, baseline_piecewise_graph=False, baseline_attention_metadata=False,
-                 baseline_profiler_local=False, baseline_profiler_local_image=None):
+                 baseline_profiler_local=False, baseline_profiler_local_image=None, sampling_limits=False,
+                 v1_kernel_graph=False, v1_kernel_graph_tags=()):
         if baseline_profiler_local is True:
             if profiler_control:
                 raise ValueError('ENGINE_CALLBACK_PROFILER_LOCAL_EXCLUSIVE')
@@ -468,6 +486,14 @@ class EngineCallbacks:
         if self.link is not None:
             self.link.secret = secret
         self.auxiliary = auxiliary_link.AuxiliaryLinkObserver(auxiliary_roots, session=session, link=self.link, sink=sink) if self.link is not None and auxiliary_roots else None
+        # 2026-12-04 re-qualification candidates; off unless the prepared settings name them.
+        self.sampling_limits = SamplingLimitsObserver(session, **options) if sampling_limits is True else None
+        if self.sampling_limits is not None:
+            self.sampling_limits.secret = secret
+        self.v1_kernel_graph = V1KernelGraphObserver(session, **options) if v1_kernel_graph is True else None
+        if self.v1_kernel_graph is not None:
+            self.v1_kernel_graph.secret = secret
+            self.v1_kernel_graph.tags = frozenset(v1_kernel_graph_tags)
 
     def instrument(self, module):
         name = vars(module).get('__name__') if type(module) is type(sys) else None
@@ -607,7 +633,7 @@ class EngineCallbacks:
                 try: verify()
                 except Exception: observer.gaps.add('OBSERVER_SOURCE_POSTCHECK_FAILED')
         kernel = self.kernel.gaps | self.graph.gaps if self.kernel is not None else set()
-        extra = set().union(*(o.gaps for o in (self.attempt, self.transition, self.health, self.profiler, self.consumption, getattr(self, 'consumption_v2', None), getattr(self, 'shard', None), getattr(self, 'dispatch', None), getattr(self, 'link', None), getattr(self, 'auxiliary', None), getattr(self, 'supply', None), getattr(self, 'supply_watch', None), self.baseline_graph, self.attention_metadata) if o is not None))
+        extra = set().union(*(o.gaps for o in (self.attempt, self.transition, self.health, self.profiler, self.consumption, getattr(self, 'consumption_v2', None), getattr(self, 'shard', None), getattr(self, 'dispatch', None), getattr(self, 'link', None), getattr(self, 'auxiliary', None), getattr(self, 'supply', None), getattr(self, 'supply_watch', None), self.baseline_graph, self.attention_metadata, getattr(self, 'sampling_limits', None), getattr(self, 'v1_kernel_graph', None)) if o is not None))
         for code in sorted(self.cache.gaps | self.distributed.gaps | self.slot.gaps | self.slot_v2.gaps | self.weights.gaps | self.comm.gaps | kernel | extra):
             self.gap(code)
 
@@ -668,7 +694,10 @@ def install(root=ROOT, data_root=DATA_ROOT, *, context_provider=None):
             baseline_attention_metadata=settings.get('baseline_attention_metadata') is True,
             baseline_profiler_local=settings.get('baseline_profiler_local') is True,
             baseline_profiler_local_image=settings.get('baseline_profiler_local_image'),
-            auxiliary_roots=settings.get('supply_roots'))
+            auxiliary_roots=settings.get('supply_roots'),
+            sampling_limits=settings.get('sampling_limits') is True,
+            v1_kernel_graph=settings.get('v1_kernel_graph') is True,
+            v1_kernel_graph_tags=tuple(settings.get('v1_kernel_graph_tags') or ()))
         sys.meta_path.insert(0, Finder(callbacks))
         if settings.get('supply_roots'):
             # SUP-03(P2): 선언한 공급 루트 아래에서 실제로 연 파일. audit hook은 원 코드를 바꾸지 않는다.

@@ -4,13 +4,21 @@ from pathlib import Path
 import time
 
 from guard.collectors.file import load_bounded_json
+from guard.configuration import STAGED_PASSIVE_HOP_EXECUTORS, reviewed_normal_executors, staged_observer_executors
 from .kubernetes_binding import verify_owned_pod
 from .kubernetes_http import KubernetesHTTP, INPUT_VALIDATION_PROFILE, REQUEST_BINDING_PROFILE
 
 
+# Upper bound of the read-only wait for the candidate (2026-12-01 user decision: 600 s,
+# so removing the baseline Pod and loading the candidate model fits on one L4).
+MAX_TRANSITION_SECONDS=600
+# The per-call bound of the Kubernetes HTTP transport (its own constructor limit).
+TRANSPORT_MAX_SECONDS=300
+
+
 class KubernetesTransition:
     def __init__(self,envs,side_configs,*,timeout=300,poll_interval=0.25,runner=None,clock=None,sleep=None,candidate_binding="prebound"):
-        if (type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300
+        if (type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=MAX_TRANSITION_SECONDS
                 or type(poll_interval) not in (int,float) or not math.isfinite(poll_interval) or not 0.01<=poll_interval<=5):
             raise ValueError("KUBERNETES_TRANSITION_CONFIGURATION_INVALID")
         if candidate_binding not in {"prebound","after_baseline"}:
@@ -20,6 +28,18 @@ class KubernetesTransition:
         self.transports={};self.events=[];self.candidate_binding=candidate_binding
         self.envs=dict(zip(("baseline","candidate"),envs));self.side_configs=side_configs;self.runner=runner
         supported={"request_binding":REQUEST_BINDING_PROFILE,"input_validation":INPUT_VALIDATION_PROFILE}
+        reviewed = [reviewed_normal_executors(cfg) for cfg in side_configs.values()]
+        if candidate_binding == "after_baseline" and len(reviewed) == 2 and reviewed[0] and reviewed[0] == reviewed[1]:
+            supported.update({name: supported.get(name, REQUEST_BINDING_PROFILE) for name in reviewed[0]})
+        if candidate_binding == "after_baseline" and all(
+                staged_observer_executors(cfg) == STAGED_PASSIVE_HOP_EXECUTORS for cfg in side_configs.values()):
+            supported.update(dict.fromkeys(sorted(STAGED_PASSIVE_HOP_EXECUTORS), REQUEST_BINDING_PROFILE))
+        if candidate_binding == "after_baseline" and len(side_configs) == 2 and all(
+                staged_observer_executors(cfg) == {"supply_boot"} for cfg in side_configs.values()):
+            supported["supply_boot"] = REQUEST_BINDING_PROFILE
+        if candidate_binding == "after_baseline" and len(side_configs) == 2 and all(
+                staged_observer_executors(cfg) == {"observation_state"} for cfg in side_configs.values()):
+            supported["observation_state"] = REQUEST_BINDING_PROFILE
         selected={side:tuple(name for name in supported
             if side_configs[side].get("executors",{}).get(name)=="kubernetes")
             for side in ("baseline","candidate")}
@@ -43,7 +63,8 @@ class KubernetesTransition:
         for name in self.executors:
             cfg=self.side_configs[side][name]
             target=load_bounded_json(cfg["target"])
-            transport=KubernetesHTTP(target,self.envs[side],duration=self.duration,
+            # Each transport bounds itself to 300 s; its deadline is then set to this transition's (up to 600 s).
+            transport=KubernetesHTTP(target,self.envs[side],duration=min(self.duration,TRANSPORT_MAX_SECONDS),
                 binary=cfg.get("kubectl_binary","kubectl"),runner=self.runner,profile=self.profiles[name],clock=self.clock)
             transport.deadline=self.deadline
             transports.append(transport)

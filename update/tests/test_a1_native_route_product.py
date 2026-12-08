@@ -11,7 +11,7 @@ from guard.runtime import kubernetes_http as http
 from guard.executors.session_seal import SESSION_SEALER
 from guard.collectors.lifecycle import load_prepared
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack,policy,T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
 from tests.test_lifecycle_capture import case,external,revised
 from tests.test_lifecycle_sensor import writer_factory,CANARY
 from tests.test_kubernetes_lifecycle import group,target as native_target
@@ -113,7 +113,7 @@ def test_registered_product_keeps_observations_unknown_and_exact_refs(tmp_path,g
     if mode in {'normal','denied','missing-key','rewrite','duplicate'}:assert e.execution.status.value=='COMPLETED'
     else:assert e.execution.status.value=='ABORTED'
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == "UNKNOWN"
+    assert_security_only(res)
     assert e.observations['native_route_authorization_verified'].value is e.observations['native_route_scope_complete'].value is False
     associations=e.observations['native_route_associations'].value
     if mode in {'normal','rewrite','duplicate','source-module-missing','after-timeout','seal-failure','unclosed','attachment','http-cleanup','native-one-missing'}:assert associations
@@ -191,7 +191,7 @@ def test_preflight_keeps_source_lab_profile_and_explicit_key_boundaries(tmp_path
     cfg={'target':str(tmp_path/'target.json'),'prepared':str(tmp_path/'prepared/manifest.json')};environ={}
     if bad=='prepared-pin':values['route_native_prepared_sha256']='0'*64
     if bad=='lab-false':world.target['lab']=False;values['route_native_target_sha256']=sha256_hex(canonical_json(world.target))
-    if bad=='native032':env=group.env.model_copy(deep=True);env.engine.version='0.32.0';group.env=env.seal()
+    if bad=='native032':env=group.env.model_copy(deep=True);env.engine.version='0.99.0';group.env=env.seal()
     if bad in {'key-env','key-shape'}:cfg['probe_key_env']='BYUL_EXAMPLE_REQ02_KEY'
     if bad=='key-shape':environ['BYUL_EXAMPLE_REQ02_KEY']=PRIVATE+'\r\nother'
     if bad=='unknown-config':cfg['implicit_key']=PRIVATE

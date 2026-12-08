@@ -17,7 +17,7 @@ from guard.models import DataOrigin, ExecStatus, Verdict, canonical_json
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import get_pack, put_pack
-from tests.builders import PACK_DIR, T0, baseline_pack, environment, policy
+from tests.builders import PACK_DIR, T0, assert_security_only, baseline_pack, environment, policy
 from tests import test_log_integrity as source
 
 
@@ -105,7 +105,8 @@ def test_html_storage_failure_preserves_collected_observations_and_other_success
     assert len(case.world.requests) == 7 and all(c.attempted for c in evd.challenges)
     assert case.res.verdicts.security == Verdict.FAIL
     assert ("CONFIRMED_VIOLATION" in case.res.security_failure_tags) is violation
-    assert case.res.verdicts.functional == Verdict.UNKNOWN and case.res.verification_level is None
+    assert case.res.verification_level is None
+    assert_security_only(case.res)
     names = {a.name for a in evd.artifacts}
     expected = {"probe_log.jsonl", "log_integrity_samples.json", "log_integrity_events.json"}
     if fault == "combined":

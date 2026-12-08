@@ -4,6 +4,9 @@ import hashlib
 import json
 import re
 from .vllm_lifecycle_links import assignment, asgi_assignment, fresh_assignment
+from .vllm_lifecycle_release_catalog import CAMPAIGN_PROFILES as _RELEASE_CAMPAIGNS
+# Recordings that carry native23 termination rows (/23, the /38 composite, catalog variants /41·/42).
+_NATIVE23_PROFILES = frozenset({'vllm-native-lifecycle-metadata/23', 'vllm-native-lifecycle-metadata/38', *_RELEASE_CAMPAIGNS})
 
 SCOPES = frozenset({"asgi_transport", "frontend_request", "engine_core", "scheduler_state",
     "worker_batch", "kv_references", "gpu_transfers"})
@@ -27,7 +30,7 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, req
             'deadline_conflict_candidates':[],'activation_steps':rows,'activation_violations':[],
             'activation_missing':[r['scope']for r in rows if not r['termination_verified']],
             'activation_scope_complete':projected['native_termination_verified']}
-    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')=='vllm-native-lifecycle-metadata/23'for r in packet['recordings']):
+    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')in _NATIVE23_PROFILES for r in packet['recordings']):
         from .vllm_termination_projection import project_native as project23
         return project23(packet,request_sha256,max_delay_ms,required_scopes)
     result={"binding_observed":False,"anchor":None,"events":[],"deadline_conflict_candidates":[],

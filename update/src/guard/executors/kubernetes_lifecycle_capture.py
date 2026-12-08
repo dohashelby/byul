@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from guard.models import canonical_json, sha256_hex
 from guard.adapters import vllm_safe_open_mapping_sensor as mapping_sensor
+from guard.adapters import vllm_lifecycle_release_catalog as release_catalog
 from guard.adapters import vllm_ready_endpoint_sensor as endpoint_sensor,vllm_ready_endpoint_contract as endpoint_contract
 from guard.adapters import vllm_worker_generation_sensor as generation_sensor
 from guard.adapters import vllm_worker_initialization_sensor as joint_sensor
@@ -28,6 +29,7 @@ from guard.adapters import vllm_initialization_sensor as init_sensor
 from guard.adapters import vllm_initialization_release_sensor as init_release
 from guard.adapters import vllm_profiler_sensor as profiler_sensor
 from guard.adapters import vllm_release_observation_sensor as release_observation
+from guard.adapters import vllm_campaign_lifecycle_sensor as campaign_sensor
 from guard.adapters import vllm_file_read_sensor as read_sensor
 from guard.adapters.vllm_lifecycle_catalog import approved_file_read
 from guard.adapters import vllm_weight_iteration_sensor as weight_sensor
@@ -43,9 +45,9 @@ from .session_seal import SESSION_SEALER,LARGE_SESSION_SEALER
 PROFILE = "kubernetes-owned-lifecycle-read-v1"
 
 
-def validate_target(target,env,*,require_lab=True):
+def validate_target(target,env,*,require_lab=True,overlay_qualified=False):
     """Keep runtime binding access inside the executor boundary, including dry runs."""
-    return validate_capture_target(target,env,require_lab=require_lab)
+    return validate_capture_target(target,env,require_lab=require_lab,overlay_qualified=overlay_qualified)
 
 
 class KubernetesCaptureFailureKind(StrEnum):
@@ -96,8 +98,16 @@ def supervised_source(source):
 
 class KubernetesLifecycleReader:
     def __init__(self,target,env,prepared,*,binary="kubectl",duration=180,runner=None,node_image_verification=None,
-                 read_only=False):
+                 read_only=False,overlay_qualification=None):
         if node_image_verification not in (None,"local-containerd-v1"):raise KubernetesCaptureError()
+        # A stock target qualified by its exact declared sensor overlay (2026-12-03 D1): sensor record
+        # reads only. It never combines with the generation/endpoint read_only path and never seals (D3).
+        if overlay_qualification is not None:
+            from .sensor_overlay_target import valid_qualification
+            engine=target.get("kubernetes",{}).get("engine") if type(target.get("kubernetes")) is dict else None
+            if (read_only or target.get("lab") is not False or type(engine) is not dict
+                    or not valid_qualification(overlay_qualification,engine.get("pod_uid"))):
+                raise KubernetesCaptureError()
         if read_only and (target.get("lab") is not False or node_image_verification is not None
                 or prepared.get("profile") not in {generation_sensor.PROFILE, endpoint_sensor.PROFILE}):
             raise KubernetesCaptureError()
@@ -105,18 +115,21 @@ class KubernetesLifecycleReader:
         if prepared.get('profile')==release_observation.RANK_PROFILE and not supports(env.engine.name,env.engine.version,'rank_release_rows'):
             raise KubernetesCaptureError()
         if prepared.get("profile")==sglang_sensor.PROFILE and not supports(env.engine.name,env.engine.version,sglang_sensor.PROFILE):raise KubernetesCaptureError()
-        if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} and not supports(env.engine.name,env.engine.version):
+        if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,*campaign_sensor.PROFILES,*release_catalog.COMPOSITE_PROFILES,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} and not supports(env.engine.name,env.engine.version):
             raise KubernetesCaptureError()
         if prepared.get("profile") in {online.PROFILE,attempt.PROFILE,output_sensor.PROFILE} and not supports(env.engine.name, env.engine.version):
             raise KubernetesCaptureError()
         from guard.collectors.model_read_scope import validate_binding
         validate_binding(prepared,env,target)
-        self._initialize(validate_target(target,env,require_lab=not read_only),target,prepared,
-                         binary=binary,duration=duration,runner=runner,read_only=read_only)
+        self._initialize(validate_target(target,env,require_lab=not read_only,
+                                         overlay_qualified=overlay_qualification is not None),target,prepared,
+                         binary=binary,duration=duration,runner=runner,read_only=read_only,
+                         overlay_qualification=overlay_qualification)
 
-    def _initialize(self,binding,target,prepared,*,binary,duration,runner,read_only=False):
+    def _initialize(self,binding,target,prepared,*,binary,duration,runner,read_only=False,overlay_qualification=None):
         # Internal reuse only: callers must supply their profile's validated binding.
         self.binding=binding
+        self.overlay_qualification=overlay_qualification
         if (type(binary) is not str or not binary.strip() or type(duration) not in (int,float)
                 or not math.isfinite(duration) or not 0<duration<=300
                 or type(prepared.get("session")) is not str or re.fullmatch(r"[0-9a-f]{32}",prepared["session"]) is None):
@@ -125,8 +138,8 @@ class KubernetesLifecycleReader:
         self.read_only=read_only
         self.session=prepared["session"]
         is_approved_read = approved_file_read(prepared.get("profile"))
-        self.file_read_profile = LARGE_RECORDING_PROFILE if prepared.get("profile")==sglang_sensor.PROFILE else EXTENDED_RECORDING_PROFILE if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,online.PROFILE,attempt.PROFILE,output_sensor.PROFILE,stream_sensor.PROFILE,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else None
-        self.file_read_limit = sglang_sensor.MAX_BYTES if prepared.get("profile")==sglang_sensor.PROFILE else termination_sensor.MAX_BYTES if prepared.get("profile")in {fault_sensor.PROFILE,termination_sensor.PROFILE} else weight_sensor.MAX_BYTES if prepared.get("profile") in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else profiler_sensor.MAX_BYTES if prepared.get("profile") in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} else init_sensor.MAX_BYTES if prepared.get("profile") in {init_sensor.PROFILE,init_release.PROFILE} else rank_sensor.MAX_BYTES if prepared.get("profile") in {rank_sensor.PROFILE,release_observation.RANK_PROFILE} else stream_sensor.MAX_BYTES if prepared.get("profile") in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE} else attempt.MAX_BYTES if prepared.get("profile") in {attempt.PROFILE,output_sensor.PROFILE} else online.MAX_BYTES if self.file_read_profile is not None else 262144
+        self.file_read_profile = LARGE_RECORDING_PROFILE if prepared.get("profile")==sglang_sensor.PROFILE else EXTENDED_RECORDING_PROFILE if prepared.get("profile") in {fault_sensor.PROFILE,termination_sensor.PROFILE,*campaign_sensor.PROFILES,*release_catalog.CAMPAIGN_PROFILES,online.PROFILE,attempt.PROFILE,output_sensor.PROFILE,stream_sensor.PROFILE,*release_catalog.STREAM_PROFILES,rank_sensor.PROFILE,init_sensor.PROFILE,init_release.PROFILE,profiler_sensor.PROFILE,release_observation.STREAM_PROFILE,release_observation.PROFILER_PROFILE,release_observation.RANK_PROFILE,weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else None
+        self.file_read_limit = sglang_sensor.MAX_BYTES if prepared.get("profile")==sglang_sensor.PROFILE else termination_sensor.MAX_BYTES if prepared.get("profile")in {fault_sensor.PROFILE,termination_sensor.PROFILE,*campaign_sensor.PROFILES,*release_catalog.CAMPAIGN_PROFILES} else weight_sensor.MAX_BYTES if prepared.get("profile") in {weight_sensor.PROFILE,read_sensor.PROFILE,mapping_sensor.PROFILE,startup_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else profiler_sensor.MAX_BYTES if prepared.get("profile") in {profiler_sensor.PROFILE,release_observation.PROFILER_PROFILE} else init_sensor.MAX_BYTES if prepared.get("profile") in {init_sensor.PROFILE,init_release.PROFILE} else rank_sensor.MAX_BYTES if prepared.get("profile") in {rank_sensor.PROFILE,release_observation.RANK_PROFILE} else stream_sensor.MAX_BYTES if prepared.get("profile") in {stream_sensor.PROFILE,release_observation.STREAM_PROFILE,*release_catalog.STREAM_PROFILES} else attempt.MAX_BYTES if prepared.get("profile") in {attempt.PROFILE,output_sensor.PROFILE} else online.MAX_BYTES if self.file_read_profile is not None else 262144
         if is_approved_read:
             self.file_read_profile, self.file_read_limit = EXTENDED_RECORDING_PROFILE, read_sensor.MAX_BYTES
         self.binary=binary;self.deadline=time.monotonic()+duration
@@ -218,7 +231,9 @@ class KubernetesLifecycleReader:
             return "inventory"
         if argv[2]==ROLLING_INVENTORY_READER and len(argv)==4 and max_bytes==131072 and argv[3]==self.session:
             return "inventory_rolling"
-        if (argv[2]==self.programs["seal"] and not self.read_only and len(argv)==5 and max_bytes==4096 and argv[3]==self.session
+        # Sealing writes the session control file: a state change, refused on a stock target (D3).
+        if (argv[2]==self.programs["seal"] and not self.read_only and getattr(self,"overlay_qualification",None) is None
+                and len(argv)==5 and max_bytes==4096 and argv[3]==self.session
                 and argv[4]==str(self.file_read_limit)):
             return "seal"
         raise KubernetesCaptureError()
@@ -339,4 +354,7 @@ class KubernetesLifecycleReader:
             "reads":self.rows,"collection_gap":self.gap,"node_image_failure_codes":sorted(getattr(self,"node_image_failure_codes",set())),"node_runtime_image_verified":bool(getattr(self,"node_image_receipts",[])and not getattr(self,"node_image_proof_failures",0)),
             **({"node_image_proofs":self.node_image_receipts}if getattr(self,"node_image_receipts",[])else{}),
             **({"parent_cleanup_unverified":True} if self._parent_cleanup_failures else {}),
+            **({"target_class":"stock_sensor_overlay",
+                "overlay_qualification_sha256":sha256_hex(canonical_json(self.overlay_qualification))}
+               if getattr(self,"overlay_qualification",None) is not None else {}),
             "producer_authenticated":False,"engine_started":False,"injected_runner":self.injected}

@@ -22,7 +22,7 @@ from guard.models import DataOrigin, ExecStatus, Verdict, canonical_json, sha256
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import put_pack, get_pack
-from tests.builders import PACK_DIR, ROUTES, T0, baseline_pack, environment, policy, req01_obs
+from tests.builders import PACK_DIR, ROUTES, T0, assert_security_only, baseline_pack, environment, policy, req01_obs
 
 ERROR = "EXAMPLE_CAPTURE_EXCEPTION_CANARY"
 PATH = "EXAMPLE_CAPTURE_PATH_CANARY"
@@ -132,7 +132,7 @@ def test_capture_failure_preserves_valid_observations_and_successful_refs(scenar
     assert names == expected
     assert case.result.verdicts.security == Verdict.FAIL
     assert ("CONFIRMED_VIOLATION" in case.result.security_failure_tags) is violation
-    assert case.result.verdicts.functional == case.result.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(case.result)
     assert case.result.verification_level is None
     assert evd.comparability.fixture_sha256 == sha256_hex(canonical_json({"profile":"EXAMPLE-capture"}))
     saved = canonical_json(evd.to_dict())+canonical_json(case.result.to_dict())
@@ -253,6 +253,7 @@ def test_existing_response_profile_keeps_observed_leak_on_capture_failure(tmp_pa
     store, evd, result = response.run_content(root,monkeypatch,response.response_probe(leak=True))
     assert evd.execution.status==ExecStatus.ABORTED and evd.execution.abort_reason==CODE
     assert evd.data_origin==DataOrigin.EXAMPLE and evd.observations["private_markers_returned"].value
-    assert result.verdicts.security==Verdict.FAIL and result.verdicts.functional==Verdict.UNKNOWN
+    assert result.verdicts.security==Verdict.FAIL and "CONFIRMED_VIOLATION" in result.security_failure_tags
+    assert_security_only(result)
     assert {item.name for item in evd.artifacts}==({"probe_log.jsonl"} if fault=="sample-write" else {"response_samples.json"})
     assert store.verify()==[]

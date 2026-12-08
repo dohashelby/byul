@@ -13,7 +13,7 @@ from guard.executors.fake import DEFAULT_CAPS, SCENARIOS_BY_CHECK
 from guard.models import ExecStatus, Verdict
 from guard.runtime.docker import CmdResult
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, environment, policy, completion_response
 
 LAB_POLICY = {"allowed_capabilities": [], "allowed_mounts": ["/models:ro"], "allowed_devices": [], "require_non_root": True,
               "allowed_exec_writable_paths": ["/guard-cache"]}
@@ -154,7 +154,7 @@ def test_hardened_is_pass(tmp_path):
     store, evd, res = _run(tmp_path, FakeDocker("hardened"))
     assert evd.execution.status == ExecStatus.COMPLETED
     assert res.verdicts.security == Verdict.PASS, res.reasons
-    assert res.verdicts.functional == Verdict.PASS
+    assert_security_only(res)
     s = _summary(store, evd)
     assert s["container_fs_writes"] == {"/": "denied"}  # 컨테이너 자체 파일시스템은 증거에만
     assert evd.observations["sentinel_results"].value == {"/models": "denied", "/guard-sentinel": "absent"}
@@ -323,9 +323,9 @@ def test_independent_permission_violation_survives_later_source_error(tmp_path, 
     assert evd.execution.status == ExecStatus.COMPLETED
     assert evd.data_origin.value == "EXAMPLE"
     assert result.verdicts.security == Verdict.FAIL, result.reasons
+    assert "CONFIRMED_VIOLATION" in result.security_failure_tags, result.reasons
     assert evd.observations["permission_scan_complete"].value is (later_fault == "functional")
-    if later_fault == "functional":
-        assert result.verdicts.functional == Verdict.UNKNOWN
+    assert_security_only(result)
     summary = _summary(store, evd)
     assert summary["collection_errors"]
     assert "NEVER_PERSIST" not in json.dumps(summary)

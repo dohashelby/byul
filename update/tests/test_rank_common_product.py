@@ -17,7 +17,7 @@ from guard.executors.kubernetes_rank_failure import KubernetesRankFailureExecuto
 from guard.executors.lifecycle_common_input_consumption import attach_inputs
 from guard.models import canonical_json, load_pack, sha256_hex, utcnow
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, environment, policy
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, environment, policy
 from tests.test_rank_rpc_fault_producer import capture_example
 from tests.test_rank_rpc_product_binding import example
 from tools.mvp_versions import versions
@@ -92,7 +92,7 @@ def test_common_record_reaches_exact_product_refs_and_restores_as_unknown(tmp_pa
     assert evidence.data_origin.value == 'EXAMPLE' and evidence.execution.status.value == 'ABORTED'
     assert not evidence.normal_control.attempted and evidence.normal_control.succeeded is None
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == result.verdicts.performance == "UNKNOWN"
+    assert_security_only(result)
     assert evidence.observations['activation_scope_complete'].value is False
     assert set(evidence.observations) == {o.key for o in pack.checks['LIF-08'].required_observations}
     assert not evidence.observations['activation_violations'].value
@@ -148,7 +148,7 @@ def test_update_compares_two_exact_partial_inputs_without_starting_an_engine(tmp
         assert row['record']['environment_ref'] == store.resolve(evd.environment).ref().model_dump(mode='json')
     for result in results:
         assert_unconfirmed_security_failure(result)
-        assert result.verdicts.functional == result.verdicts.performance == "UNKNOWN"
+        assert_security_only(result)
 
 
 @pytest.mark.parametrize('damage', ['target', 'prepared', 'session', 'kind', 'origin', 'file', 'extra'])

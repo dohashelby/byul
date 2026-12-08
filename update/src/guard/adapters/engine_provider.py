@@ -115,7 +115,12 @@ class EngineProvider:
 
     def evidence_contract(self, name, *args):
         method = getattr(self.adapter(), name, None)
-        return method(*args) if callable(method) else None
+        found = method(*args) if callable(method) else None
+        return self.reviewed_contract_row(name, *args) if found is None else found
+
+    def reviewed_contract_row(self, name, *args):
+        """Tool-derived reviewed contract rows kept as adapter data; none unless the provider ships them."""
+        return None
 
 
 class VllmProvider(EngineProvider):
@@ -128,6 +133,14 @@ class VllmProvider(EngineProvider):
 
     def native_log_replay_profile(self, image_digest: str, engine_version: str) -> dict | None:
         """Reviewed additional source mapping for offline saved log evidence."""
+        from .vllm import NATIVE_LOG_RELEASES
+        for reviewed_version, release in NATIVE_LOG_RELEASES.items():
+            if image_digest in release["images"]:
+                if engine_version != reviewed_version:
+                    raise ValueError("saved native log image differs from the declared release")
+                contract = self.adapter().native_log_contract(image_digest, engine_version)
+                return {"contract": contract, "request_logger_line": release["request_logger_line"],
+                        "image_spellings": tuple(release["images"])}
         candidate_images = (REQUEST_BINDING_GPU_IMAGE, "docker.io/" + REQUEST_BINDING_GPU_IMAGE)
         baseline_images = (NATIVE_LOG_REPLAY_BASELINE_IMAGE, "docker.io/" + NATIVE_LOG_REPLAY_BASELINE_IMAGE)
         if image_digest in candidate_images:
@@ -154,12 +167,21 @@ class VllmProvider(EngineProvider):
         contract.update(logger_sha256=sources[0]["sha256"], formatter_sha256=sources[1]["sha256"], sources=sources)
         return {"contract": contract, "request_logger_line": 63}
 
+    def reviewed_contract_row(self, name, *args):
+        # Rows derived from installed bytes by a line derivation tool with a recorded review
+        # (for example REQ-11 0.30.0); the adapter's own pinned contracts are consulted first.
+        from .vllm_consumer_contract_rows import reviewed_contract
+        return reviewed_contract(name, *args)
+
     def evidence_contract(self, name, *args):
         if name == "native_log_replay_profile":
             return self.native_log_replay_profile(*args)
         if name == "startup_load_source":
             from .vllm_startup_load import source_profile
             return source_profile(*args)
+        if name == "config_parser_source":
+            from .vllm_startup_load import config_parser_profile
+            return config_parser_profile(*args)
         if name == "compile_cache_source":
             from .vllm_startup_load import compile_cache_profile
             return compile_cache_profile(*args)
@@ -392,4 +414,10 @@ def evidence_contract(adapter, name, *args):
     if adapter is None:
         return None
     method = getattr(adapter, name, None)
-    return method(*args) if callable(method) else None
+    found = method(*args) if callable(method) else None
+    if found is not None:
+        return found
+    # Only the provider that owns this exact adapter class may add its reviewed data rows;
+    # test doubles and other adapter types keep the adapter's answer.
+    owner = next((p for p in PROVIDERS.values() if type(adapter) is p.adapter_factory), None)
+    return owner.reviewed_contract_row(name, *args) if owner is not None else None

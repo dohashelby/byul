@@ -676,6 +676,66 @@
         }
       }
     },
+    "/api/update/measurement": {
+      "get": {
+        "tags": [
+          "update measurement"
+        ],
+        "summary": "Measurement Settings",
+        "operationId": "measurement_settings_api_update_measurement_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "update measurement"
+        ],
+        "summary": "Measure",
+        "operationId": "measure_api_update_measurement_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeasurementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementDispatch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inputs/catalog": {
       "get": {
         "tags": [
@@ -3044,6 +3104,150 @@
         ],
         "title": "ManifestRef"
       },
+      "MeasurementDispatch": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "requested_at": {
+            "type": "string",
+            "title": "Requested At"
+          },
+          "estimated_usd": {
+            "type": "string",
+            "title": "Estimated Usd"
+          },
+          "workflow": {
+            "type": "string",
+            "title": "Workflow"
+          },
+          "ref": {
+            "type": "string",
+            "title": "Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id",
+          "requested_at",
+          "estimated_usd",
+          "workflow",
+          "ref"
+        ],
+        "title": "MeasurementDispatch"
+      },
+      "MeasurementRequest": {
+        "properties": {
+          "confirmed_estimate_usd": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Confirmed Estimate Usd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirmed_estimate_usd"
+        ],
+        "title": "MeasurementRequest",
+        "description": "확인 화면에 보인 추정 비용을 그대로 돌려보내야 실행한다."
+      },
+      "MeasurementSettings": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "can_execute": {
+            "type": "boolean",
+            "title": "Can Execute"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          },
+          "instance_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Type"
+          },
+          "hourly_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hourly Usd"
+          },
+          "expected_hours": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Hours"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "last_dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasurementDispatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "can_execute"
+        ],
+        "title": "MeasurementSettings"
+      },
       "Meta": {
         "properties": {
           "contracts_version": {
@@ -4317,6 +4521,41 @@
         ],
         "title": "ReportDecisionObservation"
       },
+      "ReportFailures": {
+        "properties": {
+          "confirmed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confirmed"
+          },
+          "unverified": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unverified"
+          },
+          "unverified_by_reason": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Unverified By Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmed",
+          "unverified",
+          "unverified_by_reason"
+        ],
+        "title": "ReportFailures"
+      },
       "ReportFinding": {
         "properties": {
           "code": {
@@ -4844,6 +5083,9 @@
           "focus": {
             "$ref": "#/components/schemas/ReportFocus"
           },
+          "failures": {
+            "$ref": "#/components/schemas/ReportFailures"
+          },
           "by_area": {
             "items": {
               "$ref": "#/components/schemas/AxisRow"
@@ -4949,6 +5191,18 @@
               }
             ],
             "title": "Security Verdict Version"
+          },
+          "verdict_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "binary-v2"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict Version"
           }
         },
         "type": "object",
@@ -4967,6 +5221,7 @@
           "counts",
           "incomplete_areas",
           "focus",
+          "failures",
           "by_area",
           "by_purpose",
           "evidence_counts",
@@ -4974,7 +5229,8 @@
           "manual_required",
           "not_selected",
           "inputs_manifest",
-          "checks"
+          "checks",
+          "verdict_version"
         ],
         "title": "ReportView",
         "description": "update 보고서 화면(삭제된 update HTML 보고서의 내용). 값은 계약 verification-result(0.2)에서 꺼낸다."

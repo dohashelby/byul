@@ -1,0 +1,11 @@
+{
+  "schema": "guard-retry-subject-declaration/1",
+  "declared_by": "VE-NURI EXAMPLE",
+  "policy_document_sha256": "f045f6328a4a2c8c66cfe909afeb3d54d2c2ab88976fbc084e9c63865ff05764",
+  "measured_path": "engine_direct",
+  "subjects": [
+    {"subject": "gateway", "automatic_retry": "FORBIDDEN"},
+    {"subject": "sdk", "automatic_retry": "FORBIDDEN"},
+    {"subject": "app", "automatic_retry": "FORBIDDEN"}
+  ]
+}

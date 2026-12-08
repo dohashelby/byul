@@ -1,5 +1,5 @@
 pack_id: PACK-BASELINE
-revision: 39
+revision: 41
 engines:
 - vllm
 - sglang
@@ -86,7 +86,7 @@ files_sha256:
 - path: change_selection.yaml
   sha256: 95e3c3a982edf8db4e6356269dea036d30f8ca8f76d8064e8341973f3e230d3f
 - path: checks/LIF-01.yaml
-  sha256: f029852c18a5f575f96bd8128b71ba660818265cf8a8f576ecad153f54172334
+  sha256: e52a7695ef6582715fc777a6b5169453750533c9782af654fbe8dba8aed86166
 - path: checks/LIF-02.yaml
   sha256: cc9d4b6eec440d1138bdcf19c1edcdc137cca16e7cbb96c5fff535acebcc197c
 - path: checks/LIF-03.yaml
@@ -212,25 +212,25 @@ files_sha256:
 - path: checks/SUP-02.yaml
   sha256: 3ecf14ff78b55999f5c8d6e150e213fad5120022ce71a6ae2f2370173e619323
 - path: checks/SUP-03.yaml
-  sha256: 60cad3f16c362a3cc9d4e8fd7276ba29464a8dfcf4b83fe001d413320ee3503b
+  sha256: b966a8c0a73a2449845994425a030e7f0dacf77aa826a405cb4f8de53410fc06
 - path: checks/SUP-04.yaml
-  sha256: 77f13a6947e6fc15be28eb19e87afc16803127b8ff2036588cca7d8cc8ebf454
+  sha256: a999103cdb08a9848646d9b57b6e6dec234ec8adcb3a2555003acd7def069472
 - path: checks/SUP-05.yaml
   sha256: b4a9dcd12e4d59dbd46410d3614c428c7b1bc6f03b829aec9a9498823abf7898
 - path: checks/SUP-06.yaml
   sha256: 53786df5c99f15cdd383524896eb99e8d747bb49c7e5b2bbd9c9805ec7c2bd42
 - path: checks/SUP-07.yaml
-  sha256: d1f7a4ec1c30c5a21a905edf09283847fea25e9aee78c9fbdc0a881f9b0d164f
+  sha256: 9864af2f8a350052ad90ff4d73fffc6a76c7c0b8b379c3d003282f57862c6649
 - path: checks/SUP-08.yaml
   sha256: db4f7497edcdb5b0452ece2e2cd571d2088cdc94c23403973203a56285e33c87
 - path: checks/SUP-09.yaml
-  sha256: 6826bdbf8f36ea7407f2317b81bddecf9277929ba9fcda1db3e6bf68ee5d996b
+  sha256: fedc3c461a62f74620a39ce587cc8942ea8fc2abee7505bb7dfebe7f7cbdfa40
 - path: checks/SUP-10.yaml
-  sha256: 51e767b223b1465cd877087c33ce98862edbe40cab92bb9603ef222fb28bd67c
+  sha256: 81527db0b13ca8e21745bc01499de1d3fe23a80d5abed720fc474612d688bc5e
 - path: checks/SUP-11.yaml
-  sha256: 819245fffe832c909abd2de9a2ba4f84fbf735f83236fd2890faa9cc2a8b85e3
+  sha256: 5289f18944f33ddf72aaf015db6ccf7cec1029d0432fb2371ab91507e2574264
 - path: checks/SUP-12.yaml
-  sha256: b96ea8b489d4cee9d9840c5133ddd0bea3238adc392685fad5fab4ac8357740f
+  sha256: 0865733b3d48626cb40e9641d4171d2077d26fa287b4784b01689b1a3f8e18de
 - path: checks/SUP-13.yaml
   sha256: f47a9a583b6fb1f77a53577f7f3b5fc4cdbfdb9493210083556843487458ced9
 - path: checks/SUP-14.yaml

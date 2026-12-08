@@ -11,6 +11,7 @@ import { AnyValue, Time } from "../components/Value";
 import { useParams } from "../lib/url";
 import { reportSearch } from "../lib/reportRef";
 import type { Tone } from "../lib/labels";
+import { MeasurementPanel } from "./MeasurementPanel";
 import s from "./UpdateExecutionPage.module.css";
 
 const STATUS: Record<UpdateRun["status"], { label: string; tone: Tone }> = {
@@ -189,6 +190,7 @@ export function UpdateExecutionPage() {
         </section>
       </div>
     </>}</Query>
+    <MeasurementPanel />
     {run && <section className="card card-pad stack" aria-label="검증 실행 로그">
       <div className={s.sectionTitle}><h3>실행 로그</h3><span className="small muted">{["preparing", "running"].includes(run.status) ? "자동 갱신 중" : "마지막 기록"}</span></div>
       <pre className={s.log} tabIndex={0}>{run.log_tail || "명령 출력을 기다리고 있습니다."}</pre>

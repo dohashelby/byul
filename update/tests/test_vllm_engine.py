@@ -244,7 +244,7 @@ def test_req03_vllm_gateway_roles(profile, expected):
     # 안전 프로브 전후 엔진 생존·추론 정상
     assert summary["safety"]["before"]["ok"] and summary["safety"]["after"]["ok"]
     assert not any("Scaled to" in l for l in engine_logs.splitlines())  # 실제 스케일 실행 없음
-    assert row["single"]["functional"] == "PASS"
+    assert row["single"]["functional"] is None and row["single"]["performance"] is None  # binary-v2: security axis only
     assert row["single"]["security"] == expected
 
 
@@ -302,7 +302,7 @@ def test_plt01_vllm_container_privileges(profile):
     assert any("Docker Desktop의 리눅스 VM 기준" in l for l in data["limitations"])
     assert "/models:ro" in observed["observations"]["mounts"]  # 모델은 모든 프로필에서 읽기 전용
     assert "/models:rw" not in observed["observations"]["mounts"]
-    assert row["single"]["functional"] == "PASS"
+    assert row["single"]["functional"] is None and row["single"]["performance"] is None  # binary-v2: security axis only
     if PLT01_EXPECTED[profile] is not None:
         assert row["single"]["security"] == PLT01_EXPECTED[profile]
 

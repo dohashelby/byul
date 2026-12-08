@@ -43,5 +43,5 @@
 | # | 결정 |
 |---|---|
 | 4-1 | 정식/패치 판별은 **SGLang도 vLLM과 같은 규칙**이다. 버전의 셋째 자리만 오르면 패치 릴리스로 보고 소스 diff로 골라 시험한다(`docs/UPDATE_SELECTION.md` §1). |
-| 4-2 | SGLang v0.5.22 request-attempt 생산자 후보(`LOCAL_HOME/Desktop/byul-sglang`, 브랜치 `claude/sglang-request-attempt`, 미커밋)는 **보류**한다. SGLang 실제 확장을 시작할 때 A 설계 보수의 provider 구조와 계약 `/2`에 맞춰 옮긴다. 후보 설계·결과는 그 작업 트리의 `update/docs/SGLANG_REQUEST_ATTEMPT_PRODUCER.md`에 있다. |
+| 4-2 | SGLang v0.5.22 request-attempt 생산자 후보(`/Users/doha/Desktop/byul-sglang`, 브랜치 `claude/sglang-request-attempt`, 미커밋)는 **보류**한다. SGLang 실제 확장을 시작할 때 A 설계 보수의 provider 구조와 계약 `/2`에 맞춰 옮긴다. 후보 설계·결과는 그 작업 트리의 `update/docs/SGLANG_REQUEST_ATTEMPT_PRODUCER.md`에 있다. |
 | 4-3 | 지금 SGLang에 대해 하는 일은 **구조 준비까지**다. 엔진 provider·판본 profile·계약 의미(2절)·엔진 식별 계약(1-3)·작업 규칙(`CLAUDE.md`·`AGENTS.md` 1절)까지만 하고, SGLang 생산자·설치기·수집 도구·lab·GPU 실측·등록은 하지 않는다. |

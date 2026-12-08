@@ -157,8 +157,9 @@ def test_existing_two_registry_factories_to_exact_A_artifacts_EVD_RES_RPT(tmp_pa
         **{f'transition_{p}_at':nested['transition_sample_at'][p] for p in lif.subject.PHASES},
         **{f'transition_{p}_generation':nested['transition_phase_generation'][p] for p in lif.subject.PHASES}}
     # @36: LIF-06 transition values are run-preparation values, not policy values (RB2).
+    # @41: SUP-03 also needs its approved supply files; without a callback manifest its scope stays incomplete.
     pol=policy(PACK.ref(),scope={'include':['LIF-06','SUP-03']},values={
-        'LIF-06':{},'SUP-03':deepcopy(sup.VALUES)})
+        'LIF-06':{},'SUP-03':{**deepcopy(sup.VALUES),'approved_supply_files':{'chat_template':sup.SHA}}})
     store=Store(tmp_path/'store');put_pack(store,ROOT/'packs/PACK-BASELINE');store.put_many([env,pol])
     plan=select(PACK,[env],pol);store.put(plan)
     raw={'lifecycle_transition':{'cpu_support_input':descriptor()},

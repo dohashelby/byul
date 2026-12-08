@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from guard.core.change_selection import input_diff, selection_triggers, source_image_relation
-from guard.models.objects import Change
+from guard.models.objects import Change, Verdicts
 from guard.models import DataOrigin, PolicyStatus, SecurityFailureTag, Verdict
 from tests.builders import T0, baseline_pack, environment, policy
 
@@ -232,11 +232,15 @@ def test_no_previous_plan_is_full_scope_without_store_writes(reuse_case):
 @pytest.mark.parametrize("axis,value", [("security", "FAIL"), ("security", "UNKNOWN")])
 def test_nonpass_result_is_reselected(reuse_case, axis, value):
     case = reuse_case
-    verdicts = case["result"].verdicts.model_copy(update={axis: Verdict(value)})
+    if value == "FAIL":  # binary-v2 unproven FAIL
+        verdicts = case["result"].verdicts.model_copy(update={axis: Verdict(value)})
+    else:  # sealed legacy UNKNOWN keeps its three axes
+        verdicts = Verdicts(security=Verdict(value), functional=Verdict.PASS, performance=Verdict.UNKNOWN)
     result = case["result"].model_copy(update={
         "revision": 2, "verdicts": verdicts,
         "security_verdict_version": "binary-v1" if value == "FAIL" else None,
         "security_failure_tags": [SecurityFailureTag.INSUFFICIENT_EVIDENCE] if value == "FAIL" else [],
+        "verdict_version": "binary-v2" if value == "FAIL" else None,
     }).seal()
     case["store"].put(result)
     assert "PLT-04" not in _context(case).carried_over
@@ -309,6 +313,40 @@ def test_read_only_preview_does_not_store_rejudgment(reuse_case):
     old = case["result"].model_copy(update={"revision": 2, "judge":
         case["result"].judge.model_copy(update={"version": "1"})}).seal()
     case["store"].put(old)
+    context = _context(case, read_only=True)
+    assert "PLT-04" not in context.carried_over
+    assert len(list(case["store"].iter_kind("RES"))) == 2
+
+
+def _pre_v2_pass(case):
+    """The same PASS as sealed by binary-v1: three axes and no binary-v2 marker."""
+    return case["result"].model_copy(update={
+        "revision": 2, "verdict_version": None,
+        "verdicts": Verdicts(security=Verdict.PASS, functional=Verdict.PASS, performance=Verdict.UNKNOWN),
+    }).seal()
+
+
+def test_pre_v2_prior_pass_is_rejudged_as_binary_v2_before_carry_over(reuse_case):
+    case = reuse_case
+    assert case["result"].verdict_version == "binary-v2"
+    old = _pre_v2_pass(case)
+    assert old.verdict_version is None and old.verdicts.functional == Verdict.PASS
+    case["store"].put(old)
+    carried = _context(case).carried_over["PLT-04"]
+    assert carried.result not in (case["result"].ref(), old.ref())
+    fresh = case["store"].resolve(carried.result)
+    assert fresh.verdict_version == "binary-v2" and fresh.evaluation_mode == "carryover"
+    assert fresh.verdicts.security == Verdict.PASS and fresh.verdicts.functional is None
+    assert fresh.evidence == case["evidence"].ref()
+    # The sealed pre-v2 result stays readable and hashes as before.
+    assert case["store"].resolve(old.ref()) == old and old.hash_ok()
+    assert len(list(case["store"].iter_kind("EVD"))) == 1
+    assert len(list(case["store"].iter_kind("RES"))) == 3
+
+
+def test_read_only_preview_leaves_pre_v2_prior_pass_pending(reuse_case):
+    case = reuse_case
+    case["store"].put(_pre_v2_pass(case))
     context = _context(case, read_only=True)
     assert "PLT-04" not in context.carried_over
     assert len(list(case["store"].iter_kind("RES"))) == 2

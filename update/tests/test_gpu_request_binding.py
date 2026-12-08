@@ -6,9 +6,9 @@ from tests import test_kubernetes_request_binding as kube
 from tests.test_request_binding import judge
 
 
-def gpu_contract(monkeypatch, version="0.31.0"):
+def gpu_contract(monkeypatch, version="0.31.0", *, spelling="", launch_profile="gpu-bounded-v1"):
     original_env, original_target = kube.env, kube.target
-    image = {"0.31.0": REQUEST_BINDING_GPU_IMAGE, "0.32.0": REQUEST_BINDING_GPU_032_IMAGE}[version]
+    image = spelling + {"0.31.0": REQUEST_BINDING_GPU_IMAGE, "0.32.0": REQUEST_BINDING_GPU_032_IMAGE}[version]
 
     def environment():
         value = original_env().model_copy(deep=True)
@@ -21,7 +21,7 @@ def gpu_contract(monkeypatch, version="0.31.0"):
         value["observed_version"] = version
         value["engine"]["image_digest"] = image
         value["kubernetes"]["engine"].update(image=image, image_id=image)
-        value["comparison_config"]["launch"]["profile"] = "gpu-bounded-v1"
+        value["comparison_config"]["launch"]["profile"] = launch_profile
         return value
 
     monkeypatch.setattr(kube, "env", environment)
@@ -111,7 +111,9 @@ def test_cpu_contract_and_other_gpu_gates_are_unchanged():
     assert gpu["launch_profile"] == "gpu-bounded-v1"
     # 실제 L4에서 정확 amd64 manifest와 로그 소스3개를 검토한 뒤 이 한 조합만 더했다.
     assert adapter.native_log_contract(REQUEST_BINDING_GPU_IMAGE, "0.31.0") == adapter.native_log_contract(CHAT_REVIEWED_IMAGE, "0.31.0")
-    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0") is None
+    # 0.32.0 has its own reviewed logging sources; the 0.31.0 version never borrows them.
+    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0")["request_logger_line"] == 65
+    assert adapter.native_log_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.31.0") is None
 def test_reviewed_gpu_log_contract_keeps_index_config_and_other_versions_unsupported():
     adapter = VllmAdapter()
     assert adapter.native_log_contract(REQUEST_BINDING_GPU_IMAGE, '0.31.0') == adapter.native_log_contract(CHAT_REVIEWED_IMAGE, '0.31.0')
@@ -121,3 +123,48 @@ def test_reviewed_gpu_log_contract_keeps_index_config_and_other_versions_unsuppo
             (REQUEST_BINDING_GPU_IMAGE, '0.32.0')):
         assert adapter.request_binding_contract(image, version) is None
         assert adapter.native_log_contract(image, version) is None
+
+
+@pytest.mark.parametrize("version", ["0.31.0", "0.32.0"])
+def test_docker_io_spelling_is_the_same_manifest_and_keeps_the_callers_spelling(version):
+    adapter = VllmAdapter()
+    bare = {"0.31.0": REQUEST_BINDING_GPU_IMAGE, "0.32.0": REQUEST_BINDING_GPU_032_IMAGE}[version]
+    spelled = adapter.request_binding_contract("docker.io/" + bare, version)
+    reference = adapter.request_binding_contract(bare, version)
+    assert spelled["image_digest"] == "docker.io/" + bare and reference["image_digest"] == bare
+    assert {key: value for key, value in spelled.items() if key != "image_digest"} == {
+        key: value for key, value in reference.items() if key != "image_digest"}
+    # Only that registry prefix: other spellings, the CPU image and other versions stay unsupported.
+    assert adapter.request_binding_contract("index.docker.io/" + bare, version) is None
+    assert adapter.request_binding_contract("docker.io/" + CHAT_REVIEWED_IMAGE, "0.31.0") is None
+    assert adapter.request_binding_contract("docker.io/" + bare, "0.30.0") is None
+
+
+def test_only_the_campaign_031_manifest_names_the_stock_kubernetes_reference_launch():
+    from guard.adapters.vllm import KUBERNETES_REFERENCE_LAUNCH_PROFILE
+    adapter = VllmAdapter()
+    gpu = adapter.request_binding_contract(REQUEST_BINDING_GPU_IMAGE, "0.31.0")
+    assert gpu["launch_profiles"] == ["gpu-bounded-v1", KUBERNETES_REFERENCE_LAUNCH_PROFILE] == ["gpu-bounded-v1", "k8s-reference-v1"]
+    assert gpu["launch_profile"] == "gpu-bounded-v1"
+    assert "launch_profiles" not in adapter.request_binding_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0")
+    assert "launch_profiles" not in adapter.request_binding_contract(CHAT_REVIEWED_IMAGE, "0.31.0")
+
+
+def test_stock_kubernetes_target_in_docker_io_spelling_runs_the_full_case_set(tmp_path, monkeypatch):
+    gpu_contract(monkeypatch, spelling="docker.io/", launch_profile="k8s-reference-v1")
+    draft, world = kube.run(tmp_path)
+    assert draft.observations["source_contract_verified"].value is True
+    assert draft.observations["profile_supported"].value is True
+    assert sum(map(len, world.packets)) == 20 and world.template_reads == 2
+    assert draft.data_origin.value == "EXAMPLE"
+
+
+@pytest.mark.parametrize("version,profile", [("0.32.0", "k8s-reference-v1"), ("0.31.0", None),
+                                             ("0.31.0", "k8s-reference-v2")])
+def test_unreviewed_launch_for_the_manifest_sends_nothing(tmp_path, monkeypatch, version, profile):
+    gpu_contract(monkeypatch, version, spelling="docker.io/", launch_profile=profile)
+    draft, world = kube.run(tmp_path)
+    assert not world.packets
+    assert draft.observations["source_contract_verified"].value is True
+    assert draft.observations["profile_supported"].value is False
+    assert judge(draft).verdicts["security"].value != "PASS"

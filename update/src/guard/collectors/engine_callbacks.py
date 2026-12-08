@@ -13,7 +13,9 @@ PACKAGE = 'guard_engine_callbacks'
 MODULES = ('vllm_attempt_callback', 'vllm_consumption_callback', 'vllm_consumption_v2_callback', 'vllm_supply_read_callback', 'vllm_health_callback', 'vllm_profiler_callback', 'vllm_profiler_sensor', 'vllm_transition_callback', 'vllm_cache_callback', 'vllm_comm_buffer_callback', 'vllm_distributed_callback', 'vllm_engine_callback_sensor', 'vllm_graph_replay_callback', 'vllm_kernel_bounds_callback',
     'vllm_lifecycle_sensor', 'vllm_rank_failure_sensor', 'vllm_weights_lifetime_callback', 'vllm_worker_generation_contract',
     'vllm_worker_startup_contract', 'vllm_worker_shard_callback', 'vllm_transition_dispatch_callback', 'vllm_execution_link_callback',
-    'vllm_auxiliary_read', 'vllm_auxiliary_link_callback', 'vllm_scoped_consumption_callback', 'vllm_baseline_slot_sampling', 'vllm_baseline_graph_callback', 'vllm_baseline_attention_metadata', 'vllm_baseline_profiler_local', 'vllm_rank_ipc_sources', 'observer_runtime', 'vllm_observer_pin_rows')
+    'vllm_auxiliary_read', 'vllm_auxiliary_link_callback', 'vllm_scoped_consumption_callback', 'vllm_baseline_slot_sampling', 'vllm_baseline_graph_callback', 'vllm_baseline_attention_metadata', 'vllm_baseline_profiler_local', 'vllm_rank_ipc_sources', 'observer_runtime', 'vllm_observer_pin_rows',
+    'vllm_sampling_limits_callback', 'vllm_v1_kernel_graph_callback')
+ASSETS = ('vllm_observer_pin_rows.json', 'vllm_observer_release_rows.json', 'vllm_requal_observer_pins.json')
 SITECUSTOMIZE = (f'from {PACKAGE} import vllm_engine_callback_sensor\n'
     'vllm_engine_callback_sensor.install()\n')
 
@@ -21,7 +23,8 @@ SITECUSTOMIZE = (f'from {PACKAGE} import vllm_engine_callback_sensor\n'
 def _sources():
     root = Path(sensor.__file__).parent
     values = {f'{PACKAGE}/{name}.py': (root / f'{name}.py').read_bytes() for name in MODULES}
-    values[f'{PACKAGE}/assets/vllm_observer_pin_rows.json'] = (root / 'assets/vllm_observer_pin_rows.json').read_bytes()
+    for asset in ASSETS:
+        values[f'{PACKAGE}/assets/{asset}'] = (root / 'assets' / asset).read_bytes()
     values[f'{PACKAGE}/__init__.py'] = b''
     values['sitecustomize.py'] = SITECUSTOMIZE.encode()
     return values
@@ -34,7 +37,8 @@ def _source_hashes(sources):
 def prepare_assets(output, *, lab_faults=False, lab_kernel_checks=False, request_attempts=False, generation_transitions=False,
                    health_causal=False, profiler_control=False, runner_consumption=False, supply_roots=None, supply_watch=False,
                    worker_shards=False, transition_dispatches=False, execution_links=False, scoped_runner_consumption=False, execution_link_content_hashes=False, baseline_slot_sampling=False, baseline_piecewise_graph=False, baseline_attention_metadata=False,
-                   baseline_profiler_local=False, baseline_profiler_local_image=None):
+                   baseline_profiler_local=False, baseline_profiler_local_image=None, sampling_limits=False,
+                   v1_kernel_graph=False, v1_kernel_graph_prompts=None):
     if baseline_profiler_local is True:
         if profiler_control:
             raise ValueError('ENGINE_CALLBACK_PROFILER_LOCAL_EXCLUSIVE')
@@ -50,6 +54,21 @@ def prepare_assets(output, *, lab_faults=False, lab_kernel_checks=False, request
         raise ValueError('ENGINE_CALLBACK_EXECUTION_LINKS_REQUIRE_EXCLUSIVE_POINTS')
     if scoped_runner_consumption and runner_consumption:
         raise ValueError('ENGINE_CALLBACK_SCOPED_CONSUMPTION_EXCLUSIVE')
+    # 2026-12-04 re-qualification candidates. Sampling limits join the V1 runner consumption rows;
+    # the V1 kernel/graph observer owns _prepare_inputs and _model_forward alone and syncs only tagged steps.
+    if sampling_limits and not runner_consumption:
+        raise ValueError('ENGINE_CALLBACK_SAMPLING_LIMITS_REQUIRE_CONSUMPTION')
+    if v1_kernel_graph:
+        if lab_kernel_checks or baseline_attention_metadata or transition_dispatches:
+            raise ValueError('ENGINE_CALLBACK_V1_KERNEL_GRAPH_EXCLUSIVE')
+        # The fixed case prompts (token-ID lists) whose steps may synchronize; only their keyed digests are kept.
+        if (type(v1_kernel_graph_prompts) not in (list, tuple) or not 1 <= len(v1_kernel_graph_prompts) <= 256
+                or any(type(p) not in (list, tuple) or not p or len(p) > 65536
+                       or any(type(v) is not int or not 0 <= v < 2**31 for v in p) for p in v1_kernel_graph_prompts)
+                or len({tuple(p) for p in v1_kernel_graph_prompts}) != len(v1_kernel_graph_prompts)):
+            raise ValueError('ENGINE_CALLBACK_V1_KERNEL_GRAPH_TAGS_REQUIRED')
+    elif v1_kernel_graph_prompts is not None:
+        raise ValueError('ENGINE_CALLBACK_V1_KERNEL_GRAPH_FLAG_REQUIRED')
     if supply_roots is not None:
         from guard.adapters.vllm_supply_read_callback import normalize_roots
         supply_roots = normalize_roots(supply_roots)
@@ -77,7 +96,16 @@ def prepare_assets(output, *, lab_faults=False, lab_kernel_checks=False, request
         'execution_links': execution_links is True, 'execution_link_content_hashes': execution_link_content_hashes is True, 'scoped_runner_consumption': scoped_runner_consumption is True,
         'baseline_slot_sampling': baseline_slot_sampling is True, 'baseline_piecewise_graph': baseline_piecewise_graph is True, 'baseline_attention_metadata': baseline_attention_metadata is True,
         'baseline_profiler_local': baseline_profiler_local is True, 'baseline_profiler_local_image': baseline_profiler_local_image}
-    settings = {'session': session, 'secret': secrets.token_hex(32), **options}
+    # Present only when on, so a default prepared session keeps its earlier settings and manifest keys.
+    if sampling_limits:
+        options['sampling_limits'] = True
+    if v1_kernel_graph:
+        options['v1_kernel_graph'] = True
+    secret = secrets.token_hex(32)
+    if v1_kernel_graph:
+        from guard.adapters.vllm_sampling_limits_callback import prompt_digest
+        options['v1_kernel_graph_tags'] = sorted(prompt_digest(bytes.fromhex(secret), p) for p in v1_kernel_graph_prompts)
+    settings = {'session': session, 'secret': secret, **options}
     (output / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
     manifest = {'schema': SCHEMA, 'profile': sensor.PROFILE, 'session': session,
         'engine_started': False, **options, 'assets': _source_hashes(values)}

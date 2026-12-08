@@ -212,7 +212,7 @@ def test_selected10_reader_does_not_open_native032_or_nonlab(group,target):
     prepared={**group.prepared,'profile':attempt.PROFILE};calls=[]
     reader=KubernetesLifecycleReader(target,group.env,prepared,runner=lambda *a,**kw:calls.append(a))
     assert reader.file_read_limit==attempt.MAX_BYTES and reader.file_read_profile=='owned-jsonl-2m-v1' and not calls
-    changed=group.env.model_copy(deep=True);changed.engine.version='0.32.0';changed=changed.seal()
+    changed=group.env.model_copy(deep=True);changed.engine.version='0.99.0';changed=changed.seal()
     selected={**target,'environment_ref':changed.ref().model_dump(mode='json')}
     with pytest.raises(KubernetesCaptureError,match='^KUBERNETES_CAPTURE_BINDING_UNAVAILABLE$'):
         KubernetesLifecycleReader(selected,changed,prepared,runner=lambda *a,**kw:calls.append(a))

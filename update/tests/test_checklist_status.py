@@ -1,6 +1,7 @@
 """추적표의 누락·등록 변동·과거 증거 승격 방지 계약."""
 from __future__ import annotations
 
+from collections import Counter
 import copy
 import csv
 import io
@@ -11,7 +12,7 @@ import pytest
 import json
 
 from tools.checklist_status import (
-    CSV_PATH, MD_PATH, ROOT, build_rows, gpu_runs, gpu_status, historical_evidence, load_phase1, load_rows,
+    CSV_PATH, M15_SUMMARY, MD_PATH, ROOT, _m15_runs, build_rows, gpu_runs, gpu_status, historical_evidence, load_phase1, load_rows,
     main, phase1_owner, registry_keys, render_csv, render_markdown,
 )
 
@@ -182,7 +183,12 @@ def test_gpu_status_takes_strongest_record_and_never_claims_whole_question():
 
 
 def test_real_gpu_summaries_keep_exact_refs_and_separate_declared_components():
-    current = gpu_runs(ROOT)
+    def prior_records(root):
+        rows = {cid: [run for run in runs if run["source"] != M15_SUMMARY.as_posix()]
+                for cid, runs in gpu_runs(root).items()}
+        return {cid: runs for cid, runs in rows.items() if runs}
+
+    current = prior_records(ROOT)
     # 첫 @34 실측 두 쪽만 현행으로 센다. 다른 점검·과거 기록은 승격하지 않는다.
     measured = [(cid, r) for cid, rows in current.items() for r in rows if r['current_definition']]
     assert len(measured) == 2 and {cid for cid, _ in measured} == {'SUP-08'}
@@ -204,7 +210,7 @@ def test_real_gpu_summaries_keep_exact_refs_and_separate_declared_components():
             if other == 'packs/PACK-BASELINE':
                 return ROOT / 'reference/pack-seeds/PACK-BASELINE-33'
             return super().__truediv__(other)
-    runs = gpu_runs(HistoricalRoot(ROOT))
+    runs = prior_records(HistoricalRoot(ROOT))
     assert {r["pack_revision"] for rows in runs.values() for r in rows} == {32, 33, 34}
     old11 = [r for r in runs["REQ-11"] if r["pack_revision"] == 32]
     assert old11 and not any(r["current_definition"] for r in old11)  # rev6 기록은 이력만
@@ -220,6 +226,100 @@ def test_real_gpu_summaries_keep_exact_refs_and_separate_declared_components():
     assert "OBS-03" not in runs  # 11-02 PACK31 결과는 현행 팩 기록이 아니다.
     first = [r for r in runs["REQ-17"] if r["source"].endswith("GPU_RESULTS.json")]
     assert first and {r["status"] for r in first} == {"GPU_ATTEMPTED_NOT_COLLECTED"}
+
+
+# DECISIONS.md 2026-12-04 "공급 점검의 기록 인증 조건을 PASS 규칙에서 뺀다" → PACK-BASELINE@40에서
+# 다시 정의한 6개 점검. M15(@39) CheckDef 바이트와 달라 M15 실행은 현행 정의 기록으로 승격하지 않는다.
+PACK40_REDEFINED = {"LIF-01", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"}
+# DECISIONS.md 2026-12-04 "남은 PASS 경로 세 갈래를 연다" → PACK-BASELINE@41에서 SUP-03·SUP-04의 PASS·FAIL 규칙과
+# 정책 키를 더했다. M15(@39) 실행은 현행 정의 기록이 아니다.
+PACK41_REDEFINED = {"SUP-03", "SUP-04"}
+
+
+def test_m15_csv_preserves_126_exact_result_and_evidence_refs_and_unselected_rows():
+    source = json.loads((ROOT / M15_SUMMARY).read_bytes())
+    rows = {row["check_id"]: row for row in load_rows()}
+    counts = {"baseline": Counter(), "candidate": Counter()}
+    seen = {"result_ref": set(), "evidence_ref": set()}
+    excluded = set()
+    assert len(source["checks"]) == 69
+    for cid, check in source["checks"].items():
+        row = rows[cid]
+        paired = {run["side"]: run for run in json.loads(row["gpu_runs"]) if run["source"] == M15_SUMMARY.as_posix()}
+        assert set(paired) == set(counts)
+        assert row["m15_comparison"] == (check.get("comparison") or "")
+        assert row["m15_not_selected_reason"] == (check.get("not_selected_reason") or "")
+        assert row["m15_functional_comparison"] == (check.get("functional_comparison") or "")
+        for side, run in paired.items():
+            status = row[f"m15_{side}_status"]
+            counts[side][status] += 1
+            assert row[f"m15_{side}_version"] == run["version"] == source["releases"][side]["version"]
+            assert run["current_definition"] is (cid not in PACK40_REDEFINED | PACK41_REDEFINED) and run["execution_status"] == status
+            for axis in ("security", "functional", "performance"):
+                assert row[f"m15_{side}_{axis}"] == (run["verdicts"] or {}).get(axis, "")
+            assert row[f"m15_{side}_verification_level"] == (run["verification_level"] or "")
+            assert row[f"m15_{side}_abort_reason"] == ("REVIEWED_NORMAL_PATH_UNAVAILABLE" if status == "NOT_RUN" else "")
+            if status == "TP2_NOT_SELECTED":
+                excluded.add(cid)
+                assert run["not_selected_reason"] == "POLICY_SCOPE" and run["verdicts"] is None
+                assert all(row[f"m15_{side}_{field}"] == run[field] == "" for field in seen)
+                continue
+            original = check[side]
+            for field in seen:
+                ref = original[field]
+                exact = f"{ref['id']}@{ref['revision']}:{ref['sha256']}"
+                assert row[f"m15_{side}_{field}"] == run[field] == exact
+                seen[field].add(exact)
+            assert run["data_origin"] == original["evidence_origin"]
+            assert run["result_origin"] == original["result_origin"] == "DECLARED"
+            assert run["verification_level"] == original["verification_level"]
+            assert run["verdicts"] == original["verdicts"] and run["verdicts"]["security"] == "FAIL"
+            assert run["security_failure_tags"] == original["security_failure_tags"]
+            if status == "NOT_RUN":
+                assert run["verification_level"] is None and run["status"] == "NOT_RUN"
+            else:
+                assert run["verification_level"] == "MEASURED" and run["status"] == "GPU_PARTIAL_MEASURED"
+    assert counts["baseline"] == counts["candidate"] == {"COMPLETED": 25, "NOT_RUN": 38, "TP2_NOT_SELECTED": 6}
+    assert all(len(refs) == 126 for refs in seen.values())
+    assert excluded == {"SUP-06", "REQ-14", "REQ-16", "REQ-21", "LIF-08", "LIF-11"}
+    assert all(not rows[cid]["m15_baseline_status"] for cid in rows.keys() - source["checks"].keys())
+    assert rows["SUP-08"]["m15_baseline_status"] == rows["SUP-08"]["m15_candidate_status"] == "NOT_RUN"
+    assert rows["SUP-08"]["current_pack_actual_status"] == "GPU_PARTIAL_MEASURED"
+    assert sum(row["current_pack_actual_status"] == "GPU_PARTIAL_MEASURED" for row in rows.values()) == 18
+    assert all(rows[cid]["current_pack_actual_status"] == "DEFERRED_NOT_MEASURED" for cid in PACK40_REDEFINED | PACK41_REDEFINED)
+
+
+def test_m15_matches_check_bytes_even_when_the_revision_label_stays_the_same(tmp_path):
+    summary = ROOT / M15_SUMMARY
+    original = json.loads(summary.read_bytes())
+    cid = "OBS-03"
+    current = {cid: original["checks"][cid]["check_sha256"]}
+    current_checks = tmp_path / "checks"
+    current_checks.mkdir()
+    path = current_checks / f"{cid}.yaml"
+    path.write_bytes((ROOT / "packs/PACK-BASELINE/checks" / path.name).read_bytes())
+    identical = [run for check, run in _m15_runs(summary, tmp_path, current) if check == cid]
+    assert len(identical) == 2 and gpu_status(identical) == "GPU_PARTIAL_MEASURED"
+
+    path.write_bytes(path.read_bytes() + b"\n")
+    changed = [run for check, run in _m15_runs(summary, tmp_path, current) if check == cid]
+    assert changed == [{**run, "current_definition": False} for run in identical]
+    assert gpu_status(changed) == "DEFERRED_NOT_MEASURED"
+
+
+@pytest.mark.parametrize("cid,field,value,message", [
+    ("OBS-03", "evidence_origin", "EXAMPLE", "m15_completed_verification"),
+    ("REQ-05", "verification_level", "MEASURED", "m15_unfinished_verification"),
+    ("REQ-05", "abort_reason", None, "m15_abort_reason"),
+    ("LIF-04", "abort_reason", "EXAMPLE_CODE", "m15_abort_reason"),
+])
+def test_m15_rejects_inconsistent_verification_levels(tmp_path, cid, field, value, message):
+    source = json.loads((ROOT / M15_SUMMARY).read_bytes())
+    source["checks"][cid]["candidate"][field] = value
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps(source), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        list(_m15_runs(summary, tmp_path, {}))
 
 
 @pytest.mark.parametrize("flavour", [PureWindowsPath, PurePosixPath])

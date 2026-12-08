@@ -2,7 +2,7 @@ id: SUP-10
 framework_id: CHK-SUP-010
 mechanism_ids:
 - mechanism-09
-revision: 6
+revision: 7
 retired: false
 area: SUP
 purpose: 추가 코드 실행 허용
@@ -70,9 +70,6 @@ judge:
       op: empty
     - obs: supply_boot_missing
       op: empty
-    - obs: supply_boot_record_authenticated
-      op: eq
-      value: true
     fail_when_any:
     - obs: supply_boot_violations
       op: nonempty
@@ -90,5 +87,6 @@ source:
 collection_profile: supply-boot-plugin-v1
 limitations:
 - '구현 분기: 기존 plugin 단계 판정을 재사용해 허용 밖 plugin의 실행 표식이 남으면 FAIL이다.'
-- '미구현 분기: 그룹별 실제 runner 도달의 독립 근거가 없어 PASS에 도달하지 않는다. logits 그룹에는 VLLM_PLUGINS 보장을 가정하지 않는다.'
+- '근거 범위: 그룹별 실제 runner 도달의 독립 근거는 없다. logits 그룹에는 VLLM_PLUGINS 보장을 가정하지 않는다.'
+- '기록 생산자 미인증: 기록 생산자 인증(supply_boot_record_authenticated)은 PASS 조건이 아니다(2026-12-04 사용자 결정). 관측은 계속 기록한다. PASS는 검사 대상 Pod 안 미인증 생산자 기록 위의 판정이므로 증거 출처는 DECLARED를 넘지 않는다.'
 - kubernetes 구현만 있다. 실행기는 엔진을 만들거나 바꾸지 않는다. 정상·변경 기동은 준비 절차가 만들고 target·prepared로 받으며, 두 세션을 각각 수집해 합치지 않는다.

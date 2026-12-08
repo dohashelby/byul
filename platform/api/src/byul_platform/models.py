@@ -327,6 +327,14 @@ class ReportFocus(BaseModel):
     unknown: list[str]
 
 
+# 대표 보안 FAIL의 근거 나눔(binary-v2, 2026-12-04 결정). confirmed는 위반 확인(CONFIRMED_VIOLATION 또는 태그 이전 FAIL),
+# unverified는 PASS 미입증 FAIL이고 unverified_by_reason은 대표 사유 태그별 점검 목록이다.
+class ReportFailures(BaseModel):
+    confirmed: list[str]
+    unverified: list[str]
+    unverified_by_reason: dict[str, list[str]]
+
+
 class NotSelectedRow(BaseModel):
     check_id: str | None
     reason: str | None
@@ -361,6 +369,7 @@ class ReportView(BaseModel):
     counts: ReportCounts
     incomplete_areas: list[str]
     focus: ReportFocus
+    failures: ReportFailures
     by_area: list[AxisRow]
     by_purpose: list[AxisRow]
     evidence_counts: dict[str, dict[str, int]]
@@ -375,6 +384,8 @@ class ReportView(BaseModel):
     as_of: str | None = None
     byul_policy_ref: Annotated[dict[str, Any] | None, WithJsonSchema({"x-contract": "Common_nullable_policy_ref"})] = None
     security_verdict_version: Literal["binary-v1"] | None = None
+    # 원본 RPT의 guard 판정 판본. binary-v2면 보안 PASS/FAIL만 보이고 기능·성능은 감춘다(계약 밖, 화면 전용).
+    verdict_version: Literal["binary-v2"] | None
 
 
 class VerificationDetail(BaseModel):

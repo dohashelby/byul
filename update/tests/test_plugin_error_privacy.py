@@ -11,7 +11,7 @@ from guard.models import ExecStatus, Verdict, canonical_json
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import get_pack, put_pack
-from tests.builders import PACK_DIR, T0, assert_unconfirmed_security_failure, evidence
+from tests.builders import assert_security_only, PACK_DIR, T0, assert_unconfirmed_security_failure, evidence
 from tests.judging import OK, judge
 from tests.test_run import assert_empty_aborted, case  # noqa: F401 - shared EXAMPLE fixture
 
@@ -135,7 +135,7 @@ def test_private_error_is_absent_from_saved_report_bundle_and_exact_ref_replay(c
     evd = case.invoke()
     res, = judge_plan(case.store, case.pack, case.plan, as_of=T0)
     assert_unconfirmed_security_failure(res)
-    assert res.verdicts.functional == res.verdicts.performance == Verdict.UNKNOWN
+    assert_security_only(res)
     assert "INSUFFICIENT_EVIDENCE" in res.security_failure_tags
     assert ("ABORTED" in res.security_failure_tags) == (stage == "executor")
     assert evd.execution.status == (ExecStatus.ABORTED if stage == "executor" else ExecStatus.COMPLETED)
@@ -146,6 +146,8 @@ def test_private_error_is_absent_from_saved_report_bundle_and_exact_ref_replay(c
         assert len(evd.artifacts) == 1
     put_pack(case.store, PACK_DIR)
     rpt = build_report(case.store, case.pack, case.plan, as_of=T0)
+    shown = next(row.single for row in rpt.by_check if row.single and row.single.result == res.ref())
+    assert shown.failure_reason.primary == "INSUFFICIENT_EVIDENCE" and shown.failure_reason.label == "증거 부족"
     case.store.put(rpt)
     for obj in (evd, res, rpt):
         assert CANARY not in canonical_json(obj.to_dict()).decode()

@@ -16,7 +16,7 @@ from guard.executors.kubernetes_lifecycle_capture import supervised_source
 from guard.models import canonical_json, load_pack, sha256_hex, utcnow
 from guard.runtime import kubernetes_http as http
 from guard.store import Store
-from tests.builders import assert_unconfirmed_security_failure, baseline_pack, policy, T0
+from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack, policy, T0
 from tests.test_a1_required_event_product import World as OriginalWorld, PRIVATE
 from tests.test_a1_retry_record_contract import example, bind, automatic, rows_of, append_row
 from tests.test_kubernetes_request_binding import env
@@ -253,7 +253,7 @@ def test_existing_request_termination_retry_records_cli_exact_refs(tmp_path,monk
     store=Store.read_only(tmp_path/'store');evd,=store.iter_kind('EVD');result,=store.iter_kind('RES')
     assert evd.data_origin.value=='EXAMPLE' and evd.normal_control.attempted is False and evd.normal_control.succeeded is None
     assert_unconfirmed_security_failure(result)
-    assert result.verdicts.functional == result.verdicts.performance == "UNKNOWN"
+    assert_security_only(result)
     assert all(evd.observations[k].value is False for k in ('retry_producer_authenticated','automatic_retry_verified','retry_nonoccurrence_verified',
         'retry_previous_work_termination_verified','retry_cost_enforcement_verified','retry_scope_complete'))
     assert world.sent==[] and receipt['unchanged_definition_bytes']==76 and not receipt['full_LIF12_complete']
@@ -315,7 +315,7 @@ def test_retry_configuration_closed_before_any_remote_IO(tmp_path,change):
     elif change=='delay-bool':values['retry_max_record_delay_ms']=True
     elif change=='unknown':values['new_policy']=None
     elif change=='actual-lab':world.target['lab']=False;values['retry_target_sha256']=sha256_hex(canonical_json(world.target))
-    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.32.0'})}).seal();values['retry_environment_sha256']=environment.ref().sha256
+    elif change=='version032':environment=environment.model_copy(update={'engine':environment.engine.model_copy(update={'version':'0.99.0'})}).seal();values['retry_environment_sha256']=environment.ref().sha256
     target=tmp_path/'target.json';target.write_bytes(canonical_json(world.target))
     def forbidden(*args,**kwargs):raise AssertionError('retry configuration caused remote IO')
     executor=KubernetesRequestTerminationExecutor({'target':str(target),'retry_scope':str(path)},runner=forbidden,environ={})

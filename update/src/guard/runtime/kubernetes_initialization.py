@@ -1,4 +1,12 @@
-"""Closed startup admission samples; Ready=false engine only in this explicit profile."""
+"""Closed startup admission samples; Ready=false engine only in this explicit profile.
+
+A stock (`lab: false`) target is accepted only with a stock overlay admission
+(`executors.sensor_overlay_target.admit`, 2026-12-04 user decision): the caller passes a
+callable that admits the bound engine Pod, and its document is checked against the bound
+Pod UID before any request. That path reads the engine through the generic owned Pod
+gate (`KubernetesHTTP._verify`, Ready required); the A-owned startup binding that accepts
+a Running/Unready engine stays lab-only.
+"""
 
 from guard.adapters.engine_profiles import supports
 from copy import deepcopy
@@ -13,11 +21,28 @@ PROFILE='kubernetes-owned-mp-initialization-http-v1'
 SLOTS=('before','after')
 
 
+def _ready_projection(engine,container):
+    """The startup readiness projection of one owned engine Pod (same shape as the startup binding)."""
+    states=[row for row in engine['status']['containerStatuses'] if row.get('name')==container]
+    conditions=[row.get('status') for row in engine['status'].get('conditions',[]) if row.get('type')=='Ready']
+    if len(states)==len(conditions)==1 and conditions[0] in {'True','False','Unknown'} and type(states[0].get('ready')) is bool:
+        return {'pod_ready':True if conditions[0]=='True' else False if conditions[0]=='False' else None,
+                'container_ready':states[0]['ready']}
+    return None
+
+
 class KubernetesInitializationHTTP:
     profile=PROFILE
-    def __init__(self,target,env,*,runner=None,duration=120,binary='kubectl'):
-        if target.get('lab') is not True or not supports(env.engine.name, env.engine.version):raise KubernetesBindingError()
+    def __init__(self,target,env,*,runner=None,duration=120,binary='kubectl',stock_admission=None):
+        if not supports(env.engine.name, env.engine.version):raise KubernetesBindingError()
+        if target.get('lab') is not True and (target.get('lab') is not False or not callable(stock_admission)):raise KubernetesBindingError()
         self.base=KubernetesHTTP(target,env,runner=runner,duration=duration,binary=binary,profile=REQUEST_BINDING_PROFILE)
+        self.stock_admission=None
+        if target.get('lab') is False:
+            from guard.executors.sensor_overlay_target import valid_admission
+            document=stock_admission(self.base)
+            if not valid_admission(document,self.base.binding['engine']['pod_uid'],state_change=False):raise KubernetesBindingError()
+            self.stock_admission=deepcopy(document)
         self.binding=deepcopy(self.base.binding);self.api_model=self.base.api_model;self.model_mapping=deepcopy(self.base.model_mapping)
         self.target_sha256=sha256_hex(canonical_json(target));self.engine_url=target['engine']['trusted_url']
         self.rows=[];self.failed=False;self._lock=threading.Lock();self._token=None;self._last=-1
@@ -65,7 +90,15 @@ class KubernetesInitializationHTTP:
                 raise KubernetesBindingError() from None
 
     def _verify_startup(self):
-        return read_startup_binding(self.base)['engine_readiness']
+        if self.stock_admission is None:
+            return read_startup_binding(self.base)['engine_readiness']
+        # Stock target: the generic owned Pod gate (namespace UIDs, owned Pod identity, Ready).
+        pods=self.base._verify()
+        return _ready_projection(pods['engine'],self.binding['engine']['container'])
 
     def report(self):
-        return lifecycle_http_report(PROFILE, self)
+        result=lifecycle_http_report(PROFILE, self)
+        if self.stock_admission is not None:
+            result.update(target_class='stock_sensor_overlay',
+                stock_admission_sha256=sha256_hex(canonical_json(self.stock_admission)))
+        return result

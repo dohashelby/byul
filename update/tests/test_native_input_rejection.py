@@ -118,7 +118,7 @@ def test_handler_root_closed_by_the_propagated_validation_error_still_bounds_the
                and result['cases'][case]['diagnostic_codes']==[]for case in('token_id','length'))
 
 
-@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','double-close','gap'])
+@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','double-close','uninvoked-close','gap'])
 def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(current,damage):
     if current is None:return
     reviewed,selected=facts(current);reviewed=deepcopy(reviewed)
@@ -134,6 +134,10 @@ def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(curre
     elif damage=='double-close':
         close=next(r for r in reviewed['requests']['length']if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN')
         reviewed['requests']['length'].append({**close,'event':'RAISE'})
+    elif damage=='uninvoked-close':
+        # Two root rows, one CALL: only the close filter can refuse it.
+        close,=[r for r in reviewed['requests']['length']if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN']
+        close.update(event='RAISE',original_invoked=False)
     else:reviewed['gaps']=['EXAMPLE_missing_record']
     result=projection.project(reviewed,selected)
     assert not(result.get('cases',{}).get('length',{}).get('original_rejection_observed')and result['cases']['length']['normal_returns_observed'])

@@ -308,12 +308,13 @@ def _consume(call, sequence, **change):
 
 
 def _capture_window(call, *, syncs=0):
-    # One pinned `capture_model` window: qualified CALL and RETURN, an int graph size, no sync inside.
+    # One pinned `_capture_cudagraphs` window: qualified CALL and RETURN of a FULL capture loop over two
+    # descriptors, no sync inside.
     common = {"schema": v1.SCHEMA, "point": v1.CAPTURE, "process_sha256": "w", "call_sha256": call}
-    return [{**common, "phase": "CALL", "entry_qualified_before": True,
-             "fields": {"capture": {"declared_mode": "FULL_AND_PIECEWISE"}}},
+    loop = {"declared_mode": "FULL_AND_PIECEWISE", "runtime_mode": "FULL", "batch_descriptors": 2}
+    return [{**common, "phase": "CALL", "entry_qualified_before": True, "fields": {"capture": dict(loop)}},
             {**common, "phase": "RETURN", "entry_qualified_after": True,
-             "fields": {"capture": {"declared_mode": "FULL_AND_PIECEWISE", "returned": True, "returned_int": True,
+             "fields": {"capture": {**loop, "returned": True, "captured": True,
                                     "observer_rows_in_window": 0, "syncs_in_window": syncs}}}]
 
 

@@ -7,10 +7,11 @@ through `_dummy_run` -> `self.model(...)` and never reaches the wrapped step poi
 CPU stand-ins for the tensors and the pinned image source fixtures.
 """
 import ast
+import hashlib
 import sys
 import threading
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import CodeType, FunctionType, ModuleType, SimpleNamespace
 
 import pytest
 
@@ -232,11 +233,18 @@ def _config(mode='FULL_AND_PIECEWISE'):
     return SimpleNamespace(compilation_config=SimpleNamespace(cudagraph_mode=SimpleNamespace(name=mode)))
 
 
-def _capture(observer, receiver, inside=lambda: None, result=1 << 20, returned=True):
-    opened = observer._snapshot(v1.CAPTURE, (receiver,), {})
+def _loop(runtime='FULL', descriptors=2):
+    """`capture_model` calls `_capture_cudagraphs` by keyword (0.30.0 line 6896, 0.31.0 line 6821)."""
+    return {'batch_descriptors': [object() for _ in range(descriptors)],
+            'cudagraph_runtime_mode': SimpleNamespace(name=runtime), 'profiler': None}
+
+
+def _capture(observer, receiver, inside=lambda: None, result=None, returned=True, kwargs=None):
+    kwargs = _loop() if kwargs is None else kwargs
+    opened = observer._snapshot(v1.CAPTURE, (receiver,), kwargs)
     inside()
     with _Frame(observer):
-        closed = observer._snapshot(v1.CAPTURE, (receiver,), {}, result, returned)
+        closed = observer._snapshot(v1.CAPTURE, (receiver,), kwargs, result, returned)
     return opened, closed
 
 
@@ -247,10 +255,37 @@ def test_capture_window_reads_no_tensor_and_never_synchronizes(monkeypatch):
     monkeypatch.setattr(v1, 'capturing', refuse)
     observer = _observer()
     opened, closed = _capture(observer, _config())
-    assert opened == {'capture': {'declared_mode': 'FULL_AND_PIECEWISE'}}
-    assert closed == {'capture': {'declared_mode': 'FULL_AND_PIECEWISE', 'returned': True, 'returned_int': True,
+    assert opened == {'capture': {'declared_mode': 'FULL_AND_PIECEWISE', 'runtime_mode': 'FULL', 'batch_descriptors': 2}}
+    assert closed == {'capture': {'declared_mode': 'FULL_AND_PIECEWISE', 'runtime_mode': 'FULL', 'batch_descriptors': 2,
+                                  'returned': True, 'captured': True,
                                   'observer_rows_in_window': 0, 'syncs_in_window': 0}}
     assert observer.syncs == 0 and not observer.gaps
+
+
+def test_capture_window_reads_positional_arguments_too():
+    observer = _observer()
+    receiver = _config()
+    args = (receiver, [object()], SimpleNamespace(name='PIECEWISE'))
+    opened = observer._snapshot(v1.CAPTURE, args, {})
+    with _Frame(observer):
+        closed = observer._snapshot(v1.CAPTURE, args, {}, None, True)
+    assert opened['capture']['runtime_mode'] == 'PIECEWISE' and opened['capture']['batch_descriptors'] == 1
+    assert closed['capture']['captured'] is True and not observer.gaps
+
+
+def test_capture_window_is_captured_only_after_a_capture_loop_ran():
+    # An empty descriptor list returns before the loop; a raise or a non-None result is not the pinned
+    # normal return; a NONE or unreadable runtime mode or descriptor list is not a capture loop.
+    for kwargs, result, returned in ((_loop(descriptors=0), None, True), (_loop(), None, False),
+                                     (_loop(), 0, True), (_loop(runtime='NONE'), None, True),
+                                     ({**_loop(), 'cudagraph_runtime_mode': 'FULL'}, None, True),
+                                     ({**_loop(), 'batch_descriptors': (object(),)}, None, True)):
+        observer = _observer()
+        _, closed = _capture(observer, _config(), kwargs=kwargs, result=result, returned=returned)
+        assert closed['capture']['captured'] is False, (kwargs, result, returned)
+    observer = _observer()
+    _capture(observer, _config(), kwargs={'profiler': None})
+    assert 'V1_KERNEL_GRAPH_CAPTURE_CALL_UNAVAILABLE' in observer.gaps
 
 
 def test_capture_window_counts_observer_rows_and_syncs_inside_it(forward_context):
@@ -271,17 +306,22 @@ def test_capture_window_counts_observer_rows_and_syncs_inside_it(forward_context
 def test_capture_window_without_its_call_or_mode_is_a_gap():
     observer = _observer()
     with _Frame(observer):
-        closed = observer._snapshot(v1.CAPTURE, (_config(),), {}, 0, True)
+        closed = observer._snapshot(v1.CAPTURE, (_config(),), _loop(), None, True)
     assert closed['capture']['syncs_in_window'] is None and 'V1_KERNEL_GRAPH_CAPTURE_WINDOW_UNAVAILABLE' in observer.gaps
+    # Without its CALL the runtime mode and count of the loop are unknown: not a capture that ran.
+    assert closed['capture']['captured'] is False and closed['capture']['runtime_mode'] is None
     observer = _observer()
     opened, _ = _capture(observer, SimpleNamespace(compilation_config=SimpleNamespace(cudagraph_mode='FULL')))
     assert opened['capture']['declared_mode'] is None and 'V1_KERNEL_GRAPH_CAPTURE_MODE_UNAVAILABLE' in observer.gaps
 
 
-def _window(call, mode='FULL_AND_PIECEWISE', *, returned_int=True, syncs=0, rows=0, phase='RETURN', qualified=True):
-    opened = _event(v1.CAPTURE, 'CALL', call, {'capture': {'declared_mode': mode}})
-    closed = _event(v1.CAPTURE, phase, call, {'capture': {'declared_mode': mode, 'returned': phase == 'RETURN',
-                                                          'returned_int': returned_int,
+def _window(call, mode='FULL_AND_PIECEWISE', *, runtime='FULL', captured=True, syncs=0, rows=0, phase='RETURN',
+            qualified=True):
+    opened = _event(v1.CAPTURE, 'CALL', call, {'capture': {'declared_mode': mode, 'runtime_mode': runtime,
+                                                           'batch_descriptors': 2}})
+    closed = _event(v1.CAPTURE, phase, call, {'capture': {'declared_mode': mode, 'runtime_mode': runtime,
+                                                          'batch_descriptors': 2, 'returned': phase == 'RETURN',
+                                                          'captured': captured,
                                                           'observer_rows_in_window': rows, 'syncs_in_window': syncs}})
     if not qualified:
         closed['entry_qualified_after'] = False
@@ -293,10 +333,11 @@ def test_capture_windows_need_a_qualified_capture_and_no_sync_inside():
                                                  'without_sync': True}
     assert v1.capture_windows(_window('w1', syncs=1, rows=1))['without_sync'] is False
     assert v1.capture_windows(_window('w1', syncs=None))['unmeasured'] == 1
-    assert v1.capture_windows(_window('w1') + _window('w2', syncs=2))['synced'] == 1
-    # Not a capture that ran: mode NONE (early return 0), a raise, a non-int result, an unqualified terminal,
-    # a terminal without its CALL, or no window at all.
-    for events in (_window('w1', 'NONE'), _window('w1', phase='RAISE'), _window('w1', returned_int=False),
+    assert v1.capture_windows(_window('w1') + _window('w2', runtime='PIECEWISE', syncs=2))['synced'] == 1
+    # Not a capture that ran: declared mode NONE, a runtime mode outside PIECEWISE/FULL, a raise, a loop
+    # that did not capture, an unqualified terminal, a terminal without its CALL, or no window at all.
+    for events in (_window('w1', 'NONE'), _window('w1', runtime='NONE'), _window('w1', runtime=None),
+                   _window('w1', phase='RAISE'), _window('w1', captured=False),
                    _window('w1', qualified=False), _window('w1')[1:], [], None):
         assert v1.capture_windows(events)['ran'] == 0 and v1.capture_windows(events)['without_sync'] is False
     # Rows of other observers or points are ignored.
@@ -336,15 +377,130 @@ def test_pinned_runner_reads_2d_mrope_and_captures_outside_the_step_points(versi
     assert '_dummy_run' in path_calls['_warmup_and_capture'] and 'model' in path_calls['_dummy_run']
     for calls in path_calls.values():
         assert not {'_prepare_inputs', '_model_forward'} & calls
-    # The early return 0 happens only for a NONE cudagraph mode.
-    capture = _scope(tree, 'GPUModelRunner.capture_model')
-    first = capture.body[0]
-    assert isinstance(first, ast.If) and 'CUDAGraphMode.NONE' in ast.unparse(first.test)
-    assert isinstance(first.body[-1], ast.Return) and ast.unparse(first.body[-1].value) == '0'
+    # The wrapped capture point: asserts a runtime mode other than NONE, returns early (None) only for an
+    # empty descriptor list, and otherwise runs `_warmup_and_capture` for every descriptor and returns None.
+    capture = _scope(tree, v1.CAPTURE)
+    assert [a.arg for a in capture.args.args] == ['self', 'batch_descriptors', 'cudagraph_runtime_mode', 'profiler']
+    first, second = capture.body[:2]
+    assert isinstance(first, ast.Assert) and 'cudagraph_runtime_mode != CUDAGraphMode.NONE' in ast.unparse(first.test)
+    assert isinstance(second, ast.If) and ast.unparse(second.test) == 'not batch_descriptors'
+    assert [ast.unparse(n) for n in second.body] == ['return']
+    assert all(n.value is None for n in ast.walk(capture) if isinstance(n, ast.Return))
+    loops = [n for n in capture.body if isinstance(n, ast.For) and ast.unparse(n.iter) == 'batch_descriptors']
+    assert len(loops) == 1 and '_warmup_and_capture' in _self_calls(loops[0])
+    # Its only caller is `capture_model`, by keyword, inside `graph_capture(...)`; `profile_cudagraph_memory`
+    # calls `_warmup_and_capture` directly (outside the window).
+    runner = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'GPUModelRunner')
+    callers = {method.name for method in runner.body if isinstance(method, ast.FunctionDef)
+               and '_capture_cudagraphs' in _self_calls(method)}
+    assert callers == {'capture_model'}
+    model = _scope(tree, 'GPUModelRunner.capture_model')
+    windows = [n for n in ast.walk(model) if isinstance(n, ast.With)
+               and any('graph_capture(' in ast.unparse(item.context_expr) for item in n.items)]
+    assert len(windows) == 1 and '_capture_cudagraphs' in _self_calls(windows[0])
+    calls = [n for n in ast.walk(model) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'self._capture_cudagraphs']
+    assert len(calls) == 1 and not calls[0].args
+    assert {k.arg for k in calls[0].keywords} == {'batch_descriptors', 'cudagraph_runtime_mode', 'profiler'}
+    assert '_warmup_and_capture' in _self_calls(_scope(tree, 'GPUModelRunner.profile_cudagraph_memory'))
+    # `capture_model` carries the tracing decorator, so it is not a wrapped point; every wrapped point is
+    # undecorated in the pinned bytes.
+    assert [ast.unparse(d) for d in model.decorator_list] == ["instrument(span_name='Capture model')"]
+    for point in v1.TARGETS[v1.RUNNER]:
+        assert not _scope(tree, point).decorator_list, point
 
 
 def test_the_capture_point_is_a_target_of_the_v1_observer_only():
     assert v1.TARGETS == {v1.RUNNER: (v1.PREPARE, v1.FORWARD, v1.CAPTURE, v1.CONSUME)}
+    assert v1.CAPTURE == 'GPUModelRunner._capture_cudagraphs'
     from guard.adapters import vllm_engine_callback_sensor as sensor
     owners = {attribute for attribute, targets in sensor.OPTIONAL if v1.CAPTURE in targets.get(v1.RUNNER, ())}
     assert owners == {'v1_kernel_graph'}
+    assert all('GPUModelRunner.capture_model' not in targets.get(v1.RUNNER, ()) for _, targets in sensor.OPTIONAL)
+
+
+# ------------------------------------------------------------------ module install on the image bytes
+
+# The `vllm.tracing.otel` wrapper shape (tests/fixtures/vllm-0.30.0/vllm/tracing/otel.py.txt lines 134-180):
+# `vllm.tracing.instrument` returns it in place of the function whenever OpenTelemetry is importable.
+OTEL = '''
+import functools
+
+
+def instrument_otel(func, span_name, attributes, record_exception):
+    @functools.wraps(func)
+    def sync_wrapper(*args, **kwargs):
+        return func(*args, **kwargs)
+    return sync_wrapper
+'''
+
+
+def _otel_instrument(function):
+    namespace = {'__name__': 'vllm.tracing.otel'}
+    exec(compile(OTEL, 'vllm/tracing/otel.py', 'exec'), namespace)
+    wrapper = namespace['instrument_otel'](function, 'Capture model', None, False)
+    assert wrapper.__qualname__ == function.__qualname__ and wrapper.__wrapped__ is function
+    assert wrapper.__code__.co_qualname == 'instrument_otel.<locals>.sync_wrapper'
+    return wrapper
+
+
+def _runner_module(version, tmp_path, decorated):
+    """The runner module from the exact image bytes: every wrapped point and `capture_model` are the
+    module's own functions, except the names in `decorated`, whose slot holds the tracing wrapper."""
+    raw = (FIXTURES / f'vllm-{version}' / 'vllm/v1/worker/gpu_model_runner.py.txt').read_bytes()
+    assert hashlib.sha256(raw).hexdigest() in v1.SOURCES[v1.RUNNER]
+    path = tmp_path / 'gpu_model_runner.py'
+    path.write_bytes(raw)
+    module = ModuleType(v1.RUNNER)
+    module.__file__ = str(path)
+    codes = {}
+
+    def visit(code):
+        codes[code.co_qualname] = code
+        for child in code.co_consts:
+            if type(child) is CodeType:
+                visit(child)
+    visit(compile(raw, str(path), 'exec', dont_inherit=True, optimize=0))
+    runner = type('GPUModelRunner', (), {'__module__': v1.RUNNER})
+    module.GPUModelRunner = runner
+    for qualname in (*v1.TARGETS[v1.RUNNER], 'GPUModelRunner.capture_model'):
+        function = FunctionType(codes[qualname], vars(module))
+        setattr(runner, qualname.split('.')[1], _otel_instrument(function) if qualname in decorated else function)
+    return module
+
+
+def _callbacks(rows):
+    from guard.adapters import vllm_engine_callback_sensor as sensor
+    return sensor.EngineCallbacks(SESSION, SECRET, rows.append, context_provider=lambda: {'fixture': True},
+                                  v1_kernel_graph=True, v1_kernel_graph_tags=('d' * 64,))
+
+
+@pytest.mark.parametrize('version', ['0.30.0', '0.31.0'])
+def test_the_module_installs_with_the_traced_capture_model_of_the_image(version, tmp_path):
+    # requalify-53e9f1d2cdb9: with `capture_model` as a point, its traced slot refused the whole module
+    # (ENGINE_CALLBACK_INSTALL_UNAVAILABLE, both images). The capture point is now the undecorated loop.
+    module = _runner_module(version, tmp_path, decorated={'GPUModelRunner.capture_model'})
+    runner = module.GPUModelRunner
+    before = dict(vars(runner))
+    rows = []
+    assert _callbacks(rows)._instrument_existing(module) is True
+    assert [row for row in rows if row.get('phase') == 'GAP'] == []
+    for point in v1.TARGETS[v1.RUNNER]:
+        method = point.split('.')[1]
+        assert vars(runner)[method] is not before[method] and vars(runner)[method].__wrapped__ is before[method]
+    # The traced slot is left exactly as the image has it.
+    assert vars(runner)['capture_model'] is before['capture_model']
+
+
+@pytest.mark.parametrize('traced', [v1.CAPTURE, v1.PREPARE])
+def test_a_traced_slot_of_a_wrapped_point_still_refuses_the_whole_module(traced, tmp_path):
+    # The install stays all-or-nothing and never accepts a foreign wrapper: one traced point leaves every
+    # slot unchanged and one gap row naming the module.
+    module = _runner_module('0.31.0', tmp_path, decorated={traced})
+    runner = module.GPUModelRunner
+    before = dict(vars(runner))
+    rows = []
+    assert _callbacks(rows)._instrument_existing(module) is False
+    gaps = [row for row in rows if row.get('phase') == 'GAP']
+    assert [row['code'] for row in gaps] == ['ENGINE_CALLBACK_INSTALL_UNAVAILABLE']
+    assert gaps[0]['detail_sha256'] == hashlib.sha256(v1.RUNNER.encode()).hexdigest()
+    assert dict(vars(runner)) == before

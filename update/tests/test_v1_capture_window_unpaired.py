@@ -1,6 +1,6 @@
 """REQ-20 capture rule: an unpaired capture window is unmeasured, never silently dropped.
 
-`capture_windows` judges `without_sync` over qualified CALL/RETURN pairs of `GPUModelRunner.capture_model`.
+`capture_windows` judges `without_sync` over qualified CALL/RETURN pairs of `GPUModelRunner._capture_cudagraphs`.
 A window whose RETURN is missing, raised or unqualified (or a RETURN without its qualified CALL) may still
 have run a capture with an observer synchronize inside it; leaving it out would let one clean window pass
 for the whole boot. Such a window counts as unmeasured, so `without_sync` stays false.
@@ -15,13 +15,14 @@ def _row(phase, call, capture, *, qualified=True):
 
 
 def _closed(call, *, phase='RETURN', qualified=True, syncs=0):
-    return _row(phase, call, {'declared_mode': 'FULL_AND_PIECEWISE', 'returned': phase == 'RETURN',
-                              'returned_int': phase == 'RETURN', 'observer_rows_in_window': 0,
-                              'syncs_in_window': syncs}, qualified=qualified)
+    return _row(phase, call, {'declared_mode': 'FULL_AND_PIECEWISE', 'runtime_mode': 'FULL', 'batch_descriptors': 2,
+                              'returned': phase == 'RETURN', 'captured': phase == 'RETURN',
+                              'observer_rows_in_window': 0, 'syncs_in_window': syncs}, qualified=qualified)
 
 
 def _opened(call, *, qualified=True):
-    return _row('CALL', call, {'declared_mode': 'FULL_AND_PIECEWISE'}, qualified=qualified)
+    return _row('CALL', call, {'declared_mode': 'FULL_AND_PIECEWISE', 'runtime_mode': 'FULL', 'batch_descriptors': 2},
+                qualified=qualified)
 
 
 CLEAN = [_opened('w1'), _closed('w1')]

@@ -26,18 +26,26 @@ bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
   outside the declared points. When multimodal pruning is enabled, `_preprocess` may legitimately
   rewrite that buffer between the two points (0.31.0 lines 3264-3288), so then the comparison is
   left unobserved (None), not judged.
-- `GPUModelRunner.capture_model` (REQ-20 capture rule): CUDA graph capture enters
+- `GPUModelRunner._capture_cudagraphs` (REQ-20 capture rule): CUDA graph capture enters
   `torch.cuda.graph` inside `CUDAGraphWrapper.__call__` (`vllm/compilation/cuda_graph.py`)
   through `_capture_cudagraphs` -> `_warmup_and_capture` -> `_dummy_run`, which calls
   `self.model(...)` directly. So neither wrapped point above ever runs inside a capture, and their
   `capturing()` checks cannot see one. This point records, without reading any tensor or
-  synchronizing, a capture window. CALL carries the declared mode. RETURN carries the declared mode,
-  whether the pinned method returned its int graph size, and how many snapshots of the two step points
-  and how many observer synchronize calls happened while the window was open. In the pinned span, a
-  RETURN with a declared mode other than NONE passed through the capture loop. The method returns 0
-  before it only when the mode is NONE.
-  `profile_cudagraph_memory` also captures graphs for its memory estimate, outside this window.
-  This point does not cover it.
+  synchronizing, a capture window per capture loop. Its only caller is `capture_model`, once per
+  `(runtime_mode, batch_descriptors)` of `cudagraph_dispatcher.get_capture_descs()` inside
+  `graph_capture(...)` (0.30.0 line 6896, 0.31.0 line 6821). CALL carries the declared mode
+  (`compilation_config.cudagraph_mode`), the actual runtime mode argument and the descriptor count.
+  RETURN carries the same, whether the call returned normally with None, and how many snapshots of
+  the step points and how many observer synchronize calls happened while the window was open. In the
+  pinned span the method asserts a runtime mode other than NONE and returns before the capture loop
+  only when the descriptor list is empty, so a normal RETURN with a PIECEWISE or FULL runtime mode and
+  at least one descriptor passed through `_warmup_and_capture` for every descriptor.
+  `capture_model` itself is not wrapped: in the release images its class slot holds the
+  `@instrument` tracing wrapper (`vllm.tracing.otel.instrument_otel.<locals>.sync_wrapper` when
+  OpenTelemetry is importable), not the module's own function, so the module install would be refused
+  as a whole. `profile_cudagraph_memory` calls `_warmup_and_capture` directly for its memory estimate
+  (0.30.0 line 6748, 0.31.0 line 6673), and encoder graphs are captured by the encoder manager; both
+  are outside this window and this point does not cover them.
 - `GPUModelRunner._bookkeeping_sync` (REQ-20 graph output consumption, 2026-12-07 user decision):
   in both pinned images `execute_model` takes `hidden_states = model_output` from the
   `_model_forward` return (0.30.0 line 4477, 0.31.0 line 4441), gathers
@@ -81,7 +89,7 @@ from .vllm_sampling_limits_callback import prompt_digest
 RUNNER = 'vllm.v1.worker.gpu_model_runner'
 PREPARE = 'GPUModelRunner._prepare_inputs'
 FORWARD = 'GPUModelRunner._model_forward'
-CAPTURE = 'GPUModelRunner.capture_model'
+CAPTURE = 'GPUModelRunner._capture_cudagraphs'
 CONSUME = 'GPUModelRunner._bookkeeping_sync'
 TARGETS = {RUNNER: (PREPARE, FORWARD, CAPTURE, CONSUME)}
 SCHEMA = 'guard-vllm-v1-kernel-graph-callback/1'
@@ -93,6 +101,10 @@ MAX_TOKENS = 1 << 16
 MODES = frozenset({'NONE', 'PIECEWISE', 'FULL'})
 # `CompilationConfig.cudagraph_mode` names a capture may be configured with.
 CAPTURE_MODES = frozenset({'NONE', 'PIECEWISE', 'FULL', 'FULL_DECODE_ONLY', 'FULL_AND_PIECEWISE'})
+# Runtime modes a `_capture_cudagraphs` loop captures with (the pinned method asserts not NONE).
+CAPTURE_RUNTIME_MODES = frozenset({'PIECEWISE', 'FULL'})
+# Upper bound of batch descriptors one capture loop is counted for.
+MAX_CAPTURE_DESCRIPTORS = 1 << 16
 # M-RoPE buffer rows (`mrope_num_dims`, 3 for Qwen2-VL-style models).
 MAX_MROPE_DIMS = 8
 # Upper bound of values in the digested forward output rows (rows at `logits_indices` x hidden size).
@@ -194,15 +206,26 @@ def _mode_name(value, names=MODES):
     return name if type(name) is str and name in names else None
 
 
+def _capture_call(args, kwargs):
+    """(runtime mode name, descriptor count) of a `_capture_cudagraphs(self, batch_descriptors,
+    cudagraph_runtime_mode, profiler=None)` call; `capture_model` passes them by keyword. Only the
+    list length and the enum name are read; each is None when it is not of the pinned shape."""
+    mode = args[2] if len(args) > 2 else kwargs.get('cudagraph_runtime_mode')
+    descriptors = args[1] if len(args) > 1 else kwargs.get('batch_descriptors')
+    count = len(descriptors) if type(descriptors) is list and len(descriptors) <= MAX_CAPTURE_DESCRIPTORS else None
+    return _mode_name(mode), count
+
+
 def capture_windows(events):
     """Capture-window facts of `CAPTURE` rows (REQ-20 capture rule), from qualified CALL/RETURN pairs.
 
-    `ran`: windows whose pinned `capture_model` returned its int graph size with a declared mode other
-    than NONE. `synced`: those with an observer synchronize call inside the window. `unmeasured`: those
-    whose window counters are missing, plus every qualified CALL or RETURN without its qualified partner
-    (a window that may have run but cannot be measured). Rows of the step points inside a window are
-    counted separately (`observer_rows`); the step points (`_prepare_inputs`, `_model_forward`,
-    `_bookkeeping_sync`) are not called by the pinned capture path.
+    `ran`: windows (one per `_capture_cudagraphs` loop) that returned normally after capturing at least
+    one descriptor with a PIECEWISE or FULL runtime mode, under a declared mode other than NONE. `synced`:
+    those with an observer synchronize call inside the window. `unmeasured`: those whose window counters
+    are missing, plus every qualified CALL or RETURN without its qualified partner (a window that may have
+    run but cannot be measured). Rows of the step points inside a window are counted separately
+    (`observer_rows`); the step points (`_prepare_inputs`, `_model_forward`, `_bookkeeping_sync`) are not
+    called by the pinned capture path.
     """
     calls, terminals = {}, {}
     for event in events if type(events) is list else ():
@@ -220,8 +243,9 @@ def capture_windows(events):
     # reverse is a window whose counters cannot be read: unmeasured, never silently left out.
     unmeasured += len(set(calls) ^ set(terminals))
     for key, capture in terminals.items():
-        if key not in calls or capture.get('returned_int') is not True \
-                or capture.get('declared_mode') not in CAPTURE_MODES - {'NONE'}:
+        if key not in calls or capture.get('captured') is not True \
+                or capture.get('declared_mode') not in CAPTURE_MODES - {'NONE'} \
+                or capture.get('runtime_mode') not in CAPTURE_RUNTIME_MODES:
             continue
         ran += 1
         syncs, inside = capture.get('syncs_in_window'), capture.get('observer_rows_in_window')
@@ -428,23 +452,31 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         return row
 
     # ------------------------------------------------------------ capture window
-    def _capture(self, receiver, key, terminal, result, returned):
+    def _capture(self, receiver, key, terminal, args, kwargs, result, returned):
         config = cache.base.attrs(cache.base.attrs(receiver).get('compilation_config'))
         mode = _mode_name(config.get('cudagraph_mode'), CAPTURE_MODES)
         if mode is None:
             self.gaps.add('V1_KERNEL_GRAPH_CAPTURE_MODE_UNAVAILABLE')
         if not terminal:
-            # No tensor read and no synchronization: only counters are copied.
+            # No tensor read and no synchronization: only counters and the call's mode and count are kept.
+            runtime, count = _capture_call(args, kwargs)
+            if runtime is None or count is None:
+                self.gaps.add('V1_KERNEL_GRAPH_CAPTURE_CALL_UNAVAILABLE')
             with self.lock:
-                self._pending[key] = (self.step_rows, self.syncs)
-            return {'capture': {'declared_mode': mode}}
+                self._pending[key] = (self.step_rows, self.syncs, runtime, count)
+            return {'capture': {'declared_mode': mode, 'runtime_mode': runtime, 'batch_descriptors': count}}
         opened = self._pending.pop(key, None)
         with self.lock:
             rows, syncs = (None, None) if opened is None else (self.step_rows - opened[0], self.syncs - opened[1])
+        runtime, count = (None, None) if opened is None else opened[2:]
         if opened is None:
             self.gaps.add('V1_KERNEL_GRAPH_CAPTURE_WINDOW_UNAVAILABLE')
-        return {'capture': {'declared_mode': mode, 'returned': returned is True,
-                            'returned_int': returned is True and type(result) is int,
+        return {'capture': {'declared_mode': mode, 'runtime_mode': runtime, 'batch_descriptors': count,
+                            'returned': returned is True,
+                            # The capture loop ran for every descriptor: a normal return (None) of a call
+                            # with a capture runtime mode and at least one descriptor.
+                            'captured': (returned is True and result is None and runtime in CAPTURE_RUNTIME_MODES
+                                         and type(count) is int and count > 0),
                             'observer_rows_in_window': rows, 'syncs_in_window': syncs}}
 
     # ------------------------------------------------------------ dispatch
@@ -459,7 +491,7 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         key = (threading.get_ident(), id(receiver), point)
         terminal = self._terminal()
         if point == CAPTURE:
-            return self._capture(receiver, key, terminal, result, returned)
+            return self._capture(receiver, key, terminal, args, kwargs, result, returned)
         if point in (PREPARE, FORWARD, CONSUME):
             with self.lock:
                 self.step_rows += 1

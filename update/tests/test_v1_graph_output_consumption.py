@@ -311,10 +311,12 @@ def test_no_consumption_rows_keeps_the_fact_missing():
 def test_the_consumption_point_counts_in_a_capture_window():
     observer, receiver = _observer(), _receiver()
     config = SimpleNamespace(compilation_config=SimpleNamespace(cudagraph_mode=SimpleNamespace(name='FULL')))
-    observer._snapshot(v1.CAPTURE, (config,), {})
+    loop = {'batch_descriptors': [object()], 'cudagraph_runtime_mode': SimpleNamespace(name='FULL'), 'profiler': None}
+    observer._snapshot(v1.CAPTURE, (config,), loop)
     observer._snapshot(v1.CONSUME, (receiver, None, None, None, H(HIDDEN), 3), {})
     with _Frame(observer):
-        closed = observer._snapshot(v1.CAPTURE, (config,), {}, 3, True)
+        closed = observer._snapshot(v1.CAPTURE, (config,), loop, None, True)
+    assert closed['capture']['captured'] is True
     assert closed['capture']['observer_rows_in_window'] == 1 and closed['capture']['syncs_in_window'] == 0
 
 

@@ -688,8 +688,9 @@ def v1_cases(fixed, kernel, graph, events, mode):
                                      and not set(kernel["missing"]) - _KERNEL_OUTSIDE_MISSING
                                      and set(kernel["covered_cases"]) == every and graph["forwards"] > 0),
         "boundary_both_sides": mode != "NONE" and "graph_capture_boundary_not_crossed" not in kernel["missing"],
-        # The pinned `capture_model` window (REQ-20 capture rule): capture ran with a declared mode and no
-        # observer synchronize happened inside it; tagged forward rows marked capturing must not sync either.
+        # The pinned `_capture_cudagraphs` windows (REQ-20 capture rule): a capture loop ran with a declared
+        # mode and no observer synchronize happened inside it; tagged forward rows marked capturing must not
+        # sync either.
         "capture_skipped_without_sync": (v1.capture_windows(events)["without_sync"]
                                          and all(row.get("gpu_completion") is not True for row in captures)),
         "graph_replay_observed": (graph["replays_checked"] > 0 and not graph["violations"] and actual

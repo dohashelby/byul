@@ -1,3 +1,20 @@
+## 2026-12-08 — REQ-19·20 V1 관측기 CAPTURE 지점을 `_capture_cudagraphs`로 옮김(requalify-53e9f1d2cdb9 설치 실패 원인, GPU 재자격 전 준비 상태)
+
+- 원인: requalify-53e9f1d2cdb9 두 판본의 callback 기록에 GAP `ENGINE_CALLBACK_INSTALL_UNAVAILABLE` 한 행이 있었다. `detail_sha256` `947dee47…`은 `vllm.v1.worker.gpu_model_runner`의 SHA-256과 같다. `GPUModelRunner.capture_model`에는 `@instrument(span_name="Capture model")`가 붙어 있다. OpenTelemetry를 import할 수 있으면 클래스 슬롯에 `vllm.tracing.otel`의 `instrument_otel.<locals>.sync_wrapper`가 들어간다. `cache._function`이 이 슬롯을 거부했고, 모듈 단위 전부-아니면-전무 설치라 같은 모듈의 v1 관측 지점과 consumption(`_update_states`·`_sample`) 지점이 모두 빠졌다. `QUALIFICATION_INDEPENDENT_BASIS_MISSING`도 이 결과다. `kernel.steps=0`이라 `independent_recomputation`이 세워지지 않았다.
+- 한 일:
+  - `vllm_v1_kernel_graph_callback.CAPTURE`를 `GPUModelRunner._capture_cudagraphs`로 옮겼다. 두 판본 모두 데코레이터 없는 같은 텍스트이고(`span_sha256` `c6c4b312…`), 유일한 호출자는 `graph_capture(...)` 안의 `capture_model`이다.
+  - CALL 행에 선언 모드, 실제 `cudagraph_runtime_mode` 이름, descriptor 수를 담는다. RETURN의 `captured`는 "정상 반환(None) + PIECEWISE/FULL + descriptor 1개 이상"이다. `capture_windows`는 `returned_int` 대신 `captured`와 runtime mode를 본다. 검사 의미는 "캡처가 실제로 돌았고 그 창 안에 관측기 동기화가 없었다"로 같다.
+  - 핀 JSON의 CAPTURE 행(qualname·span·span_sha256·검토)을 설치 bytes fixture에서 셸 도구로 다시 계산했다.
+  - 설치 규칙은 넓히지 않았다. `_function`의 globals 검사, 전부-아니면-전무 설치, 외부 래퍼 거부는 그대로다.
+  - 등록 독립 근거 정의(`REQUIRED_EVIDENCE['v1_kernel_graph']['independent_basis']`)는 바꾸지 않았다. 원인이 설치 실패의 하류이고, 근거를 더하는 것은 수락 기준 변경이다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험:
+  - `tests/test_v1_kernel_graph_mrope_capture.py`: 이미지 bytes로 만든 runner 모듈에서 `capture_model` 슬롯이 OTel 래퍼여도 모듈 설치가 성공하는지, 감싸는 지점 슬롯이 래퍼면 GAP 한 행과 함께 모든 슬롯이 그대로인지, 고정 소스 구조를 확인한다.
+  - `tests/test_v1_capture_window_unpaired.py`, `tests/test_v1_graph_output_consumption.py`, `tests/test_requal_observer_pins.py`, `.github/scripts/gpu63/test_requal_run.py`
+- 남은 것:
+  - 생산자 소스 SHA가 바뀌었으므로 GPU 재자격을 다시 해야 한다.
+  - 다음 실행에서 `_bookkeeping_sync`가 설치되는지도 확인한다. 이번 GAP detail에는 지점 이름이 없어 단독 반증이 안 됐다.
+  - `release/reviewed-source.json`과 수령 기록은 머지하는 쪽이 다시 만든다.
+
 ## 2026-12-08 — REQ-12 출력 전달 구성원·REQ-20 CONSUME 지점 구현(2026-12-07 결정, GPU 재자격 전 준비 상태)
 
 - 한 일:

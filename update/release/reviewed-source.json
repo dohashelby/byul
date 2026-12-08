@@ -361,7 +361,7 @@
   "update/src/guard/collectors/source_pins.py": "1f7c5948d26381bd0fb10aef7528fb473dc638b8f9036088c5c077b90d389aaa",
   "update/src/guard/collectors/stream_pressure.py": "5173d577ef542253055bdd2790369e66ead786b905fe54852ff874ef027e7d6b",
   "update/src/guard/collectors/updates.py": "d7353451d0630652831e115e243554cf8d2097031c7ebdcf5833f7efa9dbc249",
-  "update/src/guard/collectors/worker_security.py": "dcb21bd736eac2fe67c98e6bed1cb7481815d0e7740e5b2a362b210f01c708b7",
+  "update/src/guard/collectors/worker_security.py": "d23635f0e15d2937a943702ef98f1df3f3ebb342043f83d975d4cf44297d4468",
   "update/src/guard/collectors/worker_shard_producer.py": "627f2918373a2e41c558b72b657ffb9a1c6efd32818d809283550ce89b7e6dec",
   "update/src/guard/configuration.py": "a9e9c3954ce53d5fb7df0dd34667e85cdf43164a5835835cda262698b2b2fabe",
   "update/src/guard/conformance.py": "b2f79356d51827707a4830f18f5398117c55a52611bbc586d67268e5f5dc32da",

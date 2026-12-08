@@ -101,11 +101,12 @@ def producer():
 
 
 # (engine source pin, observer runtime) -> fresh compilation of that pinned function body; no
-# engine import or GPU claim. A source pin without a reviewed body row (0.31.0 until its image
-# bytes are compiled on the image runtime) is never accepted.
+# engine import or GPU claim. A source pin without a reviewed body row is never accepted. The 0.31.0
+# row was printed by CI (run 48024964901, CPython 3.12.3, DERIVED_BODY_CODES) from the 0.31.0 fixture.
 BODY_CODES={
     (sensor.SOURCES['0.30.0'],'cpython-3.12.3'):'6287f56ed63d404529e3e055330c3eb78a99d22b8c98022526981a9a2652315a',
     (sensor.SOURCES['0.30.0'],'cpython-3.12.8'):'eb036567c51d25e523f17cfb49bc7ce597d2986ec6a5e217e90edd366a885246',
+    (sensor.SOURCES['0.31.0'],'cpython-3.12.3'):'c60995a17c36cc54c5f3d6a1fc0ac547d2916b5514a3ca98b0d2c4449539cd18',
 }
 MAX_TENSOR_PARALLEL=4  # The observer's own `probe` roster bound.
 

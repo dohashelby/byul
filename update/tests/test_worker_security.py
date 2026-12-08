@@ -369,9 +369,12 @@ def test_later_worker_auxiliary_error_never_erases_prior_permission_facts(monkey
 def test_body_code_row_is_bound_to_its_release_source_pin(external):
     prepared,cfg=assets(external);row=sample(prepared,cfg)
     assert collector.validate_record(deepcopy(row),prepared,cfg)
-    # The 0.31.0 gpu_worker pin has no reviewed body code yet: a 0.30.0 body never stands in for it.
+    # A 0.30.0 body never stands in for the 0.31.0 gpu_worker pin. Since 2026-12-08 the 0.31.0 pin has its
+    # own CI-derived body row (cpython-3.12.3); the 0.30.0 body code under the 0.31.0 pin is still refused.
     row['source_sha256']=sensor.SOURCES['0.31.0']
-    assert (row['source_sha256'],row['observer_runtime']) not in collector.BODY_CODES
+    key=(row['source_sha256'],row['observer_runtime'])
+    assert key not in collector.BODY_CODES or collector.BODY_CODES[key]!=row['body_code_sha256']
+    assert row['body_code_sha256']==collector.BODY_CODES[(sensor.SOURCES['0.30.0'],row['observer_runtime'])]
     with pytest.raises(ValueError,match='WORKER_SECURITY_RECORD_INVALID'):collector.validate_record(row,prepared,cfg)
     assert set(collector.BODY_CODES)<={(s,r) for s in sensor.SOURCE_SHA256S for r in ('cpython-3.12.3','cpython-3.12.8')}
 

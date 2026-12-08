@@ -21,6 +21,8 @@ from guard.runtime import kubernetes_http as http
 from guard.runtime.kubernetes_http import KubernetesHTTP
 from guard.store import Store
 from tests.builders import assert_security_only,assert_unconfirmed_security_failure,policy,T0
+from tests.test_lifecycle_capture import case,external,revised  # noqa: F401  (fixtures of `group`)
+from tests.test_lifecycle_sensor import writer_factory  # noqa: F401
 from tests.test_kubernetes_lifecycle import group,target as native_target
 from tests.test_a1_kubernetes_request_termination_product import inputs as termination_inputs
 from tests.test_a1_observation_state_product import inputs as state_inputs

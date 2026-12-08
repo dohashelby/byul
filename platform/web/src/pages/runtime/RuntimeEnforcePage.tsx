@@ -3,7 +3,7 @@ import runtimeUi from "./ui/runtime-ui.module.css";
 // 통제 적용. 삭제된 runtime 대시보드 renderCilium()·renderLabReport()를 옮겼다.
 import { useParams as useRouteParams } from "react-router-dom";
 import { useLabReport, useRuntimeStatus } from "../../api/hooks";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { KeyValue } from "../../components/DetailPanel";
 import { PageHead } from "../../components/Misc";
 import { Pagination, usePagination } from "../../components/Pagination";

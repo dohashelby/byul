@@ -1,11 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { RuntimeIndicator, RuntimeSourceLabel, type IndicatorTone } from "./RuntimeIndicator";
 import s from "./runtime-ui.module.css";
 
 export type BadgeVariant = "allowed" | "policy" | "engine" | "input" | "detected" | "error" | "unknown" | "sole" | "candidate" | "example" | "healthy" | "attention";
 
+const variants: Record<Exclude<BadgeVariant, "example">, IndicatorTone> = {
+  allowed: "plain", healthy: "plain", policy: "blocked", engine: "blocked", input: "attention",
+  detected: "detected", error: "error", unknown: "muted", sole: "strong", candidate: "muted", attention: "attention",
+};
+
 export function EvidenceBadge({ variant, children, title }: { variant: BadgeVariant; children: ReactNode; title?: string }) {
-  return <span className={s.badge} title={title} data-variant={variant}>{children}</span>;
+  if (variant === "example") return <RuntimeSourceLabel title={title} variant={variant}>{children}</RuntimeSourceLabel>;
+  return <RuntimeIndicator tone={variants[variant]} variant={variant} title={title}>{children}</RuntimeIndicator>;
 }
 
 export function Panel({ title, info, to, children, action, span = 24 }: {
@@ -20,10 +27,10 @@ export function Panel({ title, info, to, children, action, span = 24 }: {
   </article>;
 }
 
-function Sparkline({ samples }: { samples: number[] }) {
+export function Sparkline({ samples, backdrop }: { samples: number[]; backdrop?: string }) {
   const max = Math.max(1, ...samples);
   const path = samples.map((value, index) => `${index ? "L" : "M"}${index * 100 / (samples.length - 1)} ${15 - value * 14 / max}`).join(" ");
-  return samples.length > 1 ? <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true"><path d={path} /></svg> : null;
+  return samples.length > 1 ? <svg className={backdrop ?? s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">{backdrop && <path d={`${path} L100 16 L0 16 Z`} /> }<path d={path} /></svg> : null;
 }
 
 export function Stat({ title, info = title, value, valueLabel, detail, samples = [], to, label, tone, secondary, span = 5 }: {

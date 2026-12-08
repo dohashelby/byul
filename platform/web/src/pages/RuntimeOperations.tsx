@@ -1,3 +1,4 @@
+import { RuntimeIndicator } from "./runtime/ui/RuntimeIndicator";
 import { Technical } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { useEffect, useRef, useState } from "react";
@@ -18,9 +19,9 @@ const CAPABILITY_REASONS = {
 
 function LabSettingsBadge({ data }: { data: Operations | null }) {
   if (!data || (data.monitor_seconds >= 86400 && !data.lab_self_approval)) return null;
-  return <div><span className={`${ui.badge} ${ui.warn}`}>
+  return <div><RuntimeIndicator tone="attention">
     LAB 설정: 모니터 기간 {data.monitor_seconds}초 · 자기 승인 {data.lab_self_approval ? "허용" : "비허용"}
-  </span></div>;
+  </RuntimeIndicator></div>;
 }
 
 export function OperationCredentials({ token, setToken, actor, unknownRoleLabel = "현재 역할: 조회 후 확인" }: { token: string; setToken: (v: string) => void; actor?: Actor; unknownRoleLabel?: string }) {

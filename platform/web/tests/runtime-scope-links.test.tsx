@@ -121,7 +121,7 @@ it("봉인 native 근거의 반복 reader 갱신을 현재 감시 정상으로 �
   const row = (await screen.findByText("native_receipt_observer")).closest("tr")!;
   expect(row.textContent).toContain("봉인 자료(과거)");
   expect(row.textContent).toContain("보존된 요청 근거 1건");
-  expect(row.textContent).toContain("native 발생 시각 신선도 미확인");
+  expect(row.textContent).toContain("엔진 사건의 발생 시각 최신성 미확인");
   expect(row.textContent).toContain("123456ns");
 });
 
@@ -134,6 +134,6 @@ it("엔진 감사 span 누락 수와 관측 저하를 표시한다", async () =>
   mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE }, "/api/runtime/events": { items: [], invalid: [], source: SOURCE } });
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   const row = (await screen.findByText("engine_audit_health")).closest("tr")!;
-  expect(row.textContent).toContain("누락된 감사 span 3");
+  expect(row.textContent).toContain("누락된 감사 구간 3");
   expect(row.textContent).toContain("주의");
 });

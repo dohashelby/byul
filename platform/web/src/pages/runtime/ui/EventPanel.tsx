@@ -10,9 +10,11 @@ import { sameEventContext } from "../../../lib/eventScope";
 import { PHASE, SOURCE, label } from "../../../lib/labels";
 import { attributionCountsText, attributionReason, candidateLabel } from "../../../lib/tetragonAttribution";
 import { carry } from "../../../lib/url";
-import { AttributionBadge, attributionFor, categoryText, eventTitle, isExample, outcomeBadge, ruleText, sourceText } from "./eventDisplay";
-import { CopyId, EvidenceBadge } from "./Panels";
+import { attributionFor, categoryText, eventResult, eventTitle, ruleText, sourceText } from "./eventDisplay";
+import { CopyId } from "./Panels";
 import s from "./runtime-ui.module.css";
+import m from "./mantine-runtime.module.css";
+import { MantineAttribution, MantineResult } from "./MantineRuntime";
 
 export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; all: RuntimeEvent[]; params: URLSearchParams; onClose: () => void }) {
   const results = useResults();
@@ -52,11 +54,11 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
           label: "개요",
           content: (
             <div>
-              <section className={s.verdict} aria-label="사건 판정">
+              <section className={m.verdict} data-result={eventResult(e)} aria-label="사건 판정">
                 <h3>사건 판정</h3>
-                <p>{outcomeBadge(e)} {isExample(e) && <EvidenceBadge variant="example">예시</EvidenceBadge>}</p>
+                <p><MantineResult event={e} /></p>
                 {attribution && <>
-                  <p>요청 귀속 <AttributionBadge state={attribution.state} /></p>
+                  <p>요청 귀속 <MantineAttribution state={attribution.state} /></p>
                   <p>조회 범위: {coverage}</p>
                   {attribution.candidateCount !== undefined && exporter && attribution.state === "candidate" &&
                     <p>{candidateLabel(attribution.candidateCount, attribution.limited)}</p>}

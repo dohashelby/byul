@@ -13,13 +13,13 @@ import { RouteAuditPanel } from "./RouteAuditPanel";
 import { useParams as useRouteParams } from "react-router-dom";
 import { useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { Collector, RuntimeEvent } from "../../api/types";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { Pagination, usePagination } from "../../components/Pagination";
 import { PageHead } from "../../components/Misc";
 import { Value } from "../../components/Value";
 import { CACHE_GENERATION, EXEC_VERDICT, METRIC_STATE, PARENT_ATTRIBUTION, PARENT_CHECK, PHASE, SUSPECT_CONTEXT, label } from "../../lib/labels";
 import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon";
-import { useRuntimeProblems } from "./problems";
+import { collectorNeedsAttention, useRuntimeProblems } from "./problems";
 import { EventWindowNote } from "./EventWindowNote";
 import { RuntimeCheckScope } from "./RuntimeCheckScope";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
@@ -73,7 +73,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   const lines: [ReactNode, boolean][] = [];
   if (d.kind === "engine_audit_health") {
     lines.push([
-      <>누락된 감사 span <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
+      <>누락된 감사 구간 <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
       c.state === "degraded",
     ]);
     lines.push([
@@ -95,15 +95,15 @@ function CollectorSummary({ c }: { c: Collector }) {
   if (d.kind === "native_receipt") {
     const state: Record<string, string> = { active: "미봉인 관측", closed: "봉인 자료(과거)", bound_reached: "기록 한도 도달", stopped: "기록 종료", unavailable: "수집 미확인" };
     lines.push([
-      <>native 상태 {state[d.capture_state ?? "unavailable"]} · reader 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 실제 capture 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
+      <>엔진 수신증 상태 {state[d.capture_state ?? "unavailable"]} · 읽기 도구 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 수집 기록 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
       d.capture_state !== "active",
     ]);
     lines.push([
-      <>reader 신선도 <Value v={d.producer_fresh} /> · 활성 capture 신선도 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · native 발생 시각 신선도 미확인</>,
+      <>읽기 도구 최신성 <Value v={d.producer_fresh} /> · 수집 기록 최신성 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · 엔진 사건의 발생 시각 최신성 미확인</>,
       true,
     ]);
     lines.push([
-      <>feed 범위 최근 최대 100요청·4MiB · 생산자 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
+      <>수집 범위 최근 최대 100요청·4MiB · 원천 기록 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
       d.truncated === true || d.historical_storage_state === "error",
     ]);
     lines.push([
@@ -265,20 +265,20 @@ export function RuntimeObservePage() {
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
     <div className={runtimeUi.surface}>
-      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
-        {sub === "collectors" && item && (
-          <span className="row small muted" style={{ gap: 12 }}>
-            <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
-            <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
-          </span>
-        )}
-      </PageHead>
+      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"} />
+      {sub === "collectors" && item && (
+        <div className="row muted" style={{ gap: 12 }}>
+          <strong>수집기 이상 {item.collectors.filter(collectorNeedsAttention).length}개</strong>
+          <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
+          <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
+        </div>
+      )}
       {sub !== "checks" && sub !== "collectors" && <Technical title="조회 범위"><EventWindowNote data={events.data} /></Technical>}
       {sub !== "hubble" && <details className="small muted"><summary>관측 범위</summary><p>관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</p></details>}
       <Subtabs
         tabs={[
           { to: "/runtime/observe/checks", label: "점검 범위", active: sub === "checks" },
-          { to: "/runtime/observe/collectors", label: "수집 상태", badge: problems?.observe, title: problems?.collectorProblems.join(" · "), active: sub === "collectors" },
+          { to: "/runtime/observe/collectors", label: "수집 상태", active: sub === "collectors" },
           { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: hubble.length, active: sub === "hubble" },
           { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: tetragon.length, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
           { to: "/runtime/observe/phases", label: "엔진 실행 단계", active: sub === "phases" },
@@ -291,7 +291,9 @@ export function RuntimeObservePage() {
             !res.item ? (
               <StateView kind="invalid" />
             ) : (
-              <TableCard title="수집 상태">
+              <section className={runtimeUi.tableSection} aria-labelledby="collector-table-heading">
+                <h3 id="collector-table-heading">수집기 목록</h3>
+                <div className={runtimeUi.tableBorder}>
                 <table className={rt.statusTable}>
                   <thead>
                     <tr><th>관측 연결</th><th>상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
@@ -314,8 +316,9 @@ export function RuntimeObservePage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <Pagination state={pagination} />
-              </TableCard>
+              </section>
             )
           }
         </Query>

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
-import { useRuntimeProblems, type RuntimeProblems } from "../pages/runtime/problems";
+import { useDocList, useMeta, useRuntimeStatus } from "../api/hooks";
 import { observationState } from "../pages/runtime/parts";
+import { RuntimeWarning } from "../pages/runtime/ui/RuntimeIndicator";
 import { Banner } from "../components/Misc";
 import { ApiError } from "../api/client";
 import type { Meta } from "../api/types";
@@ -92,17 +92,8 @@ export function ThemeToggle() {
 function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
-  const reval = useRevalidation();
+  const { pathname } = useLocation();
   const keep = carry(params);
-  const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
-  const problems = useRuntimeProblems();
-  const badgeOf = (key: string | undefined): number => {
-    if (!key) return 0;
-    if (key === "revalidation") return openReval;
-    return problems ? (problems[key as keyof RuntimeProblems] as number) || 0 : 0;
-  };
-  // 오류 성격(처리 오류·Gateway 비활성·실패 등)은 빨강, 나머지 경고는 강조색(runtime 대시보드와 같음)
-  const errorBadges = new Set(["requests", "policy", "cilium", "lab"]);
 
   return (
     <aside className={l.sidebar}>
@@ -119,7 +110,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
             aria-selected={a.key === current.key}
             className={`${l.areaTab} ${a.key === current.key ? l.areaTabActive : ""}`}
           >
-            {a.short}
+            {areaKey === "runtime" && a.key === "runtime" ? "런타임" : a.short}
           </Link>
         ))}
       </div>
@@ -129,11 +120,8 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
           <div key={g.title} className={l.group}>
             <span className={l.groupTitle}>{g.title}</span>
             {g.items.map((i) => (
-              <NavLink key={i.path} to={`${i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
+              <NavLink key={i.path} to={`${pathname === "/dashboard" && i.path === "/runtime/overview" ? pathname : i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
                 <span className={l.navLabel}>{i.label}</span>
-                {badgeOf(i.badge) ? (
-                  <span className={`${l.navBadge} ${errorBadges.has(i.badge ?? "") ? l.navBadgeError : ""}`}>{badgeOf(i.badge)}</span>
-                ) : null}
               </NavLink>
             ))}
           </div>
@@ -269,8 +257,12 @@ export function Layout() {
   const { pathname } = useLocation();
   const areaKey = useArea(pathname);
   const stale = areaKey === "runtime" ? runtimeStale : null;
+  const runtimeBody = pathname === "/dashboard" || pathname.startsWith("/runtime/");
+  const defaultPasswordNotice = auth.status === "signed_in" && auth.user.default_password
+    ? "기본 비밀번호(admin) 사용 중 · 상단 [비밀번호 변경]에서 바꾸세요"
+    : null;
   const status = useRuntimeStatus().data?.item;
-  const unavailable = (pathname.startsWith("/runtime/") || pathname === "/dashboard") && status
+  const unavailable = runtimeBody && status
     ? ([
         ["Hubble", "observation_feed_hubble", "network_flow"],
         ["Tetragon", "observation_feed_tetragon", "process_exec"],
@@ -284,16 +276,17 @@ export function Layout() {
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
         <Pagebar />
-        {auth.status === "signed_in" && auth.user.default_password && (
-          <Banner kind="unofficial">기본 비밀번호(admin) 사용 중 · 상단 [비밀번호 변경]에서 바꾸세요</Banner>
-        )}
-        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
-        {unavailable.length > 0 && (
-          <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
-        )}
-        {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
-        {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
-        <main style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
+        {areaKey !== "runtime" && defaultPasswordNotice && <Banner kind="unofficial">{defaultPasswordNotice}</Banner>}
+        {areaKey === "runtime" && <div className={l.runtimeNotices}>
+          {defaultPasswordNotice && <RuntimeWarning>{defaultPasswordNotice}</RuntimeWarning>}
+          <SourceExampleBanner meta={meta.data} />
+          {unavailable.length > 0 && (
+            <RuntimeWarning>관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</RuntimeWarning>
+          )}
+          {meta.isError && !stale && <RuntimeWarning>자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</RuntimeWarning>}
+          {stale && <RuntimeWarning>{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></RuntimeWarning>}
+        </div>}
+        <main className={runtimeBody ? l.runtimeBody : undefined} style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
           <Outlet />
         </main>
       </div>

@@ -23,3 +23,15 @@
 현황의 추이와 사건 로그는 같은 사건 원장의 기록 시각, 환경·대상 범위와 결과 매핑을 쓴다. 막음은 정책 거부·엔진 거부·네트워크 정책 차단을 합산한다. 입력 오류는 독립 수치로 표시한다. 기타 관측에는 통제 적용 시도와 일반 드롭이 있으며 차단이나 탐지에 넣지 않는다. 요청 패널과 거부·오류 사유 순위는 요청 원장을 쓴다. 두 원장의 갱신·보관 범위가 다를 수 있어 두 원장의 전체 건수를 하나로 합하지 않는다.
 
 표준 웹 시험은 `npm test`로 실행한다. 전체 화면의 보이는 문구와 빈 패널은 합성 fixture의 로컬 플랫폼을 띄운 뒤 `node tests/runtime-browser-check.cjs <출력 폴더> <판본> audit`로 검사한다. 기존 고객 세션 대신 viewer·evidence_exporter 합성 계정을 준비하고 `RUNTIME_FIXTURE_PASSWORD`를 실행 환경으로 전달한다. 필요할 때 `RUNTIME_FIXTURE_PORT`, `PLAYWRIGHT_MODULE`, `CHROMIUM_EXECUTABLE`로 로컬 포트·Playwright·브라우저를 지정한다. `all` 모드는 검사와 캡처를 함께 수행한다.
+
+## Mantine 현황과 사건 로그
+
+| 화면 | 적용 기준 |
+|---|---|
+| 현황 | Carbon의 대시보드 정보 위계로 상태와 지표를 위에, 최근 중요 사건을 넓은 표에, 추이를 그 아래에 둔다. 수치는 Mantine Stat, 상태는 Badge, 사건은 Table을 쓴다. 다섯 지표의 배경 추이는 기존 버킷을 사용한다. [Carbon 대시보드](https://v10.carbondesignsystem.com/data-visualization/dashboards/) · [Mantine Stat](https://mantine.dev/core/stat/) |
+| 사건 로그 | 같은 결과 분류로 차트와 표를 표시한다. Table의 열 헤더, 정렬 상태, 선택 행과 기존 열 표시·페이지 이동 동작을 유지한다. 조회자에게는 판정과 조회 범위, 반출 역할에게는 원본과 연결 탭을 표시한다. [Carbon Data table](https://carbondesignsystem.com/components/data-table/usage/) · [Mantine Table](https://mantine.dev/core/table/) · [Mantine Badge](https://mantine.dev/core/badge/) |
+| 스타일 범위 | 현황·런타임 개요·사건 로그에만 `.runtime-mantine`을 둔다. 공통 셸에서 선택한 테마를 읽고, 제품 토큰은 이 영역에만 적용한다. 새 부품에서 포털을 쓸 때는 해당 화면 루트에 연결한다. [Mantine Provider](https://mantine.dev/theming/mantine-provider/) |
+
+`platform/web`에서 `npm ci` 뒤 `node scripts/generate-runtime-mantine-css.mjs`로 공식 컴포넌트 CSS와 테마 토큰을 갱신한다. Provider의 테마 값과 생성기의 값을 같이 검토한다. 공식 컴포넌트 CSS만 사용하며 선택자에 런타임 루트를 붙인다. 릴리스의 `dist/licenses/runtime-mantine/`에 추가 패키지 라이선스와 잠금 무결성 목록을 담는다.
+
+브라우저 비교는 로컬 Chromium과 Playwright Core를 사용한다. `PLAYWRIGHT_MODULE`을 지정하고 `node tests/runtime-mantine-browser.cjs <동결 dist> <새 dist> <캡처 폴더>`를 실행한다. 설치된 Chrome을 사용할 때 `CHROME_BIN`을 지정한다. 시험 서버는 합성 자료만 제공한다.

@@ -7,7 +7,7 @@ import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTa
 import { useMemo, useState, type FormEvent } from "react";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
-import { Badge } from "../components/Badges";
+import { Badge } from "./runtime/ui/RuntimeIndicator";
 import { DataTable, type Column } from "../components/DataTable";
 import { FilterBar, FilterSelect, InvalidRows, PageHead, Segmented } from "../components/Misc";
 import { Time, Value } from "../components/Value";

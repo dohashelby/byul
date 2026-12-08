@@ -1,7 +1,7 @@
 import type { RuntimeEvent } from "../../api/types";
 import { EVENT_SERIES, REQUEST_SERIES, eventKey, type EventKey } from "../../components/StackedBars";
 import { OUTCOME, REQUEST_RESULT, TRIGGER, label } from "../../lib/labels";
-import styles from "./runtime.module.css";
+import { RuntimeIndicator, type IndicatorTone } from "./ui/RuntimeIndicator";
 
 const colors = {
   neutral: "#667085", blocked: "#245dba", detected: "#a64b10", error: "#b42318", unknown: "#768197",
@@ -17,8 +17,8 @@ function outcomeTone(outcome: string): Tone {
 }
 
 export function RuntimeBadge({ text, tone = "neutral", title }: { text: string; tone?: Tone; title?: string }) {
-  return <span className={styles.runtimeBadge} title={title}
-    style={{ color: colors[tone], borderStyle: tone === "unknown" ? "dashed" : "solid" }}>{text}</span>;
+  const display: Record<Tone, IndicatorTone> = { neutral: "plain", blocked: "blocked", detected: "detected", error: "error", unknown: "muted" };
+  return <RuntimeIndicator title={title} tone={display[tone]}>{text}</RuntimeIndicator>;
 }
 
 export function RuntimeOutcomeBadge({ outcome, request = false }: { outcome: string; request?: boolean }) {
@@ -42,7 +42,7 @@ export function runtimeEventKey(event: RuntimeEvent): RuntimeEventKey {
 }
 
 const states: Record<string, [string, Tone]> = {
-  ok: ["정상", "neutral"], stale: ["오래됨", "error"], match: ["일치", "neutral"],
+  ok: ["정상", "neutral"], stale: ["오래됨", "detected"], match: ["일치", "neutral"],
   mismatch: ["불일치", "error"], drift: ["변경됨", "detected"], unknown: ["모름", "unknown"],
   not_declared: ["미선언", "unknown"], not_collected: ["미수집", "unknown"],
   error: ["오류", "error"], degraded: ["주의", "detected"], partial: ["일부 수집", "detected"],

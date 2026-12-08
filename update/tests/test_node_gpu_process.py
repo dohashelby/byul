@@ -85,18 +85,38 @@ def test_standalone_source_requires_every_exact_reviewed_dependency(monkeypatch)
     with pytest.raises(ValueError,match='GPU_PROCESS_SOURCE_UNREVIEWED'):gpu_process_source.source()
 
 
-def test_new_node_collector_keeps_sdk_identity_and_old_native_sdk_qualification_fails_closed_after_decided_requalification():
+def test_new_node_collector_keeps_sdk_identity_and_old_native_sdk_qualification_fails_closed_after_decided_requalification(tmp_path):
     from guard.collectors.native_input import producer
     from guard.collectors.native_input_qualification import status
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
+    current='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
     data=json.loads((Path(__file__).parents[1]/'src/guard/adapters/assets/native_input_qualifications.json').read_bytes())
     row,=[r for r in data['qualifications']if r['producer']['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6']
-    assert producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
-    result=status(row['engine'],row['version'],row['image'])
+    assert producer()['source_sha256']==current
+    # 2026-12-08 first registration (924f9289): the live file now also holds a row for the current producer,
+    # so the old (history) rows alone are injected to keep proving they cannot admit the current producer.
+    history=[r for r in data['qualifications']if r['producer']['source_sha256']!=current]
+    assert {r['producer']['source_sha256']for r in history}=={
+        '5d63dbe37b54fe7b7a4eba5e310095118ac37ab3b8618f6a69522c8ecb9bca8f',row['producer']['source_sha256']}
+    table=tmp_path/'qualifications.json'
+    table.write_text(json.dumps({'schema':'guard-native-input-qualifications/1','qualifications':history}))
+    result=status(row['engine'],row['version'],row['image'],path=table)
     assert result['registered']is False and result['reason']=='EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
-    assert result['producer']['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
+    assert result['producer']['source_sha256']==current
     assert result['full_check_scope_qualified']is result['whole69_complete']is False
+    # 2026-12-08 first registration (924f9289): on the live file the current producer is admitted only by the new
+    # 0.30.0 row (evidence native-input-qualification-0_30_0-19c5baac187f.json), never by the 5c9e... row.
+    new,=[r for r in data['qualifications']if r['producer']['source_sha256']==current
+        and(r['engine'],r['version'],r['image'])==(row['engine'],row['version'],row['image'])]
+    assert new['evidence_file']=='native-input-qualification-0_30_0-19c5baac187f.json'
+    live=status(row['engine'],row['version'],row['image'])
+    assert live['registered']is True and live['reason']=='SELECTED_SOURCE_AND_CURRENT_REQUEST_LINK_GPU_QUALIFIED'
+    assert live['producer']['source_sha256']==current and live['producer']!=row['producer']
+    assert live['evidence_sha256']==new['evidence_sha256']=='19c5baac187fffc38425b40420d1edfb2e04378f8f9c0e98cdf7c5eff33eb2cd'
+    assert live['evidence_sha256']!=row['evidence_sha256'] and live['verified_export_sha256']==new['verified_export_sha256']
+    assert live['qualified_scope']==row['scope']
+    assert live['producer_authenticated']is live['full_check_scope_qualified']is live['whole69_complete']is False
 
 
 @pytest.mark.parametrize('mode',['normal','owner-replaced','node-replaced','final-read-error','capture-error'])

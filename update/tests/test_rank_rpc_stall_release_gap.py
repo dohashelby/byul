@@ -142,7 +142,7 @@ def test_input_tool_requires_explicit_mode_and_keeps_source_gap(missing_release,
     assert 'RANK_RPC_RELEASE_UNOBSERVED'in result['source_projection']['diagnostic_codes']
 
 
-def test_rank_projection_changes_keep_sdk_identity_and_old_native_sdk_qualification_fails_closed_after_decided_requalification():
+def test_rank_projection_changes_keep_sdk_identity_and_old_native_sdk_qualification_fails_closed_after_decided_requalification(tmp_path):
     from pathlib import Path
     from guard.collectors.native_input import producer as native_producer
     from guard.collectors.native_input_qualification import status
@@ -151,7 +151,22 @@ def test_rank_projection_changes_keep_sdk_identity_and_old_native_sdk_qualificat
     data=json.loads((Path(__file__).parents[1]/'src/guard/adapters/assets/native_input_qualifications.json').read_bytes())
     row,=[r for r in data['qualifications']if r['producer']['source_sha256']=='5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6']
     assert native_producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
-    result=status(row['engine'],row['version'],row['image'])
+    # The old (historical) rows alone still do not admit the current producer.
+    history=tmp_path/'native_input_qualifications.json'
+    history.write_text(json.dumps({'schema':data['schema'],'qualifications':[r for r in data['qualifications']
+        if r['producer']['source_sha256']in('5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6',
+            '5d63dbe37b54fe7b7a4eba5e310095118ac37ab3b8618f6a69522c8ecb9bca8f')]}))
+    result=status(row['engine'],row['version'],row['image'],path=history)
     assert result['registered']is False and result['reason']=='EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
     assert result['producer']['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
     assert result['full_check_scope_qualified']is result['whole69_complete']is False
+    # 2026-12-08 first registration (924f9289): the live file now admits the current producer for the same
+    # 0.30.0 image only through the new 6e606ecf... row (evidence 19c5baac...), never through the old 5c9e... row.
+    result=status(row['engine'],row['version'],row['image'])
+    assert result['registered']is True and result['reason']=='SELECTED_SOURCE_AND_CURRENT_REQUEST_LINK_GPU_QUALIFIED'
+    assert result['producer']['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
+    assert result['evidence_sha256']=='19c5baac187fffc38425b40420d1edfb2e04378f8f9c0e98cdf7c5eff33eb2cd'!=row['evidence_sha256']
+    assert result['verified_export_sha256']=='665d27b8e824d59a0f5f174644c1f941dfe7dcd087e4b5b7056e2a5b18bb9318'
+    assert result['qualified_scope']=='selected-original-http-input-validation-source-calls'
+    assert all(result[k]is False for k in('producer_authenticated','full_check_scope_qualified',
+        'fresh_runtime_bindings_verified','whole69_complete'))

@@ -30,6 +30,18 @@ IMAGE = 'docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17a
 ADMISSION = {'schema': sensor_overlay_target.ADMISSION_SCHEMA, 'parts': ['engine_callbacks']}
 
 
+IMAGE_030 = 'docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40'
+
+
+def _empty_registry(monkeypatch, root):
+    """An explicit empty registry file read through the real loader (its default path is bound at def time)."""
+    path = root / 'empty-stock-producer-registrations.json'
+    path.write_bytes(canonical_json({'schema': registry.SCHEMA, 'rows': []}))
+    load = registry.load_registry
+    monkeypatch.setattr(registry, 'load_registry', lambda path=path: load(path))
+    return path
+
+
 def _registered(seen=None):
     def registration(check_id, image, **kwargs):
         if seen is not None:
@@ -223,11 +235,31 @@ def test_unregistered_stock_v1_path_sends_nothing(tmp_path, monkeypatch, overlay
     assert overlay['admitted'] == []
 
 
-def test_live_empty_registry_keeps_the_stock_v1_path_closed(tmp_path, overlay):
+def test_live_registry_covers_only_the_qualified_stock_v1_scope_and_an_empty_registry_stays_closed(
+        tmp_path, monkeypatch, overlay):
+    # 2026-12-08 first registration (924f9289): the live registry is no longer empty. It holds the
+    # eight requalify-e861976d3e6a rows (0.30.0·0.31.0 x four producer keys), all DECLARED and unauthenticated.
+    live = registry.load_registry()
+    assert sorted((row['version'], registry.normalize_image(row['image']), row['producer_key']) for row in live) == sorted(
+        (version, registry.normalize_image(image), key)
+        for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE)) for key in registry.PRODUCER_KEYS)
+    assert all(row['data_origin'] == 'DECLARED' and row['producer_authenticated'] is False for row in live)
+    # REQ-19 on this image is registered by exactly the 0.31.0 v1_kernel_graph row, only for its qualified mode.
+    result = registry.registration('REQ-19', IMAGE, cudagraph_mode='FULL_AND_PIECEWISE')
+    assert result['registered'] is True and result['cause'] is None
+    row, = result['rows']
+    assert (row['producer_key'], row['version'], row['scope']) == (
+        'v1_kernel_graph', '0.31.0', {'runner': 'v1', 'cudagraph_mode': 'FULL_AND_PIECEWISE'})
+    assert row['producer'] == result['producers']['v1_kernel_graph']
+    assert registry.registration_summary(result)['producer_authenticated'] is False
+    assert registry.registration('REQ-19', IMAGE, cudagraph_mode='PIECEWISE')['cause'] == registry.UNREGISTERED
+    # With an empty registry the stock V1 path still stops before sending anything.
+    _empty_registry(monkeypatch, tmp_path)
+    assert registry.registration('REQ-19', IMAGE, cudagraph_mode='FULL_AND_PIECEWISE')['cause'] == registry.UNREGISTERED
     executor, check, env, values, _ = _v1_world(tmp_path)
     with pytest.raises(ValueError, match='^ENGINE_SENSOR_STOCK_V1_PRODUCER_UNREGISTERED$'):
         executor.run(check, env, values, None, tmp_path / 'work')
-    assert executor.completion_transport.sent == []
+    assert executor.completion_transport.sent == [] and executor.transport.calls == []
 
 
 def test_stock_v1_path_needs_the_prepared_observer_and_tagged_prompts(tmp_path, monkeypatch, overlay):
@@ -398,6 +430,8 @@ def test_stock_join_truncated_rows_abort_the_run(tmp_path, monkeypatch, overlay)
 
 
 def test_unregistered_stock_join_stops_before_reading_the_prepared_session(tmp_path, monkeypatch, overlay):
+    # 2026-12-08 first registration (924f9289) registers this image live, so the unregistered state is an explicit empty registry.
+    _empty_registry(monkeypatch, tmp_path)
     ctx, cfg, _ = _sampling_world(tmp_path)
     monkeypatch.setattr(engine_callbacks, 'load_prepared', lambda path: pytest.fail('read before registration'))
     with pytest.raises(ValueError, match='^B_REQ_STOCK_PRODUCER_UNREGISTERED$'):

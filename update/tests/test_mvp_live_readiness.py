@@ -696,16 +696,26 @@ def test_prebound_owned_preflights_share_the_declared_target_limits(
         if row['side'] in invalid_sides:
             expected_codes = [reason]
             # The candidate (0.31.0) image has native-input and rejection-site profile rows (derived from the
-            # fixture bytes), so only the GPU qualifications remain missing for it.
+            # fixture bytes), so only the projection GPU qualifications remain missing for it.
+            if check_id in {'REQ-08', 'REQ-09'} and damage == 'duration':
+                # 2026-12-08 first registration (924f9289): the native-input capture of the current producer is
+                # admitted for the 0.31.0 image by exactly the new row (evidence ...-0_31_0-331e14a1d42c.json),
+                # so NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED no longer blocks; the projection rows stay unregistered.
+                from guard.collectors import native_input_qualification
+                candidate = versions()['candidate']
+                live = native_input_qualification.status(candidate['engine'], candidate['version'], candidate['image'])
+                assert live['registered'] is True and live['evidence_sha256'] == (
+                    '331e14a1d42cfabda64e07de8982b5614d130aba31902d05c2b7774f932a2766')
+                assert live['producer']['source_sha256'] == (
+                    '6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759')
+                assert live['producer_authenticated'] is False and live['full_check_scope_qualified'] is False
             if check_id == 'REQ-09' and damage == 'duration':
                 expected_codes += [
-                    'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
                     'NATIVE_REJECTION_PROJECTION_GPU_UNQUALIFIED',
                 ]
             if check_id == 'REQ-08' and damage == 'duration':
                 # A failed normal preparation leaves the original reused matrix requirements in place.
                 expected_codes += [
-                    'NATIVE_INPUT_CAPTURE_GPU_UNQUALIFIED',
                     'REUSED_INPUT_PROJECTION_GPU_UNQUALIFIED',
                 ]
             assert row['blocking_codes'] == expected_codes

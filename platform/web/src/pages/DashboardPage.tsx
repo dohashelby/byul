@@ -5,6 +5,7 @@ import { KeyValue } from "../components/DetailPanel";
 import { GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
 import { carry } from "../lib/url";
+import { collectorNeedsAttention } from "./runtime/problems";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { engineText, healthText, ServingStatus, Verification } from "./runtime/ui/DashboardStatus";
 import { EventPanel } from "./runtime/ui/EventPanel";
@@ -60,19 +61,19 @@ export function DashboardPage() {
   const limitedEvents = events.data?.truncated || eventWindows.some((window) => window.truncated !== false);
   const collectors = status?.collectors ?? [];
   const healthy = collectors.filter((collector) => collector.state === "ok").length;
-  const collectorIssues = collectors.filter((c) => !["ok", "disconnected"].includes(c.state) || c.state === "disconnected" && c.source.startsWith("observation_feed")).length;
+  const collectorIssues = collectors.filter(collectorNeedsAttention).length;
   const pending = o?.open_revalidation;
   const gpuIssue = gpu.isError || ["stale", "error", "missing"].includes(gpu.data?.item?.state ?? "");
   const attention = [
     ...(status?.overall === "degraded" ? [["보호 상태 확인", "/runtime/target"]] : []),
     ...(status?.policy.gateway_active === false ? [["요청 통제 꺼짐", "/runtime/policy"]] : []),
     ...(status && !["not_configured", "verified"].includes(status.policy.approval_state) ? [["정책 승인 확인", "/runtime/policy"]] : []),
-    ...(collectorIssues ? [[`수집기 ${collectorIssues}개 확인`, "/runtime/observe/collectors"]] : []),
+    ...(collectorIssues ? [[`수집기 이상 ${collectorIssues}개`, "/runtime/observe/collectors"]] : []),
     ...(requests.isError || events.isError || overview.isError ? [["조회 연결 확인", "/runtime/observe/collectors"]] : []),
     ...(gpuIssue ? [["GPU 수집 확인", "/runtime/observe/collectors"]] : []),
     ...(truncated || limitedEvents ? [["조회 범위 확인", "/runtime/events"]] : []),
     ...(unknown ? [[`대상 미확인 ${unknown}건`, "/runtime/events"]] : []),
-    ...(pending ? [["재검증 대기 확인", "/runtime/revalidation"]] : []),
+    ...(pending ? [[`재검증 대기 ${pending}건`, "/runtime/revalidation"]] : []),
   ];
   const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
 
@@ -91,10 +92,9 @@ export function DashboardPage() {
         <div>정책 <Link to={link("/runtime/policy")}>{profile ?? (status?.policy.loaded ? "적용됨" : "미수집")}
           {status?.policy.policy_ref?.policy_version && ` · 버전 ${status.policy.policy_ref.policy_version}`}</Link></div>
         <div>수집기 <Link to={link("/runtime/observe/collectors")} aria-label="수집 상태 보기">{collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}</Link></div>
-        <div>재검증 대기 <Link to={link("/runtime/revalidation")}>{pending ?? "미수집"}</Link></div>
         <div>최신 검증 <Link to={link("/update/results")}>{o?.update_verification_label ?? (o?.latest_verification ? "결과 있음" : "미수집")}</Link></div>
         {attention.length > 0 && <details className={s.statusDetails}>
-          <summary>확인 필요 {attention.length} →</summary>
+          <summary>확인 필요 {attention.length}건 →</summary>
           <ul>{attention.map(([message, path]) => <li key={message}><Link to={link(path)}>{message}</Link></li>)}</ul>
           {(requests.isError || events.isError) && <p>실시간 관측에 문제가 있어 일부 집계가 빠졌을 수 있습니다. 수집 상태를 확인해 주세요.</p>}
           {unknown > 0 && <p>대상 미확인 {unknown}건 · 선택한 환경의 집계와 별도로 표시합니다.</p>}

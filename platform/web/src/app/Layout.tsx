@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
-import { useRuntimeProblems, type RuntimeProblems } from "../pages/runtime/problems";
+import { useDocList, useMeta, useRuntimeStatus } from "../api/hooks";
 import { observationState } from "../pages/runtime/parts";
 import { Banner } from "../components/Misc";
 import { ApiError } from "../api/client";
@@ -92,17 +91,8 @@ export function ThemeToggle() {
 function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
-  const reval = useRevalidation();
+  const { pathname } = useLocation();
   const keep = carry(params);
-  const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
-  const problems = useRuntimeProblems();
-  const badgeOf = (key: string | undefined): number => {
-    if (!key) return 0;
-    if (key === "revalidation") return openReval;
-    return problems ? (problems[key as keyof RuntimeProblems] as number) || 0 : 0;
-  };
-  // 오류 성격(처리 오류·Gateway 비활성·실패 등)은 빨강, 나머지 경고는 강조색(runtime 대시보드와 같음)
-  const errorBadges = new Set(["requests", "policy", "cilium", "lab"]);
 
   return (
     <aside className={l.sidebar}>
@@ -129,11 +119,8 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
           <div key={g.title} className={l.group}>
             <span className={l.groupTitle}>{g.title}</span>
             {g.items.map((i) => (
-              <NavLink key={i.path} to={`${i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
+              <NavLink key={i.path} to={`${pathname === "/dashboard" && i.path === "/runtime/overview" ? pathname : i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
                 <span className={l.navLabel}>{i.label}</span>
-                {badgeOf(i.badge) ? (
-                  <span className={`${l.navBadge} ${errorBadges.has(i.badge ?? "") ? l.navBadgeError : ""}`}>{badgeOf(i.badge)}</span>
-                ) : null}
               </NavLink>
             ))}
           </div>

@@ -19,7 +19,7 @@ import { PageHead } from "../../components/Misc";
 import { Value } from "../../components/Value";
 import { CACHE_GENERATION, EXEC_VERDICT, METRIC_STATE, PARENT_ATTRIBUTION, PARENT_CHECK, PHASE, SUSPECT_CONTEXT, label } from "../../lib/labels";
 import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon";
-import { useRuntimeProblems } from "./problems";
+import { collectorNeedsAttention, useRuntimeProblems } from "./problems";
 import { EventWindowNote } from "./EventWindowNote";
 import { RuntimeCheckScope } from "./RuntimeCheckScope";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
@@ -265,20 +265,20 @@ export function RuntimeObservePage() {
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
     <div className={runtimeUi.surface}>
-      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
-        {sub === "collectors" && item && (
-          <span className="row small muted" style={{ gap: 12 }}>
-            <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
-            <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
-          </span>
-        )}
-      </PageHead>
+      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"} />
+      {sub === "collectors" && item && (
+        <div className="row muted" style={{ gap: 12 }}>
+          <strong>수집기 이상 {item.collectors.filter(collectorNeedsAttention).length}개</strong>
+          <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
+          <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
+        </div>
+      )}
       {sub !== "checks" && sub !== "collectors" && <Technical title="조회 범위"><EventWindowNote data={events.data} /></Technical>}
       {sub !== "hubble" && <details className="small muted"><summary>관측 범위</summary><p>관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</p></details>}
       <Subtabs
         tabs={[
           { to: "/runtime/observe/checks", label: "점검 범위", active: sub === "checks" },
-          { to: "/runtime/observe/collectors", label: "수집 상태", badge: problems?.observe, title: problems?.collectorProblems.join(" · "), active: sub === "collectors" },
+          { to: "/runtime/observe/collectors", label: "수집 상태", active: sub === "collectors" },
           { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: hubble.length, active: sub === "hubble" },
           { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: tetragon.length, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
           { to: "/runtime/observe/phases", label: "엔진 실행 단계", active: sub === "phases" },

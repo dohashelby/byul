@@ -131,21 +131,6 @@ a.brand:hover {
   min-width: 0;
   font-size: 12px;
 }
-.navBadge {
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-}
-.navBadgeError {
-  background: var(--error-soft);
-  color: var(--error);
-}
 .footer {
   padding: 8px;
   border-top: 1px solid var(--border);

@@ -16,7 +16,7 @@ function routes(partial: boolean) {
 it("실제 현황 화면에서 기간·환경·대상과 부분 조회·하한을 함께 표시한다", async () => {
   mockApi(routes(true));
   renderAt("/runtime/overview", "/runtime/overview", <DashboardPage />);
-  const attention = await screen.findByText(/확인 필요 [0-9]+ →/);
+  const attention = await screen.findByText(/확인 필요 [0-9]+건 →/);
   expect(attention.closest("details")?.open).toBe(false);
   const scope = await screen.findByLabelText("대시보드 집계 범위");
   expect(scope.textContent).toContain("선택한 기간·환경·대상");

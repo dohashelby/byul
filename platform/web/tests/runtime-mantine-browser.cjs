@@ -13,6 +13,12 @@ const source={kind:"runtime",mode:"example",detail:null};
 const now=Date.parse("2026-12-08T07:00:00Z");
 const fixtureId = (index) => `synthetic-${index}`;
 const requestId = "a".repeat(32);
+const revalidationExample = JSON.parse(fs.readFileSync(path.join(fixtures,"revalidation-request.json")));
+const revalidation = [
+  { ...revalidationExample, revalidation_id:"synthetic-revalidation-a", status:"open" },
+  { ...revalidationExample, revalidation_id:"synthetic-revalidation-b", status:"open" },
+  { ...revalidationExample, revalidation_id:"synthetic-revalidation-c", status:"closed" },
+];
 const raw=fs.readFileSync(path.join(fixtures,"runtime-events.jsonl"),"utf8").trim().split("\n").map(JSON.parse);
 const gateway=raw.find(e=>e.source==="gateway"), tetragon=raw.find(e=>e.source==="tetragon"), hubble=raw.find(e=>e.source==="hubble");
 const outcomes=[...Array.from({length:36},()=>"allowed"),"denied","denied","denied","invalid","invalid","engine_rejected","error"];
@@ -38,7 +44,8 @@ const user={id:"합성 계정",role:"viewer",must_change:false,default_password:
 const mock={
   "/api/meta":{example_mode:true,contracts_version:"0.2",sources:[source],runtime_connection:"example"},
   "/api/auth/me":{login_enabled:true,user,csrf_token:"synthetic-fixture"},
-  "/api/overview":{status:{item:status,source},requests:null,open_revalidation:0,latest_verification:null},
+  "/api/overview":{status:{item:status,source},requests:null,open_revalidation:2,latest_verification:null},
+  "/api/update/revalidation":{items:revalidation,invalid:[],source},
   "/api/runtime/status":{item:status,source},
   "/api/runtime/summary":{counts:{error:1,allowed:36,denied:3},source},
   "/api/runtime/events":{items:events,source,invalid:[]},
@@ -203,9 +210,37 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
   try {
     report.isolation.updateResults=await compare("/update/results","main");
     report.isolation.updateExecute=await compare("/update/execute","main");
-    report.isolation.sidebar=await compare("/dashboard","aside");
+    report.isolation.updateSidebar=await compare("/update/results","aside");
+    report.isolation.inputSidebar=await compare("/environments","aside");
     report.isolation.header=await compare("/dashboard","header");
     report.isolation.login=await compare("/dashboard",'form[aria-label="로그인"]',"anonymous");
+    const {page: navigation, ctx: navContext} = await view(1, "/dashboard");
+    try {
+      const sidebar = navigation.locator("aside nav");
+      const menuLabels = ["현황", "요청", "수집 상태", "재검증 요청", "프로세스·파일 이벤트 (Tetragon)"];
+      for (const label of menuLabels) assert.equal(await sidebar.getByRole("link", {name:label, exact:true}).count(), 1);
+      assert.equal(await sidebar.getByRole("link", {name:"현황",exact:true}).getAttribute("aria-current"), "page");
+      assert.equal(await navigation.locator("header").getByText(/확인 필요|재검증 대기/).count(), 0);
+      const attention = navigation.locator("main summary").getByText("확인 필요 2건 →");
+      await attention.click();
+      for (const [label, route, linkName, screenshot] of [
+        ["수집기 이상 1개", "/runtime/observe/collectors", "수집기 이상 1개", "viewer_수집상태_1440_light.png"],
+        ["재검증 대기 2건", "/runtime/revalidation", "재검증 대기 2건", "viewer_재검증요청_1440_light.png"],
+      ]) {
+        const link = navigation.locator("main").getByRole("link", {name:linkName, exact:true});
+        assert.equal(await link.getAttribute("href"), route);
+        await link.click();
+        const counted = navigation.locator(label.startsWith("재검증") ? "main p" : "main strong").filter({hasText:label});
+        await counted.waitFor();
+        assert.equal((await counted.textContent()).trim(),label);
+        await navigation.screenshot({path:path.join(out,screenshot),animations:"disabled",scale:"device"});
+        report.captures.push(screenshot);
+        await navigation.goBack({waitUntil:"networkidle"});
+        const group = navigation.locator("main details").filter({hasText:"확인 필요 2건"}).first();
+        if (await group.getAttribute("open") === null) await attention.click();
+      }
+      report.runtimeNavigation = {plainLabels:true, activeOverview:true, headerCounts:false, attentionItems:2, collectorIssues:1, openRevalidation:2};
+    } finally { await navContext.close(); }
     for (const size of sizes) for (const scheme of ["light","dark"]) for (const role of ["viewer","evidence_exporter"]) {
       for (const [kind,route] of [["현황","/dashboard"],["사건로그","/runtime/events"]]) {
         const {page,ctx}=await view(1,route,{size,scheme,role});

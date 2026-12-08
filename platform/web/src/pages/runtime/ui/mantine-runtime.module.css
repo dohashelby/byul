@@ -27,7 +27,8 @@
   font-family: var(--mantine-font-family);
   font-size: var(--mantine-font-size-sm);
   font-variant-numeric: tabular-nums;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-xl);
+  padding-block: var(--mantine-spacing-md);
+  padding-inline: var(--runtime-content-inset, 2rem);
 }
 
 .content[data-mantine-color-scheme="dark"] {

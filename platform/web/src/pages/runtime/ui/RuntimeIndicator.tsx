@@ -54,5 +54,5 @@ export function OriginBadge({ origin }: { origin: string | null | undefined }) {
 }
 
 export function RuntimeWarning({ children }: { children: ReactNode }) {
-  return <p className={s.warning} role="alert"><RuntimeIndicator tone="attention">{children}</RuntimeIndicator></p>;
+  return <p className={s.warning} role="alert"><RuntimeIndicator tone="attention"><span>{children}</span></RuntimeIndicator></p>;
 }

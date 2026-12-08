@@ -48,6 +48,7 @@ const user={id:"합성 계정",role:"viewer",must_change:false,default_password:
 const mock={
   "/api/meta":{example_mode:true,contracts_version:"0.2",sources:[source],runtime_connection:"example"},
   "/api/auth/me":{login_enabled:true,user,csrf_token:"synthetic-fixture"},
+  "/api/inputs/catalog":{available:false,reason:"합성 입력 카탈로그",pack:{id:"PACK-BASELINE",revision:34},versions:[],bindings:[],parameters:{},fixed_values:{},limitations:[]},
   "/api/overview":{status:{item:status,source},requests:null,open_revalidation:2,latest_verification:null},
   "/api/update/revalidation":{items:revalidation,invalid:[],source},
   "/api/runtime/phase-timeline":{entries:[],collector:{state:"example",written_at:new Date(now).toISOString(),fresh:true},
@@ -70,7 +71,8 @@ function serve(dir) {
     if(u.pathname.startsWith("/api/")) {
       res.setHeader("Content-Type","application/json");
       const anon=u.pathname==="/api/auth/me" && req.headers.cookie?.includes("anon=1");
-      const role = req.headers.cookie?.includes("exporter=1") ? "evidence_exporter" : "viewer";
+      const cookie = req.headers.cookie;
+      const role = cookie?.includes("approver=1") ? "approver" : cookie?.includes("exporter=1") ? "evidence_exporter" : "viewer";
       let body = mock[u.pathname] ?? {items:[],invalid:[],source};
       if (u.pathname === "/api/auth/me") body = anon ? {login_enabled:true,user:null} : {...body,user:{...user,role}};
       if (u.pathname === "/api/runtime/operations") body = {...body,actor:{...body.actor,role}};
@@ -93,14 +95,15 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
   const servers = [await serve(baseline), await serve(current)];
   const origins = servers.map(server => "http://127.0.0.1:"+server.address().port);
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
-  const report = {outsideRequests:[],errors:[],isolation:{},captures:[],inspections:[]};
+  const report = {outsideRequests:[],errors:[],isolation:{},captures:[],inspections:[],shellComparisons:[],baselineChecks:[]};
   const sizes = [
     {name:"1440",viewport:{width:1440,height:900},deviceScaleFactor:1},
     {name:"1920_125",viewport:{width:1536,height:864},deviceScaleFactor:1.25},
   ];
   async function view(index, route, {scheme="light",role="viewer", size=sizes[0]}={}) {
     const ctx = await browser.newContext({viewport:size.viewport,deviceScaleFactor:size.deviceScaleFactor,colorScheme:scheme,timezoneId:"Asia/Seoul"});
-    if (role !== "viewer") await ctx.addCookies([{name:role === "anonymous" ? "anon" : "exporter",value:"1",url:origins[index]}]);
+    const roleCookie = {anonymous:"anon", evidence_exporter:"exporter", approver:"approver"}[role];
+    if (roleCookie) await ctx.addCookies([{name:roleCookie,value:"1",url:origins[index]}]);
     const page = await ctx.newPage();
     page.setDefaultTimeout(5500);
     await page.clock.setFixedTime(new Date(now));
@@ -120,13 +123,41 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       try {
         const element = page.locator(selector).first();
         await element.waitFor();
-        hashes.push(hash(await element.screenshot({animations:"disabled",scale:"css"})));
+        await page.evaluate(() => document.fonts.ready);
+        const image = await element.screenshot({animations:"disabled",scale:"css"});
+        hashes.push(hash(image));
         const token = await page.locator("html").evaluate(el => getComputedStyle(el).getPropertyValue("--mantine-color-byul-9").trim());
         assert.equal(token,"","Mantine tokens escaped into document root");
       } finally { await ctx.close(); }
     }
-    assert.equal(...hashes);
+    assert.equal(hashes[0],hashes[1],route);
     return hashes[0];
+  }
+  async function shellPair(name, route, role="viewer") {
+    const files = [];
+    const folder = path.join(out,"셸_전후");
+    fs.mkdirSync(folder,{recursive:true});
+    for (const [index, suffix] of [[0,"전"],[1,"후"]]) {
+      const {page,ctx}=await view(index,route,{role});
+      try {
+        const main = page.locator("main");
+        await main.waitFor();
+        if (route.endsWith("/new")) await main.locator("input").first().waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const filename = `${name}_${suffix}.png`;
+        const bytes = await page.screenshot({path:path.join(folder,filename),animations:"disabled",scale:"css"});
+        files.push({file:filename,sha256:hash(bytes)});
+      } catch (error) {
+        throw new Error(`${route} (build ${index}): ${report.errors.join("; ")}`, {cause:error});
+      } finally { await ctx.close(); }
+    }
+    assert.equal(files[0].sha256,files[1].sha256,route);
+    report.shellComparisons.push({route,role,files,identical:true});
+  }
+  async function headingLeft(page) {
+    const title = page.locator("main :is(h1,h2,h3):visible").first();
+    await title.waitFor();
+    return {title: (await title.textContent()).trim(), x: (await title.boundingBox()).x};
   }
   async function inspect(page, kind, scheme, size, role) {
     const root = page.locator(".runtime-mantine");
@@ -227,8 +258,18 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
     report.isolation.inputSidebar=await compare("/environments","aside");
     report.isolation.header=await compare("/dashboard","header");
     report.isolation.login=await compare("/dashboard",'form[aria-label="로그인"]',"anonymous");
+    for (const [name,route,role] of [
+      ["업데이트_실행","/update/execute"], ["업데이트_결과","/update/results"],
+      ["정책_목록","/policies"], ["환경_목록","/environments"],
+      ["정책_입력","/policies/new","approver"], ["환경_입력","/environments/new","approver"],
+    ]) await shellPair(name,route,role);
     const {page: navigation, ctx: navContext} = await view(1, "/dashboard");
     try {
+      const warning = navigation.getByRole("alert").filter({hasText:"관측 불가"});
+      await warning.waitFor();
+      assert.equal(await warning.locator('svg[aria-hidden="true"]').count(),1);
+      assert.equal(await warning.evaluate(node => getComputedStyle(node).backgroundColor),"rgba(0, 0, 0, 0)");
+      assert.equal(await navigation.getByRole("status").filter({hasText:"예시 화면"}).locator("svg").count(),0);
       const sidebar = navigation.locator("aside nav");
       const menuLabels = ["현황", "요청", "수집 상태", "재검증 요청", "프로세스·파일 이벤트 (Tetragon)"];
       for (const label of menuLabels) assert.equal(await sidebar.getByRole("link", {name:label, exact:true}).count(), 1);
@@ -246,6 +287,14 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
         const counted = navigation.locator(label.startsWith("재검증") ? "main p" : "main strong").filter({hasText:label});
         await counted.waitFor();
         assert.equal((await counted.textContent()).trim(),label);
+        if (route.includes("collectors")) {
+          const tableSection = navigation.getByRole("region",{name:"수집기 목록"});
+          assert.equal(await tableSection.evaluate(node => getComputedStyle(node).borderTopWidth),"0px");
+          assert.equal(await tableSection.getByRole("table").count(),1);
+          const auditNotice = navigation.locator("main p").getByText("지원하지 않는 경로의 접근 감사 · 서버 감사 연결이 설정되지 않았습니다.",{exact:true});
+          await auditNotice.waitFor();
+          assert.equal(await auditNotice.locator("xpath=ancestor::article").count(),0);
+        }
         await navigation.screenshot({path:path.join(out,screenshot),animations:"disabled",scale:"device"});
         report.captures.push(screenshot);
         await navigation.goBack({waitUntil:"networkidle"});
@@ -254,6 +303,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       }
       report.runtimeNavigation = {plainLabels:true, activeOverview:true, headerCounts:false, attentionItems:2, collectorIssues:1, openRevalidation:2};
     } finally { await navContext.close(); }
+    const headingBaselines = new Map();
     for (const size of sizes) for (const scheme of ["light","dark"]) for (const role of ["viewer","evidence_exporter"]) {
       for (const [kind,route] of [["현황","/dashboard"],["사건로그","/runtime/events"]]) {
         const {page,ctx}=await view(1,route,{size,scheme,role});
@@ -261,6 +311,13 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
           const root=page.locator(".runtime-mantine");
           await root.getByRole("table",{name:kind==="현황"?"최근 중요 사건":"사건 목록"}).waitFor();
           await inspect(page,kind,scheme,size,role);
+          const measure = await headingLeft(page);
+          const key = [size.name,scheme,role].join("/");
+          if (kind==="현황") headingBaselines.set(key,measure.x);
+          const baselineX=headingBaselines.get(key);
+          const delta=Math.abs(baselineX-measure.x);
+          assert(delta<=1,JSON.stringify({kind,scheme,role,baselineX,...measure}));
+          report.baselineChecks.push({route,scheme,role,size:size.name,baselineX,delta,...measure});
           const capture = async (name) => {
             const filename=`${role}_${name}_${size.name}_${scheme}.png`;
             await page.screenshot({path:path.join(out,filename),animations:"disabled",scale:"device"});
@@ -294,11 +351,16 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       for (let i=0; i<runtimePages.length; i+=4) {
         const batch = runtimePages.slice(i,i+4);
         await Promise.all(batch.map(async ([name,route]) => {
-          const {page,ctx}=await view(1,route,{scheme,role});
+          const size = sizes[0];
+          const {page,ctx}=await view(1,route,{scheme,role,size});
           try {
             const main = page.locator("main");
             await main.waitFor().catch(error => { throw new Error(route + ": " + error.message); });
-            assert.equal(await main.locator('h2,h3,[role="heading"]').count() > 0,true,route);
+            const measure = await headingLeft(page);
+            const baselineX=headingBaselines.get([size.name,scheme,role].join("/"));
+            const delta=Math.abs(baselineX-measure.x);
+            assert(delta<=1,JSON.stringify({route,scheme,role,baselineX,...measure}));
+            report.baselineChecks.push({route,scheme,role,size:size.name,baselineX,delta,...measure});
             const info = await main.evaluate(el => {
               const statuses = [...el.querySelectorAll("[data-indicator]")];
               const filled = statuses.filter(item => {
@@ -330,6 +392,19 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
           } finally { await ctx.close(); }
         }));
       }
+    }
+    const wide=sizes[1];
+    const wideBaseline=headingBaselines.get([wide.name,"light","viewer"].join("/"));
+    for (let i=0; i<runtimePages.length; i+=4) {
+      await Promise.all(runtimePages.slice(i,i+4).map(async ([,route]) => {
+        const {page,ctx}=await view(1,route,{size:wide});
+        try {
+          const measure=await headingLeft(page);
+          const delta=Math.abs(wideBaseline-measure.x);
+          assert(delta<=1,JSON.stringify({route,wideBaseline,...measure}));
+          report.baselineChecks.push({route,scheme:"light",role:"viewer",size:wide.name,baselineX:wideBaseline,delta,...measure});
+        } finally { await ctx.close(); }
+      }));
     }
     assert.equal(report.outsideRequests.length,0);
     assert.equal(report.errors.length,0);

@@ -92,7 +92,7 @@ it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
   expect(await screen.findByText(/KV 출처 표 누락 0 · 자원 누락 3/)).toBeTruthy();
   expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 관측 없음/)).toBeTruthy();
   expect(screen.getByText(`vLLM 감사 훅 오류 ${display}`)).toBeTruthy();
-  expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 span 7 · 보고 중인 작성자 1");
+  expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 구간 7 · 보고 중인 작성자 1");
 });
 
 it("수집 상태를 번역하고 오류 원문은 반출 역할만 펼칠 수 있다", async () => {

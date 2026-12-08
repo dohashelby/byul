@@ -40,7 +40,7 @@ describe("관측 연결 경고", () => {
     const status = structuredClone(STATUS);
     renderLayout(status);
     await screen.findByText("상태 조회 완료");
-    expect(screen.getByText("Runtime · 운영 통제")).toBeTruthy();
+    expect(screen.getByText("런타임 · 운영 통제")).toBeTruthy();
     expect(screen.getByText("요청 통제")).toBeTruthy();
     expect(screen.getByRole("link", { name: "차단 내역" })).toBeTruthy();
     cleanup();

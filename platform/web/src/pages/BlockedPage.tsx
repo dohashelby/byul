@@ -1,3 +1,4 @@
+import { PageHead } from "../components/Misc";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { EvidenceBadge, Stat } from "./runtime/ui/Panels";
 import { ruleText } from "./runtime/ui/eventDisplay";
@@ -59,7 +60,7 @@ export function BlockedPage() {
   const networkLink = `/runtime/blocked${carry(params, { section: "network" })}`;
   const sectionClass = `${runtimeUi.panel} card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
-  return <div className={runtimeUi.surface}><Query q={requests}>{() => <Query q={events}>{() => <>
+  return <div className={runtimeUi.surface}><PageHead title="차단 내역" /><Query q={requests}>{() => <Query q={events}>{() => <>
     <section className={runtimeUi.grid} aria-label="네트워크 차단 집계">
       <Stat title="정책 차단" info="선택 범위에서 네트워크 정책이 차단한 기록입니다." value={drops.policy} tone="policy" span={12} to={networkLink} />
       <Stat title="기타 드롭" info="정책 차단으로 분류되지 않은 네트워크 드롭 기록입니다." value={drops.other} span={12} to={networkLink} />

@@ -33,7 +33,7 @@ export const AREAS: Area[] = [
   },
   {
     key: "runtime",
-    title: "Runtime · 운영 통제",
+    title: "런타임 · 운영 통제",
     short: "Runtime",
     home: "/runtime/overview",
     groups: [

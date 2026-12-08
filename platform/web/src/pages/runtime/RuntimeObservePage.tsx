@@ -73,7 +73,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   const lines: [ReactNode, boolean][] = [];
   if (d.kind === "engine_audit_health") {
     lines.push([
-      <>누락된 감사 span <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
+      <>누락된 감사 구간 <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
       c.state === "degraded",
     ]);
     lines.push([
@@ -95,15 +95,15 @@ function CollectorSummary({ c }: { c: Collector }) {
   if (d.kind === "native_receipt") {
     const state: Record<string, string> = { active: "미봉인 관측", closed: "봉인 자료(과거)", bound_reached: "기록 한도 도달", stopped: "기록 종료", unavailable: "수집 미확인" };
     lines.push([
-      <>native 상태 {state[d.capture_state ?? "unavailable"]} · reader 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 실제 capture 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
+      <>엔진 수신증 상태 {state[d.capture_state ?? "unavailable"]} · 읽기 도구 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 수집 기록 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
       d.capture_state !== "active",
     ]);
     lines.push([
-      <>reader 신선도 <Value v={d.producer_fresh} /> · 활성 capture 신선도 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · native 발생 시각 신선도 미확인</>,
+      <>읽기 도구 최신성 <Value v={d.producer_fresh} /> · 수집 기록 최신성 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · 엔진 사건의 발생 시각 최신성 미확인</>,
       true,
     ]);
     lines.push([
-      <>feed 범위 최근 최대 100요청·4MiB · 생산자 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
+      <>수집 범위 최근 최대 100요청·4MiB · 원천 기록 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
       d.truncated === true || d.historical_storage_state === "error",
     ]);
     lines.push([
@@ -291,7 +291,9 @@ export function RuntimeObservePage() {
             !res.item ? (
               <StateView kind="invalid" />
             ) : (
-              <TableCard title="수집 상태">
+              <section className={runtimeUi.tableSection} aria-labelledby="collector-table-heading">
+                <h3 id="collector-table-heading">수집기 목록</h3>
+                <div className={runtimeUi.tableBorder}>
                 <table className={rt.statusTable}>
                   <thead>
                     <tr><th>관측 연결</th><th>상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
@@ -314,8 +316,9 @@ export function RuntimeObservePage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <Pagination state={pagination} />
-              </TableCard>
+              </section>
             )
           }
         </Query>

@@ -325,3 +325,11 @@ a.brand:hover {
   background: var(--surface);
   color: var(--text-2);
 }
+
+
+.runtimeBody {
+  --runtime-content-inset: 2rem;
+}
+.runtimeNotices > [role="alert"] {
+  padding-inline: 2rem;
+}

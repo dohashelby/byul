@@ -57,7 +57,7 @@
 .warning {
   margin: 0;
   padding: 8px 12px;
-  border-block: 1px solid var(--border);
 }
 
-.warning .indicator { white-space: normal; }
+.warning .indicator { white-space: normal; color: var(--indicator-orange); }
+.warning a { color: inherit; text-decoration: underline; }

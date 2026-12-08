@@ -1,3 +1,10 @@
+## 2026-12-08 — REQ-08·09 투영 자격은 GPU 제품 경로로 만든다
+
+사용자 결정(2026-12-08, requalify-e861976d3e6a READY·첫 생산자 등록 뒤 선택지 응답).
+
+- REQ-09 원본 거부 투영 자격(`native_input_rejection_qualifications.json`)과 REQ-08 재사용 필드 투영 자격(`reused_input_qualifications.json`)의 증거는 제품 실행기 경로(`native_input_link.Capture`·`kubernetes_input_matrix.source_facts`/`kubernetes_observed_input.connect`, `kubernetes_reused_input_matrix`)를 GPU에서 실제 정책값으로 돌린 requalify 사례로 만든다. "현재 요청 고정 자료 연결" 항목의 의미를 requalify 수준(HMAC 요청 선택)으로 좁히지 않는다.
+- 투영 관측기 변조 거부·기록 누락/다른 위치 거부 대조와 두 투영 생산자 신원 기록을 requalify 번들에 더하고, 행은 검토 도구가 번들에서 도출한다(손으로 쓰지 않음). 등록 전까지 REQ-08·09는 원인을 기록한 FAIL이다.
+
 ## 2026-12-07 — REQ-12·REQ-20 새 관측, LIF-10 읽기 예산
 
 사용자 결정(2026-12-07, 남은 PASS 경로 조사 뒤 선택지 응답).

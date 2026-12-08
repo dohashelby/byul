@@ -4,6 +4,7 @@
 
 - **REQ-12 새 관측:** 늦게 도착한 A 출력의 수신자를 직접 관측한다(출력 센서 /11 계열을 합성 체인에 넣고 `output_links`에서 `late_delivery_verified`를 도출, GPU 재자격). "A abort 관측 + A finish 행 없음 = 늦은 출력 없음" 해석은 쓰지 않는다(판정 의미 유지).
 - **REQ-20 새 관측 지점:** CUDA 그래프 출력의 실제 소비를 보는 관측 지점을 설계해 더한다(고정값 검토·GPU 재자격). 그 전까지 `graph_output_consumption_unobserved`는 missing으로 남고 팩 규칙은 바꾸지 않는다.
+- 반영(2026-12-08, GPU 재자격 전 준비 상태): REQ-12는 /11 센서와 같은 지점(`OutputProcessor.add_request`·`RequestState.make_request_output`·`RequestOutputCollector.put/get/get_nowait`)에서 같은 판정 의미로 보는 새 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`, /37·/38 합성 체인)으로 구현했고(REQ-12 A/B 요청 ID 이름공간만 추적, 기록당 64행 상한), REQ-20은 CONSUME 지점 `GPUModelRunner._bookkeeping_sync`로 구현했다.
 - **LIF-10 기록 읽기 예산:** 검토 항목이 받는 선택 설정(`REVIEWED_OPTIONAL_SETTINGS`)에 `max_duration_seconds`를 더해 LIF-10도 LIF-12·REQ-12·LIF-14와 같은 300초를 쓴다. 두 판본에 같은 값이라 비교 조건은 바뀌지 않는다.
 
 ## 2026-12-06 — 항상 FAIL 점검과 열린 결정 목록

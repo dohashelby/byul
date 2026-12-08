@@ -504,6 +504,11 @@ IMAGE_SOURCE_PATHS = (
     "vllm/distributed/kv_transfer/kv_connector/factory.py",
     "vllm/distributed/device_communicators/pynccl_wrapper.py",
     "vllm/distributed/device_communicators/cuda_wrapper.py",
+    # REQ-12 output delivery member (2026-12-07): the wrapped output_processor functions were reviewed on the
+    # fixture bytes (`adapters/assets/vllm_output_delivery_review.json`); the installed bytes of both images
+    # and `vllm/outputs.py` (RequestOutput weak-reference support, a review limit) are read from the image.
+    # Collection only; an absent path reads null.
+    "vllm/v1/engine/output_processor.py", "vllm/outputs.py",
 )
 # The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
 CODE_SELECTION_SOURCE_PATHS = (

@@ -81,10 +81,17 @@ def test_ownership_must_equal_the_approved_table_before_any_boot():
     chain = {"import_ownership": table, "sitecustomize_sha256": "a" * 64, "parts": [{"name": "lifecycle"}]}
     # The literal table is copied from a reviewed host-computed chain-ownership.json, never hand-written.
     assert rq.ownership_check("0.31.0", chain, {})["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
-    # The reviewed table (copied from requalify-2760c67eb480): the same for both releases, nothing refused,
+    # The reviewed table (copied from requalify-da5237fa788d): per-release, nothing refused,
     # and a different chain is a change, never silently accepted.
     real = rq.APPROVED_CHAIN_OWNERSHIP
-    assert set(real) == {"0.30.0", "0.31.0"} and real["0.30.0"] == real["0.31.0"]
+    assert set(real) == {"0.30.0", "0.31.0"}
+    # /37 (0.30.0) has no termination member: its table is the 0.31.0 one without the modules only that
+    # member claims; every other key is the same.
+    only_031 = {"vllm.model_executor.models.qwen2", "vllm.v1.worker.gpu.model_runner", "vllm.v1.worker.gpu.states"}
+    assert set(real["0.31.0"]["composed"]) - set(real["0.30.0"]["composed"]) == only_031
+    assert set(real["0.30.0"]["composed"]) <= set(real["0.31.0"]["composed"])
+    assert {k: v for k, v in real["0.30.0"].items() if k != "composed"} == {
+        k: v for k, v in real["0.31.0"].items() if k != "composed"}
     assert real["0.31.0"]["native_refused"] == {} and real["0.31.0"]["stack_refused"] == {}
     assert rq.ownership_check("0.31.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_CHANGED"]
     assert rq.ownership_check("0.32.0", chain)["codes"] == ["REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED"]
@@ -284,6 +291,20 @@ def _step(events, sequence, tag, mode):
                 "fields": {**GOOD, "tagged": True, "step_sequence": sequence}}]
     events.append(_forward(f"f{sequence}", tagged=True, cudagraph_mode=mode, gpu_completion=True, input_refresh=True,
                            step_sequence=sequence, capturing=False))
+    # The forward RETURN keeps the digest of the returned rows; `_bookkeeping_sync` of the same step
+    # (after its sampler) read the same object, no forward in between, unchanged (REQ-20 CONSUME).
+    events.append({"schema": v1.SCHEMA, "point": v1.FORWARD, "process_sha256": "w", "call_sha256": f"f{sequence}",
+                   "phase": "RETURN", "entry_qualified_after": True,
+                   "fields": {"tagged": True, "step_sequence": sequence, "capturing": False, "gpu_completion": True,
+                              "output_rows": 1, "output_rows_sha256": "d" * 64}})
+    events.append(_consume(f"k{sequence}", sequence))
+
+
+def _consume(call, sequence, **change):
+    fields = {"tagged": True, "step_sequence": sequence, "capturing": False, "forwards_between": 0,
+              "output_identity_same": True, "gpu_completion": True, "output_rows_unchanged": True, **change}
+    return {"schema": v1.SCHEMA, "point": v1.CONSUME, "process_sha256": "w", "call_sha256": call, "phase": "CALL",
+            "entry_qualified_before": True, "fields": fields}
 
 
 def _capture_window(call, *, syncs=0):
@@ -327,9 +348,11 @@ def test_positive_cases_of_one_good_window():
     events = _graph_events(fixed)
     kernel, graph = rq.v1_projections(fixed, events, SECRET, "FULL_AND_PIECEWISE")
     cases = rq.v1_cases(fixed, kernel, graph, events, "FULL_AND_PIECEWISE")
-    # The graph projection never reaches full scope (replay output consumption is outside its points),
-    # but every declared case of the qualification is observed.
+    # Every declared case of the qualification is observed, the REQ-20 output consumption included
+    # (every replay step has its `_bookkeeping_sync` row, 2026-12-07 CONSUME point).
     assert all(cases.values()), (cases, kernel, graph)
+    assert "graph_output_consumption_unobserved" not in graph["missing"]
+    assert graph["consumptions_checked"] > 0
     # The capture case needs the pinned window: none, or one with a sync inside, is not a pass.
     plain = [row for row in events if row.get("point") != v1.CAPTURE]
     assert rq.v1_cases(fixed, kernel, graph, plain, "FULL_AND_PIECEWISE")["capture_skipped_without_sync"] is False
@@ -337,6 +360,28 @@ def test_positive_cases_of_one_good_window():
     assert rq.v1_cases(fixed, kernel, graph, synced, "FULL_AND_PIECEWISE")["capture_skipped_without_sync"] is False
     # Without the configured mode nothing is projected.
     assert not any(rq.v1_cases(fixed, *rq.v1_projections(fixed, events, SECRET, None), events, None).values())
+
+
+@pytest.mark.parametrize("change", [None, {"output_identity_same": False}, {"forwards_between": 1},
+                                    {"output_rows_unchanged": False}, {"output_rows_unchanged": None},
+                                    {"gpu_completion": False}, {"tagged": False}, {"forwards_between": True}])
+def test_graph_output_consumed_needs_every_replay_step_consumed(change):
+    fixed = rq.cases()
+    events = _graph_events(fixed)
+    replay = next(row["fields"]["step_sequence"] for row in events
+                  if row.get("point") == v1.FORWARD and row.get("phase") == "CALL"
+                  and row["fields"].get("cudagraph_mode") == "FULL")
+    # One replay step: its consumption row is missing (None) or one of its facts is not true.
+    altered = [row for row in events if not (row.get("point") == v1.CONSUME
+                                             and row["fields"]["step_sequence"] == replay)]
+    if change is not None:
+        altered.append(_consume("k-changed", replay, **change))
+    kernel, graph = rq.v1_projections(fixed, altered, SECRET, "FULL_AND_PIECEWISE")
+    cases = rq.v1_cases(fixed, kernel, graph, altered, "FULL_AND_PIECEWISE")
+    assert cases["graph_output_consumed"] is False
+    assert rq._every_replay_consumed(altered) is False
+    # The other declared cases do not depend on the consumption row.
+    assert cases["graph_replay_observed"] is True and cases["declared_points_observed"] is True
 
 
 def test_positive_cases_fail_on_a_missing_join_or_an_accepted_challenge():

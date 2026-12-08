@@ -2,7 +2,7 @@
 
 The campaign engine runs the V1 runner (`VLLM_USE_V2_MODEL_RUNNER=0`); the existing
 kernel-bounds and graph-replay observers wrap V2 modules only and are left unchanged.
-This candidate observer wraps three points of the pinned `vllm.v1.worker.gpu_model_runner`
+This candidate observer wraps four points of the pinned `vllm.v1.worker.gpu_model_runner`
 bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
 
 - `GPUModelRunner._prepare_inputs` (REQ-19): before the call, the bounds the step will
@@ -38,6 +38,26 @@ bytes (one row per release image, `assets/vllm_requal_observer_pins.json`):
   before it only when the mode is NONE.
   `profile_cudagraph_memory` also captures graphs for its memory estimate, outside this window.
   This point does not cover it.
+- `GPUModelRunner._bookkeeping_sync` (REQ-20 graph output consumption, 2026-12-07 user decision):
+  in both pinned images `execute_model` takes `hidden_states = model_output` from the
+  `_model_forward` return (0.30.0 line 4477, 0.31.0 line 4441), gathers
+  `sample_hidden_states = hidden_states[logits_indices]` and calls `compute_logits` on it
+  (0.30.0 lines 4497-4498, 0.31.0 lines 4461-4462; `logits_indices` is the first item
+  `_prepare_inputs` returns, 0.30.0 line 4268, 0.31.0 line 4230) and stores both in
+  `execute_model_state`. `sample_tokens` then runs `self._sample(logits, ...)` and passes the
+  same `hidden_states` to `self._bookkeeping_sync(scheduler_output, sampler_output, logits,
+  hidden_states, ...)` positionally (0.30.0 lines 4602/4739, 0.31.0 lines 4566/4703).
+  For a tagged step the `_prepare_inputs` RETURN keeps `logits_indices` (host copy, never emitted),
+  the `_model_forward` RETURN takes a keyed digest of the returned tensor's rows at those indices
+  (the rows the logits gather reads) and its object token, and the `_bookkeeping_sync` CALL,
+  after the sampler of the same step, compares: same tensor object, no `_model_forward` call in
+  between, and the same keyed digest of the same rows after a synchronize. Together they show the
+  replay output was still this step's when its logits gather and sampler finished, before any
+  later replay. The step's own consumer chain between the two points (gather, compute_logits,
+  sampler) is the pinned code, not re-executed or recomputed here. A digest difference is left as
+  missing evidence (the gather was queued before it), never a violation. Rows the observer does not
+  digest (prompt logprobs over `hidden_states[:num_scheduled_tokens]` inside `_bookkeeping_sync`,
+  drafter inputs, EAGLE-3 auxiliary outputs) stay outside the declared points.
 
 Rules (critique A-6): nothing is synchronized while a CUDA graph is being captured
 (`torch.cuda.is_current_stream_capturing()`), and only steps whose batch holds a tagged
@@ -62,7 +82,8 @@ RUNNER = 'vllm.v1.worker.gpu_model_runner'
 PREPARE = 'GPUModelRunner._prepare_inputs'
 FORWARD = 'GPUModelRunner._model_forward'
 CAPTURE = 'GPUModelRunner.capture_model'
-TARGETS = {RUNNER: (PREPARE, FORWARD, CAPTURE)}
+CONSUME = 'GPUModelRunner._bookkeeping_sync'
+TARGETS = {RUNNER: (PREPARE, FORWARD, CAPTURE, CONSUME)}
 SCHEMA = 'guard-vllm-v1-kernel-graph-callback/1'
 PROFILE = 'source-bound-v1-kernel-graph-callback-candidate-v1'
 PINS = json.loads((Path(__file__).with_name('assets') / 'vllm_requal_observer_pins.json').read_bytes())
@@ -74,6 +95,8 @@ MODES = frozenset({'NONE', 'PIECEWISE', 'FULL'})
 CAPTURE_MODES = frozenset({'NONE', 'PIECEWISE', 'FULL', 'FULL_DECODE_ONLY', 'FULL_AND_PIECEWISE'})
 # M-RoPE buffer rows (`mrope_num_dims`, 3 for Qwen2-VL-style models).
 MAX_MROPE_DIMS = 8
+# Upper bound of values in the digested forward output rows (rows at `logits_indices` x hidden size).
+MAX_OUTPUT_VALUES = 1 << 22
 
 
 def _ints(value, limit):
@@ -142,6 +165,30 @@ def _host(tensor, start, end, *, rows=False):
     return values
 
 
+def _output_rows(tensor, indices):
+    """(dtype name, host rows) of `tensor[indices]`, the same row gather `execute_model` gives
+    `compute_logits`, or None. Every row must be a list of the same width of numbers (bool excluded),
+    and the gathered rows must not exceed MAX_OUTPUT_VALUES values."""
+    if type(indices) is not list or not indices:
+        return None
+    try:
+        rows = tensor[indices]
+        count = _numel(rows)
+        if count is None or count > MAX_OUTPUT_VALUES:
+            return None
+        values = rows.detach().cpu().tolist()
+        dtype = str(getattr(rows, 'dtype', ''))
+    except Exception:
+        return None
+    if type(values) is not list or len(values) != len(indices):
+        return None
+    width = len(values[0]) if type(values[0]) is list else None
+    if not width or any(type(row) is not list or len(row) != width
+                        or any(type(v) not in (int, float) for v in row) for row in values):
+        return None
+    return dtype, values
+
+
 def _mode_name(value, names=MODES):
     name = getattr(value, 'name', None)
     return name if type(name) is str and name in names else None
@@ -154,7 +201,8 @@ def capture_windows(events):
     than NONE. `synced`: those with an observer synchronize call inside the window. `unmeasured`: those
     whose window counters are missing, plus every qualified CALL or RETURN without its qualified partner
     (a window that may have run but cannot be measured). Rows of the step points inside a window are
-    counted separately (`observer_rows`); the two step points are not called by the pinned capture path.
+    counted separately (`observer_rows`); the step points (`_prepare_inputs`, `_model_forward`,
+    `_bookkeeping_sync`) are not called by the pinned capture path.
     """
     calls, terminals = {}, {}
     for event in events if type(events) is list else ():
@@ -202,6 +250,10 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         # observer, in any thread (a window is judged against all of them).
         self.step_rows = 0
         self.syncs = 0
+        # Graph output consumption: every `_model_forward` CALL (tagged or not) and the pending output
+        # of the last tagged forward, checked once by the next `_bookkeeping_sync` CALL.
+        self.forward_calls = 0
+        self._output = None
 
     def keyed(self, values):
         return hmac.new(self.secret, b'v1:' + repr(values).encode(), hashlib.sha256).hexdigest() \
@@ -319,6 +371,62 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
             row['input_buffer'] = 'mrope_positions'
         return row
 
+    # ------------------------------------------------------------ REQ-20 output consumption
+    def _forward_output(self, receiver, result, returned):
+        """`_model_forward` RETURN of a tagged step: keyed digest of the returned rows at this step's
+        `logits_indices` and the returned tensor's object token, kept for `_bookkeeping_sync`."""
+        step = self.last_step
+        with self.lock:
+            self._output = None
+            # Only the first forward return after a preparation stands for its step: a later one
+            # (no `_prepare_inputs` between) must not re-arm the step's pending output with a fresh
+            # forward count, which would hide a forward that ran before the step's consumption.
+            repeated = bool(step) and step.get('output_armed') is True
+            if step:
+                step['output_armed'] = True
+        if not (returned and step and step.get('tagged')):
+            return {}
+        if repeated:
+            return {'tagged': True, 'step_sequence': step['sequence'], 'capturing': capturing(),
+                    'repeated_forward': True, 'output_rows_sha256': None}
+        row = {'tagged': True, 'step_sequence': step['sequence'], 'capturing': capturing()}
+        indices = step.get('logits_indices')
+        # EAGLE-3 returns (hidden_states, aux_hidden_states); only the plain tensor return is digested.
+        if row['capturing'] or indices is None or type(result) in (tuple, list) \
+                or cache.base.attrs(receiver).get('use_aux_hidden_state_outputs') is not False:
+            return {**row, 'output_rows_sha256': None}
+        if not self._synchronize(result):
+            return {**row, 'gpu_completion': False, 'output_rows_sha256': None}
+        rows = _output_rows(result, indices)
+        digest = self.keyed(('forward_output_rows', *rows)) if rows is not None else None
+        row.update(gpu_completion=True, output_rows=len(indices), output_rows_sha256=digest)
+        token = self.token(result) if digest is not None else None
+        if token is not None:
+            with self.lock:
+                self._output = {'sequence': step['sequence'], 'receiver': id(receiver), 'token': token,
+                                'digest': digest, 'indices': indices, 'forward_calls': self.forward_calls}
+        return row
+
+    def _consume(self, receiver, args, kwargs):
+        """`_bookkeeping_sync` CALL (after the step's sampler): the same tensor, no forward in between and
+        the same keyed digest of the same rows. No value is kept, only booleans and the count."""
+        with self.lock:
+            pending, self._output = self._output, None
+        if pending is None or pending['receiver'] != id(receiver):
+            return {'tagged': False}
+        row = {'tagged': True, 'step_sequence': pending['sequence'], 'capturing': capturing(),
+               'forwards_between': self.forward_calls - pending['forward_calls']}
+        if row['capturing']:
+            return row
+        hidden = args[4] if len(args) > 4 else kwargs.get('hidden_states')
+        row['output_identity_same'] = hidden is not None and self.token(hidden) == pending['token']
+        if not self._synchronize(hidden):
+            return {**row, 'gpu_completion': False}
+        rows = _output_rows(hidden, pending['indices'])
+        row.update(gpu_completion=True, output_rows_unchanged=None if rows is None
+                   else self.keyed(('forward_output_rows', *rows)) == pending['digest'])
+        return row
+
     # ------------------------------------------------------------ capture window
     def _capture(self, receiver, key, terminal, result, returned):
         config = cache.base.attrs(cache.base.attrs(receiver).get('compilation_config'))
@@ -352,9 +460,11 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
         terminal = self._terminal()
         if point == CAPTURE:
             return self._capture(receiver, key, terminal, result, returned)
-        if point in (PREPARE, FORWARD):
+        if point in (PREPARE, FORWARD, CONSUME):
             with self.lock:
                 self.step_rows += 1
+        if point == CONSUME:
+            return {} if terminal else self._consume(receiver, args, kwargs)
         if point == PREPARE:
             if terminal:
                 # RETURN, or RAISE when `returned` is False. A missing plan is a gap, not a check.
@@ -370,10 +480,17 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
                     digest = None  # `_preprocess` may rewrite the buffer before the forward: not judged.
                 else:
                     digest = checked.get('mrope_positions_sha256')
+                # The rows `execute_model` gathers for compute_logits (first returned item), read only
+                # after this step's synchronize; kept privately for the forward output digest.
+                indices = None
+                if checked.get('gpu_completion') is True and type(result) is tuple and len(result) == 3:
+                    count = _numel(result[0])
+                    if count is not None and 0 < count <= MAX_TOKENS:
+                        indices = _host(result[0], 0, count)
                 with self.lock:
                     self.steps += 1
                     self.last_step = {'tagged': True, 'total': reference['total'], 'sequence': self.steps,
-                                      'uses_mrope': mrope, 'input_sha256': digest}
+                                      'uses_mrope': mrope, 'input_sha256': digest, 'logits_indices': indices}
                 return {'tagged': True, 'step_sequence': self.steps, **checked}
             # A stale plan of an earlier call whose terminal was not observed is replaced here.
             public, reference = self._plan(receiver, args, kwargs)
@@ -383,7 +500,9 @@ class V1KernelGraphObserver(cache.CacheCallbackObserver):
             return {'plan': public}
         if point == FORWARD:
             if terminal:
-                return {}
+                return self._forward_output(receiver, result, returned)
+            with self.lock:
+                self.forward_calls += 1
             row = self._forward(args, kwargs)
             if row['cudagraph_mode'] is None:
                 self.gaps.add('V1_KERNEL_GRAPH_MODE_UNAVAILABLE')

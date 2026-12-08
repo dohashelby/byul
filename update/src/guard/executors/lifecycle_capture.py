@@ -34,6 +34,7 @@ from guard.adapters import vllm_fault_sensor as fault_sensor,vllm_fault_metadata
 from guard.adapters import vllm_profiler_sensor as profiler_sensor,vllm_profiler_metadata as profiler_metadata
 from guard.adapters import vllm_release_observation_sensor as release_observation
 from guard.adapters import vllm_campaign_lifecycle_sensor as campaign_sensor
+from guard.adapters import vllm_output_delivery_sensor as delivery_sensor, vllm_output_delivery_metadata as delivery_metadata
 from guard.adapters import vllm_baseline_startup as baseline_startup
 from guard.adapters import vllm_baseline_profiler as baseline_profiler
 from guard.adapters import vllm_baseline_stream_composition as baseline_stream
@@ -167,6 +168,8 @@ def parse_recording(raw, prepared):
         if prepared['profile'] == baseline_stream.PROFILE else prepared['profile'])
     is_init = prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} or is_campaign
     is_attempt = prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}
+    # REQ-12 output delivery rows: the /37·/38 composites only (2026-12-07), not the release composites.
+    is_delivery = prepared["profile"] in campaign_sensor.PROFILES
     if type(raw) is not bytes or not 0 < len(raw) <= (termination_sensor.MAX_BYTES if is_termination else weight_sensor.MAX_BYTES if is_weight or is_approved_read else profiler_sensor.MAX_BYTES if is_profiler else init_sensor.MAX_BYTES if is_init else rank_sensor.MAX_BYTES if is_rank else stream_sensor.MAX_BYTES if is_stream else attempt.MAX_BYTES if is_attempt else online.MAX_BYTES if is_online else sensor.MAX_BYTES):
         raise ValueError("LIFECYCLE_RECORDING_BYTES_INVALID")
     lines = raw.splitlines(keepends=True)
@@ -225,6 +228,9 @@ def parse_recording(raw, prepared):
     if is_attempt:
         keys=keys|attempt_metadata.FIELDS
         words=words|{"ATTEMPT",*attempt_metadata.PHASES,*attempt.RUNTIME_CODE_CONTRACTS}
+    if is_delivery:
+        keys=keys|delivery_metadata.FIELDS
+        words=words|delivery_metadata.WORDS
     if is_output:
         keys=keys|output_metadata.LINK_FIELDS|output_metadata.TEXT_FIELDS|output_metadata.ITEM_FIELDS
         words=words|{"OUTPUT",output_sensor.OUTPUT_SCHEMA,*output_sensor.POINTS,*output_sensor.RUNTIME_CODE_CONTRACTS}
@@ -305,7 +311,7 @@ def parse_recording(raw, prepared):
                 or not _safe(safe_row, keys=keys, words=words) or type(row["seq"]) is not int or row["seq"] != seq
                 or type(row["monotonic_ns"]) is not int or row["monotonic_ns"] < clock
                 or row["previous_sha256"] != previous or canonical_row(row) != line
-                or row["event"] not in {"CHECKPOINT","SEGMENT"} and row["event"] not in ({"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION","PROFILER","TERMINATION"} if is_campaign else {"START", "MODULE", approved_read.EVENT, "END"} if is_approved_read else {"START","MODULE","BASELINE_PROFILER","END"} if is_direct_profiler else {"START","MODULE","BASELINE_STARTUP","END"} if is_baseline_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION","RANK_FAILURE","FAULT_CONTROL"}if is_fault else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING","WORKER_STARTUP","WORKER_STARTUP_LINK","WORKER_STARTUP_CLOSE","WORKER_STARTUP_LIMIT"} | ({"INITIALIZATION"} if prepared["profile"] in {joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else set()) | (set(generation_metadata.VALIDATORS) if is_generation else set()) | (set(endpoint_metadata.VALIDATORS) if is_endpoint else set()) if is_worker_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING"} if is_mapping else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","FILE_READ"} if is_read else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION"} if is_weight else {"START","MODULE","NATIVE","ASGI","END","SELECTION","PROFILER"} if is_profiler else {"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION"} if is_init else {"START","MODULE","NATIVE","ASGI","END","SELECTION","RANK_FAILURE"} if is_rank else {"START","MODULE","NATIVE","ASGI","END","SELECTION","STREAM_BUFFER"} if is_stream else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT","OUTPUT"} if is_output else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT"} if is_attempt else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION"}if is_termination else {"START","MODULE","NATIVE","ASGI","END","SELECTION"})
+                or row["event"] not in {"CHECKPOINT","SEGMENT"} and row["event"] not in ({"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION","PROFILER","TERMINATION"} | ({delivery_sensor.EVENT} if is_delivery else set()) if is_campaign else {"START", "MODULE", approved_read.EVENT, "END"} if is_approved_read else {"START","MODULE","BASELINE_PROFILER","END"} if is_direct_profiler else {"START","MODULE","BASELINE_STARTUP","END"} if is_baseline_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION","RANK_FAILURE","FAULT_CONTROL"}if is_fault else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING","WORKER_STARTUP","WORKER_STARTUP_LINK","WORKER_STARTUP_CLOSE","WORKER_STARTUP_LIMIT"} | ({"INITIALIZATION"} if prepared["profile"] in {joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} else set()) | (set(generation_metadata.VALIDATORS) if is_generation else set()) | (set(endpoint_metadata.VALIDATORS) if is_endpoint else set()) if is_worker_startup else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","SAFE_OPEN_MAPPING"} if is_mapping else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION","FILE_READ"} if is_read else {"START","MODULE","NATIVE","ASGI","END","SELECTION","WEIGHT_ITERATION"} if is_weight else {"START","MODULE","NATIVE","ASGI","END","SELECTION","PROFILER"} if is_profiler else {"START","MODULE","NATIVE","ASGI","END","SELECTION","INITIALIZATION"} if is_init else {"START","MODULE","NATIVE","ASGI","END","SELECTION","RANK_FAILURE"} if is_rank else {"START","MODULE","NATIVE","ASGI","END","SELECTION","STREAM_BUFFER"} if is_stream else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT","OUTPUT"} if is_output else {"START","MODULE","NATIVE","ASGI","END","SELECTION","ATTEMPT"} if is_attempt else {"START","MODULE","NATIVE","ASGI","END","SELECTION","TERMINATION"}if is_termination else {"START","MODULE","NATIVE","ASGI","END","SELECTION"})
                 or type(row["payload"]) is not dict):
             raise ValueError("LIFECYCLE_RECORDING_ROW_INVALID")
         previous, clock = hashlib.sha256(line).hexdigest(), row["monotonic_ns"]
@@ -336,6 +342,7 @@ def parse_recording(raw, prepared):
     termination_runtime=None;termination_events=0
     observer_source=termination_observer_source(prepared['profile'],header) if is_termination else None
     attempt_runtime=None;attempt_calls={};attempt_events=0
+    delivery_events=0;delivery_unavailable=0;delivery_bound=False
     output_runtime=None;output_calls={};output_events=0;stream_runtime=None;stream_events=0;rank_runtime=None;rank_events=0;init_runtime=None;init_events=0
     profiler_runtime=None;profiler_events=0;profiler_calls={};weight_events=[]
     for row in rows[1:]:
@@ -575,6 +582,12 @@ def parse_recording(raw, prepared):
             if call['identity']!=identity:raise ValueError('PROFILER_CALL_BINDING_MISMATCH')
             call['calls']+=payload['phase']=='CALL';call['ends']+=payload['phase'] in {'RETURN','RAISE'}
             if call['calls']>1 or call['ends']>1:raise ValueError('PROFILER_CALL_ID_REUSED')
+        if row["event"]==delivery_sensor.EVENT:
+            delivery_metadata.validate_row(payload)
+            if delivery_sensor.MODULE not in ready:raise ValueError("OUTPUT_DELIVERY_SOURCE_MODULE_UNAVAILABLE")
+            # The member cap (2026-12-08): no row after the one that reached it, never more than the cap.
+            if delivery_bound or delivery_events>=delivery_sensor.MAX_MEMBER_ROWS:raise ValueError("OUTPUT_DELIVERY_ROW_BOUND_EXCEEDED")
+            delivery_events+=1;delivery_unavailable+=payload["sample_complete"] is not True;delivery_bound=payload["bound_reached"] is True
         if row["event"]=="OUTPUT":
             output_metadata.validate_output_link(payload)
             if output_sensor.MODULE not in ready:raise ValueError("OUTPUT_SOURCE_MODULE_UNAVAILABLE")
@@ -660,6 +673,7 @@ def parse_recording(raw, prepared):
         **({'stream_observer_runtime':stream_runtime,'stream_event_count':stream_events,
             'stream_observer_code_sha256':(baseline_stream.RUNTIME_CODES.get(stream_runtime)
                 if prepared['profile'] == baseline_stream.PROFILE else stream_sensor.RUNTIME_CODE_CONTRACTS.get(stream_runtime))} if is_stream else {}),
+        **({"output_delivery_event_count":delivery_events,"output_delivery_unavailable_samples":delivery_unavailable,"output_delivery_bound_reached":delivery_bound} if is_delivery else {}),
         **({"output_observer_runtime":output_runtime,"output_event_count":output_events,
             "output_incomplete_calls":sum(v["calls"]!=1 or v["ends"]!=1 for v in output_calls.values()),
             "output_observer_code_sha256":output_sensor.RUNTIME_CODE_CONTRACTS.get(output_runtime)} if is_output else {}),

@@ -465,3 +465,18 @@ def test_stock_v1_req19_none_mode_never_marks_the_capture_boundary_step_attempte
     assert [s['attempted'] for s in stock_v1.attempted_steps(check, result, trials, cases)] == [True, False, True]
     result['scope']['cudagraph_mode'] = 'PIECEWISE'
     assert [s['attempted'] for s in stock_v1.attempted_steps(check, result, trials, cases)] == [True, True, True]
+
+
+def test_stock_v1_req20_output_consumption_step_needs_every_replay_consumed():
+    # 2026-12-07 CONSUME point: the third REQ-20 step is attempted only when the projection cleared
+    # graph_output_consumption_unobserved (every counted replay step had its consumption row).
+    check = baseline_pack().checks['REQ-20']
+    cases = [{'case_id': 'a', 'prompt_token_ids': [1]}, {'case_id': 'b', 'prompt_token_ids': [2]}]
+    trials = [{'case_id': 'a', 'outcome': 200}, {'case_id': 'b', 'outcome': 200}]
+    result = {'replays_checked': 2, 'covered_cases': ['a', 'b'], 'missing': ['graph_output_consumption_unobserved']}
+    assert [s['attempted'] for s in stock_v1.attempted_steps(check, result, trials, cases)] == [True, True, False]
+    result['missing'] = []
+    assert [s['attempted'] for s in stock_v1.attempted_steps(check, result, trials, cases)] == [True, True, True]
+    # No checked replay: nothing of REQ-20 was attempted, consumption included.
+    result['replays_checked'] = 0
+    assert [s['attempted'] for s in stock_v1.attempted_steps(check, result, trials, cases)] == [False, False, False]

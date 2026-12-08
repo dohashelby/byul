@@ -55,15 +55,15 @@ REJECTION_CODES = (400, 422)
 # wrappers, callback innermost); the literal table is not written by hand. It is copied from the
 # host-computed `chain-ownership.json` of these exact chain bytes after review; until then the run
 # refuses before any boot (`REQUALIFY_CHAIN_OWNERSHIP_UNAPPROVED`).
-# Copied from requalify-2760c67eb480/requalify/chain-ownership.json (sha256 926b8715…e76d, commit
-# 0c651642, 2026-12-06) after review: both versions identical, native_refused and stack_refused
-# empty, input_processor stacked (callback innermost, native-input outermost).
+# Copied from requalify-da5237fa788d/requalify/chain-ownership.json (sha256 a9e1e860…84fa, commit f8541a7b, 2026-12-08)
+# after review: 0.30.0 (/37 members initialization + profiler) drops qwen2, gpu.model_runner, gpu.states;
+# 0.31.0 equals the 2026-12-06 approval. native_refused and stack_refused empty on both; input_processor
+# stacked (callback innermost, native-input outermost).
 APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {
     "0.30.0": {
         "callback_owned": [],
         "composed": [
             "vllm.model_executor.model_loader.default_loader",
-            "vllm.model_executor.models.qwen2",
             "vllm.profiler.wrapper",
             "vllm.v1.core.kv_cache_manager",
             "vllm.v1.core.sched.scheduler",
@@ -72,8 +72,6 @@ APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {
             "vllm.v1.engine.core_client",
             "vllm.v1.engine.input_processor",
             "vllm.v1.executor.multiproc_executor",
-            "vllm.v1.worker.gpu.model_runner",
-            "vllm.v1.worker.gpu.states",
             "vllm.v1.worker.gpu_worker"
         ],
         "native_composed": [
@@ -136,6 +134,7 @@ APPROVED_CHAIN_OWNERSHIP: dict[str, dict] = {
         }
     }
 }
+
 
 # Callback GAP codes of the last campaign export of each version (the "no new gap" baseline).
 # A version without a row has an empty baseline: every GAP code of the run is new.
@@ -696,7 +695,35 @@ def v1_cases(fixed, kernel, graph, events, mode):
         "graph_replay_observed": (graph["replays_checked"] > 0 and not graph["violations"] and actual
                                   and not {"graph_replay_unobserved", "case_graph_replay_unobserved",
                                            "cudagraph_mode_outside_declared_scope"} & set(graph["missing"])),
+        # REQ-20 CONSUME point (2026-12-07 user decision): every tagged replay step has its
+        # `_bookkeeping_sync` row with the same output object, no forward in between and unchanged rows.
+        "graph_output_consumed": (graph["replays_checked"] > 0 and not graph["violations"] and actual
+                                  and _every_replay_consumed(events)
+                                  and not {"graph_replay_unobserved", "graph_output_consumption_unobserved",
+                                           "graph_output_changed_before_consumption_end"} & set(graph["missing"])),
     }
+
+
+def _every_replay_consumed(events):
+    """True only when every tagged replay step (qualified FORWARD CALL, not capturing, graph mode) has a
+    qualified CONSUME CALL row of the same process and step with identity, forwards_between == 0 and
+    unchanged rows all true; computed from the rows directly, next to the projection's own rule."""
+    from guard.adapters import vllm_v1_kernel_graph_callback as v1
+    from guard.executors import engine_callback_v1_projection as projection
+
+    def rows(point):
+        return [(row.get("process_sha256"), row.get("fields") or {}) for row in events
+                if type(row) is dict and row.get("schema") == v1.SCHEMA and row.get("point") == point
+                and row.get("phase") == "CALL" and row.get("entry_qualified_before") is True]
+    replays = {(process, fields.get("step_sequence")) for process, fields in rows(v1.FORWARD)
+               if fields.get("tagged") is True and fields.get("capturing") is not True
+               and fields.get("cudagraph_mode") in projection.GRAPH_MODES}
+    consumed = {(process, fields.get("step_sequence")) for process, fields in rows(v1.CONSUME)
+                if fields.get("tagged") is True and fields.get("capturing") is False
+                and fields.get("gpu_completion") is True and fields.get("output_identity_same") is True
+                and type(fields.get("forwards_between")) is int and fields["forwards_between"] == 0
+                and fields.get("output_rows_unchanged") is True}
+    return bool(replays) and all(type(step) is int for _, step in replays) and replays <= consumed
 
 
 def native_review(native, fixed, tag, *, capture=None):

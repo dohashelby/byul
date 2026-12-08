@@ -221,7 +221,7 @@ def test_graph_projection_counts_an_mrope_replay(forward_context):
     graph = projection.project_v1_graph_lifetime([{'case_id': 'g-a'}], events, tags, declared_mode='FULL_AND_PIECEWISE')
     assert graph['replays_checked'] == 1 and graph['covered_cases'] == ['g-a'] and graph['violations'] == []
     assert 'graph_input_refresh_unobserved' not in graph['missing'] and 'graph_replay_unobserved' not in graph['missing']
-    # Replay output consumption stays outside the declared points.
+    # No `_bookkeeping_sync` row: the replay output consumption stays unobserved.
     assert 'graph_output_consumption_unobserved' in graph['missing'] and graph['full_scope'] is False
 
 
@@ -344,7 +344,7 @@ def test_pinned_runner_reads_2d_mrope_and_captures_outside_the_step_points(versi
 
 
 def test_the_capture_point_is_a_target_of_the_v1_observer_only():
-    assert v1.TARGETS == {v1.RUNNER: (v1.PREPARE, v1.FORWARD, v1.CAPTURE)}
+    assert v1.TARGETS == {v1.RUNNER: (v1.PREPARE, v1.FORWARD, v1.CAPTURE, v1.CONSUME)}
     from guard.adapters import vllm_engine_callback_sensor as sensor
     owners = {attribute for attribute, targets in sensor.OPTIONAL if v1.CAPTURE in targets.get(v1.RUNNER, ())}
     assert owners == {'v1_kernel_graph'}

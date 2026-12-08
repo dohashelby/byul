@@ -1,3 +1,12 @@
+## 2026-12-08 — REQ-12 출력 전달 구성원·REQ-20 CONSUME 지점 구현(2026-12-07 결정, GPU 재자격 전 준비 상태)
+
+- 한 일:
+  - REQ-12: /37·/38 합성 체인에 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`·`_metadata.py`, 투영 `vllm_output_delivery.py`, 함수 검토 `assets/vllm_output_delivery_review.json`)을 더했다. 추적은 선언 선택자(REQ-12 A/B 요청 ID `byul-req12-<token>-shared`, 실행기와 REQ-12 전송이 이 형식만 보냄)와 맞는 ASGI 호출만 하고, 선택자가 없으면 아무 행도 쓰지 않는다(REQ-12는 기존 코드로 실패). 구성원 행은 기록당 64행 상한이며 상한에 닿은 행은 `bound_reached` 미완료 표본(REQ12_OUTPUT_DELIVERY_SAMPLE_INCOMPLETE + REQ12_OUTPUT_DELIVERY_ROW_CAP_REACHED)이고, 그 뒤 행·상한 초과는 기록 파서가 거부한다. 최악 행 수는 REQ-12 한 번에 34행(A 29, B 5)으로 공유 상한 2048행의 약 1.7%다(상한 64행이면 3.1%).
+  - REQ-20: CONSUME 지점 `GPUModelRunner._bookkeeping_sync`(관측기 핀 검토 행 포함)와 투영. `engine_callback_v1_stock` 셋째 챌린지는 `graph_output_consumption_unobserved`가 missing에 없을 때만 시도로 적는다. 등록 증거 `v1_kernel_graph` 양성 항목에 `graph_output_consumed`를 더했고(등록부는 빈 상태), `requal_run.v1_cases`는 모든 태그 replay 단계에 identity·forwards_between 0·unchanged가 모두 참인 소비 행이 있을 때만 통과한다.
+  - `campaign_update.IMAGE_SOURCE_PATHS`에 `vllm/v1/engine/output_processor.py`·`vllm/outputs.py`를 더했다(중복 없음).
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험: `tests/test_req12_output_delivery.py`(선택자 밖 요청 무기록, 선택 상한, 행 상한, 최악 34행), `tests/test_v1_graph_output_consumption.py`, `tests/test_stock_full_path_wiring.py`(REQ-20 셋째 단계), `.github/scripts/gpu63/test_requal_run.py`(`graph_output_consumed` 양성·음성), `.github/scripts/gpu63/test_campaign_update.py`.
+- 남은 것: GPU 재자격(두 이미지에서 구성원·CONSUME 행 실측)과 `vllm/outputs.py` 약한 참조 확인. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
 ## 2026-12-07 — GPU 없이 할 수 있는 FAIL 원인 고침 4건: 공유 세션 reader 시간 예산, 실행 인자 표기 정규화, 코드 선택 목록 보완, 0.31.0 worker 보안 원본 검토(GPU 실행 전 준비 상태)
 
 - 한 일:

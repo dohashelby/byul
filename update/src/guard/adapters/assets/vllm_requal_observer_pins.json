@@ -162,6 +162,42 @@
             "observer_meaning_holds": true,
             "reasoning": "Span text is byte-identical in both images (same span_sha256). The method returns 0 before set_cudagraph_capturing_enabled(True) only when compilation_config.cudagraph_mode is NONE. Otherwise it runs the capture loop over cudagraph_dispatcher.get_capture_descs() inside graph_capture(...) and returns cuda_graph_size. So a qualified RETURN with an int result and a declared mode other than NONE means the same capture path ran on both sides. profile_cudagraph_memory (outside this span) also captures for its memory estimate and is not covered by this window."
           }
+        },
+        {
+          "qualname": "GPUModelRunner._bookkeeping_sync",
+          "role": "Wrapped point CONSUME of vllm_v1_kernel_graph_callback (REQ-20 graph output consumption, 2026-12-07 user decision). Only the CALL row reads anything: args[4] is hidden_states, compared by object token and keyed row digest with the _model_forward return of the same tagged step. In both images execute_model sets hidden_states = model_output from self._model_forward(...) (0.30.0 lines 4463/4477, 0.31.0 lines 4427/4441), gathers sample_hidden_states = hidden_states[logits_indices] and calls self.model.compute_logits(sample_hidden_states) (0.30.0 lines 4497-4498, 0.31.0 lines 4461-4462), with logits_indices the first item of self._prepare_inputs(...) (0.30.0 line 4268, 0.31.0 line 4230). sample_tokens runs self._sample(logits, spec_decode_metadata) (0.30.0 line 4602, 0.31.0 line 4566) and then calls self._bookkeeping_sync(scheduler_output, sampler_output, logits, hidden_states, scheduler_output.total_num_scheduled_tokens) positionally (0.30.0 line 4739, 0.31.0 line 4703) with the hidden_states unpacked from execute_model_state. The execute_model postprocess (0.30.0 lines 4463-4560, 0.31.0 lines 4427-4524) and sample_tokens up to this call (0.30.0 lines 4566-4760, 0.31.0 lines 4530-4724) are line-for-line identical in the two images. The method is a plain function (no decorator) in both images.",
+          "span": {
+            "0.30.0": [
+              3689,
+              3838
+            ],
+            "0.31.0": [
+              3667,
+              3802
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "2978773e51b3cda98e80ee0712f2e4a84372929410dd728fce333741629ba972",
+            "0.31.0": "13c3e81003a7e168f5cd7a0a04bbc70b16d6c54c18ae4edbf41a45f73c3b6ea1"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  3736,
+                  3749
+                ],
+                "candidate_lines": null,
+                "kind": "code",
+                "change": "0.30.0 issues the routed-experts device-to-host copies (routed_experts_cpu and routed_experts_slot_mapping_cpu, non_blocking) inside the sync-scheduling branch; 0.31.0 drops these 14 lines from this method.",
+                "judgment": "non_affecting",
+                "reasoning": "The removed statements copy the MoE routed-experts capture buffers only; they neither read nor write hidden_states, logits or sampler_output. The observer reads only the call arguments in the CALL row, before any statement of the body runs, so the body difference cannot change what the row means."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "The signature (self, scheduler_output, sampler_output, logits, hidden_states, num_scheduled_tokens) and the positional call from sample_tokens are the same in both images, so args[4] is the hidden_states that execute_model took from the _model_forward return and gathered for compute_logits on both sides."
+          }
         }
       ]
     },

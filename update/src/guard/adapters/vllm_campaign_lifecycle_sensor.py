@@ -15,6 +15,10 @@ Profiles (the rendered source fixes the variant):
   its checkpoint writer (no termination observation: its rows are 0.31.0 sources).
   Request IDs stay plain SHA-256 like the /25 and /15 paths it combines.
 - /38 (vLLM 0.31.0): /8 base + /14 initialization + /15 profiler + /23 termination.
+Both variants also carry the REQ-12 output delivery member (`vllm_output_delivery_sensor`,
+OUTPUT_DELIVERY rows, 2026-12-07 user decision): it wraps only output_processor points no other
+member instruments (the base keeps its add_request row inside the member wrapper) and adds no
+source pin; the module is already pinned by the base (0.31.0) or /25 release (0.30.0) row.
 Both write CHECKPOINT rows about every second for prefix reads without sealing.
 """
 from __future__ import annotations
@@ -36,6 +40,7 @@ RELEASE25_SHA256 = '0b8a824f5347b37c8c78f1064f1ab1722c931539a4fa1a96ad1404b077f9
 INITIALIZATION14_SHA256 = '654b22da19bd6ff8cd0e72edb29fa705afa6c01e6fb3616cef9a091e17e9977f'
 PROFILER15_SHA256 = '97f920da0ca9ab9ed41b814ab0e08b3af99833cb3a680686c9ffc07d552e1291'
 TERMINATION23_SHA256 = '1cc33dbfb078b3489f8b8ee7dfa9b251dfa851252b9a2daee4f1ec0cac862d00'
+OUTPUT_DELIVERY_SHA256 = '1bca1245792dc06d2ab60f12abc24c8f730e75e2bc05fd70cc1e95e561befcf8'
 # 0.30.0 release rows already reviewed for /26 (multiproc executor) and /30 (profiler).
 RELEASE030_INITIALIZATION_ROWS = {'vllm.v1.executor.multiproc_executor':
                                   '3ed0149a8a8e1550c4f062af40e645d1b734e70f99981bc5bf15f0360507648a'}
@@ -49,11 +54,13 @@ FILES = {
     CAMPAIGN_030_PROFILE: {'guard_lifecycle_base.py': BASE8_SHA256, 'guard_lifecycle_release.py': RELEASE25_SHA256,
                            'guard_lifecycle_initialization.py': INITIALIZATION14_SHA256,
                            'guard_lifecycle_profiler.py': PROFILER15_SHA256,
-                           'guard_lifecycle_termination.py': TERMINATION23_SHA256},
+                           'guard_lifecycle_termination.py': TERMINATION23_SHA256,
+                           'guard_lifecycle_output.py': OUTPUT_DELIVERY_SHA256},
     CAMPAIGN_031_PROFILE: {'guard_lifecycle_base.py': BASE8_SHA256,
                            'guard_lifecycle_initialization.py': INITIALIZATION14_SHA256,
                            'guard_lifecycle_profiler.py': PROFILER15_SHA256,
-                           'guard_lifecycle_termination.py': TERMINATION23_SHA256},
+                           'guard_lifecycle_termination.py': TERMINATION23_SHA256,
+                           'guard_lifecycle_output.py': OUTPUT_DELIVERY_SHA256},
 }
 # Profiles whose observations each variant carries (consumers select their own rows).
 MEMBERS = {CAMPAIGN_030_PROFILE: frozenset({'vllm-native-lifecycle-metadata/25', 'vllm-native-lifecycle-metadata/26',
@@ -116,6 +123,7 @@ def _private_base(profile=None):
     initialization = _load(profile, 'guard_lifecycle_initialization.py', 'initialization')
     profiler = _load(profile, 'guard_lifecycle_profiler.py', 'profiler')
     termination = _load(profile, 'guard_lifecycle_termination.py', 'termination')
+    delivery = _load(profile, 'guard_lifecycle_output.py', 'output')
     if profile == CAMPAIGN_030_PROFILE:
         release = _load(profile, 'guard_lifecycle_release.py', 'release')
         release.configure(base)
@@ -136,6 +144,8 @@ def _private_base(profile=None):
         initialization.configure(base)
         profiler.configure(base)
         termination.configure(base)
+    # REQ-12 output delivery rows (2026-12-07): last, over every other member of either variant.
+    delivery.configure(base)
     base.PROFILE, base.SCHEMA = profile, PROFILES[profile]
     base.__file__ = ROOT + '/guard_lifecycle_sensor.py'
     return base

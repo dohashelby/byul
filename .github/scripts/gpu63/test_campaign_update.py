@@ -1421,3 +1421,10 @@ def test_the_api_servers_omitted_empty_value_is_the_rendered_empty_value(tmp_pat
     else:
         with pytest.raises(ValueError, match="^MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED$"):
             check()
+
+
+def test_image_sources_collect_the_output_delivery_member_sources():
+    # REQ-12 output delivery member (2026-12-07): output_processor bytes and vllm/outputs.py, once each.
+    for path in ("vllm/v1/engine/output_processor.py", "vllm/outputs.py"):
+        assert front.IMAGE_SOURCE_PATHS.count(path) == 1
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)

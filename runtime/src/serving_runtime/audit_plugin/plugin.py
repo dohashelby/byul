@@ -274,7 +274,7 @@ class AuditSpanWriter:
 
     def note_vllm_hook_error(self) -> None:
         with self._lock:
-            self.vllm_hook_errors += 1
+            self.vllm_hook_errors = getattr(self, "vllm_hook_errors", 0) + 1
 
     def ensure_healthy(self) -> None:
         with self._lock:

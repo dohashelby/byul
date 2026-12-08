@@ -148,3 +148,31 @@ def test_vllm_hook_error_heartbeat_distinguishes_zero_and_absent(tmp_path, monke
             assert status["dropped_spans"] == 0
     finally:
         writer.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_shared_stage_wrapper_fails_open_with_non_vllm_writer(tmp_path, monkeypatch, asynchronous):
+    result = object()
+
+    def original():
+        return result
+
+    async def original_async():
+        return original()
+
+    def fail(_span):
+        raise RuntimeError("synthetic shared writer failure")
+
+    target = SimpleNamespace(run=original_async if asynchronous else original)
+    writer = plugin.AuditSpanWriter(tmp_path / "audit.jsonl", options=WriterOptions(engine="sglang", async_write=False))
+    try:
+        assert "vllm_hook_errors" not in writer.health_status()
+        monkeypatch.setattr(writer, "write_record", fail)
+        monkeypatch.setattr(plugin, "is_lab_inject_enabled", lambda: False)
+        wrap = plugin.wrap_async_stage if asynchronous else plugin.wrap_sync_stage
+        wrap(target, "run", "tokenize", writer)
+        actual = asyncio.run(target.run()) if asynchronous else target.run()
+        assert actual is result
+        assert writer.health_status()["vllm_hook_errors"] == 1
+    finally:
+        writer.close()

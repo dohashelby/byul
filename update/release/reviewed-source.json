@@ -130,7 +130,7 @@
   "update/src/guard/adapters/assets/vllm_native_release_rows.json": "44e91dfdf203b10f6f4410978bb85a4ee288d1613923d19984fdce2a7492687e",
   "update/src/guard/adapters/assets/vllm_observer_abi.json": "d4e623a61c98427cf48923bea51049d285e05c56e1c6a9d980bccb04f884fd2d",
   "update/src/guard/adapters/assets/vllm_observer_pin_rows.json": "5a4d7f0c7c43cdc3f83480431881cba1d5fe971c4057038a149d4059c297ea5d",
-  "update/src/guard/adapters/assets/vllm_observer_release_rows.json": "c0909c28b4ba347655b7249d9b337f541f0ff36f7a5417feffc9f3691112152c",
+  "update/src/guard/adapters/assets/vllm_observer_release_rows.json": "4496744e55ee142836442bc8c5a57d4c77703a276f266802fe477229a005f49f",
   "update/src/guard/adapters/assets/vllm_rank_ipc_profiles.json": "bd8916c0bfafeb241f049de168e8f19dd7d76da0a067da8d4d160df117d7b6cc",
   "update/src/guard/adapters/assets/vllm_rank_response_trace_profiles.json": "0f89a35c80613880424697bacc7b105196741df12c660fa1de99d4de51d9436a",
   "update/src/guard/adapters/assets/vllm_rank_v1_source_reviews.json": "c33011e2eeaeabcf20641b6d66b93f933a9d59d9504d3cc9da039ac1a9f5e1a5",

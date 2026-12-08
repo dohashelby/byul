@@ -539,11 +539,7 @@
           "path": "vllm/v1/core/kv_cache_manager.py",
           "points": {
             "KVCacheManager.free": "6c171292c057995a2367527e1403a0aaad390ccb3fb8deda0f8b02f09de7c12a",
-            "KVCacheManager.get_computed_blocks": "3b6963f09ab7d2e36019796da477f57a6bd2ff8e63d93b11efcdf3367996eda5",
             "KVCacheManager.pop_blocks_for_free": "ba8bdf5b2006ad543c0bb5fc1355d390411cca7605036611e22fb3e9645a7c58"
-          },
-          "reviewed_changes": {
-            "KVCacheManager.get_computed_blocks": "선택 인자 max_cache_hit_length(기본 None)가 더해졌다. None이면 request.num_tokens - 1로 0.32.0과 같고, scheduler는 보조 출력 connector가 있을 때만 값을 넘긴다. 관측기가 읽는 진입 인자(request)와 반환 3개 구조는 같다."
           },
           "sha256": "39ae1c1564a034fd59736a92d962bfab5a0af03529e01349b765422dbd5a355d",
           "size": 40553

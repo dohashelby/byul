@@ -69,8 +69,8 @@ def test_release_row_opens_only_when_every_target_point_is_equal(observer, name,
     (scoped.ScopedConsumptionV2Observer, graph.RUNNER_MODULE, {'0.32.0', '0.33.0'}),
     (sensor.SlotV2Observer, sensor.SLOT_V2_SAMPLER, {'0.32.0', '0.33.0'}),
     (sensor.SlotV2Observer, sensor.SLOT_V2_STATES, {'0.32.0', '0.33.0'}),
-    # 0.33.0 get_computed_blocks의 적중 길이 상한 인자(기본 None)는 검토로 열었다(reviewed_changes).
-    (cache.CacheCallbackObserver, 'vllm.v1.core.kv_cache_manager', {'0.32.0', '0.33.0'}),
+    # KVCacheManager.get_computed_blocks가 0.33.0에서 인자까지 바뀌었다.
+    (cache.CacheCallbackObserver, 'vllm.v1.core.kv_cache_manager', {'0.32.0'}),
     (cache.CacheCallbackObserver, 'vllm.v1.core.block_pool', {'0.32.0', '0.33.0'}),
     # 0.33.0 enqueue_output에 FAILURE_WITH_KV_OUTPUT 응답 상태가 생겼다.
     (distributed.DistributedCallbackObserver, distributed.MP, {'0.32.0'}),

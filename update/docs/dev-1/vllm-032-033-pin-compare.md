@@ -40,7 +40,7 @@ callback 관측기에서 이번 행으로 열리는 모듈:
 | 관측기 | 모듈 | 0.32.0 | 0.33.0 | 근거 |
 |---|---|---|---|---|
 | cache | `v1.core.block_pool` | 열림 | 열림 | |
-| cache | `v1.core.kv_cache_manager` | 열림 | 열림(검토) | 0.33 `get_computed_blocks`에 적중 길이 상한 인자(기본 None)가 더해졌다. None이면 0.32와 같고 scheduler는 보조 출력 connector가 있을 때만 넘긴다. 관측기가 읽는 request·반환 3개는 같다(2026-12-08, 0.33 일괄 실측 REQ-17에서 cache 기록 0건으로 ABORTED). |
+| cache | `v1.core.kv_cache_manager` | 열림 | 공백 | 0.33 `get_computed_blocks`에 적중 길이 상한 인자 추가 |
 | distributed | `v1.executor.multiproc_executor` | 열림 | 공백 | 0.33 `enqueue_output`에 `FAILURE_WITH_KV_OUTPUT` 상태 추가(실패 분류 의미 변경) |
 | kernel bounds | `v1.worker.gpu.input_batch` | 열림 | 열림 | |
 | graph replay | `v1.worker.gpu.cudagraph_utils` | 열림 | 열림 | |

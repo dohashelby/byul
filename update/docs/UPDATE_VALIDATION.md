@@ -175,7 +175,7 @@ Windows 11·Docker Desktop Linux/WSL2·Intel Core Ultra 7 255H에서 기존 OPT-
 
 **PR #30 당시 기록: 새 판정 계약의 두 이미지 실증은 수락 실패였다.** 두 실제 이미지 실행·반출/복원·저장 팩 재판정은 완료했지만 후보 REQ-09의 보안 UNKNOWN으로 `accepted=false`였다. `guard update`는 종료0·531.687초, 수락 harness는 종료1·558.134초다. 다섯 점검의 양쪽 보안/기능에 구체 PASS/FAIL을 요구하는 기존 기준을 충족하지 못했으며 판정·정책을 완화하지 않았다. PR #29는 main `641f12f`에 병합됐고 당시 계약은 PACK22/DRAFT·REQ-09 정의6·PLT-04 정의3이다. 이 절의 원본·미검증 범위는 당시 기록이며 위 후속의 새 원인 증거·수락 성공과 구분한다.
 
-환경은 Windows 11·Docker Desktop Linux/WSL2 `IP_ADDRESS-microsoft-standard-WSL2`, Intel Core Ultra 7 255H·x86_64다. 양쪽 CPU2/threads2·memory4GiB/swap 포함5GiB·shm512MiB·float32·max_model_len128·KV64MiB·hardened/isolated 조건을 사용했다. 기존 OPT-125m revision `27dcfa74d334bc871f3234de431e71c6eeba5dd6`·inventory `b11bc2cafab45720afd3d2f19c8250352977bc216efb88fc0afb9d90edc2aea6`을 재사용했다. 이미지·모델을 새로 다운로드하지 않았다.
+환경은 Windows 11·Docker Desktop Linux/WSL2 `6.18.33.2-microsoft-standard-WSL2`, Intel Core Ultra 7 255H·x86_64다. 양쪽 CPU2/threads2·memory4GiB/swap 포함5GiB·shm512MiB·float32·max_model_len128·KV64MiB·hardened/isolated 조건을 사용했다. 기존 OPT-125m revision `27dcfa74d334bc871f3234de431e71c6eeba5dd6`·inventory `b11bc2cafab45720afd3d2f19c8250352977bc216efb88fc0afb9d90edc2aea6`을 재사용했다. 이미지·모델을 새로 다운로드하지 않았다.
 
 - 기준 API 0.31.0: `vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b`
 - 후보 API 0.32.0: `vllm/vllm-openai-cpu@sha256:827ef38187f9b52f2bb838695ef815ec5b65f4bf3e4c061b002b2b0a19cb0701`
@@ -298,7 +298,7 @@ uv run python -m guard.update_validation `
 
 **실증 성공.** 두 실제 이미지 실행·수락 검증·반출/복원·저장 팩 재판정이 모두 통과했다. `guard update`와 `python -m guard.update_validation --execute` 모두 종료0이며, 읽기 전용 기존 실행 재분석도 accepted=true다. 이전 C의 실패 실행은 덮어쓰지 않았다. 원본 JSON/HTML·bundle·명령/종료 코드·사람 확인용 REVIEW는 저장소 밖 `<output>`에 보존한다.
 
-환경은 Windows 11 Pro·Docker Desktop 4.95.0/Engine 29.8.2·Linux WSL2 IP_ADDRESS-microsoft-standard-WSL2, x86_64·Intel Core Ultra 7 255H(논리16)다. 양쪽 CPU2/threads2·memory4GiB/swap포함5GiB·shm512MiB·float32·max_model_len128·KV64MiB·hardened/isolated/role_enforced가 동일하다. 아래 두 이미지는 이미 로컬에 있었으며 이번에는 이미지 pull·새 모델 다운로드를 하지 않았다.
+환경은 Windows 11 Pro·Docker Desktop 4.95.0/Engine 29.8.2·Linux WSL2 6.18.33.2-microsoft-standard-WSL2, x86_64·Intel Core Ultra 7 255H(논리16)다. 양쪽 CPU2/threads2·memory4GiB/swap포함5GiB·shm512MiB·float32·max_model_len128·KV64MiB·hardened/isolated/role_enforced가 동일하다. 아래 두 이미지는 이미 로컬에 있었으며 이번에는 이미지 pull·새 모델 다운로드를 하지 않았다.
 
 - 기준 API 0.31.0: `vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b`
 - 후보 API 0.32.0: `vllm/vllm-openai-cpu@sha256:827ef38187f9b52f2bb838695ef815ec5b65f4bf3e4c061b002b2b0a19cb0701`

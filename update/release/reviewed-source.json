@@ -217,7 +217,7 @@
   "update/src/guard/adapters/vllm_model_authorization.py": "0f6a95e7838f64c9d0d68a4a614d4786daac0eaa292fb272f83ac701bdd479b3",
   "update/src/guard/adapters/vllm_native_input_observer.py": "14a317c3cb308464cd1fff4d863e8132d191de4dcdf5921180479875e4112323",
   "update/src/guard/adapters/vllm_native_input_profiles.py": "bc792bd56fe23dd837af670db9182050a97b25888f80d6bb8cf4489c1f0c0891",
-  "update/src/guard/adapters/vllm_native_input_rejection.py": "5d2be699a60e667ed51373702b2abaf8422349b9c5113f78e2e9b4bab4be8f8c",
+  "update/src/guard/adapters/vllm_native_input_rejection.py": "b2d2e4a8aa981ec7b1f105c2cc14221c007ef26f95e94ba6c9425711a8dc2ca9",
   "update/src/guard/adapters/vllm_native_input_runtime.py": "9fb079e2c99b470db61679d55b1b1c7b68507340fd55be434c738d916d4cd0b3",
   "update/src/guard/adapters/vllm_native_log_rows.py": "6706e6ef11b3a3882bbee38bd9c8fce04318a2d876995cb66775ed51d47d4373",
   "update/src/guard/adapters/vllm_observation_state.py": "c31d21fad4404315cb2fb2ddccb5516e4660b1ba07e6c471e022ffe6284f297d",

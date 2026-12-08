@@ -103,7 +103,22 @@ def test_original_source_rejections_and_normal_returns_are_positive_facts(curren
     assert all('EXAMPLE'not in json.dumps(row['source_refs'])for row in result['cases'].values())
 
 
-@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','gap'])
+def test_handler_root_closed_by_the_propagated_validation_error_still_bounds_the_original_raise(current):
+    # 0.30.0/0.31.0 `create_completion` renders and generates without catching
+    # VLLMValidationError: the handler root closes with RAISE and the app's
+    # exception handler answers 400. Same request, same interval, one close.
+    if current is None:return
+    reviewed,selected=facts(current);reviewed=deepcopy(reviewed)
+    for case in('token_id','length'):
+        row=next(r for r in reviewed['requests'][case]if r['event']=='RAISE'and r['exception_kind']=='native-validation-error')
+        close,=[r for r in reviewed['requests'][case]if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN']
+        close['event']='RAISE'
+    result=projection.project(reviewed,selected)
+    assert all(result['cases'][case]['original_rejection_observed']and result['cases'][case]['normal_returns_observed']
+               and result['cases'][case]['diagnostic_codes']==[]for case in('token_id','length'))
+
+
+@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','double-close','gap'])
 def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(current,damage):
     if current is None:return
     reviewed,selected=facts(current);reviewed=deepcopy(reviewed)
@@ -115,7 +130,10 @@ def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(curre
     elif damage=='same-http-only':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if r['point']!=row['point']]
     elif damage=='different-request':row['request_hmac_sha256']='0'*64
     elif damage=='normal-missing':reviewed['requests']['after_length']=[]
-    elif damage=='unclosed-handler':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if not(r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN')]
+    elif damage=='unclosed-handler':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if not(r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']in('RETURN','RAISE'))]
+    elif damage=='double-close':
+        close=next(r for r in reviewed['requests']['length']if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN')
+        reviewed['requests']['length'].append({**close,'event':'RAISE'})
     else:reviewed['gaps']=['EXAMPLE_missing_record']
     result=projection.project(reviewed,selected)
     assert not(result.get('cases',{}).get('length',{}).get('original_rejection_observed')and result['cases']['length']['normal_returns_observed'])

@@ -14,6 +14,7 @@ export default defineConfig({
   build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 1000 },
   test: {
     environment: "jsdom",
+    setupFiles: ["./tests/match-media.ts"],
     include: ["tests/**/*.test.{ts,tsx}"],
     css: { modules: { classNameStrategy: "non-scoped" } },
   },

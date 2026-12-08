@@ -20,10 +20,10 @@ export function Panel({ title, info, to, children, action, span = 24 }: {
   </article>;
 }
 
-function Sparkline({ samples }: { samples: number[] }) {
+export function Sparkline({ samples, backdrop }: { samples: number[]; backdrop?: string }) {
   const max = Math.max(1, ...samples);
   const path = samples.map((value, index) => `${index ? "L" : "M"}${index * 100 / (samples.length - 1)} ${15 - value * 14 / max}`).join(" ");
-  return samples.length > 1 ? <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true"><path d={path} /></svg> : null;
+  return samples.length > 1 ? <svg className={backdrop ?? s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">{backdrop && <path d={`${path} L100 16 L0 16 Z`} /> }<path d={path} /></svg> : null;
 }
 
 export function Stat({ title, info = title, value, valueLabel, detail, samples = [], to, label, tone, secondary, span = 5 }: {

@@ -45,5 +45,5 @@ it("수집된 이벤트 전체를 탐지 건수로 표시하지 않는다", asyn
   });
   renderAt("/runtime/overview", "/runtime/overview", <DashboardPage />);
   const stat = await screen.findByRole("link", { name: "탐지 목록 보기" });
-  expect(stat.textContent).toBe("합계 1프로세스 1 · 파일 0 · 기타 0");
+  expect(stat.textContent).toBe("탐지합계 1프로세스 1 · 파일 0 · 기타 0");
 });

@@ -1,0 +1,229 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const http=require("node:http");
+const crypto=require("node:crypto");
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
+const [baseline, current, out]=process.argv.slice(2);
+if (!baseline || !current || !out) throw Error("Usage: node tests/runtime-mantine-browser.cjs BASELINE_DIST CURRENT_DIST OUTPUT");
+fs.mkdirSync(out,{recursive:true});
+const fixtures=path.resolve(__dirname,"../../../contracts/examples");
+const status=JSON.parse(fs.readFileSync(path.join(fixtures,"runtime-status.json")));
+const source={kind:"runtime",mode:"example",detail:null};
+const now=Date.parse("2026-12-08T07:00:00Z");
+const fixtureId = (index) => `synthetic-${index}`;
+const requestId = "a".repeat(32);
+const raw=fs.readFileSync(path.join(fixtures,"runtime-events.jsonl"),"utf8").trim().split("\n").map(JSON.parse);
+const gateway=raw.find(e=>e.source==="gateway"), tetragon=raw.find(e=>e.source==="tetragon"), hubble=raw.find(e=>e.source==="hubble");
+const outcomes=[...Array.from({length:36},()=>"allowed"),"denied","denied","denied","invalid","invalid","engine_rejected","error"];
+const events=outcomes.map((outcome,index)=>{
+  const ts=new Date(now-2500000+index*55000+Math.round(Math.sin(index/4)*150000)).toISOString();
+  return {...gateway,event_id:fixtureId(index),recorded_at:ts,occurred_at:ts,data_origin:"EXAMPLE",outcome,
+    scope:{...gateway.scope,environment:"합성",request_id:undefined},native:{record:null},observation:null};
+});
+const allowed=outcomes.map((outcome,index)=>({request_id:(index+1).toString(16).padStart(32,"a"),recorded_at:events[index].recorded_at,
+  target_ref:events[index].target_ref,outcome,delivery_attempted:outcome==="allowed",data_origin:"EXAMPLE",
+  reason_code:outcome==="denied"?"POLICY_DENIED":outcome==="invalid"?"UNSUPPORTED_FIELD":null}));
+for(const [index,[sample,kind,outcome,attr]] of [
+  [tetragon,"process_exec","detected","sole"],[hubble,"network","blocked",null],
+  [tetragon,"file_access","detected","candidate"],[tetragon,"process_exit","detected","unknown"],
+  [tetragon,"process_exec","detected","sole"],
+].entries()) {
+  const ts=new Date(now-70000-index*85000).toISOString();
+  events.push({...sample,event_id:fixtureId(100+index),recorded_at:ts,occurred_at:ts,data_origin:"EXAMPLE",outcome,
+    scope:{...sample.scope,environment:"합성",request_id:null},observation:{...sample.observation,kind},rule_ref:null,
+    native:{record:attr?{attribution_state:attr,coverage:{state:"ok"}, request_attribution:{request:{candidates:[{request_id:requestId}]}}}:{verdict_drop_reason:"POLICY_DENIED"}}});
+}
+const user={id:"합성 계정",role:"viewer",must_change:false,default_password:false,password_change_required:false};
+const mock={
+  "/api/meta":{example_mode:true,contracts_version:"0.2",sources:[source],runtime_connection:"example"},
+  "/api/auth/me":{login_enabled:true,user,csrf_token:"synthetic-fixture"},
+  "/api/overview":{status:{item:status,source},requests:null,open_revalidation:0,latest_verification:null},
+  "/api/runtime/status":{item:status,source},
+  "/api/runtime/summary":{counts:{error:1,allowed:36,denied:3},source},
+  "/api/runtime/events":{items:events,source,invalid:[]},
+  "/api/runtime/requests":{items:allowed,source,invalid:[]},
+  "/api/runtime/gpu-status":{item:{state:"not_configured",fresh:false},source},
+};
+function serve(dir) {
+  const server=http.createServer((req,res)=>{
+    const u=new URL(req.url,"http://localhost");
+    if(u.pathname.startsWith("/api/")) {
+      res.setHeader("Content-Type","application/json");
+      const anon=u.pathname==="/api/auth/me" && req.headers.cookie?.includes("anon=1");
+      const role = req.headers.cookie?.includes("exporter=1") ? "evidence_exporter" : "viewer";
+      let body = mock[u.pathname] ?? {items:[],invalid:[],source};
+      if (u.pathname === "/api/auth/me") body = anon ? {login_enabled:true,user:null} : {...body,user:{...user,role}};
+      if (u.pathname === "/api/runtime/events" && role === "viewer") {
+        body = {...body, items:events.map(event => event.source === "tetragon"
+          ? {...event,native:{record:{attribution_state:event.native.record.attribution_state,coverage:event.native.record.coverage}}}
+          : event)};
+      }
+      res.end(JSON.stringify(body));
+      return;
+    }
+    const file=path.join(dir,u.pathname.startsWith("/assets/")?u.pathname:"/index.html");
+    res.setHeader("Content-Type",{".js":"text/javascript",".css":"text/css",".html":"text/html"}[path.extname(file)]??"application/octet-stream");
+    fs.createReadStream(file).on("error",()=>{res.statusCode=404;res.end();}).pipe(res);
+  });
+  return new Promise(resolve=>server.listen(0,"127.0.0.1",()=>resolve(server)));
+}
+const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
+(async()=>{
+  const servers = [await serve(baseline), await serve(current)];
+  const origins = servers.map(server => "http://127.0.0.1:"+server.address().port);
+  const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
+  const report = {outsideRequests:[],errors:[],isolation:{},captures:[],inspections:[]};
+  const sizes = [
+    {name:"1440",viewport:{width:1440,height:900},deviceScaleFactor:1},
+    {name:"1920_125",viewport:{width:1536,height:864},deviceScaleFactor:1.25},
+  ];
+  async function view(index, route, {scheme="light",role="viewer", size=sizes[0]}={}) {
+    const ctx = await browser.newContext({viewport:size.viewport,deviceScaleFactor:size.deviceScaleFactor,colorScheme:scheme,timezoneId:"Asia/Seoul"});
+    if (role !== "viewer") await ctx.addCookies([{name:role === "anonymous" ? "anon" : "exporter",value:"1",url:origins[index]}]);
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5500);
+    await page.clock.setFixedTime(new Date(now));
+    await page.route("**/*", request => {
+      if (new URL(request.request().url()).origin === origins[index]) return request.continue();
+      report.outsideRequests.push(new URL(request.request().url()).hostname);
+      return request.abort();
+    });
+    page.on("pageerror", error => report.errors.push(error.message));
+    await page.goto(origins[index]+route,{waitUntil:"networkidle"});
+    return {page,ctx};
+  }
+  async function compare(route, selector, role="viewer") {
+    const hashes = [];
+    for (const index of [0,1]) {
+      const {page,ctx} = await view(index,route,{role});
+      try {
+        const element = page.locator(selector).first();
+        await element.waitFor();
+        hashes.push(hash(await element.screenshot({animations:"disabled",scale:"css"})));
+        const token = await page.locator("html").evaluate(el => getComputedStyle(el).getPropertyValue("--mantine-color-byul-9").trim());
+        assert.equal(token,"","Mantine tokens escaped into document root");
+      } finally { await ctx.close(); }
+    }
+    assert.equal(...hashes);
+    return hashes[0];
+  }
+  async function inspect(page, kind, scheme, size, role) {
+    const root = page.locator(".runtime-mantine");
+    const data = await root.evaluate((el, kind) => {
+      const rows = Array.from(el.querySelectorAll("[data-runtime-align]"));
+      const x = Object.fromEntries(rows.map(n => [n.getAttribute("data-runtime-align"),n.getBoundingClientRect().left]));
+      const visual = el.querySelector("[data-runtime-align=table]");
+      const title = el.querySelector("h1");
+      const metrics = [...el.querySelectorAll("[data-runtime-align=metrics] > a")];
+      const chartAndText = metrics.map(metric => {
+        const svg = metric.querySelector("svg");
+        return svg ? svg.getBoundingClientRect().top - metric.firstElementChild.getBoundingClientRect().bottom : null;
+      });
+      const borders = ["filters","status"].map(k => el.querySelector(`[data-runtime-align=${k}]`)).filter(Boolean)
+        .map(n => Number.parseFloat(getComputedStyle(n).borderTopWidth));
+      const textSizes = [...el.querySelectorAll("p, dd, a, span")].filter(n => n.textContent.trim()==="미수집" && !n.firstElementChild)
+        .map(n => parseFloat(getComputedStyle(n).fontSize));
+      const badges = [...el.querySelectorAll("[data-result][class*=Badge], .mantine-Badge-root")];
+      const marker = [...el.querySelectorAll("header *, h1 + *, h1 ~ *, .mantine-Badge-root")].find(n=>n.textContent.trim()==="예시 데이터");
+      const detection = el.querySelector(".mantine-Badge-root[data-result=detected]");
+      const tableRow = el.querySelector("table tbody tr");
+      const heading = el.querySelector("table tbody td:nth-child(3) button");
+      const colorSample = detection ? getComputedStyle(detection).backgroundColor : "";
+      const lookup = document.createElement("span");
+      (detection?.parentElement ?? el).append(lookup);
+      lookup.style.color = "var(--mantine-color-orange-light)";
+      const orange = getComputedStyle(lookup).color;
+      lookup.remove();
+      const luminance = (color) => {
+        const values = color.match(/[0-9.]+/g).slice(0,3).map(Number);
+        return values.map((part) => part / 255).map((part) => part <= .04045
+          ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)
+          .reduce((l, part, index) => l + part * [.2126,.7152,.0722][index],0);
+      };
+      const contrasts = [detection, el.querySelector(".mantine-Badge-root[data-result=sole]")].map((badge) => {
+        const style = getComputedStyle(badge);
+        const values = [luminance(style.color),luminance(style.backgroundColor)];
+        return (Math.max(...values) + .05) / (Math.min(...values) + .05);
+      });
+      return { x, bottom:visual?.getBoundingClientRect().bottom ?? 0, viewport:innerHeight,
+        tableRow:tableRow?.getBoundingClientRect().height ?? null,
+        tableTitleWeight:heading && getComputedStyle(heading).fontWeight,
+        title: title?.textContent, borders, chartAndText, textSizes,
+        oneExample:[...new Set(badges.filter(n=>n.textContent.trim()==="예시 데이터"))].length, markerSize: marker && parseFloat(getComputedStyle(marker).fontSize),
+        colorSample, orange, contrasts, hasExampleRow:[...el.querySelectorAll("tbody tr span")].some(n => n.textContent.trim()==="예시"),
+        theme:el.querySelector("[data-mantine-color-scheme]")?.dataset.mantineColorScheme };
+    },kind);
+    const aligned = [...Object.values(data.x)];
+    assert(Math.max(...aligned)-Math.min(...aligned) <= 1,JSON.stringify(data.x));
+    assert(data.borders.every(n=>n===0));
+    assert(data.textSizes.every(n=>n<=14));
+    assert.equal(data.oneExample,1);
+    assert(data.markerSize>=12);
+    assert.equal(data.hasExampleRow,false);
+    assert.equal(data.theme,scheme);
+    assert.equal(data.colorSample,data.orange);
+    assert(data.contrasts.every((ratio) => ratio >= 4.5), JSON.stringify(data.contrasts));
+    assert(data.tableRow <= 44);
+    const visibleViolations = await root.evaluate((el) => {
+      const blocked = /TODO|FIXME|\bdebug\b|\bplaceholder\b|\$\.|#\d{3}\b|is missing|\bstale\b|not_collected|\b[a-z]+_[a-z_]+\b/i;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const findings = [];
+      while (walk.nextNode()) {
+        const node = walk.currentNode;
+        const parent = node.parentElement;
+        if (parent?.getClientRects().length && !parent.closest('[data-identifier], [aria-hidden="true"], details:not([open]) > :not(summary), style')
+            && blocked.test(node.nodeValue.trim())) findings.push(node.nodeValue.trim());
+      }
+      return findings;
+    });
+    assert.deepEqual(visibleViolations, []);
+    if (kind === "현황") {
+      assert.equal(data.chartAndText.length,5);
+      assert(data.chartAndText.every(delta=>delta!==null && delta>=0));
+      assert.equal(data.tableTitleWeight,"400");
+      if (size.name==="1920_125") assert(data.bottom<=data.viewport,`recent events bottom ${data.bottom} > ${data.viewport}`);
+      assert.equal(await root.getByText("네트워크 →",{exact:true}).count(),0);
+    }
+    report.inspections.push({kind,scheme,size:size.name,role,...data});
+  }
+  try {
+    report.isolation.updateResults=await compare("/update/results","main");
+    report.isolation.updateExecute=await compare("/update/execute","main");
+    report.isolation.sidebar=await compare("/dashboard","aside");
+    report.isolation.header=await compare("/dashboard","header");
+    report.isolation.login=await compare("/dashboard",'form[aria-label="로그인"]',"anonymous");
+    for (const size of sizes) for (const scheme of ["light","dark"]) for (const role of ["viewer","evidence_exporter"]) {
+      for (const [kind,route] of [["현황","/dashboard"],["사건로그","/runtime/events"]]) {
+        const {page,ctx}=await view(1,route,{size,scheme,role});
+        try {
+          const root=page.locator(".runtime-mantine");
+          await root.getByRole("table",{name:kind==="현황"?"최근 중요 사건":"사건 목록"}).waitFor();
+          await inspect(page,kind,scheme,size,role);
+          const capture = async (name) => {
+            const filename=`${role}_${name}_${size.name}_${scheme}.png`;
+            await page.screenshot({path:path.join(out,filename),animations:"disabled",scale:"device"});
+            report.captures.push(filename);
+          };
+          await capture(kind);
+          if (kind==="사건로그") {
+            await root.getByText("프로세스 실행 탐지",{exact:true}).first().click();
+            const drawer = root.getByRole("region",{name:"사건 판정"});
+            await drawer.waitFor();
+            const hasDetails = role==="evidence_exporter";
+            assert.equal(await root.getByRole("tab",{name:"원본"}).count(),Number(hasDetails));
+            assert.equal(await root.getByRole("tab",{name:"연결"}).count(),Number(hasDetails));
+            assert.equal(await drawer.getByRole("link",{name:requestId}).count(),Number(hasDetails));
+            await capture("사건상세");
+          }
+        } finally { await ctx.close(); }
+      }
+    }
+    assert.equal(report.outsideRequests.length,0);
+    assert.equal(report.errors.length,0);
+  } finally {
+    fs.writeFileSync(path.join(out,"브라우저_검사.json"),JSON.stringify(report,null,2)+"\n");
+    await browser.close();
+    for (const server of servers) server.close();
+  }
+})().catch(error=>{console.error(error);process.exitCode=1});

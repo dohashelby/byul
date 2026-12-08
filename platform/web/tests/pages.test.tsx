@@ -127,7 +127,8 @@ describe("사건 로그", () => {
     view.unmount();
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
     const eventRow = within((await screen.findByRole("heading", { name: "사건 목록" })).closest("article")!).getByText("Tetragon").closest("tr")!;
-    expect(within(eventRow).getByText("예시").dataset.variant).toBe("example");
+    expect(within(eventRow).queryByText("예시")).toBeNull();
+    expect(screen.getAllByText("예시 데이터")).toHaveLength(1);
   });
 
   it("Hubble 정책 차단은 확인된 이유를 표시하고 단순 드롭은 관측으로 유지한다", async () => {
@@ -157,7 +158,8 @@ describe("사건 로그", () => {
     const hubble = EVENTS.find((e) => e.source === "hubble")!;
     renderAt(`/runtime/events?sel=${hubble.event_id}`, "/runtime/events", <EventsPage />);
     const panel = await screen.findByRole("complementary", { name: "상세" });
-    expect(within(panel).getByText("예시")).toBeTruthy();
+    expect(screen.getByText("예시 데이터")).toBeTruthy();
+    expect(within(panel).queryByText("예시")).toBeNull();
     expect(within(panel).queryByText("synthetic")).toBeNull();
     expect(within(panel).queryByText("거부 확인")).toBeNull();
   });

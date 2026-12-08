@@ -58,7 +58,8 @@ it("uses the same scoped incident counts in both legends and separates request t
   expect(counts?.slice(1).map(Number)).toEqual([1, 2, 0, 0]);
   const [, sole, detections, candidates, unknown] = counts!;
   expect(Number(sole) + Number(candidates) + Number(unknown)).toBeLessThanOrEqual(Number(detections));
-  expect(within(screen.getByLabelText("런타임 조회 범위")).getAllByRole("combobox")).toHaveLength(2);
+  expect(within(screen.getByLabelText("런타임 조회 범위")).getAllByRole("combobox")).toHaveLength(1);
+  expect(screen.getByLabelText("새로고침")).toBeTruthy();
   dashboard.unmount();
   renderAt("/runtime/events" + filter, "/runtime/events", <EventsPage />);
   expect(await legend()).toEqual(totals);

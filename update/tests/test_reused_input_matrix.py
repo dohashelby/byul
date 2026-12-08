@@ -312,3 +312,34 @@ def test_both_fields_flow_through_registry_cli_evd_judge_report_and_restore(tmp_
     restored=Store.read_only(tmp_path/'restored')
     for kind in('ENV','POL','PLAN','EVD','RES','RPT'):
         for obj in store.iter_kind(kind):assert restored.resolve(obj.ref()).to_dict()==obj.to_dict()
+
+
+def test_candidate_override_reads_only_the_given_files_and_the_default_reads_the_live_registry(tmp_path,monkeypatch):
+    # EXAMPLE-only receipt (2026-12-08 projection review path); nothing is written to the live asset folder.
+    from guard.collectors import native_input_qualification
+    proof={'schema':'byul-reused-field-matrix-actual-qualification/1','producer':qualification.producer(),
+        'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'image':'EXAMPLE-only',
+        **{k:True for k in('actual_gpu_source_qualified','both_field_endpoint_cases_verified',
+            'normal_control_fixture_distinct_verified','current_original_source_and_response_hmac_verified',
+            'original_chat_renderer_reuse_and_processing_returns_verified','same_fixture_ambiguity_refused',
+            'missing_or_tampered_source_refused')},
+        'native_gpu_token_consumption_qualified':False,'whole69_complete':False}
+    raw=json.dumps(proof).encode();name='EXAMPLE-override-receipt.json';(tmp_path/name).write_bytes(raw)
+    row={'engine':'mock','version':'EXAMPLE','image':proof['image'],'producer':qualification.producer(),
+        'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'evidence_file':name,
+        'evidence_bytes':len(raw),'evidence_sha256':hashlib.sha256(raw).hexdigest(),'verified_export_sha256':'a'*64}
+    candidate=tmp_path/'EXAMPLE-candidate.json'
+    candidate.write_text(json.dumps({'schema':'guard-reused-field-matrix-qualifications/1','qualifications':[row]}))
+    monkeypatch.setattr(native_input_qualification,'status',lambda *args:{'registered':True})
+    monkeypatch.setattr(qualification,'REGISTRY',tmp_path/'EXAMPLE-missing-registry.json')
+    monkeypatch.setattr(qualification,'ASSETS',tmp_path/'EXAMPLE-missing-assets')
+    value=qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path)
+    assert value['registered']and not value['native_gpu_token_consumption_qualified']and not value['whole69_complete']
+    # The default reads the module registry (missing here): refused, never the candidate.
+    with pytest.raises(ValueError):qualification.status(row['engine'],row['version'],row['image'])
+    empty=tmp_path/'EXAMPLE-empty.json'
+    empty.write_text('{"schema":"guard-reused-field-matrix-qualifications/1","qualifications":[]}')
+    monkeypatch.setattr(qualification,'REGISTRY',empty)
+    assert qualification.status(row['engine'],row['version'],row['image'])['registered']is False
+    with pytest.raises(ValueError):
+        qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path/'EXAMPLE-other')

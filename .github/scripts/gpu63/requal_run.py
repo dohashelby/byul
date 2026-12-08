@@ -487,7 +487,7 @@ def gap_details(events, extra=()):
     return sorted(found, key=lambda pair: (pair[0], pair[1] or ""))
 
 
-def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, baseline=None, claimed=None):
+def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, baseline=None, claimed=None, extra_served=0):
     """The composite chain on one version, from its own records after the cases.
 
     - every lifecycle MODULE row of a module the lifecycle part keeps is verified; every composed
@@ -497,7 +497,8 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
       (a refused declaration of the outer wrapper shows up there);
     - every native-stacked point (callback innermost, native attach over it) has qualified callback rows
       only; no native-input module the native part loses to the lifecycle or callback part (`native_refused`);
-    - one `assign_request_id` SELECTION CALL and RETURN row per served request;
+    - one `assign_request_id` SELECTION CALL and RETURN row per served request (the fixed cases plus
+      `extra_served`: the requests the product projection executors had served on the same boot);
     - no callback GAP code outside the version's baseline, no chain code in the engine log.
     """
     from guard.collectors import sensor_chain
@@ -557,7 +558,9 @@ def chain_checks(version, ownership, rows, events, engine_log, outcomes, *, base
         if (row.get("event") == "SELECTION" and payload.get("point") == SELECTION_POINT
                 and payload.get("phase") in phases and "request_selection" in (payload.get("metadata") or {})):
             phases[payload["phase"]] += 1
-    served = sum(1 for row in outcomes.values() if row.get("sent") is True and row.get("status") == 200)
+    if type(extra_served) is not int or extra_served < 0:
+        raise ValueError("REQUALIFY_EXTRA_SERVED_INVALID")
+    served = sum(1 for row in outcomes.values() if row.get("sent") is True and row.get("status") == 200) + extra_served
     if not served or phases != {"CALL": served, "RETURN": served}:
         codes.append("REQUALIFY_SELECTION_ROWS_MISMATCH")
     base = CALLBACK_GAP_BASELINE.get(version, frozenset()) if baseline is None else frozenset(baseline)

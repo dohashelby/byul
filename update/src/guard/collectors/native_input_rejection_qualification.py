@@ -20,10 +20,12 @@ def producer():
     return {'name':'guard-vllm-original-input-rejection','version':'1','source_sha256':digest.hexdigest()}
 
 
-def status(engine,version,image):
+def status(engine,version,image,*,path=None,assets=None):
+    """`path`/`assets` read a candidate registry and its folder instead of the live ones (review only, never written here)."""
+    registry=REGISTRY if path is None else Path(path);folder=ASSETS if assets is None else Path(assets)
     expected=producer();result={'registered':False,'producer':expected,'scope':SCOPE,
         'native_capture_dependency':native_input.producer(),'whole69_complete':False,'full_check_scope_qualified':False}
-    data=json.loads(native_input._read(REGISTRY,32768),object_pairs_hook=native_input.runtime.shared._pairs)
+    data=json.loads(native_input._read(registry,32768),object_pairs_hook=native_input.runtime.shared._pairs)
     if(type(data)is not dict or set(data)!={'schema','qualifications'}or data['schema']!='guard-original-input-rejection-qualifications/1'
             or type(data['qualifications'])is not list or len(data['qualifications'])>64):raise ValueError('NATIVE_REJECTION_QUALIFICATION_INVALID')
     keys={'engine','version','image','producer','native_capture_dependency','scope','evidence_file','evidence_bytes','evidence_sha256','verified_export_sha256'}
@@ -37,7 +39,7 @@ def status(engine,version,image):
             or type(row['evidence_file'])is not str or re.fullmatch(r'[A-Za-z0-9_-]+\.json',row['evidence_file'])is None
             or type(row['evidence_bytes'])is not int or not 0<row['evidence_bytes']<=32768
             or not native_input._sha(row['evidence_sha256'])or not native_input._sha(row['verified_export_sha256'])):raise ValueError('NATIVE_REJECTION_QUALIFICATION_INVALID')
-    raw=native_input.runtime.shared.sources._bytes(ASSETS/row['evidence_file'],{'bytes':row['evidence_bytes'],'sha256':row['evidence_sha256']})
+    raw=native_input.runtime.shared.sources._bytes(folder/row['evidence_file'],{'bytes':row['evidence_bytes'],'sha256':row['evidence_sha256']})
     proof=json.loads(raw,object_pairs_hook=native_input.runtime.shared._pairs)
     required=('actual_gpu_source_qualified','source_and_raise_instructions_matched','current_request_fixture_links_verified',
         'normal_and_two_original_rejections_verified','all_explicit_pairs_verified','tampered_source_rejected','missing_or_other_site_rejected')

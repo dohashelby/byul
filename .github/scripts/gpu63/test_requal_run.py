@@ -995,8 +995,14 @@ def test_rejection_rows_are_selected_by_the_engine_image_interpreter_not_the_hos
     assert inspect.getsource(native_input.prepare).count(f"runtime='{rq.NATIVE_RUNTIME}'") == 1
     row = rq.rejection_profile("vllm", "0.30.0", NATIVE_PROFILE_IMAGE)
     assert row["runtime"] == rq.NATIVE_RUNTIME and set(row["cases"]) == {"token_id", "length"}
-    assert rq.rejection_profile("vllm", "0.31.0", IMAGE) is None
+    # The 0.31.0 row (CI-derived from the image bytes, f8541a7b) is selected by its own image and the
+    # same engine-image interpreter; a version/image pair without a row stays None.
+    row031 = rq.rejection_profile("vllm", "0.31.0", IMAGE)
+    assert row031["image"] == IMAGE and row031["runtime"] == rq.NATIVE_RUNTIME
+    assert set(row031["cases"]) == {"token_id", "length"} and row031 != row
     assert rq.rejection_profile("vllm", "0.31.0", NATIVE_PROFILE_IMAGE) is None
+    assert rq.rejection_profile("vllm", "0.30.0", IMAGE) is None
+    assert rq.rejection_profile("vllm", "0.31.0", "docker.io/vllm/vllm-openai@sha256:" + "e" * 64) is None
 
 
 _CONTEXT = {"pid": 7, "start_ticks": 11, "uid": 0, "boot_sha256": "b" * 64, "pid_namespace": 1, "time_namespace": 1,
@@ -1181,3 +1187,20 @@ def test_the_native_pin_check_reads_size_and_sha256_from_the_prepared_manifest(t
     with pytest.raises(ValueError) as refused:
         sources._bytes(str(tampered / rq.NATIVE_OBSERVER), {"bytes": len(raw), "sha256": digest(raw).hexdigest()})
     assert (type(refused.value).__name__, str(refused.value)) == rq.PIN_REFUSALS["native_input"]
+
+
+# ------------------------------------------------------------------ projection products on the same boot (2026-12-08)
+
+
+def test_chain_checks_count_the_projection_requests_the_engine_served():
+    # Three served projection requests plus the one served fixed case: four selections each way.
+    rows = [_module("m.composed"), *[_selection(phase) for phase in ("CALL", "RETURN") for _ in range(4)]]
+    outcomes = {"a": {"sent": True, "status": 200}, "b": {"sent": True, "status": 400}}
+    counted = rq.chain_checks("0.31.0", OWNERSHIP, rows, [], "", outcomes, claimed=CLAIMED, extra_served=3)
+    assert counted["passed"] is True and counted["served_requests"] == 4
+    # Without the projection count the same rows are a mismatch (the default stays the fixed cases only).
+    plain = rq.chain_checks("0.31.0", OWNERSHIP, rows, [], "", outcomes, claimed=CLAIMED)
+    assert plain["codes"] == ["REQUALIFY_SELECTION_ROWS_MISMATCH"] and plain["served_requests"] == 1
+    for bad in (-1, True, 1.0):
+        with pytest.raises(ValueError, match="REQUALIFY_EXTRA_SERVED_INVALID"):
+            rq.chain_checks("0.31.0", OWNERSHIP, rows, [], "", outcomes, claimed=CLAIMED, extra_served=bad)

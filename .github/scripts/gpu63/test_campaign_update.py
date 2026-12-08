@@ -1428,3 +1428,160 @@ def test_image_sources_collect_the_output_delivery_member_sources():
     for path in ("vllm/v1/engine/output_processor.py", "vllm/outputs.py"):
         assert front.IMAGE_SOURCE_PATHS.count(path) == 1
     assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
+# ------------------------------------------------------------------ REQ-08·09 projection products (2026-12-08)
+
+
+def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=None):
+    """requalify_version on a fake stock with the projection steps recorded; `qualify` stands in for
+    `requal_projection.qualify_projections`."""
+    import requal_projection
+    import requal_run
+    from guard.collectors import engine_callbacks, lifecycle
+    environment = SimpleNamespace(engine=SimpleNamespace(name="vllm", image_digest="EXAMPLE-image"))
+    captured = {"gpu_devices": ["GPU-1"], "environment": environment, "target_path": tmp_path / "target.json",
+                "target": {"comparison_config": {"launch": {"max_model_len": 4096}},
+                           "model_mapping": {"served_model_name": "EXAMPLE-model"}}}
+    fake = SimpleNamespace(
+        observe=lambda *args, **kwargs: (captured, None, None),
+        save=lambda directory, name, value: None,
+        fixed_network_policies=lambda run, serving: {},
+        add_network_policy=lambda *args: None,
+        verify_network=lambda *args, **kwargs: {},
+        diagnostic=lambda error: "EXAMPLE_DIAGNOSTIC",
+        cleanup_namespaces=lambda kubeconfig, namespaces: {run: "owned_namespace_removed" for run in namespaces})
+    monkeypatch.setattr(front, "boot", lambda *args: order.append("boot"))
+    monkeypatch.setattr(front, "lifecycle_loaded", lambda state, version: {"codes": []})
+    monkeypatch.setattr(front, "overlay_readiness", lambda *args: {"overlay_qualification": None, "lif01_overlay": None,
+                                                                    "sup04": None, "reason_codes": []})
+    monkeypatch.setattr(front, "overlay_code_declaration", lambda state: {})
+    monkeypatch.setattr(front, "image_sources", lambda *args: None)
+
+    def products(stock_module, state, captured_value, projection):
+        order.append("products")
+        seen["projection"] = projection
+        return {"EXAMPLE": "inputs"}, {"EXAMPLE": "products"}, ["projection:native_input_rejection:EXAMPLE_CODE"]
+
+    monkeypatch.setattr(front, "projection_products", products)
+    monkeypatch.setattr(requal_projection, "served", lambda value: 3 if value == {"EXAMPLE": "products"} else 0)
+    monkeypatch.setattr(requal_run, "send", lambda *args: order.append("send") or {"sl-before": {"sent": True, "status": 200}})
+    monkeypatch.setattr(front, "engine_log_text", lambda *args: "")
+    monkeypatch.setattr(front, "remove_workloads", lambda *args: order.append("teardown"))
+    monkeypatch.setattr(front, "release_gpu", lambda *args: order.append("release"))
+    records = {"lifecycle": tmp_path / "records-lifecycle", "callbacks": tmp_path / "records-callbacks"}
+    for folder in records.values():
+        folder.mkdir()
+    monkeypatch.setattr(front, "copy_records", lambda state, destination: records)
+    monkeypatch.setattr(lifecycle, "load_prepared", lambda path: {})
+    monkeypatch.setattr(engine_callbacks, "load_secret", lambda path: b"")
+    monkeypatch.setattr(requal_run, "lifecycle_rows", lambda *args: ([], []))
+    monkeypatch.setattr(requal_run, "callback_events", lambda *args: [])
+
+    def chain_checks(version, *args, **kwargs):
+        seen["extra_served"] = kwargs.get("extra_served")
+        return {"codes": [], "passed": True}
+
+    monkeypatch.setattr(requal_run, "chain_checks", chain_checks)
+    monkeypatch.setattr(requal_run, "cudagraph_mode", lambda *args: ("NONE", []))
+    monkeypatch.setattr(requal_run, "qualify_side",
+                        lambda *args, **kwargs: order.append("producers") or dict(producers or {}))
+    monkeypatch.setattr(requal_projection, "qualify_projections", qualify)
+    state = {"release": {"version": "0.30.0"}, "side": "baseline", "run": "run-1", "folder": tmp_path, "uid": "u",
+             "metadata": {}, "probe": {"metadata": {"name": "probe"}}, "chain": {"import_ownership": None},
+             "native_input": None, "lifecycle_prepared": tmp_path / "lifecycle.json",
+             "callback_prepared": tmp_path / "callbacks" / "manifest.json"}
+    projection = {"pack": "EXAMPLE-pack", "model_root": tmp_path / "model", "runtime": "EXAMPLE-runtime"}
+    seen["projection_argument"] = projection
+    return front.requalify_version(fake, "kubeconfig", "context", {"GPU-1"}, {}, state, {"run-1": "uid"},
+                                   tmp_path / "out", "tag", projection=projection)
+
+
+def test_requalify_version_runs_the_projection_products_before_the_cases_and_qualifies_them_after_the_gpu(
+        tmp_path, monkeypatch):
+    order, seen = [], {}
+
+    def qualify(output, products_value, inputs, **kwargs):
+        order.append("projections")
+        seen["qualify"] = (output.name, products_value, inputs, kwargs["runtime"], kwargs["chain_ok"], kwargs["image"])
+        return {"native_input_rejection": {"bundle": "native_input_rejection",
+                                           "review_codes": ["QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE"]}}
+
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify)
+    projection = seen["projection_argument"]
+    # Products on the booted engine before the fixed cases; their bundles only after the GPU is released.
+    assert order == ["boot", "products", "send", "teardown", "release", "producers", "projections"]
+    assert seen["projection"] is projection and seen["extra_served"] == 3 and report["projection_served_requests"] == 3
+    assert seen["qualify"] == ("projections", {"EXAMPLE": "products"}, {"EXAMPLE": "inputs"}, "EXAMPLE-runtime", True,
+                               "EXAMPLE-image")
+    assert report["cases_sent"] is True and report["teardown"]["gpu_idle"] is True
+    assert "projection:native_input_rejection:EXAMPLE_CODE" in report["reason_codes"]
+    assert "projection:native_input_rejection:QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE" in report["reason_codes"]
+    assert report["verdict"] == "FAILED"
+
+
+def test_a_projection_qualify_exception_never_withholds_the_producer_bundles(tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+
+    def qualify(*args, **kwargs):
+        order.append("projections")
+        raise TypeError("EXAMPLE_NOT_JSON")
+
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=producers)
+    assert order[-2:] == ["producers", "projections"]
+    assert "projection:REQUALIFY_PROJECTION_QUALIFY_FAILED" in report["reason_codes"]
+    assert "REQUALIFY_QUALIFY_FAILED" not in report["reason_codes"] and report["projections"] == {}
+    # The same filter `requalify()` applies: every code is a projection one, so every producer stays reviewable.
+    version_codes = [code for code in report["reason_codes"]
+                     if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
+    assert version_codes == []
+    assert report["producers"] == producers
+
+
+def test_projection_products_record_a_failure_and_never_stop_the_cases(tmp_path, monkeypatch):
+    import requal_projection
+
+    def refused(*args, **kwargs):
+        raise ValueError("REQUALIFY_PROJECTION_CONFIG_CHANGED")
+
+    monkeypatch.setattr(requal_projection, "projection_inputs", refused)
+    fake = SimpleNamespace(diagnostic=lambda error: str(error))
+    state = {"native_input": {"assets": tmp_path, "manifest": {}}, "folder": tmp_path}
+    inputs, products, codes = front.projection_products(fake, state, {"target_path": tmp_path}, {
+        "pack": None, "model_root": tmp_path, "runtime": "EXAMPLE"})
+    assert inputs is None and products is None
+    assert codes == ["projection:REQUALIFY_PROJECTION_INPUTS_UNAVAILABLE", "projection:REQUALIFY_PROJECTION_CONFIG_CHANGED"]
+    # Without a native-input part or projection settings nothing runs.
+    assert front.projection_products(fake, {"native_input": None}, {}, {"pack": None}) == (None, None, [])
+    assert front.projection_products(fake, state, {}, None) == (None, None, [])
+
+
+def test_requalify_stops_on_another_host_interpreter_before_any_cluster_change(tmp_path, monkeypatch):
+    import os
+    import requal_projection
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / "requalify-runtime"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, versions()))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    touched = []
+    monkeypatch.setattr(front, "remove_stale_namespaces", lambda *args: touched.append("stale-namespaces"))
+    monkeypatch.setattr(front, "release_gpu", lambda *args: touched.append("gpu") or ("context", {"GPU-1"}))
+    monkeypatch.setattr(front, "prepare_side", lambda *args, **kwargs: touched.append("prepare"))
+    monkeypatch.setattr(requal_projection, "host_runtime", lambda: "cpython-3.12.99")
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model", requalify=True, preboot=False)
+    assert front.requalify(args) is False
+    result = json.loads((root / "requalify" / "requalify.json").read_bytes())
+    assert result["phase"] == "host-runtime" and result["host_runtime"] == "cpython-3.12.99"
+    assert "REQUALIFY_HOST_RUNTIME_MISMATCH" in result["reason_codes"] and not touched

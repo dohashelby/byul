@@ -58,6 +58,7 @@ from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
+import requal_projection
 import requal_run
 import supply_window
 
@@ -2024,18 +2025,42 @@ def copy_records(state, destination):
     return copies
 
 
-def requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, tag):
-    """Boot one version with the re-qualification overlay, send the fixed cases, tear down, then qualify."""
+def projection_products(stock, state, captured, projection):
+    """REQ-08·09 product executors on the booted stock target (2026-12-08 user decision), before the fixed
+    cases: (inputs, products, codes). A failure is recorded under `projection:` and never stops the cases."""
+    if projection is None or state.get("native_input") is None:
+        return None, None, []
+    try:
+        inputs = requal_projection.projection_inputs(projection["pack"], projection["model_root"],
+                                                     target_path=captured["target_path"], native=state["native_input"],
+                                                     uid=ENGINE_UID)
+    except Exception as error:  # noqa: BLE001 - recorded, the producer cases still run
+        return None, None, ["projection:REQUALIFY_PROJECTION_INPUTS_UNAVAILABLE", "projection:" + stock.diagnostic(error)]
+    try:
+        products = requal_projection.run_products(inputs, captured["environment"], Path(state["folder"]) / "projection-work")
+    except Exception as error:  # noqa: BLE001
+        return inputs, None, ["projection:REQUALIFY_PROJECTION_PRODUCT_FAILED", "projection:" + stock.diagnostic(error)]
+    return inputs, products, [f"projection:{kind}:{code}" for kind, row in products.items() for code in row["codes"]]
+
+
+def requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, tag, *, projection=None):
+    """Boot one version with the re-qualification overlay, send the fixed cases, tear down, then qualify.
+
+    `projection` ({"pack", "model_root", "runtime"}): the REQ-08·09 product executors run on the same boot
+    before the fixed cases; their bundles are written after the GPU is released (`requal_projection`).
+    """
     version = state["release"]["version"]
     report = {"schema": requal_run.VERSION_SCHEMA, **requal_run.LABELS, "note": requal_run.NOTE, "version": version,
               "side": state["side"], "run": state["run"], "phase": "boot", "boot_ready": False, "lifecycle": None,
               "overlay_qualification": None, "lif01_overlay": None, "sup04": None, "overlay_code": None,
               "cases_sent": False, "records": None, "chain_checks": None, "cudagraph_mode": None, "producers": {},
+              "projections": {}, "projection_served_requests": 0,
               "teardown": {"workloads_removed": False, "namespace_cleanup": None, "gpu_idle": False},
               "reason_codes": [], "verdict": "FAILED"}
     codes = report["reason_codes"]
     fixed = requal_run.cases()
     captured, outcomes, log = None, None, None
+    projection_inputs, products = None, None
     started = time.monotonic()
     try:
         print("requalify-start-" + version, flush=True)
@@ -2068,6 +2093,13 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 stock.add_network_policy(kubeconfig, state["run"], name, spec)
         stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
         target = captured["target"]
+        # REQ-08·09 projection products first: the native reader then reads a small journal (its 3 MiB /
+        # 8 MiB bounds), and the fixed cases below are unchanged.
+        report["phase"] = "projection-products"
+        projection_inputs, products, projection_codes = projection_products(stock, state, captured, projection)
+        codes += projection_codes
+        report["projection_served_requests"] = requal_projection.served(products)
+        report["phase"] = "cases"
         # The native-input matrix (REQ-08·09 producer cases) sizes its length challenges from the engine's
         # own input window, read from the captured launch; a target without it stops before any send.
         fixed = requal_run.cases(max_model_len=target["comparison_config"]["launch"]["max_model_len"])
@@ -2114,8 +2146,10 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
             ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
             # The modules this version's own lifecycle composite claims (/37 has no termination member),
             # never the version-agnostic default tables.
+            # The product projection requests the engine served on this boot select request IDs as well.
             checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes,
-                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)))
+                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)),
+                                             extra_served=report["projection_served_requests"])
             checks["codes"] = row_codes + checks["codes"]
             checks["passed"] = not checks["codes"]
             report["chain_checks"] = checks
@@ -2141,6 +2175,22 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 native=native_input, image_sources=sources, review=requal_run.review_codes)
             for key, row in report["producers"].items():
                 codes += [f"{key}:{code}" for code in row.get("review_codes", row.get("codes", []))]
+            if products is not None:
+                # Host only, after the producer bundles: product facts, discriminating controls, one bundle per
+                # projection kind. The review pre-check recomputes every flag (REQ-09 stays refused while a flag
+                # has no GPU fact, 2026-12-08).
+                # Its own guard: a projection-path exception is recorded under `projection:` only, so it never
+                # leaves an unprefixed version code that would withhold the producer bundles written above.
+                try:
+                    report["projections"] = requal_projection.qualify_projections(
+                        output / "projections", products, projection_inputs, engine=environment.engine.name,
+                        version=version, image=image, runtime=projection["runtime"], chain_ok=checks["passed"],
+                        review=requal_projection.review_codes)
+                    for kind, row in report["projections"].items():
+                        codes += [f"projection:{kind}:{code}" for code in row.get("review_codes", row.get("codes", []))]
+                except Exception as error:  # noqa: BLE001 - recorded, the producer bundles stay offered
+                    report["projections"] = {}
+                    codes += ["projection:REQUALIFY_PROJECTION_QUALIFY_FAILED", "projection:" + stock.diagnostic(error)]
         except Exception as error:  # noqa: BLE001
             codes += ["REQUALIFY_QUALIFY_FAILED", stock.diagnostic(error)]
     report["phase"] = "done"
@@ -2178,6 +2228,13 @@ def requalify(args):
         checks = campaign.single_gpu_checks(pack)
         approved, releases = stock.preflight(args.reference)
         stock.require_model(root, args.model_root, approved)
+        # The product raise-site lookup selects its row with the node interpreter: it must be the engine image
+        # interpreter the native-input part uses, checked before any cluster change or GPU cost.
+        result["phase"] = "host-runtime"
+        result["host_runtime"] = requal_projection.host_runtime()
+        if result["host_runtime"] != requal_run.NATIVE_RUNTIME:
+            result["reason_codes"].append("REQUALIFY_HOST_RUNTIME_MISMATCH")
+            raise ValueError("REQUALIFY_HOST_RUNTIME_MISMATCH")
         result["phase"] = "stale-namespaces"
         remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
         result["phase"] = "host"
@@ -2212,7 +2269,9 @@ def requalify(args):
                 continue
             result["phase"] = "version-" + side
             report = requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces,
-                                       _owned_directory(export / side, 0o700), root.name + "-" + side)
+                                       _owned_directory(export / side, 0o700), root.name + "-" + side,
+                                       projection={"pack": pack, "model_root": args.model_root,
+                                                   "runtime": result["host_runtime"]})
             result["versions"][version] = {"side": side, "verdict": report["verdict"],
                                            "reason_codes": report["reason_codes"], "report": f"{side}/requalify-{version}.json",
                                            "gpu_seconds": report["gpu_seconds"]}
@@ -2220,10 +2279,14 @@ def requalify(args):
             # A bundle is offered only when the version itself has no failure outside the producer rows
             # (engine log, cudagraph mode, records, teardown, image): another key's refusal does not block it.
             version_codes = [code for code in report["reason_codes"]
-                             if not code.startswith(tuple(key + ":" for key in requal_run.PRODUCER_KEYS))]
+                             if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
             result["reviewable"][version] = sorted(key for key, row in report["producers"].items()
                                                    if not version_codes and row.get("bundle")
                                                    and row.get("review_codes") == [])
+            # A projection bundle is offered on the same rule, named `projection:<kind>`.
+            result["reviewable"][version] += sorted("projection:" + kind for kind, row in report["projections"].items()
+                                                    if not version_codes and row.get("bundle")
+                                                    and row.get("review_codes") == [])
             failed = not report["boot_ready"] or not report["cases_sent"]
         result["phase"] = "done"
     except Exception as error:  # noqa: BLE001 - the result records where it stopped

@@ -218,3 +218,37 @@ def test_qualification_requires_exact_separate_receipt_and_keeps_whole_scope_fal
         assert result['registered']and not result['whole69_complete']and not result['full_check_scope_qualified']
     else:
         with pytest.raises(ValueError):qualification.status(row['engine'],row['version'],row['image'])
+
+
+def test_candidate_override_reads_only_the_given_files_and_the_default_reads_the_live_registry(tmp_path,monkeypatch):
+    # EXAMPLE-only receipt (2026-12-08 projection review path): `path`/`assets` read a scratch candidate,
+    # the default still reads the module registry. Nothing is written to the live asset folder.
+    live=qualification.REGISTRY.read_bytes()
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
+    proof={'schema':'byul-original-input-rejection-actual-qualification/1','producer':qualification.producer(),
+        'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'image':selected['image'],
+        **{k:True for k in('actual_gpu_source_qualified','source_and_raise_instructions_matched',
+            'current_request_fixture_links_verified','normal_and_two_original_rejections_verified','all_explicit_pairs_verified',
+            'tampered_source_rejected','missing_or_other_site_rejected')},
+        'whole69_complete':False,'full_check_scope_qualified':False}
+    raw=json.dumps(proof).encode();name='EXAMPLE-override-receipt.json';(tmp_path/name).write_bytes(raw)
+    row={k:selected[k]for k in('engine','version','image')}
+    row.update(producer=qualification.producer(),native_capture_dependency=native.producer(),scope=qualification.SCOPE,
+        evidence_file=name,evidence_bytes=len(raw),evidence_sha256=hashlib.sha256(raw).hexdigest(),verified_export_sha256='a'*64)
+    candidate=tmp_path/'EXAMPLE-candidate.json'
+    candidate.write_text(json.dumps({'schema':'guard-original-input-rejection-qualifications/1','qualifications':[row]}))
+    monkeypatch.setattr(qualification.native_input_qualification,'status',lambda *args:{'registered':True})
+    # The override never opens the module paths: point them somewhere that does not exist.
+    monkeypatch.setattr(qualification,'REGISTRY',tmp_path/'EXAMPLE-missing-registry.json')
+    monkeypatch.setattr(qualification,'ASSETS',tmp_path/'EXAMPLE-missing-assets')
+    result=qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path)
+    assert result['registered']and not result['whole69_complete']and not result['full_check_scope_qualified']
+    with pytest.raises(OSError):qualification.status(row['engine'],row['version'],row['image'])
+    empty=tmp_path/'EXAMPLE-empty.json'
+    empty.write_text('{"schema":"guard-original-input-rejection-qualifications/1","qualifications":[]}')
+    monkeypatch.setattr(qualification,'REGISTRY',empty)
+    assert qualification.status(row['engine'],row['version'],row['image'])['registered']is False
+    # The evidence is read from the given folder only.
+    with pytest.raises(OSError):qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path/'EXAMPLE-other')
+    monkeypatch.undo()
+    assert qualification.REGISTRY.read_bytes()==live

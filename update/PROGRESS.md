@@ -1,3 +1,14 @@
+## 2026-12-08 — REQ-08·09 투영 자격을 제품 실행기 경로로 만드는 GPU requalify 준비(결정 2026-12-08, GPU 실행 전 준비 상태)
+
+- 한 일:
+  - `.github/scripts/gpu63/requal_projection.py`(새): 같은 `--requalify` 기동에서 기본 사례 송신 전에 `KubernetesMatrixInputValidationExecutor`로 REQ-09(input-matrix-v1)·REQ-08(reused-token-input-matrix-v1)을 실제 기업 정책값(결정 연쇄, 코드 리터럴 없음)으로 한 번씩 돌린다. `ProductTap`은 원래 함수를 부르고 그 결과 객체를 그대로 돌려주며 끝나면 복원한다(파일 편집 없음). GPU 반납 뒤 노드에서 제품 사실·판별형 음성 대조(REQ-09 원본·지점 변조/누락, REQ-08 같은 fixture 모호성·원본 누락/변조)·투영 번들(`requalify/<side>/projections/<kind>/`)을 만든다. 작업 폴더와 세션 키는 노드에 남고 번들에는 SHA-256만 들어간다.
+  - `campaign_update.py`: 기동 전 노드 인터프리터 관문(`REQUALIFY_HOST_RUNTIME_MISMATCH`), 송신 전 제품 실행, 제품 요청 200 수를 `requal_run.chain_checks(extra_served=)`로 SELECTION 행 수에 더함, GPU 반납 뒤 투영 번들과 검토 사전 확인(`projection:<kind>:` 코드, `reviewable`에 `projection:<kind>`).
+  - `tools/producer_requalification.py`: `review --projection-bundle`. 저장된 boolean을 믿지 않고 lookup 플래그 7개씩을 제품 사실·대조 사실에서 다시 계산하며, 하나라도 근거가 없으면 `QUALIFICATION_PROJECTION_FLAG_UNBACKED:<flag>`로 거부한다. 후보 행은 lookup의 `status(path=, assets=)`(이번에 더한 검토용 인자, 기본 동작 불변)로 scratch 사본에서만 확인한다.
+  - 생산자 신원: `native_input_rejection_qualification`·`reused_input_qualification` 파일이 바뀌어 두 투영 생산자 SHA가 바뀌었다(둘 다 미등록). `native_input`(6e606ecf…)과 stock 생산자(runner_consumption·sampling_limits·v1_kernel_graph)가 digest하는 파일은 건드리지 않았다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR #329 CI로 확인할 시험: `.github/scripts/gpu63/test_requal_projection.py`(새), `test_requal_run.py`(`extra_served`), `test_campaign_update.py`(순서·런타임 관문), `update/tests/test_producer_requalification_projections.py`(새), `test_native_input_rejection.py`·`test_reused_input_matrix.py`(override 경로).
+- 막힌 것: REQ-09는 실제 정책 `max_input_tokens=127`과 엔진 `--max-model-len 4096` 때문에 length 원본 거부가 생기지 않아 `normal_and_two_original_rejections_verified`·`all_explicit_pairs_verified`를 뒷받침할 GPU 사실이 없다. 후보 도구는 REQ-09 행을 거부한다. 사용자 결정 대기(두 번째 기동·창 변경·범위 축소 중 무엇도 하지 않았다).
+- 다음: PR CI 확인 → 0.30.0·0.31.0 `--requalify`(판본당 한 번 기동) → 번들 고정 자료·도출 시험 → REQ-08 행은 CI 도출 출력만 복사해 등록.
+
 ## 2026-12-08 — REQ-19·20 V1 관측기 CAPTURE 지점을 `_capture_cudagraphs`로 옮김(requalify-53e9f1d2cdb9 설치 실패 원인, GPU 재자격 전 준비 상태)
 
 - 원인: requalify-53e9f1d2cdb9 두 판본의 callback 기록에 GAP `ENGINE_CALLBACK_INSTALL_UNAVAILABLE` 한 행이 있었다. `detail_sha256` `947dee47…`은 `vllm.v1.worker.gpu_model_runner`의 SHA-256과 같다. `GPUModelRunner.capture_model`에는 `@instrument(span_name="Capture model")`가 붙어 있다. OpenTelemetry를 import할 수 있으면 클래스 슬롯에 `vllm.tracing.otel`의 `instrument_otel.<locals>.sync_wrapper`가 들어간다. `cache._function`이 이 슬롯을 거부했고, 모듈 단위 전부-아니면-전무 설치라 같은 모듈의 v1 관측 지점과 consumption(`_update_states`·`_sample`) 지점이 모두 빠졌다. `QUALIFICATION_INDEPENDENT_BASIS_MISSING`도 이 결과다. `kernel.steps=0`이라 `independent_recomputation`이 세워지지 않았다.

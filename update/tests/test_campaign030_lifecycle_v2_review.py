@@ -5,17 +5,21 @@
 preboot-88db0972383d, copied to tests/fixtures/vllm-<version>/<path>.txt) and a function-level
 comparison. Here every row is recomputed from the fixture bytes and every claimed comparison is
 checked by AST (docstrings dropped, positions ignored). A module gets a 0.30.0 row only when the
-record decides `row`; `gap` modules keep their 0.31.0 pin, and the V2 observer gets no 0.30.0 pin.
+record decides `row`; `gap` modules keep their 0.31.0 pin, and the V2 observer gets no 0.30.0 pin. The
+V2 observer is instead not selected for the reviewed 0.30.0 runner bytes while the V1 runner is selected
+(adapter table CONSUMPTION_V2_NOT_TARGETS); every other case keeps the install GAP.
 """
 import ast
 import hashlib
 import json
 from pathlib import Path
+from types import CodeType, FunctionType, ModuleType
 
 import pytest
 
 from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
 from guard.adapters import vllm_consumption_v2_callback as v2
+from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.adapters import vllm_lifecycle_profiles as profiles
 from guard.adapters import vllm_lifecycle_release_sensor as release
 from guard.adapters import vllm_lifecycle_sensor as base8
@@ -137,18 +141,24 @@ def test_kv_coordinator_single_type_managers_differ_only_in_the_dcp_keyword():
 def test_rows_enter_only_the_030_composite():
     rows = {m: e['rows']['0.30.0']['sha256'] for m, e in MODULES.items() if e['decision'] == 'row'}
     gaps = {m for m, e in MODULES.items() if e['decision'] == 'gap'}
+    readers = {m: e['rows']['0.30.0']['sha256'] for m, e in MODULES.items() if e['decision'] == 'reader'}
+    assert {e['decision'] for e in MODULES.values()} <= {'row', 'gap', 'reader'}
     assert campaign.RELEASE030_LIFECYCLE_ROWS == rows
-    assert gaps == {'vllm.model_executor.model_loader.default_loader'}
+    # default_loader: a 0.30.0 pin only together with its reader (test_campaign030_default_loader_reader).
+    assert readers == campaign.RELEASE030_LOADER_ROWS and not gaps
+    assert not set(rows) & set(readers)
     assert not set(rows) & set(release.RELEASE_ROWS) and set(rows) <= set(base8.SOURCE_SHA)
     for module, entry in MODULES.items():
         assert base8.SOURCE_SHA[module] == entry['rows']['0.31.0']['sha256']
     table = profiles.source_hashes(campaign.CAMPAIGN_030_PROFILE)
     for module in rows:
         assert table[module] == rows[module]
+    for module in readers:
+        assert table[module] == readers[module]
     for module in gaps:
         assert table[module] == base8.SOURCE_SHA[module]  # 0.31.0 pin kept: unverified on 0.30.0
     # /38 and the standalone /25 are unchanged.
-    assert not set(rows.values()) & set(profiles.source_hashes(campaign.CAMPAIGN_031_PROFILE).values())
+    assert not set({**rows, **readers}.values()) & set(profiles.source_hashes(campaign.CAMPAIGN_031_PROFILE).values())
     assert release.source_rows(base8.SOURCE_SHA) == {**base8.SOURCE_SHA, **release.RELEASE_ROWS}
 
 
@@ -165,3 +175,118 @@ def test_v2_runner_has_no_030_pin():
     # decision-31 image_pin ROWS row of this module (the 0.30.0 bytes) unconditionally.
     scoped = candidate_sources(v2.SOURCES, v2.TARGETS)[v2.RUNNER]
     assert entry['rows']['0.30.0']['sha256'] in scoped
+
+
+# ------------------------------------------------------------------ V2 runner per-version selection (2026-12-08)
+# The V2 consumption observer is selected only for runner bytes matching its own reviewed pins. The adapter
+# table CONSUMPTION_V2_NOT_TARGETS declares the 0.30.0 runner bytes not its target while the V1 runner is
+# selected (VLLM_USE_V2_MODEL_RUNNER=0); everything else keeps ENGINE_CALLBACK_INSTALL_UNAVAILABLE.
+V2_ENV = 'VLLM_USE_V2_MODEL_RUNNER'
+CALLBACK_SECRET = bytes(range(32))
+
+
+def _runner_module(tmp_path, raw, tag):
+    """The runner's two target methods compiled from exact bytes (CPU fake, no vLLM import)."""
+    path = tmp_path / f'model_runner_{tag}.py'
+    path.write_bytes(raw)
+    module = ModuleType(v2.RUNNER)
+    module.__file__ = str(path)
+    codes = {}
+
+    def visit(code):
+        codes[code.co_qualname] = code
+        for child in code.co_consts:
+            if type(child) is CodeType:
+                visit(child)
+    visit(compile(raw, str(path), 'exec', dont_inherit=True, optimize=0))
+    cls = type('GPUModelRunner', (), {'__module__': v2.RUNNER})
+    for point in v2.TARGETS[v2.RUNNER]:
+        setattr(cls, point.split('.')[1], FunctionType(codes[point], vars(module)))
+    module.GPUModelRunner = cls
+    return module
+
+
+def _install(module):
+    rows = []
+    callbacks = sensor.EngineCallbacks('a' * 32, CALLBACK_SECRET, rows.append, context_provider=lambda: {'fixture': True},
+                                       runner_consumption=True)
+    before = dict(vars(module.GPUModelRunner))
+    installed = callbacks.instrument(module)
+    changed = sorted(name for name in ('add_requests', 'sample') if vars(module.GPUModelRunner)[name] is not before[name])
+    return installed, changed, rows
+
+
+def _runner_gaps(rows):
+    detail = hashlib.sha256(v2.RUNNER.encode()).hexdigest()
+    return [row['code'] for row in rows if row.get('phase') == 'GAP' and row.get('detail_sha256') == detail]
+
+
+def test_not_target_table_is_the_reviewed_030_runner_bytes():
+    entry = REVIEW['consumption_v2']
+    table = sensor.CONSUMPTION_V2_NOT_TARGETS
+    assert set(table) == {v2.RUNNER}
+    rows = table[v2.RUNNER]
+    assert set(rows) == {entry['rows']['0.30.0']['sha256']}
+    row = rows[entry['rows']['0.30.0']['sha256']]
+    assert row['version'] == '0.30.0' and row['size'] == entry['rows']['0.30.0']['size']
+    assert row['runner_env'] == (V2_ENV, '0') and V2_ENV + '=0' in entry['runner_path']['selection']
+    assert entry['selection']['table'] == 'guard.adapters.vllm_engine_callback_sensor.CONSUMPTION_V2_NOT_TARGETS'
+    # A declaration is never a pin: the observer's own pins and the 0.31.0 row stay as reviewed.
+    pins = v2.ConsumptionV2Observer.sources[v2.RUNNER]
+    pins = (pins,) if type(pins) is str else pins
+    assert not set(rows) & set(pins) and entry['rows']['0.31.0']['sha256'] in pins
+    # The selection the row relies on: both images parse the variable with maybe_convert_bool ('0' -> False).
+    for version in VERSIONS:
+        text = _raw(version, 'vllm/envs.py').decode('utf-8')
+        assert '"VLLM_USE_V2_MODEL_RUNNER": lambda: maybe_convert_bool(' in text
+        assert 'return bool(int(value))' in text
+
+
+def test_030_runner_is_not_selected_under_the_v1_runner_with_no_gap(tmp_path, monkeypatch):
+    monkeypatch.setenv(V2_ENV, '0')
+    module = _runner_module(tmp_path, _raw('0.30.0', 'vllm/v1/worker/gpu/model_runner.py'), '030')
+    installed, changed, rows = _install(module)
+    assert installed is False and changed == [] and _runner_gaps(rows) == []
+
+
+@pytest.mark.parametrize('value', [None, '1', '', 'true'])
+def test_030_runner_keeps_the_install_gap_when_the_v2_runner_may_run(tmp_path, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv(V2_ENV, raising=False)
+    else:
+        monkeypatch.setenv(V2_ENV, value)
+    module = _runner_module(tmp_path, _raw('0.30.0', 'vllm/v1/worker/gpu/model_runner.py'), '030')
+    installed, changed, rows = _install(module)
+    assert installed is False and changed == []
+    assert _runner_gaps(rows) == ['ENGINE_CALLBACK_INSTALL_UNAVAILABLE']
+
+
+@pytest.mark.parametrize('value', [None, '0', '1'])
+def test_031_runner_pin_is_still_wrapped_whatever_the_runner_selection(tmp_path, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv(V2_ENV, raising=False)
+    else:
+        monkeypatch.setenv(V2_ENV, value)
+    module = _runner_module(tmp_path, _raw('0.31.0', 'vllm/v1/worker/gpu/model_runner.py'), '031')
+    installed, changed, rows = _install(module)
+    assert installed is True and changed == ['add_requests', 'sample'] and _runner_gaps(rows) == []
+
+
+def test_undeclared_runner_bytes_keep_the_install_gap_under_the_v1_runner(tmp_path, monkeypatch):
+    monkeypatch.setenv(V2_ENV, '0')
+    raw = _raw('0.30.0', 'vllm/v1/worker/gpu/model_runner.py') + b'\n'
+    module = _runner_module(tmp_path, raw, 'other')
+    installed, changed, rows = _install(module)
+    assert installed is False and changed == []
+    assert _runner_gaps(rows) == ['ENGINE_CALLBACK_INSTALL_UNAVAILABLE']
+
+
+def test_not_target_applies_only_when_the_observer_pins_do_not_match(tmp_path, monkeypatch):
+    monkeypatch.setenv(V2_ENV, '0')
+    module = _runner_module(tmp_path, _raw('0.30.0', 'vllm/v1/worker/gpu/model_runner.py'), '030')
+    assert sensor.consumption_v2_not_target(module, v2.SOURCES) is True
+    # The scoped variant's sources already match these bytes: it is selected and wraps as before.
+    assert sensor.consumption_v2_not_target(module, candidate_sources(v2.SOURCES, v2.TARGETS)) is False
+    other = ModuleType('vllm.v1.worker.gpu_model_runner')
+    other.__file__ = module.__file__
+    assert sensor.consumption_v2_not_target(other, v2.SOURCES) is False

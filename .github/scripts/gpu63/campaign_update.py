@@ -487,7 +487,10 @@ IMAGE_SOURCE_PATHS = (
     # carried. The /8 pins of default_loader and kv_cache_coordinator are 0.31.0 bytes (verified=false on
     # 0.30.0, no /25 row); the V2 runner and its states are what the runner-consumption V2 observer pins
     # (0.30.0 install gap) and, with qwen2, what the /23 termination member claims on 0.31.0. Reading them
-    # is what a reviewed per-function pin row needs first. Collection only; an absent path reads null.
+    # is what a reviewed per-function pin row needs first (captured by preboot-88db0972383d; reviewed 2026-12-08:
+    # /37 rows, the default_loader 3-value reader, and the V2 runner declared not a target under
+    # VLLM_USE_V2_MODEL_RUNNER=0, update/docs/dev-1/campaign030-lifecycle-v2-review.json). Collection only; an
+    # absent path reads null.
     "vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
     "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py", "vllm/model_executor/models/qwen2.py",
     # SUP-03·SUP-04 surface closure blockers (vllm_code_selection_surface.json, 2026-12-07): the frontend parser

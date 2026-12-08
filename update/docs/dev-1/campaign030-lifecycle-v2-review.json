@@ -74,10 +74,33 @@
         "lifecycle_points": ["DefaultModelLoader.load_weights", "DefaultModelLoader._prepare_weights", "DefaultModelLoader._get_weights_iterator"],
         "base_reads": [],
         "module_code_same": false,
-        "same_functions": [],
-        "different_functions": ["DefaultModelLoader.load_weights", "DefaultModelLoader._prepare_weights", "DefaultModelLoader._get_weights_iterator"],
-        "decision": "gap",
-        "reasoning": "All three wrapped points differ: _prepare_weights returns 3 values on 0.30.0 and 4 (with index_file) on 0.31.0, _get_weights_iterator unpacks 3 vs 4 and adds the mm-encoder-only shard filter, load_weights adds _init_mm_encoder_only_weight_filter. The base reads the preparation fields only from a 4-tuple, so on 0.30.0 they would be empty (same finding as ma6-version-applicability.md 22.2, now on installed bytes). No row: the module stays unverified and unwrapped on 0.30.0 and the requalify code REQUALIFY_LIFECYCLE_MODULE_UNVERIFIED / REQUALIFY_COMPOSED_MODULE_UNVERIFIED for it remains until an observation-meaning review decides how the base should read a 3-tuple (a new base/observer variant, not a pin)."
+        "same_functions": ["DefaultModelLoader.Source", "DefaultModelLoader.get_all_weights", "DefaultModelLoader.download_model"],
+        "different_functions": ["DefaultModelLoader.load_weights", "DefaultModelLoader._prepare_weights", "DefaultModelLoader._get_weights_iterator", "DefaultModelLoader.__init__"],
+        "decision": "reader",
+        "first_review": "2026-12-08 (commit 6c58d8c6): gap. All three wrapped points differ and the base reads the preparation fields only from a 4-tuple, so a plain row would leave them empty on 0.30.0 (ma6-version-applicability.md 22.2).",
+        "observation_review": {
+          "DefaultModelLoader.load_weights": {
+            "reads": "Observer.model_metadata: argument model (args[1] or model=), model_config (args[2] or model_config=), owner fields model, model_config, load_config.load_format, lora_config and speculative_config presence; Observer.weight_frame: the weight-call nonce and argument model reference every weight row links to.",
+            "difference": "0.31.0 only adds self._init_mm_encoder_only_weight_filter(model, model_config) before model.load_weights(...) and the two _encoder_only_* instance fields set by __init__. The signature (self, model, model_config), the @instrument decorator and every field the base reads are the same.",
+            "meaning": "same"
+          },
+          "DefaultModelLoader._prepare_weights": {
+            "reads": "model_name_or_path (args[1] or keyword) and revision (args[3] or keyword) at CALL and RETURN; on RETURN the return value as (hf_folder, hf_weights_files, use_safetensors, index_file): prepared_folder_sha256, normalized_path_sha256/path_count/paths_complete, prepared_use_safetensors, prepared_index_name_sha256.",
+            "difference": "Same parameters and the same body up to the return. 0.30.0 returns (hf_folder, hf_weights_files, use_safetensors); index_file stays a local (SAFE_WEIGHTS_INDEX_NAME, or the mistral consolidated index name) used only for filter_duplicate_safetensors_files. 0.31.0 also returns index_file.",
+            "meaning": "same for folder, files and use_safetensors when the 3-tuple is read position by position; the index name is not returned on 0.30.0, so it stays unobserved (null, which validate_weight_selection already accepts) and is never inferred from the local default."
+          },
+          "DefaultModelLoader._get_weights_iterator": {
+            "reads": "source (args[1] or source=) fields model_or_path and revision; on RETURN whether the result is a generator.",
+            "difference": "0.30.0 unpacks 3 values and has no mm-encoder-only shard filter; 0.31.0 unpacks 4 and, only when load_weights set _encoder_only_lm_prefixes (--mm-encoder-only), filters the safetensors list before the factory call. Source fields, the factory selection and the returned generator expression are the same.",
+            "meaning": "same: the observed fields are the same, and the file list the factory points (weight_utils, /25 0.30.0 row) record is on 0.30.0 always the _prepare_weights list, as on 0.31.0 without --mm-encoder-only."
+          }
+        },
+        "reader": {
+          "rows_constant": "guard.adapters.vllm_campaign_lifecycle_sensor.RELEASE030_LOADER_ROWS",
+          "class": "guard.adapters.vllm_campaign_lifecycle_sensor.PreparedWeights030Observation",
+          "selection": "The /37 composite only. The base Finder instruments default_loader only when its installed bytes hash to the 0.30.0 row (and the code object matches); the reader then maps a returned 3-tuple onto the base's 4-value reading with index_file None, and only when the observer's own verified MODULE entry for default_loader carries that 0.30.0 sha256. Any other return shape or module identity keeps the base reading. The 0.31.0 /8 pin and the /38 composite are unchanged."
+        },
+        "reasoning": "The observation meaning of every field the base reads at the three points is preserved on 0.30.0 except prepared_index_name_sha256, which 0.30.0 never returns and is therefore recorded as unobserved (null) instead of inferred. So default_loader gets a 0.30.0 pin together with a small per-version reader (data row + reader selected by that pin), not a pin alone and not a widened 0.31.0 check. Expected effect: the /37 0.30.0 MODULE row for default_loader becomes verified (REQUALIFY_LIFECYCLE_MODULE_UNVERIFIED / REQUALIFY_COMPOSED_MODULE_UNVERIFIED for it should disappear); not yet measured."
       }
     }
   },
@@ -99,6 +122,13 @@
       "selection": "VllmConfig.use_v2_model_runner returns envs.VLLM_USE_V2_MODEL_RUNNER when set (both images, vllm/config/vllm.py). The stock requalify/campaign target sets VLLM_USE_V2_MODEL_RUNNER=0 (requalify-e2a7f4b60bf7 baseline target.json value_sha256 5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9 = sha256('0')), so both versions run the V1 GPUModelRunner.",
       "observed": "requalify-e2a7f4b60bf7: no guard-vllm-consumption-v2-callback/1 rows on either side; V1 rows GPUModelRunner._update_states 136 and GPUModelRunner._sample 104 on both 0.30.0 and 0.31.0. The V2 module is still imported on both sides (0.31.0 lifecycle MODULE row verified; 0.30.0 callback GAP on import), and only 0.30.0 fails the V2 pin.",
       "consequence": "The 0.30.0 GAP is an install-time refusal on a module whose runner the target never instantiates; it does not hide a V2 consumption observation the campaign needs."
+    },
+    "selection": {
+      "implemented": "2026-12-08",
+      "table": "guard.adapters.vllm_engine_callback_sensor.CONSUMPTION_V2_NOT_TARGETS",
+      "rule": "The V2 consumption observer is selected only for runner bytes that match one of its own reviewed pins (unchanged). A not-target row names installed runner bytes (0.30.0 174c93db..., 103052 bytes) and the runner selection under which the V2 runner is not built (VLLM_USE_V2_MODEL_RUNNER == '0' in the process environment, read-only). When both hold, the observer's two points are left out of the install plan with no GAP row; no pin is added and nothing is wrapped. Any other bytes, or the declared bytes with the variable unset or not '0' (the V2 path may run), keep ENGINE_CALLBACK_INSTALL_UNAVAILABLE. The 0.31.0 pin and the scoped variant (whose sources already match the 0.30.0 bytes) are unaffected because the row applies only when the observer's own pins do not match.",
+      "limitations": "The environment is read when the module is instrumented; a target that flips VLLM_USE_V2_MODEL_RUNNER after import is outside this row. The row says nothing about V2 consumption on 0.30.0; a 0.30.0 V2 observation still needs an observation-meaning review of add_requests/sample (new variant, not a pin).",
+      "chain_checks": "No requal_run change: the 0.30.0 REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE:vllm.v1.worker.gpu.model_runner code disappears only because the sensor no longer writes that GAP under the declared condition; the GAP-to-code rule is unchanged."
     },
     "scoped_variant": "Pre-existing and unchanged: ScopedConsumptionV2Observer (vllm_scoped_consumption_callback) takes candidate_sources(SOURCES, TARGETS), which adds the adapters/assets/vllm_observer_pin_rows.json image_pin row of this module (the 0.30.0 bytes 174c93db..., decision 31, with a 0.30.0 layout) unconditionally. Only the unscoped ConsumptionV2Observer the requalify chain installs lacks the 0.30.0 pin; whether that earlier acceptance should stand given the differing add_requests/sample code is left for the same decision.",
     "reasoning": "Both wrapped functions differ, so no 0.30.0 pin is added (CLAUDE.md section 1). Removing the GAP honestly needs a per-version selection (the V2 observer not selected for the reviewed 0.30.0 runner bytes, or not selected when the target runs V1), which changes the callback sensor code and producer identity: a decision, not a data row."

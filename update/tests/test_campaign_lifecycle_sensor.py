@@ -58,7 +58,7 @@ def test_source_rows_per_version():
         **base8.SOURCE_SHA, **init_member.SOURCE_ADDITIONS, **profiler_member.SOURCE_ADDITIONS,
         **termination_member.SOURCE_ADDITIONS}
     assert profiles.source_hashes(campaign.CAMPAIGN_030_PROFILE) == {
-        **profiles.source_hashes(init_release.PROFILE), **campaign.RELEASE030_LIFECYCLE_ROWS,
+        **profiles.source_hashes(init_release.PROFILE), **campaign.RELEASE030_LIFECYCLE_ROWS, **campaign.RELEASE030_LOADER_ROWS,
         **release_observation.PROFILER_ROWS}
     assert profiles.public_commit(campaign.CAMPAIGN_030_PROFILE) == release.COMMIT
 

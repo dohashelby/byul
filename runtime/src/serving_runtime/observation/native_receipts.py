@@ -513,7 +513,7 @@ class NativeReceiptFeed:
         if (
             score < previous_score
             or score == previous_score
-            and (score != 3 or self._failure_key(entry) in self._saved_failures.get(key, set()))
+            and (score != _FAILURE_SCORE or self._failure_key(entry) in self._saved_failures.get(key, set()))
         ):
             return
         pending_key = (key, self._failure_key(entry) if score == _FAILURE_SCORE else str(score))
@@ -542,7 +542,7 @@ class NativeReceiptFeed:
             if (
                 score < previous
                 or score == previous
-                and (score != 3 or self._failure_key(entry) in self._saved_failures.get(key, set()))
+                and (score != _FAILURE_SCORE or self._failure_key(entry) in self._saved_failures.get(key, set()))
             ):
                 self._pending_history.pop(pending_key, None)
                 continue

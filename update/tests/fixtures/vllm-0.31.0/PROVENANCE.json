@@ -311,7 +311,42 @@
       "bytes": 68382,
       "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
       "provenance": "preboot-0a0c19afa46a candidate/image-sources.json byul-image-sources/1 (python 3.12.3), probe Pod python3 -I -B read of the installed file; export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399"
+    },
+    "vllm/v1/engine/core_client.py.txt": {
+      "source": "vllm/v1/engine/core_client.py",
+      "sha256": "24eecc78e8fc4849d4eac948c7586ee349ebfd503d07e80f05ec6c859da06fdd",
+      "bytes": 83253,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
+    },
+    "vllm/v1/core/kv_cache_coordinator.py.txt": {
+      "source": "vllm/v1/core/kv_cache_coordinator.py",
+      "sha256": "6a1e00227b981a7bb6108a42db0e446c716f789274f40c63eb9a6ce4d699ddcb",
+      "bytes": 45566,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
+    },
+    "vllm/entrypoints/serve/utils/api_utils.py.txt": {
+      "source": "vllm/entrypoints/serve/utils/api_utils.py",
+      "sha256": "ffb5e08c2b6cf6d0402c6ba31d0d05e53eb7e9e8c13b29700e84a4bfada420ba",
+      "bytes": 13706,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
+    },
+    "vllm/model_executor/model_loader/default_loader.py.txt": {
+      "source": "vllm/model_executor/model_loader/default_loader.py",
+      "sha256": "d17ab54969489de2338bea88190b4af78c8a1f66e866796f612ff554eea3cca9",
+      "bytes": 21126,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
+    },
+    "vllm/v1/worker/gpu/model_runner.py.txt": {
+      "source": "vllm/v1/worker/gpu/model_runner.py",
+      "sha256": "725c47114e148ade3a26b4cc9c5f7295588fdd387afc3cb5fdb2d16513a1bb5c",
+      "bytes": 107597,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "provenance": "GPU pre-boot readiness check preboot-88db0972383d (read-only probe Pod; not a run, not evidence) candidate/image-sources.json byul-image-sources/1 (python 3.12.3), read of the installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"
     }
   },
-  "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the files named in docs/dev-1/native-input-031-source-review.json spec are the 0.31.0 sources of the REQ-08 native-input profile row (tools/native_input_profile_row.py derives it; the uvicorn files carry the uvicorn BSD-3-Clause license, uvicorn/LICENSE.md); the other files are the sources of adapters/assets/vllm_requal_observer_pins.json; vllm/v1/worker/gpu_worker.py is the 0.31.0 source of the worker security observer pin (adapters/vllm_worker_security_sensor.py SOURCES), reviewed against 0.30.0 in worker_security_load_model_review.json"
+  "pin_status": "installed image bytes; vllm/entrypoints/openai/chat_completion/protocol.py, vllm/entrypoints/openai/chat_completion/serving.py and vllm/entrypoints/serve/engine/serving.py are the reviewed 0.31.0 REQ-11 consumer contract sources; the files named in adapters/assets/vllm_code_selection_surface.json review.files back the SUP-03/SUP-04 code-selection surface review (serving.py serves both); the files named in adapters/assets/vllm_obs09_030_native_log_review.json files are the 0.31.0 reference side of the OBS-09 0.30.0 native log review; the files named in docs/dev-1/native-input-031-source-review.json spec are the 0.31.0 sources of the REQ-08 native-input profile row (tools/native_input_profile_row.py derives it; the uvicorn files carry the uvicorn BSD-3-Clause license, uvicorn/LICENSE.md); the other files are the sources of adapters/assets/vllm_requal_observer_pins.json; vllm/v1/worker/gpu_worker.py is the 0.31.0 source of the worker security observer pin (adapters/vllm_worker_security_sensor.py SOURCES), reviewed against 0.30.0 in worker_security_load_model_review.json; the files named in docs/dev-1/campaign030-lifecycle-v2-review.json are the 0.31.0 side of the /37 lifecycle-row and V2 runner consumption review"
 }

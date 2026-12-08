@@ -487,7 +487,7 @@ def source_hashes(profile):
     if release_rows.contains(profile):return release_rows.source_rows(profile, sensor.SOURCE_SHA)
     if release_rows.is_composite(profile):return release_rows.campaign_source_rows(profile, sensor.SOURCE_SHA)
     if profile==campaign.CAMPAIGN_030_PROFILE:
-        return {**release_sensor.source_rows(sensor.SOURCE_SHA),**campaign.RELEASE030_INITIALIZATION_ROWS,**campaign.RELEASE030_PROFILER_ROWS}
+        return {**release_sensor.source_rows(sensor.SOURCE_SHA),**campaign.RELEASE030_LIFECYCLE_ROWS,**campaign.RELEASE030_INITIALIZATION_ROWS,**campaign.RELEASE030_PROFILER_ROWS}
     if profile in campaign.PROFILES:
         # The installed base merges each member's additions in configure order.
         return {**sensor.SOURCE_SHA,**init_sensor.SOURCE_ADDITIONS,**profiler_sensor.SOURCE_ADDITIONS,**termination_sensor.SOURCE_ADDITIONS}

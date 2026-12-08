@@ -14,6 +14,9 @@ Profiles (the rendered source fixes the variant):
   release row + /15 profiler with the /30 release rows. The /23 file supplies only
   its checkpoint writer (no termination observation: its rows are 0.31.0 sources).
   Request IDs stay plain SHA-256 like the /25 and /15 paths it combines.
+  RELEASE030_LIFECYCLE_ROWS adds 0.30.0 installed-byte rows for base modules /25 left
+  unreviewed; none of them carries a point of any /37 member (review:
+  docs/dev-1/campaign030-lifecycle-v2-review.json). default_loader keeps its gap.
 - /38 (vLLM 0.31.0): /8 base + /14 initialization + /15 profiler + /23 termination.
 Both variants also carry the REQ-12 output delivery member (`vllm_output_delivery_sensor`,
 OUTPUT_DELIVERY rows, 2026-12-07 user decision): it wraps only output_processor points no other
@@ -48,6 +51,16 @@ RELEASE030_PROFILER_ROWS = {
     'vllm.profiler.wrapper': 'b1d3fff5035031d86ead1925d541cd07f084b6711875b592401b5528e3f730f4',
     'vllm.v1.worker.gpu_worker': '6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347',
     'vllm.entrypoints.serve.profile.api_router': 'b943c3a2201134e2d0b38bfa86d00e8b5685f5be6a54f6c7178dee784c1b78e5',
+}
+# 0.30.0 installed bytes (pre-boot preboot-88db0972383d) of /8 base modules without a /25 row. No /37
+# member wraps a point there; the base reads only KVCacheCoordinator.single_type_managers. Function
+# review: docs/dev-1/campaign030-lifecycle-v2-review.json. default_loader differs in all three base
+# points and keeps the 0.31.0 pin (gap).
+RELEASE030_LIFECYCLE_ROWS = {
+    'vllm.entrypoints.openai.completion.serving': '75d05ddddf303734a078a3e42fcb173fef58ea56da09bc0b5c7525cb9bbbf527',
+    'vllm.entrypoints.serve.utils.api_utils': '555b3a999237e1cd8d6313eb9aaa3f2f4ad8d040bf80563c01557da7a451d1ed',
+    'vllm.v1.engine.core_client': 'fd6ca0cb7499b3086eef2fc57674b7ace56ef1c648f09e92e144b255b79018f8',
+    'vllm.v1.core.kv_cache_coordinator': 'bf342f79f2bc8d6acb69d3becefb334509e84cae888d42bbd421a8dc8ca9eca3',
 }
 # Installed files of each variant (exact adapter bytes) besides the composite itself.
 FILES = {
@@ -127,6 +140,9 @@ def _private_base(profile=None):
     if profile == CAMPAIGN_030_PROFILE:
         release = _load(profile, 'guard_lifecycle_release.py', 'release')
         release.configure(base)
+        if set(RELEASE030_LIFECYCLE_ROWS) - set(base.SOURCE_SHA) or set(RELEASE030_LIFECYCLE_ROWS) & set(release.RELEASE_ROWS):
+            raise ValueError('LIFECYCLE_RELEASE_ROWS_UNAVAILABLE')
+        base.SOURCE_SHA = {**base.SOURCE_SHA, **RELEASE030_LIFECYCLE_ROWS}
         for member, rows, error in ((initialization, RELEASE030_INITIALIZATION_ROWS, 'INITIALIZATION'),
                                     (profiler, RELEASE030_PROFILER_ROWS, 'PROFILER')):
             if set(member.SOURCE_ADDITIONS) != set(rows):

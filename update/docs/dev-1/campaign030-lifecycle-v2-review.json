@@ -1,0 +1,106 @@
+{
+  "schema": "guard-campaign030-lifecycle-v2-review/1",
+  "reviewed_at": "2026-12-08",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "trigger": "requalify-e2a7f4b60bf7 0.30.0 chain checks: REQUALIFY_LIFECYCLE_MODULE_UNVERIFIED for completion.serving, serve.utils.api_utils, default_loader, kv_cache_coordinator, core_client (the /37 composite kept their 0.31.0 /8 pins: /25 has no 0.30.0 row) and REQUALIFY_CALLBACK_GAP_NEW:ENGINE_CALLBACK_INSTALL_UNAVAILABLE whose detail_sha256 4860fc1fcaa805b7703160840c16d6eb148d80b5862754deb7bf5de593c52a5a is sha256('vllm.v1.worker.gpu.model_runner').",
+  "sources": {
+    "0.30.0": {"image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+               "export": "preboot-88db0972383d baseline/image-sources.json byul-image-sources/1 (python 3.12.3)",
+               "export_sha256": "2d97894238fd64757e1f0e11fb4d5fc43301ea7023f88463e6c47dc170846030"},
+    "0.31.0": {"image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+               "export": "preboot-88db0972383d candidate/image-sources.json byul-image-sources/1 (python 3.12.3)",
+               "export_sha256": "b490a1f44f0452b8faa6593475dfe83bc5977f772651554df3a4b89a8f51ce85"}
+  },
+  "method": "Every file is the installed bytes of the export (base64 decoded, sha256 equal to the export's own field), copied to tests/fixtures/vllm-<version>/<path>.txt. tests/test_campaign030_lifecycle_v2_review.py recomputes each row and compares the named functions by ast.dump without attributes after dropping docstrings: same_functions must be equal, different_functions must differ, module_code_same compares the whole module that way.",
+  "lifecycle": {
+    "composite": "vllm-native-lifecycle-metadata/37",
+    "rows_constant": "guard.adapters.vllm_campaign_lifecycle_sensor.RELEASE030_LIFECYCLE_ROWS",
+    "modules": {
+      "vllm.entrypoints.openai.completion.serving": {
+        "path": "vllm/entrypoints/openai/completion/serving.py",
+        "rows": {"0.30.0": {"sha256": "75d05ddddf303734a078a3e42fcb173fef58ea56da09bc0b5c7525cb9bbbf527", "size": 30431},
+                 "0.31.0": {"sha256": "aac889978efb034b95ab81ec59695d83ba7c879ab48cd5be2448c980f109a3bd", "size": 30339}},
+        "lifecycle_points": [],
+        "base_reads": [],
+        "module_code_same": true,
+        "same_functions": [],
+        "different_functions": [],
+        "decision": "row",
+        "reasoning": "No /37 member wraps a point in this module and the base reads no object of it. The two installed files differ only in docstrings and one blank line, so the module code is the same; the row only adds the 0.30.0 file identity to the base's import check."
+      },
+      "vllm.entrypoints.serve.utils.api_utils": {
+        "path": "vllm/entrypoints/serve/utils/api_utils.py",
+        "rows": {"0.30.0": {"sha256": "555b3a999237e1cd8d6313eb9aaa3f2f4ad8d040bf80563c01557da7a451d1ed", "size": 13705},
+                 "0.31.0": {"sha256": "ffb5e08c2b6cf6d0402c6ba31d0d05e53eb7e9e8c13b29700e84a4bfada420ba", "size": 13706}},
+        "lifecycle_points": [],
+        "base_reads": [],
+        "module_code_same": true,
+        "same_functions": [],
+        "different_functions": [],
+        "decision": "row",
+        "reasoning": "Its decorators (with_cancellation, load_aware_call, validate_json_request) build the api_router.create_completion handler the base wraps by name, so their behaviour shapes what the base sees. The two files differ in one docstring period only; module code is the same."
+      },
+      "vllm.v1.engine.core_client": {
+        "path": "vllm/v1/engine/core_client.py",
+        "rows": {"0.30.0": {"sha256": "fd6ca0cb7499b3086eef2fc57674b7ace56ef1c648f09e92e144b255b79018f8", "size": 81200},
+                 "0.31.0": {"sha256": "24eecc78e8fc4849d4eac948c7586ee349ebfd503d07e80f05ec6c859da06fdd", "size": 83253}},
+        "lifecycle_points": [],
+        "base_reads": [],
+        "module_code_same": false,
+        "same_functions": ["EngineCoreClient.abort_requests", "EngineCoreClient.abort_requests_async",
+                           "InprocClient.abort_requests", "SyncMPClient.abort_requests",
+                           "AsyncMPClient.abort_requests_async", "DPLBAsyncMPClient.abort_requests_async"],
+        "different_functions": ["InprocClient.__init__", "InprocClient.shutdown", "MPClient.__init__"],
+        "decision": "row",
+        "reasoning": "No /37 member wraps a point here and the base reads no core_client object. The only path between wrapped points that crosses this module is the abort forward (AsyncLLM.abort -> engine_core.abort_requests_async -> EngineCore.abort_requests); every abort client function is the same code. The 0.31.0 changes (kv-event sources, release_kv_cache_memory, wake_up return value, InprocClient finalizer, ready-response block sizes) are outside every lifecycle observation, so the module identity row does not change any observation meaning."
+      },
+      "vllm.v1.core.kv_cache_coordinator": {
+        "path": "vllm/v1/core/kv_cache_coordinator.py",
+        "rows": {"0.30.0": {"sha256": "bf342f79f2bc8d6acb69d3becefb334509e84cae888d42bbd421a8dc8ca9eca3", "size": 45268},
+                 "0.31.0": {"sha256": "6a1e00227b981a7bb6108a42db0e446c716f789274f40c63eb9a6ce4d699ddcb", "size": 45566}},
+        "lifecycle_points": [],
+        "base_reads": ["KVCacheCoordinator.single_type_managers"],
+        "module_code_same": false,
+        "same_functions": ["KVCacheCoordinator.free", "KVCacheCoordinator.pop_blocks_for_free", "KVCacheCoordinator.get_blocks"],
+        "different_functions": ["KVCacheCoordinator.__init__", "KVCacheCoordinator.get_num_blocks_to_allocate", "HybridKVCacheCoordinator.__init__"],
+        "single_type_managers_assignment": "Same tuple of get_manager_for_kv_cache_spec(...) per kv_cache_group in both; the only difference is the dcp_world_size keyword (0.30.0 dcp_world_size_for_kv_cache_spec(spec, dcp_world_size), 0.31.0 dcp_world_size), which matters only with DCP > 1 and does not change the tuple's length, order or element kind.",
+        "decision": "row",
+        "reasoning": "The base reads coordinator.single_type_managers (vllm_lifecycle_sensor Observer.blocks) and then block_pool and req_to_blocks of each manager (single_type_kv_cache_manager has a /25 0.30.0 row). The assignment builds the same per-group manager tuple; the free / pop_blocks_for_free / get_blocks paths the wrapped KVCacheManager points reach are the same code. Prefill_end and the hybrid DCP/PCP assertions are outside the lifecycle reads."
+      },
+      "vllm.model_executor.model_loader.default_loader": {
+        "path": "vllm/model_executor/model_loader/default_loader.py",
+        "rows": {"0.30.0": {"sha256": "9c9d54b1b650bf5affc924ebb8b8c73711e187ae7486cadd9f737bb1279cc7b8", "size": 18754},
+                 "0.31.0": {"sha256": "d17ab54969489de2338bea88190b4af78c8a1f66e866796f612ff554eea3cca9", "size": 21126}},
+        "lifecycle_points": ["DefaultModelLoader.load_weights", "DefaultModelLoader._prepare_weights", "DefaultModelLoader._get_weights_iterator"],
+        "base_reads": [],
+        "module_code_same": false,
+        "same_functions": [],
+        "different_functions": ["DefaultModelLoader.load_weights", "DefaultModelLoader._prepare_weights", "DefaultModelLoader._get_weights_iterator"],
+        "decision": "gap",
+        "reasoning": "All three wrapped points differ: _prepare_weights returns 3 values on 0.30.0 and 4 (with index_file) on 0.31.0, _get_weights_iterator unpacks 3 vs 4 and adds the mm-encoder-only shard filter, load_weights adds _init_mm_encoder_only_weight_filter. The base reads the preparation fields only from a 4-tuple, so on 0.30.0 they would be empty (same finding as ma6-version-applicability.md 22.2, now on installed bytes). No row: the module stays unverified and unwrapped on 0.30.0 and the requalify code REQUALIFY_LIFECYCLE_MODULE_UNVERIFIED / REQUALIFY_COMPOSED_MODULE_UNVERIFIED for it remains until an observation-meaning review decides how the base should read a 3-tuple (a new base/observer variant, not a pin)."
+      }
+    }
+  },
+  "consumption_v2": {
+    "observer": "guard.adapters.vllm_consumption_v2_callback.ConsumptionV2Observer",
+    "module": "vllm.v1.worker.gpu.model_runner",
+    "path": "vllm/v1/worker/gpu/model_runner.py",
+    "rows": {"0.30.0": {"sha256": "174c93db921c23cf0396eee4764be25b2bd2d4b6a06e9fa41ce3598b884ce8ce", "size": 103052},
+             "0.31.0": {"sha256": "725c47114e148ade3a26b4cc9c5f7295588fdd387afc3cb5fdb2d16513a1bb5c", "size": 107597}},
+    "points": ["GPUModelRunner.add_requests", "GPUModelRunner.sample"],
+    "same_functions": [],
+    "different_functions": ["GPUModelRunner.add_requests", "GPUModelRunner.sample"],
+    "differences": {
+      "GPUModelRunner.add_requests": "0.30.0 calls self.sampler.add_request(req_index, prompt_len, sampling_params); 0.31.0 calls self.sampler.add_request(req_index, sampling_params). The Sampler (gpu/sample/sampler.py) state layout the sample point reads is therefore built differently.",
+      "GPUModelRunner.sample": "0.31.0 applies the grammar bitmask only when logits.shape[0] > 0 (diffusion prefill guard); 0.30.0 applies it whenever grammar_output is set."
+    },
+    "decision": "gap",
+    "runner_path": {
+      "selection": "VllmConfig.use_v2_model_runner returns envs.VLLM_USE_V2_MODEL_RUNNER when set (both images, vllm/config/vllm.py). The stock requalify/campaign target sets VLLM_USE_V2_MODEL_RUNNER=0 (requalify-e2a7f4b60bf7 baseline target.json value_sha256 5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9 = sha256('0')), so both versions run the V1 GPUModelRunner.",
+      "observed": "requalify-e2a7f4b60bf7: no guard-vllm-consumption-v2-callback/1 rows on either side; V1 rows GPUModelRunner._update_states 136 and GPUModelRunner._sample 104 on both 0.30.0 and 0.31.0. The V2 module is still imported on both sides (0.31.0 lifecycle MODULE row verified; 0.30.0 callback GAP on import), and only 0.30.0 fails the V2 pin.",
+      "consequence": "The 0.30.0 GAP is an install-time refusal on a module whose runner the target never instantiates; it does not hide a V2 consumption observation the campaign needs."
+    },
+    "scoped_variant": "Pre-existing and unchanged: ScopedConsumptionV2Observer (vllm_scoped_consumption_callback) takes candidate_sources(SOURCES, TARGETS), which adds the adapters/assets/vllm_observer_pin_rows.json image_pin row of this module (the 0.30.0 bytes 174c93db..., decision 31, with a 0.30.0 layout) unconditionally. Only the unscoped ConsumptionV2Observer the requalify chain installs lacks the 0.30.0 pin; whether that earlier acceptance should stand given the differing add_requests/sample code is left for the same decision.",
+    "reasoning": "Both wrapped functions differ, so no 0.30.0 pin is added (CLAUDE.md section 1). Removing the GAP honestly needs a per-version selection (the V2 observer not selected for the reviewed 0.30.0 runner bytes, or not selected when the target runs V1), which changes the callback sensor code and producer identity: a decision, not a data row."
+  }
+}

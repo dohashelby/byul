@@ -33,7 +33,7 @@
       ],
       "contract_sha256": "db9a4969aad6e704a7f6923da2ca2c3f37412b21794bebc73e47942144564173",
       "review_record": "vllm_obs09_030_native_log_review.json",
-      "review_record_sha256": "d3d9a188c79c4a1a458c61e3b809abb66b6c4967f105075b073cc7c712f246d7"
+      "review_record_sha256": "d5cdc78ffa6036b5a76d7261e9e53f7858c628d25d48a571c045bcfff376d695"
     }
   ]
 }

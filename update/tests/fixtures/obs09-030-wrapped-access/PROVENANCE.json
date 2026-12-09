@@ -1,0 +1,22 @@
+{
+  "schema": "guard-fixture-provenance/1",
+  "note": "Exact bytes (sed -n line ranges, no edits) of two raw engine startup logs read with kubectl logs --timestamps in one AWS TP2 provider run (2026-11-25, req13-sequential-execution). The baseline engine ran the reviewed 0.30.0 image and the candidate engine the reviewed 0.31.0 image. Each file's own startup-receipt.json records the whole-log SHA-256 below. These are measured lines of a stock engine, not OBS-09 trial lines; the OBS-09 export keeps no raw lines (projection only).",
+  "files": {
+    "vllm-0.30.0-startup-lines.txt": {
+      "sha256": "6a08965b85fc0b6f35050b2845c2e06a6a8a4ba6688f5577b78cb4a408115af1",
+      "bytes": 744,
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "version": "0.30.0",
+      "source": "Desktop/Buyl/byul-not-run-init-and-copy-20261119.YHGlp6/req13-sequential-execution.rYdayW/provider-run.hcUQEK/verified-export/export/baseline/startup.log lines 104-110",
+      "source_sha256": "53c994c6cafbd816abaaff35765a97eb071f4c81cb1b1372f68c09e570cbe77b"
+    },
+    "vllm-0.31.0-startup-lines.txt": {
+      "sha256": "7f6304c264397dcb1cbd43099fdd75dfe3fbcabf7f0f1c1d974b98f4314fb281",
+      "bytes": 654,
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "version": "0.31.0",
+      "source": "Desktop/Buyl/byul-not-run-init-and-copy-20261119.YHGlp6/req13-sequential-execution.rYdayW/provider-run.hcUQEK/verified-export/export/candidate/startup.log lines 105-111",
+      "source_sha256": "45f2a93cf1a59f9dcd5629b5c3956a608cfe48137559c80bc54a596c12718bb5"
+    }
+  }
+}

@@ -46,6 +46,13 @@ _LOG_SOURCE_PINS = frozenset({(_LOGGER_SHA, _FORMATTER_SHA),
      "6f7dadd9d442a3edc291fef0bb9f41254e028214e148e600893ed96829fb0bd6"),
     ("17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
      "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c")})
+# Reviewed stream-wrapper profiles by (logger, formatter) pin: the process whose wrapper prefixes
+# every physical stdout line, so its uvicorn access lines are reviewed non-event lines (OBS-09 0.30.0,
+# adapters/assets/vllm_obs09_030_native_log_review.json "non_event_lines"; raw lines in
+# tests/fixtures/obs09-030-wrapped-access). Pairs whose formatter writes the prefix itself are absent.
+_WRAPPED_ACCESS_PROCESS = {
+    ("17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+     "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c"): "APIServer"}
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 REQUEST_LOGGING_SCHEMA = "guard-request-logging/1"
 
@@ -252,6 +259,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                        if supported else DEFAULT_REQUEST_LOGGER_LINE)
         if type(logger_line) is not int or not 0 < logger_line < 100000:
             supported, logger_line = False, DEFAULT_REQUEST_LOGGER_LINE
+        access_process = (_WRAPPED_ACCESS_PROCESS.get((contract.get("logger_sha256"), contract.get("formatter_sha256")))
+                          if supported else None)
         before_identity = self._snapshot(ctx, launch, deadline) if supported else None
         verified = bool(before_identity)
         # The gap text stays the one the predicate projection admits (its closed initial-gap set);
@@ -325,7 +334,8 @@ class LogIntegrityExecutor(HttpCheckExecutor):
         gaps_before_analysis = list(gaps)
         analysis = analyze_integrity_capture(capture, trials, before_identity, after_identity,
                                              initial_gaps=gaps, max_events=self.cfg.get("max_events", 128),
-                                             request_logger_line=logger_line)
+                                             request_logger_line=logger_line,
+                                             wrapped_access_process=access_process)
         collection, stable = analysis["collection"], analysis["stable"]
         violations, gaps, reached = analysis["violations"], analysis["gaps"], analysis["reached"]
         fields_preserved, boundaries = analysis["fields_preserved"], analysis["boundaries"]
@@ -344,7 +354,7 @@ class LogIntegrityExecutor(HttpCheckExecutor):
                 gaps.append("reference HTML event mapping could not be verified")
             sample = project_native(capture, trials, before_identity, after_identity,
                 initial_gaps=gaps_before_analysis, max_events=self.cfg.get("max_events", 128), analysis=analysis,
-                request_logger_line=logger_line)
+                request_logger_line=logger_line, wrapped_access_process=access_process)
             replay = analyze_integrity_capture(sample["capture"], sample["trials"],
                 sample["source_identity_before"], sample["source_identity_after"],
                 initial_gaps=sample["replay_initial_gaps"], max_events=sample["max_events"],

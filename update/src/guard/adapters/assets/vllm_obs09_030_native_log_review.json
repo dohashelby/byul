@@ -937,6 +937,19 @@
       "reasoning": "0.31.0 only. Stores (process_name, os.getpid()) for the record factory."
     }
   ],
+  "non_event_lines": {
+    "added_at": "2026-12-08",
+    "class": "wrapped-uvicorn-access",
+    "process": "APIServer",
+    "observed": "Measured, not inferred: in one AWS TP2 provider run (2026-11-25, req13-sequential-execution) the same kubectl logs --timestamps capture of the 0.30.0 engine (image 5f5e5352) wrote '(APIServer pid=1) INFO:     10.244.0.222:57138 - \"GET /health HTTP/1.1\" 200 OK', and of the 0.31.0 engine (image a4a4c04) the same access line without the prefix. Exact lines: tests/fixtures/obs09-030-wrapped-access (PROVENANCE.json names the source logs and their startup-receipt SHA-256).",
+    "mechanism": "difference above: _add_prefix (system-utils-add-prefix) prefixes every physical line written to the wrapped stream, so uvicorn's own access logger (not a 'vllm' logger, not the reviewed formatter) also gets '(APIServer pid=<os.getpid()>) '.",
+    "accepted_grammar": "Docker/CRI timestamp, then '(APIServer pid=<pid>) INFO:     <IPv4>:<port> - \"<GET|POST> </health|/v1/models|/v1/completions> HTTP/1.1\" <3-digit status> <reason words>' as the whole physical line (no CR), carrying no trial marker, with <pid> equal to the pid of a parsed native APIServer event of the same capture (log_integrity_parser._WRAPPED_ACCESS, wrapped_access_process).",
+    "kept_as_gaps": "Every other '('-prefixed unparsed line (for example uvicorn 'Started server process', other paths, other processes, other pids), any line containing a trial request ID, and any line without a timestamp stay 'trial/native-looking physical line has an unsupported prefix'.",
+    "judgment": "non_affecting",
+    "reasoning": "The access line is written by a different logger than the request logger, holds no request ID or body text (only peer address, fixed method, fixed path and status) and never becomes a native event, so accepting it changes no trusted field and no event boundary. The 0.31.0 unprefixed line of the same class is already an ignored other-format line without a gap; this keeps the 0.30.0 wrapper form of the same line equal to it. The /health form is measured; /v1/models and /v1/completions are the fixed paths of the OBS-09 window (byte lengths of the 15th campaign 0.30.0 capture: 110-byte and 119-byte unparsed lines are consistent with this grammar for /v1/models and /v1/completions respectively), not separately measured raw 0.30.0 lines.",
+    "meaning_holds": true,
+    "open": "Confirm on the next GPU campaign that the 0.30.0 OBS-09 capture has parser_gaps=[] and the same ignored_other_format_lines count."
+  },
   "process_field": {
     "0.31.0": "Formatter field: _FORMAT '(%(vllm_process_name)s pid=%(process)d) ' with vllm_process_name from _VllmLogRecordFactory / set_vllm_process_name('APIServer') (decorate_logs in run_server).",
     "0.30.0": "Stream prefix: decorate_logs('APIServer') in run_server wraps sys.stdout.write with _add_prefix, which writes '(APIServer pid=<os.getpid()>) ' at the start of every physical line of the stream the 'vllm' handler writes to.",

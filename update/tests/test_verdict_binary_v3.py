@@ -520,19 +520,53 @@ def test_integrity_rejects_not_run_v3_pass_without_its_tag(tmp_path):
 
 # --- 13: update acceptance ---------------------------------------------------------------------------
 
-def test_v3_acceptance_has_no_unproven_rejection_but_gate_blocks_stay_incomplete(tmp_path):
+def test_v3_acceptance_follows_the_verdict_and_keeps_gate_blocks_as_notes(tmp_path):
+    # 2026-12-09 user answer (b): binary-v3 approval is complete when there is no FAIL; PASS-gate and
+    # collection incompleteness stay visible as notes and reason tags but no longer block acceptance.
     from guard.update_acceptance import assess_update
 
     result = assess_update(*build_pure_update_case(mutate_evidence=_uncollect, verdict_mode=V3))
     assert result["evidence_contract_valid"] is True, result["problems"]
-    assert result["accepted"] is False
+    assert result["acceptance_basis"] == "binary-v3-verdict"
+    assert result["accepted"] is True, result["problems"]
+    assert result["problems"] == [] and result["verdict_failures"] == []
     assert not any("security PASS or a confirmed violation is required" in p for p in result["problems"])
-    assert any("incomplete normal control/challenges/observations" in p for p in result["problems"])
-    for row in result["checks"].values():
+    assert any("incomplete normal control/challenges/observations" in note for note in result["evidence_notes"])
+    assert all(note.split("/", 1)[1].startswith("candidate:") for note in result["evidence_notes"])
+    tagged = {(item["check_id"], item["side"]): item["security_reason_tags"]
+              for item in result["pass_with_reason_tags"]}
+    assert set(tagged) == {(cid, "candidate") for cid in result["checks"]}
+    for cid, row in result["checks"].items():
         assert row["comparison"] == "NO_CHANGE"
         assert row["comparison_reasons"] == [CANDIDATE_PASS_UNVERIFIED]
         assert row["candidate"]["actual"] == {"security": "PASS"}
         assert "INSUFFICIENT_EVIDENCE" in row["candidate"]["security_reason_tags"]
+        assert tagged[cid, "candidate"] == row["candidate"]["security_reason_tags"]
+        assert row["candidate"]["pass_gate_blocks"] or row["candidate"]["collection_blocks"]
+
+
+def test_v3_acceptance_clean_pass_is_accepted_without_notes(tmp_path):
+    from guard.update_acceptance import assess_update
+
+    result = assess_update(*build_pure_update_case(verdict_mode=V3))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    assert result["accepted"] is True, result["problems"]
+    assert result["verdict_failures"] == [] and result["pass_with_reason_tags"] == []
+    assert result["evidence_notes"] == []
+    assert result["version_upgrade_verified"] is True
+
+
+def test_v2_acceptance_keeps_gate_blocks_as_blockers(tmp_path):
+    # binary-v2 objects keep the evidence-completeness rule and output shape unchanged.
+    from guard.update_acceptance import assess_update
+
+    result = assess_update(*build_pure_update_case(mutate_evidence=_uncollect, verdict_mode=V2))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    assert result["accepted"] is False
+    assert any("incomplete normal control/challenges/observations" in p for p in result["problems"])
+    assert any("security PASS or a confirmed violation is required" in p for p in result["problems"])
+    assert not {"acceptance_basis", "verdict_failures", "pass_with_reason_tags", "evidence_notes"} & set(result)
+    assert any("Accepted evidence can contain FAIL/STILL_FAILING" in note for note in result["limitations"])
 
 
 def test_v3_acceptance_confirmed_high_violation_is_a_regression(tmp_path):
@@ -540,10 +574,20 @@ def test_v3_acceptance_confirmed_high_violation_is_a_regression(tmp_path):
 
     result = assess_update(*build_pure_update_case(candidate_fail=True, verdict_mode=V3))
     assert result["evidence_contract_valid"] is True, result["problems"]
+    high = [cid for cid in result["checks"] if PACK.checks[cid].impact == "HIGH"]
+    assert high
     for cid, row in result["checks"].items():
         if PACK.checks[cid].impact == "HIGH":
             assert row["comparison"] == "REGRESSED"
             assert row["candidate"]["actual"] == {"security": "FAIL"}
+    # 2026-12-09 user answer (b): a binary-v3 FAIL (HIGH confirmed violation) blocks approval.
+    assert result["accepted"] is False and result["version_upgrade_verified"] is False
+    assert result["verdict_failures"] == [
+        f"{cid}/candidate: binary-v3 FAIL (HIGH confirmed violation) blocks approval" for cid in high]
+    assert all(failure in result["problems"] for failure in result["verdict_failures"])
+    # MEDIUM/LOW confirmed violations are PASS and stay visible with their reason tags.
+    for item in result["pass_with_reason_tags"]:
+        assert PACK.checks[item["check_id"]].impact != "HIGH" or item["side"] == "baseline"
 
 
 def test_v3_acceptance_detects_a_forged_pass_reason(tmp_path):

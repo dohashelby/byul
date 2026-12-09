@@ -120,9 +120,18 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
     prevents trial acceptance, even where an independently established FAIL is
     correctly retained. Profile diagnostics retain NOT_COMPARABLE and can have
     a valid evidence contract, but never count as accepted image-update trials.
+    binary-v3 reports (2026-12-09 user answer (b)) follow the verdict: any side with a
+    FAIL blocks acceptance; PASS-gate/collection incompleteness is reported in
+    ``evidence_notes`` and PASS reason tags in ``pass_with_reason_tags`` without
+    blocking. Contract, cleanup, abort, PLAN and comparability problems still block.
+    Earlier verdict versions keep the evidence-completeness rule above.
     No input object or policy value is changed.
     """
     contract_problems, incomplete, comparison_problems = [], [], []
+    # binary-v3 only (2026-12-09 user answer (b)): approval follows the verdict. A FAIL (always a
+    # HIGH confirmed violation) blocks; PASS-gate/coverage incompleteness stays visible as notes.
+    v3 = False
+    verdict_failures, pass_with_reason_tags, evidence_notes = [], [], []
     checks, refs, identities = {}, {}, {}
     kind = None
     official = report.get("official") if isinstance(report, dict) else None
@@ -418,15 +427,24 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     contract_problems.append(f"{cid}/{side}: RES verification level differs from original evidence/conditions")
                 if result.data_origin != weakest_origin([evd.data_origin, policy.data_origin, plan.data_origin]):
                     contract_problems.append(f"{cid}/{side}: RES origin differs from original inputs")
+                # binary-v3 (2026-12-09 user answer (b)): evidence incompleteness is kept as
+                # informational notes and reason tags, never as an acceptance blocker.
+                gate_notes = incomplete if not v3 else evidence_notes
                 if blocks:
-                    incomplete.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
+                    gate_notes.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
                 if coverage_blocks:
-                    incomplete.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
+                    gate_notes.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
                 if v3:
-                    # binary-v3 (2026-12-09): every FAIL is a confirmed violation, so there is no
-                    # unproven FAIL to reject. The PASS-gate and coverage blocks above still leave the
-                    # trial incomplete: acceptance means complete evidence, not a verdict.
-                    pass
+                    # Every binary-v3 FAIL is a HIGH confirmed violation (the validator rejects any
+                    # other), so any side with a FAIL blocks approval.
+                    if result.verdicts.security == Verdict.FAIL:
+                        verdict_failures.append(
+                            f"{cid}/{side}: binary-v3 FAIL (HIGH confirmed violation) blocks approval")
+                    elif result.security_reason_tags:
+                        pass_with_reason_tags.append({
+                            "check_id": cid, "side": side,
+                            "security_reason_tags": [tag.value for tag in result.security_reason_tags],
+                        })
                 elif v2:
                     # An unproven FAIL (no CONFIRMED_VIOLATION) is never accepted.
                     if not proven(result.verdicts.security, result.security_failure_tags):
@@ -473,19 +491,47 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 comparison_problems.append(f"{cid}: NOT_COMPARABLE execution conditions: {differences}")
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         contract_problems.append(f"saved update contract invalid: {exc}")
-    problems = [*contract_problems, *incomplete, *comparison_problems]
+    problems = [*contract_problems, *incomplete, *verdict_failures, *comparison_problems]
     if diagnostic:
         problems.append("profile diagnostic only; this is not an accepted image-update trial")
+    common_limitations = [
+        "This audits original saved evidence; it does not execute an engine or authenticate source claims.",
+        "The caller must independently verify stored pack/artifact bytes and actual target identity.",
+        "MEASURED/COMPLETED and process exit 0 alone never establish trial acceptance.",
+    ]
+    if not v3:
+        return {"schema": "guard-update-acceptance/2", "accepted": not problems, "diagnostic": diagnostic,
+                "evidence_contract_valid": not contract_problems,
+                "comparison_kind": kind, "version_upgrade_verified": not problems and kind == "version-upgrade",
+                "checks": checks, "identities": identities, "refs": refs,
+                "official": official, "policy_status": policy_status, "pack_review_status": review_status,
+                "problems": problems, "limitations": [
+                    *common_limitations,
+                    "Acceptance requires concrete security/function results; performance is not accepted here.",
+                    "Declared GPU conditions are not observed device identities.",
+                    "Accepted evidence can contain FAIL/STILL_FAILING; acceptance is not a release approval.",
+                ]}
+    # binary-v3 (2026-12-09 user answer (b)): same schema and fields plus informational lists.
     return {"schema": "guard-update-acceptance/2", "accepted": not problems, "diagnostic": diagnostic,
+            "acceptance_basis": "binary-v3-verdict",
             "evidence_contract_valid": not contract_problems,
             "comparison_kind": kind, "version_upgrade_verified": not problems and kind == "version-upgrade",
             "checks": checks, "identities": identities, "refs": refs,
             "official": official, "policy_status": policy_status, "pack_review_status": review_status,
-            "problems": problems, "limitations": [
-                "This audits original saved evidence; it does not execute an engine or authenticate source claims.",
-                "The caller must independently verify stored pack/artifact bytes and actual target identity.",
-                "MEASURED/COMPLETED and process exit 0 alone never establish trial acceptance.",
-                "Acceptance requires concrete security/function results; performance is not accepted here.",
+            "problems": problems,
+            "verdict_failures": verdict_failures,
+            "pass_with_reason_tags": pass_with_reason_tags,
+            "evidence_notes": evidence_notes,
+            "limitations": [
+                *common_limitations,
+                "binary-v3 acceptance follows the verdict: any side with a FAIL (always a HIGH-impact confirmed "
+                "violation) blocks it; contract, cleanup, abort, PLAN and comparability problems still block; "
+                "performance is not accepted here.",
+                "PASS with reason tags (pass_with_reason_tags) means no violation was observed, not that "
+                "the check was proven; incomplete PASS-gate/collection coverage is listed in evidence_notes "
+                "and does not block acceptance.",
+                "MEDIUM/LOW confirmed violations are PASS with a CONFIRMED_VIOLATION reason tag and are "
+                "listed in pass_with_reason_tags.",
                 "Declared GPU conditions are not observed device identities.",
-                "Accepted evidence can contain FAIL/STILL_FAILING; acceptance is not a release approval.",
+                "Accepted evidence is not a release approval.",
             ]}

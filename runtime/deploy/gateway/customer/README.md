@@ -65,6 +65,16 @@ kubectl --context "$BYUL_CONTEXT" apply -f /secure/customer-gateway.yaml &&
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway
 ```
 
+제품 엔진에 `install-byul-audit` 오버레이가 있는 설치·갱신에서는 위 렌더 뒤 `apply` 대신 다음 명령을 사용합니다. 동결 원장으로부터 준비한 릴리스 JSON에 `deployment`, `container`, `image`(digest 고정 OCI 참조), `image_id`(리허설에서 확인한 CRI digest), `wheel_sha256`을 지정합니다. 미리 엔진 노드에서 승인 이미지를 사용할 수 있어야 합니다.
+
+```sh
+python3 -B deploy/install/refresh_engine_audit.py \
+  --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" \
+  --release "$BYUL_ENGINE_AUDIT_RELEASE" --gateway-manifest "$BYUL_GATEWAY_MANIFEST" --apply
+```
+
+기본 실행은 API 서버 dry-run입니다. `--apply`는 기존 감사 initContainer와 엔진 wheel 고정값을 Kubernetes에서 갱신합니다. 현재 Deployment가 소유한 모든 Ready Pod에서 CRI 이미지 ID와 initContainer가 설치한 wheel의 종료 메시지를 확인한 뒤 Gateway 매니페스트를 적용합니다. 값이 없거나 다르면 종료 1입니다. 기존 오버레이가 없거나 LAB 오버레이가 남아 있으면 갱신을 시작하기 전에 중지합니다. 엔진 rollout 뒤 검증이 실패하면 Gateway 적용은 보류되며 엔진은 승인한 원복 절차로 확인합니다.
+
 생성된 ConfigMap은 두 설정 파일의 해시로 이름을 고정합니다. 파일을 다시 렌더링하면 새 ConfigMap을 참조하고 Gateway를 한 복제본으로 교체합니다. 인증서 회전도 승인된 재시작이 필요합니다. 지정한 클라이언트 Pod에서 인증서를 검증하는 HTTPS 연결과 정상 추론을 확인합니다. 운영자는 로컬 18080에서 별도 조회 경로를 열어 같은 요청 ID의 판정과 처리 엔진을 확인합니다. 이 터널은 Gateway가 재시작한 뒤 다시 연결합니다.
 
 ```sh

@@ -703,11 +703,11 @@ class Agent:
             "evidence_sha256": [],
             "dry_run": not self.config.execute,
         }
+        running = False
         try:
             before, intent = self.current()
             report["before"] = self.validate(op, before, intent)
             payload = op["payload"]
-            running = False
 
             def guard():
                 nonlocal running
@@ -750,8 +750,17 @@ class Agent:
             report["code"] = str(error)
             if error.reason_code:
                 report["reason_code"] = error.reason_code
+        except bundle_tools.StatusUnavailable:
+            report.update(state="unknown", code="STATUS_UNKNOWN", reason_code="STATUS_UNREACHABLE")
         except Exception:
-            pass
+            report.update(
+                state="unknown" if running else "failed",
+                code="STATUS_UNKNOWN" if running else "EXECUTION_FAILED",
+            )
+        if running and not report["steps"]:
+            report["steps"] = [
+                {"stage": stage, "state": "passed"} for stage in ("validation", "render", "dry-run")
+            ] + [{"stage": stage, "state": "unknown"} for stage in ("apply", "verify")]
         if not report["steps"]:
             report["steps"] = [{"stage": "validation", "state": "failed"}] + [
                 {"stage": stage, "state": "skipped"} for stage in ("render", "dry-run", "apply", "verify")

@@ -57,6 +57,34 @@ class AgentTest(unittest.TestCase):
         self.before = {"bundle_id": "old", "approval": "verified", "policy_id": None, "mode": None, "spec_sha256": None}
         self.intent = parse_intent(intent_document())
 
+    def test_sync_reports_unavailable_status_without_exposing_exception_details(self):
+        op = operation("enforcement.apply")
+        with patch.object(self.agent, "current", side_effect=StatusUnavailable("private fixture detail")):
+            report = self.agent.process(op)
+        self.assertEqual((report["state"], report["code"], report.get("reason_code")),
+                         ("unknown", "STATUS_UNKNOWN", "STATUS_UNREACHABLE"))
+        self.assertNotIn("private fixture detail", json.dumps(report))
+        self.client.request.assert_called_once_with(f"/{op['id']}/result", report)
+
+    def test_sync_reports_unexpected_failure_after_entering_apply(self):
+        op = operation("enforcement.apply")
+        op["payload"]["components"] = ["tetragon"]
+        self.agent.config = replace(self.agent.config, execute=True)
+
+        def fail_after_guard(*args, before_apply, **kwargs):
+            before_apply()
+            raise RuntimeError("private fixture detail")
+
+        with (
+            patch.object(self.agent, "current", return_value=(self.before, self.intent)),
+            patch.object(self.agent, "validate", return_value=self.before),
+            patch("serving_runtime.enforcement.sync.sync", side_effect=fail_after_guard),
+        ):
+            report = self.agent.process(op)
+        self.assertEqual((report["state"], report["code"]), ("unknown", "STATUS_UNKNOWN"))
+        self.assertNotIn("private fixture detail", json.dumps(report))
+        self.assertEqual(self.client.request.call_count, 2)
+
     def test_sync_inference_rejects_unsafe_token_env_before_dispatch(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

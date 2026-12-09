@@ -18,6 +18,31 @@ def _iso(base: datetime, offset_s: float) -> str:
 
 
 class IncidentCliTests(unittest.TestCase):
+    def test_operator_event_retains_clock_with_no_gateway_requests_in_window(self):
+        from serving_runtime.observation.request_attribution import attribute_incident_window
+        from tests.test_plugin_attribution import _tetragon_event
+
+        base = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc)
+        event = _tetragon_event(base, event_key="a" * 64, at_s=4.0, pid=100, tid=100)
+        event.update(kind="process_exec", event_type="process_exec")
+        event["identity"]["clock_sample_resolution"] = {"derivation": "direct"}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            gateway = root / "gateway_records.jsonl"
+            gateway.touch()
+            observation = root / "tetragon.jsonl"
+            observation.write_text(json.dumps(event) + "\n")
+            result = attribute_incident_window(
+                gateway_records_path=gateway, engine_audit_path=None, observation_records_path=observation,
+                start_at=_iso(base, 0), end_at=_iso(base, 8),
+            )
+        request = result["events"][0]["request_attribution"]["request"]
+        self.assertEqual(result["gateway_coverage"]["record_count"], 0)
+        self.assertEqual(request["clock"]["state"], "bounded")
+        self.assertEqual(request["state"], "unknown")
+        self.assertEqual(request["reason"], "no_qualified_gateway_intervals")
+        self.assertEqual(request["candidate_count"], 0)
+
     def test_incident_stage_latency_cli_reads_rotated_logs_and_auto_loads_clock_sample(self) -> None:
         base = datetime(2026, 12, 2, 13, 0, 0, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as tmpdir:

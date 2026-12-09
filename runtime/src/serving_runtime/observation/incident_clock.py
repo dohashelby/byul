@@ -167,6 +167,8 @@ def keep_scoped_event_clocks(rows: list[dict[str, Any]], session: str | None) ->
     for row in rows:
         identity = row.get("identity")
         sample = identity.get("clock_sample") if isinstance(identity, dict) else None
+        # With no Gateway session in the query, a collected same-node sample
+        # still describes the event clock. No Gateway interval can join it.
         if isinstance(sample, dict) and (sample.get("node") != identity.get("node")
-                or sample.get("gateway_observation_session_id") != session):
+                or (session is not None and sample.get("gateway_observation_session_id") != session)):
             row["identity"] = {key: value for key, value in identity.items() if key != "clock_sample"}

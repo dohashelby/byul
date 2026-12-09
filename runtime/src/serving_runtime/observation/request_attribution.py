@@ -370,7 +370,7 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
         "gateway_latest_at": latest.isoformat(),
         "gateway_observation_session_id": measured_session,
     }
-    if sample.get("derivation") in ("intersection", "bridged"):
+    if sample.get("derivation") in ("direct", "intersection", "bridged"):
         request["clock_derivation"] = sample["derivation"]
     same_session = [interval for interval in same_pod if interval[-1] == measured_session]
     counts["same_session_count"] = len(same_session)
@@ -765,12 +765,6 @@ def attribute_incident_window(
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
     )
-    if clock_window is None:
-        for event in projected:
-            attribution = event.get("request_attribution")
-            request = attribution.get("request") if isinstance(attribution, dict) else None
-            if isinstance(request, dict) and (request.get("exclusivity") or {}).get("state") == "sole_in_flight":
-                request["exclusivity"] = {"state": "unknown", "reasons": ["incident_clock_unbounded"]}
     return {
         "window": {
             "start_at": gw_start.isoformat(),

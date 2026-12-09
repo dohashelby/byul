@@ -49,6 +49,8 @@ class ChangingRuntime:
 
 @pytest.fixture
 def changing_client(tmp_path: Path, monkeypatch):
+    from test_auth import login
+
     runtime = ChangingRuntime()
     real_init = RuntimeClient.__init__
 
@@ -56,8 +58,12 @@ def changing_client(tmp_path: Path, monkeypatch):
         real_init(self, base_url, token, transport=httpx.MockTransport(runtime))
 
     monkeypatch.setattr(RuntimeClient, "__init__", init)
-    app = create_app(Settings(runtime_base_url="http://runtime.test", web_dist=tmp_path / "no-dist"))
+    app = create_app(Settings(runtime_base_url="http://runtime.test", web_dist=tmp_path / "no-dist",
+                              login_enabled=True, accounts_file=tmp_path / "accounts.json",
+                              runtime_viewer_token="fixture-viewer", runtime_evidence_export_token="fixture-exporter"))
     with TestClient(app) as client:
+        auth = app.state.auth.accounts
+        login(client, "retention-viewer", auth.create("retention-viewer", "viewer"))
         yield client, runtime
 
 
@@ -67,6 +73,9 @@ def test_detail_and_evidence_reflect_retention_immediately(changing_client):
     assert first.status_code == 200
     assert first.json()["detail_invalid"] is None
     assert first.json()["detail"]["timeline"] == []
+    from test_auth import login
+    accounts = client.app.state.auth.accounts
+    login(client, "retention-exporter", accounts.create("retention-exporter", "evidence_exporter"))
     assert client.get(f"{PUBLIC_PATH}/evidence").status_code == 200
 
     runtime.status = 404

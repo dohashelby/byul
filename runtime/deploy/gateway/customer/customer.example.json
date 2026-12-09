@@ -13,7 +13,7 @@
   "client_labels": {"byul-access": "inference"},
   "bundle_root": "/srv/byul/customer/bundles",
   "journal": {"host_path": "/srv/byul/customer/journals"},
-  "observation_host_path": "/srv/byul/customer/observation",
+  "observation_host_path": "/srv/serving/observation",
   "observation_scope": {"environment": "customer-e1", "run_id": "customer-e1-rehearsal-01"},
   "kube_context": "customer-cluster",
   "direct_engine_pod_port": null,

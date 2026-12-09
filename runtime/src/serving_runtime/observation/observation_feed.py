@@ -329,7 +329,7 @@ class ObservationFeed:
             or not feed_path
             or Path(feed_path).expanduser().absolute() != self.path.absolute()
         ):
-            raise ValueError("observation writer heartbeat does not match the feed path")
+            raise ValueError("OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path")
         updated_at = self._parse_time(document.get("updated_at"), "heartbeat.updated_at")
         started_at = self._parse_time(document.get("started_at"), "heartbeat.started_at")
         age_s = (datetime.now(timezone.utc) - updated_at).total_seconds()

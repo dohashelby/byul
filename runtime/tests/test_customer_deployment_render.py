@@ -112,6 +112,21 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         assert backend.version_path == "/server_info"
 
 
+def test_customer_default_feeds_match_host_collector_and_read_only_mount():
+    _, config, deployment, _ = resources()
+    pod = deployment["spec"]["template"]["spec"]
+    gateway = pod["containers"][0]
+    volume = next(v for v in pod["volumes"] if v["name"] == "observation")
+    mount = next(m for m in gateway["volumeMounts"] if m["name"] == "observation")
+    path = "/srv/serving/observation"
+    assert volume["hostPath"]["path"] == mount["mountPath"] == path
+    assert mount["readOnly"]
+    node = tomllib.loads(config["data"]["node.toml"])
+    for kind in ("hubble", "tetragon"):
+        assert node["observation_feeds"][kind] == f"{path}/{kind}.jsonl"
+        assert node["observation_heartbeats"][kind] == f"{path}/{kind}.heartbeat.json"
+
+
 def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_reference():
     values = json.loads(EXAMPLE.read_text())
     default = resources(values)
@@ -120,7 +135,7 @@ def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_r
     expected = deepcopy(default)
     config = expected[1]
     node = tomllib.loads(config["data"]["node.toml"])
-    node["observation_timeline_path"] = "/var/lib/byul/observation/phase-timeline.json"
+    node["observation_timeline_path"] = "/srv/serving/observation/phase-timeline.json"
     assert tomllib.loads(enabled[1]["data"]["node.toml"]) == node
     config["data"]["node.toml"] = enabled[1]["data"]["node.toml"]
     new_config_name = enabled[1]["metadata"]["name"]

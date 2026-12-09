@@ -41,14 +41,14 @@ vLLM 0.34.0 텍스트 배포에는 [엔진 출력 시퀀스 제한 패치](vllm-
 ```sh
 .venv/bin/python -B -m tools.k8s_observation_feed --kube-context "$BYUL_CONTEXT" \
   --target-namespace "$BYUL_NAMESPACE" --target-selector "$ENGINE_SELECTOR" --target-container "$ENGINE_CONTAINER" \
-  --output-dir "$OBSERVATION_DIR" --hubble-heartbeat-feed-path /var/lib/byul/observation/hubble.jsonl \
+  --output-dir "$OBSERVATION_DIR" --hubble-heartbeat-feed-path /srv/serving/observation/hubble.jsonl \
   --reader-group 10000 --hubble-only
 .venv/bin/python -B -m tools.tetragon_stream --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" \
   --policy "$TETRAGON_POLICY" --output "$OBSERVATION_DIR" \
-  --heartbeat-feed-path /var/lib/byul/observation/tetragon.jsonl --reader-group 10000
+  --heartbeat-feed-path /srv/serving/observation/tetragon.jsonl --reader-group 10000
 ```
 
-수집기는 JSONL과 heartbeat를 호스트의 `OBSERVATION_DIR`에 씁니다. 위 경로 옵션은 heartbeat의 `feed_path`에 Gateway가 마운트해서 읽는 절대 경로를 기록합니다. 실제 Gateway 설정의 feed 경로와 정확히 같아야 합니다. 경로 옵션을 생략하면 기존대로 수집기 출력 파일 경로를 기록합니다.
+수집기는 JSONL과 heartbeat를 호스트의 `OBSERVATION_DIR`에 씁니다. 기본값은 `/srv/serving/observation`입니다. 기존 호스트 디렉터리는 `observation_host_path`와 `OBSERVATION_DIR`로 유지할 수 있습니다. 기존 배포를 갱신할 때는 Gateway 설정을 렌더링하고 수집기의 heartbeat 경로 옵션도 위 값으로 바꿉니다. `OBSERVATION_FEED_PATH_MISMATCH`가 표시되면 수집기 heartbeat의 `feed_path`와 Gateway `node.toml`의 `observation_feeds`, 읽기 전용 마운트를 대조합니다. 위 경로 옵션은 heartbeat의 `feed_path`에 Gateway가 마운트해서 읽는 절대 경로를 기록합니다. 실제 Gateway 설정의 feed 경로와 정확히 같아야 합니다. 경로 옵션을 생략하면 기존대로 수집기 출력 파일 경로를 기록합니다.
 
 두 수집 명령은 별도 터미널이나 서비스로 실행합니다. E1에서 시각을 대조할 때는 현재 Gateway Pod와 `/api/status`의 `observation_session_id`를 기준으로 `tools.tetragon_identities`의 `--clock-gateway-pod`, `--clock-gateway-session-id`, `--reader-group 10000`을 지정하고 `tetragon-identities.json`을 같은 경로에 씁니다. Gateway 재시작 후 새 세션으로 다시 수집합니다. 실제 노드별 시각 표본과 센서 상태를 확인합니다. [Tetragon 프로세스 귀속과 상태 확인](../../../docs/Tetragon_운영귀속_복구_20261106.md)
 

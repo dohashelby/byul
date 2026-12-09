@@ -16,7 +16,7 @@ BUNDLES = "/etc/byul/bundles"
 AUTH = "/etc/byul/auth"
 TLS = "/etc/byul/tls"
 JOURNAL = "/var/lib/byul/journals"
-OBSERVATION = "/var/lib/byul/observation"
+OBSERVATION = "/srv/serving/observation"
 CAPACITY_FIELDS = {
     "max_concurrent_requests", "max_connections", "relay_timeout_s", "stream_idle_timeout_s",
     "request_deadline_s", "request_header_timeout_s", "request_body_timeout_s", "stream_liveness_interval_s",

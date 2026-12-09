@@ -43,6 +43,21 @@ def setup_feed(tmp_path):
     return feed, collector, heartbeat, document
 
 
+def test_feed_path_mismatch_reports_configuration_cause_and_recovers(tmp_path):
+    feed, collector, heartbeat, document = setup_feed(tmp_path)
+    document["feed_path"] = str(tmp_path / "different-feed.jsonl")
+    heartbeat.write_text(json.dumps(document))
+    collector.collect()
+    status = collector.snapshot()
+    assert status["state"] == "error"
+    assert status["last_error"] == "OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path"
+    assert not feed.store.read_all()[0]
+    document["feed_path"] = str(feed.path)
+    heartbeat.write_text(json.dumps(document))
+    collector.collect()
+    assert collector.snapshot()["state"] == "ok"
+
+
 def test_open_gap_replaces_old_healthy_metadata_without_success(tmp_path):
     feed, collector, heartbeat, doc = setup_feed(tmp_path)
     collector.collect()

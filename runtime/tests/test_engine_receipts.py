@@ -101,6 +101,10 @@ class ResponseIdTests(unittest.TestCase):
 
 
 class ExtractTests(unittest.TestCase):
+    def test_reads_gateway_tagged_engine_request_id(self):
+        output = f"2026-11-09T03:00:01Z INFO Received request byul-cb-{RID}".encode()
+        self.assertEqual(collector.extract(output), {RID: "2026-11-09T03:00:01Z"})
+
     def test_keeps_ids_only_never_log_text(self):
         output = "\n".join(
             [

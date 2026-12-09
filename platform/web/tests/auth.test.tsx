@@ -46,6 +46,7 @@ it("로그인이 켜져 있고 세션이 없으면 로그인 화면만 보이고
   fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "admin" } });
   fireEvent.click(screen.getByRole("button", { name: "로그인" }));
   await screen.findByText("보호된 화면");
+  expect(screen.getByRole("link", { name: "비밀번호 변경" }).getAttribute("href")).toBe("/account/password");
   const login = calls.find(c => c.url === "/api/auth/login")!;
   expect(login.method).toBe("POST");
   expect(JSON.parse(login.body!)).toEqual({ username: "admin", password: "admin" });

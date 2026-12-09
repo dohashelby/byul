@@ -88,7 +88,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (auth.status === "loading") return <StateView kind="loading" />;
   if (auth.status === "anonymous") return <LoginPage message={auth.message} />;
   if (auth.status === "signed_in" && auth.user.password_change_required) return <ForcedPasswordPage user={auth.user} />;
-  return <>{children}</>;
+  return <>
+    {auth.status === "signed_in" && auth.user.must_change && (
+      <div className="small" role="status">
+        비밀번호 변경이 필요합니다. <a href="/account/password">비밀번호 변경</a>
+      </div>
+    )}
+    {children}
+  </>;
 }
 
 export function App() {

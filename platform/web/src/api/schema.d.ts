@@ -1755,7 +1755,7 @@ export interface components {
             /** Security Verdict Version */
             security_verdict_version?: "binary-v1" | null;
             /** Verdict Version */
-            verdict_version: "binary-v2" | "binary-v3" | null;
+            verdict_version: ("binary-v2" | "binary-v3") | null;
         };
         /** RequestCounts */
         RequestCounts: {

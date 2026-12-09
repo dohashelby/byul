@@ -9,10 +9,12 @@ import argparse
 import ast
 from collections import Counter
 import csv
+import difflib
 from hashlib import sha256
 import io
 import json
 from pathlib import Path
+import sys
 
 import yaml
 
@@ -522,15 +524,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = load_rows(args.root)
     outputs = {CSV_PATH: render_csv(rows), MD_PATH: render_markdown(rows)}
+    stale = False
     for relative, value in outputs.items():
         path = args.root / relative
         expected = value.encode("utf-8")
         if args.check:
             if not path.exists() or path.read_bytes() != expected:
                 print(f"OUT_OF_DATE {relative.as_posix()}")
-                return 1
+                # The regeneration as a unified diff, so it can be reviewed and applied where the
+                # tool is not run (CI log); the file itself is never written in --check mode.
+                current = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
+                sys.stdout.writelines(difflib.unified_diff(current, value.splitlines(keepends=True),
+                                                           relative.as_posix(), relative.as_posix()))
+                stale = True
         else:
             path.write_bytes(expected)
+    if stale:
+        return 1
     print(f"checks={len(rows)} real_connected={sum(r['implementation'] == 'REAL_EXECUTOR_AND_JUDGE_CONNECTED' for r in rows)} "
           f"supported_connected={sum(r['implementation'] in CONNECTED for r in rows)}")
     return 0

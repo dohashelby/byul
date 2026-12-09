@@ -85,6 +85,29 @@ class WindowReaderTests(unittest.TestCase):
             self.assertEqual(records, [])
             self.assertIsNotNone(cov["oldest_record_wall"])
 
+    def test_audit_scan_resumes_across_byte_pages_and_reports_final_truncation(self):
+        from serving_runtime.observation.window_reader import read_engine_audit_window
+
+        base = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "engine_audit.jsonl"
+            rows = [
+                {"wall": _iso(base, 0), "id": "matching-older-row"},
+                {"wall": _iso(base, 600), "padding": "a" * 260},
+                {"wall": _iso(base, 601), "padding": "b" * 120},
+            ]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            kwargs = dict(start_dt=base, end_dt=base, margin_s=0, max_read_bytes=256, block_size=99)
+            found, coverage = read_engine_audit_window(path, **kwargs, max_pages=3)
+            self.assertEqual(found, rows[:1])
+            self.assertEqual(coverage["read_pages"], 3)
+            self.assertFalse(coverage["truncated"])
+            self.assertEqual(coverage["truncation_reasons"], [])
+            found, coverage = read_engine_audit_window(path, **kwargs, max_pages=1)
+            self.assertEqual(found, [])
+            self.assertTrue(coverage["truncated"])
+            self.assertEqual(coverage["truncation_reasons"], ["audit_byte_limit"])
+
     def test_gateway_window_reader_reads_beyond_4096_lines_without_tail_limit(self) -> None:
         from serving_runtime.observation.window_reader import read_gateway_window
 

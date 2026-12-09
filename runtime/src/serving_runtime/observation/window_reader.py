@@ -258,7 +258,6 @@ def _scan_file_reverse(
         return False
 
     block_size = state["block_size"]
-    max_read_bytes = state["max_read_bytes"]
     pos = file_size
     tail = b""
     file_oldest: bytes | None = None
@@ -267,16 +266,16 @@ def _scan_file_reverse(
     try:
         with path.open("rb") as handle:
             while pos > 0:
-                remaining = max_read_bytes - state["bytes_read"]
+                remaining = state["read_pages"] * state["page_bytes"] - state["bytes_read"]
+                if remaining == 0 and state["read_pages"] < state["max_pages"]:
+                    state["read_pages"] += 1
+                    remaining = state["page_bytes"]
                 if remaining <= 0:
                     state["byte_limit_hit"] = True
                     state["truncated"] = True
                     return False
                 want = min(block_size, pos)
                 read_len = min(want, remaining)
-                if read_len < want:
-                    state["byte_limit_hit"] = True
-                    state["truncated"] = True
                 pos -= read_len
                 handle.seek(pos)
                 chunk = handle.read(read_len)
@@ -317,12 +316,15 @@ class _ScanBudget:
     block_size: int
     max_rows: int | None = None
     stop_at_lower_bound: bool = True
+    max_pages: int = 1
 
     def __post_init__(self) -> None:
         if self.max_bytes <= 0 or self.block_size <= 0:
             raise ValueError("max_read_bytes and block_size must be positive")
         if self.max_rows is not None and self.max_rows <= 0:
             raise ValueError("max_read_rows must be positive")
+        if not 1 <= self.max_pages <= 4:
+            raise ValueError("max_pages must be between 1 and 4")
 
 
 def read_jsonl_window(
@@ -369,7 +371,10 @@ def _read_jsonl_window(
         "max_read_rows": budget.max_rows,
         "row_limit_hit": False,
         "stop_at_lower_bound": budget.stop_at_lower_bound,
-        "max_read_bytes": budget.max_bytes,
+        "max_read_bytes": budget.max_bytes * budget.max_pages,
+        "page_bytes": budget.max_bytes,
+        "read_pages": 1,
+        "max_pages": budget.max_pages,
         "block_size": budget.block_size,
         "byte_limit_hit": False,
         "truncated": False,
@@ -416,6 +421,12 @@ def _read_jsonl_window(
     }
     if budget.max_rows is not None:
         coverage.update(rows_read=state["rows_read"], max_read_rows=budget.max_rows, row_limit_hit=state["row_limit_hit"])
+    if not budget.stop_at_lower_bound:
+        coverage["read_pages"] = state["read_pages"]
+        coverage["truncation_reasons"] = [
+            reason for key, reason in (("byte_limit_hit", "audit_byte_limit"), ("row_limit_hit", "audit_row_limit"))
+            if state[key]
+        ]
     return state["records"], coverage
 
 
@@ -429,15 +440,21 @@ def read_engine_audit_window(
     block_size: int = DEFAULT_BLOCK_SIZE,
     row_filter: Callable[[dict[str, Any]], bool] | None = None,
     gap_window: tuple[datetime, datetime] | None = None,
+    max_pages: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Read retained audit streams within budget without assuming append-time order."""
+    """Read audit streams through bounded byte pages with a shared row ceiling."""
+    if max_pages is None:
+        max_pages = 4 if max_read_bytes == DEFAULT_MAX_READ_BYTES else 1
     rows, coverage = _read_jsonl_window(
         engine_audit_path,
         start_dt=start_dt,
         end_dt=end_dt,
         time_fields=_ENGINE_TIME_FIELDS,
         margin_s=margin_s,
-        budget=_ScanBudget(max_read_bytes, block_size, DEFAULT_MAX_AUDIT_ROWS, stop_at_lower_bound=False),
+        budget=_ScanBudget(
+            max_read_bytes, block_size, DEFAULT_MAX_AUDIT_ROWS,
+            stop_at_lower_bound=False, max_pages=max_pages,
+        ),
         row_filter=row_filter,
     )
     g_start, g_end = gap_window if gap_window is not None else (start_dt, end_dt)

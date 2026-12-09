@@ -190,6 +190,31 @@ def test_policy_draft_rejects_approval_and_confirm_records_session(tmp_path):
         assert confirmed.json()["saved"]["document"]["approval"]["approved_by"] == actor
 
 
+def test_failed_candidate_is_audited_and_blocks_confirmation_even_with_acknowledgment(tmp_path, monkeypatch):
+    with make(tmp_path) as client:
+        headers, _ = session_headers(client, "approver")
+        env, policy = _inputs()
+        persisted = client.post("/api/environments", headers=headers, json=env).json()["saved"]
+        policy.update(status="DRAFT")
+        policy.pop("approval")
+        policy["verification"]["pack"] = dict(MVP_PACK)
+        policy["environment_ref"]["sha256"] = persisted["meta"]["sha256"]
+        assert client.post("/api/policies", headers=headers, json=policy).status_code == 201
+        report = {"mode": "update", "report_ref": {"id": "fixture-report"},
+                  "checks": [{"check_id": "LIF-01", "sides": {"candidate": {"security": "FAIL"}}}],
+                  "summary": {"by_area": {}, "by_purpose": {}}}
+        monkeypatch.setattr(documents, "latest_result", lambda state, engine: report)
+        headers, actor = session_headers(client, "admin")
+        result = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
+                             json={"revision": 1, "allow_unverified_update": True})
+        assert result.status_code == 409 and result.json()["code"] == "UPDATE_VERIFICATION_FAIL"
+        assert len(client.app.state.byul.policies.revisions(policy["policy_id"])) == 1
+        [denied] = [row for row in audit(tmp_path) if row["event"] == "policy_confirmation_denied"]
+        assert denied["username"] == actor
+        assert denied["report_ref"]["id"] == "fixture-report"
+        assert denied["failed_checks"] == ["LIF-01"]
+
+
 def test_environment_save_replaces_server_generated_metadata(tmp_path):
     with make(tmp_path) as client:
         headers, _ = session_headers(client, "approver")

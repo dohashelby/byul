@@ -304,6 +304,26 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
                                "message": "저장된 승인 대상과 환경이 다릅니다"}], 409)
             engine = engine_identity(target["engine"])
     report = latest_result(state, engine)
+    if report is not None:
+        side = "candidate" if report["mode"] == "update" else "single"
+        failed = sorted(
+            check["check_id"] for check in report["checks"]
+            if any(check["sides"].get(side, {}).get(axis) == "FAIL"
+                   for axis in ("security", "functional", "performance"))
+        )
+        summary_failed = any(
+            item["security"] == "FAIL"
+            for group in ("by_area", "by_purpose") for item in report["summary"][group].values()
+        )
+        if failed or summary_failed:
+            auth = getattr(request.app.state, "auth", None)
+            if auth is not None:
+                auth.audit("policy_confirmation_denied", username=actor["id"], role=actor["role"], ok=False,
+                           code="UPDATE_VERIFICATION_FAIL", policy_id=doc_id, revision=latest.revision,
+                           report_ref=report["report_ref"], failed_checks=failed)
+            return _reject("UPDATE_VERIFICATION_FAIL", [{
+                "path": "/update_verification", "message": "대상 판본과 일치하는 검증 결과에 FAIL이 있어 확정할 수 없습니다",
+            }], 409)
     if report is None and not body.allow_unverified_update:
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/allow_unverified_update",
                        "message": "대상 판본과 digest에 일치하는 RPT가 없습니다. 미검증 판본 허용을 확인하세요."}], 409)

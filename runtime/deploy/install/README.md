@@ -319,3 +319,7 @@ python3 -B deploy/install/platform_loopback_rehearsal.py \
 ```
 
 기존 SSH 접속에서 로컬 포워드 `-L 127.0.0.1:8700:127.0.0.1:8700`을 사용합니다. 두 역할은 별도 브라우저 세션에서 사용합니다. 동일 환경·기간으로 화면과 Gateway·CLI를 대조하고 가림 사본을 보관합니다. 터널 또는 화면이 중단되면 마지막 대조 시각을 기록하고 런처를 종료한 뒤 현재 Gateway에서 다시 시작합니다.
+
+## GPU 노드가 중지된 유지보수 창
+
+`enforce sync`의 dry-run도 기존 Tetragon 정책의 live 모드와 원복 가능성을 조회합니다. 예상 센서가 내려가 있거나 모드·원복 조건을 확인할 수 없으면 안전 검사에서 중단합니다. `enforce render --intent "$BYUL_APPROVED_INTENT" --out "$BYUL_CANDIDATE_DIR"`로 동결 intent의 후보만 준비하고 승인된 대상에서 서버 dry-run을 실시합니다. 기존 정책과 PVC를 유지하고, 노드와 센서가 Ready인 상태에서 `enforce sync` dry-run과 live 상태 확인을 다시 실행합니다.

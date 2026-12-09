@@ -1,6 +1,7 @@
 """Local entry point using the same verified-current boundary and sync engine."""
 
 import json
+import sys
 from pathlib import Path
 
 from ..operations.agent import Agent, Config, ID, Rejected, locked
@@ -61,5 +62,14 @@ def main(args):
         report["code"] = str(error)
     except Exception:
         pass
+    if report.get("code") == "SAFETY_REJECTED" and any(
+        step["stage"] == "dry-run" and step["state"] == "failed" for step in report.get("steps", [])
+    ):
+        print(
+            "기존 Tetragon 정책의 live 모드와 안전한 원복 조건을 확인하세요. "
+            "GPU 노드가 중지된 유지보수 창에서는 enforce render로 후보만 만들고, "
+            "대상 노드와 Tetragon이 Ready인 상태에서 sync dry-run을 다시 실행하세요.",
+            file=sys.stderr,
+        )
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["state"] in {"checked", "succeeded"} else 1

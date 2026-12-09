@@ -364,6 +364,35 @@ class SyncEntryTests(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue())["code"], "DRY_RUN")
             self.assertFalse(cluster.mutations)
 
+    def test_cli_reports_dry_run_safety_prerequisites(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from tempfile import TemporaryDirectory
+
+        from serving_runtime.cli import main
+
+        err = StringIO()
+        with (
+            TemporaryDirectory() as temporary,
+            patch("serving_runtime.operations.agent.Agent.current",
+                  return_value=({"bundle_id": "current"}, parse_intent(intent_document()))),
+            patch("serving_runtime.operations.agent.Agent.verified_bundle",
+                  return_value=Mock(bundle_id="current", sha256="a" * 64)),
+            patch("serving_runtime.operations.agent.Agent.check_target"),
+            patch("serving_runtime.enforcement.sync_cli.sync", return_value={
+                "state": "failed", "code": "SAFETY_REJECTED", "dry_run": True,
+                "steps": [{"stage": "dry-run", "state": "failed"}],
+            }),
+            redirect_stderr(err),
+            redirect_stdout(StringIO()),
+        ):
+            result = main(["enforce", "sync", "--existing", "current", "--bundle-root", temporary,
+                           "--context", "test", "--namespace", "serving-lab",
+                           "--lock-file", temporary + "/lock"])
+        self.assertEqual(result, 1)
+        self.assertIn("Tetragon", err.getvalue())
+        self.assertIn("enforce render", err.getvalue())
+
     def test_live_mode_requires_all_nodes_enabled_and_same_mode(self):
         agent = Agent(Mock(), Config("server", "/unused", "test", "test"))
         pods = [

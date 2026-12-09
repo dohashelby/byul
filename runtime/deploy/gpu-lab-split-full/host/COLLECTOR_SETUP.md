@@ -68,7 +68,11 @@
    ```
 
 Tetragon 유닛 하나가 두 구독을 같은 피드에 기록한다. 기존 정책 이름 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod에서 나온 `process_exec`·`process_exit`를 수집한다. Hubble feed는 `--hubble-only`·`--include-forwarded`를 사용한다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
-split-full stream은 현장에 설치된 `runtime-tg-health-01-sentinel-v2`를 포함한다. 정책 이름이 다르면 설치 전에 실제 정책과 승인 기준을 대조한다.
+실제 설치는 대상 이름공간의 승인된 health 정책 이름 계열을 조회한다. `runtime-tg-health-01` 또는 해당 `-sentinel-vN` 중 활성 이름 한 개를 식별해 stream에 넣는다. 정책 교체를 마친 뒤 설치를 다시 실행하면 새 참조로 갱신한다. 이름이 없거나 두 개 이상이면 유닛 교체 전 중지한다.
+
+Gateway를 재시작하거나 재배포했을 때 수동 Pod·세션 인자 대신 `--discover-gateway-kubeconfig`에 현재 Gateway Pod 포워딩 권한이 있는 기존 운영 kubeconfig를 지정할 수 있다. Ready Gateway 단일 Pod로 직접 루프백 포워딩을 열어 세션을 읽고, 수집 전후 Pod UID와 재시작 횟수를 대조한다. 읽다가 Gateway가 재시작되면 다시 실행한다. 기존 수집기 RBAC는 그대로 사용한다.
+
+`COLLECTOR_CREDENTIAL_EXPIRED`는 제한 수집 자격 만료를 뜻한다. 기존 발급 범위에서 새 제한 토큰을 발급하고 설치한 뒤, 두 설치 자격의 유효 기간과 수집 상태를 다시 대조한다.
 
 ## (나) 주입 전 한 화면 게이트
 

@@ -207,6 +207,7 @@ def _m15_runs(path: Path, pack_root: Path, current_checks: dict[str, str]):
                 "abort_reason": source.get("abort_reason"),
                 "result_origin": source.get("result_origin"), "verdicts": source.get("verdicts"),
                 "security_failure_tags": source.get("security_failure_tags", []),
+                "security_reason_tags": source.get("security_reason_tags", []),
                 "comparison": check.get("comparison"), "functional_comparison": check.get("functional_comparison"),
                 "not_selected_reason": not_selected, "report_ref": _ref(data["report_ref"]),
                 "result_ref": _ref(source.get("result_ref")), "evidence_ref": _ref(source.get("evidence_ref")),

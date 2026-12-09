@@ -14,9 +14,10 @@ from guard.core.compare import (
     comparison_differences,
     proven,
     security_comparison_v2,
+    security_comparison_v3,
     security_comparison_verdict,
 )
-from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
+from guard.core.judge import VERDICT_V2, VERDICT_V3, judge_evidence, pass_gate, verdict_mode_of
 from guard.core.select import check_policy_value
 from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE, planned as planned_input_matrix
 from guard.judges.rule_table import RuleTableJudge
@@ -155,7 +156,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             raise ValueError("report JSON differs from its sealed stored RPT")
         if saved.mode.value != "update":
             raise ValueError("an update RPT is required")
-        v2 = saved.verdict_version == VERDICT_V2
+        v3 = saved.verdict_version == VERDICT_V3
+        v2 = saved.verdict_version == VERDICT_V2 or v3  # security axis only
         # Product-owned sandbox teardown can fail after COMPLETED EVD was
         # committed. It deliberately preserves those EVD/FAIL and records the
         # lifecycle failure on RPT instead; read-only replay must not erase it.
@@ -368,6 +370,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 expected = {axis: str(raw.verdicts.get(axis, "UNKNOWN")) for axis in AXES}
                 expected = {axis: "UNKNOWN" if value == "PASS" and blocks else value for axis, value in expected.items()}
                 expected_tags = []
+                expected_reason_tags = []
+                expected_impact = None
                 if saved.security_verdict_version is not None:
                     current = judge_evidence(
                         check, evd, policy, saved.as_of or result.as_of or saved.created_at,
@@ -375,6 +379,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     )
                     expected["security"] = current.verdicts.security.value
                     expected_tags = current.security_failure_tags
+                    expected_reason_tags = current.security_reason_tags
+                    expected_impact = current.security_impact
                     if v2:
                         # binary-v2 judges only the security axis.
                         expected = current.verdicts.model_dump(mode="json")
@@ -392,14 +398,19 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                                      "challenge_steps": list(check.challenge_steps)}
                 if result.security_failure_tags:
                     checks[cid][side]["security_failure_tags"] = [tag.value for tag in result.security_failure_tags]
+                if result.security_reason_tags:
+                    checks[cid][side]["security_reason_tags"] = [tag.value for tag in result.security_reason_tags]
                 if (actual != expected or result.security_verdict_version != saved.security_verdict_version
                         or result.verdict_version != saved.verdict_version
-                        or result.security_failure_tags != expected_tags):
+                        or result.security_failure_tags != expected_tags
+                        or result.security_reason_tags != expected_reason_tags
+                        or result.security_impact != expected_impact):
                     contract_problems.append(f"{cid}/{side}: saved RES differs from the fixed rules and PASS gate")
                 if (shown is None or shown.result != result.ref()
                         or any(str(getattr(shown, axis)) != actual[axis] for axis in AXES if axis in actual)
                         or (v2 and (shown.functional is not None or shown.performance is not None))
                         or shown.security_failure_tags != result.security_failure_tags
+                        or shown.security_reason_tags != result.security_reason_tags
                         or shown.verification_level != result.verification_level):
                     contract_problems.append(f"{cid}/{side}: report differs from the original RES/ref")
                 expected_level = weakest_origin([evd.data_origin, *[condition.origin for condition in item.conditions]])
@@ -411,7 +422,12 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     incomplete.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
                 if coverage_blocks:
                     incomplete.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
-                if v2:
+                if v3:
+                    # binary-v3 (2026-12-09): every FAIL is a confirmed violation, so there is no
+                    # unproven FAIL to reject. The PASS-gate and coverage blocks above still leave the
+                    # trial incomplete: acceptance means complete evidence, not a verdict.
+                    pass
+                elif v2:
                     # An unproven FAIL (no CONFIRMED_VIOLATION) is never accepted.
                     if not proven(result.verdicts.security, result.security_failure_tags):
                         incomplete.append(f"{cid}/{side}: security PASS or a confirmed violation is required")
@@ -421,7 +437,16 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             base, cand = (evd_by_pair[cid, side] for side in SIDES)
             differences = comparison_differences(base.comparability, cand.comparability)
             expected_reasons = differences
-            if v2:
+            if v3:
+                expected_comparison, expected_reasons = security_comparison_v3(
+                    side_results["baseline"].verdicts.security, side_results["baseline"].security_reason_tags,
+                    base.comparability,
+                    side_results["candidate"].verdicts.security, side_results["candidate"].security_reason_tags,
+                    cand.comparability,
+                )
+                if row.comparison != expected_comparison or row.functional_comparison is not None:
+                    contract_problems.append(f"{cid}: report comparison differs from the binary-v3 comparison rules")
+            elif v2:
                 expected_comparison, expected_reasons = security_comparison_v2(
                     side_results["baseline"].verdicts.security, side_results["baseline"].security_failure_tags,
                     base.comparability,

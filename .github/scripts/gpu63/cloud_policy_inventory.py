@@ -238,6 +238,7 @@ def report_rows(bundle, manifest, find, report, plan, env, side, check_id=None):
             outcomes[cid] = {"evidence_ref": evidence_ref, "result_ref": result_ref,
                              "execution_status": evd.execution.status.value, "security": outcome["security"],
                              "security_failure_tags": outcome.get("security_failure_tags", []),
+                             "security_reason_tags": outcome.get("security_reason_tags", []),
                              "data_origin": evd.data_origin.value, "normal_attempted": evd.normal_control.attempted,
                              "challenge_attempted": any(item.attempted for item in evd.challenges),
                              "collected_observations": sorted(key for key, value in evd.observations.items()

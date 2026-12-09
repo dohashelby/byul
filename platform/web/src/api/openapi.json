@@ -4503,13 +4503,32 @@
             },
             "type": "object",
             "title": "Unverified By Reason"
+          },
+          "pass_with_reasons": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Pass With Reasons"
+          },
+          "violations_below_high": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Violations Below High"
           }
         },
         "type": "object",
         "required": [
           "confirmed",
           "unverified",
-          "unverified_by_reason"
+          "unverified_by_reason",
+          "pass_with_reasons",
+          "violations_below_high"
         ],
         "title": "ReportFailures"
       },
@@ -4804,6 +4823,21 @@
             },
             "type": "array",
             "title": "Security Failure Tags"
+          },
+          "security_reason_tags": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "CONFIRMED_VIOLATION",
+                "CONDITIONS_UNMET",
+                "INSUFFICIENT_EVIDENCE",
+                "NOT_RUN",
+                "ABORTED",
+                "NO_PASS_RULE"
+              ]
+            },
+            "type": "array",
+            "title": "Security Reason Tags"
           },
           "result_sha256": {
             "anyOf": [
@@ -5153,7 +5187,10 @@
             "anyOf": [
               {
                 "type": "string",
-                "const": "binary-v2"
+                "enum": [
+                  "binary-v2",
+                  "binary-v3"
+                ]
               },
               {
                 "type": "null"

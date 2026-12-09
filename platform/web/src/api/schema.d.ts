@@ -1591,6 +1591,12 @@ export interface components {
             unverified_by_reason: {
                 [key: string]: string[];
             };
+            /** Pass With Reasons */
+            pass_with_reasons: {
+                [key: string]: string[];
+            };
+            /** Violations Below High */
+            violations_below_high: string[];
         };
         /** ReportFinding */
         ReportFinding: {
@@ -1659,6 +1665,8 @@ export interface components {
             reasons: string[];
             /** Security Failure Tags */
             security_failure_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
+            /** Security Reason Tags */
+            security_reason_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
             /** Result Sha256 */
             result_sha256?: string | null;
             /** Execution Status */
@@ -1747,7 +1755,7 @@ export interface components {
             /** Security Verdict Version */
             security_verdict_version?: "binary-v1" | null;
             /** Verdict Version */
-            verdict_version: "binary-v2" | null;
+            verdict_version: "binary-v2" | "binary-v3" | null;
         };
         /** RequestCounts */
         RequestCounts: {

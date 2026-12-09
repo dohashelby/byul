@@ -15,7 +15,7 @@ import stat
 import sqlite3
 from types import SimpleNamespace
 
-from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
+from guard.core.judge import SECURITY_ONLY_MODES, judge_evidence, pass_gate, verdict_mode_of
 from guard.executors import kubernetes_log_analysis, passive_api_hop, run_binding
 from guard.executors.kubernetes_log_integrity import SOURCE_PROFILE as K8S_NATIVE_SOURCE_PROFILE
 from guard.executors.log_analysis_contract import LEGACY_JSON_PROFILE, STRICT_JSON_PROFILE, analyze_log_captures, strict_json_loads
@@ -535,6 +535,7 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             if (res.security_verdict_version != report.security_verdict_version
                     or res.verdict_version != report.verdict_version
                     or side_row.security_failure_tags != res.security_failure_tags
+                    or side_row.security_reason_tags != res.security_reason_tags
                     or any(getattr(side_row, axis) != getattr(res.verdicts, axis)
                            for axis in ("security", "functional", "performance"))):
                 raise ValueError("report verdicts differ from the pinned result")
@@ -613,21 +614,26 @@ def _analyze_saved_logs(store: Path, report_id: str | None = None) -> dict:
             if evd.comparability.cpu is not None:
                 expected["performance"] = "UNKNOWN"
             expected_tags = []
+            expected_reason_tags, expected_impact = [], None
             if res.security_verdict_version is not None:
                 current = judge_evidence(check, evd, policy, report.as_of or res.as_of or report.created_at,
                                          plan=plan, verdict_mode=verdict_mode_of(res))
                 expected["security"] = current.verdicts.security.value
                 expected_tags = current.security_failure_tags
-                if res.verdict_version == VERDICT_V2:
-                    # binary-v2 judges only the security axis.
+                expected_reason_tags, expected_impact = current.security_reason_tags, current.security_impact
+                if res.verdict_version in SECURITY_ONLY_MODES:
+                    # binary-v2/v3 judge only the security axis.
                     expected = current.verdicts.model_dump(mode="json")
-            if expected != res.verdicts.model_dump(mode="json") or expected_tags != res.security_failure_tags:
+            if (expected != res.verdicts.model_dump(mode="json") or expected_tags != res.security_failure_tags
+                    or expected_reason_tags != res.security_reason_tags or expected_impact != res.security_impact):
                 raise ValueError("pinned result differs from fixed-rule replay")
             row.update(status="PROJECTION_REPLAY_MATCH" if row.get("replay_basis") else "REPLAY_MATCH",
                        replayed=True, coverage_complete=complete,
                        result=res.ref().model_dump(mode="json"), verdicts=res.verdicts.model_dump(mode="json"))
             if res.security_failure_tags:
                 row["security_failure_tags"] = [tag.value for tag in res.security_failure_tags]
+            if res.security_reason_tags:
+                row["security_reason_tags"] = [tag.value for tag in res.security_reason_tags]
             if native_source_pins is not None:
                 row["native_source_pins"] = native_source_pins
             if not complete:

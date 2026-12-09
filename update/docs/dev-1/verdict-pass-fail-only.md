@@ -1,4 +1,4 @@
-# 판정 PASS/FAIL 이진화 설계 (binary-v2)
+# 판정 PASS/FAIL 이진화 설계 (binary-v2, binary-v3)
 
 기준 트리: `/Users/doha/Desktop/byul/.claude/worktrees/oneclick` @5cc1ba22
 작업 방식: 파일을 읽고 grep만 했다. 수정하거나 python·pytest·uv를 실행한 것은 없다. 경로는 따로 적지 않으면 `update/src/guard/` 기준이다. 0절의 줄 번호는 기준 트리(@5cc1ba22)에서 직접 열어 확인한 값이고, 3절 이후는 함수 이름으로 적는다.
@@ -228,3 +228,44 @@ SPEC.md에 반영했다(INV-01·04·09·10·11·13·15·18·19, 판정 enum 주�
 5. **이월 행:** 사전 재판정이 read_only에서 막히면 이월하지 않으므로 그 점검은 다시 시험해야 한다.
 6. **OBS-11 의존 입력**(audit_collection.py): 생산자가 v2 판정을 복사하기 시작하면 UNKNOWN 분기가 죽은 코드가 된다. 그때 판정기 판본 상승과 함께 바꾼다.
 7. **platform 화면:** v2 보고서에서 unknown 건수는 늘 0이다. 미입증 FAIL을 나눠 보이는 화면 변경이 따라와야 한다.
+
+---
+
+## binary-v3 (2026-12-09 사용자 결정): FAIL은 영향도 HIGH 위반 확인만
+
+새 판정의 기본 판본이다(`core/judge.py` `DEFAULT_VERDICT_MODE`). binary-v2 RES·RPT는 원래 값으로 읽고, 원본 RPT를 지정한 재생은 그 판본(`verdict_mode_of`)으로 한다. 객체를 다시 쓰지 않고 새 revision을 append한다.
+
+### 의미
+
+- 판정은 binary-v2 경로 그대로 계산한다(관문·플러그인·태그·기능 규칙의 CONDITIONS_UNMET·예외 처리). 결과를 엄격 판정 `strict`와 태그 집합 `T`라 한다.
+- `FAIL = strict == FAIL ∧ CONFIRMED_VIOLATION ∈ T ∧ check.impact == "HIGH"`. 나머지는 PASS다. 영향도는 팩 데이터(`CheckDef.impact`)이고 없으면 HIGH가 아니다.
+- RES: `security_reason_tags = sorted(T)`(PASS·FAIL 모두, 비면 생략), `security_failure_tags`는 FAIL에만(= 사유 태그), `security_impact = check.impact`, `verdict_version = binary-v3`, `security_verdict_version = binary-v1`(계약 const 유지).
+- 사유 문장: "security: PASS requirements were not established (...)"와, FAIL이 PASS로 바뀌면 "security: PASS under binary-v3 (impact X; violation confirmed below HIGH | no confirmed violation)".
+- 같은 EVD에서 `v2 PASS ⇔ v3 사유 태그 없음`, `v3 FAIL ⇔ v2 FAIL ∧ CONFIRMED ∧ HIGH`, `v3.security_reason_tags == v2.security_failure_tags`.
+
+### 보고·비교·집계
+
+- RPT 쪽(SideResult): `security_reason_tags`, 사유 태그가 있는 PASS의 `pass_reason`(= `failure_reason(사유 태그)`). FAIL은 지금처럼 `failure_reason`. RES가 없는 쪽은 PASS + {INSUFFICIENT_EVIDENCE, NOT_RUN 또는 ABORTED}. 이전 판본 RES(이월·previous_result)는 원래 값 그대로이고 사유 태그가 없다.
+- RPT: `reason_counts`(영역 → 태그 → 점검 수, 후보 또는 single 쪽), `confirmed_violation_not_failed`(영향도 HIGH 아래 위반 확인 PASS 점검). 정렬은 FAIL → HIGH 아래 위반 PASS → 사유 있는 PASS → 나머지.
+- 비교(`compare_security_v3`): 판정값만으로 결론. NOT_COMPARABLE은 실행 조건 차이·attempt 불일치·봉인된 UNKNOWN(`LEGACY_UNKNOWN_VERDICT`)뿐. 정보 코드 `BASELINE_/CANDIDATE_PASS_UNVERIFIED`(사유 있는 PASS, 위반 확인 없음)와 `BASELINE_/CANDIDATE_VIOLATION_BELOW_HIGH`(HIGH 아래 위반 확인)는 판정을 바꾸지 않는다.
+- 집계(`aggregate_v3`): FAIL이 있으면 FAIL(CONFIRMED_VIOLATION), 아니고 PASS·봉인된 UNKNOWN·목록 미완결이면 PASS, 그 밖은 NOT_APPLICABLE. 목록 미완결은 `inventory_complete=false`와 limitations로 보인다.
+- 무결성(`store/integrity.py`): v3 RES는 NOT_RUN·ABORTED와 실행 상태의 일치를 사유 태그로 보고 미완료 실행의 PASS를 허용한다(태그 필수). 보고서의 사유 태그·`pass_reason`·비교·`reason_counts`·`confirmed_violation_not_failed`를 다시 계산해 대조한다.
+
+### 이월·승인·도구
+
+- 이월(`change_selection._eligible`): 현재 기본 판본으로 사전 재판정하고, 사유 태그가 없는 PASS만 이월한다. 사유 태그가 있는 PASS(HIGH 아래 위반 포함)는 `PRIOR_SECURITY_PASS_UNVERIFIED`로 거부한다.
+- 승인(`update_acceptance`): 판정·실패 태그·사유 태그·영향도를 재판정과 대조한다. v3에는 미입증 FAIL이 없어 그 거부 규칙이 빠진다. PASS 관문·수집 범위 막힘의 "미완료"는 그대로 둔다(열린 질문).
+- `log_evidence`·`tools/mvp_compare_review.py`·`.github/scripts/gpu63/sequential63.py`(binary-v3로 판정)·결과 덤프 도구는 사유 태그를 함께 남긴다.
+- platform: 계약 투영은 그대로이고, 화면 자료가 원본 RPT 행의 사유 태그로 `failures.pass_with_reasons`·`violations_below_high`와 PASS 사유 배지를 보인다.
+
+### 시험
+
+- `tests/test_verdict_binary_v3.py`(판정·동치·검증기·해시·비교·집계·보고·무결성 위조·승인·로그 재생·이월·기본값·CLI).
+- 기존 시험은 `tests/conftest.py`가 기본값을 binary-v2로 고정한 binary-v2 경로 시험이다. `current_verdict_default` 표지 사례만 제품 기본값(binary-v3)을 쓴다.
+
+### 남은 위험
+
+- 승인의 PASS 관문 막힘을 그대로 두어 승인 결과는 거의 같다(의도한 보수 선택, 사용자 확인 필요).
+- 미입증 PASS → FAIL도 REGRESSED다. 정보 코드로만 구분한다.
+- 기존 시험을 binary-v2로 고정했으므로 binary-v3 통합 범위는 추가한 사례로만 보장된다.
+- impact가 비어 있는 시험용 팩 점검은 위반이 확인돼도 FAIL이 나지 않는다.

@@ -253,6 +253,8 @@ class ReportSide(BaseModel):
     verification_level: str | None
     reasons: list[str]
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
+    # binary-v3(2026-12-09): PASS에도 남는 사유 태그. 원본 RPT 행에서 읽는다(계약 밖, 화면 전용).
+    security_reason_tags: list[SecurityFailureTag] = Field(default_factory=list)
     result_sha256: str | None = None
     execution_status: Literal["PENDING", "RUNNING", "COMPLETED", "ABORTED", "NOT_RUN"] | None = None
     data_origin: Literal["MEASURED", "DECLARED", "EXAMPLE"] | None = None
@@ -328,6 +330,9 @@ class ReportFailures(BaseModel):
     confirmed: list[str]
     unverified: list[str]
     unverified_by_reason: dict[str, list[str]]
+    # binary-v3: 사유 태그가 있는 PASS(대표 사유별)와 영향도 HIGH 아래 위반 확인 PASS. v2·이전 보고서는 비어 있다.
+    pass_with_reasons: dict[str, list[str]]
+    violations_below_high: list[str]
 
 
 class NotSelectedRow(BaseModel):
@@ -379,8 +384,8 @@ class ReportView(BaseModel):
     as_of: str | None = None
     byul_policy_ref: Annotated[dict[str, Any] | None, WithJsonSchema({"x-contract": "Common_nullable_policy_ref"})] = None
     security_verdict_version: Literal["binary-v1"] | None = None
-    # 원본 RPT의 guard 판정 판본. binary-v2면 보안 PASS/FAIL만 보이고 기능·성능은 감춘다(계약 밖, 화면 전용).
-    verdict_version: Literal["binary-v2"] | None
+    # 원본 RPT의 guard 판정 판본. binary-v2·v3면 보안 PASS/FAIL만 보이고 기능·성능은 감춘다(계약 밖, 화면 전용).
+    verdict_version: Literal["binary-v2", "binary-v3"] | None
 
 
 class VerificationDetail(BaseModel):

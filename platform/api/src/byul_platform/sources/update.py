@@ -241,6 +241,10 @@ _VERDICTS = ("FAIL", "UNKNOWN", "PASS", "NOT_APPLICABLE")
 # binary-v2(2026-12-04 사용자 결정, update/DECISIONS.md): 보안 판정은 PASS/FAIL뿐이고 FAIL은 사유 태그로
 # 위반 확인과 PASS 미입증을 가른다. 대표 사유는 이 순서에서 처음 나오는 태그다(guard core/failure_reason.py).
 VERDICT_V2 = "binary-v2"
+# binary-v3(2026-12-09 사용자 결정): 영향도 HIGH 점검의 위반 확인만 FAIL이고 나머지는 PASS다. PASS에도 사유
+# 태그(security_reason_tags)가 남는다. 계약에는 아직 이 필드가 없어 원본 RPT 행에서 읽는다(화면 전용).
+VERDICT_V3 = "binary-v3"
+SECURITY_ONLY_VERSIONS = (VERDICT_V2, VERDICT_V3)
 FAILURE_REASON_ORDER = (
     "CONFIRMED_VIOLATION", "INSUFFICIENT_EVIDENCE", "NO_PASS_RULE", "CONDITIONS_UNMET", "NOT_RUN", "ABORTED",
 )
@@ -296,7 +300,28 @@ def _failures(selected: list[dict[str, Any]], update: bool) -> dict[str, Any]:
             reason = primary_failure_reason(list(side.get("security_failure_tags") or []))
             by_reason.setdefault(reason or "UNRECORDED", []).append(check["check_id"])
     ordered = {r: by_reason[r] for r in (*FAILURE_REASON_ORDER, "UNRECORDED") if r in by_reason}
-    return {"confirmed": confirmed, "unverified": unverified, "unverified_by_reason": ordered}
+    return {"confirmed": confirmed, "unverified": unverified, "unverified_by_reason": ordered,
+            "pass_with_reasons": {}, "violations_below_high": []}
+
+
+def _pass_reasons(selected: list[dict[str, Any]], update: bool, raw_checks: dict[str, Any],
+                  failures: dict[str, Any]) -> None:
+    """binary-v3: 사유 태그가 있는 대표 PASS를 대표 사유별로, HIGH 아래 위반 확인 PASS를 따로 모은다."""
+    head = "candidate" if update else "single"
+    by_reason: dict[str, list[str]] = {}
+    below_high: list[str] = []
+    for check in selected:
+        side = _head_side(check, update)
+        raw = (raw_checks.get(check["check_id"]) or {}).get(head)
+        tags = list(raw.get("security_reason_tags") or []) if isinstance(raw, dict) else []
+        if not side or side.get("security") != "PASS" or not tags:
+            continue
+        reason = primary_failure_reason(tags) or "UNRECORDED"
+        by_reason.setdefault(reason, []).append(check["check_id"])
+        if BASIS_CONFIRMED in tags:
+            below_high.append(check["check_id"])
+    failures["pass_with_reasons"] = {r: by_reason[r] for r in (*FAILURE_REASON_ORDER, "UNRECORDED") if r in by_reason}
+    failures["violations_below_high"] = below_high
 
 
 def _overall(by_area: dict[str, Any]) -> str:
@@ -320,7 +345,7 @@ def _unofficial_reasons(vr: dict[str, Any]) -> list[str]:
     return why or ["CONDITIONS_UNMET"]
 
 
-def _side_view(side: dict[str, Any] | None, raw: Any, v2: bool = False) -> dict[str, Any] | None:
+def _side_view(side: dict[str, Any] | None, raw: Any, v2: bool = False, v3: bool = False) -> dict[str, Any] | None:
     if side is None:
         return None
     res = side.get("result_ref")
@@ -337,6 +362,9 @@ def _side_view(side: dict[str, Any] | None, raw: Any, v2: bool = False) -> dict[
         "verification_level": side.get("verification_level"),
         "reasons": list(side.get("reasons") or []),
         "security_failure_tags": list(side.get("security_failure_tags") or []),
+        # binary-v3: PASS에도 남는 사유 태그(원본 RPT 행). 계약 투영(`_side`)에는 넣지 않는다.
+        "security_reason_tags": [tag for tag in (raw.get("security_reason_tags") or []) if isinstance(tag, str)]
+        if v3 else [],
         "execution_status": status if status in ("PENDING", "RUNNING", "COMPLETED", "ABORTED", "NOT_RUN") else None,
         "data_origin": origin if origin in ("MEASURED", "DECLARED", "EXAMPLE") else None,
         "evidence_ref": evidence if (isinstance(evidence, dict) and evidence.get("kind") == "EVD"
@@ -369,10 +397,16 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
     이전 보고서(entry 없음 포함)의 counts·focus·headline은 이전과 같다.
     """
     update = vr["mode"] == "update"
-    v2 = entry is not None and entry.verdict_version == VERDICT_V2
+    # binary-v2와 binary-v3는 보안 축만 보인다(headline 기본값·기능 숨김이 같다).
+    version = entry.verdict_version if entry is not None else None
+    v2 = version in SECURITY_ONLY_VERSIONS
+    v3 = version == VERDICT_V3
     selected = [c for c in vr["checks"] if c["selected"]]
     heads = {c["check_id"]: _headline(c, update, v2) for c in selected}
     failures = _failures(selected, update)
+    raw_checks = (entry.raw_checks or {}) if entry else {}
+    if v3:
+        _pass_reasons(selected, update, raw_checks, failures)
     # binary-v2의 REGRESSED는 후보 쪽 위반 확인만 센다. PASS 미입증 FAIL은 회귀로 세지 않는다.
     regressed = [c["check_id"] for c in selected if update and c["comparison"] == "REGRESSED"
                  and (not v2 or c["check_id"] in failures["confirmed"])]
@@ -382,7 +416,6 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
         focus_fail = [cid for cid, h in heads.items() if h == "FAIL" and cid not in regressed]
     by_area = vr["summary"]["by_area"]
     by_purpose = vr["summary"]["by_purpose"]
-    raw_checks = (entry.raw_checks or {}) if entry else {}
     return {
         "report_id": vr["report_ref"]["id"],
         "revision": vr["report_ref"]["revision"],
@@ -414,7 +447,7 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
             "unknown": [cid for cid, h in heads.items() if h == "UNKNOWN"],
         },
         "failures": failures,
-        "verdict_version": VERDICT_V2 if v2 else None,
+        "verdict_version": version if v2 else None,
         "by_area": [{"name": a, **s} for a, s in by_area.items()],
         "by_purpose": [{"name": a, **s} for a, s in by_purpose.items()],
         "evidence_counts": vr["summary"]["evidence_counts"],
@@ -435,7 +468,7 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
                 "applicability": c["applicability"],
                 "selected": c["selected"],
                 "headline": heads.get(c["check_id"]),
-                **{side: _side_view(c["sides"].get(side), raw_checks.get(c["check_id"], {}).get(side), v2)
+                **{side: _side_view(c["sides"].get(side), raw_checks.get(c["check_id"], {}).get(side), v2, v3)
                    for side in _SIDES},
                 "comparison": c["comparison"],
                 "functional_comparison": None if v2 else c["functional_comparison"],

@@ -124,3 +124,58 @@ def security_comparison_v2(
     differences = comparison_differences(base_cmp, cand_cmp)
     comparison, codes = compare_security_v2(baseline, baseline_tags, candidate, candidate_tags, not differences)
     return comparison, [*differences, *codes]
+
+
+# --- binary-v3 (2026-12-09): FAIL only for a confirmed violation of a HIGH-impact check ---
+
+VERDICT_V3 = "binary-v3"
+BASELINE_PASS_UNVERIFIED = "BASELINE_PASS_UNVERIFIED"
+CANDIDATE_PASS_UNVERIFIED = "CANDIDATE_PASS_UNVERIFIED"
+BASELINE_VIOLATION_BELOW_HIGH = "BASELINE_VIOLATION_BELOW_HIGH"
+CANDIDATE_VIOLATION_BELOW_HIGH = "CANDIDATE_VIOLATION_BELOW_HIGH"
+_V3_VERDICTS = {Verdict.PASS, Verdict.FAIL}
+
+
+def pass_reason_code(side: str, verdict: Verdict | None,
+                     reason_tags: Collection[SecurityFailureTag]) -> str | None:
+    """Informational code of a binary-v3 PASS with reason tags; None for a clean PASS or a FAIL."""
+    if verdict is None or Verdict(verdict) != Verdict.PASS or not reason_tags:
+        return None
+    below_high = SecurityFailureTag.CONFIRMED_VIOLATION in reason_tags
+    if side == "baseline":
+        return BASELINE_VIOLATION_BELOW_HIGH if below_high else BASELINE_PASS_UNVERIFIED
+    return CANDIDATE_VIOLATION_BELOW_HIGH if below_high else CANDIDATE_PASS_UNVERIFIED
+
+
+def compare_security_v3(
+    baseline: Verdict | None, baseline_reason_tags: Collection[SecurityFailureTag],
+    candidate: Verdict | None, candidate_reason_tags: Collection[SecurityFailureTag],
+    comparable: bool,
+) -> tuple[Comparison, list[str]]:
+    """binary-v3 security comparison. Never returns ``Comparison.UNKNOWN``.
+
+    Every binary-v3 FAIL is a confirmed HIGH-impact violation, so PASS/FAIL on both sides always
+    concludes. NOT_COMPARABLE remains only for differing run conditions (no codes; the caller records
+    the differences) and a sealed non-PASS/FAIL value (LEGACY_UNKNOWN_VERDICT). A PASS with reason
+    tags adds an informational code that never changes the comparison.
+    """
+    if not comparable:
+        return Comparison.NOT_COMPARABLE, []
+    base = Verdict(baseline) if baseline is not None else None
+    cand = Verdict(candidate) if candidate is not None else None
+    if base not in _V3_VERDICTS or cand not in _V3_VERDICTS:
+        return Comparison.NOT_COMPARABLE, [LEGACY_UNKNOWN_VERDICT]
+    codes = [code for code in (pass_reason_code("baseline", base, baseline_reason_tags),
+                               pass_reason_code("candidate", cand, candidate_reason_tags)) if code]
+    return _TABLE[(base, cand)], codes
+
+
+def security_comparison_v3(
+    baseline: Verdict | None, baseline_reason_tags: Collection[SecurityFailureTag], base_cmp: Comparability,
+    candidate: Verdict | None, candidate_reason_tags: Collection[SecurityFailureTag], cand_cmp: Comparability,
+) -> tuple[Comparison, list[str]]:
+    """Comparison and its ``comparison_reasons``: run-condition differences, then informational codes."""
+    differences = comparison_differences(base_cmp, cand_cmp)
+    comparison, codes = compare_security_v3(baseline, baseline_reason_tags, candidate, candidate_reason_tags,
+                                            not differences)
+    return comparison, [*differences, *codes]

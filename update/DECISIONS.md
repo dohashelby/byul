@@ -7,6 +7,13 @@
 - **판본:** 새 판정 판본 binary-v3. 이전 판본(binary-v2·이전 UNKNOWN)으로 저장된 결과는 원래 값으로 읽기만 한다. 2026-12-04 binary-v2 결정과 "근거가 없으면 FAIL" 규칙을 새 판정에 한해 대체한다(`CLAUDE.md`·`AGENTS.md` 9절 함께 수정).
 - **개발 범위:** 위반 탐지와 실행 안정성에 필요한 개발만 계속하고 PASS 증명만을 위한 개발은 멈춘다(사용자 선택). 같은 날의 LIF-10 종료 생산자, 변형 창, REQ-08·09 투영 자격 GPU 재자격, SUP-05 한계 표기, PLT-01·04 관측기 연결, LIF-01 단위, REQ-03 Gateway admin 경로 결정은 이 결정으로 보류된다. 미완성 변경은 브랜치 `wip/pass-proof-parked-20261209`(89885a5b)에 보관했다.
 - 15차 기준 적용 예: FAIL은 PLT-08·SUP-04·SUP-07·SUP-12(HIGH 위반 확인) 4개, 나머지 39개는 사유 태그가 붙은 PASS.
+- **구현(2026-12-09, CI 확인 전):** `core/judge.py` `DEFAULT_VERDICT_MODE = binary-v3`. RES는 `security_reason_tags`(PASS·FAIL 모두)·`security_impact`를 더하고 `security_failure_tags`는 FAIL에만 둔다. `security_verdict_version=binary-v1` 표지를 유지해 공용 계약(verification-result 0.2)과 platform 변환은 바꾸지 않았다. 비교는 판정값만으로 결론을 내고 PASS 쪽 사유는 정보 코드(`*_PASS_UNVERIFIED`·`*_VIOLATION_BELOW_HIGH`)로 남긴다. 이월은 사유 태그가 없는 PASS만(`PRIOR_SECURITY_PASS_UNVERIFIED`). 기존 시험은 `tests/conftest.py`에서 기본값을 binary-v2로 고정한 binary-v2 경로 시험으로 남기고, binary-v3는 `tests/test_verdict_binary_v3.py`와 `current_verdict_default` 표지 사례가 본다. 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md) "binary-v3" 절.
+- **열린 질문(binary-v3, 사용자 확인 필요):**
+  - (a) 공용 계약(verification-result)에 PASS 사유 태그(`security_reason_tags`)와 판정 판본(`verdict_version`) 필드를 넣을지. 지금은 계약 변경 없이 platform이 원본 RPT 행에서 읽는다(제안만, `../contracts/`는 고치지 않음).
+  - (b) update 승인(`update_acceptance`)의 PASS 관문·수집 범위 막힘을 binary-v3에서도 "미완료"로 둘지. 지금은 그대로 둔다(승인은 증거 완결이지 판정이 아니며, 준비 상태를 완료로 올리지 않는 규칙). 이를 풀면 승인 결과가 크게 달라진다.
+  - (c) 비교에서 사유 태그가 있는(미입증) PASS → FAIL도 REGRESSED로 결론 낸다. 정보 코드로만 구분한다. 이 의미를 유지할지.
+  - (d) 공용 계약 verification-result 0.2의 필드 설명과 binary-v3 출력 의미가 어긋난다(스키마 검증은 통과). ① `axis_summary.*.inventory_complete`가 false면 집계가 PASS일 수 없다고 적혀 있으나(SPEC INV-13의 binary-v2 이전 의미), binary-v3 `aggregate_v3`는 수집 범위가 불완전해도 위반 확인 HIGH FAIL이 없으면 PASS를 낸다. ② 쪽별 `reasons`는 PASS 축을 뺀다고 적혀 있으나, binary-v3의 사유 있는 PASS 쪽(재판정 사유 문장, RES 없는 쪽의 "PASS under binary-v3" 문장)은 `security: …` 사유를 남기고 platform `_side`가 그대로 계약에 옮긴다. 안: (가) 계약 설명·스키마를 판정 판본별 의미로 고치는 변경을 제안하거나, (나) 계약 투영에서 PASS 쪽 사유를 빼고 원본 RPT 행에서만 보인다. 지금은 계약·투영을 바꾸지 않았다(제안만, `../contracts/`는 고치지 않음).
+  - 구현 보정(같은 날): binary-v3 보고에서 선택된 EVD에 binary-v3 RES가 없는데 다른 판정 판본의 RES가 있으면 RES 없는 쪽 PASS를 내지 않고 `RESULT_VERDICT_VERSION_PENDING`으로 거부한다(저장된 binary-v2 HIGH 위반 확인 FAIL이 판정 없는 PASS로 사라지는 것을 막음). `guard report`는 이때 `guard judge`를 먼저 하라고 안내하고 끝난다. RES 검증기는 binary-v3 PASS가 영향도 HIGH의 위반 확인 태그를 갖거나 실패 태그를 갖는 것을 거부한다.
 
 ## 2026-12-09 — 15차 캠페인 원인별 결정 5건
 

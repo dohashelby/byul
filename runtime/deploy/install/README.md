@@ -306,3 +306,16 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" patch deployment "$BYUL_B
 출력에는 시험 Deployment의 resourceVersion 검사와 감사 initContainer·BYUL 감사 설정·관련 마운트 제거가 들어갑니다. 승인된 시험 범위와 dry-run 결과가 일치하면 같은 patch를 적용하고 rollout이 끝난 뒤 실제 엔진 Pod에서 감사 초기화와 `byul_audit`가 빠졌는지 확인합니다. Tetragon 단독에서 같은 시험 Pod가 엔진으로 직접 요청을 보내고 적용된 Tetragon 기준선을 확인합니다. 엔진 직접 기준은 해당 기준선 적용 여부로 분리해 기록합니다. Tetragon 정책 상태가 두 직접 경로에서 같으면 비교값을 중복 집계하지 않습니다.
 
 BYUL 켬 전 원래 Pod 템플릿을 복구하고 고정 이미지·wheel 대조와 Gateway 경유 정상 응답을 확인합니다. 종료 전에 TCP 예외 제거, 원래 정책·Pod 템플릿 일치, 직접 연결 재차단을 검증합니다.
+
+## 6a 실서버 화면 연결
+
+통제 노드에 승인한 플랫폼 소스·Python 환경과 웹 빌드 결과를 먼저 반입합니다. 플랫폼 계정 CLI로 6a viewer·evidence_exporter 계정을 준비합니다. 별도 Gateway 조회·반출 토큰을 비공개 JSON의 `viewer`와 `evidence_exporter` 키로 저장하고 실행 계정만 읽을 수 있게 설정합니다. 계정과 토큰을 화면·명령 인자·로그로 전달하지 않습니다.
+
+```sh
+python3 -B deploy/install/platform_loopback_rehearsal.py \
+  --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" \
+  --credentials "$BYUL_6A_CREDENTIALS" --accounts "$BYUL_6A_ACCOUNTS" \
+  --state "$BYUL_6A_STATE" --web "$BYUL_6A_WEB_DIST" --platform-python "$BYUL_6A_PYTHON"
+```
+
+기존 SSH 접속에서 로컬 포워드 `-L 127.0.0.1:8700:127.0.0.1:8700`을 사용합니다. 두 역할은 별도 브라우저 세션에서 사용합니다. 동일 환경·기간으로 화면과 Gateway·CLI를 대조하고 가림 사본을 보관합니다. 터널 또는 화면이 중단되면 마지막 대조 시각을 기록하고 런처를 종료한 뒤 현재 Gateway에서 다시 시작합니다.

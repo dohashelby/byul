@@ -37,6 +37,7 @@ class StoredRevision:
     status: str
     label: str | None
     document: dict[str, Any]
+    author_id: str | None = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -62,7 +63,8 @@ class DocumentStore(Protocol):
     def revisions(self, doc_id: str) -> list[StoredRevision]: ...
     def get(self, doc_id: str, revision: int) -> StoredRevision | None: ...
     def next_revision(self, doc_id: str) -> int: ...
-    def append(self, doc_id: str, revision: int, document: dict[str, Any], *, status: str, label: str | None) -> StoredRevision: ...
+    def append(self, doc_id: str, revision: int, document: dict[str, Any], *, status: str,
+               label: str | None, author_id: str | None = None) -> StoredRevision: ...
 
 
 class EnvironmentStore(DocumentStore, Protocol):
@@ -99,6 +101,7 @@ class FileDocumentStore:
             status=data["status"],
             label=data.get("label"),
             document=data["document"],
+            author_id=data.get("author_id"),
         )
 
     def revisions(self, doc_id: str) -> list[StoredRevision]:
@@ -124,7 +127,8 @@ class FileDocumentStore:
         return existing[-1].revision + 1 if existing else 1
 
     def append(
-        self, doc_id: str, revision: int, document: dict[str, Any], *, status: str, label: str | None
+        self, doc_id: str, revision: int, document: dict[str, Any], *, status: str,
+        label: str | None, author_id: str | None = None,
     ) -> StoredRevision:
         doc_dir = self._doc_dir(doc_id)
         stored = StoredRevision(
@@ -135,8 +139,12 @@ class FileDocumentStore:
             status=status,
             label=label,
             document=document,
+            author_id=author_id,
         )
-        payload = json.dumps({**stored.meta(), "document": document}, ensure_ascii=False, indent=2).encode("utf-8")
+        recorded = {**stored.meta(), "document": document}
+        if author_id is not None:
+            recorded["author_id"] = author_id
+        payload = json.dumps(recorded, ensure_ascii=False, indent=2).encode("utf-8")
         with self._lock:
             doc_dir.mkdir(parents=True, exist_ok=True)
             path = doc_dir / f"{revision:06d}.json"

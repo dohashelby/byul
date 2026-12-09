@@ -207,13 +207,13 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
 
 @router.post(
     "/policies",
-    dependencies=[Depends(require_policy_writer)],
     status_code=201,
     response_model=PolicySaved,
     responses={400: {"description": "Session-owned identity supplied"}, 422: {"model": SaveRejected}},
     tags=["policies"],
 )
-def save_policy(document: PolicyDraftDoc, state: AppState = Depends(get_state)) -> Any:
+def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(require_policy_writer),
+                state: AppState = Depends(get_state)) -> Any:
     reject_server_owned_identity(document, frozenset({"approval"}))
     doc = copy.deepcopy(document)
     if isinstance(doc.get("verification"), dict) and doc["verification"].get("pack") == {"id": "", "revision": 0}:
@@ -252,7 +252,8 @@ def save_policy(document: PolicyDraftDoc, state: AppState = Depends(get_state)) 
         return _reject("SCHEMA_INVALID", resolved_errors)
     try:
         revision = state.policies.next_revision(doc_id)
-        saved = state.policies.append(doc_id, revision, doc, status="DRAFT", label=str(doc.get("policy_version")))
+        saved = state.policies.append(doc_id, revision, doc, status="DRAFT", label=str(doc.get("policy_version")),
+                                     author_id=actor["id"] if state.settings.login_enabled else None)
     except InvalidDocId:
         return _reject("SCHEMA_INVALID", [{"path": "/policy_id", "message": "ID 형식이 맞지 않습니다"}])
     except RevisionExists:
@@ -280,6 +281,15 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
         return _reject("BAD_REQUEST", [{"path": "/revision", "message": "최신 판본만 승인할 수 있습니다"}], 409)
     if latest.document.get("status") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "이미 승인된 판본입니다"}])
+    if state.settings.login_enabled:
+        if not isinstance(latest.author_id, str) or not latest.author_id:
+            return _reject("AUTHOR_UNVERIFIED", [{
+                "path": "/revision", "message": "작성자 기록이 없는 초안입니다. 로그인한 작성자가 새 판본으로 저장하세요",
+            }], 409)
+        if latest.author_id == actor["id"]:
+            return _reject("SELF_APPROVAL_FORBIDDEN", [{
+                "path": "/revision", "message": "이 초안을 작성한 계정은 승인할 수 없습니다",
+            }], 403)
     doc = copy.deepcopy(latest.document)
     env_ref = doc.get("environment_ref")
     engine = engine_identity({})
@@ -311,7 +321,8 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
     if errors:
         return _reject("SCHEMA_INVALID", errors)
     try:
-        saved = state.policies.append(doc_id, revision, doc, status="CONFIRMED", label=str(doc.get("policy_version")))
+        saved = state.policies.append(doc_id, revision, doc, status="CONFIRMED", label=str(doc.get("policy_version")),
+                                     author_id=latest.author_id)
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/", "message": "같은 판본이 이미 있습니다. 다시 승인하세요"}], 409)
     auth = getattr(request.app.state, "auth", None)

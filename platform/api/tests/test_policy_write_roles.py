@@ -75,20 +75,24 @@ def test_policy_write_roles_and_session_audit(tmp_path, monkeypatch, role):
              {"environment_id": env["environment_id"], "environment_revision": 1}, 200),
         ]
         responses = [environment]
+        approver_role = ("approver" if role == "admin" else "admin") if may_write else role
+        approver_id = user_id
         for path, body, ok_status in requests:
+            if may_write and path.endswith("/confirm"):
+                headers, approver_id = session_headers(client, approver_role)
             response = client.post(path, headers=headers, json=body)
             assert response.status_code == (ok_status if may_write else 403), response.text
             responses.append(response)
         entries = audit(tmp_path)
         if may_write:
             approved = responses[3].json()["saved"]["document"]["approval"]
-            assert approved["approved_by"] == user_id
+            assert approved["approved_by"] == approver_id
             events = [row for row in entries if row["event"] == "policy_confirmed"]
             assert [(row["username"], row["role"], row["policy_id"], row["revision"]) for row in events] == [
-                (user_id, role, doc_id, 2),
+                (approver_id, approver_role, doc_id, 2),
             ]
             [issued] = (state.policies.dir.parent / "bundle_exports").glob("*.json")
-            assert json.loads(issued.read_text())["requested_by_role"] == role
+            assert json.loads(issued.read_text())["requested_by_role"] == approver_role
         else:
             assert all(response.status_code == 403 and response.json()["detail"]["code"] == "ROLE_FORBIDDEN"
                        for response in responses)
@@ -131,6 +135,28 @@ def test_only_admin_can_enter_update_execution_routes(tmp_path, role):
                 assert response.json()["detail"]["code"] == "ROLE_FORBIDDEN"
 
 
+@pytest.mark.parametrize("role", ["admin", "approver"])
+def test_policy_draft_stores_server_owned_author(tmp_path, role):
+    with make(tmp_path) as client:
+        headers, actor = session_headers(client, role)
+        env, policy = _inputs()
+        persisted = client.post("/api/environments", headers=headers, json=env).json()["saved"]
+        policy.update(status="DRAFT")
+        policy.pop("approval")
+        policy["verification"]["pack"] = dict(MVP_PACK)
+        policy["environment_ref"]["sha256"] = persisted["meta"]["sha256"]
+        draft = client.post("/api/policies", headers=headers, json=policy)
+        assert draft.status_code == 201
+        stored = client.app.state.byul.policies.get(policy["policy_id"], 1)
+        assert getattr(stored, "author_id", None) == actor
+        assert "author_id" not in draft.json()["saved"]["meta"]
+        denied = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
+                             json={"revision": 1, "allow_unverified_update": True})
+        assert denied.status_code == 403
+        assert denied.json()["code"] == "SELF_APPROVAL_FORBIDDEN"
+        assert len(client.app.state.byul.policies.revisions(policy["policy_id"])) == 1
+
+
 def test_policy_draft_openapi_does_not_accept_approval(tmp_path):
     with make(tmp_path) as client:
         schema = client.app.openapi()
@@ -157,6 +183,7 @@ def test_policy_draft_rejects_approval_and_confirm_records_session(tmp_path):
         draft = client.post("/api/policies", headers=headers, json=policy)
         assert draft.status_code == 201
         assert draft.json()["saved"]["document"]["approval"] is None
+        headers, actor = session_headers(client, "admin")
         confirmed = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
                                 json={"revision": 1, "allow_unverified_update": True})
         assert confirmed.status_code == 201

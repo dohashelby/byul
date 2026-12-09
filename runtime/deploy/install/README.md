@@ -173,6 +173,14 @@ Gateway를 한 복제본으로 유지하고 기록 볼륨이 준비된 노드로
 
 실제 작업 전 후보 묶음은 `bundle deploy --bundle-dir ... --dry-run`, 원복 묶음은 `bundle deploy --existing ... --dry-run`으로 확인한다. 두 명령에 `--deployment-guard`를 지정해 현재 승인과 필수 UPDATE 근거를 각각 대조하고, 이전 이미지 digest와 기동 옵션을 함께 보관한다. 후보판에 문제가 생기면 이전 이미지와 승인된 이전 묶음을 복원한다. 실제 재기동 후 정상 추론, 보호된 조회, 기존 요청·증거 보존을 확인한다. [고객용 묶음 적용과 원복](../../README.md#정책-묶음-운영)
 
+### 엔진 감사 플러그인 리허설 판정
+
+엔진 감사 플러그인을 사용하는 설치·업그레이드·원복에서 각각 확인한다. 리허설을 시작할 때 동결 원장에 엔진 감사 설치 이미지의 manifest digest와 이미지 설정 digest, 그 이미지에 들어 있는 wheel의 SHA-256을 확보한다. 제품과 LAB의 고정값을 각각 사용한다.
+
+1. 엔진 Deployment rollout이 끝나면 현재 리비전이 소유한 Ready 엔진 Pod를 모두 확인한다. 각 Pod의 `initContainerStatuses`에서 감사 설치 컨테이너의 `imageID`를 읽고, 종료 코드 0과 Pod에 설정된 `BYUL_AUDIT_PLUGIN_SHA256`을 기록한다. CRI가 manifest digest와 이미지 설정 digest 중 어느 값을 보고하는지 확인하고 동결 원장의 같은 종류 값과 비교한다.
+2. 각 Pod가 실행한 감사 설치 이미지에서 wheel의 SHA-256을 직접 계산한다. 계산에 사용한 이미지가 1단계의 실제 이미지 ID와 연결되는지 기록한다. 감사 initContainer가 같은 해시를 검증한 후 설치하도록 구성되어 있는지와 엔진 컨테이너가 그 설치 볼륨을 읽는지도 확인한다.
+3. 하나라도 값이 다르거나 확인할 수 없으면 리허설 불합격으로 기록하고 다음 시험을 중단한다. 재적용 뒤 새 Pod에서 다시 확인한다. 대조표에는 확인 시각, 엔진 리비전, 예상값·관측값, initContainer 종료 상태를 남긴다.
+
 ## Prometheus 운영 지표
 
 기존 Gateway 읽기 전용 자격으로 한 번 수집하고 node_exporter의 textfile 디렉터리에 게시한다. Gateway의 보호된 API를 사용하므로 Prometheus에서 Gateway의 관리 포트를 새로 공개할 필요가 없다.

@@ -247,7 +247,11 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert item["policy"]["policy_ref"]["policy_id"] == "local-policy-001"
     assert item["policy"]["bundle_id"] is None  # runtime이 모르는 값은 만들지 않는다
     assert item["policy"]["history"] and item["policy"]["validity_items"]
-    assert item["backend"]["kind"] == "mock" and item["backend"]["url"]
+    assert item["backend"]["kind"] == "mock"
+    assert item["backend"]["url"] is None
+    assert item["store"]["data_dir"] is None
+    assert item["observation_session_id"] is None
+    assert live_client.get("/api/overview").json()["status"]["item"] == item
     assert item["observations"]["by_source"] == {"hubble": 2, "tetragon": 3}
     assert {c["source"]: c["state"] for c in item["collectors"]}["metrics"] == "disconnected"
 
@@ -325,7 +329,11 @@ def test_lab_report_contract_preserves_ids_and_run(live_client, fake, case_id, v
     body = live_client.get("/api/runtime/lab-report").json()
     if valid:
         assert body["invalid"] is None
-        assert body["item"]["report"] == report
+        shown = body["item"]["report"]
+        assert shown["run_id"] == report["run_id"]
+        assert [item["id"] for item in shown["cases"]] == [item["id"] for item in report["cases"]]
+        assert shown["context"] == shown["namespace"] == ""
+        assert all(item["evidence"] == [] for item in shown["cases"])
         assert live_client.app.state.byul.contracts.errors("runtime-lab-report", body["item"]) == []
     else:
         assert body["item"] is None and body["invalid"]

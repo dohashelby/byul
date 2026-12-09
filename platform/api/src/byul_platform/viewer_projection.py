@@ -69,3 +69,69 @@ def viewer_request_detail(detail):
 
 def viewer_invalid(row):
     return {"index": row.get("index", 0), "errors": ["기록 형식 불일치"], "raw": None}
+
+
+def viewer_source(source):
+    return {**source, "detail": None}
+
+
+def _viewer_collector_detail(detail):
+    if detail is None:
+        return None
+    visible = {"kind", "last_redaction_error_class", "last_redaction_drop_at", "last_lost_at",
+               "writer_last_write_error_class", "writer_last_write_error_at"}
+    result = {key: value for key, value in detail.items()
+              if key in visible or type(value) in (int, float, bool) or value is None}
+    writer = _object(detail.get("writer"))
+    if writer:
+        result["writer"] = _pick(writer, ("configured", "state", "updated_at", "started_at"))
+        for name in ("open_gap", "last_gap"):
+            gap = _object(writer.get(name))
+            if gap:
+                result["writer"][name] = _pick(gap, ("gap_id", "opened_at", "closed_at", "backfill", "attempts"))
+    return result
+
+
+def viewer_status(doc):
+    if doc is None:
+        return None
+    return {
+        **doc,
+        "observation_session_id": None,
+        "target": {**doc["target"], "instance_id": None, "instance_pod": None, "last_history": None,
+                   "gateway_hold": ({**doc["target"]["gateway_hold"], "message": None}
+                                    if doc["target"]["gateway_hold"] else None)},
+        "backend": {**doc["backend"], "url": None, "error": None, "credential": None,
+                    "metrics_credential": None, "receipts_store": None},
+        "store": {**doc["store"], "data_dir": None, "last_error": None, "corrupt_details": []},
+        "auth": {**doc["auth"], "protected_routes": []},
+        "policy": {**doc["policy"], "error_message": None, "history_store": None,
+                   "history": [{**row, "sha256": None} for row in doc["policy"]["history"]]},
+        "collectors": [{**collector, "last_error": None, "detail": _viewer_collector_detail(collector["detail"])}
+                       for collector in doc["collectors"]],
+        "comparisons": {
+            name: {**group, "notes": [], "rows": [
+                {**_pick(row, ("field", "state", "observed_at")), "source": None, "note": None,
+                 "expected": row["expected"] if row["field"] in {"engine.kind", "engine.version"} else None,
+                 "observed": row["observed"] if row["field"] in {"engine.kind", "engine.version"} else None}
+                for row in group["rows"]
+            ]}
+            for name, group in doc["comparisons"].items()
+        },
+    }
+
+
+def viewer_lab_report(doc):
+    if doc is None:
+        return None
+    report = doc.get("report")
+    summary = None if report is None else {
+        **_pick(report, ("schema", "run_id", "started_at", "finished_at", "overall")),
+        "context": "", "namespace": "",
+        "cases": [
+            {**_pick(case, ("id", "title", "status")), "summary": "", "evidence": [],
+             "limitation": None, "note": None}
+            for case in report["cases"]
+        ],
+    }
+    return {**doc, "configured_path": None, "path": None, "error": None, "report": summary}

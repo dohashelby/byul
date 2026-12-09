@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette._utils import get_route_path
 
-from .accounts import AccountError, AccountStore, utcnow
+from .accounts import AccountError, AccountStore, EVIDENCE_EXPORTER_ROLE, utcnow
 
 COOKIE = "byul_session"
 CSRF_HEADER = "x-csrf-token"
@@ -189,6 +189,11 @@ def require_roles(request: Request, roles: frozenset[str]) -> dict[str, str]:
 
 
 POLICY_WRITERS = frozenset({"admin", "approver"})
+
+
+def is_evidence_exporter(request: Request) -> bool:
+    account = getattr(request.state, "account", None)
+    return isinstance(account, dict) and account.get("role") == EVIDENCE_EXPORTER_ROLE
 
 
 def require_policy_writer(request: Request) -> dict[str, str]:

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from fastapi.responses import Response
 
-from ..accounts import EVIDENCE_EXPORTER_ROLE
+from ..auth import is_evidence_exporter
 from ..models import (
     LabReportResponse,
     PhaseTimelineResponse,
@@ -24,7 +24,9 @@ from ..gpu_models import GpuSnapshot, GpuStatusResponse
 from pydantic import ValidationError
 from ..state import AppState, get_state, invalid_one, partition
 from .evidence import evidence_for_refs
-from ..viewer_projection import viewer_event, viewer_invalid, viewer_request_detail
+from ..viewer_projection import (
+    viewer_event, viewer_invalid, viewer_lab_report, viewer_request_detail, viewer_source, viewer_status,
+)
 from ..coverage_models import RuntimeCheckCoverage
 from ..sources.checklist_links import coverage
 
@@ -48,13 +50,13 @@ def _sorted_events(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @router.get("/events", response_model=RuntimeEventList)
 def events(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    exporter = _is_evidence_exporter(request)
+    exporter = is_evidence_exporter(request)
     evidence_events = getattr(state.runtime, "evidence_events", None)
     batch = evidence_events() if exporter and evidence_events else state.runtime.events()
     valid, invalid = partition(state.contracts, "runtime-event", batch.candidates)
     return {"items": _sorted_events(valid if exporter else [viewer_event(row) for row in valid]),
             "invalid": invalid if exporter else [viewer_invalid(row) for row in invalid],
-            "source": state.source("runtime"), "truncated": batch.truncated, "source_windows": batch.source_windows}
+            "source": state.source("runtime") if exporter else viewer_source(state.source("runtime")), "truncated": batch.truncated, "source_windows": batch.source_windows}
 
 
 @router.get("/requests", response_model=RequestList)
@@ -63,15 +65,11 @@ def requests(request: Request, state: AppState = Depends(get_state)) -> dict[str
     gateway = [c for c in batch.candidates if not isinstance(c, dict) or c.get("source") in ("gateway", None)]
     valid, invalid = partition(state.contracts, "runtime-event", gateway)
     rows = [request_row(e) for e in _sorted_events(valid) if e["source"] == "gateway"]
-    if not _is_evidence_exporter(request):
+    if not is_evidence_exporter(request):
         rows = [{**row, "observation_session_id": None} for row in rows]
         invalid = [viewer_invalid(row) for row in invalid]
-    return {"items": rows, "invalid": invalid, "source": state.source("runtime"), "truncated": batch.source_windows.get("gateway", {}).get("truncated", batch.truncated)}
-
-
-def _is_evidence_exporter(request: Request) -> bool:
-    account = getattr(request.state, "account", None)
-    return isinstance(account, dict) and account.get("role") == EVIDENCE_EXPORTER_ROLE
+    source = state.source("runtime")
+    return {"items": rows, "invalid": invalid, "source": source if is_evidence_exporter(request) else viewer_source(source), "truncated": batch.source_windows.get("gateway", {}).get("truncated", batch.truncated)}
 
 
 def _export_protected(state: AppState) -> bool:
@@ -81,7 +79,7 @@ def _export_protected(state: AppState) -> bool:
 @router.get("/requests/{request_id}", response_model=RequestDetail)
 def request_detail(request_id: str, request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
-        exporter = _is_evidence_exporter(request)
+        exporter = is_evidence_exporter(request)
         evidence_detail = getattr(state.runtime, "evidence_detail", None)
         result = evidence_detail(request_id) if exporter and evidence_detail else state.runtime.request_detail(request_id)
     except RuntimeWindowIncomplete:
@@ -112,7 +110,7 @@ def request_detail(request_id: str, request: Request, state: AppState = Depends(
         "can_export_evidence": exporter and (
             not _export_protected(state) or state.settings.evidence_export_configured
         ),
-        "source": state.source("runtime"),
+        "source": state.source("runtime") if exporter else viewer_source(state.source("runtime")),
     }
 
 
@@ -126,7 +124,7 @@ def request_evidence(request_id: str, request: Request, state: AppState = Depend
     protected = _export_protected(state)
     if not state.settings.login_enabled:
         raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
-    if not _is_evidence_exporter(request):
+    if not is_evidence_exporter(request):
         raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 내보내기 권한이 필요합니다"})
     if protected and not state.settings.evidence_export_configured:
         raise HTTPException(503, detail={"code": "EVIDENCE_EXPORT_UNAVAILABLE", "message": "증거 내보내기 설정을 확인하세요"})
@@ -165,18 +163,32 @@ def summary(state: AppState = Depends(get_state)) -> dict[str, Any]:
     }
 
 
+def _summary_view(request: Request, state: AppState) -> bool:
+    return (state.settings.login_enabled or _export_protected(state)) and not is_evidence_exporter(request)
+
+
 @router.get("/status", response_model=RuntimeStatusResponse)
-def status(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def status(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     doc = state.runtime.status()
     bad = invalid_one(state.contracts, "runtime-status", doc)
-    return {"item": None if bad else doc, "invalid": bad, "source": state.source("runtime")}
+    source = state.source("runtime")
+    if _summary_view(request, state):
+        doc = viewer_status(doc) if not bad else None
+        bad = viewer_invalid(bad) if bad else None
+        source = viewer_source(source)
+    return {"item": None if bad else doc, "invalid": bad, "source": source}
 
 
 @router.get("/lab-report", response_model=LabReportResponse)
-def lab_report(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def lab_report(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     doc = state.runtime.lab_report()
     bad = invalid_one(state.contracts, "runtime-lab-report", doc)
-    return {"item": None if bad else doc, "invalid": bad, "source": state.source("runtime")}
+    source = state.source("runtime")
+    if _summary_view(request, state):
+        doc = viewer_lab_report(doc) if not bad else None
+        bad = viewer_invalid(bad) if bad else None
+        source = viewer_source(source)
+    return {"item": None if bad else doc, "invalid": bad, "source": source}
 
 
 @router.get("/phase-timeline", response_model=PhaseTimelineResponse)

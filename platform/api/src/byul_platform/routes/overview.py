@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+
+from ..auth import is_evidence_exporter
+from ..viewer_projection import viewer_source
 
 from ..models import Meta, Overview
 from ..sources.runtime import RuntimeUnauthorized, RuntimeUnavailable
@@ -22,8 +25,11 @@ def _error(error: Exception) -> dict[str, str]:
 
 
 @router.get("/meta", response_model=Meta)
-def meta(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def meta(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     sources = state.source_infos()
+    if not is_evidence_exporter(request):
+        sources = [viewer_source(source) if source["name"] in {"runtime", "evidence", "store"} else source
+                   for source in sources]
     return {
         "contracts_version": state.contracts.version,
         "example_mode": any(source["mode"] == "example" for source in sources),
@@ -33,14 +39,16 @@ def meta(state: AppState = Depends(get_state)) -> dict[str, Any]:
 
 
 @router.get("/overview", response_model=Overview)
-def overview(environment_id: str | None = None, state: AppState = Depends(get_state)) -> dict[str, Any]:
+def overview(request: Request, environment_id: str | None = None, state: AppState = Depends(get_state)) -> dict[str, Any]:
     out: dict[str, Any] = {"requests": None, "status": None, "open_revalidation": None}
     try:
         out["requests"] = runtime_routes.summary(state)
+        if not is_evidence_exporter(request):
+            out["requests"]["source"] = viewer_source(out["requests"]["source"])
     except (RuntimeUnavailable, RuntimeUnauthorized) as error:
         out["requests_error"] = _error(error)
     try:
-        out["status"] = runtime_routes.status(state)
+        out["status"] = runtime_routes.status(request, state)
     except (RuntimeUnavailable, RuntimeUnauthorized) as error:
         out["status_error"] = _error(error)
     try:

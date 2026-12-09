@@ -11,6 +11,7 @@ export const RESULT_SERIES = [
   { key: "invalid", label: "입력 오류", color: "#80afd9", variant: "input" },
   { key: "network", label: "네트워크 정책 차단", color: "#22508b", variant: "policy" },
   { key: "detected", label: "탐지", color: "#d37d31", variant: "detected" },
+  { key: "enforce_attempted", label: "통제 적용 시도", color: "var(--viz-enforce)", variant: "attention" },
   { key: "error", label: "오류", color: "#c04442", variant: "error" },
   { key: "unknown", label: "미기록", color: "#9da7b5", variant: "unknown" },
   { key: "observed", label: "기타 관측", color: "#52647f", variant: "allowed" },
@@ -18,7 +19,6 @@ export const RESULT_SERIES = [
 export type ResultKey = (typeof RESULT_SERIES)[number]["key"];
 
 export function resultKey(outcome: string): ResultKey {
-  if (outcome === "enforce_attempted") return "observed";
   return RESULT_SERIES.find((item) => item.key === outcome)?.key ?? "unknown";
 }
 
@@ -27,8 +27,8 @@ export function eventResult(event: RuntimeEvent): ResultKey {
 }
 
 export const categoryText = (key: string) => CATEGORY[key] ?? "기타";
-export const outcomeText = (key: string) => key === "enforce_attempted" ? "통제 적용 시도"
-  : RESULT_SERIES.find((item) => item.key === resultKey(key))?.label ?? "미기록";
+export const outcomeText = (key: string) =>
+  RESULT_SERIES.find((item) => item.key === resultKey(key))?.label ?? "미기록";
 export const sourceText = (key: string) =>
   ({ gateway: "Gateway", hubble: "Cilium", tetragon: "Tetragon" } as Record<string, string>)[key] ?? SOURCE[key] ?? "기타";
 

@@ -18,7 +18,7 @@ it("classifies all outcomes without mistaking a generic drop or control attempt 
   }
   expect(eventResult({ ...hubble, observation: { ...hubble.observation!, verdict: "DROPPED", reason: "POLICY_DENIED" } })).toBe("network");
   expect(eventResult({ ...hubble, outcome: "observed", observation: { ...hubble.observation!, verdict: "DROPPED", reason: "OTHER" } })).toBe("observed");
-  expect(eventResult({ ...tetragon, outcome: "enforce_attempted" })).toBe("observed");
+  expect(eventResult({ ...tetragon, outcome: "enforce_attempted" })).toBe("enforce_attempted");
 });
 
 it("uses the same scoped incident counts in both legends and separates request totals and input errors", async () => {
@@ -49,7 +49,7 @@ it("uses the same scoped incident counts in both legends and separates request t
   };
   const dashboard = renderAt("/dashboard" + filter, "/dashboard", <DashboardPage />);
   const totals = await legend();
-  expect(totals).toMatchObject({ 허용: 1, "정책 거부": 1, "엔진 거부": 1, "입력 오류": 1, "네트워크 정책 차단": 1, 탐지: 2, 오류: 1, 미기록: 1 });
+  expect(totals).toMatchObject({ 허용: 1, "정책 거부": 1, "엔진 거부": 1, "입력 오류": 1, "네트워크 정책 차단": 1, 탐지: 2, "통제 적용 시도": 3, "기타 관측": 3, 오류: 1, 미기록: 1 });
   expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("전체 1허용 1 · 오류 0");
   expect(screen.getByRole("link", { name: /엔진 미전달 요청/ }).textContent).toContain("합계 3정책 거부 1 · 엔진 거부 1 · 네트워크 차단 1");
   expect(screen.getByRole("link", { name: "입력 오류 목록 보기" }).textContent).toContain("사건 1");

@@ -220,7 +220,7 @@ def test_supplemented_field_inputs(replay, case, bind_scope, capsys, tmp_path):
         assert summary["counts"] == {"candidate|time_overlap|time_window_only": 4}
         assert not any(event["match"] for event in summary["events"])
         assert all(set(event["candidates"]) == set(metadata["roles"][case]) and event["exclusivity"] == {
-            "state": "unknown", "reasons": ["journal_starts_too_close_to_event"]
+            "state": "unknown", "reasons": ["request_lifetime_unverified"]
         } for event in summary["events"])
 
 

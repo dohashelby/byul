@@ -180,13 +180,13 @@ class ExclusivityTests(GatewayJournalCase):
         self.append("a" * 32)
         self.append("f" * 32, endpoint=other, start=iso(AT + timedelta(seconds=10)), end=iso(AT + timedelta(seconds=11)))
 
-    def test_single_candidate_with_a_complete_journal_is_sole_in_flight(self):
+    def test_older_started_request_cannot_be_excluded_by_330_second_lookback(self):
         self.extend_journal()
         result = self.attribution(self.event())
         self.assertEqual(result["candidate_count"], 1)
         self.assertEqual(
             result["exclusivity"],
-            {"state": "sole_in_flight", "reasons": [], "caveats": ["gateway_journal_continuity_unverified"]},
+            {"state": "unknown", "reasons": ["request_lifetime_unverified"]},
         )
         self.assertEqual(result["gateway_coverage"]["journal_order"], "nondecreasing")
 
@@ -194,7 +194,7 @@ class ExclusivityTests(GatewayJournalCase):
         self.append("a" * 32)
         result = self.attribution(self.event())
         self.assertEqual(result["exclusivity"]["state"], "unknown")
-        self.assertEqual(result["exclusivity"]["reasons"], ["journal_starts_too_close_to_event"])
+        self.assertEqual(result["exclusivity"]["reasons"], ["request_lifetime_unverified"])
         self.append("b" * 32)
         result = self.attribution(self.event())
         self.assertEqual(result["exclusivity"], {"state": "not_sole", "reasons": ["multiple_candidates"]})
@@ -214,7 +214,7 @@ class ExclusivityTests(GatewayJournalCase):
         queries = QueryService(self.gateway, JsonlStore(self.directory / "engine.jsonl"), lambda: {}, observation_store=observations)
         detail = queries.detail("a" * 32, lambda _: {}, _SESSION)["tetragon_attribution"]
         entry = detail["entries"][0]
-        self.assertEqual(entry["exclusivity"]["state"], "sole_in_flight")
+        self.assertEqual(entry["exclusivity"]["state"], "unknown")
         self.assertEqual(entry["partial_overlap_count"], 0)
         schema = json.loads((ROOT / "contracts/schemas/runtime-request-detail.schema.json").read_text(encoding="utf-8"))
         item_schema = {"$defs": schema["$defs"], **schema["properties"]["tetragon_attribution"]["properties"]["entries"]["items"]}
@@ -382,18 +382,8 @@ class NoOmissionPropertyTests(TestCase):
                 partial = [row["request_id"] for row in verdict.get("possible_partial_requests", [])]
                 checked += 1
                 self.assertIn(request_id, candidates + partial, f"trial {trial}: true request omitted")
-                if verdict.get("exclusivity", {}).get("state") == "sole_in_flight":
-                    sole_seen += 1
-                    self.assertEqual(candidates, [request_id])
-                    earliest = gateway_time + timedelta(milliseconds=lower - offset)
-                    latest = gateway_time + timedelta(milliseconds=upper - offset)
-                    for other_id, other_pod, other_start, other_end in truth:
-                        if other_id == request_id or other_pod != pod_key:
-                            continue
-                        overlaps = other_start <= latest and (other_end is None or earliest <= other_end)
-                        self.assertFalse(overlaps, f"trial {trial}: sole_in_flight while {other_id} overlapped")
+                self.assertNotEqual(verdict.get("exclusivity", {}).get("state"), "sole_in_flight")
         self.assertEqual(checked, 400)
-        self.assertGreater(sole_seen, 0, "the randomized cases should reach sole_in_flight sometimes")
 
 
 if __name__ == "__main__":

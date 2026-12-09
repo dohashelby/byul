@@ -31,10 +31,6 @@ from serving_runtime.observation.window_reader import (
 
 
 _MAX_CANDIDATES = 20
-# A request cannot live longer than the Gateway request deadline (300 s by
-# default). Exclusivity needs the retained journal to start at least this long
-# before the event, so no overlapping request can have started outside it.
-MAX_REQUEST_LIFETIME = timedelta(seconds=330)
 _MAX_REQUEST_OBSERVATIONS = 20
 _EVENT_KEY = re.compile(r"[0-9a-f]{64}")
 _POD_KEYS = ("namespace", "pod_name", "pod_uid", "node")
@@ -238,18 +234,15 @@ def _partial_overlaps(partials, scope, session, earliest, latest):
     return matches
 
 
-def _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime):
-    """Decide whether the single candidate was the only request in flight.
-
-    ``sole_in_flight`` is an exclusion statement: no other qualified request in
-    the read journal could have been in flight in this Pod at the event's
-    Gateway time. It is not a causal proof; journal continuity stays a caveat.
-    """
-    reasons = []
+def _exclusivity(request, coverage, partial_matches, latest, window):
+    """Report whether a bounded journal can exclude concurrent requests."""
     if request["state"] != "candidate":
         return {"state": "unknown", "reasons": ["no_candidate"]}
     if request["candidate_count"] != 1:
         return {"state": "not_sole", "reasons": ["multiple_candidates"]}
+    # A retained prefix and the configured relay deadline cannot establish
+    # the maximum age of an absent request from this historical session.
+    reasons = ["request_lifetime_unverified"]
     if partial_matches:
         reasons.append("partial_requests_overlap")
     if window != "read":
@@ -264,13 +257,9 @@ def _exclusivity(request, coverage, partial_matches, earliest, latest, window, m
         if first is None or last is None:
             reasons.append("gateway_time_range_unknown")
         else:
-            if earliest - first < max_lifetime:
-                reasons.append("journal_starts_too_close_to_event")
             if latest > last:
                 reasons.append("journal_ends_before_event")
-    if reasons:
-        return {"state": "unknown", "reasons": reasons}
-    return {"state": "sole_in_flight", "reasons": [], "caveats": ["gateway_journal_continuity_unverified"]}
+    return {"state": "unknown", "reasons": reasons}
 
 
 def _event_scope(event):
@@ -331,8 +320,7 @@ def _candidate_dicts(matches, *, include_sglang_rid=False):
     ]
 
 
-def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None,
-                 max_lifetime=MAX_REQUEST_LIFETIME):
+def _attribution(event, intervals, interval_counts, window, coverage=None, *, late_clock=None):
     identity = event.get("identity")
     actor = "confirmed" if isinstance(identity, dict) and identity.get("state") == "confirmed" else "unknown"
     request = {
@@ -407,7 +395,7 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
         candidates=_candidate_dicts(matches)[:_MAX_CANDIDATES],
         _all_candidates=all_candidates,
     )
-    request["exclusivity"] = _exclusivity(request, coverage, partial_matches, earliest, latest, window, max_lifetime)
+    request["exclusivity"] = _exclusivity(request, coverage, partial_matches, latest, window)
     return result
 
 

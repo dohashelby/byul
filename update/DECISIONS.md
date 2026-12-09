@@ -7,6 +7,11 @@
 - **생산자 관측기는 판본별 전용 두 번째 기동(B):** REQ-10·19·20(runner_consumption·sampling_limits·v1_kernel_graph)과 REQ-08·09 native_input 부품은 본 캠페인 기동이 아니라 판본마다 따로 기동해 켠다(c0028fc1 방식). REQ-17 시간 측정 등 공유 점검에는 영향을 주지 않는다. 판본당 약 20~30분 추가. REQ-10은 경계 밖 표본 요청을 보내는 원래 경로로 옮긴다.
 - **LIF-10 종료 생산자 승인:** V1 runner(`vllm.v1.worker.gpu_model_runner`)용 종료 생산자 재자격, /37에 같은 구성원, 취소 대체 사례(비스트리밍 연결 종료) 전송. GPU 재자격 1회.
 - **LIF-14 profiler 기동 승인:** 2026-12-03 D4(profiler 인자 없음)를 LIF-14에 한해 뒤집어 판본마다 `--profiler-config torch` 변형 기동을 1회 더한다(/43·/44 방식). 판본당 약 20~30분 추가.
+- **추가 결정(같은 날, 남은 FAIL 20개 분류 뒤):**
+  - **PLT-01·PLT-04 관측기 연결:** worker 보안 관측기 자신의 rw 기록 마운트 `/guard-worker-security/data`를 경로·rw 정확 일치 1개만 `exec_writable_mounts`에서 빼고 `guard_sensor_overlay`로 기록한 뒤 두 엔진 Pod에 관측기를 연결한다(0.31.0 GPU 재자격 1회 포함).
+  - **SUP-05 고정 한계 5개는 limitation 표기로:** 항상 포함되던 한계 코드 5개를 다음 팩 개정(이전 팩 ref 유지)에서 `supply_boot_missing`이 아니라 limitation으로 옮기고, 역할 Pod 결합 경로(vLLM loader 경로 사용)와 기준판 native17 센서 판본별 고정값을 고쳐 GPU로 확인한다.
+  - **LIF-01 해석 단계 bytes 단위 = 해석한 metadata bytes:** 정책 근거("metadata 크기")대로 resolve 단계 peak_bytes는 metadata bytes로 재고 RSS는 진단 필드로만 남긴다. 엔진에 중단 통제가 없어 LIF-01은 실측 위반 FAIL로 남는다.
+  - **REQ-03 관리·진단 경로를 Gateway admin 전용으로 등록:** 401/403과 admin 200을 실측한다. Gateway 코드는 최상위 `runtime/`(update 작업에서 고치지 않는 영역)에 있어 수정 주체는 따로 정한다.
 - **열린 질문(구현 중 확인, 사용자 결정 아님 — 제품 변경 필요):** 생산자 관측기 두 번째 기동과 LIF-14 변형 기동은 캠페인 앞단만으로 같은 `guard update` 실행에 넣을 수 없다. 제품은 판본마다 실행기별 대상 하나를 고정한다(`KubernetesTransition`이 검토 실행기 전부를 본 기동 target.json 하나로 묶고, `run.py`가 `_kubernetes_target_sha256_by_executor`로 실행기마다 그 해시를 주입). `engine_sensor`(REQ-17·18 등과 REQ-19·20)·`input_validation`(SUP-08과 REQ-08·09)은 본 기동과 실행기를 같이 쓰고, `sampling_validation`·`profiler_observation`도 본 기동 대상 해시로 고정된다. 공급 창(`supply_window`)은 SUP·LIF-01 전용(`SUPPLY_WINDOW_SUPPORTED_CHECKS`)이고 역할 파일(normal/challenge의 target·prepared)만 받는다. 필요한 제품 변경: 판본 안 "변형 창"(본 dispatch 뒤 앞단이 두 번째 기동의 target·prepared·manifest를 알리고, 제품이 그 bytes를 고정해 지정 점검만 그 대상 해시로 dispatch) 또는 점검별 대상 해시 고정. `core/`·`application.py`·`configuration.py` 변경이라 승인 뒤 한다. REQ-06(A)은 앞단 env와 저장 Responses 전송 경로 변경으로 구현했다.
 
 ## 2026-12-08 — REQ-08·09 투영 자격은 GPU 제품 경로로 만든다

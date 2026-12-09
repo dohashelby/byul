@@ -1,3 +1,13 @@
+## 2026-12-09 — 15차 캠페인 원인별 결정 5건
+
+사용자 결정(2026-12-09, 15차 캠페인 campaign-97c3901a0b55 원인 분석 뒤 선택지 응답). 판정 규칙은 바꾸지 않는다.
+
+- **LIF-07 두 원인 모두 고침:** 기본 대상 LIF-07도 다른 공유 세션 점검처럼 `node_image_verification=local-containerd-v1`·`max_duration_seconds=300`을 받는다("LIF-07은 lab 전용" 규칙 해제, `campaign_config` NODE_IMAGE_PROOF·`REVIEWED_OPTIONAL_SETTINGS`·`kubernetes_initialization._local_inputs`). 12-04 "MP 실행기 미로드" 수집 한도 조건은 "MP 모듈이 검증된 채 감싸기가 실제 설치되었고 INITIALIZATION 행이 0개 = 실행기를 만들지 않음"으로 좁힌다(API 서버의 import만으로 거짓이 되지 않게). 판정은 그대로 FAIL(PASS 미성립)일 수 있다.
+- **REQ-06 엔진 직접 경로(A):** 저장 Responses는 엔진 기능이라는 2026-12-04 결정대로, 이미 허용된 engine-test-probe로 direct 생성 시도를 보낸다. 두 판본 엔진 env에 `VLLM_ENABLE_RESPONSES_API_STORE=1`을 더한다(운영 대상 변경 승인). gateway 경로(B)·적용 안 됨(C)은 택하지 않았다.
+- **생산자 관측기는 판본별 전용 두 번째 기동(B):** REQ-10·19·20(runner_consumption·sampling_limits·v1_kernel_graph)과 REQ-08·09 native_input 부품은 본 캠페인 기동이 아니라 판본마다 따로 기동해 켠다(c0028fc1 방식). REQ-17 시간 측정 등 공유 점검에는 영향을 주지 않는다. 판본당 약 20~30분 추가. REQ-10은 경계 밖 표본 요청을 보내는 원래 경로로 옮긴다.
+- **LIF-10 종료 생산자 승인:** V1 runner(`vllm.v1.worker.gpu_model_runner`)용 종료 생산자 재자격, /37에 같은 구성원, 취소 대체 사례(비스트리밍 연결 종료) 전송. GPU 재자격 1회.
+- **LIF-14 profiler 기동 승인:** 2026-12-03 D4(profiler 인자 없음)를 LIF-14에 한해 뒤집어 판본마다 `--profiler-config torch` 변형 기동을 1회 더한다(/43·/44 방식). 판본당 약 20~30분 추가.
+
 ## 2026-12-08 — REQ-08·09 투영 자격은 GPU 제품 경로로 만든다
 
 사용자 결정(2026-12-08, requalify-e861976d3e6a READY·첫 생산자 등록 뒤 선택지 응답).

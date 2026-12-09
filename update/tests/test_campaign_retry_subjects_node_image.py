@@ -115,9 +115,14 @@ def test_campaign_asks_the_node_image_proof_for_the_request_termination_members_
     assert PACK.checks["LIF-14"].executor == "profiler_observation"
     assert config["check_config"]["LIF-14"] == {"node_image_verification": node_image_proof.PROFILE,
                                                 "max_duration_seconds": 300}
-    # LIF-07 keeps its lab-only proof rule (a separate decision); REQ-05 has its own reader.
-    for cid in ("LIF-07", "REQ-05"):
-        assert "node_image_verification" not in config["check_config"].get(cid, {})
+    # LIF-07 takes the same proof and reader budget since the 2026-12-09 user decision (DECISIONS
+    # "15차 캠페인 원인별 결정 5건", LIF-07: its lab-only proof rule is lifted); membership is unchanged.
+    assert PACK.checks["LIF-07"].executor == "initialization"
+    assert config["check_config"]["LIF-07"] == {SHARED_LIFECYCLE_OPTION: True,
+                                                "node_image_verification": node_image_proof.PROFILE,
+                                                "max_duration_seconds": 300}
+    # REQ-05 has its own reader.
+    assert "node_image_verification" not in config["check_config"].get("REQ-05", {})
     # Not selected, not configured.
     assert "LIF-10" not in _build(["LIF-12"])["check_config"]
     assert "LIF-14" not in _build(["LIF-12"])["check_config"]

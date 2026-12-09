@@ -16,6 +16,11 @@
 #   BYUL_SECURITY_GROUP BYUL_SSH_KEY BYUL_KNOWN_HOSTS BYUL_HOST_KEY_ALIAS
 #   BYUL_CONTEXT_SHA256 BYUL_RESIDENT_MODEL BYUL_MODEL_REFERENCE
 #   BYUL_HOURLY_USD BYUL_EXPECTED_HOURS BYUL_BUDGET_USD
+#     BYUL_EXPECTED_HOURS (campaign run): the 2026-12-09 decisions add, per version, a producer-sensor boot
+#     (REQ-10·19·20, REQ-08·09 native-input part) and a LIF-14 `--profiler-config torch` variant boot, about
+#     20-30 minutes each, i.e. about 80-120 more minutes for the two versions. Neither boot is wired into the
+#     campaign yet (the product run accepts no second per-version target for these checks; see DECISIONS
+#     2026-12-09 open question), so keep the current value until they are; the REQ-06 store switch adds no boot.
 #   optional: BYUL_PREBOOT_EXPECTED_HOURS (estimate hours of a --preboot run; default BYUL_EXPECTED_HOURS)
 #   optional: BYUL_REQUALIFY_EXPECTED_HOURS (estimate hours of a --requalify run; default BYUL_EXPECTED_HOURS)
 #     Since 2026-12-08 (decision (A)) a --requalify run boots each version twice (main boot, then the REQ-08·09

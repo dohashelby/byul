@@ -91,7 +91,11 @@ SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SH
 # same place SUP-04 already proves the running image through the node runtime (`sudo -n ctr`, the
 # pinned grpcurl from 03-campaign-node.sh). The lifecycle readers of these shared-session members
 # use the same read-only proof so their captures can carry `image_digest_verified`; the proof
-# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization) keeps its lab-only rule.
+# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization, the first shared-session
+# member) takes the same proof since the 2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정
+# 5건", LIF-07): its former lab-only rule is lifted for the stock target, because without the proof every
+# recording stays `image_digest_verified: false` and its checkpoint coverage can never hold (14th and
+# 15th runs). REQ-05 keeps its own reader without the proof.
 # LIF-14 (profiler_control, the last shared-session member) reads the same session with its own
 # lifecycle reader and takes the same proof (14th campaign ABORTED analysis A3): without it every
 # recording stays `image_digest_verified: false` and its exit-closed coverage can never hold.
@@ -105,7 +109,8 @@ NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
 # accepts `max_duration_seconds` within that transport bound as an optional setting
 # (`configuration.REVIEWED_OPTIONAL_SETTINGS`); every other key still leaves its reviewed path.
 READER_DURATION_SECONDS = 300
-READER_DURATION_CHECKS = ("LIF-10", "LIF-12", "REQ-12", "LIF-14")
+# LIF-07 (2026-12-09): the 15th run had eight recordings; up to 30 s of proof each does not fit 120 s.
+READER_DURATION_CHECKS = ("LIF-07", "LIF-10", "LIF-12", "REQ-12", "LIF-14")
 NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE,
                                        "max_duration_seconds": READER_DURATION_SECONDS}
                                  for cid in READER_DURATION_CHECKS}

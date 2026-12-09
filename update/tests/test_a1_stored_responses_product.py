@@ -30,7 +30,7 @@ SESSION='ab'*16
 
 class World(RouteWorld):
     def __init__(self,target,mode='enforced'):
-        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[]
+        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[];self.senders=[]
 
     def handle(self,request):
         actor={KEY_A:'A',KEY_B:'B'}[request['headers']['Authorization'].removeprefix('Bearer ')]
@@ -69,7 +69,13 @@ class World(RouteWorld):
         pipe={'complete':True,'bounded_at_source':True,'timed_out':False,'truncated':False}
         if 'exec' in argv:
             spec=json.loads(kw['input_bytes']);request,=spec['requests'];self.execs.append((list(argv),spec['timeout']))
-            assert self.t['kubernetes_routes']['external_probe']['pod'] in argv and self.t['kubernetes']['probe']['pod'] not in argv
+            # DECISIONS 2026-12-09 (REQ-06 A): a Gateway-origin request leaves from the external probe only;
+            # a direct-origin request leaves from the in-namespace engine test probe only.
+            gateway=urlsplit(request['url']).netloc==urlsplit(self.t['gateway']['url']).netloc
+            sender,other=((self.t['kubernetes_routes']['external_probe']['pod'],self.t['kubernetes']['probe']['pod']) if gateway
+                          else (self.t['kubernetes']['probe']['pod'],self.t['kubernetes_routes']['external_probe']['pod']))
+            assert sender in argv and other not in argv
+            self.senders.append(('gateway' if gateway else 'direct',sender))
             self.packets.append([deepcopy(request)])
             status,value=self.handle(request);text=json.dumps(value)
             if self.mode=='after-error' and len(self.sent)==25:raise OSError(PRIVATE)
@@ -291,6 +297,19 @@ def test_dispatch_bounds_are_nested_so_the_probe_returns_its_own_timeout_row(tmp
     (argv,timeout),=world.execs
     outer=float(next(a for a in argv if a.startswith('--request-timeout=')).removeprefix('--request-timeout=').removesuffix('s'))
     assert 0<timeout<float(argv[-1])<outer
+
+
+def test_direct_origin_leaves_from_the_engine_test_probe_and_the_report_names_it(tmp_path):
+    # DECISIONS 2026-12-09 (REQ-06 A): the 15th run sent every direct create from the external probe,
+    # which the owned NetworkPolicies refuse at the engine (10 timeouts). The direct origin now leaves
+    # from the in-namespace engine test probe; the Gateway origin still leaves from the external probe.
+    env,world,_,_,_=inputs(tmp_path);t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
+    assert t.perform('direct','A','A','read','create','create')['attempted']
+    assert t.perform('gateway','A','A','read','create','create')['attempted']
+    assert world.senders==[('direct',world.t['kubernetes']['probe']['pod']),
+                           ('gateway',world.t['kubernetes_routes']['external_probe']['pod'])]
+    assert [s['origin'] for s in world.sent]==['direct','gateway']
+    assert t.report()['origin_probes']=={'gateway':'external_probe','direct':'probe'}
 
 
 def test_an_observed_timeout_row_keeps_the_transport_and_later_cases_are_sent(tmp_path):

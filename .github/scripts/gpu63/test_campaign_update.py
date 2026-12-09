@@ -404,6 +404,9 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         assert [row for row in engine_env if row["name"].startswith("VLLM_") and "LOGGING" in row["name"]] == [
             {"name": name, "value": value} for name, value in stock.request_logging_declaration()["environment"].items()]
         assert not any(row["name"] == "VLLM_LOGGING_CONFIG_PATH" for row in engine_env)
+        # REQ-06 (DECISIONS 2026-12-09 A): both versions run with the stored Responses switch on.
+        assert [row for row in engine_env if row["name"] == "VLLM_ENABLE_RESPONSES_API_STORE"] == [
+            {"name": "VLLM_ENABLE_RESPONSES_API_STORE", "value": "1"}]
     cfg = seen["cfg"]
     assert cfg["update"]["transition_timeout"] == front.TRANSITION_WAIT_SECONDS == 600
     assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
@@ -1393,6 +1396,29 @@ def test_request_logging_needs_a_release_that_spells_it_enable_log_requests(tmp_
     with pytest.raises(ValueError, match="^MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED$"):
         from tools.mvp_versions import versions
         _rendered(tmp_path, versions()["candidate"], request_logging="yes")
+
+
+def test_the_campaign_render_adds_only_the_stored_responses_switch_on_both_versions(tmp_path):
+    # DECISIONS 2026-12-09 (REQ-06 A): one environment row, the same on both versions; argv unchanged.
+    from tools.mvp_versions import versions
+    assert stock.responses_store_declaration() == {"schema": "byul-campaign-responses-store/1",
+                                                   "environment": {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}}
+    added = {}
+    for side, release in versions().items():
+        plain, _ = _rendered(tmp_path, release, request_logging=True)
+        stored, deployment = _rendered(tmp_path, release, request_logging=True, responses_store=True)
+        assert stored["launch"]["argv"] == plain["launch"]["argv"]
+        assert stored["stock_environment"][:-1] == plain["stock_environment"]
+        added[side] = stored["stock_environment"][-1]
+        assert added[side] == {"name": "VLLM_ENABLE_RESPONSES_API_STORE", "value": "1"}
+        assert deployment["spec"]["template"]["spec"]["containers"][0]["env"] == stored["stock_environment"]
+        assert stored["responses_store"] == stock.responses_store_declaration() and "responses_store" not in plain
+        stock._check_pod_spec(deepcopy(deployment["spec"]["template"]), "engine", "run-logging", tmp_path / "model",
+                              stored["launch"], cache=stored["cache_path"], expected_environment=stored["stock_environment"],
+                              chat_template=stored["chat_template"])
+    assert added["baseline"] == added["candidate"]
+    with pytest.raises(ValueError, match="^MAIN_RESPONSES_STORE_INVALID$"):
+        _rendered(tmp_path, versions()["candidate"], responses_store="1")
 
 
 @pytest.mark.parametrize("change", [None, "value-from", "other-value", "extra-row", "missing-row"])

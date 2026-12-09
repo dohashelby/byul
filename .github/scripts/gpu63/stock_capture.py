@@ -466,16 +466,34 @@ def projection_window_launch(deployment, metadata, window):
     return metadata
 
 
+def responses_store_declaration():
+    """The campaign's stored Responses switch (2026-12-09 user decision A, REQ-06 engine direct path).
+
+    vLLM ignores `store` on `POST /v1/responses` unless this variable is on (`adapters/vllm.py`
+    ROUTE_REVIEWS; the same `bool(int(...))` read in the reviewed 0.30.0 and 0.31.0 `vllm/envs.py`).
+    Only this one variable is added, on both versions; nothing else in the launch changes.
+    """
+    return {"schema": RESPONSES_STORE_SCHEMA, "environment": dict(RESPONSES_STORE_ENV)}
+
+
+RESPONSES_STORE_SCHEMA = "byul-campaign-responses-store/1"
+RESPONSES_STORE_ENV = {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}
+
+
 def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
-                request_logging=False, projection_window=None):
+                request_logging=False, projection_window=None, responses_store=False):
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
     # argv and the stock environment, so it is part of the recorded stock launch on both versions.
     # `projection_window`: the REQ-08·09 projection re-qualification boot only (2026-12-08 decision (A),
     # `projection_window_launch`); None keeps the approved `--max-model-len APPROVED_MAX_MODEL_LEN`.
+    # `responses_store`: the campaign's REQ-06 stored Responses switch (2026-12-09 decision A,
+    # `responses_store_declaration`), appended to the stock environment on both versions.
     if type(request_logging) is not bool:
         raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    if type(responses_store) is not bool:
+        raise ValueError("MAIN_RESPONSES_STORE_INVALID")
     logging = None
     if request_logging:
         _request_logging_release(release)
@@ -518,6 +536,12 @@ def render_side(host_root, run, release, model, *, collection_probe=False, appro
             raise ValueError("MAIN_REQUEST_LOGGING_ENV_CONFLICT")
         engine["env"] += [{"name": name, "value": value} for name, value in logging["environment"].items()]
         metadata["request_logging"] = deepcopy(logging)
+    if responses_store:
+        store = responses_store_declaration()
+        if {row["name"] for row in engine["env"]} & set(store["environment"]):
+            raise ValueError("MAIN_RESPONSES_STORE_ENV_CONFLICT")
+        engine["env"] += [{"name": name, "value": value} for name, value in store["environment"].items()]
+        metadata["responses_store"] = store
     metadata["launch"].update(command=list(ENGINE_ENTRYPOINT), runner="v1")
     metadata["generation"] = STARTUP_GENERATION
     cache_volume, = [volume for volume in template["spec"]["volumes"] if volume["name"] == "cache"]

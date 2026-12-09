@@ -26,6 +26,11 @@ Request logging (OBS-09, 2026-12-04 user decision, campaign only): both versions
 This is a test-only exception to the enterprise policy against request bodies in logs; the trial
 requests carry only synthetic text and synthetic secrets, and the policy values stay unchanged.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
+REQ-06 (2026-12-09 user decision A): both versions launch with `VLLM_ENABLE_RESPONSES_API_STORE=1` (the only
+added environment row), and the product sends the direct-origin stored-response requests from the engine test
+probe, the Pod the owned `ordinary-engine-ingress` policy already admits (the external probe stays refused).
+The decided per-version producer-sensor boot and LIF-14 profiler variant boot are not wired: a product run
+binds one engine target per version and executor (see `update/DECISIONS.md` 2026-12-09 open question).
 Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용", SUP-05 first): after guard's main
 dispatch of a version (`<side>-main-dispatched.txt`) the front step removes that version's main Pod,
 boots its owned changed-supply role Pods (`supply_window`), publishes their role files and announces
@@ -308,6 +313,11 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     prompts), the native-input part joins the chain with its two mounts, and the chain is built
     with the resulting ownership table. Target, `lab: false` and the middleware stay the same.
 
+    REQ-06 stored Responses (2026-12-09 user decision A): the campaign and preboot render adds
+    `VLLM_ENABLE_RESPONSES_API_STORE=1` to the engine environment of both versions
+    (`stock.responses_store_declaration`, that one variable only). The re-qualification boots keep the
+    launch their producer bundles were made on (no store switch).
+
     `projection_window` (requalify only, 2026-12-08 decision (A)): the REQ-08·09 projection boot of the same
     version, rendered with the engine window replaced by this value (`stock.projection_window_launch`). It
     gets its own folder, run namespace and fresh lifecycle, callback and native-input sessions, so its
@@ -339,7 +349,8 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe, approved_template=True,
-                                                         request_logging=True, projection_window=projection_window)
+                                                         request_logging=True, projection_window=projection_window,
+                                                         responses_store=not requalify)
     # SUP-03 (2026-12-04 decision): the callback sensor records the supply files the engine opens
     # under the model root, the approved chat template and the Hugging Face home (settings only;
     # the callback sources and the chain bytes do not change).

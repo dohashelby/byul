@@ -79,6 +79,15 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     expect(section.queryByText("일부 범위만 확인")).toBeNull();
   });
 
+  it("shows an uppercase final disconnect as client-side termination", async () => {
+    const detail = structuredClone(sample);
+    detail.final_outcome = "CLIENT_DISCONNECTED";
+    detail.decision.reason_code = "CLIENT_DISCONNECTED";
+    renderRequest(detail);
+    expect(await screen.findByText("클라이언트 연결 끊김")).toBeTruthy();
+    expect(screen.getByText("클라이언트 연결 중단")).toBeTruthy();
+  });
+
   it("shows Gateway disconnect even with no native receipt", async () => {
     const detail = structuredClone(sample);
     detail.backend_kind = "sglang";

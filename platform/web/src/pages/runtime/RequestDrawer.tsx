@@ -122,7 +122,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
   const pod = canExport ? d.delivery.backend_pod : undefined;
   const response = (value: string | null | undefined) => value == null ? null : ({
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
-    client_disconnected: "클라이언트 연결 끊김",
+    client_disconnected: "클라이언트 연결 끊김", CLIENT_DISCONNECTED: "클라이언트 연결 끊김",
   } as Record<string, string>)[value] ?? REQUEST_RESULT[value]?.label ?? value;
 
   const decision: Row[] = [

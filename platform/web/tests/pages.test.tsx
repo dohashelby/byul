@@ -130,6 +130,31 @@ describe("사건 로그", () => {
     expect(within(eventRow).getByText("예시").dataset.variant).toBe("example");
   });
 
+  it.each(["forwarded", "allowed"])("Hubble 전달 필터에서 %s 링크로 들어와도 두 공급자 표현을 포함한다", async (filter) => {
+    const hubble = EVENTS.find((event) => event.source === "hubble" && event.observation)!;
+    const items = ["FORWARDED", "allowed", "DROPPED"].map((verdict) => ({
+      ...hubble, event_id: verdict, observation: { ...hubble.observation!, verdict, reason: verdict === "DROPPED" ? "POLICY_DENIED" : null },
+    }));
+    mockApi({ "/api/runtime/events": { items, invalid: [], source: SOURCE, truncated: false } });
+    renderAt(`/runtime/observe/hubble?verdict=${filter}`, "/runtime/observe/:sub", <RuntimeObservePage />);
+    const rows = await screen.findAllByText("흐름 전달 관측", { selector: "td span" });
+    expect(rows).toHaveLength(2);
+    expect(screen.queryByText("기타 드롭")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "기록 보기" })[1]);
+    expect(await screen.findByText("흐름 전달 관측 · allowed")).toBeTruthy();
+  });
+
+  it("시간창만 일치한 viewer 사건은 귀속 근거와 단독 미확인을 보여준다", async () => {
+    const tetragon = EVENTS.find((event) => event.source === "tetragon")!;
+    const event = { ...tetragon, native: { ...tetragon.native, record: { attribution_state: "time_window_only" } } };
+    mockApi({ "/api/runtime/events": { items: [event], invalid: [], source: SOURCE, truncated: false } });
+    renderAt(`/runtime/events?sel=${event.event_id}`, "/runtime/events", <EventsPage />);
+    const verdict = within(await screen.findByRole("region", { name: "사건 판정" }));
+    expect(verdict.getByText("모름")).toBeTruthy();
+    expect(verdict.getByText("시간창만 비교")).toBeTruthy();
+    expect(verdict.queryByText("단독")).toBeNull();
+  });
+
   it("Hubble 정책 차단은 확인된 이유를 표시하고 단순 드롭은 관측으로 유지한다", async () => {
     mockApi({
       "/api/runtime/events": { items: EVENTS.flatMap((e) => e.source === "hubble" && e.observation

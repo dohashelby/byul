@@ -57,6 +57,7 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
                 <p>{outcomeBadge(e)} {isExample(e) && <EvidenceBadge variant="example">예시</EvidenceBadge>}</p>
                 {attribution && <>
                   <p>요청 귀속 <AttributionBadge state={attribution.state} /></p>
+                  {attribution.timeWindowOnly && <p>시간창만 비교</p>}
                   <p>조회 범위: {coverage}</p>
                   {attribution.candidateCount !== undefined && exporter && attribution.state === "candidate" &&
                     <p>{candidateLabel(attribution.candidateCount, attribution.limited)}</p>}

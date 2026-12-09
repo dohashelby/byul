@@ -71,8 +71,12 @@ export function eventRequestAttribution(record: unknown, allowDetails = true) {
   const attribution = object(row?.request_attribution);
   const request = object(attribution?.request);
   const plugin = object(request?.attribution_evidence);
-  const state = attributionState(row?.attribution_state ?? plugin?.tier)
-    ?? attributionState(request?.state);
+  const evidenceTier = row?.attribution_state ?? plugin?.tier;
+  const timeWindowOnly = evidenceTier === "time_window_only";
+  const requestState = attributionState(request?.state);
+  const state = timeWindowOnly
+    ? (requestState === "candidate" ? "candidate" : "unknown")
+    : attributionState(evidenceTier) ?? requestState;
   if (!state) return undefined;
   const coverageData = object(row?.coverage ?? plugin?.coverage ?? request?.gateway_coverage);
   const rawCoverage = coverageData?.state;
@@ -96,7 +100,7 @@ export function eventRequestAttribution(record: unknown, allowDetails = true) {
         return typeof rid === "string" && /^[0-9a-f]{32}$/.test(rid) ? [rid] : [];
       }))]
     : [];
-  return { actorConfirmed: allowDetails && attribution?.actor_state === "confirmed", state, coverage,
+  return { actorConfirmed: allowDetails && attribution?.actor_state === "confirmed", state, coverage, timeWindowOnly,
            reason: allowDetails && typeof request?.reason === "string" ? request.reason : undefined,
            candidateCount: allowDetails ? count(request?.candidate_count) : undefined, limited, ids, counts };
 }

@@ -19,8 +19,13 @@ const pod = (namespace: string | null, name: string | null, ip?: string | null) 
   name ? (namespace ? `${namespace}/${name}` : name) : ip ?? "확인 안 됨";
 const DROPPED_LABEL = "흐름 드롭 관측";
 const FORWARDED_LABEL = "흐름 전달 관측";
-const verdictLabel = (value: string | null) => value?.toLowerCase() === "dropped"
-  ? DROPPED_LABEL : value?.toLowerCase() === "forwarded" ? FORWARDED_LABEL : value ?? "확인 안 됨";
+function verdictKey(value: string | null) {
+  const key = value?.toLowerCase();
+  return key === "allowed" ? "forwarded" : key;
+}
+
+const verdictLabel = (value: string | null) => verdictKey(value) === "dropped"
+  ? DROPPED_LABEL : verdictKey(value) === "forwarded" ? FORWARDED_LABEL : value ?? "확인 안 됨";
 
 function hubbleReason(reason: string | null | undefined) {
   if (reason === "POLICY_DENIED") return "네트워크 정책 차단";
@@ -35,7 +40,7 @@ export function HubbleEvents() {
   const { range } = useGlobalFilters();
   const { env, targetRef } = useEnvTarget();
   const search = params.get("q") ?? "";
-  const verdict = params.get("verdict");
+  const verdict = verdictKey(params.get("verdict")) ?? null;
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const all = (events.data?.items ?? []).filter((event) => event.source === "hubble" && event.observation
     && inRange(event.occurred_at ?? event.recorded_at, range) && matchesTarget(event.target_ref, env, targetRef));
@@ -43,7 +48,7 @@ export function HubbleEvents() {
     const o = event.observation!;
     const text = [event.event_id, event.scope.environment, event.scope.run_id, o.src_namespace, o.src_pod,
       o.dst_namespace, o.dst_pod, o.dst_ip, o.dst_port, o.protocol, o.reason, o.verdict].join(" ").toLowerCase();
-    return (!verdict || o.verdict?.toLowerCase() === verdict) && terms.every((term) => text.includes(term));
+    return (!verdict || verdictKey(o.verdict) === verdict) && terms.every((term) => text.includes(term));
   }).sort((a, b) => Number(b.observation!.verdict?.toLowerCase() === "dropped") - Number(a.observation!.verdict?.toLowerCase() === "dropped")
     || (Date.parse(b.occurred_at ?? b.recorded_at) || 0) - (Date.parse(a.occurred_at ?? a.recorded_at) || 0));
   const paginatedSources = rows.some((event) => event.observation?.src_pod);

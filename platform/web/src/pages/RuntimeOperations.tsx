@@ -37,8 +37,8 @@ export function OperationCredentials({ token, setToken, actor, unknownRoleLabel 
   </div>;
 }
 
-export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed, override }: {
-  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean; override: string;
+export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed }: {
+  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean;
 }) {
   const [token, setToken] = useOperationToken();
   const [server, setServer] = useState("");
@@ -50,8 +50,7 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
     try {
       const item = await operationApi<{ id: string }>(token, "", { kind: "bundle.apply", server,
         expected: { bundle_id: expected, approval: "verified" }, policy_id: policyId, policy_revision: revision,
-        environment_id: environmentId, environment_revision: environmentRevision,
-        server_values_override: override.trim() ? JSON.parse(override) : undefined });
+        environment_id: environmentId, environment_revision: environmentRevision });
       setMessage(`적용 요청 등록: ${item.id} · 별도 승인 필요`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "요청 실패"); }
     finally { setPending(false); }

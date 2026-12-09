@@ -216,15 +216,20 @@ def test_export_preserves_approved_launch_settings(store_client):
     assert _parse(target)['launch_settings'] == env['deployment']['launch_settings']
 
 
-def test_export_cannot_override_environment_launch_settings(store_client):
+@pytest.mark.parametrize("override", [
+    {"target": {"launch_settings": {"trust_remote_code": False}}},
+    {"target": {"engine": {"version": "fixture-version"}, "kubernetes": {"selector": {"app": "fixture"}}}},
+    {"gateway_cache_isolation": "shared"},
+])
+def test_export_uses_only_the_saved_environment_values(store_client, override):
     env, policy = _inputs()
     env['deployment']['launch_settings'] = {'trust_remote_code': False}
     policy['environment_ref']['sha256'] = canonical_sha256(env)
     _save(store_client, env, policy)
-    response = _request(store_client, policy, server_values_override={
-        'target': {'launch_settings': {'trust_remote_code': True}}})
+    response = _request(store_client, policy, server_values_override=override)
     assert response.status_code == 422
-    assert response.json()['code'] == 'LAUNCH_SETTINGS_OVERRIDE_FORBIDDEN'
+    assert response.json()["code"] == "SERVER_VALUES_OVERRIDE_FORBIDDEN"
+    assert _request(store_client, policy, server_values_override={}).status_code == 200
 
 
 def test_update_binding_requires_acknowledgment_and_survives_export(store_client, tmp_path):

@@ -25,7 +25,6 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   const envRevisions = useDocRevisions("environments", envId || null);
   const [envRevision, setEnvRevision] = useState<number | null>(null);
   const environment = useEnvironmentRevision(envId || null, envRevision);
-  const [override, setOverride] = useState("");
   const [bundleId, setBundleId] = useState("");
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
@@ -58,22 +57,12 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   async function generate() {
     setErrors([]);
     setResult(null);
-    let serverValuesOverride: object | undefined;
-    try {
-      if (override.trim()) {
-        serverValuesOverride = JSON.parse(override);
-        if (!serverValuesOverride || Array.isArray(serverValuesOverride) || typeof serverValuesOverride !== "object") throw Error("JSON 객체가 필요합니다");
-      }
-    } catch {
-      setErrors([{ path: "/server_values_override", message: "서버 값 덮어쓰기는 JSON 객체여야 합니다" }]);
-      return;
-    }
     setPending(true);
     try {
       const response = await fetch(`/api/policies/${encodeURIComponent(policyId)}/revisions/${policyRevision}/bundle`, {
         method: "POST", headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({ environment_id: envId, environment_revision: envRevision,
-          server_values_override: serverValuesOverride, bundle_id: bundleId.trim() || undefined }),
+          bundle_id: bundleId.trim() || undefined }),
       });
       if (!response.ok) {
         const body = await response.json();
@@ -100,7 +89,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
 
   return <section className="card card-pad stack">
     <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
-    <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} override={override} />
+    <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
     {canIssue && <span className="small muted">CONFIRMED 판본과 환경 판본을 선택합니다. 받은 파일은 서버에서 직접 적용합니다.</span>}
     <div className="row wrap">
       <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setPolicyRevision(Number(e.target.value))}>
@@ -115,7 +104,6 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     </div>
     <div className="row wrap">
       {canIssue && <label className="small">묶음 ID (선택) <input className="input" value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>}
-      <label className="small">서버 값 덮어쓰기 JSON (선택) <textarea className="input" rows={3} value={override} onChange={(e) => setOverride(e.target.value)} /></label>
     </div>
     {canIssue && <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>}
     {canIssue && !confirmed && <span className="small muted">DRAFT 판본은 승인 후 내보낼 수 있습니다.</span>}

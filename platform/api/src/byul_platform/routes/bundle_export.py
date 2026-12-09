@@ -33,20 +33,6 @@ class BundleExportRequest(SessionAttributedBody):
     bundle_id: str | None = None
 
 
-def _merge(base: dict[str, Any], override: dict[str, Any], prefix: str = "") -> tuple[dict[str, Any], list[str]]:
-    result = dict(base)
-    paths: list[str] = []
-    for key, value in override.items():
-        path = f"{prefix}/{key}"
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key], subpaths = _merge(result[key], value, path)
-            paths.extend(subpaths)
-        else:
-            result[key] = value
-            paths.append(path)
-    return result, paths
-
-
 def _server_values(environment: dict[str, Any]) -> dict[str, Any]:
     target = environment.get("target") or {}
     engine = target.get("engine") or {}
@@ -119,15 +105,12 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
     if policy.document.get("target_ref") != environment.document.get("target", {}).get("target_ref"):
         return _reject("TARGET_MISMATCH", [{"path": "/target_ref", "message": "정책과 환경의 대상 ID가 다릅니다"}], 409)
 
-    server = _server_values(environment.document)
-    override_paths: list[str] = []
     if body.server_values_override:
-        server, override_paths = _merge(server, body.server_values_override)
-        if any(path.startswith("/target/launch_settings") for path in override_paths):
-            return _reject("LAUNCH_SETTINGS_OVERRIDE_FORBIDDEN", [{
-                "path": "/deployment/launch_settings",
-                "message": "승인 실행 설정은 환경 판본에서만 가져옵니다. 환경 판본을 먼저 갱신하세요",
-            }])
+        return _reject("SERVER_VALUES_OVERRIDE_FORBIDDEN", [{
+            "path": "/server_values_override",
+            "message": "서버 값은 승인에 사용한 환경 판본에서 가져옵니다. 변경하려면 새 환경과 정책 판본을 승인하세요",
+        }])
+    server = _server_values(environment.document)
     enforcement = (policy.document.get("runtime") or {}).get("enforcement")
     intent = enforcement.get("intent") if isinstance(enforcement, dict) else None
     if intent is None:
@@ -172,8 +155,8 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
                 tar.add(bundle_dir / name, arcname=f"{bundle_id}/{name}", recursive=False)
         metadata = {"bundle_id": bundle_id, "bundle_sha256": bundle_sha, "policy_sha256": policy.sha256,
                     "files": files, "environment": {"id": body.environment_id, "revision": body.environment_revision,
-                    "sha256": environment.sha256}, "server_values_source": "human_input" if override_paths else "environment_revision",
-                    "human_input_paths": override_paths}
+                    "sha256": environment.sha256}, "server_values_source": "environment_revision",
+                    "human_input_paths": []}
         record = {**metadata, "requested_by_role": requested_by_role,
                   "created_at": datetime.now(UTC).isoformat(), "policy": {"id": doc_id, "revision": revision}}
         audit_dir = state.policies.dir.parent / "bundle_exports"

@@ -192,7 +192,7 @@ it("운영 요청 목록·상세와 에이전트 시각을 공용 24시간 형�
 
 it("정책 적용 요청은 토큰과 기대 current를 전송한다", async () => {
   mockApi({ "/api/runtime/operations": { id: "op-01" } });
-  renderAt("/policies/test", "/policies/:id", <BundleApplyRequest policyId="policy-01" revision={2} environmentId="env-01" environmentRevision={1} confirmed override="" />);
+  renderAt("/policies/test", "/policies/:id", <BundleApplyRequest policyId="policy-01" revision={2} environmentId="env-01" environmentRevision={1} confirmed />);
   enterToken();
   fireEvent.change(screen.getByLabelText("서버 ID"), { target: { value: "server-01" } });
   fireEvent.change(screen.getByLabelText("현재 적용 묶음 ID"), { target: { value: "old" } });

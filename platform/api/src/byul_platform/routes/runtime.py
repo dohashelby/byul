@@ -26,6 +26,7 @@ from ..state import AppState, get_state, invalid_one, partition
 from .evidence import evidence_for_refs
 from ..viewer_projection import (
     viewer_event, viewer_invalid, viewer_lab_report, viewer_request_detail, viewer_source, viewer_status,
+    viewer_tetragon_status,
 )
 from ..coverage_models import RuntimeCheckCoverage
 from ..sources.checklist_links import coverage
@@ -182,7 +183,8 @@ def summary(state: AppState = Depends(get_state)) -> dict[str, Any]:
 
 
 def _summary_view(request: Request, state: AppState) -> bool:
-    return (state.settings.login_enabled or _export_protected(state)) and not is_evidence_exporter(request)
+    protected = state.settings.login_enabled or _export_protected(state) or state.runtime.mode != "example"
+    return protected and not is_evidence_exporter(request)
 
 
 @router.get("/status", response_model=RuntimeStatusResponse)
@@ -210,18 +212,26 @@ def lab_report(request: Request, state: AppState = Depends(get_state)) -> dict[s
 
 
 @router.get("/phase-timeline", response_model=PhaseTimelineResponse)
-def phase_timeline(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {**state.runtime.phase_timeline(), "source": state.source("runtime")}
+def phase_timeline(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
+    document = state.runtime.phase_timeline()
+    source = state.source("runtime")
+    if _summary_view(request, state):
+        document = {**document, "scope_ref": None}
+        source = viewer_source(source)
+    return {**document, "source": source}
 
 
 @router.get("/tetragon-status", response_model=TetragonStatusResponse)
-def tetragon_status(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def tetragon_status(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
         item = TetragonSnapshot.model_validate(state.runtime.tetragon_status())
     except ValidationError:
         item = TetragonSnapshot(schema_version="runtime-tetragon-state/1.0", state="error", fresh=False,
                                 error="Tetragon 상태 자료의 형식을 확인할 수 없습니다")
-    return {"item": item, "source": state.source("runtime")}
+    source = state.source("runtime")
+    if _summary_view(request, state):
+        return {"item": viewer_tetragon_status(item.model_dump()), "source": viewer_source(source)}
+    return {"item": item, "source": source}
 
 
 @router.get("/gpu-status", response_model=GpuStatusResponse)

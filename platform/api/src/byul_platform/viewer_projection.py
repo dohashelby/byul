@@ -135,3 +135,16 @@ def viewer_lab_report(doc):
         ],
     }
     return {**doc, "configured_path": None, "path": None, "error": None, "report": summary}
+
+
+def viewer_tetragon_status(doc):
+    summary = _pick(doc, ("schema_version", "state", "fresh", "generated_at", "monitoring"))
+    summary["policies"] = [
+        _pick(row, ("name", "id", "state", "mode", "method")) for row in doc["policies"]
+    ]
+    summary["verifications"] = [
+        {**_pick(row, ("id", "policy", "method", "variant", "data_origin", "started_at",
+                       "finished_at", "verification")), "context": "", "namespace": ""}
+        for row in doc["verifications"]
+    ]
+    return summary

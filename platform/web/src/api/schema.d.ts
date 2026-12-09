@@ -3890,6 +3890,11 @@ export interface components {
              * @constant
              */
             security_verdict_version?: "binary-v1";
+            /**
+             * @description 선택. 원본 RPT의 guard 판정 판본(RPT.verdict_version). 없으면 이전 판정(보안·기능·성능 축, UNKNOWN 가능)이다. binary-v2: 보안 판정 하나, PASS/FAIL만, FAIL은 사유 태그로 위반 확인과 PASS 미입증을 가른다. binary-v3: 영향도 HIGH 점검의 위반 확인만 FAIL이고 나머지는 모두 PASS이며 PASS에도 사유 태그(sides.<side>.security_reason_tags)를 남긴다. 둘 다 기능·성능 축은 null이고 functional_comparison도 null이다. security_verdict_version은 binary-v1 그대로다.
+             * @enum {unknown}
+             */
+            verdict_version?: "binary-v2" | "binary-v3";
             report_ref: components["schemas"]["Common_object_ref"];
             /** @enum {unknown} */
             mode: "audit" | "update";
@@ -3960,10 +3965,12 @@ export interface components {
                         verification_level: components["schemas"]["Common_data_origin"] | null;
                         /** @description 선택. 이 쪽(baseline·candidate·single)에만 있는 공백. 예: 기준 판본은 지원되고 후보 판본만 ENGINE_VERSION_UNSUPPORTED. 점검 행의 gaps는 모든 쪽의 합이다. */
                         gaps?: components["schemas"]["VerificationResult_gap"][];
-                        /** @description 선택. 이 쪽의 보안·기능·성능 중 FAIL·UNKNOWN 축이 있을 때 판정(RES)이 남긴 이유 원문. PASS·NOT_APPLICABLE 축의 이유는 뺀다. 없으면 생략한다. */
+                        /** @description 선택. 판정(RES)이 남긴 이 쪽의 이유 원문. 이전 판정·binary-v2: FAIL·UNKNOWN 축이 있을 때만 담고 PASS·NOT_APPLICABLE 축의 이유는 뺀다. binary-v3: 보안 FAIL과 사유 태그가 있는 보안 PASS(security_reason_tags가 있는 쪽)의 이유를 담는다. 사유 없는 PASS의 이유는 뺀다. 없으면 생략한다. */
                         reasons?: string[];
-                        /** @description 선택. 원본 RPT가 기록한 이 쪽의 보안 미충족 사유 코드. */
+                        /** @description 선택. 원본 RPT가 기록한 이 쪽의 보안 FAIL 사유 코드. binary-v2: CONFIRMED_VIOLATION이 있으면 위반 확인, 없으면 PASS 미입증. binary-v3: FAIL에만 있고 항상 CONFIRMED_VIOLATION을 포함한다(영향도 HIGH 위반 확인). binary-v3 PASS의 사유는 security_reason_tags에 있다. */
                         security_failure_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
+                        /** @description 선택. binary-v3 원본 RPT가 기록한 이 쪽의 판정 사유 코드(RPT SideResult.security_reason_tags). PASS·FAIL 모두에 붙는다. FAIL이면 security_failure_tags와 같고(항상 CONFIRMED_VIOLATION 포함), PASS이면 위반 미관측의 사유(증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패) 또는 영향도 HIGH 아래 점검의 위반 확인(CONFIRMED_VIOLATION)이다. 비어 있으면 생략하며, 생략된 binary-v3 PASS는 사유 없이 검증된 PASS다. 이전 판정 판본 문서에는 없다. */
+                        security_reason_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
                     };
                 };
                 comparison: components["schemas"]["VerificationResult_comparison"] | null;
@@ -4018,7 +4025,7 @@ export interface components {
         VerificationResult_gap: "NO_EXECUTOR" | "NO_POLICY_VALUE" | "NO_FIXTURE" | "NO_ENV_FACT" | "ADAPTER_UNSUPPORTED" | "ENGINE_VERSION_UNSUPPORTED";
         VerificationResult_axis_summary: {
             security: components["schemas"]["Common_verdict"];
-            /** @description 점검 목록 완결 여부. 거짓이면 집계 PASS가 될 수 없다(SPEC INV-13). RPT에 없으면 null. */
+            /** @description 점검 목록 완결 여부(SPEC INV-13). 집계에 주는 의미는 판정 판본에 따른다. 이전 판정: 거짓이면 집계 PASS가 될 수 없다. binary-v2: 거짓이면 집계는 FAIL(PASS 미입증)이다. binary-v3: 위반 확인 FAIL이 없으면 거짓이어도 집계는 PASS이고, 목록 미완결은 이 값(false)과 limitations로만 보인다. RPT에 없으면 null. */
             inventory_complete: boolean | null;
         };
         /** @description inputs_manifest 항목. object_ref와 같되 팩(PACK)도 담는다. */

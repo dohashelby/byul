@@ -254,9 +254,9 @@ SPEC.md에 반영했다(INV-01·04·09·10·11·13·15·18·19, 판정 enum 주�
 ### 이월·승인·도구
 
 - 이월(`change_selection._eligible`): 현재 기본 판본으로 사전 재판정하고, 사유 태그가 없는 PASS만 이월한다. 사유 태그가 있는 PASS(HIGH 아래 위반 포함)는 `PRIOR_SECURITY_PASS_UNVERIFIED`로 거부한다.
-- 승인(`update_acceptance`): 판정·실패 태그·사유 태그·영향도를 재판정과 대조한다. v3에는 미입증 FAIL이 없어 그 거부 규칙이 빠진다. 2026-12-09 사용자 답 (b)로 v3 승인은 판정 기준이다: FAIL(영향도 HIGH 위반 확인)이 있으면 미완료(`verdict_failures`), 없으면 완료다. PASS 관문·수집 범위 막힘은 막지 않고 `evidence_notes`로, 사유 태그가 있는 PASS는 `pass_with_reason_tags`로 남긴다(`acceptance_basis = "binary-v3-verdict"`). 계약 오류·정리 미완료·실행 중단 사유·PLAN 적용 미정·비교 조건 불일치는 그대로 막는다. binary-v2 이하 승인은 바뀌지 않는다. 공용 계약 제안은 [contract-proposal-binary-v3.md](contract-proposal-binary-v3.md).
+- 승인(`update_acceptance`): 판정·실패 태그·사유 태그·영향도를 재판정과 대조한다. v3에는 미입증 FAIL이 없어 그 거부 규칙이 빠진다. 2026-12-09 사용자 답 (b)와 추가 답으로 v3 승인은 승인 대상 판본(후보 쪽, 단일 실행이면 그 쪽)의 판정 기준이다: 후보 쪽 FAIL(영향도 HIGH 위반 확인)이 있으면 미완료(`verdict_failures`), 없으면 완료다. 기준판만 FAIL이면 막지 않고 `baseline_failures`에 비교 결과(후보 PASS면 `FIXED`, 둘 다 FAIL이면 `STILL_FAILING`)와 함께 남긴다. PASS 관문·수집 범위 막힘은 막지 않고 `evidence_notes`로, 사유 태그가 있는 PASS는 `pass_with_reason_tags`로 남긴다(`acceptance_basis = "binary-v3-verdict"`). 계약 오류·정리 미완료·실행 중단 사유·PLAN 적용 미정·비교 조건 불일치는 그대로 막는다. binary-v2 이하 승인은 바뀌지 않는다. 공용 계약 변경은 [contract-proposal-binary-v3.md](contract-proposal-binary-v3.md)대로 반영했다(2026-12-09 사용자 승인).
 - `log_evidence`·`tools/mvp_compare_review.py`·`.github/scripts/gpu63/sequential63.py`(binary-v3로 판정)·결과 덤프 도구는 사유 태그를 함께 남긴다.
-- platform: 계약 투영은 그대로이고, 화면 자료가 원본 RPT 행의 사유 태그로 `failures.pass_with_reasons`·`violations_below_high`와 PASS 사유 배지를 보인다.
+- platform: 계약 투영이 `verdict_version`·`sides.<side>.security_reason_tags`를 옮기고(2026-12-09 계약 반영), 화면 자료가 그 계약 필드의 사유 태그로 `failures.pass_with_reasons`·`violations_below_high`와 PASS 사유 배지를 보인다.
 
 ### 시험
 

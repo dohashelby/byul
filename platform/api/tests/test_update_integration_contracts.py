@@ -235,6 +235,8 @@ def test_current_guard_generated_rpt_obeys_platform_contract_without_rejudging(t
     assert contracts.errors("verification-result", converted) == []
     assert rpt == before and report.hash_ok()
     assert converted["report_ref"] == report.ref().model_dump(mode="json")
+    assert converted.get("verdict_version") == rpt.get("verdict_version")
+    assert all("security_reason_tags" not in side for c in converted["checks"] for side in c["sides"].values())
     assert converted["official"] is False and converted["data_origin"] == "EXAMPLE"
     assert converted["pack"]["revision"] == current_pack.ref().revision
     assert converted["byul_policy_ref"] is None
@@ -260,15 +262,29 @@ def test_current_binary_v3_rpt_obeys_platform_contract(tmp_path, contracts, curr
     assert rpt == before and report.hash_ok()
     assert rpt["verdict_version"] == "binary-v3"
     assert converted["security_verdict_version"] == "binary-v1"
+    # 계약 2026-12-09: 판정 판본과 쪽별 사유 태그를 계약 필드로 옮긴다.
+    assert converted["verdict_version"] == "binary-v3"
     row = next(c for c in converted["checks"] if c["check_id"] == "REQ-01")
     original = next(c for c in rpt["by_check"] if c["check_id"] == "REQ-01")
     assert row["sides"]["single"]["security"] == original["single"]["security"] == "PASS"
     assert original["single"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE"]
+    assert row["sides"]["single"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE"]
     assert "security_failure_tags" not in row["sides"]["single"]
     assert row["sides"]["single"]["reasons"]
     assert row["sides"]["single"]["functional"] is None
     assert row["sides"]["single"]["performance"] is None
     assert row["sides"]["single"]["result_ref"] is None
+    # 계약 검사기 규칙(contracts/tools/check_contracts.py, README 2026-12-09): 사유 태그는 binary-v3에만,
+    # binary-v3 FAIL은 영향도 HIGH이고 security_reason_tags == security_failure_tags(CONFIRMED_VIOLATION 포함).
+    for check in converted["checks"]:
+        for side in check["sides"].values():
+            if side.get("security_reason_tags"):
+                assert set(side["security_reason_tags"]) == set(next(
+                    c for c in rpt["by_check"] if c["check_id"] == check["check_id"])["single"]["security_reason_tags"])
+            if side["security"] == "FAIL":
+                assert check["impact"] == "HIGH"
+                assert side["security_reason_tags"] == side["security_failure_tags"]
+                assert "CONFIRMED_VIOLATION" in side["security_failure_tags"]
 
 
 def test_u1_carried_details_remain_in_original_and_are_not_new_execution(tmp_path, contracts, current_pack):

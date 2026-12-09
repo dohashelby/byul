@@ -588,6 +588,47 @@ def test_v3_acceptance_confirmed_high_violation_is_a_regression(tmp_path):
     # MEDIUM/LOW confirmed violations are PASS and stay visible with their reason tags.
     for item in result["pass_with_reason_tags"]:
         assert PACK.checks[item["check_id"]].impact != "HIGH" or item["side"] == "baseline"
+    assert result["baseline_failures"] == []
+
+
+def test_v3_acceptance_baseline_only_fail_is_accepted_and_reported_fixed(tmp_path):
+    # 2026-12-09 additional answer: binary-v3 approval looks only at the candidate (the version being
+    # approved). A baseline-only HIGH FAIL with a candidate PASS does not block and is reported as FIXED.
+    from guard.update_acceptance import assess_update
+
+    result = assess_update(*build_pure_update_case(baseline_fail=True, verdict_mode=V3))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    high = [cid for cid in result["checks"] if PACK.checks[cid].impact == "HIGH"]
+    assert high
+    assert result["accepted"] is True, result["problems"]
+    assert result["verdict_failures"] == [] and result["problems"] == []
+    assert result["version_upgrade_verified"] is True
+    assert result["baseline_failures"] == [
+        {"check_id": cid, "side": "baseline", "candidate_security": "PASS", "comparison": "FIXED"}
+        for cid in high]
+    for cid, row in result["checks"].items():
+        assert row["candidate"]["actual"] == {"security": "PASS"}
+        if cid in high:
+            assert row["comparison"] == "FIXED"
+            assert row["baseline"]["actual"] == {"security": "FAIL"}
+            assert "CONFIRMED_VIOLATION" in row["baseline"]["security_failure_tags"]
+    assert not any("/baseline:" in failure for failure in result["verdict_failures"])
+
+
+def test_v3_acceptance_candidate_fail_still_blocks_when_baseline_also_fails(tmp_path):
+    from guard.update_acceptance import assess_update
+
+    result = assess_update(*build_pure_update_case(baseline_fail=True, candidate_fail=True, verdict_mode=V3))
+    assert result["evidence_contract_valid"] is True, result["problems"]
+    high = [cid for cid in result["checks"] if PACK.checks[cid].impact == "HIGH"]
+    assert high
+    assert result["accepted"] is False and result["version_upgrade_verified"] is False
+    # Only the candidate side blocks; the baseline FAIL is informational (STILL_FAILING).
+    assert result["verdict_failures"] == [
+        f"{cid}/candidate: binary-v3 FAIL (HIGH confirmed violation) blocks approval" for cid in high]
+    assert result["baseline_failures"] == [
+        {"check_id": cid, "side": "baseline", "candidate_security": "FAIL", "comparison": "STILL_FAILING"}
+        for cid in high]
 
 
 def test_v3_acceptance_detects_a_forged_pass_reason(tmp_path):

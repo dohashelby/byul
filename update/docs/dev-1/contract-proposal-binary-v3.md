@@ -1,4 +1,6 @@
-# binary-v3 판정의 공용 계약 변경 제안 (제안만)
+# binary-v3 판정의 공용 계약 변경 제안 (반영됨)
+
+> **상태: 반영됨(2026-12-09).** 사용자가 반영을 승인했다([DECISIONS.md](../../DECISIONS.md) 2026-12-09 binary-v3 "추가 답"). 기본안(0.2 유지, P1~P6, 5절 대안 0.3은 택하지 않음)을 제안 순서대로 반영했다: (1) `contracts/schemas/verification-result.schema.json`·`contracts/README.md`(변경 이력 2026-12-09, 원칙 1), (2) `contracts/tools/check_contracts.py` 판본 규칙(P2 마지막 항목)과 호환 사례(platform 검증기는 같은 스키마 파일을 읽어 따로 고칠 것이 없다), (3) platform 투영(`rpt_to_verification_result`·`_side`가 `verdict_version`·`security_reason_tags`를 옮기고 `report_view`·`_side_view`·`_pass_reasons`가 계약 필드에서 읽음)과 `openapi.json`·`schema.d.ts`. guard는 verification-result를 직접 내지 않아 producer 변경은 platform 변환뿐이다. 아래 본문은 제안 당시 그대로이고, 1절·7절의 "지금"은 반영 전 상태다.
 
 2026-12-09 사용자 결정 "FAIL은 영향도 HIGH 위반 확인만(binary-v3)"과 같은 날 열린 질문 답 (d)·(a)([DECISIONS.md](../../DECISIONS.md) 2026-12-09, [설계](verdict-pass-fail-only.md) "binary-v3" 절)에 따른 공용 계약(`../contracts/`) 변경 제안이다. **이 문서는 제안이고 `contracts/`는 고치지 않았다.** 사용자 검토 뒤 계약 소유자가 반영한다(update/CLAUDE.md 11절). binary-v2 제안([verdict-binary-v2-contract-proposal.md](verdict-binary-v2-contract-proposal.md))은 반영되지 않은 채 남아 있으므로, 아래 제안은 그 제안 1의 `verdict_version`을 binary-v2·binary-v3 두 값으로 넓혀 대신한다.
 

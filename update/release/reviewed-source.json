@@ -694,7 +694,7 @@
   "update/src/guard/store/packs.py": "e5a681ec71212731712e2448c76566992716f0a1d1fe004ff0f3936d30a062c7",
   "update/src/guard/store/sqlite.py": "ffa9c8ec48745c542d89b39b9ade7cf3d39c3d725656dd0aecf418da7d45b5c8",
   "update/src/guard/transport_options.py": "327992c17254edcb54036a3efa49825d91d6eebc4cf914313c26654c9fea450d",
-  "update/src/guard/update_acceptance.py": "f6acad9f13dc29a463c8bc185f6ed2e0f268e9291cbd9085f7c478f36d81af99",
+  "update/src/guard/update_acceptance.py": "672b8df634133cc6cb5b5b382ca2536bda3b2dc54b7c544db3ee8610878b4362",
   "update/src/guard/update_validation.py": "33959c13cec102d087bd7d745a4df26f98e3dad0377efccc548004847a8f4e37",
   "update/src/guard/validation_evidence.py": "b621957f2a7b21ace50ed6bca2299ddd6ad6f478a7d5a0f1d4845f577d6fbee1",
   "update/tools/b1_integration_cpu.py": "858666f5595fa6328a2975ef5a91eb9db19ad0712d11be08f64d8296cadaf6bf",

@@ -29,6 +29,8 @@ from guard.validation_evidence import report_plan_ref
 
 CHECKS = ("REQ-01", "REQ-03", "PLT-01", "PLT-04", "REQ-09")
 SIDES = ("baseline", "candidate")
+# binary-v3 approval looks only at the version being approved (2026-12-09 additional answer).
+APPROVED_SIDE = "candidate"
 AXES = ("security", "functional", "performance")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _IMAGE = re.compile(r".+@sha256:[0-9a-f]{64}")
@@ -120,18 +122,20 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
     prevents trial acceptance, even where an independently established FAIL is
     correctly retained. Profile diagnostics retain NOT_COMPARABLE and can have
     a valid evidence contract, but never count as accepted image-update trials.
-    binary-v3 reports (2026-12-09 user answer (b)) follow the verdict: any side with a
-    FAIL blocks acceptance; PASS-gate/collection incompleteness is reported in
-    ``evidence_notes`` and PASS reason tags in ``pass_with_reason_tags`` without
-    blocking. Contract, cleanup, abort, PLAN and comparability problems still block.
+    binary-v3 reports (2026-12-09 user answer (b) and additional answer) follow the
+    candidate verdict: a candidate FAIL blocks acceptance, a baseline-only FAIL is
+    listed in ``baseline_failures`` with its comparison (FIXED) without blocking;
+    PASS-gate/collection incompleteness is reported in ``evidence_notes`` and PASS
+    reason tags in ``pass_with_reason_tags`` without blocking. Contract, cleanup,
+    abort, PLAN and comparability problems still block.
     Earlier verdict versions keep the evidence-completeness rule above.
     No input object or policy value is changed.
     """
     contract_problems, incomplete, comparison_problems = [], [], []
-    # binary-v3 only (2026-12-09 user answer (b)): approval follows the verdict. A FAIL (always a
-    # HIGH confirmed violation) blocks; PASS-gate/coverage incompleteness stays visible as notes.
+    # binary-v3 only (2026-12-09 user answer (b)): approval follows the candidate verdict. A candidate
+    # FAIL (always a HIGH confirmed violation) blocks; PASS-gate/coverage incompleteness stays visible as notes.
     v3 = False
-    verdict_failures, pass_with_reason_tags, evidence_notes = [], [], []
+    verdict_failures, pass_with_reason_tags, evidence_notes, baseline_failures = [], [], [], []
     checks, refs, identities = {}, {}, {}
     kind = None
     official = report.get("official") if isinstance(report, dict) else None
@@ -436,10 +440,13 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     gate_notes.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
                 if v3:
                     # Every binary-v3 FAIL is a HIGH confirmed violation (the validator rejects any
-                    # other), so any side with a FAIL blocks approval.
+                    # other). 2026-12-09 additional answer: approval looks only at the version being
+                    # approved (the candidate side; a single run would be its only side). A
+                    # baseline-only FAIL does not block and is reported with its comparison (FIXED).
                     if result.verdicts.security == Verdict.FAIL:
-                        verdict_failures.append(
-                            f"{cid}/{side}: binary-v3 FAIL (HIGH confirmed violation) blocks approval")
+                        if side == APPROVED_SIDE:
+                            verdict_failures.append(
+                                f"{cid}/{side}: binary-v3 FAIL (HIGH confirmed violation) blocks approval")
                     elif result.security_reason_tags:
                         pass_with_reason_tags.append({
                             "check_id": cid, "side": side,
@@ -464,6 +471,13 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 )
                 if row.comparison != expected_comparison or row.functional_comparison is not None:
                     contract_problems.append(f"{cid}: report comparison differs from the binary-v3 comparison rules")
+                if side_results["baseline"].verdicts.security == Verdict.FAIL:
+                    # Informational only: the baseline is not the version being approved.
+                    baseline_failures.append({
+                        "check_id": cid, "side": "baseline",
+                        "candidate_security": str(side_results[APPROVED_SIDE].verdicts.security),
+                        "comparison": str(expected_comparison),
+                    })
             elif v2:
                 expected_comparison, expected_reasons = security_comparison_v2(
                     side_results["baseline"].verdicts.security, side_results["baseline"].security_failure_tags,
@@ -520,13 +534,15 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             "official": official, "policy_status": policy_status, "pack_review_status": review_status,
             "problems": problems,
             "verdict_failures": verdict_failures,
+            "baseline_failures": baseline_failures,
             "pass_with_reason_tags": pass_with_reason_tags,
             "evidence_notes": evidence_notes,
             "limitations": [
                 *common_limitations,
-                "binary-v3 acceptance follows the verdict: any side with a FAIL (always a HIGH-impact confirmed "
-                "violation) blocks it; contract, cleanup, abort, PLAN and comparability problems still block; "
-                "performance is not accepted here.",
+                "binary-v3 acceptance follows the candidate verdict: a candidate FAIL (always a HIGH-impact "
+                "confirmed violation) blocks it; a baseline-only FAIL does not block and is listed in "
+                "baseline_failures with its comparison (FIXED when the candidate PASSes); contract, cleanup, "
+                "abort, PLAN and comparability problems still block; performance is not accepted here.",
                 "PASS with reason tags (pass_with_reason_tags) means no violation was observed, not that "
                 "the check was proven; incomplete PASS-gate/collection coverage is listed in evidence_notes "
                 "and does not block acceptance.",

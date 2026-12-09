@@ -34,11 +34,14 @@ def _side(side: dict[str, Any]) -> dict[str, Any]:
         "performance": side.get("performance"),
         "verification_level": side.get("verification_level"),
     }
-    # FAIL·UNKNOWN 축의 판정 이유(RPT 원문). RPT에 없으면 계약에서도 생략한다.
+    # 판정 이유(RPT 원문). RPT에 없으면 계약에서도 생략한다. 판본별 의미는 계약 `reasons` 설명(2026-12-09).
     if side.get("reasons"):
         out["reasons"] = list(side["reasons"])
     if "security_failure_tags" in side:
         out["security_failure_tags"] = side["security_failure_tags"]
+    # binary-v3 PASS·FAIL 사유 태그(계약 2026-12-09). 비어 있으면 생략한다(사유 없는 PASS).
+    if side.get("security_reason_tags"):
+        out["security_reason_tags"] = list(side["security_reason_tags"])
     return out
 
 
@@ -131,6 +134,9 @@ def rpt_to_verification_result(rpt: dict[str, Any]) -> dict[str, Any]:
     }
     if "security_verdict_version" in rpt:
         result["security_verdict_version"] = rpt["security_verdict_version"]
+    # 원본 RPT의 guard 판정 판본(계약 2026-12-09). 없으면 이전 판정 문서로 생략한다(값을 추정하지 않는다).
+    if rpt.get("verdict_version") is not None:
+        result["verdict_version"] = rpt["verdict_version"]
     return result
 
 
@@ -142,8 +148,8 @@ class ReportEntry:
     execution_attempt_id: str | None = None
     as_of: str | None = None
     object_store: Path | None = None
-    # 원본 RPT의 guard 판정 판본(`binary-v2` 등). 계약 verification-result에는 이 필드가 없어
-    # (update/docs/dev-1/verdict-binary-v2-contract-proposal.md 제안 1) 화면 투영만 쓴다.
+    # 원본 RPT의 guard 판정 판본(`binary-v2` 등). 계약 verification-result에도 `verdict_version`으로 옮기며
+    # (2026-12-09), 화면 투영은 계약 필드를 읽는다. 여기 값은 원본 RPT 기록으로만 남긴다.
     verdict_version: str | None = None
 
 
@@ -242,7 +248,7 @@ _VERDICTS = ("FAIL", "UNKNOWN", "PASS", "NOT_APPLICABLE")
 # 위반 확인과 PASS 미입증을 가른다. 대표 사유는 이 순서에서 처음 나오는 태그다(guard core/failure_reason.py).
 VERDICT_V2 = "binary-v2"
 # binary-v3(2026-12-09 사용자 결정): 영향도 HIGH 점검의 위반 확인만 FAIL이고 나머지는 PASS다. PASS에도 사유
-# 태그(security_reason_tags)가 남는다. 계약에는 아직 이 필드가 없어 원본 RPT 행에서 읽는다(화면 전용).
+# 태그(security_reason_tags)가 남는다. 계약 필드(sides.<side>.security_reason_tags, 2026-12-09)에서 읽는다.
 VERDICT_V3 = "binary-v3"
 SECURITY_ONLY_VERSIONS = (VERDICT_V2, VERDICT_V3)
 FAILURE_REASON_ORDER = (
@@ -304,16 +310,13 @@ def _failures(selected: list[dict[str, Any]], update: bool) -> dict[str, Any]:
             "pass_with_reasons": {}, "violations_below_high": []}
 
 
-def _pass_reasons(selected: list[dict[str, Any]], update: bool, raw_checks: dict[str, Any],
-                  failures: dict[str, Any]) -> None:
-    """binary-v3: 사유 태그가 있는 대표 PASS를 대표 사유별로, HIGH 아래 위반 확인 PASS를 따로 모은다."""
-    head = "candidate" if update else "single"
+def _pass_reasons(selected: list[dict[str, Any]], update: bool, failures: dict[str, Any]) -> None:
+    """binary-v3: 사유 태그가 있는 대표 PASS를 대표 사유별로, HIGH 아래 위반 확인 PASS를 따로 모은다(계약 필드)."""
     by_reason: dict[str, list[str]] = {}
     below_high: list[str] = []
     for check in selected:
         side = _head_side(check, update)
-        raw = (raw_checks.get(check["check_id"]) or {}).get(head)
-        tags = list(raw.get("security_reason_tags") or []) if isinstance(raw, dict) else []
+        tags = list((side or {}).get("security_reason_tags") or [])
         if not side or side.get("security") != "PASS" or not tags:
             continue
         reason = primary_failure_reason(tags) or "UNRECORDED"
@@ -362,9 +365,8 @@ def _side_view(side: dict[str, Any] | None, raw: Any, v2: bool = False, v3: bool
         "verification_level": side.get("verification_level"),
         "reasons": list(side.get("reasons") or []),
         "security_failure_tags": list(side.get("security_failure_tags") or []),
-        # binary-v3: PASS에도 남는 사유 태그(원본 RPT 행). 계약 투영(`_side`)에는 넣지 않는다.
-        "security_reason_tags": [tag for tag in (raw.get("security_reason_tags") or []) if isinstance(tag, str)]
-        if v3 else [],
+        # binary-v3: PASS에도 남는 사유 태그(계약 sides.<side>.security_reason_tags, 2026-12-09).
+        "security_reason_tags": list(side.get("security_reason_tags") or []) if v3 else [],
         "execution_status": status if status in ("PENDING", "RUNNING", "COMPLETED", "ABORTED", "NOT_RUN") else None,
         "data_origin": origin if origin in ("MEASURED", "DECLARED", "EXAMPLE") else None,
         "evidence_ref": evidence if (isinstance(evidence, dict) and evidence.get("kind") == "EVD"
@@ -393,12 +395,12 @@ def _marks(check: dict[str, Any]) -> list[dict[str, Any]]:
 def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[str, Any]:
     """계약 검증을 통과한 verification-result(0.2)에서 보고서 화면 자료를 만든다.
 
-    binary-v2 여부는 원본 RPT의 `verdict_version`(ReportEntry)으로 정한다. 계약에는 아직 이 필드가 없다.
+    판정 판본은 계약의 `verdict_version`(2026-12-09)으로 정한다. 원본 RPT가 없는 예시 모드도 같다.
     이전 보고서(entry 없음 포함)의 counts·focus·headline은 이전과 같다.
     """
     update = vr["mode"] == "update"
     # binary-v2와 binary-v3는 보안 축만 보인다(headline 기본값·기능 숨김이 같다).
-    version = entry.verdict_version if entry is not None else None
+    version = vr.get("verdict_version")
     v2 = version in SECURITY_ONLY_VERSIONS
     v3 = version == VERDICT_V3
     selected = [c for c in vr["checks"] if c["selected"]]
@@ -406,7 +408,7 @@ def report_view(vr: dict[str, Any], entry: ReportEntry | None = None) -> dict[st
     failures = _failures(selected, update)
     raw_checks = (entry.raw_checks or {}) if entry else {}
     if v3:
-        _pass_reasons(selected, update, raw_checks, failures)
+        _pass_reasons(selected, update, failures)
     # binary-v2의 REGRESSED는 후보 쪽 위반 확인만 센다. PASS 미입증 FAIL은 회귀로 세지 않는다.
     regressed = [c["check_id"] for c in selected if update and c["comparison"] == "REGRESSED"
                  and (not v2 or c["check_id"] in failures["confirmed"])]

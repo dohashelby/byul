@@ -577,6 +577,9 @@ def failure_details(stock, kubeconfig, run, error, namespaces, track=None):
     facts = getattr(error, "facts", None)
     if type(facts) is dict:
         out["process"] = facts
+    role_facts = getattr(error, "role_facts", None)
+    if type(role_facts) is dict and role_facts:
+        out["role_facts"] = role_facts
     if run in namespaces:
         out["pod"] = pod_state(stock, kubeconfig, run)
     return out
@@ -676,16 +679,26 @@ def _lab_target(stock, kubeconfig, context, run, uid, env, release):
     return {"target": target, "raw": raw, "sha256": sha256(raw).hexdigest(), "binding": binding, "owner": owner}
 
 
-def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch, control,
-                 assets, journals, retained, *, timeout=ROLE_RECEIPT_SECONDS):
+def _role_record(*args, **kwargs):
     """Prepare one role session in a window Pod, run its producer and check the record it published.
 
     Raises with a code when the record is not published or its custody changed; the caller
     decides what an unpublished role means for its check.
     """
+    out = {"published": False}
+    try:
+        return _role_record_into(out, *args, **kwargs)
+    except Exception as error:
+        # Diagnostic only: what the role got to (producer exit, output sizes, seconds) before it failed,
+        # so an unpublished role keeps its producer facts in the window report.
+        error.role_facts = {key: value for key, value in out.items() if key != "published"}
+        raise
+
+
+def _role_record_into(out, stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch,
+                      control, assets, journals, retained, *, timeout=ROLE_RECEIPT_SECONDS):
     from guard.executors.supply_boot_contract import validate_record
     import supply_lab
-    out = {"published": False}
     paths = window["roles"][side][check_id][role]
     if check_id in NATIVE_WINDOW_CHECKS:
         native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, lab["target"],
@@ -710,7 +723,8 @@ def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, refe
             supply_lab.retain_case_files(scratch, native["session"], f"{check_id}-{role}", retained)
         except (OSError, ValueError) as error:
             out["retain_error"] = stock.diagnostic(error)
-    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")))
+    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")),
+               stdout_bytes=receipt.get("stdout_bytes"), stderr_bytes=receipt.get("stderr_bytes"))
     if (receipt.get("pod_uid") != lab["binding"]["pod_uid"] or receipt.get("session") != native["session"]
             or receipt.get("producer_sha256") != window["digest"][side] or receipt.get("role") != role
             or receipt.get("check_id") != check_id):

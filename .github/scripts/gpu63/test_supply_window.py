@@ -600,6 +600,23 @@ def test_failure_details_keep_the_command_facts_and_free_text_out_of_the_code(tm
     assert free["error_message"] == "'EXAMPLE uid'" and "pod" not in free and "stage" not in free
 
 
+def test_an_unpublished_role_keeps_its_producer_facts_in_the_failure(monkeypatch):
+    # 2026-12-09 0.33 SUP-07 challenge: the receipt was unpublished but the report lost the producer exit.
+    def role_into(out, *args, **kwargs):
+        out.update(seconds_producer=12.5, probe_exit=3, receipt_published=False, stdout_bytes=0, stderr_bytes=4096)
+        raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+
+    monkeypatch.setattr(window, "_role_record_into", role_into)
+    with pytest.raises(ValueError, match="SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED") as caught:
+        window._role_record("stock", "kubeconfig", "run", "candidate", "SUP-07", "challenge")
+    facts = {"seconds_producer": 12.5, "probe_exit": 3, "receipt_published": False, "stdout_bytes": 0,
+             "stderr_bytes": 4096}
+    assert caught.value.role_facts == facts
+    out = window.failure_details(_Stock(), "kubeconfig", None, caught.value, {})
+    assert out["diagnostic"] == "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED" and out["role_facts"] == facts
+    assert "role_facts" not in window.failure_details(_Stock(), "kubeconfig", None, ValueError("EXAMPLE"), {})
+
+
 def test_window_step_and_before_step_report_the_check_codes(tmp_path):
     state = {"announced": True, "roles": {}, "unavailable_checks": {"SUP-03": "MAIN_OWNED_PROCESS_UNAVAILABLE"}}
     for step, marker in ((window.before_step, "baseline-main-ready.txt"), (window.window_step, "baseline-main-dispatched.txt")):

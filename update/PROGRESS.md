@@ -1,3 +1,14 @@
+## 2026-12-09 — 15차 캠페인 결과, 원인별 수정, 판정 완화(binary-v3) 결정
+
+- 15차 캠페인(campaign-97c3901a0b55, 0.30.0→0.31.0 L4 43개, 소스 8570a88e, 노드 약 1시간 54분·약 $2.41): NOT_RUN 1(OBS-05), ABORTED 2(LIF-07·REQ-06), PASS 판본 수 21(14차 16). 새로 PASS: LIF-12·REQ-12(출력 전달 구성원)·REQ-11 기준판. ABORTED→COMPLETED: LIF-10·12·14·REQ-12, NOT_RUN→COMPLETED: REQ-08·19.
+- 생산자 첫 등록(924f9289, requalify-e861976d3e6a READY에서 CI 도출): 0.30.0·0.31.0 × native_input·runner_consumption·sampling_limits·v1_kernel_graph 8행과 native 자격 2행. 빈 등록을 전제한 시험 27개는 빈 등록 주입으로 같은 의미를 유지하게 보정(8570a88e).
+- 결정 없는 수정: OBS-09 0.30.0 래퍼 접근 로그 줄(eabd1f77, 실제 원문 근거), REQ-08·09 등록 기반 경로 전환(등록 전 동작 불변), REQ-12 outputs.py 검토, 보고 단계 예외 보호, PLT-01·04 0.31.0 BODY_CODES(CI 도출), SUP-03·04 코드 선택 표면 검토(막힘 1 해소·2 축소, 0995617c).
+- 사용자 결정 반영: LIF-07 기본 대상 노드 이미지 증명·MP 미로드 조건 좁힘(API 서버 기록만 예외), REQ-06 엔진 직접 경로·`VLLM_ENABLE_RESPONSES_API_STORE=1`(3faff474).
+- **판정 완화 결정(2026-12-09, binary-v3):** FAIL은 영향도 HIGH 위반 확인만, 나머지 PASS(사유 태그 유지). PASS 증명용 개발(LIF-10 종료 생산자, 변형 창, REQ-08·09 투영 GPU 재자격, SUP-05 한계 표기, PLT-01·04 관측기 연결, LIF-01 단위, REQ-03 Gateway admin 경로)은 보류했고 미완성 변경은 `wip/pass-proof-parked-20261209`(89885a5b)에 보관. 15차에 대입하면 FAIL은 PLT-08·SUP-04·SUP-07·SUP-12 4개.
+- 테스트 결과: 로컬 실행 없음. 0995617c까지 PR #329 CI 5개 워크플로 통과. 그 뒤 커밋은 CI 확인 중.
+- 다음: binary-v3 구현·검토·CI → HIGH 위반 4건 재검증 결과 반영 → 노드가 비면 16차 캠페인(LIF-07·REQ-06·OBS-09 수정과 새 판정 확인).
+- 막힌 것: 없음(노드는 0.32→0.33 실측 세션이 사용 중).
+
 ## 2026-12-08 — REQ-08·09 투영 자격을 제품 실행기 경로로 만드는 GPU requalify 준비(결정 2026-12-08, GPU 실행 전 준비 상태)
 
 - 추가(같은 날, 사용자 결정 (A), 준비 상태·CI 전·GPU 미실행): requalify에서만 판본마다 주 기동(4096, 생산자 사례만, 제품 실행 제거) 정리 뒤 같은 이미지·모델·렌더·오버레이로 투영 기동을 한 번 더 한다. 창은 REQ-09 정책 `max_input_tokens`+출력 1(정책에서 도출, `stock.projection_window_launch`가 승인 `--max-model-len 4096` 값만 바꿈). 새 세션·네임스페이스(`<side>-projection`)에서 제품 실행기와 투영 대조만 돌리고 자체 기록으로 chain checks(고정 사례 없음, 제품 200 수만 SELECTION)를 한다. 번들 `product-run.json`에 `engine_window`(엔진 로그 `max_seq_len`·대상 launch·argv)를 적고, 검토 도구는 REQ-09 번들을 이 세 값이 정책 창과 모두 같고, 함께 적은 그 기동의 엔진 시작 줄 원문(SHA-256 포함)에서 다시 읽은 값도 정책 창 하나뿐이며 엔진 로그 SHA-256·투영 네임스페이스가 있을 때만 받는다(`QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND`, 길이 플래그 2개도 같은 조건). 준비 실패는 `projection:REQUALIFY_PROJECTION_BOOT_FAILED:<code>`와 기동 진단으로 남기고 생산자 번들을 막지 않는다. 캠페인·preboot·주 기동 4096은 그대로.

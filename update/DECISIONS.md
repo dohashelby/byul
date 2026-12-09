@@ -15,6 +15,7 @@
   - (d) 공용 계약 verification-result 0.2의 필드 설명과 binary-v3 출력 의미가 어긋난다(스키마 검증은 통과). ① `axis_summary.*.inventory_complete`가 false면 집계가 PASS일 수 없다고 적혀 있으나(SPEC INV-13의 binary-v2 이전 의미), binary-v3 `aggregate_v3`는 수집 범위가 불완전해도 위반 확인 HIGH FAIL이 없으면 PASS를 낸다. ② 쪽별 `reasons`는 PASS 축을 뺀다고 적혀 있으나, binary-v3의 사유 있는 PASS 쪽(재판정 사유 문장, RES 없는 쪽의 "PASS under binary-v3" 문장)은 `security: …` 사유를 남기고 platform `_side`가 그대로 계약에 옮긴다. 안: (가) 계약 설명·스키마를 판정 판본별 의미로 고치는 변경을 제안하거나, (나) 계약 투영에서 PASS 쪽 사유를 빼고 원본 RPT 행에서만 보인다. 지금은 계약·투영을 바꾸지 않았다(제안만, `../contracts/`는 고치지 않음).
   - 구현 보정(같은 날): binary-v3 보고에서 선택된 EVD에 binary-v3 RES가 없는데 다른 판정 판본의 RES가 있으면 RES 없는 쪽 PASS를 내지 않고 `RESULT_VERDICT_VERSION_PENDING`으로 거부한다(저장된 binary-v2 HIGH 위반 확인 FAIL이 판정 없는 PASS로 사라지는 것을 막음). `guard report`는 이때 `guard judge`를 먼저 하라고 안내하고 끝난다. RES 검증기는 binary-v3 PASS가 영향도 HIGH의 위반 확인 태그를 갖거나 실패 태그를 갖는 것을 거부한다.
 - **열린 질문 답(2026-12-09 사용자):** (b) binary-v3 승인은 판정 기준 — HIGH 위반 확인 FAIL이 없으면 승인 완료, 증거 미완결은 사유 태그로만 남긴다. (c) 미입증 PASS → FAIL은 REGRESSED 유지(정보 코드로 구분, 현재 구현). (d)·(a) 공용 계약은 설명을 판정 판본별 의미로 고치고 PASS 사유 태그·판정 판본 필드를 더하는 변경을 `contracts/`에 제안한다(사용자 검토 뒤 반영, 제안서는 `docs/dev-1/contract-proposal-binary-v3.md`).
+- **추가 답(같은 날):** binary-v3 승인은 후보 판본만 본다(후보 쪽 HIGH 위반 FAIL만 막고, 기준판만 FAIL이면 FIXED로 보고). 공용 계약 변경 제안(`docs/dev-1/contract-proposal-binary-v3.md`)은 사용자가 반영을 승인했다 — `contracts/` 스키마·README·검사기를 먼저 고치고 platform 투영과 guard 출력을 맞춘다.
 
 ## 2026-12-09 — 15차 캠페인 원인별 결정 5건
 

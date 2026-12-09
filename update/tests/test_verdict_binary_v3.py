@@ -34,8 +34,24 @@ from guard.models.objects import Comparability, Report, Result, SideResult
 from guard.store import IntegrityError, Store
 from guard.store.packs import get_pack
 from tests.builders import T0, evidence, policy, req01_obs
-from tests.judging import OK, PACK, REQ01, direct
-from tests.update_builders import build_pure_update_case, build_update_case
+from tests.impact_pack import impact_pack, impact_pack_dir
+from tests.judging import OK, direct
+from tests import update_builders
+
+# binary-v3 depends on pack impact data. The immutable seed pack (tests.builders.PACK_DIR) predates it and has
+# `impact: null` for every check, so these tests use the seed with the current pack's impact values
+# (tests.impact_pack; REQ-01, REQ-03, PLT-01 and PLT-04 are HIGH, REQ-09 is MEDIUM).
+PACK = impact_pack()
+REQ01 = PACK.checks["REQ-01"]
+
+
+def build_update_case(tmp_path, **kwargs):
+    return update_builders.build_update_case(tmp_path, pack_dir=impact_pack_dir(), **kwargs)
+
+
+def build_pure_update_case(tmp_path=None, **kwargs):
+    return update_builders.build_pure_update_case(tmp_path, pack_dir=impact_pack_dir(), **kwargs)
+
 
 V2, V3 = "binary-v2", "binary-v3"
 VIOLATION = req01_obs(direct=direct(completions=200))

@@ -277,9 +277,11 @@ class AuditSpanWriter:
             self.vllm_hook_errors = getattr(self, "vllm_hook_errors", 0) + 1
 
     def ensure_healthy(self) -> None:
+        if not self.runtime_fail_closed:
+            return
         with self._lock:
             err = self._unhealthy_error
-        if err is not None and self.runtime_fail_closed:
+        if err is not None:
             raise OSError(f"audit writer unhealthy: {err}")
 
     def _drain_loop(self) -> None:
@@ -305,7 +307,7 @@ class AuditSpanWriter:
                 lines = [item[0](item[1]) if isinstance(item, tuple) else item for item in batch]
                 with self._lock:
                     self._write_lines_locked(lines)
-            except OSError as exc:
+            except Exception as exc:
                 with self._lock:
                     self._note_drops_locked(len(batch))
                     if self._unhealthy_error is None:
@@ -404,6 +406,8 @@ class AuditSpanWriter:
     def write_event_deferred(self, serializer: Callable[[Any], str], payload: Any) -> bool:
         """Enqueue raw event payload so JSON serialization runs on the background writer thread."""
         if self._queue is not None:
+            if self.runtime_fail_closed:
+                self.ensure_healthy()
             try:
                 self._queue.put_nowait((serializer, payload))
                 return True
@@ -416,6 +420,8 @@ class AuditSpanWriter:
         return self._enqueue_line(serializer(payload))
 
     def _enqueue_line(self, line: str) -> bool:
+        if self.runtime_fail_closed:
+            self.ensure_healthy()
         if self._queue is not None:
             try:
                 self._queue.put_nowait(line)
@@ -794,9 +800,12 @@ def register(
 
     with _REGISTERED_LOCK:
         writer = _REGISTERED_WRITER
-        if writer is None or str(writer._path) != str(process_log_path):
-            if writer is not None:
-                writer.close()
+        if writer is not None:
+            if writer.path != Path(process_log_path):
+                raise RuntimeError("audit writer path changed; restart the engine process")
+            if (writer.runtime_fail_closed, writer.async_write, writer.engine) != (runtime_fail_closed, async_write, engine):
+                raise RuntimeError("audit writer configuration changed; restart the engine process")
+        if writer is None:
             writer = AuditSpanWriter(
                 process_log_path,
                 options=WriterOptions(

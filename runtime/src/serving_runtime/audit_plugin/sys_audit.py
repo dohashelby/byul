@@ -332,9 +332,10 @@ class SysAuditCollector:
             )
             self._writer.write_event_deferred(_serialize_sys_audit_payload, payload)
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
-            # Observe-only: record error count without disrupting engine execution.
             self.hook_errors += 1
             self.last_hook_error = type(exc).__name__
+            if getattr(self._writer, "runtime_fail_closed", False):
+                raise
         finally:
             self._local.in_hook = False
 

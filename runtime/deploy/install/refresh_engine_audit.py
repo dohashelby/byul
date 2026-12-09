@@ -146,14 +146,24 @@ def rollout(kube, release, gateway_manifest, *, apply):
     return {"state": "verified", "engine_pods": count}
 
 
+def check_live(kube, release):
+    deployment = json.loads(kube("get", "deployment/" + release.deployment, "-o", "json"))
+    inventory = json.loads(kube("get", "replicasets,pods", "-o", "json"))
+    return {"state": "verified", "engine_pods": verify(deployment, inventory["items"], release)}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--context", required=True)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--release", required=True, type=Path)
-    parser.add_argument("--gateway-manifest", required=True, type=Path)
-    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--gateway-manifest", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
+    if not args.check and args.gateway_manifest is None:
+        parser.error("--gateway-manifest is required for rollout planning and application")
 
     def kube(*command):
         result = subprocess.run(
@@ -166,7 +176,9 @@ def main(argv=None):
 
     try:
         release = load_release(args.release)
-        report = rollout(kube, release, args.gateway_manifest, apply=args.apply)
+        report = check_live(kube, release) if args.check else rollout(
+            kube, release, args.gateway_manifest, apply=args.apply,
+        )
     except (KeyError, TypeError, ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         reason = str(error) if re.fullmatch(r"[A-Z_]+(?::[a-z-]+)?", str(error)) else type(error).__name__
         print(json.dumps({"state": "failed", "reason": reason}), file=sys.stderr)

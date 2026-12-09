@@ -73,7 +73,7 @@ python3 -B deploy/install/refresh_engine_audit.py \
   --release "$BYUL_ENGINE_AUDIT_RELEASE" --gateway-manifest "$BYUL_GATEWAY_MANIFEST" --apply
 ```
 
-기본 실행은 API 서버 dry-run입니다. `--apply`는 기존 감사 initContainer와 엔진 wheel 고정값을 Kubernetes에서 갱신합니다. 현재 Deployment가 소유한 모든 Ready Pod에서 CRI 이미지 ID와 initContainer가 설치한 wheel의 종료 메시지를 확인한 뒤 Gateway 매니페스트를 적용합니다. 값이 없거나 다르면 종료 1입니다. 기존 오버레이가 없거나 LAB 오버레이가 남아 있으면 갱신을 시작하기 전에 중지합니다. 엔진 rollout 뒤 검증이 실패하면 Gateway 적용은 보류되며 엔진은 승인한 원복 절차로 확인합니다.
+첫 대조는 같은 명령에서 `--apply`를 `--check`로 바꾸어 수행합니다. 불일치가 확인되면 승인된 고정값으로 설치한 뒤 `--check`를 다시 실행합니다. 모드를 생략하면 API 서버 dry-run입니다. `--apply`는 기존 감사 initContainer와 엔진 wheel 고정값을 Kubernetes에서 갱신합니다. 현재 Deployment가 소유한 모든 Ready Pod에서 CRI 이미지 ID와 initContainer가 설치한 wheel의 종료 메시지를 확인한 뒤 Gateway 매니페스트를 적용합니다. 값이 없거나 다르면 종료 1입니다. 기존 오버레이가 없거나 LAB 오버레이가 남아 있으면 갱신을 시작하기 전에 중지합니다. 엔진 rollout 뒤 검증이 실패하면 Gateway 적용은 보류되며 엔진은 승인한 원복 절차로 확인합니다.
 
 생성된 ConfigMap은 두 설정 파일의 해시로 이름을 고정합니다. 파일을 다시 렌더링하면 새 ConfigMap을 참조하고 Gateway를 한 복제본으로 교체합니다. 인증서 회전도 승인된 재시작이 필요합니다. 지정한 클라이언트 Pod에서 인증서를 검증하는 HTTPS 연결과 정상 추론을 확인합니다. 운영자는 로컬 18080에서 별도 조회 경로를 열어 같은 요청 ID의 판정과 처리 엔진을 확인합니다. 이 터널은 Gateway가 재시작한 뒤 다시 연결합니다.
 

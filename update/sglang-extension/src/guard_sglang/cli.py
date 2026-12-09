@@ -174,6 +174,11 @@ def main(argv=None):
     code.add_argument("--inputs", required=True, type=Path)
     code.add_argument("--evidence-root", required=True, type=Path)
     code.add_argument("--out", required=True, type=Path)
+    progress = commands.add_parser("review-execution-progress", help="Review whether to proceed using a sealed Guard report")
+    progress.add_argument("--store", required=True, type=Path)
+    progress.add_argument("--report-ref", required=True, type=Path)
+    progress.add_argument("--review", type=Path)
+    progress.add_argument("--out", required=True, type=Path)
     args = parser.parse_args(argv)
 
     from guard.models import canonical_json, load_pack
@@ -359,6 +364,15 @@ def main(argv=None):
 
         plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
         payload = prepare_field_observers(Store.read_only(args.store), plan_ref, args.side, args.check, args.directory)
+    elif args.command == "review-execution-progress":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .execution_progress import review_execution_progress
+
+        report_ref = Ref.model_validate(load_bounded_json(args.report_ref))
+        review = load_bounded_json(args.review) if args.review is not None else None
+        payload = review_execution_progress(Store.read_only(args.store), report_ref, review)
     elif args.command == "code-readiness":
         from .readiness import read_readiness
 

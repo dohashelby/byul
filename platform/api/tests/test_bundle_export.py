@@ -232,6 +232,16 @@ def test_export_uses_only_the_saved_environment_values(store_client, override):
     assert _request(store_client, policy, server_values_override={}).status_code == 200
 
 
+def test_bundle_build_returns_safe_cli_reason_for_namespace_mismatch(store_client):
+    env, policy = _inputs()
+    env["deployment"]["namespace"] = "fixture-lab"
+    policy["environment_ref"]["sha256"] = canonical_sha256(env)
+    _save(store_client, env, policy)
+    response = _request(store_client, policy)
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["message"] == "정책 묶음 생성 실패: intent namespace와 target namespace가 다릅니다"
+
+
 def test_update_binding_requires_acknowledgment_and_survives_export(store_client, tmp_path):
     env, policy = _inputs()
     policy["verification"]["pack"] = dict(MVP_PACK)

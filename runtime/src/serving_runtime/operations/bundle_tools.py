@@ -109,11 +109,15 @@ def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
     return doc
 
 
+class BundleInputError(ValueError):
+    """A fixed, operator-facing bundle validation diagnostic."""
+
+
 def build_bundle(
     policy_path: str, policy_sha256: str, server_values_path: str, intent_path: str, output_parent: str, bundle_id: str
 ):
     if not _ID.fullmatch(bundle_id):
-        raise ValueError("bundle_id 형식이 잘못되었습니다")
+        raise BundleInputError("bundle_id 형식이 잘못되었습니다")
     policy = _read(policy_path)
     _fields(
         policy,
@@ -135,18 +139,18 @@ def build_bundle(
         "플랫폼 정책",
     )
     if policy["schema_version"] != "byul-policy/0.1" or policy["status"] != "CONFIRMED":
-        raise ValueError("byul-policy/0.1 CONFIRMED 원본만 받을 수 있습니다")
+        raise BundleInputError("byul-policy/0.1 CONFIRMED 원본만 받을 수 있습니다")
     if not isinstance(policy["data_origin"], str) or policy["data_origin"] not in {"MEASURED", "DECLARED", "EXAMPLE"}:
-        raise ValueError("플랫폼 data_origin이 유효하지 않습니다")
+        raise BundleInputError("플랫폼 data_origin이 유효하지 않습니다")
     _fields(policy["verification"], {"pack", "values", "scope", "exceptions"}, set(), "verification")
     if (
         not isinstance(policy_sha256, str)
         or not _SHA.fullmatch(policy_sha256)
         or _sha(_canonical(policy)) != policy_sha256
     ):
-        raise ValueError("플랫폼 정책 정규 JSON SHA-256이 입력 해시와 다릅니다")
+        raise BundleInputError("플랫폼 정책 정규 JSON SHA-256이 입력 해시와 다릅니다")
     if not isinstance(policy["policy_version"], str) or not 1 <= len(policy["policy_version"]) <= 64:
-        raise ValueError("policy_version이 유효하지 않습니다")
+        raise BundleInputError("policy_version이 유효하지 않습니다")
     for key in ("policy_id", "target_ref"):
         if not isinstance(policy[key], str) or not _ID.fullmatch(policy[key]):
             raise ValueError(f"{key}가 유효하지 않습니다")
@@ -160,7 +164,7 @@ def build_bundle(
         "runtime.gateway",
     )
     if runtime["exec_exceptions"]:
-        raise ValueError("runtime.exec_exceptions 비어 있지 않음: 예외 파일 변환은 미지원")
+        raise BundleInputError("runtime.exec_exceptions 비어 있지 않음: 예외 파일 변환은 미지원")
     server = _read(server_values_path)
     _fields(server, {"schema_version", "gateway_schema_version", "target"}, {"gateway_cache_isolation"}, "서버 값")
     if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
@@ -168,18 +172,18 @@ def build_bundle(
         "runtime-mvp/1.2",
         "runtime-mvp/1.3",
     }:
-        raise ValueError("서버 값 schema_version 또는 gateway_schema_version 미지원")
+        raise BundleInputError("서버 값 schema_version 또는 gateway_schema_version 미지원")
     schema = server["gateway_schema_version"]
     if "field_opening" in gateway and schema != "runtime-mvp/1.3":
-        raise ValueError("field_opening은 Gateway 정책 1.3이 필요합니다")
+        raise BundleInputError("field_opening은 Gateway 정책 1.3이 필요합니다")
     if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
-        raise ValueError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
+        raise BundleInputError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
     if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
-        raise ValueError("gateway_cache_isolation은 1.2 전용입니다")
+        raise BundleInputError("gateway_cache_isolation은 1.2 전용입니다")
     if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
         "off", "per_principal",
     }:
-        raise ValueError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
+        raise BundleInputError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
     target = _fields(
         server["target"],
         {"schema_version", "target_id", "engine", "model", "kubernetes"},
@@ -187,29 +191,29 @@ def build_bundle(
         "서버 target",
     )
     if target["schema_version"] != "runtime-target/1.0" or target["target_id"] != policy["target_ref"]:
-        raise ValueError("서버 target_id가 플랫폼 target_ref와 다릅니다")
+        raise BundleInputError("서버 target_id가 플랫폼 target_ref와 다릅니다")
     if not isinstance(target["engine"], dict) or not re.fullmatch(
         r"sha256:[0-9a-f]{64}", str(target["engine"].get("image_digest"))
     ):
-        raise ValueError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
+        raise BundleInputError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
     if not isinstance(target["model"], dict) or target["model"].get("id") not in gateway["allowed_models"]:
-        raise ValueError("서버 model.id가 허용 모델과 다르거나 모호합니다")
+        raise BundleInputError("서버 model.id가 허용 모델과 다르거나 모호합니다")
     intent = _read(intent_path)
     if intent.get("schema") != "runtime-enforcement-intent/1.1":
-        raise ValueError("intent 원본은 runtime-enforcement-intent/1.1이어야 합니다")
+        raise BundleInputError("intent 원본은 runtime-enforcement-intent/1.1이어야 합니다")
     parse_intent(intent)
     enforcement = runtime["enforcement"]
     if enforcement is not None:
         _fields(enforcement, {"intent_schema", "intent"}, set(), "runtime.enforcement")
         if enforcement["intent_schema"] != intent["schema"] or _canonical(enforcement["intent"]) != _canonical(intent):
-            raise ValueError("플랫폼 enforcement와 서버 intent 원본이 다릅니다")
+            raise BundleInputError("플랫폼 enforcement와 서버 intent 원본이 다릅니다")
     if not isinstance(target["kubernetes"], dict) or intent.get("namespace") != target["kubernetes"].get("namespace"):
-        raise ValueError("intent namespace와 target namespace가 다릅니다")
+        raise BundleInputError("intent namespace와 target namespace가 다릅니다")
     generation = intent.get("assets", {}).get("cache_generation", {})
     if generation.get("engine") != target["engine"].get("kind") or generation.get("image_id") != target["engine"][
         "image_digest"
     ].removeprefix("sha256:"):
-        raise ValueError("intent 캐시 세대의 엔진·이미지 해시가 target과 다릅니다")
+        raise BundleInputError("intent 캐시 세대의 엔진·이미지 해시가 target과 다릅니다")
     _check_no_replace(policy, "플랫폼 정책")
     _check_no_replace(server, "서버 값")
     _check_no_replace(intent, "intent")

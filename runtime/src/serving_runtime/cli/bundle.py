@@ -1,6 +1,7 @@
 """CLI registration and execution for bundle."""
 
 import json
+import os
 import sys
 
 
@@ -66,14 +67,18 @@ def _run_verify(args):
 
 
 def _run_build(args):
-    from serving_runtime.operations.bundle_tools import build_bundle
+    from serving_runtime.operations.bundle_tools import BundleInputError, build_bundle
 
     try:
         bundle = build_bundle(
             args.policy, args.policy_sha256, args.server_values, args.intent, args.output_parent, args.bundle_id
         )
     except (OSError, ValueError) as error:
-        print(f"정책 묶음 생성 실패: {error}", file=sys.stderr)
+        if os.environ.get("BYUL_BUNDLE_EXPORT_DIAGNOSTICS") == "1":
+            message = f"정책 묶음 생성 실패: {error}" if isinstance(error, BundleInputError) else None
+            print(json.dumps({"code": "BUNDLE_BUILD_FAILED", "message": message}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"정책 묶음 생성 실패: {error}", file=sys.stderr)
         return 1
     print(f"정책 묶음 생성·검증 성공: {bundle.bundle_id}; 파일 {len(bundle.files)}개")
     print(f"policy_ref.sha256: {bundle.policy_ref['sha256']}; bundle.json SHA-256: {bundle.sha256}")

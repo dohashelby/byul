@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -139,11 +140,24 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
                    "--server-values", str(root / "server.json"), "--intent", str(root / "intent.json"),
                    "--output-parent", str(root / "out"), "--bundle-id", bundle_id]
         try:
-            built = subprocess.run(command, cwd=runtime_dir, capture_output=True, text=True, timeout=60, check=False)
+            built = subprocess.run(
+                command, cwd=runtime_dir, capture_output=True, text=True, timeout=60, check=False,
+                env={**os.environ, "BYUL_BUNDLE_EXPORT_DIAGNOSTICS": "1"},
+            )
         except (OSError, subprocess.TimeoutExpired):
             return _reject("BUNDLE_BUILD_FAILED", [{"path": "/", "message": "runtime 묶음 생성 명령을 실행할 수 없습니다"}], 503)
         if built.returncode:
-            return _reject("BUNDLE_BUILD_FAILED", [{"path": "/", "message": "runtime 묶음 검증에 실패했습니다. 서버 값과 intent를 확인하세요"}])
+            message = "runtime 묶음 검증에 실패했습니다. 서버 값과 intent를 확인하세요"
+            if len(built.stderr) <= 1024:
+                try:
+                    diagnostic = json.loads(built.stderr)
+                except ValueError:
+                    diagnostic = None
+                if isinstance(diagnostic, dict) and diagnostic.get("code") == "BUNDLE_BUILD_FAILED":
+                    detail = diagnostic.get("message")
+                    if isinstance(detail, str) and len(detail) <= 512 and detail.isprintable():
+                        message = detail
+            return _reject("BUNDLE_BUILD_FAILED", [{"path": "/", "message": message}])
         bundle_dir = root / "out" / bundle_id
         manifest_raw = (bundle_dir / "bundle.json").read_bytes()
         manifest = json.loads(manifest_raw)

@@ -290,3 +290,19 @@ python3 deploy/install/model_asset_gate.py \
 ```
 
 추가한 init container는 엔진과 같은 읽기 전용 모델 볼륨을 검사한다. 승인 목록·경로·파일 대조가 실패하면 종료 코드 1을 반환한다. 렌더러는 모델 트리를 가리는 하위 마운트와 같은 볼륨의 상시 쓰기 마운트를 거부한다. 엔진을 시작하기 전에 이 init container가 성공해야 한다. 호스트와 저장소의 쓰기 권한도 운영 설정에서 제한한다. 실제 시험에서는 승인 사본의 정상 기동과 다른 격리 사본의 기동 보류 상태 및 검사 사유를 수집한다. 실행 중 파일 변경은 관측 및 재검증 요청으로 확인한다.
+
+## 성능 비교의 Tetragon 단독 구성
+
+승인된 vLLM 시험 Deployment의 원래 Pod 템플릿을 보관합니다. 같은 클라이언트 시험 Pod를 고정하고, 엔진·모델·기동 인자와 요청 조건을 기록합니다. 시험 범위에 기존 승인 TCP 예외와 Tetragon 정책을 사용합니다.
+
+```sh
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get deployment "$BYUL_BENCH_ENGINE" -o json > "$BYUL_BENCH_BEFORE"
+python3 -B deploy/install/performance_byul_off.py \
+  --deployment "$BYUL_BENCH_BEFORE" --engine-container engine > "$BYUL_BENCH_OFF"
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" patch deployment "$BYUL_BENCH_ENGINE" \
+  --type=json --patch-file "$BYUL_BENCH_OFF" --dry-run=server
+```
+
+출력에는 시험 Deployment의 resourceVersion 검사와 감사 initContainer·BYUL 감사 설정·관련 마운트 제거가 들어갑니다. 승인된 시험 범위와 dry-run 결과가 일치하면 같은 patch를 적용하고 rollout이 끝난 뒤 실제 엔진 Pod에서 감사 초기화와 `byul_audit`가 빠졌는지 확인합니다. Tetragon 단독에서 같은 시험 Pod가 엔진으로 직접 요청을 보내고 적용된 Tetragon 기준선을 확인합니다. 엔진 직접 기준은 해당 기준선 적용 여부로 분리해 기록합니다. Tetragon 정책 상태가 두 직접 경로에서 같으면 비교값을 중복 집계하지 않습니다.
+
+BYUL 켬 전 원래 Pod 템플릿을 복구하고 고정 이미지·wheel 대조와 Gateway 경유 정상 응답을 확인합니다. 종료 전에 TCP 예외 제거, 원래 정책·Pod 템플릿 일치, 직접 연결 재차단을 검증합니다.

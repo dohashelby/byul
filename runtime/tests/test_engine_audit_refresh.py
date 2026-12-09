@@ -1,6 +1,8 @@
 from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import SimpleNamespace
+import json
 
 import pytest
 
@@ -88,3 +90,30 @@ def test_rollout_stops_before_gateway_if_wheel_receipt_is_missing(tmp_path):
     assert tool.rollout(kube, RELEASE, tmp_path / "gateway.yaml", apply=True) == {
         "state": "verified", "engine_pods": 1,
     }
+
+
+@pytest.mark.parametrize("location", ["deployment", "pod"])
+def test_check_rejects_lab_overlay_in_current_workload(tmp_path, monkeypatch, capsys, location):
+    release_path = tmp_path / "release.json"
+    release_path.write_text(json.dumps(RELEASE._asdict()))
+    current = deployment()
+    current["spec"]["template"]["spec"] = tool.refresh_patch(current, RELEASE)["spec"]["template"]["spec"]
+    rs = resource("ReplicaSet", "rs", [owner("Deployment", "deploy")])
+    pod = resource("Pod", "pod", [owner("ReplicaSet", "rs")],
+        spec=deepcopy(current["spec"]["template"]["spec"]), status={
+            "conditions": [{"type": "Ready", "status": "True"}],
+            "initContainerStatuses": [{"name": tool.INIT, "imageID": IMAGE_ID,
+                "state": {"terminated": {"exitCode": 0, "message": tool.RECEIPT + WHEEL}}}],
+        })
+    if location == "deployment":
+        current["spec"]["template"]["spec"]["initContainers"].append({"name": "install-byul-lab"})
+    else:
+        pod["spec"]["initContainers"].append({"name": "install-byul-lab"})
+
+    def fake_run(argv, **_kwargs):
+        value = {"items": [rs, pod]} if "replicasets,pods" in argv else current
+        return SimpleNamespace(returncode=0, stdout=json.dumps(value))
+
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    assert tool.main(["--context", "test", "--namespace", "test", "--release", str(release_path), "--check"]) == 1
+    assert json.loads(capsys.readouterr().err) == {"state": "failed", "reason": "LAB_OVERLAY_PRESENT"}

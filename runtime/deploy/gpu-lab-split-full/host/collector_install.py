@@ -357,9 +357,10 @@ def current_gateway(config: Path) -> tuple[str, str, str, int]:
     return ready[0]
 
 
-def discover_gateway_binding(config: Path, operator_config: Path, token: str) -> tuple[str, str]:
+def discover_gateway_binding(config: Path, operator_config: Path, token: str,
+                             context: str = CONTEXT) -> tuple[str, str]:
     before = current_gateway(config)
-    with _port_forward(CONTEXT, NAMESPACE, str(operator_config), 8080, resource=f"pod/{before[0]}") as url:
+    with _port_forward(context, NAMESPACE, str(operator_config), 8080, resource=f"pod/{before[0]}") as url:
         session = api(url, token, "/api/status").get("observation_session_id")
         if not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session):
             raise ValueError("GATEWAY_SESSION_INVALID")
@@ -510,17 +511,22 @@ def install(args: argparse.Namespace) -> None:
         raise ValueError("Gateway discovery is available for live field installation only")
     if not args.setup_only and discover is None and (args.gateway_pod is None or args.gateway_session is None):
         raise ValueError("field installation needs the current Gateway Pod and session")
-    if not args.setup_only and any(getattr(args, name) is None for name in ("gateway_url", "token_file", "environment", "run_id", "started_at")):
+    if not args.setup_only and any(getattr(args, name) is None for name in ("gateway_url", "token_file", "evidence_token_file", "environment", "run_id", "started_at")):
         raise ValueError("field installation needs Gateway URL, operator token file and scope")
     health_policy = DEFAULT_HEALTH_POLICY
     if not args.dry_run:
         if os.geteuid() != 0:
             raise PermissionError("install must run as root on the approved control worker")
+        if not args.setup_only:
+            read_checked_file(args.token_file, max_bytes=8192, private=True)
+            read_checked_file(args.evidence_token_file, max_bytes=8192, private=True)
         validate_collector_config(args.source_kubeconfig)
         health_policy = discover_health_policy(args.source_kubeconfig)
         if discover is not None:
             token = read_checked_file(args.token_file, max_bytes=8192, private=True).decode().strip()
-            args.gateway_pod, args.gateway_session = discover_gateway_binding(args.source_kubeconfig, discover, token)
+            args.gateway_pod, args.gateway_session = discover_gateway_binding(
+                args.source_kubeconfig, discover, token,
+                getattr(args, "discover_gateway_context", CONTEXT))
     units = {
         name: render_unit(name, args.gateway_pod, args.gateway_session,
                           engine_process_namespace=args.engine_process_namespace,
@@ -899,6 +905,8 @@ def main() -> None:
             item.add_argument("--source-kubeconfig", type=Path, required=True)
             item.add_argument("--discover-gateway-kubeconfig", type=Path,
                               help="existing operator kubeconfig with permission to forward the current Gateway Pod")
+            item.add_argument("--discover-gateway-context", default=CONTEXT,
+                              help="context in the operator kubeconfig (default: current runtime context)")
             item.add_argument("--setup-only", action="store_true", help="start host collectors without a GPU/Gateway session")
             item.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

@@ -22,6 +22,28 @@ spec.loader.exec_module(collector)
 
 
 class CollectorBootstrapTests(unittest.TestCase):
+    def test_install_checks_evidence_token_before_collector_changes(self):
+        args = SimpleNamespace(
+            setup_only=False, gateway_pod="gateway", gateway_session="a" * 32,
+            gateway_url="http://localhost", token_file=Path("operator.token"),
+            evidence_token_file=Path("missing-exporter.token"), environment="test",
+            run_id="run", started_at="2026-12-09T00:00:00Z", dry_run=False,
+            source_kubeconfig=Path("collector.kubeconfig"),
+            engine_process_namespace=collector.NAMESPACE,
+            engine_process_label=collector.ENGINE_LABEL,
+        )
+        with (
+            patch.object(collector.os, "geteuid", return_value=0),
+            patch.object(collector, "read_checked_file", side_effect=[b"operator", FileNotFoundError("missing exporter token")]) as read,
+            patch.object(collector, "validate_collector_config") as validate,
+            patch.object(collector, "cleanup_legacy_units") as cleanup,
+        ):
+            with self.assertRaises(FileNotFoundError):
+                collector.install(args)
+            self.assertEqual(read.call_count, 2)
+            validate.assert_not_called()
+            cleanup.assert_not_called()
+
     def test_installed_token_lifetime_gate_uses_both_actual_expirations(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "limited.kubeconfig"
@@ -73,8 +95,17 @@ class CollectorBootstrapTests(unittest.TestCase):
             self.assertEqual(collector.discover_gateway_binding(Path("limited"), Path("operator"), "fixture"),
                              ("gateway-ready", "a"*32))
             self.assertEqual(forward.call_args.kwargs["resource"], "pod/gateway-ready")
+            self.assertEqual(forward.call_args.args[0], collector.CONTEXT)
             with self.assertRaisesRegex(ValueError, "GATEWAY_SESSION_CHANGED"):
                 collector.discover_gateway_binding(Path("limited"), Path("operator"), "fixture")
+
+        with (
+            patch.object(collector, "kubectl", side_effect=[before, before]),
+            patch.object(collector, "_port_forward", return_value=nullcontext("http://localhost:10000")) as forward,
+            patch.object(collector, "api", return_value={"observation_session_id": "a" * 32}),
+        ):
+            collector.discover_gateway_binding(Path("limited"), Path("operator"), "fixture", "operator-context")
+            self.assertEqual(forward.call_args.args[0], "operator-context")
 
     def test_admin_issuer_uses_existing_context_and_writes_limited_context(self):
         expiry = int((datetime.now(timezone.utc) + timedelta(hours=4)).timestamp())

@@ -101,11 +101,15 @@ class WindowReaderTests(unittest.TestCase):
             found, coverage = read_engine_audit_window(path, **kwargs, max_pages=3)
             self.assertEqual(found, rows[:1])
             self.assertEqual(coverage["read_pages"], 3)
+            self.assertEqual(coverage["page_bytes"], 256)
+            self.assertEqual(coverage["max_read_bytes"], 768)
             self.assertFalse(coverage["truncated"])
             self.assertEqual(coverage["truncation_reasons"], [])
             found, coverage = read_engine_audit_window(path, **kwargs, max_pages=1)
             self.assertEqual(found, [])
             self.assertTrue(coverage["truncated"])
+            self.assertEqual(coverage["page_bytes"], 256)
+            self.assertEqual(coverage["max_read_bytes"], 256)
             self.assertEqual(coverage["truncation_reasons"], ["audit_byte_limit"])
 
     def test_gateway_window_reader_reads_beyond_4096_lines_without_tail_limit(self) -> None:

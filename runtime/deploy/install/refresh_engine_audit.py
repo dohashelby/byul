@@ -90,11 +90,15 @@ def owned_engine_pods(deployment, items):
 
 
 def verify(deployment, items, release):
+    if any(item.get("name") == "install-byul-lab" for item in deployment["spec"]["template"]["spec"].get("initContainers", [])):
+        raise ValueError("LAB_OVERLAY_PRESENT")
     pods = owned_engine_pods(deployment, items)
     replicas = deployment["spec"].get("replicas", 1)
     if replicas < 1 or len(pods) != replicas:
         raise ValueError("ENGINE_AUDIT_POD_COUNT_MISMATCH")
     for pod in pods:
+        if any(item.get("name") == "install-byul-lab" for item in pod["spec"].get("initContainers", [])):
+            raise ValueError("LAB_OVERLAY_PRESENT")
         status = pod["status"]
         if pod["metadata"].get("deletionTimestamp") or not any(
             row.get("type") == "Ready" and row.get("status") == "True" for row in status.get("conditions", [])
@@ -180,7 +184,7 @@ def main(argv=None):
             kube, release, args.gateway_manifest, apply=args.apply,
         )
     except (KeyError, TypeError, ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-        reason = str(error) if re.fullmatch(r"[A-Z_]+(?::[a-z-]+)?", str(error)) else type(error).__name__
+        reason = str(error) if re.fullmatch(r"[A-Z_]+(?::[a-z0-9._-]+)?", str(error)) else type(error).__name__
         print(json.dumps({"state": "failed", "reason": reason}), file=sys.stderr)
         return 1
     print(json.dumps(report))

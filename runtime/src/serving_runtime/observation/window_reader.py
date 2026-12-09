@@ -407,7 +407,8 @@ def _read_jsonl_window(
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
-        "max_read_bytes": budget.max_bytes,
+        "page_bytes": budget.max_bytes,
+        "max_read_bytes": budget.max_bytes * budget.max_pages,
         "byte_limit_hit": state["byte_limit_hit"],
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],

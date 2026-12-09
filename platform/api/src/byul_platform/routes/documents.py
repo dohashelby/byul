@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from ..auth import reject_server_owned_identity, require_policy_writer
+from ..auth import is_evidence_exporter, reject_server_owned_identity, require_policy_writer
 from ..contracts import canonical_sha256
 from ..diff import json_diff
 from ..models import (
@@ -26,6 +26,7 @@ from ..input_models import InputCatalog, PolicyInputRequest, PolicyInputPreview
 from ..inputs import MVP_PACK, environment_input_errors, input_catalog, resolve_policy
 from ..store import DocumentStore, InvalidDocId, RevisionExists, StoredRevision, now_utc
 from ..state import AppState, get_state
+from ..viewer_projection import viewer_source
 from .verification import engine_identity, latest_result
 
 router = APIRouter(prefix="/api", tags=["documents"])
@@ -132,13 +133,17 @@ def _diff(store: DocumentStore, doc_id: str, from_rev: int, to_rev: int) -> dict
 
 
 @router.get("/environments", response_model=RevisionList, tags=["environments"])
-def list_environments(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in state.environments.list_latest()], "source": state.source("store")}
+def list_environments(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in state.environments.list_latest()],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/environments/{doc_id}/revisions", response_model=RevisionList, tags=["environments"])
-def environment_revisions(doc_id: str, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in _revisions(state.environments, doc_id)], "source": state.source("store")}
+def environment_revisions(doc_id: str, state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in _revisions(state.environments, doc_id)],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/environments/{doc_id}/revisions/{revision}", response_model=EnvironmentRevision, tags=["environments"])
@@ -186,13 +191,17 @@ def save_environment(document: EnvironmentDoc = Body(...), state: AppState = Dep
 
 
 @router.get("/policies", response_model=RevisionList, tags=["policies"])
-def list_policies(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in state.policies.list_latest()], "source": state.source("store")}
+def list_policies(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in state.policies.list_latest()],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/policies/{doc_id}/revisions", response_model=RevisionList, tags=["policies"])
-def policy_revisions(doc_id: str, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in _revisions(state.policies, doc_id)], "source": state.source("store")}
+def policy_revisions(doc_id: str, state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in _revisions(state.policies, doc_id)],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/policies/{doc_id}/revisions/{revision}", response_model=PolicyRevision, tags=["policies"])

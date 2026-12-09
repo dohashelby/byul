@@ -15,6 +15,8 @@ def test_platform_viewer_cannot_read_example_native_records(tmp_path: Path):
         accounts.create(role, role)
         accounts.set_password(role, "Fixture-only-test-54!")
     app = create_app(Settings(accounts_file=accounts_file, login_enabled=True))
+    app.state.byul.runtime.detail = "private runtime source"
+    app.state.byul.store_detail = "private store source"
     with TestClient(app) as client:
         for role in ("viewer", "evidence_exporter"):
             assert client.post("/api/auth/login", json={"username": role, "password": "Fixture-only-test-54!"}).status_code == 200
@@ -32,3 +34,17 @@ def test_platform_viewer_cannot_read_example_native_records(tmp_path: Path):
                 assert set(event["native"]["record"]) <= {"attribution_state", "coverage"}
             else:
                 assert event["native"]["record"].get("source") == "tetragon"
+            environment_id = client.get("/api/environments").json()["items"][0]["doc_id"]
+            policy_id = client.get("/api/policies").json()["items"][0]["doc_id"]
+            routes = (
+                "/api/runtime/summary", "/api/runtime/checks", "/api/runtime/gpu-status",
+                "/api/environments", f"/api/environments/{environment_id}/revisions",
+                "/api/policies", f"/api/policies/{policy_id}/revisions",
+            )
+            for route in routes:
+                response = client.get(route)
+                assert response.status_code == 200, route
+                assert response.json()["source"]["detail"] == (
+                    None if role == "viewer" else
+                    "private runtime source" if route.startswith("/api/runtime/") else "private store source"
+                )

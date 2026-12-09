@@ -38,11 +38,11 @@ router.include_router(route_audit_router)
 
 
 @router.get("/checks", response_model=RuntimeCheckCoverage)
-def checks(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def checks(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
     batch = state.runtime.events()
     valid, _invalid = partition(state.contracts, "runtime-event", batch.candidates)
     return {**coverage(valid), "truncated": batch.truncated, "source_windows": batch.source_windows,
-            "source": state.source("runtime")}
+            "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}
 
 
 def _sorted_events(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -170,7 +170,7 @@ def request_evidence(request_id: str, request: Request, state: AppState = Depend
 
 
 @router.get("/summary", response_model=RequestSummary)
-def summary(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def summary(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
     s = state.runtime.summary()
     return {
         "counts": s.counts,
@@ -178,7 +178,7 @@ def summary(state: AppState = Depends(get_state)) -> dict[str, Any]:
         "corrupt_lines": s.corrupt_lines,
         "generated_at": s.generated_at,
         "counts_lower_bound":s.counts_lower_bound,"history_truncated":s.history_truncated,
-        "source": state.source("runtime"),
+        "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime"),
     }
 
 
@@ -235,10 +235,10 @@ def tetragon_status(request: Request, state: AppState = Depends(get_state)) -> d
 
 
 @router.get("/gpu-status", response_model=GpuStatusResponse)
-def gpu_status(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def gpu_status(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
     reader = getattr(state.runtime, "gpu_status", None)
     try:
         item = GpuSnapshot.model_validate(reader() if reader else {"state": "not_configured"})
     except ValidationError:
         item = GpuSnapshot(state="error", reason="INVALID_SNAPSHOT")
-    return {"item": item, "source": state.source("runtime")}
+    return {"item": item, "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}

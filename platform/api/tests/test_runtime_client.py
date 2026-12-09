@@ -72,6 +72,23 @@ def live_client(tmp_path: Path, fake: FakeRuntime, monkeypatch):
         yield client
 
 
+def test_runtime_response_rejects_unexpected_redirect_status():
+    from byul_platform.sources.runtime import RuntimeUnavailable
+
+    calls = []
+    def response(request):
+        calls.append(request.url.path)
+        return httpx.Response(302, json={"fixture": "unexpected redirect"}, headers={"Location": "/api/other"})
+
+    client = RuntimeClient("http://runtime.test", TOKEN, transport=httpx.MockTransport(response))
+    try:
+        with pytest.raises(RuntimeUnavailable, match="HTTP 302"):
+            client.get("/api/status")
+    finally:
+        client.close()
+    assert calls == ["/api/status"]
+
+
 def test_runtime_client_sends_only_get(live_client, fake):
     for path in (
         "/api/meta", "/api/overview", "/api/runtime/events", "/api/runtime/requests", "/api/runtime/summary",
@@ -161,7 +178,11 @@ def test_protected_export_requires_exporter_role_and_distinct_upstream_token(tmp
         credentials = {"username": "evidence_exporter", "password": passwords["evidence_exporter"]}
         assert client.post("/api/auth/login", json=credentials).status_code == 200
         ready = export_token is not None and export_token != TOKEN
-        assert client.get(detail).json()["can_export_evidence"] is ready
+        projected = client.get(detail).json()
+        assert projected["can_export_evidence"] is (ready and export_token != "rejected-export-token")
+        if export_token == "rejected-export-token":
+            assert projected["detail_level"] == "summary"
+            assert projected["detail"]["native"]["gateway_records"] == []
         fake.calls.clear()
         result = client.get(download)
         if ready:

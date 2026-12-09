@@ -21,9 +21,10 @@ import tarfile
 import tempfile
 import time
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler
+from urllib.request import Request, build_opener, HTTPSHandler
 
 from serving_runtime.operations import bundle_tools
+from serving_runtime.operations.bundle_tools import NoRedirect
 from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
 from ..enforcement.tetragon import comparable_spec
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
@@ -51,11 +52,6 @@ def reject(code, observed=None, *, reason_code=None):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 class PlatformClient:

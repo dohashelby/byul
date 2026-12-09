@@ -1399,9 +1399,11 @@ class RuntimeClient:
             event_hooks={"request": [self._guard]},
         )
 
-    @classmethod
-    def _guard(cls, request: httpx.Request) -> None:
-        if request.method not in cls.ALLOWED_METHODS:
+    def _guard(self, request: httpx.Request) -> None:
+        base = self._http.base_url
+        if (request.url.scheme, request.url.host, request.url.port) != (base.scheme, base.host, base.port):
+            raise PermissionError("runtime 조회는 등록한 원본 서버에만 보냅니다")
+        if request.method not in self.ALLOWED_METHODS:
             raise PermissionError(f"runtime에는 GET만 보낸다: {request.method} {request.url.path}")
         if not request.url.path.startswith("/api/"):
             raise PermissionError(f"runtime 조회 API 밖 경로는 부르지 않는다: {request.url.path}")
@@ -1426,7 +1428,7 @@ class RuntimeClient:
                 code=detail.get('code') if isinstance(detail,dict) else payload.get('code') if isinstance(payload,dict) else None
                 if code=='REQUEST_WINDOW_INCOMPLETE':raise RuntimeWindowIncomplete(path)
             except ValueError:pass
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise RuntimeUnavailable(f"HTTP {response.status_code}")
         return response
 
@@ -1597,11 +1599,10 @@ class LiveRuntimeSource:
 
     def _observation_events(self, *, evidence: bool = False) -> EventBatch:
         def read(params):
-            if evidence and self._evidence_client is not None:
-                try:
-                    return self._evidence_client.get("/api/observations/evidence", params)
-                except (RuntimeUnauthorized, RuntimeNotFound):
-                    pass
+            if evidence:
+                if self._evidence_client is None:
+                    raise RuntimeUnauthorized("missing evidence client")
+                return self._evidence_client.get("/api/observations/evidence", params)
             return self._get("/api/observations", params)
 
         out: list[Any] = []
@@ -1697,13 +1698,10 @@ class LiveRuntimeSource:
 
     def evidence_detail(self, request_id: str) -> DetailResult:
         if self._evidence_client is None:
-            return self.request_detail(request_id)
+            raise RuntimeUnauthorized("missing evidence client")
         if not _REQUEST_ID.fullmatch(request_id):
             raise RuntimeNotFound(request_id)
-        try:
-            detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
-        except RuntimeUnauthorized:
-            return self.request_detail(request_id)
+        detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
         record = pick_gateway_record(detail.get("gateway_records", []))
         return DetailResult(event=gateway_event(record) if record is not None else None,
                             detail=request_detail_doc(detail))

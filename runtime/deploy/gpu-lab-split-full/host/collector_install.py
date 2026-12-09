@@ -31,8 +31,7 @@ RUNTIME = HERE.parents[2]
 # This installer also runs directly from the runtime checkout on the host.
 sys.path.insert(0, str(RUNTIME / "src"))
 from serving_runtime.common.checked_file import read_checked_file
-from serving_runtime.operations.agent import NoRedirect
-from serving_runtime.operations.bundle_tools import _port_forward
+from serving_runtime.operations.bundle_tools import NoRedirect, _port_forward
 
 SA = "byul-host-collector"
 CONTEXT = "byul-runtime-e1"

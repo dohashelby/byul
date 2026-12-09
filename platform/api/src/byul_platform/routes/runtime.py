@@ -50,9 +50,15 @@ def _sorted_events(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @router.get("/events", response_model=RuntimeEventList)
 def events(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    exporter = is_evidence_exporter(request)
+    exporter = _can_read_runtime_evidence(request, state)
     evidence_events = getattr(state.runtime, "evidence_events", None)
-    batch = evidence_events() if exporter and evidence_events else state.runtime.events()
+    try:
+        batch = evidence_events() if exporter and evidence_events else state.runtime.events()
+    except (RuntimeUnauthorized, RuntimeNotFound):
+        if not exporter or evidence_events is None:
+            raise
+        exporter = False
+        batch = state.runtime.events()
     valid, invalid = partition(state.contracts, "runtime-event", batch.candidates)
     return {"items": _sorted_events(valid if exporter else [viewer_event(row) for row in valid]),
             "invalid": invalid if exporter else [viewer_invalid(row) for row in invalid],
@@ -76,12 +82,24 @@ def _export_protected(state: AppState) -> bool:
     return bool(state.settings.runtime_base_url or state.settings.protect_evidence_export)
 
 
+def _can_read_runtime_evidence(request: Request, state: AppState) -> bool:
+    return is_evidence_exporter(request) and (
+        not _export_protected(state) or state.settings.evidence_export_configured
+    )
+
+
 @router.get("/requests/{request_id}", response_model=RequestDetail)
 def request_detail(request_id: str, request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
     try:
-        exporter = is_evidence_exporter(request)
+        exporter = _can_read_runtime_evidence(request, state)
         evidence_detail = getattr(state.runtime, "evidence_detail", None)
-        result = evidence_detail(request_id) if exporter and evidence_detail else state.runtime.request_detail(request_id)
+        try:
+            result = evidence_detail(request_id) if exporter and evidence_detail else state.runtime.request_detail(request_id)
+        except (RuntimeUnauthorized, RuntimeNotFound):
+            if not exporter or evidence_detail is None:
+                raise
+            exporter = False
+            result = state.runtime.request_detail(request_id)
     except RuntimeWindowIncomplete:
         raise HTTPException(503,detail={"code":"REQUEST_WINDOW_INCOMPLETE","message":"제한된 검색 범위에서 요청을 확인하지 못했습니다.","source_available":True,"request_id":request_id}) from None
     except RuntimeNotFound:

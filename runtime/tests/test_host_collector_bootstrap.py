@@ -34,6 +34,48 @@ class CollectorBootstrapTests(unittest.TestCase):
                 self.assertEqual(okay, expected)
                 self.assertNotIn("header.", detail)
 
+    def test_expired_token_has_a_specific_status_without_token_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "limited.kubeconfig"
+            expiry = int((datetime.now(timezone.utc) - timedelta(seconds=5)).timestamp())
+            claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
+            path.write_text(json.dumps({"users": [{"user": {"token": f"header.{claims}.signature"}}]}))
+            path.chmod(0o600)
+            okay, detail = collector.installed_token_lifetime(path)
+            self.assertFalse(okay)
+            self.assertIn("COLLECTOR_CREDENTIAL_EXPIRED", detail)
+            self.assertNotIn("header.", detail)
+
+    def test_health_policy_discovery_ignores_another_namespace_and_rejects_ambiguity(self):
+        policy = lambda name, namespace: {"metadata": {"name": name, "namespace": namespace}}
+        items = [policy("runtime-tg-health-01-sentinel-v3", collector.NAMESPACE),
+                 policy("runtime-tg-health-01", "another-namespace")]
+        with patch.object(collector, "kubectl", return_value=json.dumps({"items": items})):
+            self.assertEqual(collector.discover_health_policy(Path("limited.kubeconfig")), "runtime-tg-health-01-sentinel-v3")
+        items.append(policy("runtime-tg-health-01", collector.NAMESPACE))
+        with patch.object(collector, "kubectl", return_value=json.dumps({"items": items})):
+            with self.assertRaisesRegex(ValueError, "COLLECTOR_HEALTH_POLICY_AMBIGUOUS"):
+                collector.discover_health_policy(Path("limited.kubeconfig"))
+
+    def test_gateway_binding_uses_current_ready_pod_and_detects_restart(self):
+        from contextlib import nullcontext
+
+        pod = lambda restart: {"metadata": {"name": "gateway-ready", "uid": "fixture-uid"},
+            "status": {"phase": "Running", "containerStatuses": [
+                {"name": "gateway", "ready": True, "restartCount": restart, "containerID": f"runtime://{restart}"}]}}
+        before = json.dumps({"items": [pod(1)]})
+        after = json.dumps({"items": [pod(2)]})
+        with (
+            patch.object(collector, "kubectl", side_effect=[before, before, before, after]),
+            patch.object(collector, "_port_forward", return_value=nullcontext("http://localhost:10000")) as forward,
+            patch.object(collector, "api", return_value={"observation_session_id": "a"*32}),
+        ):
+            self.assertEqual(collector.discover_gateway_binding(Path("limited"), Path("operator"), "fixture"),
+                             ("gateway-ready", "a"*32))
+            self.assertEqual(forward.call_args.kwargs["resource"], "pod/gateway-ready")
+            with self.assertRaisesRegex(ValueError, "GATEWAY_SESSION_CHANGED"):
+                collector.discover_gateway_binding(Path("limited"), Path("operator"), "fixture")
+
     def test_admin_issuer_uses_existing_context_and_writes_limited_context(self):
         expiry = int((datetime.now(timezone.utc) + timedelta(hours=4)).timestamp())
         claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")

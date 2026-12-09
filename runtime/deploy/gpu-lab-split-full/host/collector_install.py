@@ -23,7 +23,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, urlopen
 
 
 HERE = Path(__file__).resolve().parent
@@ -31,12 +31,16 @@ RUNTIME = HERE.parents[2]
 # This installer also runs directly from the runtime checkout on the host.
 sys.path.insert(0, str(RUNTIME / "src"))
 from serving_runtime.common.checked_file import read_checked_file
+from serving_runtime.operations.agent import NoRedirect
+from serving_runtime.operations.bundle_tools import _port_forward
 
 SA = "byul-host-collector"
 CONTEXT = "byul-runtime-e1"
 NAMESPACE = "serving-lab"
 ENGINE_LABEL = "app=serving-engine"
 STREAM_UNIT = "byul-tetragon-stream.service"
+HEALTH_POLICY = re.compile(r"runtime-tg-health-01(?:-sentinel-v[1-9][0-9]*)?")
+DEFAULT_HEALTH_POLICY = "runtime-tg-health-01-sentinel-v2"
 OBS = Path("/srv/serving/observation")
 ETC = Path("/etc/byul")
 OBS_CONFIG = ETC / "observation.kubeconfig"
@@ -278,6 +282,8 @@ def installed_token_lifetime(path: Path, *, minimum_seconds: int = 3 * 3600) -> 
             raise ValueError("one collector identity required")
         expiry = token_expiry(users[0]["user"]["token"])
         remaining = (expiry - datetime.now(timezone.utc)).total_seconds()
+        if remaining <= 0:
+            return False, f"COLLECTOR_CREDENTIAL_EXPIRED; expires={expiry.isoformat()}"
         return remaining >= minimum_seconds, f"expires={expiry.isoformat()}; remaining={int(remaining)}s; required>={minimum_seconds}s"
     except (OSError, UnicodeError, ValueError, TypeError, KeyError, IndexError):
         return False, "missing-or-invalid token expiration"
@@ -324,8 +330,48 @@ def issue(args: argparse.Namespace) -> None:
     print(f"collector kubeconfig created; expires {expiry.isoformat()}; token not printed")
 
 
+def discover_health_policy(config: Path) -> str:
+    policies = json.loads(kubectl(config, "get", "tracingpoliciesnamespaced", "-A", "-o", "json"))["items"]
+    names = [
+        item["metadata"]["name"] for item in policies
+        if item["metadata"].get("namespace") == NAMESPACE and not item["metadata"].get("deletionTimestamp")
+        and HEALTH_POLICY.fullmatch(item["metadata"]["name"])
+    ]
+    if len(names) != 1:
+        raise ValueError("COLLECTOR_HEALTH_POLICY_AMBIGUOUS" if names else "COLLECTOR_HEALTH_POLICY_MISSING")
+    return names[0]
+
+
+def current_gateway(config: Path) -> tuple[str, str, str, int]:
+    observed = json.loads(kubectl(config, "-n", NAMESPACE, "get", "pods",
+                                  "-l", "app=serving-gateway", "-o", "json"))
+    ready = [
+        (pod["metadata"]["name"], pod["metadata"]["uid"], container["containerID"], container["restartCount"])
+        for pod in observed["items"] if pod["status"].get("phase") == "Running"
+        and not pod["metadata"].get("deletionTimestamp")
+        for container in pod["status"].get("containerStatuses", [])
+        if container.get("name") == "gateway" and container.get("ready") is True
+        and isinstance(container.get("containerID"), str) and type(container.get("restartCount")) is int
+    ]
+    if len(ready) != 1:
+        raise ValueError("GATEWAY_READY_POD_NOT_UNIQUE")
+    return ready[0]
+
+
+def discover_gateway_binding(config: Path, operator_config: Path, token: str) -> tuple[str, str]:
+    before = current_gateway(config)
+    with _port_forward(CONTEXT, NAMESPACE, str(operator_config), 8080, resource=f"pod/{before[0]}") as url:
+        session = api(url, token, "/api/status").get("observation_session_id")
+        if not isinstance(session, str) or not re.fullmatch(r"[a-f0-9]{32}", session):
+            raise ValueError("GATEWAY_SESSION_INVALID")
+    if current_gateway(config) != before:
+        raise ValueError("GATEWAY_SESSION_CHANGED")
+    return before[0], session
+
+
 def render_unit(name: str, gateway_pod: str | None, session: str | None, *,
-                engine_process_namespace: str = NAMESPACE, engine_process_label: str = ENGINE_LABEL) -> str:
+                engine_process_namespace: str = NAMESPACE, engine_process_label: str = ENGINE_LABEL,
+                health_policy: str = DEFAULT_HEALTH_POLICY) -> str:
     if (gateway_pod is None) != (session is None):
         raise ValueError("Gateway Pod and observation session must be supplied together")
     if gateway_pod is not None and (not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", gateway_pod) or len(gateway_pod) > 63):
@@ -341,6 +387,8 @@ def render_unit(name: str, gateway_pod: str | None, session: str | None, *,
         elif name == "byul-tetragon-identities.service" and gateway_pod is not None:
             text = text.replace(" --watch\n", f" --watch --clock-gateway-pod {gateway_pod} --clock-gateway-session-id {session}\n")
         elif name == STREAM_UNIT:
+            if not HEALTH_POLICY.fullmatch(health_policy):
+                raise ValueError("invalid health policy")
             if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", engine_process_namespace):
                 raise ValueError("invalid engine process namespace")
             label_name = r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?"
@@ -349,7 +397,7 @@ def render_unit(name: str, gateway_pod: str | None, session: str | None, *,
                 raise ValueError("invalid engine process KEY=VALUE Pod label")
             text = text.replace(
                 "--policy runtime-tg-health-01 --output",
-                "--policy runtime-tg-health-01-sentinel-v2 --engine-process-events "
+                f"--policy {health_policy} --engine-process-events "
                 f"--engine-process-namespace {engine_process_namespace} "
                 f"--engine-process-label {engine_process_label} --output",
             )
@@ -458,14 +506,26 @@ def restart_user_collectors() -> None:
 def install(args: argparse.Namespace) -> None:
     if args.setup_only and (args.gateway_pod is not None or args.gateway_session is not None):
         raise ValueError("setup-only installation does not bind a Gateway session")
-    if not args.setup_only and (args.gateway_pod is None or args.gateway_session is None):
+    discover = getattr(args, "discover_gateway_kubeconfig", None)
+    if discover is not None and (args.setup_only or args.gateway_pod or args.gateway_session or args.dry_run):
+        raise ValueError("Gateway discovery is available for live field installation only")
+    if not args.setup_only and discover is None and (args.gateway_pod is None or args.gateway_session is None):
         raise ValueError("field installation needs the current Gateway Pod and session")
     if not args.setup_only and any(getattr(args, name) is None for name in ("gateway_url", "token_file", "environment", "run_id", "started_at")):
         raise ValueError("field installation needs Gateway URL, operator token file and scope")
+    health_policy = DEFAULT_HEALTH_POLICY
+    if not args.dry_run:
+        if os.geteuid() != 0:
+            raise PermissionError("install must run as root on the approved control worker")
+        validate_collector_config(args.source_kubeconfig)
+        health_policy = discover_health_policy(args.source_kubeconfig)
+        if discover is not None:
+            token = read_checked_file(args.token_file, max_bytes=8192, private=True).decode().strip()
+            args.gateway_pod, args.gateway_session = discover_gateway_binding(args.source_kubeconfig, discover, token)
     units = {
         name: render_unit(name, args.gateway_pod, args.gateway_session,
                           engine_process_namespace=args.engine_process_namespace,
-                          engine_process_label=args.engine_process_label)
+                          engine_process_label=args.engine_process_label, health_policy=health_policy)
         for name in USER_UNITS
     }
     if args.dry_run:
@@ -476,8 +536,6 @@ def install(args: argparse.Namespace) -> None:
         print("would start host feed, scoped stream, identities and canonical status")
         print("would run host gate" if args.setup_only else "would run full pre-injection gate")
         return
-    if os.geteuid() != 0:
-        raise PermissionError("install must run as root on the approved control worker")
     for binary in ("kubectl", "systemctl", "runuser"):
         if shutil.which(binary) is None:
             raise ValueError(f"required installed binary missing: {binary}")
@@ -495,7 +553,6 @@ def install(args: argparse.Namespace) -> None:
         raise ValueError("existing observation directory owner/GID/mode differs from approved field layout")
     if ETC.exists() and stat.S_IMODE(ETC.stat().st_mode) != 0o711:
         raise ValueError("existing /etc/byul mode differs from approved 0711; do not alter shared configuration")
-    validate_collector_config(args.source_kubeconfig)
     check_permissions(args.source_kubeconfig)
     cleanup_legacy_units()
     previous = json.loads(STATE.read_text()) if STATE.exists() else None
@@ -536,7 +593,7 @@ def install(args: argparse.Namespace) -> None:
 
 def api(url: str, token: str, path: str) -> dict:
     req = Request(url.rstrip("/") + path, headers={"Authorization": "Bearer " + token})
-    with urlopen(req, timeout=5) as response:
+    with build_opener(NoRedirect()).open(req, timeout=5) as response:
         if response.status != 200:
             raise ValueError(f"Gateway {path} returned {response.status}")
         return json.loads(response.read(4 * 1024 * 1024))
@@ -841,6 +898,8 @@ def main() -> None:
         item.add_argument("--operator-exec-evidence", type=Path, help="17-4 overlap.json with operator pod_uid and exec interval")
         if name == "install":
             item.add_argument("--source-kubeconfig", type=Path, required=True)
+            item.add_argument("--discover-gateway-kubeconfig", type=Path,
+                              help="existing operator kubeconfig with permission to forward the current Gateway Pod")
             item.add_argument("--setup-only", action="store_true", help="start host collectors without a GPU/Gateway session")
             item.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

@@ -309,10 +309,11 @@ def _kubectl(context: str, namespace: str, kubeconfig: str | None) -> list[str]:
 
 
 @contextmanager
-def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_port: int):
+def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_port: int, *,
+                  resource: str = "deployment/serving-gateway"):
     command = _kubectl(context, namespace, kubeconfig) + [
         "port-forward",
-        "deployment/serving-gateway",
+        resource,
         f":{remote_port}",
         "--address",
         "127.0.0.1",

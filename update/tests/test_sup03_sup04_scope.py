@@ -454,6 +454,172 @@ def test_unclassified_mappings_and_unreviewed_lists_only_block_pass():
                                                                   "source_reviewed": False})["gaps"]
 
 
+# EXAMPLE data in the shape of the 15th campaign export (GPU node, NVIDIA toolkit CDI/JIT-CDI
+# injection): empty mount placeholders, `.so.N`/`.so` symlinks and a regenerated linker cache in
+# the upper layer, the driver libraries bind-mounted read-only at the same paths.
+DRV = "/usr/lib/x86_64-linux-gnu"
+DRV_VERSION = "580.196.07"  # EXAMPLE
+BOUND = [f"{DRV}/libcuda.so.{DRV_VERSION}", f"{DRV}/libnvidia-ml.so.{DRV_VERSION}", f"{DRV}/libnvidia-nvvm70.so.4"]
+LINKS = {f"{DRV}/libcuda.so.1": f"libcuda.so.{DRV_VERSION}", f"{DRV}/libcuda.so": "libcuda.so.1",
+         f"{DRV}/libnvidia-ml.so.1": f"libnvidia-ml.so.{DRV_VERSION}", f"{DRV}/libnvidia-ml.so": "libnvidia-ml.so.1",
+         f"{DRV}/libnvidia-nvvm70.so": "libnvidia-nvvm70.so.4"}
+CDI_HOOK = "/usr/bin/nvidia-cdi-hook"
+
+
+def _upper(path, *, kind="file", uid=0, size=0, link=None):
+    mode = (stat.S_IFLNK | 0o777) if kind == "link" else (stat.S_IFREG | 0o644)
+    return {"path": path, "size": size, "uid": uid, "mode": mode, "ctime_ns": 1, "whiteout": False, "link": link}
+
+
+def _driver_upper():
+    return ([_upper(path) for path in BOUND] + [_upper(path, kind="link", size=len(target), link=target)
+                                                 for path, target in LINKS.items()]
+            + [_upper("/etc/ld.so.cache", size=40960)])
+
+
+def _driver_mounts(options="ro,nosuid,nodev,relatime", points=BOUND):
+    return _raw()["mounts"] + [{"point": point, "options": options, "type": "ext4", "source": "/dev/root", "super": "rw"}
+                               for point in points]
+
+
+def _spec(*, mounts=None, options=("ro", "nosuid", "nodev", "bind"), hooks=True):
+    rows = [{"destination": path, "type": "bind", "source": path, "options": list(options)}
+            for path in (BOUND if mounts is None else mounts)]
+    spec = {"ociVersion": "1.2.0", "mounts": [{"destination": "/proc", "type": "proc", "source": "proc"}, *rows]}
+    if hooks:
+        spec["hooks"] = {"createContainer": [
+            {"path": CDI_HOOK, "args": ["nvidia-cdi-hook", "create-symlinks", "--link",
+                                         f"libcuda.so.1::{DRV}/libcuda.so"]},
+            {"path": CDI_HOOK, "args": ["nvidia-cdi-hook", "update-ldcache", "--folder", DRV]}]}
+    return spec
+
+
+def _driver_raw(*, upper=None, mounts=None):
+    return _raw(upper=_driver_upper() if upper is None else upper, mounts=mounts or _driver_mounts(),
+                maps=[BOUND[0], BOUND[1]])
+
+
+def _unapproved_paths(out):
+    return sorted(row["path"] for row in out["execution_code_unapproved"] if row["kind"] == "upper_layer_code")
+
+
+def test_gpu_runtime_driver_files_bound_to_the_executed_spec_are_not_unapproved_code():
+    evidence = scope.runtime_spec_evidence(_spec())
+    assert evidence["driver_mounts"] == sorted(BOUND) and evidence["ldcache_hook"] is True
+    assert [hook["stage"] for hook in evidence["toolkit_hooks"]] == ["createContainer", "createContainer"]
+    out = _classify_spec(_driver_raw(), _spec())
+    assert out["execution_code_unapproved"] == [] and out["gaps"] == []
+    files = {row["path"]: (row["kind"], row["bound_to"]) for row in out["runtime_injected_driver_files"]}
+    assert files == {**{path: ("bind_mount_target", path) for path in BOUND},
+                     f"{DRV}/libcuda.so.1": ("driver_symlink", BOUND[0]), f"{DRV}/libcuda.so": ("driver_symlink", BOUND[0]),
+                     f"{DRV}/libnvidia-ml.so.1": ("driver_symlink", BOUND[1]),
+                     f"{DRV}/libnvidia-ml.so": ("driver_symlink", BOUND[1]),
+                     f"{DRV}/libnvidia-nvvm70.so": ("driver_symlink", BOUND[2]),
+                     "/etc/ld.so.cache": ("ld_cache", None)}
+    # The executable mappings of the bound libraries are classified by the same spec (step 4).
+    assert out["runtime_injected_driver_libraries"] == [BOUND[0], BOUND[1]] and out["unclassified_mappings"] == []
+    assert out["runtime_spec"] == evidence
+
+
+def _classify_spec(raw, spec):
+    return scope.classify(raw, overlay={}, launch=LAUNCH, surface_value=REVIEWED,
+                          overlay_args=["--middleware", "guard_lifecycle_sensor.Middleware"], engine_uid=1000,
+                          started_ns=100, pod_command=LAUNCH["entrypoint"],
+                          runtime_spec=scope.runtime_spec_evidence(spec) if spec is not None else None)
+
+
+def test_15th_run_shape_without_the_executed_spec_stays_unapproved_and_unclassified():
+    everything = sorted(row["path"] for row in _driver_upper())
+    # No executed spec read, or the container record only (no driver mounts, no hooks): the
+    # same names are not bound, so they stay unapproved and the mappings stay unclassified.
+    for spec in (None, {"mounts": [{"destination": "/proc", "type": "proc", "source": "proc"}]}):
+        out = _classify_spec(_driver_raw(), spec)
+        assert _unapproved_paths(out) == everything and out["runtime_injected_driver_files"] == []
+        assert out["unclassified_mappings"] == [BOUND[0], BOUND[1]]
+        assert "SUP04_EXECUTABLE_MAPPING_UNCLASSIFIED" in out["gaps"]
+
+
+def test_driver_file_names_without_a_read_only_exact_binding_stay_unapproved():
+    libcuda = {BOUND[0], f"{DRV}/libcuda.so.1", f"{DRV}/libcuda.so"}
+    # Writable bind in the spec.
+    out = _classify_spec(_driver_raw(), _spec(options=("rw", "nosuid", "nodev", "bind")))
+    assert _unapproved_paths(out) == sorted(row["path"] for row in _driver_upper())
+    # Read-only in the spec, but the mount live at the path is writable (or a later rw mount covers it).
+    out = _classify_spec(_driver_raw(mounts=_driver_mounts(points=BOUND[1:]) + [
+        {"point": BOUND[0], "options": "rw,relatime", "type": "ext4", "source": "/dev/root", "super": "rw"}]), _spec())
+    assert set(_unapproved_paths(out)) == libcuda
+    covered = _driver_mounts() + [{"point": BOUND[0], "options": "rw", "type": "tmpfs", "source": "tmpfs", "super": "rw"}]
+    assert set(_unapproved_paths(_classify_spec(_driver_raw(mounts=covered), _spec()))) == libcuda
+    # Wrong path: the spec binds another destination than the upper-layer file.
+    out = _classify_spec(_driver_raw(), _spec(mounts=[f"/usr/lib64/libcuda.so.{DRV_VERSION}", *BOUND[1:]]))
+    assert set(_unapproved_paths(out)) == libcuda
+    # Wrong source file name for the same destination.
+    spec = _spec()
+    spec["mounts"][1]["source"] = "/opt/payload/libcuda.so.1"
+    assert set(_unapproved_paths(_classify_spec(_driver_raw(), spec))) == libcuda
+    # A non-empty file at the bound destination is not the runtime's placeholder.
+    upper = [row if row["path"] != BOUND[0] else {**row, "size": 4096} for row in _driver_upper()]
+    assert _unapproved_paths(_classify_spec(_driver_raw(upper=upper), _spec())) == [BOUND[0]]
+
+
+def test_extra_unknown_libraries_and_unhooked_cache_stay_unapproved():
+    extra = [_upper(f"{DRV}/libevil.so", size=100),
+             _upper(f"{DRV}/libnvidia-evil.so.1", kind="link", link="/opt/payload/libnvidia-evil.so.1"),
+             _upper(f"{DRV}/libnvidia-loop.so", kind="link", link="libnvidia-loop.so"),
+             _upper(f"{DRV}/libnvidia-ml.so.2", kind="link", uid=1001, link=f"libnvidia-ml.so.{DRV_VERSION}"),
+             _upper(f"{DRV}/libnvidia-cfg.so.{DRV_VERSION}")]  # empty file, but no spec mount for it
+    out = _classify_spec(_driver_raw(upper=_driver_upper() + extra), _spec())
+    assert _unapproved_paths(out) == sorted(row["path"] for row in extra)
+    # Without a toolkit hook in the spec: placeholders still bind to the mounts, but neither the
+    # symlinks nor the linker cache are attributed to the runtime.
+    out = _classify_spec(_driver_raw(), _spec(hooks=False))
+    assert _unapproved_paths(out) == sorted([*LINKS, "/etc/ld.so.cache"])
+    # Changed after the container start second (started_ns=100 floored): not the runtime hooks,
+    # so the same bound names stay unapproved (root is not the engine UID here).
+    late = [{**row, "ctime_ns": 100 + scope.START_RESOLUTION_NS} for row in _driver_upper()]
+    out = _classify_spec(_driver_raw(upper=late), _spec())
+    assert _unapproved_paths(out) == sorted(row["path"] for row in late)
+    assert out["runtime_injected_driver_files"] == []
+    # A toolkit hook other than update-ldcache does not attribute the cache.
+    spec = _spec()
+    spec["hooks"]["createContainer"] = spec["hooks"]["createContainer"][:1]
+    assert _unapproved_paths(_classify_spec(_driver_raw(), spec)) == ["/etc/ld.so.cache"]
+    # Another program with the hook's arguments is not a toolkit hook.
+    spec = _spec()
+    for hook in spec["hooks"]["createContainer"]:
+        hook["path"] = "/tmp/fake-hook"
+    assert _unapproved_paths(_classify_spec(_driver_raw(), spec)) == sorted([*LINKS, "/etc/ld.so.cache"])
+
+
+def test_executed_spec_is_read_from_the_task_bundle_bound_by_init_pid():
+    cid = "c" * 64
+    bundle = f"{scope.RUNTIME_BUNDLE_ROOT}/{cid}"
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        if argv[2] == "cat":
+            body = {f"{bundle}/init.pid": b"10\n", f"{bundle}/config.json": json.dumps(_spec()).encode()}[argv[-1]]
+            return {"returncode": 0, "stdout_bytes": body, "capture": {"complete": True, "truncated": False}}
+        raw = _driver_raw()
+        raw["task_pid"] = json.loads(kwargs["input_bytes"])["pid"]
+        return {"returncode": 0, "stdout_bytes": json.dumps(raw).encode(),
+                "capture": {"complete": True, "truncated": False, "timed_out": False}}
+
+    out = scope.collect({"pid": 10, "start_ticks": 3}, target={}, launch=LAUNCH, surface_value=REVIEWED, engine_uid=None,
+                        started_ns=100, pod_command=LAUNCH["entrypoint"], container_id=cid, runner=runner)
+    assert ["sudo", "-n", "cat", "--", f"{bundle}/config.json"] in calls
+    assert not [row for row in out["execution_code_unapproved"] if row["kind"] == "upper_layer_code"]
+    assert len(out["runtime_injected_driver_files"]) == len(_driver_upper())
+    assert "SUP04_RUNTIME_SPEC_UNAVAILABLE" not in out["gaps"]
+    # The bundle of another task (init.pid differs) or a bad id is not evidence for this task.
+    assert scope.executed_runtime_spec(cid, 11, runner=runner) is None
+    assert scope.executed_runtime_spec("x" * 64, 10, runner=runner) is None
+    out = scope.collect({"pid": 11, "start_ticks": 3}, target={}, launch=LAUNCH, surface_value=REVIEWED, engine_uid=None,
+                        started_ns=100, pod_command=LAUNCH["entrypoint"], container_id=cid, runner=runner)
+    assert "SUP04_RUNTIME_SPEC_UNAVAILABLE" in out["gaps"] and out["runtime_injected_driver_files"] == []
+
+
 def test_shipped_surface_rows_are_unreviewed_candidates():
     from guard.adapters import code_selection_surface
     for version in ("0.30.0", "0.31.0"):

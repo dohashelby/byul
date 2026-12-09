@@ -23,6 +23,13 @@ Classification is exact and closed:
 - code the engine's own UID wrote after the container started (outside those caches) is
   `unattributed_runtime_code`: it may be the engine's own runtime output, so it blocks PASS
   and is never a violation.
+- `runtime_injected_driver_files`: upper-layer files the GPU runtime injection writes (root,
+  before the container start), bound to the OCI spec runc executed (the task bundle): the
+  empty placeholder at the exact destination of a read-only driver library bind mount, live
+  read-only at that point; a root-owned driver library symlink whose target chain ends at such
+  a destination; and
+  `/etc/ld.so.cache` when a toolkit hook that regenerates it ran. A file name alone never
+  counts. Recorded as unverified runtime code, never approved code.
 - everything else on a code path (present before the start, or written by another UID) is
   `execution_code_unapproved` (a confirmed fact).
 Mappings from mounts outside these classes (for example runtime-injected driver
@@ -36,6 +43,7 @@ evidence for `lab: false` targets with origin DECLARED at most.
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import stat
 from pathlib import PurePosixPath
@@ -71,8 +79,22 @@ ARTIFACT_SUFFIXES = ('.so', '.py', '.pyc', '.cubin', '.ptx', '.hsaco')
 _ARTIFACT_NAME = re.compile(r'[0-9A-Za-z_.-]{1,200}')
 # Driver libraries a GPU container runtime bind-mounts as single files. Allowed only when the
 # mount destination is in the containerd container spec (bound to the runtime, not to a name).
-_DRIVER_LIBRARY = re.compile(r'/usr/lib(?:64)?(?:/x86_64-linux-gnu)?/lib(?:cuda|nvidia-[a-z0-9-]+|nvcuvid|'
+_DRIVER_LIBRARY = re.compile(r'/usr/lib(?:64)?(?:/x86_64-linux-gnu)?/lib(?:cuda|cudadebugger|nvidia-[a-z0-9-]+|nvcuvid|'
                              r'nvoptix|nvidia)\.so(?:\.[0-9]+)*')
+# The OCI spec runc actually executed for a containerd (runc v2 shim) task: the bundle the GPU
+# runtime wrapper (`nvidia-container-runtime`) rewrites before it calls runc. Its CDI/JIT-CDI
+# edits (driver library bind mounts, `nvidia-cdi-hook` hooks, `NVIDIA_CTK_LIBCUDA_DIR`) are
+# applied to this file only, never to the container record `ctr containers info` returns.
+RUNTIME_BUNDLE_ROOT = '/run/containerd/io.containerd.runtime.v2.task/k8s.io'
+RUNTIME_SPEC_LIMIT = 2 * 1024 * 1024
+LD_CACHE = '/etc/ld.so.cache'
+# GPU container toolkit hook programs (CDI hook CLI and the legacy prestart hook).
+_TOOLKIT_CDI_HOOKS = frozenset({'nvidia-cdi-hook', 'nvidia-ctk'})
+_TOOLKIT_LEGACY_HOOK = 'nvidia-container-runtime-hook'
+_HOOK_STAGES = ('prestart', 'createRuntime', 'createContainer', 'startContainer')
+MAX_SYMLINK_HOPS = 8
+# Kubernetes reports a container start time in whole seconds.
+START_RESOLUTION_NS = 1_000_000_000
 
 
 class NodeScopeError(ValueError):
@@ -223,7 +245,8 @@ if len(rootmount)==1 and rootmount[0]["type"]=="overlay":
                 if len(upper)>=maxf:utrunc=True;break
                 full=os.path.join(cur,n);st=os.stat(full,follow_symlinks=False)
                 upper.append({"path":full[len(up):],"size":st.st_size,"uid":st.st_uid,"mode":st.st_mode,"ctime_ns":st.st_ctime_ns,
-                              "whiteout":stat.S_ISCHR(st.st_mode) and st.st_rdev==0})
+                              "whiteout":stat.S_ISCHR(st.st_mode) and st.st_rdev==0,
+                              "link":os.readlink(full)[:4096] if stat.S_ISLNK(st.st_mode) else None})
             if utrunc:break
 print(json.dumps({"task_pid":pid,"task_start_ticks":ticks(pid),"processes":plist,"mounts":mounts(pid),
                   "root_mount_type":rootmount[0]["type"] if len(rootmount)==1 else None,"upper":upper,"upper_truncated":utrunc,
@@ -282,10 +305,10 @@ def _under(path, roots):
 
 
 def _mount_for(path, mounts):
-    best = None
+    best = None  # Longest point; at equal points the later mount (mountinfo order) covers the earlier.
     for mount in mounts:
         point = mount.get('point')
-        if type(point) is str and _under(path, [point]) and (best is None or len(point) > len(best['point'])):
+        if type(point) is str and _under(path, [point]) and (best is None or len(point) >= len(best['point'])):
             best = mount
     return best
 
@@ -311,14 +334,126 @@ def code_dirs(processes):
     return sorted(dirs)[:64]
 
 
+def runtime_spec_evidence(spec):
+    """Driver binding evidence of one executed OCI spec (pure), or None when it is not a spec.
+
+    `driver_mounts`: destinations of read-only single-file bind mounts of a driver library whose
+    source is an absolute path of the same file name (the GPU runtime's library injection).
+    `toolkit_hooks`: GPU container toolkit hooks (stage, program path, arguments; no environment).
+    `ldcache_hook`: a toolkit hook that regenerates the dynamic linker cache ran (CDI
+    `update-ldcache`, or the legacy prestart hook whose CLI runs ldconfig).
+    """
+    if type(spec) is not dict or type(spec.get('mounts')) is not list:
+        return None
+    mounts = set()
+    for row in spec['mounts']:
+        if type(row) is not dict:
+            continue
+        dest, source, options = row.get('destination'), row.get('source'), row.get('options')
+        if (type(dest) is not str or type(source) is not str or type(options) is not list
+                or any(type(option) is not str for option in options)):
+            continue
+        if (_DRIVER_LIBRARY.fullmatch(dest) and source.startswith('/') and '..' not in source.split('/')
+                and PurePosixPath(source).name == PurePosixPath(dest).name
+                and 'ro' in options and 'rw' not in options
+                and ('bind' in options or 'rbind' in options or row.get('type') == 'bind')):
+            mounts.add(dest)
+    hooks, ldcache, hooks_value = [], False, spec.get('hooks') or {}
+    if type(hooks_value) is not dict:
+        hooks_value = {}
+    for stage in _HOOK_STAGES:
+        for hook in hooks_value.get(stage) or []:
+            if type(hook) is not dict or type(hook.get('path')) is not str or not hook['path'].startswith('/'):
+                continue
+            args = hook.get('args') if type(hook.get('args')) is list else []
+            args = [arg for arg in args if type(arg) is str][:64]
+            program = PurePosixPath(hook['path']).name
+            if program in _TOOLKIT_CDI_HOOKS:
+                if 'update-ldcache' in args and stage != 'startContainer':
+                    ldcache = True
+            elif program == _TOOLKIT_LEGACY_HOOK:
+                if stage == 'prestart' and 'prestart' in args:
+                    ldcache = True
+            else:
+                continue
+            hooks.append({'stage': stage, 'path': hook['path'], 'args': [arg[:1024] for arg in args]})
+    return {'driver_mounts': sorted(mounts), 'toolkit_hooks': hooks, 'ldcache_hook': ldcache}
+
+
+def _injected_driver_files(upper, mounts, evidence, started_ns):
+    """{path: {'kind', 'path', 'bound_to'}} for upper-layer rows bound to the GPU runtime injection.
+
+    Only root-owned rows changed before the container started (the runtime hooks run while the
+    task is created, before its start; `started_ns` is the start time floored to the second, so
+    the bound is the end of that second). Only these, never a name alone:
+    - `bind_mount_target`: an empty root-owned regular file at the exact destination of a
+      read-only driver library bind mount of the executed spec, with that read-only mount live
+      at exactly that point (the placeholder runc creates for the mount);
+    - `driver_symlink`: a root-owned symlink with a driver library name, a toolkit hook in the
+      spec, whose target chain (through other such symlinks) ends at such a bound destination;
+    - `ld_cache`: a root-owned regular `/etc/ld.so.cache` when a toolkit hook that regenerates
+      it ran and at least one driver library is bound.
+    """
+    if evidence is None or type(started_ns) is not int:
+        return {}
+    # The last mount at a point in mountinfo order is the one the container sees.
+    top = {}
+    for mount in mounts:
+        if type(mount.get('point')) is str:
+            top[mount['point']] = mount
+    bound = {dest for dest in evidence['driver_mounts']
+             if dest in top and 'ro' in str(top[dest].get('options', '')).split(',')}
+    before_start = started_ns + START_RESOLUTION_NS
+    rows = {row['path']: row for row in upper
+            if not row.get('whiteout') and type(row.get('path')) is str and row.get('uid') == 0
+            and type(row.get('ctime_ns')) is int and row['ctime_ns'] < before_start}
+
+    def mode(row):
+        return row.get('mode') if type(row.get('mode')) is int else 0
+
+    out = {}
+    for path, row in rows.items():
+        if row.get('uid') != 0:
+            continue
+        if path in bound and stat.S_ISREG(mode(row)) and row.get('size') == 0:
+            out[path] = {'kind': 'bind_mount_target', 'path': path, 'bound_to': path}
+    for path, row in rows.items():
+        if (row.get('uid') != 0 or not stat.S_ISLNK(mode(row)) or not _DRIVER_LIBRARY.fullmatch(path)
+                or not evidence['toolkit_hooks']):
+            continue
+        current, seen = row, {path}
+        for _ in range(MAX_SYMLINK_HOPS):
+            link = current.get('link')
+            if type(link) is not str or not link:
+                break
+            target = posixpath.normpath(link if link.startswith('/') else
+                                        posixpath.join(posixpath.dirname(current['path']), link))
+            if target in bound:
+                out[path] = {'kind': 'driver_symlink', 'path': path, 'bound_to': target}
+                break
+            following = rows.get(target)
+            if (following is None or target in seen or following.get('uid') != 0
+                    or not stat.S_ISLNK(mode(following)) or not _DRIVER_LIBRARY.fullmatch(target)):
+                break
+            seen.add(target)
+            current = following
+    ld = rows.get(LD_CACHE)
+    if (ld is not None and ld.get('uid') == 0 and stat.S_ISREG(mode(ld)) and evidence['ldcache_hook'] and bound):
+        out[LD_CACHE] = {'kind': 'ld_cache', 'path': LD_CACHE, 'bound_to': None}
+    return out
+
+
 def classify(raw, *, overlay, launch, surface_value, overlay_args, engine_uid, started_ns, pod_command,
-             spec_mounts=None):
+             spec_mounts=None, runtime_spec=None):
     """Classify one reader result; pure. Returns the evidence document (no environment values).
 
     `overlay` is `overlay_code(target)` ({path: sha256} or None). `launch` is the validated
     `approved_launch`. `surface_value` is the reviewed code-selection surface (or None).
-    `spec_mounts` is the set of mount destinations of the containerd container spec (None
-    when it was not read): a single-file driver library mount is classified only against it.
+    `runtime_spec` is `runtime_spec_evidence()` of the OCI spec the runtime executed (None when
+    it was not read). `spec_mounts` is a set of spec mount destinations (None when not read);
+    when absent it is the read-only driver bind mounts of `runtime_spec`. A single-file driver
+    library mapping, and the upper-layer files the GPU runtime injection writes (mount
+    placeholders, their symlinks, the regenerated linker cache), are classified only against them.
     """
     gaps, unapproved, overlay_seen, runtime = set(), [], [], []
     processes = raw['processes']
@@ -345,11 +480,17 @@ def classify(raw, *, overlay, launch, surface_value, overlay_args, engine_uid, s
                 and type(row.get('ctime_ns')) is int and row['ctime_ns'] >= started_ns)
 
     unattributed = []
-    # 1. writable upper layer: every code-like or executable file is outside the approved image.
+    if spec_mounts is None and runtime_spec is not None:
+        spec_mounts = set(runtime_spec['driver_mounts'])
+    injected = _injected_driver_files(raw['upper'], raw['mounts'], runtime_spec, started_ns)
+    # 1. writable upper layer: every code-like or executable file is outside the approved image,
+    # except files bound to the GPU runtime injection evidence (recorded in their own list).
     for row in raw['upper']:
         if row.get('whiteout'):
             continue
         if _is_code(row['path']) or (type(row.get('mode')) is int and stat.S_ISREG(row['mode']) and row['mode'] & 0o111):
+            if row['path'] in injected:
+                continue
             if written_by_this_run(row):
                 unattributed.append(row['path'])
             else:
@@ -458,6 +599,8 @@ def classify(raw, *, overlay, launch, surface_value, overlay_args, engine_uid, s
             'declared_overlay_files': sorted(set(overlay_seen)),
             'runtime_compile_artifacts': sorted(set(runtime)),
             'runtime_injected_driver_libraries': sorted(drivers),
+            'runtime_injected_driver_files': [injected[path] for path in sorted(injected)],
+            'runtime_spec': runtime_spec,
             'unattributed_runtime_code': sorted(set(unattributed))[:256],
             'unclassified_mappings': sorted(unclassified)[:256],
             'execution_code_unapproved': sorted(unique, key=canonical_json),
@@ -471,22 +614,34 @@ def stable_identity(raw):
                   for p in raw['processes'])
 
 
-def spec_mount_destinations(container_id, *, runner=None, timeout=5):
-    """Mount destinations of the containerd container spec (read-only `ctr containers info`), or None."""
+def executed_runtime_spec(container_id, task_pid, *, runner=None, timeout=5):
+    """`runtime_spec_evidence()` of the OCI spec runc executed for this task, or None.
+
+    The spec is the task bundle's `config.json`, bound to the proved task by the bundle's own
+    `init.pid`. The container record (`ctr containers info`) is not used: a GPU runtime wrapper
+    (`nvidia-container-runtime`, CDI or JIT-CDI mode) applies its driver library mounts and
+    hooks to the bundle only, so the record never names them.
+    """
     run = runner or capture_pipes
     try:
-        if type(container_id) is not str or re.fullmatch(r'[0-9a-f]{64}', container_id) is None:
+        if (type(container_id) is not str or re.fullmatch(r'[0-9a-f]{64}', container_id) is None
+                or type(task_pid) is not int or task_pid < 1):
             raise ValueError
-        result = run(['sudo', '-n', 'ctr', '-n', 'k8s.io', 'containers', 'info', container_id], timeout=timeout,
-                     env_extra={}, max_stdout_bytes=2 * 1024 * 1024, max_stderr_bytes=4096)
-        capture = result.get('capture', {})
-        if result.get('returncode') != 0 or capture.get('complete') is not True or capture.get('truncated') is not False:
+        bundle = f'{RUNTIME_BUNDLE_ROOT}/{container_id}'
+
+        def read(name, limit):
+            result = run(['sudo', '-n', 'cat', '--', f'{bundle}/{name}'], timeout=timeout, env_extra={},
+                         max_stdout_bytes=limit, max_stderr_bytes=4096)
+            capture = result.get('capture', {})
+            raw = result.get('stdout_bytes')
+            if (result.get('returncode') != 0 or type(raw) is not bytes or capture.get('complete') is not True
+                    or capture.get('truncated') is not False):
+                raise ValueError
+            return raw
+
+        if read('init.pid', 64).decode('ascii').strip() != str(task_pid):
             raise ValueError
-        value = strict_json(result['stdout_bytes'], limit=2 * 1024 * 1024)
-        mounts = value['Spec']['mounts']
-        if type(mounts) is not list:
-            raise ValueError
-        return {row['destination'] for row in mounts if type(row) is dict and type(row.get('destination')) is str}
+        return runtime_spec_evidence(strict_json(read('config.json', RUNTIME_SPEC_LIMIT), limit=RUNTIME_SPEC_LIMIT))
     except Exception:
         return None
 
@@ -512,13 +667,16 @@ def collect(task, *, target, launch, surface_value, engine_uid, started_ns, pod_
     dirs = code_dirs(before['processes'])
     first = run_reader(task['pid'], dirs, runner=runner, timeout=timeout)
     after = run_reader(task['pid'], dirs, runner=runner, timeout=timeout)
-    spec_mounts = spec_mount_destinations(container_id, runner=runner) if container_id is not None else None
+    runtime_spec = (executed_runtime_spec(container_id, task['pid'], runner=runner)
+                    if container_id is not None else None)
     if engine_uid is None:
         # The engine UID is the selected task's own process UID, never a declared value.
         engine_uid = next((p.get('uid') for p in first['processes'] if p.get('pid') == task['pid']), None)
     document = classify(first, overlay=overlay, launch=launch, surface_value=surface_value, overlay_args=overlay_args,
-                        engine_uid=engine_uid, started_ns=started_ns, pod_command=pod_command, spec_mounts=spec_mounts)
+                        engine_uid=engine_uid, started_ns=started_ns, pod_command=pod_command, runtime_spec=runtime_spec)
     gaps = set(document['gaps']) | set(early)
+    if container_id is not None and runtime_spec is None:
+        gaps.add('SUP04_RUNTIME_SPEC_UNAVAILABLE')
     if any(value['task_start_ticks'] != task['start_ticks'] for value in (before, first, after)):
         gaps.add('SUP04_NODE_SCOPE_TASK_CHANGED')
     if not (stable_identity(before) == stable_identity(first) == stable_identity(after)):

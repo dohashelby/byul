@@ -153,6 +153,16 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic ser
 
 Gateway는 기본으로 보관 기간과 용량을 적용한다. 먼저 보존할 실행·요청을 기존 `runtime-retention-hold/1.0` 형식으로 지정하고, 저널 폴더의 `retention-hold.json`에 저장한다. 고객 배포 입력의 `retention_hold`를 `true`로 설정하면 Gateway가 해당 파일을 읽는다. 감사 플러그인의 파일 회전은 `BYUL_AUDIT_MAX_BYTES`와 `BYUL_AUDIT_BACKUP_COUNT`로 설정한다. 기본은 파일당 32MiB, 보관본 세 개다.
 
+Gateway 배포 전에 승인된 목록을 저널 경로에 배치한다. 기존 보류 파일이 있으면 승인 목록과 대조하고 필요한 실행·요청을 모두 보존하는 판본을 검토한다. 아래 신규 설치 예시는 기존 파일을 발견하면 중단한다. PVC 환경은 준비된 private subpath 안에 같은 이름의 파일을 배치한다.
+
+```sh
+HOLD_FILE=/secure/byul-approved-retention-hold.json
+ssh "$GW_NODE_SSH" "sudo test ! -e '$JOURNAL_ROOT/retention-hold.json' && \
+  sudo test ! -L '$JOURNAL_ROOT/retention-hold.json' && \
+  sudo install -o root -g 10000 -m 0640 /dev/stdin '$JOURNAL_ROOT/retention-hold.json'" < "$HOLD_FILE"
+ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -c 'import sys; from serving_runtime.observation.retention import load_holds; sys.exit(load_holds(sys.argv[1])[2][\"state\"] != \"ok\")' '$JOURNAL_ROOT/retention-hold.json'"
+```
+
 ## 5. Gateway 렌더·설치
 
 vLLM 엔진에는 제품 wheel만 설치하는 감사 오버레이를 먼저 적용한다. 현재 엔진 Deployment의 컨테이너 이름이 `engine`인지, 이미지 digest와 모델 승인값이 정책 묶음과 일치하는지 확인한다. 패치는 엔진 이미지를 교체하지 않으며 initContainer가 제품 wheel SHA-256을 검증한다. 제품 wheel에는 SGLang 감사 플러그인도 포함된다. 아래 설치 예는 vLLM 오버레이를 적용한다. SGLang 감사는 승인된 SGLang 배포에서 별도로 설치·점검하며, 센서·시계·대상 결속을 확인하기 전에는 단독 귀속을 합격 처리하지 않는다.
@@ -357,7 +367,7 @@ ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secur
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
-Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백 여부를 함께 확인한다.
+Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백, 보관 수집기의 hold 적용 상태를 함께 확인한다.
 
 `gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 실패 중에는 설치 인수를 보류한다.
 

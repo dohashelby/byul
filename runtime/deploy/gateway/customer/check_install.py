@@ -25,6 +25,10 @@ def _recent(value, now, seconds=60):
         return False
 
 
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _objects(value):
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
@@ -49,8 +53,9 @@ def ready_pods(target, context, now):
 def evaluate(collectors, receipt, clock, pods, status, relay, relay_active, context, now):
     reported = {row.get("source"): row for row in collectors}
     audit = reported.get("engine_audit_health", {})
-    audit_value = audit.get("last_value")
-    writers = _objects(audit_value.get("writers")) if isinstance(audit_value, dict) else []
+    writers = _objects(_object(audit.get("last_value")).get("writers"))
+    retention = reported.get("record_retention", {})
+    holds = _object(_object(retention.get("last_value")).get("holds"))
     writer_uids = {writer["pod_uid"] for writer in writers
                    if isinstance(writer.get("pod_uid"), str) and writer.get("state") == "ok"
                    and _recent(writer.get("updated_at"), now)}
@@ -69,6 +74,7 @@ def evaluate(collectors, receipt, clock, pods, status, relay, relay_active, cont
         "engine_receipts": receipt.get("status") == "observed"
         and _recent(receipt.get("observed_at"), now) and _recent(receipt.get("collected_at"), now),
         "engine_clock": clock.get("state") == "ok" and clock.get("context") == context and bool(nodes) and nodes <= samples,
+        "retention_hold": retention.get("state") == "ok" and holds.get("state") == "ok",
         "relay_active": relay_active and relay.get("schema") == "node-observation-relay-state/1.0"
         and relay.get("node") in nodes and relay.get("gaps") == []
         and _recent(relay.get("last_successful_cycle_at"), now, 15),

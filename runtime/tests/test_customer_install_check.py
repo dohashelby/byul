@@ -20,6 +20,8 @@ def test_customer_check_reports_only_ready_with_current_clock_and_audit():
     collectors.append({"source": "engine_audit_health", "state": "ok", "last_value": {
         "writers": [{"updated_at": now.isoformat(), "pod_uid": "current-engine", "state": "ok"}],
     }})
+    retain = {"source": "record_retention", "state": "ok", "last_value": {"holds": {"state": "ok"}}}
+    collectors.append(retain)
     sample = {
         "schema_version": "runtime-node-clock-sample/1.0", "node": "engine",
         "gateway_observation_session_id": session, "valid_from": (now - timedelta(seconds=3)).isoformat(),
@@ -37,10 +39,12 @@ def test_customer_check_reports_only_ready_with_current_clock_and_audit():
     receipt["collected_at"] = (now - timedelta(seconds=61)).isoformat()
     status["observation_session_id"] = "b" * 32
     relay["last_successful_cycle_at"] = None
+    retain["last_value"]["holds"]["state"] = "error"
     states = health.evaluate(collectors, receipt, clock, pods, status, relay, True, "fixture", now)
     assert not states["engine_receipts"]
     assert not states["engine_clock"]
     assert not states["relay_active"]
+    assert not states["retention_hold"]
 
 
 def test_customer_check_reports_failed_gateway_endpoint_without_response_content(monkeypatch, tmp_path, capsys):

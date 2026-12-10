@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from byul_platform.routes.bundle_export import _server_values
+from byul_platform.bundle_inputs import bundle_server_values
 from byul_platform.sources.runtime import comparisons
 from byul_platform.sources.checklist_data import CHECKS
 from conftest import EXAMPLES
@@ -18,7 +18,7 @@ def test_legacy_environment_has_no_settings(contracts):
     legacy['schema_version'] = 'byul-environment/0.1'
     legacy['deployment'].pop('launch_settings')
     assert not contracts.errors('environment', legacy)
-    assert 'launch_settings' not in _server_values(legacy)['target']
+    assert 'launch_settings' not in bundle_server_values(legacy)['target']
     legacy['deployment']['launch_settings'] = {'trust_remote_code': True}
     assert contracts.errors('environment', legacy)
 
@@ -29,7 +29,7 @@ def test_settings_validation_and_transport(contracts, settings):
     doc = document()
     doc['deployment']['launch_settings'] = settings
     assert not contracts.errors('environment', doc)
-    assert _server_values(doc)['target']['launch_settings'] == settings
+    assert bundle_server_values(doc)['target']['launch_settings'] == settings
 
 
 @pytest.mark.parametrize('settings', [{'secret': 'omitted'}, {'revision': 'a' * 129},

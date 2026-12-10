@@ -43,7 +43,7 @@ export function useRuntimeProblems(): RuntimeProblems | null {
   }).length;
   const cilium = status.collectors.find((c) => c.source === "cilium_policy");
   const ciliumProblem = cilium && cilium.state !== "ok" ? 1 : 0;
-  const ciliumCount = cilium?.detail?.kind === "cilium_policy" ? cilium.detail.policies.length : 0;
+  const ciliumCount = cilium?.detail?.kind === "cilium_policy" ? (cilium.detail.policies?.length ?? 0) : 0;
   const failedCases = lab?.report ? lab.report.cases.filter((c) => c.status === "failed").length : 0;
   const labProblem = failedCases + (lab && !["ok", "not_configured"].includes(lab.state) ? 1 : 0);
   return {

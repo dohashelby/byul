@@ -138,3 +138,29 @@ it("감사 사용량과 저널 보관 설정을 수집 상태에 표시한다", 
   expect(await screen.findByText(/감사 폴더 사용량 1.0 MiB · 회전 32.0 MiB · 보관본 3개/)).toBeTruthy();
   expect(screen.getByText(/삭제 적용 · 7일\/5.00 GiB · 저널 사용량 2.0 KiB/)).toBeTruthy();
 });
+
+
+it("viewer 응답에서 상세 배열이 생략돼도 수집 상태를 연다", async () => {
+  const { __setAuthForTest } = await import("../src/api/auth");
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [
+    { ...status.collectors[0], source: "record_retention", detail: {
+      kind: "record_retention", mode: "enforce", last_deletion: null, max_age_days: 7,
+      max_bytes: 5368709120, total_bytes: 2048, removable_lines: 0,
+    } as RuntimeStatus["collectors"][number]["detail"] },
+    { ...status.collectors[0], source: "observation_feed_tetragon", detail: {
+      kind: "observation_feed", rejected: 1, corrupt_lines_total: 1,
+    } as RuntimeStatus["collectors"][number]["detail"] },
+  ];
+  __setAuthForTest({ status: "signed_in", user: { id: "fixture", role: "viewer", must_change: false,
+    default_password: false, password_change_required: false } });
+  try {
+    mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+    renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+    expect(await screen.findByText("기록 보존", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Tetragon 행위 관측", { exact: true })).toBeTruthy();
+  } finally {
+    __setAuthForTest({ status: "loading" });
+  }
+});

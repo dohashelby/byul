@@ -82,6 +82,15 @@ def _viewer_collector_detail(detail):
                "writer_last_write_error_class", "writer_last_write_error_at"}
     result = {key: value for key, value in detail.items()
               if key in visible or type(value) in (int, float, bool) or value is None}
+    if detail.get("kind") == "record_retention" and detail.get("mode") in ("enforce", "report_only"):
+        result["mode"] = detail["mode"]
+    if detail.get("kind") == "engine_audit_health" and isinstance(detail.get("rotation_profiles"), list):
+        result["rotation_profiles"] = [
+            {"max_bytes": row["max_bytes"], "backup_count": row["backup_count"]}
+            for row in detail["rotation_profiles"] if isinstance(row, dict)
+            and type(row.get("max_bytes")) is int and row["max_bytes"] > 0
+            and type(row.get("backup_count")) is int and row["backup_count"] >= 0
+        ]
     writer = _object(detail.get("writer"))
     if writer:
         result["writer"] = _pick(writer, ("configured", "state", "updated_at", "started_at"))

@@ -120,7 +120,7 @@ function CollectorSummary({ c }: { c: Collector }) {
       (d.historical_pending_dropped ?? 0) > 0 || (d.historical_pending_receipts ?? 0) > 0,
     ]);
     lines.push([
-      <>원 단조시각 {d.source_event_times.slice(0, 3).map((e) => `PID ${e.pid}/${e.start_ticks}: ${e.monotonic_ns}ns`).join(" · ") || "미확인"} (각 프로세스의 단조시계 원값)</>,
+      <>원 단조시각 {(d.source_event_times ?? []).slice(0, 3).map((e) => `PID ${e.pid}/${e.start_ticks}: ${e.monotonic_ns}ns`).join(" · ") || "미확인"} (각 프로세스의 단조시계 원값)</>,
       false,
     ]);
   }
@@ -168,36 +168,36 @@ function CollectorSummary({ c }: { c: Collector }) {
         d.checkpoint_pending === true || c.state === "error",
       ]);
     }
-    if (d.rejected_details.length) lines.push([d.rejected_details.map((x) => `#${x.line}: ${x.reason}`).join(" · "), true]);
+    if (d.rejected_details?.length) lines.push([d.rejected_details.map((x) => `#${x.line}: ${x.reason}`).join(" · "), true]);
     lines.push([
-      d.writer.configured
+      d.writer?.configured
         ? `수집기 ${d.writer.state} · 생존 신호 ${formatTime(d.writer.updated_at)}${d.idle ? " · 신규 이벤트 없음" : ""}`
         : "수집기 생존 신호 미설정 · 수집기 상태 확인 불가",
-      !d.writer.configured,
+      !d.writer?.configured,
     ]);
-    if (d.writer.open_gap) {
-      const gap = d.writer.open_gap;
+    if (d.writer?.open_gap) {
+      const gap = d.writer?.open_gap;
       lines.push([
         `연결 중단 ${formatTime(gap.opened_at)}부터 · 재연결 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
         true,
       ]);
     }
-    if (d.writer.last_gap) {
-      const gap = d.writer.last_gap;
+    if (d.writer?.last_gap) {
+      const gap = d.writer?.last_gap;
       lines.push([
-        `재연결 ${d.writer.reconnect_count ?? 0}회 · 최근 연결 단절 구간 ${formatTime(gap.opened_at)} ~ ${formatTime(gap.closed_at)} · 복구 ${gap.backfill === "requested_unverified" ? "재수집 요청·완전성 미확인" : gap.backfill ?? "미확인"} · 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
+        `재연결 ${d.writer?.reconnect_count ?? 0}회 · 최근 연결 단절 구간 ${formatTime(gap.opened_at)} ~ ${formatTime(gap.closed_at)} · 복구 ${gap.backfill === "requested_unverified" ? "재수집 요청·완전성 미확인" : gap.backfill ?? "미확인"} · 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
         true,
       ]);
     }
   }
   if (d.kind === "record_retention") {
     lines.push([
-      `${d.mode === "enforce" ? "삭제 적용" : "보고만(삭제 안 함)"} · ${d.max_age_days ?? "–"}일/${storageSize(d.max_bytes)} · 저널 사용량 ${storageSize(d.current_bytes ?? d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
+      `${d.mode === "enforce" ? "삭제 적용" : d.mode === "report_only" ? "보고만" : "정리 방식 미확인"} · ${d.max_age_days ?? "–"}일/${storageSize(d.max_bytes)} · 저널 사용량 ${storageSize(d.current_bytes ?? d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
       d.over_size_limit || d.removable_lines > 0,
     ]);
     if (d.holds_state === "error") lines.push(["보존 목록을 읽지 못해 삭제를 건너뛰었습니다.", true]);
-    if (d.errors.length) lines.push([`기록 정리 오류 ${d.errors.length}건`, true]);
-    if (d.last_deletion)
+    if (d.errors?.length) lines.push([`기록 정리 오류 ${d.errors.length}건`, true]);
+    if (d.last_deletion?.files?.length)
       lines.push([
         `최근 정리 ${formatTime(d.last_deletion.ran_at)}: ${d.last_deletion.files
           .map((f) => `${f.name} ${f.removed_lines}줄 (${formatTime(f.from)}~${formatTime(f.to)})${f.durability === "uncertain" ? " · 교체됨, 디렉터리 fsync 실패로 내구성 불확실" : ""}`)
@@ -206,7 +206,7 @@ function CollectorSummary({ c }: { c: Collector }) {
       ]);
   }
   if (d.kind === "metrics") {
-    for (const f of d.fields) {
+    for (const f of d.fields ?? []) {
       const parts = [`${f.name}: ${METRIC_STATE[f.state] ?? f.state}`, `선언 형식 ${f.declared_type ?? "없음"}`];
       if (f.counter_reset_now) parts.push("counter 감소 감지(엔진 재시작 가능성)");
       else if (f.last_counter_reset_at) parts.push(`최근 counter 감소 ${formatTime(f.last_counter_reset_at)}`);

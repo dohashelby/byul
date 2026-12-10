@@ -486,6 +486,7 @@ class Overview(BaseModel):
     status: RuntimeStatusResponse | None
     status_error: ErrorBody | None = None
     latest_verification: VerificationResultDoc | None
+    verification_error: ErrorBody | None = None
     update_verification_label: str | None = None
     open_revalidation: int | None
     revalidation_error: ErrorBody | None = None

@@ -43,6 +43,7 @@ export function ServingStatus({ status, gpu, to }: { status?: RuntimeStatus | nu
 export function Verification({ overview, link }: { overview: Overview; link: (path: string) => string }) {
   const verification = overview.latest_verification;
   return <>
+    {overview.verification_error && <p role="status">{overview.verification_error.message}</p>}
     {overview.update_verification_label && <p role="status">{overview.update_verification_label}</p>}
     {verification && <MetricCard title="최신 검증 결과" dot="ok" label="업데이트 검증 결과 보기">
       <Link to={link("/update/results")}>{AREAS.map((a) => <div key={a}>{AREA[a]} <VerdictBadge verdict={verification.summary.by_area[a]?.security ?? null} /></div>)}</Link>

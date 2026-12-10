@@ -288,3 +288,20 @@ def test_draft_save_warns_about_bundle_fields_before_export(store_client):
     assert draft.status_code == 201
     assert any(w["path"] == "/deployment/engine_container" and "묶음 발급" in w["message"]
                for w in draft.json()["warnings"])
+
+
+def test_overview_keeps_runtime_results_when_verification_source_is_missing(tmp_path, store_client, monkeypatch):
+    from byul_platform.sources.update import ExampleUpdateSource
+
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state.update, "base", ExampleUpdateSource(tmp_path / "missing-examples"))
+    environment, _ = _inputs()
+    assert store_client.post("/api/environments", json=environment).status_code == 201
+    response = store_client.get("/api/overview", params={"environment_id": environment["environment_id"]})
+    assert response.status_code == 200
+    overview = response.json()
+    assert overview["latest_verification"] is None
+    assert overview["update_verification_label"] is None
+    assert overview["requests"] is not None
+    assert overview["verification_error"]["code"] == "VERIFICATION_SOURCE_UNAVAILABLE"
+    assert "missing-examples" not in response.text

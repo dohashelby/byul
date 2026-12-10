@@ -68,7 +68,15 @@ def overview(request: Request, environment_id: str | None = None, state: AppStat
         except InvalidDocId:
             revisions = []
         engine = engine_identity(revisions[-1].document["target"]["engine"]) if revisions else None
-    report = latest_result(state, engine) if engine is not None else None
+    try:
+        report = latest_result(state, engine) if engine is not None else None
+    except (OSError, ValueError, RecursionError):
+        out["latest_verification"] = None
+        out["verification_error"] = {
+            "code": "VERIFICATION_SOURCE_UNAVAILABLE",
+            "message": "검증 결과 자료원을 읽을 수 없습니다.",
+        }
+        return out
     out["latest_verification"] = report
     if engine is not None and (report is None or (
         binding.get("engine") == engine and binding.get("state") == "unverified_allowed"

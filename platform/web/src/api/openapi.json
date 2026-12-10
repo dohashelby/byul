@@ -3415,6 +3415,16 @@
             ],
             "title": "Latest Verification"
           },
+          "verification_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "update_verification_label": {
             "anyOf": [
               {

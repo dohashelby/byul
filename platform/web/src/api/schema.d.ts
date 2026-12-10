@@ -1257,6 +1257,7 @@ export interface components {
             status_error?: components["schemas"]["ErrorBody"] | null;
             /** Latest Verification */
             latest_verification: components["schemas"]["VerificationResult"] | null;
+            verification_error?: components["schemas"]["ErrorBody"] | null;
             /** Update Verification Label */
             update_verification_label?: string | null;
             /** Open Revalidation */

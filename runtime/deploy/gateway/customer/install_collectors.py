@@ -26,8 +26,10 @@ SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 def settings(path: Path) -> dict:
     doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict) or set(doc) - FIELDS - CLOCK_BINDING or FIELDS - set(doc):
+    if not isinstance(doc, dict) or set(doc) - FIELDS - CLOCK_BINDING - {"engine_kind"} or FIELDS - set(doc):
         raise ValueError("collector settings fields differ from the template")
+    if doc.get("engine_kind", "vllm") not in ("vllm", "sglang"):
+        raise ValueError("engine_kind must be vllm or sglang")
     if not CLOCK_BINDING <= doc.keys() or not isinstance(doc.get("gateway_session"), str) or not re.fullmatch(
         r"[0-9a-f]{32}", doc["gateway_session"],
     ):
@@ -67,6 +69,7 @@ def render(cfg: dict) -> dict[str, str]:
         UNITS[0]: unit(common + ["tools.k8s_observation_feed", "--kube-context", context,
                        "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
                        "--output-dir", output, "--reader-group", group, "--phase-timeline",
+                       "--phase-engine", cfg.get("engine_kind", "vllm"),
                        "--hubble-only", "--include-forwarded",
                        "--hubble-heartbeat-feed-path", GATEWAY_OBSERVATION_DIR + "/hubble.jsonl"],
                        cfg, "Hubble and target snapshot feed"),

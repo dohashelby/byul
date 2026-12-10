@@ -202,6 +202,8 @@ value.update(namespace=os.environ['BYUL_NAMESPACE'], gateway_image=os.environ['G
              direct_engine_pod_port=int(os.environ['ENGINE_POD_PORT']))
 value['engine']={'kind': os.environ['ENGINE_KIND'], 'base_url': os.environ['ENGINE_URL'],
                  'model_map': {os.environ['MODEL_ALIAS']: os.environ['MODEL_ID']}}
+if value['engine']['kind'] == 'sglang':
+    value['engine']['version_path'] = '/server_info'
 Path(sys.argv[2]).write_text(json.dumps(value, indent=2)+'\n')
 PY
 python3 - "$SPLIT_JSON" <<'PY'
@@ -329,6 +331,7 @@ from pathlib import Path
 cfg=json.loads(Path(sys.argv[1]).read_text())
 cfg.update(context=os.environ['BYUL_CONTEXT'], namespace=os.environ['BYUL_NAMESPACE'],
            engine_selector=os.environ['ENGINE_SELECTOR'], output_dir=os.environ['OBS_ROOT'],
+           engine_kind=os.environ['ENGINE_KIND'],
            policies=os.environ['TRACING_POLICIES'].split(','))
 Path(sys.argv[2]).write_text(json.dumps(cfg, indent=2)+'\n')
 PY

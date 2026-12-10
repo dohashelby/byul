@@ -39,6 +39,19 @@ def test_standard_install_renders_identity_collector_with_clock_enabled(tmp_path
     assert "[Install]" in identities
 
 
+@pytest.mark.parametrize(("kind", "expected"), [(None, "vllm"), ("vllm", "vllm"), ("sglang", "sglang")])
+def test_collector_uses_the_selected_phase_parser(tmp_path, kind, expected):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.update(gateway_session="a" * 32)
+    config.pop("engine_kind", None)
+    if kind is not None:
+        config["engine_kind"] = kind
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[0]]
+    assert f"--phase-timeline --phase-engine {expected} " in unit
+
+
 def test_installer_verifies_approved_active_policies(monkeypatch):
     from types import SimpleNamespace
 

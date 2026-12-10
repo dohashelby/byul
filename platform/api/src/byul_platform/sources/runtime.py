@@ -490,7 +490,7 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
                 and type(profile.get("backup_count")) is int and profile["backup_count"] >= 0
             ]} if "rotation_profiles" in value else {}),
             **{key: value[key] for key in ("kv_prefix_omitted", "kv_resource_omitted", "kv_hook_errors", "kv_hook_install_errors",
-                                             "vllm_hook_errors")
+                                             "vllm_hook_errors", "sglang_hook_errors")
                if item.get("state") in {"ok", "degraded"} and type(value.get(key)) is int and value[key] >= 0},
             **({k: value[k] for k in ("unapproved_import_count", "import_coverage_complete") if k in value}
                if item.get("state") in {"ok", "degraded"} else {}),

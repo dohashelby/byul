@@ -85,13 +85,14 @@ it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
   status.collectors = [{
     ...status.collectors[0], source: "engine_audit_health",
     detail: { kind: "engine_audit_health", dropped_spans: 7, active_writers: 1,
-      kv_prefix_omitted: 0, kv_resource_omitted: 3, kv_hook_errors: 2, vllm_hook_errors: errors },
+      kv_prefix_omitted: 0, kv_resource_omitted: 3, kv_hook_errors: 2, vllm_hook_errors: errors, sglang_hook_errors: errors },
   }];
   mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   expect(await screen.findByText(/KV 출처 표 누락 0 · 자원 누락 3/)).toBeTruthy();
   expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 관측 없음/)).toBeTruthy();
   expect(screen.getByText(`vLLM 감사 훅 오류 ${display}`)).toBeTruthy();
+  expect(screen.getByText(`SGLang 감사 훅 오류 ${errors ?? "미수집"}`)).toBeTruthy();
   expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 span 7 · 보고 중인 작성자 1");
 });
 

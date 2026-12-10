@@ -13743,6 +13743,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "sglang_hook_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
           "vllm_hook_errors": {
             "type": "integer",
             "minimum": 0

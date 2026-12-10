@@ -73,7 +73,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
   if (!d) {
     return c.source === "engine_audit_health"
-      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음<br />vLLM 감사 훅 오류 관측 없음</div>
+      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음<br />vLLM 감사 훅 오류 관측 없음 · SGLang 감사 훅 오류 미수집</div>
       : null;
   }
   const lines: [ReactNode, boolean][] = [];
@@ -93,6 +93,10 @@ function CollectorSummary({ c }: { c: Collector }) {
     lines.push([
       <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "관측 없음"}</>,
       (d.vllm_hook_errors ?? 0) > 0,
+    ]);
+    lines.push([
+      <>SGLang 감사 훅 오류 {d.sglang_hook_errors ?? "미수집"}</>,
+      (d.sglang_hook_errors ?? 0) > 0,
     ]);
     if (d.unapproved_import_count !== undefined) {
       lines.push([

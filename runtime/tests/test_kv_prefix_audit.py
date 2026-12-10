@@ -31,8 +31,9 @@ def fixture(enabled=True, *, limit=4, writer=None):
                            num_external_computed_tokens=0, delay_cache_blocks=False):
             if req.fail:
                 return None
-            if req.produce:
-                self.block_pool.cache_full_blocks(req, [req.block], 0, 1, 4, 0)
+            if req.produce and not delay_cache_blocks:
+                blocks, size = getattr(req, "cache_layout", ([req.block], 4))
+                self.block_pool.cache_full_blocks(req, blocks, 0, len(blocks), size, 0)
             return object()
 
     class Scheduler:
@@ -41,7 +42,8 @@ def fixture(enabled=True, *, limit=4, writer=None):
         kv_cache_manager = Manager()
 
         def schedule(self, req, *, positional=False, delay=False):
-            hits = NS(blocks=([req.block],)) if not req.produce else None
+            blocks, _ = getattr(req, "cache_layout", ([req.block], 4))
+            hits = NS(blocks=(blocks,)) if not req.produce and blocks[0].block_hash is not None else None
             if positional:
                 allocated = self.kv_cache_manager.allocate_slots(req, 4, 0, hits, 0, 0, delay)
             else:
@@ -51,6 +53,9 @@ def fixture(enabled=True, *, limit=4, writer=None):
             return NS(scheduled_new_reqs=[NS(req_id=req.request_id)] if allocated is not None else [])
 
         def update_from_output(self, scheduled, answer):
+            if req := getattr(answer, "publish", None):
+                blocks, size = getattr(req, "cache_layout", ([req.block], 4))
+                self.kv_cache_manager.block_pool.cache_full_blocks(req, blocks, 0, len(blocks), size, 0)
             return answer
 
     audit = PrefixReuseAudit(writer, b"a" * 32, limit)
@@ -193,7 +198,7 @@ def test_all_prefix_hooks_preserve_engine_calls_when_audit_raises(monkeypatch):
     with monkeypatch.context() as ctx:
         ctx.setattr(type(scheduler), "requests", property(error), raising=False)
         output = object()
-        audit.pending = (output, {})
+        audit.pending[id(output)] = (output, {})
         answer = object()
         assert scheduler.update_from_output(output, answer) is answer
 
@@ -201,7 +206,7 @@ def test_all_prefix_hooks_preserve_engine_calls_when_audit_raises(monkeypatch):
     with monkeypatch.context() as ctx:
         ctx.setattr(audit, "published", error)
         block.block_hash = None
-        audit.scope = {"local": True, "writes": {}}
+        audit.scope = {"local": True, "writes": {}, "live": None}
         pool.cache_full_blocks(req, [block], 0, 1, 4, 0)
         audit.scope = None
         assert block.block_hash == b"SYNTHETIC-PREFIX"
@@ -294,3 +299,64 @@ def test_prefix_install_restores_all_classes_on_partial_failure(replace_then_fai
     with pytest.raises(RuntimeError, match="synthetic mid-install failure"):
         install_prefix_wrappers(audit, scheduler_cls, manager_cls, Pool)
     assert [(getattr(cls, name), name in vars(cls)) for cls, name in attributes] == before
+
+
+@pytest.mark.parametrize("publish_on_update", [False, True])
+def test_async_salted_aa_bb(publish_on_update):
+    scheduler, audit = fixture(limit=32)
+    scheduler.scheduler_config = NS(async_scheduling=True)
+    scheduler.requests = {}
+    blocks_by_user = {
+        user: [NS(block_id=group * 5 + index, block_hash=None, is_null=False) for index in range(5)]
+        for group, user in enumerate("AB")
+    }
+
+    for letter, user, hit in (("a", "A", False), ("b", "A", True), ("c", "B", False), ("d", "B", True)):
+        blocks = blocks_by_user[user]
+        req = request(letter, blocks[0], produce=not hit and not publish_on_update)
+        req.cache_layout = (blocks, 64)
+        req.num_prompt_tokens = 350
+        req.prefill_stats = NS(num_cached_tokens=320 if hit else 0, num_external_cached_tokens=0)
+        req.external_req_id = "chatcmpl-" + upstream_request_id("vllm", letter * 32)
+        req.num_stale_output_tokens = 0
+        req.is_finished = lambda: False
+        scheduler.requests[req.request_id] = req
+
+        output = scheduler.schedule(req)
+        output.num_scheduled_tokens = {req.request_id: 30 if hit else 350}
+        if publish_on_update and not hit:
+            req.num_output_tokens = 1
+        published = req if publish_on_update and not hit else None
+        scheduler.update_from_output(output, NS(req_ids=[req.request_id], publish=published))
+
+    rows = [call.args[0] for call in audit.writer.write_event.call_args_list]
+    assert [row["num_cached_tokens"] for row in rows] == [0, 320, 0, 320]
+    assert [[block["source_request_id"] for block in row["hits"]] for row in rows] == [
+        [], ["a" * 32] * 5, [], ["c" * 32] * 5,
+    ]
+
+
+def test_pending_publications_are_bound_to_their_runner_output():
+    scheduler, audit = fixture()
+    scheduler.scheduler_config = NS(async_scheduling=True)
+    a, b = [request(letter, NS(block_id=i, block_hash=None, is_null=False), produce=True)
+            for i, letter in enumerate("ab")]
+
+    first = scheduler.schedule(a)
+    second = scheduler.schedule(b)
+    assert not audit.origins
+    scheduler.update_from_output(first, NS(req_ids=[a.request_id]))
+    assert set(audit.origins.values()) == {"a" * 32}
+    scheduler.update_from_output(second, NS(req_ids=[b.request_id]))
+    assert set(audit.origins.values()) == {"a" * 32, "b" * 32}
+
+
+def test_kv_mismatched_gateway_tag_is_counted_and_never_claimed():
+    scheduler, audit = fixture()
+    block = NS(block_id=1, block_hash=None, is_null=False)
+    req = request("a", block, produce=True)
+    req.external_req_id = "chatcmpl-" + upstream_request_id("vllm", "b" * 32)
+    scheduler.update_from_output(scheduler.schedule(req), NS(req_ids=[req.request_id]))
+
+    assert audit.writer.kv_prefix_confirm_invalid_id == 1
+    assert not audit.origins

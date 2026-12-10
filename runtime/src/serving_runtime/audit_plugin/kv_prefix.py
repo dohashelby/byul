@@ -15,8 +15,12 @@ from serving_runtime.common.request_ids import vllm_gateway_id
 
 def _request_id(request):
     core_id = request.request_id
-    external_id = external_request_id(core_id, explicit_external_id=getattr(request, "external_req_id", None))
-    return vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=external_id))
+    derived = vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=external_request_id(core_id)))
+    explicit = getattr(request, "external_req_id", None)
+    if not explicit:
+        return derived
+    observed = vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=explicit))
+    return observed if derived is None or derived == observed else None
 
 
 def _audit_safely(writer, callback, *args):
@@ -43,7 +47,7 @@ class PrefixReuseAudit:
         self.origins = {}
         self.pool_ids = WeakKeyDictionary()
         self.scope = None
-        self.pending = None
+        self.pending = {}
         self.admitted = WeakSet()
 
     def fingerprint(self, pool, block):
@@ -54,6 +58,10 @@ class PrefixReuseAudit:
 
     def omit(self):
         self.writer.kv_prefix_omitted = getattr(self.writer, "kv_prefix_omitted", 0) + 1
+
+    def count(self, reason):
+        name = f"kv_prefix_{reason}"
+        setattr(self.writer, name, getattr(self.writer, name, 0) + 1)
 
     def hits(self, manager, blocks):
         rows = []
@@ -69,39 +77,59 @@ class PrefixReuseAudit:
 
     def published(self, pool, request, blocks, first, end, block_size, mask):
         scope = self.scope
-        if scope is None or not scope["local"] or request.num_output_tokens:
+        if scope is None:
+            self.count("publish_outside_scope")
             return
+        if not scope["local"]:
+            self.count("publish_nonlocal")
+            return
+        if scope["live"] is not None:
+            if scope["live"].get(request.request_id) is not request:
+                self.count("publish_ineligible")
+                return
+        elif request.num_output_tokens:
+            self.count("publish_decode")
+            return
+
         end = min(end, request.num_prompt_tokens // block_size)
+        if first >= end:
+            self.count("publish_no_full_prompt")
         for index in range(first, end):
             block = blocks[index]
             if block.is_null or block.block_hash is None or (mask is not None and not mask[index - first]):
+                self.count("publish_block_skipped")
                 continue
             if len(scope["writes"]) == self.limit:
                 self.omit()
                 return
-            scope["writes"][self.fingerprint(pool, block)] = (pool, block, request)
+            scope["writes"][self.fingerprint(pool, block)] = (pool, block, request, request.num_preemptions)
 
-    def confirm(self, output, runner_output, live_requests):
-        if self.pending is None or self.pending[0] is not output:
-            return
-        _, writes = self.pending
-        self.pending = None
+    def confirm(self, writes, runner_output, live_requests):
         completed = set(runner_output.req_ids)
-        for fingerprint, (pool, block, request) in writes.items():
-            if (request.request_id not in completed
-                    or (live_requests is not None and request.request_id not in live_requests)
-                    or block.block_hash is None
-                    or fingerprint != self.fingerprint(pool, block)):
+        for fingerprint, (pool, block, request, preemptions) in writes.items():
+            if request.request_id not in completed or (
+                live_requests is not None and live_requests.get(request.request_id) is not request
+            ) or preemptions != request.num_preemptions:
+                self.count("confirm_ineligible")
+                continue
+            if block.block_hash is None or fingerprint != self.fingerprint(pool, block):
+                self.count("confirm_block_changed")
                 continue
             source = _request_id(request)
-            if source is not None and fingerprint not in self.origins:
+            if source is None:
+                self.count("confirm_invalid_id")
+            elif fingerprint not in self.origins:
                 if len(self.origins) < self.limit:
                     self.origins[fingerprint] = source
                 else:
                     self.omit()
 
     def admit(self, output, scope):
-        self.pending = (output, scope["writes"]) if scope["writes"] else None
+        if scope["writes"]:
+            if len(self.pending) >= 64:
+                self.pending.pop(next(iter(self.pending)))
+                self.omit()
+            self.pending[id(output)] = (output, scope["writes"])
         for item in output.scheduled_new_reqs:
             if item.req_id not in scope["admissions"]:
                 continue
@@ -137,8 +165,7 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
         return _audit_safely(audit.writer, callback, *args)
 
     def begin_scope(scheduler):
-        local = scheduler.connector is None and not scheduler.scheduler_config.async_scheduling
-        scope = {"local": local, "admissions": {}, "writes": {}}
+        scope = {"local": scheduler.connector is None, "admissions": {}, "writes": {}, "live": None}
         audit.scope = scope
         return scope
 
@@ -158,25 +185,34 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
 
     @wraps(update)
     def update_wrapped(self, scheduler_output, model_runner_output):
-        def eligible():
-            if audit.pending is None or audit.pending[0] is not scheduler_output:
-                return None
+        def begin_update():
             requests = getattr(self, "requests", None)
-            if requests is None:
-                return (None,)
-            return ({rid for rid in model_runner_output.req_ids
-                     if rid in requests and not requests[rid].is_finished()
-                     and not requests[rid].num_stale_output_tokens},)
+            live = None
+            if requests is not None:
+                completed = set(model_runner_output.req_ids)
+                scheduled = getattr(scheduler_output, "num_scheduled_tokens", None)
+                if scheduled is not None:
+                    completed.intersection_update(scheduled)
+                live = {rid: requests[rid] for rid in completed
+                        if rid in requests and not requests[rid].is_finished()
+                        and not requests[rid].num_stale_output_tokens}
+            scope = {"local": self.connector is None and live is not None, "writes": {}, "live": live}
+            audit.scope = scope
+            return scope
 
-        def finish(live):
-            if live is not None:
-                audit.confirm(scheduler_output, model_runner_output, live[0])
-            elif audit.pending is not None and audit.pending[0] is scheduler_output:
-                audit.pending = None
+        scope = safe(begin_update)
+        try:
+            result = update(self, scheduler_output, model_runner_output)
+        finally:
+            safe(end_scope)
+            pending = audit.pending.pop(id(scheduler_output), None)
+        if scope is not None and (pending is not None or scope["writes"]):
+            def finish():
+                writes = pending[1] if pending is not None else {}
+                writes.update(scope["writes"])
+                audit.confirm(writes, model_runner_output, scope["live"])
 
-        live = safe(eligible)
-        result = update(self, scheduler_output, model_runner_output)
-        safe(finish, live)
+            safe(finish)
         return result
 
     @wraps(allocate)
@@ -208,8 +244,6 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
         result = publish(self, *args, **kwargs)
 
         def record():
-            if audit.scope is None:
-                return
             bound = publish_signature.bind(self, *args, **kwargs).arguments
             audit.published(self, bound["request"], bound["blocks"], bound["num_cached_blocks"],
                             bound["num_full_blocks"], bound["block_size"], bound.get("block_mask"))
@@ -221,7 +255,7 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
         audit.origins = {}
         if audit.scope is not None:
             audit.scope["writes"] = {}
-        audit.pending = None
+        audit.pending.clear()
 
     @wraps(remove)
     def remove_wrapped(self, block):
@@ -236,8 +270,8 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
             audit.origins.pop(fingerprint, None)
             if audit.scope is not None:
                 audit.scope["writes"].pop(fingerprint, None)
-            if audit.pending is not None:
-                audit.pending[1].pop(fingerprint, None)
+            for _, writes in audit.pending.values():
+                writes.pop(fingerprint, None)
 
         snapshot = safe(before)
         result = remove(self, block)

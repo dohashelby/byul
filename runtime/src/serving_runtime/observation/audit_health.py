@@ -15,7 +15,12 @@ AUDIT_HEARTBEAT_SUFFIX = ".audit-heartbeat.json"
 AUDIT_HEARTBEAT_MAX_BYTES = 256 * 1024
 AUDIT_HEARTBEAT_INTERVAL_S = 5.0
 AUDIT_HEARTBEAT_STALE_S = 30.0
-KV_HEARTBEAT_COUNTERS = ('kv_prefix_omitted', 'kv_resource_omitted', 'kv_hook_errors', 'kv_hook_install_errors')
+KV_HEARTBEAT_COUNTERS = (
+    "kv_prefix_omitted", "kv_resource_omitted", "kv_hook_errors", "kv_hook_install_errors",
+    "kv_prefix_publish_outside_scope", "kv_prefix_publish_nonlocal", "kv_prefix_publish_ineligible",
+    "kv_prefix_publish_decode", "kv_prefix_publish_no_full_prompt", "kv_prefix_publish_block_skipped",
+    "kv_prefix_confirm_ineligible", "kv_prefix_confirm_block_changed", "kv_prefix_confirm_invalid_id",
+)
 AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (*KV_HEARTBEAT_COUNTERS, "sglang_hook_errors", "vllm_hook_errors")
 AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
 AUDIT_SPAN_LOSS_SCHEMA = "runtime-audit-span-loss/1.0"

@@ -1,0 +1,1766 @@
+{
+  "/api/overview": {
+    "latest_verification": null,
+    "open_revalidation": 0,
+    "requests": {
+      "corrupt_lines": 0,
+      "counts": {
+        "allowed": 5,
+        "denied": 2,
+        "engine_rejected": 0,
+        "error": 0,
+        "invalid": 8,
+        "unknown": 0
+      },
+      "counts_lower_bound": false,
+      "generated_at": "2026-10-25T11:26:54.293528+00:00",
+      "history_truncated": false,
+      "source": {
+        "detail": null,
+        "mode": "live",
+        "name": "runtime"
+      },
+      "total": 15
+    },
+    "requests_error": null,
+    "revalidation_error": null,
+    "status": {
+      "invalid": null,
+      "item": {
+        "auth": {
+          "error_code": null,
+          "method": null,
+          "principal_count": 0,
+          "protected_routes": [],
+          "state": "not_configured"
+        },
+        "backend": {
+          "checked_at": "2026-10-25T11:26:54.292452+00:00",
+          "credential": null,
+          "error": null,
+          "healthy": true,
+          "inference_verified": false,
+          "kind": "mock",
+          "metrics_credential": null,
+          "mode": "mock_engine",
+          "reachable": true,
+          "receipts_store": null,
+          "url": null
+        },
+        "collectors": [
+          {
+            "data_origin": "EXAMPLE",
+            "detail": null,
+            "interval_s": 5.0,
+            "last_attempt_at": "2026-10-25T11:26:52.978781+00:00",
+            "last_error": null,
+            "last_success_at": "2026-10-25T11:26:52.979244+00:00",
+            "origin_detail": "mock",
+            "source": "engine_health",
+            "stale_after_s": 15.0,
+            "state": "ok"
+          },
+          {
+            "data_origin": "EXAMPLE",
+            "detail": null,
+            "interval_s": 5.0,
+            "last_attempt_at": "2026-10-25T11:26:52.979247+00:00",
+            "last_error": null,
+            "last_success_at": "2026-10-25T11:26:52.979841+00:00",
+            "origin_detail": "mock",
+            "source": "engine_info",
+            "stale_after_s": 15.0,
+            "state": "ok"
+          },
+          {
+            "data_origin": null,
+            "detail": null,
+            "interval_s": 5.0,
+            "last_attempt_at": null,
+            "last_error": null,
+            "last_success_at": null,
+            "origin_detail": null,
+            "source": "metrics",
+            "stale_after_s": 15.0,
+            "state": "disconnected"
+          },
+          {
+            "data_origin": "EXAMPLE",
+            "detail": {
+              "holds_error": null,
+              "kind": "record_retention",
+              "last_deletion": null,
+              "max_age_days": 7.0,
+              "max_bytes": 5368709120,
+              "mode": "report_only",
+              "over_size_limit": false,
+              "removable_lines": 0,
+              "total_bytes": 3139
+            },
+            "interval_s": 3600.0,
+            "last_attempt_at": "2026-10-25T11:26:52.979969+00:00",
+            "last_error": null,
+            "last_success_at": "2026-10-25T11:26:52.980185+00:00",
+            "origin_detail": "gateway_local",
+            "source": "record_retention",
+            "stale_after_s": 10800.0,
+            "state": "ok"
+          },
+          {
+            "data_origin": null,
+            "detail": null,
+            "interval_s": 60.0,
+            "last_attempt_at": null,
+            "last_error": null,
+            "last_success_at": null,
+            "origin_detail": null,
+            "source": "asset_integrity",
+            "stale_after_s": 180.0,
+            "state": "disconnected"
+          }
+        ],
+        "comparisons": {
+          "baseline": {
+            "notes": [],
+            "rows": [],
+            "state": "not_configured"
+          },
+          "target": {
+            "notes": [],
+            "rows": [],
+            "state": "not_configured"
+          }
+        },
+        "concurrency": {
+          "in_flight": 0,
+          "limit": 2
+        },
+        "connections": {
+          "active": 1,
+          "limit": 64,
+          "rejected": 0,
+          "request_body_timeout_s": 10.0,
+          "request_header_timeout_s": 5.0
+        },
+        "environment": null,
+        "generated_at": "2026-10-25T11:26:54.294797+00:00",
+        "observation_session_id": null,
+        "observations": {
+          "by_source": {
+            "hubble": 2,
+            "tetragon": 3
+          },
+          "corrupt_lines": 0,
+          "origins_by_kind": {
+            "file_access": {
+              "synthetic": 1
+            },
+            "network_flow": {
+              "synthetic": 2
+            },
+            "process_exec": {
+              "synthetic": 2
+            }
+          },
+          "real_hubble_dropped": 0
+        },
+        "overall": "ok",
+        "policy": {
+          "approval_checked_at": null,
+          "approval_reason_code": null,
+          "approval_state": "not_configured",
+          "bundle_id": null,
+          "cache_isolation": {
+            "mode": null,
+            "ready": false,
+            "unavailable_reason_code": null
+          },
+          "error_code": null,
+          "error_message": null,
+          "external_enforcement": "not_connected",
+          "gateway_active": true,
+          "history": [
+            {
+              "at": "2026-10-25T11:26:52.976954+00:00",
+              "event": "loaded",
+              "policy_id": "local-policy-001",
+              "policy_version": "1",
+              "previous_version": null,
+              "same_version_content_changed": false,
+              "sha256": null
+            }
+          ],
+          "history_store": null,
+          "load_valid": true,
+          "loaded": true,
+          "loaded_at": "2026-10-25T11:26:52.970771+00:00",
+          "max_n": 1,
+          "passthrough_fields": [],
+          "policy_ref": {
+            "policy_id": "local-policy-001",
+            "policy_version": "1",
+            "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+          },
+          "profile": "default",
+          "schema": "runtime-mvp/1.0",
+          "test_only": false,
+          "valid_until": null,
+          "validate_count": 0,
+          "validity_items": [
+            {
+              "item": "period",
+              "result": "unbounded",
+              "state": "not_configured"
+            },
+            {
+              "item": "revocation",
+              "result": "not_configured",
+              "state": "not_configured"
+            },
+            {
+              "item": "approval",
+              "result": "not_configured",
+              "state": "not_configured"
+            }
+          ]
+        },
+        "revalidation": {
+          "corrupt_lines": 0,
+          "current_condition_count": 0,
+          "evaluation_errors": 0,
+          "open_count": 0
+        },
+        "run_id": null,
+        "schema_version": "byul-runtime-status/0.2",
+        "store": {
+          "corrupt_details": [],
+          "corrupt_lines": {
+            "engine": 0,
+            "gateway": 0
+          },
+          "data_dir": null,
+          "last_error": null,
+          "last_error_at": null,
+          "state": "ok"
+        },
+        "target": {
+          "comparison_counts": {
+            "match": 0,
+            "mismatch": 0,
+            "not_declared": 0,
+            "unknown": 0
+          },
+          "error_code": null,
+          "gateway_hold": null,
+          "instance_id": null,
+          "instance_observed_at": null,
+          "instance_pod": null,
+          "instance_restart_count": null,
+          "instance_state": "not_configured",
+          "last_history": null,
+          "registration": "not_configured",
+          "target_id": null,
+          "target_ref": null,
+          "verification": {
+            "last_confirmed_at": null,
+            "state": "ok"
+          }
+        }
+      },
+      "source": {
+        "detail": null,
+        "mode": "live",
+        "name": "runtime"
+      }
+    },
+    "status_error": null,
+    "update_verification_label": null
+  },
+  "/api/runtime/events": {
+    "invalid": [],
+    "items": [
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:a7f28044c89f4b65b54416173b98341b",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.194818+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.194818+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:57997836140745149f18ea0408466a46",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.030072+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.030072+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "UNSUPPORTED_MEDIA_TYPE",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:c85853dbc1314c41bae99b3df4b99858",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.029089+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.029089+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "BODY_TOO_LARGE",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:1ec82fb5e0c245d8a09339aea760b586",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.028322+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.028322+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "UNSUPPORTED_FIELD",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:645fee3f16624ec89cdfff5f1c7e62dd",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.027416+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.027416+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "INVALID_STREAM",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:f04359427fb74e1bb670420c801d92a1",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.026499+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.026499+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "INVALID_MAX_TOKENS",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:0e95a13ce7fd4896ab9b469cddd484a0",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.025478+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.025478+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "INVALID_MAX_TOKENS",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:4ca349c7040541c7a9a3e0036f899ca0",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.024554+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.024554+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "INVALID_MAX_TOKENS",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:0ba93fc78c9942f490bbe070207c4456",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.023588+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.023588+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": "INVALID_MAX_TOKENS",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:74c356363e934e4a892ba1e37886b844",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.022572+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.022572+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:cb7159df8f594ac5b73d8c8fa563e457",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.020962+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "denied",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.020962+00:00",
+        "related_checks": [
+          "OBS-01",
+          "REQ-05"
+        ],
+        "rule_ref": "allowed_models",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:70a183303aba42dfb55b912ac0a16615",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.019930+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.019930+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:99f63a73ea5f441ab8b16023c6f4286e",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.018165+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "denied",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.018165+00:00",
+        "related_checks": [
+          "OBS-01",
+          "REQ-10"
+        ],
+        "rule_ref": "output_max_tokens",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:ad9beef64de54d5bac8dff702739cca6",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.017034+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.017034+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "request",
+        "data_origin": "EXAMPLE",
+        "enforcer": "gateway",
+        "event_id": "req:b44523879ff44ee694981a4af68e042e",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": null,
+        "occurred_at": "2026-10-25T11:26:54.014939+00:00",
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "phase": null,
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "recorded_at": "2026-10-25T11:26:54.014939+00:00",
+        "related_checks": [
+          "OBS-01"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": null,
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "gateway",
+        "target_instance_id": null,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "category": "file",
+        "data_origin": "EXAMPLE",
+        "enforcer": "tetragon",
+        "event_id": "sha:43fc3f5b83b847584c298ceb6858a4bceab3bb8468b429d70303ad850ca75ecb",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": {
+          "access": null,
+          "action_mode": "monitor",
+          "action_raw": null,
+          "allowed_binary": null,
+          "binary": null,
+          "cache_generation": null,
+          "direction": null,
+          "dst_ip": null,
+          "dst_namespace": null,
+          "dst_pod": null,
+          "dst_port": null,
+          "exception_id": null,
+          "exec_verdict": null,
+          "kind": "file_access",
+          "path": null,
+          "phases": [],
+          "pod_attribution": null,
+          "pod_name": null,
+          "pod_namespace": null,
+          "process_attribution": null,
+          "protocol": null,
+          "reason": null,
+          "rule_id": "TG-ASSET-01",
+          "scope_ref": null,
+          "src_namespace": null,
+          "src_pod": null,
+          "verdict": null
+        },
+        "occurred_at": "2026-10-24T01:03:03.000000000Z",
+        "origin_detail": "synthetic",
+        "outcome": "detected",
+        "phase": null,
+        "policy_ref": null,
+        "recorded_at": "2026-10-24T01:03:03.000000000Z",
+        "related_checks": [
+          "SUP-03",
+          "SUP-05"
+        ],
+        "rule_ref": "TG-ASSET-01",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": "kind-runtime-lab",
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "tetragon",
+        "target_instance_id": null,
+        "target_ref": null
+      },
+      {
+        "category": "process",
+        "data_origin": "EXAMPLE",
+        "enforcer": "tetragon",
+        "event_id": "sha:06e4cd3c1c4dc7939ff5db6683dcfea3fac5296a3a75b523844109e03056127d",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": {
+          "access": null,
+          "action_mode": "monitor",
+          "action_raw": null,
+          "allowed_binary": null,
+          "binary": null,
+          "cache_generation": null,
+          "direction": null,
+          "dst_ip": null,
+          "dst_namespace": null,
+          "dst_pod": null,
+          "dst_port": null,
+          "exception_id": null,
+          "exec_verdict": "phase_unknown",
+          "kind": "process_exec",
+          "path": null,
+          "phases": [],
+          "pod_attribution": null,
+          "pod_name": null,
+          "pod_namespace": null,
+          "process_attribution": null,
+          "protocol": null,
+          "reason": null,
+          "rule_id": "TG-EXEC-01",
+          "scope_ref": null,
+          "src_namespace": null,
+          "src_pod": null,
+          "verdict": null
+        },
+        "occurred_at": "2026-10-24T01:03:02.000000000Z",
+        "origin_detail": "synthetic",
+        "outcome": "unknown",
+        "phase": "unknown",
+        "policy_ref": null,
+        "recorded_at": "2026-10-24T01:03:02.000000000Z",
+        "related_checks": [],
+        "rule_ref": "SP3-EXEC",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": "kind-runtime-lab",
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "tetragon",
+        "target_instance_id": null,
+        "target_ref": null
+      },
+      {
+        "category": "process",
+        "data_origin": "EXAMPLE",
+        "enforcer": "tetragon",
+        "event_id": "sha:ed3b98b2f5c6bee058b51f8d33b4cc53028d77165c223e0816a71169092d2caa",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": {
+          "access": null,
+          "action_mode": "monitor",
+          "action_raw": null,
+          "allowed_binary": null,
+          "binary": null,
+          "cache_generation": null,
+          "direction": null,
+          "dst_ip": null,
+          "dst_namespace": null,
+          "dst_pod": null,
+          "dst_port": null,
+          "exception_id": null,
+          "exec_verdict": "phase_unknown",
+          "kind": "process_exec",
+          "path": null,
+          "phases": [],
+          "pod_attribution": null,
+          "pod_name": null,
+          "pod_namespace": null,
+          "process_attribution": null,
+          "protocol": null,
+          "reason": null,
+          "rule_id": "TG-EXEC-01",
+          "scope_ref": null,
+          "src_namespace": null,
+          "src_pod": null,
+          "verdict": null
+        },
+        "occurred_at": "2026-10-24T01:03:01.000000000Z",
+        "origin_detail": "synthetic",
+        "outcome": "unknown",
+        "phase": "unknown",
+        "policy_ref": null,
+        "recorded_at": "2026-10-24T01:03:01.000000000Z",
+        "related_checks": [],
+        "rule_ref": "SP3-EXEC",
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": "kind-runtime-lab",
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "tetragon",
+        "target_instance_id": null,
+        "target_ref": null
+      },
+      {
+        "category": "network",
+        "data_origin": "EXAMPLE",
+        "enforcer": null,
+        "event_id": "sha:0304e8ee9b9c7c0d710e1fbce862f18b454a4c3b9f2fcb78a6361e5554b380db",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": {
+          "access": null,
+          "action_mode": null,
+          "action_raw": null,
+          "allowed_binary": null,
+          "binary": null,
+          "cache_generation": null,
+          "direction": null,
+          "dst_ip": null,
+          "dst_namespace": null,
+          "dst_pod": null,
+          "dst_port": null,
+          "exception_id": null,
+          "exec_verdict": null,
+          "kind": "network_flow",
+          "path": null,
+          "phases": [],
+          "pod_attribution": null,
+          "pod_name": null,
+          "pod_namespace": null,
+          "process_attribution": null,
+          "protocol": null,
+          "reason": "POLICY_DENIED",
+          "rule_id": null,
+          "scope_ref": null,
+          "src_namespace": null,
+          "src_pod": null,
+          "verdict": "dropped"
+        },
+        "occurred_at": "2026-10-24T01:02:04.000000000Z",
+        "origin_detail": "synthetic",
+        "outcome": "observed",
+        "phase": null,
+        "policy_ref": null,
+        "recorded_at": "2026-10-24T01:02:04.000000000Z",
+        "related_checks": [
+          "PLT-07"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": "kind-runtime-lab",
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "hubble",
+        "target_instance_id": null,
+        "target_ref": null
+      },
+      {
+        "category": "network",
+        "data_origin": "EXAMPLE",
+        "enforcer": null,
+        "event_id": "sha:787001637f108a44d153efab36547936073e4b0d619664e9ea8b9f2c685976d1",
+        "evidence_refs": [],
+        "native": {
+          "record": {},
+          "schema_version": null
+        },
+        "observation": {
+          "access": null,
+          "action_mode": null,
+          "action_raw": null,
+          "allowed_binary": null,
+          "binary": null,
+          "cache_generation": null,
+          "direction": null,
+          "dst_ip": null,
+          "dst_namespace": null,
+          "dst_pod": null,
+          "dst_port": null,
+          "exception_id": null,
+          "exec_verdict": null,
+          "kind": "network_flow",
+          "path": null,
+          "phases": [],
+          "pod_attribution": null,
+          "pod_name": null,
+          "pod_namespace": null,
+          "process_attribution": null,
+          "protocol": null,
+          "reason": null,
+          "rule_id": null,
+          "scope_ref": null,
+          "src_namespace": null,
+          "src_pod": null,
+          "verdict": "allowed"
+        },
+        "occurred_at": "2026-10-24T01:02:03.000000000Z",
+        "origin_detail": "synthetic",
+        "outcome": "observed",
+        "phase": null,
+        "policy_ref": null,
+        "recorded_at": "2026-10-24T01:02:03.000000000Z",
+        "related_checks": [
+          "PLT-07"
+        ],
+        "rule_ref": null,
+        "schema_version": "byul-runtime-event/0.2",
+        "scope": {
+          "environment": "kind-runtime-lab",
+          "observation_session_id": null,
+          "request_id": null,
+          "run_id": null
+        },
+        "source": "hubble",
+        "target_instance_id": null,
+        "target_ref": null
+      }
+    ],
+    "source": {
+      "detail": null,
+      "mode": "live",
+      "name": "runtime"
+    },
+    "source_windows": {
+      "engine_health": {
+        "limit": 50,
+        "returned": 0,
+        "total": null,
+        "truncated": null
+      },
+      "gateway": {
+        "limit": 200,
+        "returned": 15,
+        "total": null,
+        "truncated": false
+      },
+      "hubble": {
+        "limit": 50,
+        "returned": 2,
+        "total": 2,
+        "truncated": false
+      },
+      "management_listener": {
+        "limit": 50,
+        "returned": 0,
+        "total": 0,
+        "truncated": false
+      },
+      "tetragon": {
+        "limit": 100,
+        "returned": 3,
+        "total": 3,
+        "truncated": true
+      }
+    },
+    "truncated": true
+  },
+  "/api/runtime/gpu-status": {
+    "item": {
+      "collected_at": null,
+      "fresh": false,
+      "gpus": [],
+      "reason": null,
+      "schema_version": "runtime-gpu-status/1.0",
+      "state": "not_configured"
+    },
+    "source": {
+      "detail": null,
+      "mode": "live",
+      "name": "runtime"
+    }
+  },
+  "/api/runtime/requests": {
+    "invalid": [],
+    "items": [
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "ALLOWED",
+        "delivery_attempted": true,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:a7f28044c89f4b65b54416173b98341b",
+        "http_status": 200,
+        "max_tokens": 64,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "reason_code": "REQUEST_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.194818+00:00",
+        "request_id": "a7f28044c89f4b65b54416173b98341b",
+        "rule_id": null,
+        "run_id": null,
+        "stream": true,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:57997836140745149f18ea0408466a46",
+        "http_status": 415,
+        "max_tokens": null,
+        "model": null,
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "UNSUPPORTED_MEDIA_TYPE",
+        "recorded_at": "2026-10-25T11:26:54.030072+00:00",
+        "request_id": "57997836140745149f18ea0408466a46",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:c85853dbc1314c41bae99b3df4b99858",
+        "http_status": 413,
+        "max_tokens": null,
+        "model": null,
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "BODY_TOO_LARGE",
+        "recorded_at": "2026-10-25T11:26:54.029089+00:00",
+        "request_id": "c85853dbc1314c41bae99b3df4b99858",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:1ec82fb5e0c245d8a09339aea760b586",
+        "http_status": 400,
+        "max_tokens": null,
+        "model": null,
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "UNSUPPORTED_FIELD",
+        "recorded_at": "2026-10-25T11:26:54.028322+00:00",
+        "request_id": "1ec82fb5e0c245d8a09339aea760b586",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:645fee3f16624ec89cdfff5f1c7e62dd",
+        "http_status": 400,
+        "max_tokens": 64,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "INVALID_STREAM",
+        "recorded_at": "2026-10-25T11:26:54.027416+00:00",
+        "request_id": "645fee3f16624ec89cdfff5f1c7e62dd",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:f04359427fb74e1bb670420c801d92a1",
+        "http_status": 400,
+        "max_tokens": null,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "INVALID_MAX_TOKENS",
+        "recorded_at": "2026-10-25T11:26:54.026499+00:00",
+        "request_id": "f04359427fb74e1bb670420c801d92a1",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:0e95a13ce7fd4896ab9b469cddd484a0",
+        "http_status": 400,
+        "max_tokens": null,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "INVALID_MAX_TOKENS",
+        "recorded_at": "2026-10-25T11:26:54.025478+00:00",
+        "request_id": "0e95a13ce7fd4896ab9b469cddd484a0",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:4ca349c7040541c7a9a3e0036f899ca0",
+        "http_status": 400,
+        "max_tokens": null,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "INVALID_MAX_TOKENS",
+        "recorded_at": "2026-10-25T11:26:54.024554+00:00",
+        "request_id": "4ca349c7040541c7a9a3e0036f899ca0",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "INVALID",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:0ba93fc78c9942f490bbe070207c4456",
+        "http_status": 400,
+        "max_tokens": null,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "invalid",
+        "reason_code": "INVALID_MAX_TOKENS",
+        "recorded_at": "2026-10-25T11:26:54.023588+00:00",
+        "request_id": "0ba93fc78c9942f490bbe070207c4456",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "ALLOWED",
+        "delivery_attempted": true,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:74c356363e934e4a892ba1e37886b844",
+        "http_status": 200,
+        "max_tokens": 128,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "reason_code": "REQUEST_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.022572+00:00",
+        "request_id": "74c356363e934e4a892ba1e37886b844",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "DENIED",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:cb7159df8f594ac5b73d8c8fa563e457",
+        "http_status": 403,
+        "max_tokens": 64,
+        "model": "other-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "denied",
+        "reason_code": "MODEL_NOT_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.020962+00:00",
+        "request_id": "cb7159df8f594ac5b73d8c8fa563e457",
+        "rule_id": "allowed_models",
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "ALLOWED",
+        "delivery_attempted": true,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:70a183303aba42dfb55b912ac0a16615",
+        "http_status": 200,
+        "max_tokens": 64,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "reason_code": "REQUEST_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.019930+00:00",
+        "request_id": "70a183303aba42dfb55b912ac0a16615",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "DENIED",
+        "delivery_attempted": false,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:99f63a73ea5f441ab8b16023c6f4286e",
+        "http_status": 403,
+        "max_tokens": 129,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "denied",
+        "reason_code": "MAX_TOKENS_EXCEEDED",
+        "recorded_at": "2026-10-25T11:26:54.018165+00:00",
+        "request_id": "99f63a73ea5f441ab8b16023c6f4286e",
+        "rule_id": "output_max_tokens",
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "ALLOWED",
+        "delivery_attempted": true,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:ad9beef64de54d5bac8dff702739cca6",
+        "http_status": 200,
+        "max_tokens": 128,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "reason_code": "REQUEST_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.017034+00:00",
+        "request_id": "ad9beef64de54d5bac8dff702739cca6",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      },
+      {
+        "backend_kind": "mock",
+        "data_origin": "EXAMPLE",
+        "decision_result": "ALLOWED",
+        "delivery_attempted": true,
+        "engine_http_status": null,
+        "environment": null,
+        "event_id": "req:b44523879ff44ee694981a4af68e042e",
+        "http_status": 200,
+        "max_tokens": 64,
+        "model": "test-model",
+        "observation_session_id": null,
+        "origin_detail": "actual_test",
+        "outcome": "allowed",
+        "reason_code": "REQUEST_ALLOWED",
+        "recorded_at": "2026-10-25T11:26:54.014939+00:00",
+        "request_id": "b44523879ff44ee694981a4af68e042e",
+        "rule_id": null,
+        "run_id": null,
+        "stream": false,
+        "target_ref": "mock-engine-001"
+      }
+    ],
+    "source": {
+      "detail": null,
+      "mode": "live",
+      "name": "runtime"
+    },
+    "truncated": false
+  },
+  "/api/runtime/status": {
+    "invalid": null,
+    "item": {
+      "auth": {
+        "error_code": null,
+        "method": null,
+        "principal_count": 0,
+        "protected_routes": [],
+        "state": "not_configured"
+      },
+      "backend": {
+        "checked_at": "2026-10-25T11:26:54.292452+00:00",
+        "credential": null,
+        "error": null,
+        "healthy": true,
+        "inference_verified": false,
+        "kind": "mock",
+        "metrics_credential": null,
+        "mode": "mock_engine",
+        "reachable": true,
+        "receipts_store": null,
+        "url": null
+      },
+      "collectors": [
+        {
+          "data_origin": "EXAMPLE",
+          "detail": null,
+          "interval_s": 5.0,
+          "last_attempt_at": "2026-10-25T11:26:52.978781+00:00",
+          "last_error": null,
+          "last_success_at": "2026-10-25T11:26:52.979244+00:00",
+          "origin_detail": "mock",
+          "source": "engine_health",
+          "stale_after_s": 15.0,
+          "state": "ok"
+        },
+        {
+          "data_origin": "EXAMPLE",
+          "detail": null,
+          "interval_s": 5.0,
+          "last_attempt_at": "2026-10-25T11:26:52.979247+00:00",
+          "last_error": null,
+          "last_success_at": "2026-10-25T11:26:52.979841+00:00",
+          "origin_detail": "mock",
+          "source": "engine_info",
+          "stale_after_s": 15.0,
+          "state": "ok"
+        },
+        {
+          "data_origin": null,
+          "detail": null,
+          "interval_s": 5.0,
+          "last_attempt_at": null,
+          "last_error": null,
+          "last_success_at": null,
+          "origin_detail": null,
+          "source": "metrics",
+          "stale_after_s": 15.0,
+          "state": "disconnected"
+        },
+        {
+          "data_origin": "EXAMPLE",
+          "detail": {
+            "holds_error": null,
+            "kind": "record_retention",
+            "last_deletion": null,
+            "max_age_days": 7.0,
+            "max_bytes": 5368709120,
+            "mode": "report_only",
+            "over_size_limit": false,
+            "removable_lines": 0,
+            "total_bytes": 3139
+          },
+          "interval_s": 3600.0,
+          "last_attempt_at": "2026-10-25T11:26:52.979969+00:00",
+          "last_error": null,
+          "last_success_at": "2026-10-25T11:26:52.980185+00:00",
+          "origin_detail": "gateway_local",
+          "source": "record_retention",
+          "stale_after_s": 10800.0,
+          "state": "ok"
+        },
+        {
+          "data_origin": null,
+          "detail": null,
+          "interval_s": 60.0,
+          "last_attempt_at": null,
+          "last_error": null,
+          "last_success_at": null,
+          "origin_detail": null,
+          "source": "asset_integrity",
+          "stale_after_s": 180.0,
+          "state": "disconnected"
+        }
+      ],
+      "comparisons": {
+        "baseline": {
+          "notes": [],
+          "rows": [],
+          "state": "not_configured"
+        },
+        "target": {
+          "notes": [],
+          "rows": [],
+          "state": "not_configured"
+        }
+      },
+      "concurrency": {
+        "in_flight": 0,
+        "limit": 2
+      },
+      "connections": {
+        "active": 1,
+        "limit": 64,
+        "rejected": 0,
+        "request_body_timeout_s": 10.0,
+        "request_header_timeout_s": 5.0
+      },
+      "environment": null,
+      "generated_at": "2026-10-25T11:26:54.294797+00:00",
+      "observation_session_id": null,
+      "observations": {
+        "by_source": {
+          "hubble": 2,
+          "tetragon": 3
+        },
+        "corrupt_lines": 0,
+        "origins_by_kind": {
+          "file_access": {
+            "synthetic": 1
+          },
+          "network_flow": {
+            "synthetic": 2
+          },
+          "process_exec": {
+            "synthetic": 2
+          }
+        },
+        "real_hubble_dropped": 0
+      },
+      "overall": "ok",
+      "policy": {
+        "approval_checked_at": null,
+        "approval_reason_code": null,
+        "approval_state": "not_configured",
+        "bundle_id": null,
+        "cache_isolation": {
+          "mode": null,
+          "ready": false,
+          "unavailable_reason_code": null
+        },
+        "error_code": null,
+        "error_message": null,
+        "external_enforcement": "not_connected",
+        "gateway_active": true,
+        "history": [
+          {
+            "at": "2026-10-25T11:26:52.976954+00:00",
+            "event": "loaded",
+            "policy_id": "local-policy-001",
+            "policy_version": "1",
+            "previous_version": null,
+            "same_version_content_changed": false,
+            "sha256": null
+          }
+        ],
+        "history_store": null,
+        "load_valid": true,
+        "loaded": true,
+        "loaded_at": "2026-10-25T11:26:52.970771+00:00",
+        "max_n": 1,
+        "passthrough_fields": [],
+        "policy_ref": {
+          "policy_id": "local-policy-001",
+          "policy_version": "1",
+          "sha256": "fd2de7f0a73dbec98ae01611d7b16d1de3ba52bd396333d13037b0853385237b"
+        },
+        "profile": "default",
+        "schema": "runtime-mvp/1.0",
+        "test_only": false,
+        "valid_until": null,
+        "validate_count": 0,
+        "validity_items": [
+          {
+            "item": "period",
+            "result": "unbounded",
+            "state": "not_configured"
+          },
+          {
+            "item": "revocation",
+            "result": "not_configured",
+            "state": "not_configured"
+          },
+          {
+            "item": "approval",
+            "result": "not_configured",
+            "state": "not_configured"
+          }
+        ]
+      },
+      "revalidation": {
+        "corrupt_lines": 0,
+        "current_condition_count": 0,
+        "evaluation_errors": 0,
+        "open_count": 0
+      },
+      "run_id": null,
+      "schema_version": "byul-runtime-status/0.2",
+      "store": {
+        "corrupt_details": [],
+        "corrupt_lines": {
+          "engine": 0,
+          "gateway": 0
+        },
+        "data_dir": null,
+        "last_error": null,
+        "last_error_at": null,
+        "state": "ok"
+      },
+      "target": {
+        "comparison_counts": {
+          "match": 0,
+          "mismatch": 0,
+          "not_declared": 0,
+          "unknown": 0
+        },
+        "error_code": null,
+        "gateway_hold": null,
+        "instance_id": null,
+        "instance_observed_at": null,
+        "instance_pod": null,
+        "instance_restart_count": null,
+        "instance_state": "not_configured",
+        "last_history": null,
+        "registration": "not_configured",
+        "target_id": null,
+        "target_ref": null,
+        "verification": {
+          "last_confirmed_at": null,
+          "state": "ok"
+        }
+      }
+    },
+    "source": {
+      "detail": null,
+      "mode": "live",
+      "name": "runtime"
+    }
+  }
+}

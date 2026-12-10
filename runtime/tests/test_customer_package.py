@@ -16,3 +16,14 @@ def test_package_stages_the_verification_example(tmp_path):
     packaging.overlay_sources(REPO, tmp_path)
     example = Path("contracts/examples/verification-result.json")
     assert json.loads((tmp_path / example).read_text()) == json.loads((REPO / example).read_text())
+
+
+def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path):
+    spec = importlib.util.spec_from_file_location("customer_package_guide", SCRIPT)
+    packaging = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packaging)
+    packaging.overlay_sources(REPO, tmp_path)
+    guide = (tmp_path / "INSTALL.md").read_text()
+    assert "Gateway 노드 이미지 반입" in guide
+    assert "kubernetes.io/hostname" in guide
+    assert "check_install.py" in guide

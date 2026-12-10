@@ -24,3 +24,13 @@ def test_customer_audit_plugin_has_no_fixture_switch_or_adapter(tmp_path):
     assert "maybe_run_lab" not in plugin.read_text()
     assert not (pkg / "audit_plugin/lab_adapter.py").exists()
     assert (RUNTIME / "src/serving_runtime/audit_plugin/lab_adapter.py").exists()
+
+
+def test_customer_entry_points_do_not_import_development_tools(tmp_path):
+    builder = source_builder()
+    pkg = tmp_path / "serving_runtime"
+    builder.stage(RUNTIME / "src/serving_runtime", pkg)
+    assert not (pkg / "devtools").exists()
+    for module in pkg.rglob("*.py"):
+        assert "serving_runtime.devtools" not in module.read_text(), module.name
+    assert "engine = MockEngine" not in (pkg / "gateway/app.py").read_text()

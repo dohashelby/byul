@@ -73,7 +73,7 @@ export function eventRequestAttribution(record: unknown, allowDetails = true) {
   const plugin = object(request?.attribution_evidence);
   const evidenceTier = row?.attribution_state ?? plugin?.tier;
   const timeWindowOnly = evidenceTier === "time_window_only";
-  const requestState = attributionState(request?.state);
+  const requestState = attributionState(row?.request_attribution_state ?? request?.state);
   const state = timeWindowOnly
     ? (requestState === "candidate" ? "candidate" : "unknown")
     : attributionState(evidenceTier) ?? requestState;

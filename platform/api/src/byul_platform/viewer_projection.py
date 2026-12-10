@@ -33,6 +33,9 @@ def viewer_event(row):
     if state in ("sole", "candidate", "candidate_set", "unknown",
                  "plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"):
         summary["attribution_state"] = state
+    request_state = raw.get("request_attribution_state") or request.get("state")
+    if state == "time_window_only" and request_state in ("candidate", "candidate_set"):
+        summary["request_attribution_state"] = request_state
     coverage = _coverage(raw.get("coverage") or plugin.get("coverage") or request.get("gateway_coverage"))
     if coverage is not None:
         summary["coverage"] = coverage

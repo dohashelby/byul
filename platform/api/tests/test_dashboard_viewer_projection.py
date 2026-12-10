@@ -31,7 +31,7 @@ def test_platform_viewer_cannot_read_example_native_records(tmp_path: Path):
             events = client.get("/api/runtime/events").json()["items"]
             event = next(e for e in events if e["source"] == "tetragon")
             if role == "viewer":
-                assert set(event["native"]["record"]) <= {"attribution_state", "coverage"}
+                assert set(event["native"]["record"]) <= {"attribution_state", "request_attribution_state", "coverage"}
             else:
                 assert event["native"]["record"].get("source") == "tetragon"
             environment_id = client.get("/api/environments").json()["items"][0]["doc_id"]
@@ -48,3 +48,25 @@ def test_platform_viewer_cannot_read_example_native_records(tmp_path: Path):
                     None if role == "viewer" else
                     "private runtime source" if route.startswith("/api/runtime/") else "private store source"
                 )
+
+
+def test_viewer_projection_preserves_time_window_candidate_and_safe_counts():
+    from byul_platform.viewer_projection import viewer_event
+
+    event = {
+        "scope": {"request_id": "hidden"},
+        "native": {"record": {"request_attribution": {"request": {
+            "state": "candidate_set", "candidates": [{"request_id": "hidden"}],
+            "attribution_evidence": {"tier": "time_window_only", "coverage": {
+                "record_count": 0, "truncated": True, "detail": "hidden",
+            }},
+        }}}},
+    }
+    projected = viewer_event(event)
+    assert projected["native"]["record"] == {
+        "attribution_state": "time_window_only",
+        "request_attribution_state": "candidate_set",
+        "coverage": {"record_count": 0, "truncated": True},
+    }
+    assert projected["scope"]["request_id"] is None
+    assert "hidden" not in str(projected)

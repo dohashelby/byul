@@ -32,6 +32,9 @@ def event_summary(event):
                           "rule_id", "verdict", "exec_verdict", "code_load_verdict", "action_mode",
                           "data_origin")),
         "attribution_state": plugin.get("tier") or request.get("state"),
+        **({"request_attribution_state": request["state"]}
+           if plugin.get("tier") == "time_window_only" and request.get("state") in ("candidate", "candidate_set")
+           else {}),
         "coverage": coverage_summary(plugin.get("coverage") or request.get("gateway_coverage")),
     }
 

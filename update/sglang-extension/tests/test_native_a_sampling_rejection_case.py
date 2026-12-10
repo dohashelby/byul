@@ -78,7 +78,7 @@ def upstream_fixture(tmp_path,version):
     rejected=engine_rejection(400,b'PRIVATE-ENGINE-ERROR-NOT-EXPORTED',admitted,truncated=False)
     recorder=RequestRecords(tmp_path/'records',expected['observation_session_id'],lambda:state,'sglang',
         environment='S',run_id=expected['run_id'],target_context=lambda:target)
-    recorder.clear_context(plan.scope['path']);recorder.bind_context(state)
+    recorder.clear_context('POST '+plan.scope['path']);recorder.bind_context(state)
     recorder.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
     rid='a'*32
     first=recorder.build('started',rid,admitted,attempted=False,backend_receipt='not_available',response='none',error_code=None)

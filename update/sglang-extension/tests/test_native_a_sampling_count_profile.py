@@ -53,7 +53,7 @@ def original(tmp_path,plan,state,expected,target,name):
     decision=validate_request(canonical_json(plan.body(name)),'application/json',state)
     recorder=RequestRecords(tmp_path/('records-'+name),expected['observation_session_id'],lambda:state,'sglang',
         environment='S',run_id=expected['run_id'],target_context=lambda:target)
-    recorder.clear_context(plan.scope['path']);recorder.bind_context(state)
+    recorder.clear_context('POST '+plan.scope['path']);recorder.bind_context(state)
     recorder.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
     rid='a'*32;allowed=decision.result=='ALLOWED';rows=[]
     if allowed:rows.append(recorder.build('started',rid,decision,attempted=False,backend_receipt='not_available',response='none',error_code=None))

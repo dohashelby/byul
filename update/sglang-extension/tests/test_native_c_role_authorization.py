@@ -15,9 +15,12 @@ from test_native_c_role_probe_execution import config
 from tests.builders import T0,policy
 
 
-def private_pack(pack,env):
+def private_pack(pack,env,read_paths=None):
     """Use the original pack loader and original files in a test-only draft."""
     changed=propose_check(pack.checks['REQ-03'],env,selected_profile=PROFILE)
+    if read_paths is not None:
+        from guard_sglang.native_c.management_read_verdict import propose_read_check,PROFILE as READ_PROFILE
+        changed=propose_read_check(changed,env,paths=read_paths,selected_profile=READ_PROFILE)
     files={item.path:(pack.path/item.path).read_bytes() for item in pack.manifest.files_sha256}
     files['checks/REQ-03.yaml']=canonical_json(changed.model_dump(mode='json'))
     manifest=pack.manifest.model_dump(mode='json')

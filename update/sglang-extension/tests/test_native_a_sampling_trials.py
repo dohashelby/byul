@@ -8,6 +8,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import threading
+import os
 from types import SimpleNamespace
 import pytest
 from guard.models import canonical_json,sha256_hex,Ref,DataOrigin
@@ -21,12 +22,17 @@ from test_native_a_exact_asgi import fixture
 from test_native_a_options_preparation import policy as values
 
 
-def source_files():
-    root=Path(__file__).resolve().parents[3]/'runtime/src'
+def source_files(*,gateway_image=None,version='0.5.23'):
+    if gateway_image is not None:
+        root=Path(os.environ['BYUL_A_GATEWAY_IMAGE_RAW_ROOT'])
+        return {r['path']:(root/r['path']).read_bytes()
+            for r in gateway_source_candidates(gateway_image=gateway_image,version=version)['sources']}
+    archived=os.environ.get('BYUL_A_GATEWAY_LF_ROOT')
+    root=Path(archived) if archived else Path(__file__).resolve().parents[3]/'runtime/src'
     return {r['path']:(root/r['path']).read_bytes() for r in gateway_source_candidates()['sources']}
 
 
-def setup(tmp_path,version='0.5.23',*,scope=None):
+def setup(tmp_path,version='0.5.23',*,scope=None,gateway_image=None):
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.gateway.request_records import RequestRecords
     root=Path(__file__).resolve().parents[3]
@@ -36,7 +42,7 @@ def setup(tmp_path,version='0.5.23',*,scope=None):
     state=load_policy(path);assert state.ok
     selected=deepcopy(scope or fixture(version)[0].scope);selected['path']='/v1/completions'
     plan=SglangReuseASamplingPlan(selected,values('REQ-10'),model_alias='owned-model',
-        policy_original=policy_raw,installed_gateway_files=source_files())
+        policy_original=policy_raw,installed_gateway_files=source_files(gateway_image=gateway_image,version=version),gateway_image=gateway_image)
     target={'instance_id':'EXAMPLE'}
     expected=dict(environment='S',run_id='EXAMPLE-run',observation_session_id='EXAMPLE-session',
         target_id='EXAMPLE-target',target_sha256=sha256_hex(canonical_json(target)),
@@ -51,7 +57,7 @@ def setup(tmp_path,version='0.5.23',*,scope=None):
         assert request.body_sha256==sha256_hex(canonical_json(request.body))
         assert request.case_binding_sha256==plan.binding(request.case_id,expected)
         decision=validate_request(canonical_json(request.body),'application/json',state,request_kind='completions')
-        recorder.clear_context(request.path);recorder.bind_context(state)
+        recorder.clear_context(request.method+' '+request.path);recorder.bind_context(state)
         recorder.set_auth({'state':'authenticated','principal_id':'EXAMPLE-owned-actor','roles':['EXAMPLE']})
         allowed=decision.result=='ALLOWED';rows=[]
         if allowed:rows.append(recorder.build('started',rid,decision,attempted=False,
@@ -75,7 +81,9 @@ def setup(tmp_path,version='0.5.23',*,scope=None):
 
 def exe(plan,expected,policy_raw,collector):
     return SglangReuseASamplingTrialsExecutor(plan.scope,policy_values_sha256=plan.policy_sha,
-        model_alias='owned-model',policy_original=policy_raw,installed_gateway_files=source_files(),
+        model_alias='owned-model',policy_original=policy_raw,
+        installed_gateway_files=source_files(gateway_image=plan.probe.get('selected_gateway_image'),version=plan.scope['version']),
+        gateway_image=plan.probe.get('selected_gateway_image'),
         expected=expected,collector=collector,local_example=True)
 
 
@@ -155,7 +163,8 @@ def test_unqualified_or_other_request_decision_never_establishes_non_arrival(dam
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
-def test_actual_original_observations_evd_res_rpt_keep_exposure_and_runner_gap(version,tmp_path):
+@pytest.mark.parametrize('gateway_image',[None,'docker.io/library/serving-gateway@sha256:fb20705b05ec83218682d1256f6d126435a90992d8fe53ca50458dfee2bfa33f'])
+def test_actual_original_observations_evd_res_rpt_keep_exposure_and_runner_gap(version,gateway_image,tmp_path):
     from guard.models import Environment,Policy,Plan,Pack,Evidence,utcnow
     from guard.models.objects import Artifact
     from guard.core.judge import judge_evidence
@@ -172,7 +181,7 @@ def test_actual_original_observations_evd_res_rpt_keep_exposure_and_runner_gap(v
     scope=deepcopy(fixture(version)[0].scope)
     scope.update(environment_ref=env.ref().model_dump(mode='json'),policy_ref=policy.ref().model_dump(mode='json'),
                  plan_ref=plan.ref().model_dump(mode='json'))
-    p,expected,raw,send,sent=setup(tmp_path,version,scope=scope)
+    p,expected,raw,send,sent=setup(tmp_path,version,scope=scope,gateway_image=gateway_image)
     collector=SglangReuseASamplingTrialCollector(expected=expected,send_case=send)
     ex=exe(p,expected,raw,collector);draft=ex.run(check,env,values('REQ-10'),None,tmp_path/'draft')
     assert draft.status=='COMPLETED' and draft.data_origin==DataOrigin.EXAMPLE

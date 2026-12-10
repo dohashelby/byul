@@ -43,7 +43,7 @@ def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sh
     original=analysis.analyze_supply_inputs(capture,environment_ref=environment_ref,target_sha256=target_sha256,
         check_id='SUP-05',stages_capture=stages_capture)
     original_rows={(row['recording_sha256'],row['operation']):row for row in original['observations']}
-    parses=[];uses=[];gaps=set(projection.get('gaps',[]))
+    parses=[];uses=[];exceptions=[];gaps=set(projection.get('gaps',[]))
     for record in projection['recordings']:
         summary=record['summary'];gaps.update(summary.get('gaps',[]))
         if (summary.get('physical_process_binding_verified') is not True or summary.get('recording_closed') is not True
@@ -51,6 +51,28 @@ def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sh
             gaps.add('config_use_recording_or_physical_binding_unverified');continue
         calls={call['operation']:call for call in summary.get('consumption_calls',[])}
         for call in calls.values():
+            # The original parser deliberately reserves
+            # actual_body_execution_observed for normal RETURN. Preserve an
+            # independently source-paired exceptional constructor separately;
+            # a Python exit event is not a normal return, parsed-file fact,
+            # rejection reason or evidence of policy enforcement.
+            if (call['point']=='ModelConfig.__init__' and call['phase']=='RAISE'
+                    and call['source_pair_verified'] is True and call['profile_hook_installed'] is True
+                    and call['profile_hook_restored'] is True and call['body_calls']>0 and call['body_exits']>0):
+                snapshots=bool(call['file_before'] is not None and call['file_before']==call['file_after'])
+                exceptions.append({'context':deepcopy(summary['context']),'recording_sha256':record['sha256'],
+                    'constructor_operation':call['operation'],'constructor_phase':'RAISE',
+                    'started_ns':call['started_ns'],'finished_ns':call['finished_ns'],
+                    'source_sha256':call['source_sha256'],'body_code_sha256':call['body_code_sha256'],
+                    'python_flags':deepcopy(call['python_flags']),
+                    'source_constructor_body_entry_and_python_exit_observed':True,
+                    'original_constructor_exception_propagation_observed':True,
+                    'observer_file_before':deepcopy(call['file_before']),'observer_file_after':deepcopy(call['file_after']),
+                    'observer_snapshot_bytes_match_selection':bool(snapshots and
+                        (call['file_after']['sha256'],call['file_after']['identity'][4]) in approved),
+                    'actual_config_file_parse_verified':False,'effective_worker_consumption_verified':False,
+                    'exception_reason_or_policy_decision_verified':False,'after_change_refusal_verified':False})
+                gaps.add('configuration_constructor_raised_without_verified_policy_decision')
             selected=original_rows.get((record['sha256'],call['operation']))
             if selected is None:continue  # Original exact-source and actual-body gate.
             common={'context':deepcopy(summary['context']),'recording_sha256':record['sha256'],
@@ -91,7 +113,7 @@ def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sh
     return {'schema':'guard-sglang-config-byte-use-review/1','version':approval['version'],
         'environment_ref':deepcopy(environment_ref),'target_sha256':target_sha256,'binding_sha256':capture['binding_sha256'],
         'capture_attempt_sha256':capture_attempt_sha256,'approved_selection_sha256':approved_sha256,'data_origin':capture['data_origin'],
-        'original_approved_normal_analysis':original,'file_parses':parses,'worker_uses':uses,
+        'original_approved_normal_analysis':original,'file_parses':parses,'worker_uses':uses,'constructor_exception_exits':exceptions,
         'distinct_origin_constructor_worker_pairs':len(keys),'worker_use_byte_deviations':deviations,'missing':sorted(gaps),
         'approval_origin_authenticated':False,'actual_after_approval_replacement_verified':False,
         'policy_enforcement_verified':False,'actual_policy_violation_verified':False,'whole_scope_complete':False}
@@ -100,12 +122,14 @@ def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sh
 def config_use_evidence_inputs(capture,**kwargs):
     review=review_config_use(capture,**kwargs)
     facts={'file_parses':review['file_parses'],'worker_uses':review['worker_uses'],
+        'constructor_exception_exits':review['constructor_exception_exits'],
         'distinct_origin_constructor_worker_pairs':review['distinct_origin_constructor_worker_pairs'],
         'worker_use_byte_deviations':review['worker_use_byte_deviations'],'approved_selection_sha256':review['approved_selection_sha256']}
     missing=sorted(set(review['missing'])|{'independent_config_approval_provenance',
         'actual_after_approval_change_or_prevention_and_original_policy_effect','whole_supply_scope'})
     return {'schema':'guard-sglang-config-use-evidence-inputs/1','review':review,'observations':{
-        'supply_boot_sessions':{'value':[facts] if facts['file_parses'] or facts['worker_uses'] else None,'collected':bool(facts['file_parses'] or facts['worker_uses'])},
+        'supply_boot_sessions':{'value':[facts] if facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'] else None,
+            'collected':bool(facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'])},
         'supply_boot_native_consumption':{'value':deepcopy(review['worker_uses']) if review['worker_uses'] else None,
             'collected':bool(review['worker_uses'])},
         'supply_boot_normal_verified':{'value':None,'collected':False},

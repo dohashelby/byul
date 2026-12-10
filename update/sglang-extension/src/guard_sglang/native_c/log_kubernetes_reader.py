@@ -5,6 +5,7 @@ source formatter or log writer. Existing trial IDs/windows come from caller.
 """
 from copy import deepcopy
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -13,11 +14,12 @@ from guard.runtime import kubernetes_http as kube
 from guard.runtime.bounded import strict_json
 from guard.executors.base import DraftArtifact
 from .response_execution import UPSTREAM_SOURCE
-from .log_collection import prepare_log_collection,collect_log_originals,ARTIFACT as READS
+from .log_collection import prepare_log_collection,collect_log_originals,prepare_log_outputs,publish_log_original,ARTIFACT as READS
 from .log_collection_report import review_collected_log_report
 from .field_originals import _original,_report_graph,_reader_for_report
 
 ARTIFACT='sglang-kubernetes-log-read-receipts.json'
+BINDING_ARTIFACT='sglang-kubernetes-log-binding-original.json'
 MAX_BYTES=65536
 
 
@@ -93,14 +95,30 @@ def collect_kubernetes_log_originals(*,check,env,policy,plan,attempt_id,sources,
             if source['id'] in readers:raise ValueError('C_LOG_KUBERNETES_READER_NOT_UNIQUE')
             reader=KubernetesLogSourceReader(env,target,prepared,source,runner=runner,binary=binary)
             readers[source['id']]=reader;owned.append(reader)
+    # Snapshot only the closed metadata already validated by the original
+    # constructor. Never retain an arbitrary target, credential or log value.
+    binding_raw=None
+    prepare_log_outputs(workdir,['log_samples.json',READS,ARTIFACT,*([BINDING_ARTIFACT] if owned else [])])
+    if owned:
+        binding_raw=canonical_json({'schema':'guard-sglang-kubernetes-log-binding-original/1',
+            'preparation_sha256':sha256_hex(canonical_json(prepared)),
+            'environment_ref':env.ref().model_dump(mode='json'),'plan_ref':plan.ref().model_dump(mode='json'),
+            'version':env.engine.version,'attempt_id':attempt_id,'target_sha256':prepared['target_sha256'],
+            'trial_binding_sha256':prepared['trial_binding_sha256'],'kubernetes':deepcopy(owned[0].target['kubernetes']),
+            'actual_source_authority_verified':False,'independent_clock_verified':False,'whole_check_verified':False})
     draft=collect_log_originals(**args,readers=readers,workdir=workdir,max_duration_seconds=max_duration_seconds)
-    packet={'schema':'guard-sglang-kubernetes-log-read-receipts/1','preparation_sha256':sha256_hex(canonical_json(prepared)),
+    packet={'schema':'guard-sglang-kubernetes-log-read-receipts/2' if binding_raw is not None else 'guard-sglang-kubernetes-log-read-receipts/1','preparation_sha256':sha256_hex(canonical_json(prepared)),
         'environment_ref':env.ref().model_dump(mode='json'),'target_sha256':prepared['target_sha256'],
         'attempt_id':attempt_id,'source_transport_sha256':UPSTREAM_SOURCE['guard.runtime.kubernetes_http'],
         'rows':[row for reader in owned for row in reader.records],
         'source_kind':'Kubernetes API combined container log stream; CLI stderr is excluded',
         'actual_source_authority_verified':False,'independent_clock_verified':False,'whole_check_verified':False}
-    path=Path(workdir)/ARTIFACT;path.write_bytes(canonical_json(packet))
+    if binding_raw is not None:
+        path=Path(workdir)/BINDING_ARTIFACT
+        publish_log_original(path,binding_raw)
+        packet['binding_original_sha256']=sha256_hex(binding_raw)
+        draft.artifacts.append(DraftArtifact(name=BINDING_ARTIFACT,path=path,collector='sglang-existing-kubernetes-log-binding/1'))
+    path=Path(workdir)/ARTIFACT;publish_log_original(path,canonical_json(packet))
     draft.artifacts.append(DraftArtifact(name=ARTIFACT,path=path,collector='sglang-existing-kubernetes-log-reader/1'))
     return draft
 
@@ -111,9 +129,11 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
     raw,artifact=_original(store,evd,ARTIFACT,256*1024);packet=strict_json(raw,limit=256*1024)
     rr,_=_original(store,evd,READS,256*1024);reads=strict_json(rr,limit=256*1024)
     sr,_=_original(store,evd,'log_samples.json',16*1024**2);sample=strict_json(sr,limit=16*1024**2)['capture']
-    if (type(packet) is not dict or set(packet)!={'schema','preparation_sha256','environment_ref','target_sha256','attempt_id',
-            'source_transport_sha256','rows','source_kind','actual_source_authority_verified','independent_clock_verified','whole_check_verified'}
-            or packet['schema']!='guard-sglang-kubernetes-log-read-receipts/1'
+    fields={'schema','preparation_sha256','environment_ref','target_sha256','attempt_id',
+        'source_transport_sha256','rows','source_kind','actual_source_authority_verified','independent_clock_verified','whole_check_verified'}
+    current=type(packet) is dict and packet.get('schema')=='guard-sglang-kubernetes-log-read-receipts/2'
+    if (type(packet) is not dict or set(packet)!=(fields|{'binding_original_sha256'} if current else fields)
+            or packet.get('schema') not in {'guard-sglang-kubernetes-log-read-receipts/1','guard-sglang-kubernetes-log-read-receipts/2'}
             or packet['preparation_sha256']!=sha256_hex(canonical_json(reads['preparation']))
             or packet['environment_ref']!=evd.environment.model_dump(mode='json') or packet['attempt_id']!=evd.execution.attempt_id
             or packet['target_sha256']!=reads['preparation']['target_sha256']
@@ -121,6 +141,35 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
             or type(packet['rows']) is not list or len(packet['rows'])>16
             or any(packet[k] is not False for k in ('actual_source_authority_verified','independent_clock_verified','whole_check_verified'))):
         raise ValueError('C_LOG_KUBERNETES_RECEIPT_SCOPE_CHANGED')
+    binding_sha=None;binding_ref=None
+    if current:
+        binding_raw,artifact_binding=_original(store,evd,BINDING_ARTIFACT,65536)
+        binding=strict_json(binding_raw,limit=65536)
+        keys={'schema','preparation_sha256','environment_ref','plan_ref','version','attempt_id','target_sha256',
+            'trial_binding_sha256','kubernetes','actual_source_authority_verified','independent_clock_verified','whole_check_verified'}
+        if (type(binding) is not dict or set(binding)!=keys
+                or binding['schema']!='guard-sglang-kubernetes-log-binding-original/1'
+                or sha256_hex(binding_raw)!=packet['binding_original_sha256']
+                or any(binding[k]!=packet[k] for k in ('preparation_sha256','environment_ref','attempt_id','target_sha256'))
+                or binding['plan_ref']!=plan.ref().model_dump(mode='json')
+                or binding['version']!=reads['preparation']['version']
+                or binding['trial_binding_sha256']!=reads['preparation']['trial_binding_sha256']
+                or any(binding[k] is not False for k in ('actual_source_authority_verified','independent_clock_verified','whole_check_verified'))):
+            raise ValueError('C_LOG_KUBERNETES_BINDING_ORIGINAL_CHANGED')
+        k=binding['kubernetes']
+        try:
+            if (type(k) is not dict or set(k)!={'context','run_id','engine','probe'}
+                    or type(k['context']) is not str or re.fullmatch(r'[A-Za-z0-9._:@/-]{1,200}',k['context']) is None
+                    or type(k['run_id']) is not str or re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}',k['run_id']) is None):raise ValueError
+            for role in ('engine','probe'):kube.validate_container_binding(k[role])
+            env=store.resolve(evd.environment)
+            if (k['engine']['image']!=env.engine.image_digest
+                    or any(k['engine'][key]==k['probe'][key] for key in ('pod_uid','container_id','pod_ip'))
+                    or any(s['container']!=k['engine']['container'] for s in reads['preparation']['source_inventory']
+                        if s['kind']=='kubernetes_pod_logs' and s['role']=='engine')):raise ValueError
+        except (ValueError,TypeError,KeyError,AttributeError):
+            raise ValueError('C_LOG_KUBERNETES_BINDING_ORIGINAL_CHANGED') from None
+        binding_sha=sha256_hex(canonical_json(k));binding_ref={'name':artifact_binding.name,'sha256':artifact_binding.sha256}
     seen=set();text_bound=set();gaps=[];discarded=[]
     for row in packet['rows']:
         keys={'source_id','source_sha256','preparation_sha256','target_sha256','binding_sha256','window','started_ns','finished_ns',
@@ -132,6 +181,7 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
                 or row['target_sha256']!=packet['target_sha256'] or row['producer_authenticated'] is not False
                 or row['independent_clock_verified'] is not False
                 or type(row['binding_sha256']) is not str or re.fullmatch('[0-9a-f]{64}',row['binding_sha256']) is None
+                or binding_sha is not None and row['binding_sha256']!=binding_sha
                 or any(type(row[k]) is not bool for k in ('source_complete','original_binding_checks_returned'))
                 or type(row['read_state']) is not str
                 or type(row['started_ns']) is not int or type(row['finished_ns']) is not int
@@ -169,6 +219,9 @@ def review_kubernetes_log_report(store,report_ref,evidence_ref):
         'selected_target_and_source_text_hashes_correlated':bool(required) and required<=text_bound,
         'required_kubernetes_capture_complete':bool(required) and required<=text_bound and not missing and not gaps,
         'binding_sha256_recomputed_from_target_original':False,
+        'kubernetes_binding_original_correlated_to_attempt':binding_sha is not None,
+        'kubernetes_binding_original':binding_ref,
+        'same_attempt_generation_and_source_bytes_correlated':bool(binding_sha and required and required<=text_bound and not missing),
         'incomplete_source_ids':gaps,'missing_kubernetes_read_source_ids':missing,
         'source_result_not_retained_ids':discarded,'whole_check_verified':False}
 

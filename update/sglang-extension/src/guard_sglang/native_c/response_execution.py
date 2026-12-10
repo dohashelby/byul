@@ -70,6 +70,16 @@ class OwnedResponseContentExecutor:
             raise ValueError('C_RESPONSE_SELECTED_GATEWAY_TARGET_CHANGED')
         parent = cls(cfg['upstream'], runner=self.runner, environ=self.environ,
             expected_target_sha256=cfg['target_sha256'], expected_route_target_sha256=route_pin)
+        binding=getattr(self,'_response_gateway_binding',None)
+        header_binding=getattr(self,'_response_header_binding',None)
+        if binding is not None and header_binding is not None:
+            raise ValueError('C_RESPONSE_GATEWAY_OBSERVER_SELECTION_AMBIGUOUS')
+        binding=binding or header_binding
+        parent.first_normal_only = getattr(self, 'first_normal_only', False)
+        if binding is not None:
+            parent=binding.wrap_parent(parent,check=check,env=env,policy=policy,plan=plan,
+                target=target,prepared=prepared,protocol_raw=raw)
+        parent.first_normal_only = getattr(self, 'first_normal_only', False)
         parent.validate_policy(check, values)
         # Original constructor-only topology validation, no API call or key send.
         from guard.runtime.kubernetes_http import KubernetesHTTP, RESPONSE_CONTENT_PROFILE

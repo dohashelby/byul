@@ -51,6 +51,8 @@ class _BoundedSGLangHTTP(KubernetesHTTP):
 
 
 class SGLangResponseContentExecutor(KubernetesResponseContentExecutor):
+    first_normal_only = False
+
     def run(self, check, env, policy_values, adapter, workdir):
         try:
             if adapter is None:
@@ -104,6 +106,8 @@ class SGLangResponseContentExecutor(KubernetesResponseContentExecutor):
         response_fields, error_fields, returned_options, private_hits, options_tested = set(), set(), set(), [], set()
         baseline_texts = {}
         targets = values["required_targets"]
+        if self.first_normal_only and (targets != ["gateway"] or not private_supported):
+            raise ValueError("REQ13_FIRST_NORMAL_GATEWAY_CHAT_REQUIRED")
 
         def body(*, private=False):
             # 저장소 ID가 아니라 검증된 API 별칭으로 요청·응답을 비교한다.
@@ -187,6 +191,9 @@ class SGLangResponseContentExecutor(KubernetesResponseContentExecutor):
                 continue
             normal = inspect(target, "normal", body())
             controls[f"{target}:before"] = control_state(normal, ctx.api_model, endpoint)
+            if self.first_normal_only:
+                gaps.append("gateway: only the initial normal request was selected")
+                break
             if controls[f"{target}:before"] != "pass":
                 gaps.append(f"{target}: normal control did not succeed; challenges not sent")
                 continue

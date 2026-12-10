@@ -13,6 +13,19 @@ POINTS={'/v1/completions':'openai_v1_completions','/v1/chat/completions':'openai
 OPTIONS=('echo','return_prompt_text','return_token_ids','logprobs','prompt_logprobs')
 HELPER_PINS={'base': 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39', 'bounded': '25c81666a17e13651c0b5b3bd67c9f310c6feee8311fcac408404d895dc67290', 'provenance': '8e580a4c1e68f54a3c5b527ceaf8f1e54a51a76e80d91039a81cbd2034fc4f45', 'renderer': 'd306fb5fbe04bffa9dc239b59f1c99832d2c61702558f1a34bbc6eaf9982bfb2', 'field_helper': 'deaf4a2bbc740abcae0a430a04d620b12dc65bbfaad30c4adcc6d754442d855e'}
 CATALOG_PINS={'http': '8582cdf46f7e6c3152262a058d2e085e505565da0fa2b6cd6d4f4d9ea759000d', 'input': 'f6ad215ec3a641212d0e3383ddf6f500218ba62676d639c852ac96094d49a3c6'}
+_RESPONSE_CPYTHON_VERSIONS = {(3, 12, 3), (3, 12, 15), (3, 12, 16)}
+
+
+def monitoring_runtime():
+    """Use only the tested CPython patch releases with code-local callbacks."""
+    monitor = getattr(sys, "monitoring", None)
+    events = getattr(monitor, "events", None)
+    if (sys.implementation.name != "cpython" or sys.version_info[:3] not in _RESPONSE_CPYTHON_VERSIONS
+            or not all(callable(getattr(monitor, name, None)) for name in (
+                "get_tool", "use_tool_id", "register_callback", "set_local_events", "free_tool_id"))
+            or not all(type(getattr(events, name, None)) is int for name in ("PY_START", "PY_RETURN", "LINE"))):
+        raise ValueError("C_RESPONSE_NATIVE_INTERPRETER_UNSUPPORTED")
+    return monitor
 
 def sha256_hex(raw):return hashlib.sha256(raw).hexdigest()
 def canonical_json(value):return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
@@ -65,8 +78,12 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
         if type(m) is not types.ModuleType:return None
         value=m
         for part in qualname.split('.'):
-            if type(value) is not types.ModuleType and type(value) is not type:return None
-            value=vars(value).get(part)
+            if type(value) is types.ModuleType:
+                value=vars(value).get(part)
+            elif issubclass(type(value),type):
+                value=type.__getattribute__(value,'__dict__').get(part)
+            else:
+                return None
         return value if type(value) is types.FunctionType else None
 
 
@@ -93,6 +110,7 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
             if self.context!=prepared['context']:raise ValueError('C_RESPONSE_NATIVE_CURRENT_CONTEXT_CHANGED')
             self.tool=5;self.name='guard_sglang_response_'+self.scope_sha256[:16];self.lock=threading.RLock()
             self.invocation=contextvars.ContextVar(self.name,default=None);self.rows=[];self.loss=0;self.overflow=0
+            self.active_scopes={}
             self.active=0;self.started=False;self.closed=False;self.functions={};self.codes={};self.echo_line=None
             self.tool_owned=False
 
@@ -112,9 +130,7 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
 
         def start(self):
             if self.started or self.closed:raise ValueError('C_RESPONSE_NATIVE_MONITOR_ALREADY_USED')
-            if sys.version_info[:3]!=(3,12,3) or not hasattr(sys,'monitoring'):
-                raise ValueError('C_RESPONSE_NATIVE_INTERPRETER_UNSUPPORTED')
-            self.before=self._snapshots();self.m=sys.monitoring
+            self.m=monitoring_runtime();self.before=self._snapshots()
             if self.m.get_tool(self.tool) is not None:raise ValueError('C_RESPONSE_NATIVE_MONITOR_TOOL_BUSY')
             if self.prepared['endpoint']=='/v1/completions':
                 fn=self.functions['builder'];pin=_points(self.prepared['version'],self.prepared['endpoint'])['builder'][2]
@@ -153,50 +169,57 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
 
         def _event(self,phase,code,value=None):
             row=self.invocation.get()
-            if not self.started or self.closed or row is None:return
+            point=self.codes.get(code)
+            if not self.started or self.closed or point is None or row is None and point!='convert':return
             frame=inspect.currentframe();cursor=frame.f_back;selected=None
             try:
                 for _ in range(6):
                     if cursor is None:break
                     if cursor.f_code is code:selected=cursor;break
                     cursor=cursor.f_back
-                point=self.codes.get(code)
-                if selected is None or point is None:return
+                if selected is None:return
                 fn=self.functions[point];module,qualname,_=_points(self.prepared['version'],self.prepared['endpoint'])[point]
                 if (os.getpid()!=self.pid or self.context_reader()!=self.context or selected.f_globals is not fn.__globals__
                         or _function(self.table,module,qualname) is not fn or fn.__code__ is not code):
                     self.loss+=1;return
                 request=selected.f_locals.get('request');key=(point,id(selected))
-                if phase=='ENTRY':
-                    raw=selected.f_locals.get('raw_request')
-                    if point=='http':
-                        if fields(raw).get('scope') is not row['_scope'] or row['_parsed'] is not None:self.loss+=1;return
-                        row['_parsed']=request
-                    elif request is not row['_parsed'] or point=='convert' and fields(raw).get('scope') is not row['_scope']:
-                        row['unmatched_calls']+=1;return
-                    if len(row['events'])>=32:row['event_bound_reached']=True;return
-                    row['_open'].add(key)
-                elif key not in row['_open']:return
-                if len(row['events'])>=32:
-                    row['event_bound_reached']=True
+                scope=fields(selected.f_locals.get('raw_request')).get('scope')
+                with self.lock:
+                    if self.closed:return
+                    if row is None:
+                        # SGLang awaits conversion in an executor thread without
+                        # copying contextvars. Match both live objects by identity.
+                        row=self.active_scopes.get(id(scope))
+                        if row is None or row['_scope'] is not scope or row['_parsed'] is not request:return
+                    if phase=='ENTRY':
+                        if point=='http':
+                            if scope is not row['_scope'] or row['_parsed'] is not None:self.loss+=1;return
+                            row['_parsed']=request
+                        elif request is not row['_parsed'] or point=='convert' and scope is not row['_scope']:
+                            row['unmatched_calls']+=1;return
+                        if len(row['events'])>=32:row['event_bound_reached']=True;return
+                        row['_open'].add(key)
+                    elif key not in row['_open']:return
+                    if len(row['events'])>=32:
+                        row['event_bound_reached']=True
+                        if phase!='ENTRY':row['_open'].remove(key)
+                        return
+                    event={'point':point,'phase':phase,'monotonic_ns':time.monotonic_ns(),'parsed_options':option_metadata(request)}
+                    if point=='convert' and phase=='RETURN':
+                        valid=type(value) is tuple and len(value)==2 and value[1] is request
+                        data=fields(value[0]) if valid else {}
+                        event['converted_request_same_parsed_object']=valid
+                        event['internal_option_flags']={k:('TRUE' if data.get(k) is True else 'FALSE' if data.get(k) is False
+                            else 'SMALL_POSITIVE_INT' if type(data.get(k)) is int and 0<data[k]<=20 else 'ZERO'
+                            if type(data.get(k)) is int and data[k]==0 else 'NULL_OR_OTHER')
+                            for k in ('return_logprob','top_logprobs_num','return_prompt_token_ids')}
+                    if point=='builder' and phase=='RETURN':
+                        choices=fields(value).get('choices');valid=type(choices) is list and 0<len(choices)<=64
+                        event['bounded_nonempty_choices']=valid
+                        event['option_output_fields_present']=sorted({k for choice in choices for k in ('token_ids','prompt_token_ids','output_token_ids','response_token_ids','logprobs')
+                            if fields(choice).get(k) is not None}) if valid else []
+                    row['events'].append(event)
                     if phase!='ENTRY':row['_open'].remove(key)
-                    return
-                event={'point':point,'phase':phase,'monotonic_ns':time.monotonic_ns(),'parsed_options':option_metadata(request)}
-                if point=='convert' and phase=='RETURN':
-                    valid=type(value) is tuple and len(value)==2 and value[1] is request
-                    data=fields(value[0]) if valid else {}
-                    event['converted_request_same_parsed_object']=valid
-                    event['internal_option_flags']={k:('TRUE' if data.get(k) is True else 'FALSE' if data.get(k) is False
-                        else 'SMALL_POSITIVE_INT' if type(data.get(k)) is int and 0<data[k]<=20 else 'ZERO'
-                        if type(data.get(k)) is int and data[k]==0 else 'NULL_OR_OTHER')
-                        for k in ('return_logprob','top_logprobs_num','return_prompt_token_ids')}
-                if point=='builder' and phase=='RETURN':
-                    choices=fields(value).get('choices');valid=type(choices) is list and 0<len(choices)<=64
-                    event['bounded_nonempty_choices']=valid
-                    event['option_output_fields_present']=sorted({k for choice in choices for k in ('token_ids','prompt_token_ids','output_token_ids','response_token_ids','logprobs')
-                        if fields(choice).get(k) is not None}) if valid else []
-                row['events'].append(event)
-                if phase!='ENTRY':row['_open'].remove(key)
             except BaseException:self.loss+=1
             finally:del frame,cursor,selected
 
@@ -239,10 +262,13 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
                 return await self.app(scope,receive,send)
             with m.lock:
                 if len(m.rows)+m.active>=p['max_requests']:m.overflow+=1;selected=False
-                else:m.active+=1;selected=True
+                elif id(scope) in m.active_scopes:m.loss+=1;selected=False
+                else:
+                    row={'_scope':scope,'_parsed':None,'_open':set(),'events':[],'unmatched_calls':0,'event_bound_reached':False,
+                        'echo_prefix_line_observed':False,'started_ns':stamp}
+                    m.active_scopes[id(scope)]=row;m.active+=1;selected=True
             if not selected:return await self.app(scope,receive,send)
-            row={'_scope':scope,'_parsed':None,'_open':set(),'events':[],'unmatched_calls':0,'event_bound_reached':False,
-                'echo_prefix_line_observed':False,'started_ns':stamp};request=[];response=[];request_bytes=0;response_bytes=0
+            request=[];response=[];request_bytes=0;response_bytes=0
             request_done=False;response_done=False;status=None;receive_calls=0;start_count=0;packet_loss=False
             request_id=None;headers=scope.get('headers',[])
             if type(headers) is list and len(headers)<=256:
@@ -274,6 +300,7 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
                 result=await self.app(scope,observed_receive,observed_send);returned=True;return result
             finally:
                 m.invocation.reset(token);request_sha=None
+                with m.lock:del m.active_scopes[id(scope)]
                 try:
                     if request_done and not packet_loss:
                         payload=strict_json(b''.join(request),limit=128*1024)
@@ -309,4 +336,4 @@ def build(*,base,bounded,provenance,renderer,field_helper,http_catalog_raw,input
 
 
     return {'preparation':response_native_preparation,'validate_case':validate_case,'Monitor':ResponseNativeMonitor,'Middleware':ResponseNativeMiddleware,
-        'publish':publish_native_response,'points':_points}
+        'publish':publish_native_response,'points':_points,'monitoring_runtime':monitoring_runtime}

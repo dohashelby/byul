@@ -27,8 +27,8 @@ def load(name):
 base=load('gateway-auth-base.py');sensor=load('gateway-auth-monitor.py')
 raw('gateway-auth-settings.json')
 scope=json.loads(raw('gateway-auth-scope.json'))
-monitor,writer=sensor.open_recording(base,scope,str(ROOT/'gateway-auth-settings.json'))
-'''.replace('__EXPECTED__',repr(expected)).encode()
+monitor,writer=sensor.open_recording(base,scope,str(ROOT/'gateway-auth-settings.json'),runtime_source=__RUNTIME_SOURCE__)
+'''.replace('__EXPECTED__',repr(expected)).replace('__RUNTIME_SOURCE__',repr(dict(runtime_source))).encode()
     prepared={'schema':'guard-sglang-gateway-auth-preparation/1','session':session,'scope':scope,
         'scope_sha256':sha256_hex(canonical_json(scope)),
         'assets':{n:{'sha256':sha256_hex(v),'bytes':len(v)} for n,v in assets.items()},

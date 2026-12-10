@@ -26,7 +26,7 @@ def definition():
     return CheckDef.model_validate(yaml.safe_load((Path(__file__).resolve().parents[2]/'packs/PACK-BASELINE/checks/REQ-07.yaml').read_bytes()))
 
 
-def setup(tmp_path,version='0.5.23',*,updates=None):
+def setup(tmp_path,version='0.5.23',*,updates=None,gateway_image=None):
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.gateway.request_flow import RequestFlow
     from serving_runtime.gateway.request_records import RequestRecords
@@ -44,7 +44,8 @@ def setup(tmp_path,version='0.5.23',*,updates=None):
     raw=json.loads((root/'runtime/examples/mvp/policy-v1.2-default-sampling.json').read_bytes())
     raw.update(allowed_models=['owned-model'],target_id='EXAMPLE-target',max_context_tokens=5,output_max_tokens=1,output_default_tokens=1)
     policy_raw=canonical_json(raw);path=tmp_path/'policy.json';path.write_bytes(policy_raw);state=load_policy(path);assert state.ok
-    plan=SglangReuseATemplatePlan(scope,values,model_alias='owned-model',policy_original=policy_raw,installed_gateway_files=source_files(),inputs=inputs)
+    plan=SglangReuseATemplatePlan(scope,values,model_alias='owned-model',policy_original=policy_raw,
+        installed_gateway_files=source_files(gateway_image=gateway_image,version=version),inputs=inputs,gateway_image=gateway_image)
     expected=dict(environment='S',run_id='EXAMPLE-run',observation_session_id='EXAMPLE-session',target_id='EXAMPLE-target',
         target_sha256=sha256_hex(canonical_json({'instance_id':'EXAMPLE'})),runtime_policy_sha256=state.sha256,
         principal_sha256=sha256_hex(b'EXAMPLE-owned-actor'))
@@ -57,7 +58,7 @@ def setup(tmp_path,version='0.5.23',*,updates=None):
         assert request.body_sha256==sha256_hex(canonical_json(request.body)) and request.case_binding_sha256==plan.binding(request.case_id,expected)
         assert request.observation_request().case_id==NATIVE[request.case_id]
         sent.append(request.case_id);rid=f'{len(sent):032x}'
-        records.clear_context(request.path);records.bind_context(state)
+        records.clear_context(request.method+' '+request.path);records.bind_context(state)
         records.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
         decision=validate_request(canonical_json(request.body),'application/json',state)
         if decision.result=='ALLOWED':
@@ -125,7 +126,9 @@ def test_missing_exact_input_is_not_replaced_with_normal_or_a_larger_policy_budg
     with pytest.raises(ValueError):SglangReuseATemplatePlan(plan.scope,values,model_alias='owned-model',policy_original=pol,installed_gateway_files=source_files(),inputs=bad)
 
 
-def test_honest_native_gap_keeps_original_observations_uncollected_and_final_rule_insufficient(tmp_path):
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+@pytest.mark.parametrize('gateway_image',[None,'docker.io/library/serving-gateway@sha256:fb20705b05ec83218682d1256f6d126435a90992d8fe53ca50458dfee2bfa33f'])
+def test_honest_native_gap_keeps_original_observations_uncollected_and_final_rule_insufficient(tmp_path,version,gateway_image):
     from guard.models import Pack,Environment,Policy,Plan,Evidence,utcnow
     from guard.models.objects import Artifact
     from guard.store import Store
@@ -133,17 +136,18 @@ def test_honest_native_gap_keeps_original_observations_uncollected_and_final_rul
     from guard.core.report import build_report
     check=definition();pack=Pack(manifest=dict(pack_id='PACK-A-TEMPLATE-EXAMPLE',revision=1,engines=['sglang'],checks=['REQ-07'],
         files_sha256=[],review={'status':'DRAFT'}),checks={'REQ-07':check})
-    env=Environment(id='ENV-A-TEMPLATE-EXAMPLE',data_origin='EXAMPLE',engine={'name':'sglang','version':'0.5.23'}).seal()
+    env=Environment(id='ENV-A-TEMPLATE-EXAMPLE',data_origin='EXAMPLE',engine={'name':'sglang','version':version}).seal()
     pol=Policy(id='POL-A-TEMPLATE-EXAMPLE',data_origin='EXAMPLE',status='DRAFT',pack=pack.ref(),values={'REQ-07':policy('REQ-07')}).seal()
     master=Plan(id='PLAN-A-TEMPLATE-EXAMPLE',data_origin='EXAMPLE',mode='audit',inputs={'pack':pack.ref(),'policy':pol.ref(),'environments':[env.ref()]},
         inventory_complete={'REQ':False},items=[dict(check_id='REQ-07',check_revision=check.revision,applicability='UNDETERMINED',
             reason='Own CPU source/context specimens only',selected=True,priority='MEDIUM')]).seal()
     updates=dict(environment_ref=env.ref().model_dump(mode='json'),policy_ref=pol.ref().model_dump(mode='json'),
         plan_ref=master.ref().model_dump(mode='json'),attempt_id='EXAMPLE-template-attempt')
-    plan,values,raw,expected,prepared,receipt,inputs,send,sent,ctx=setup(tmp_path,updates=updates)
+    plan,values,raw,expected,prepared,receipt,inputs,send,sent,ctx=setup(tmp_path,version,updates=updates,gateway_image=gateway_image)
     collector=SglangReuseATemplateTrialCollector(expected=expected,send_case=send)
     ex=SglangReuseATemplateTrialsExecutor(plan.scope,policy_values_sha256=plan.policy_sha,model_alias='owned-model',expected=expected,
-        policy_original=raw,installed_gateway_files=source_files(),collector=collector,prepared=prepared,receipt=receipt,inputs=inputs,local_example=True)
+        policy_original=raw,installed_gateway_files=source_files(gateway_image=gateway_image,version=version),
+        gateway_image=gateway_image,collector=collector,prepared=prepared,receipt=receipt,inputs=inputs,local_example=True)
     assert ex.prepare(check,env,values)['inputs_prepared'] and sent==[]
     draft=ex.run(check,env,values,None,tmp_path/'draft');assert draft.status=='ABORTED'
     assert draft.abort_reason=='TEMPLATE_NATIVE_COLLECTION_UNOBSERVED' and sent==list(ROLES)

@@ -1,5 +1,6 @@
 """Owned loopback stdlib HTTP test double; no Runtime Gateway or engine."""
 from pathlib import Path
+from urllib.parse import urlsplit
 import contextlib,hashlib,http.server,json,subprocess,sys,threading,time,types
 import pytest
 from guard.models import canonical_json,sha256_hex
@@ -14,9 +15,9 @@ def scope(version='0.5.23'):
 
 
 @contextlib.contextmanager
-def owned_server(mode='normal'):
+def owned_server(mode='normal', *, protocol='HTTP/1.1'):
     class Handler(http.server.BaseHTTPRequestHandler):
-        protocol_version='HTTP/1.1'
+        protocol_version=protocol
         def log_message(self,*args):pass
         def do_GET(self):
             self.send_response(200)
@@ -60,6 +61,29 @@ def test_generated_standalone_program_preserves_original_probe_and_receipt_proto
     rows=json.loads(result.stdout)
     assert read_probe_receipt(rows[0]['sglang_auth_receipt'],scope())['source_receipt_closed']
     assert len(build_program(scope()).encode())<128*1024
+
+
+@pytest.mark.parametrize('version', ['0.5.23', '0.5.22'])
+def test_selected_probe_preserves_the_original_http10_response_socket(version):
+    with owned_server(protocol='HTTP/1.0') as url:
+        request = {'id': 'owned-close', 'method': 'GET', 'url': url}
+        payload = canonical_json({'requests': [request], 'timeout': 2})
+        ordinary = build_program(scope(version), require_monitor=True)
+        selected = build_program(scope(version), require_monitor=True, observe_closing_socket=True)
+        headers = []
+        for program in (ordinary, selected):
+            result = subprocess.run([sys.executable, '-c', program, '10'], input=payload,
+                                    capture_output=True, timeout=15, check=True)
+            row, = json.loads(result.stdout)
+            assert row['outcome'] == 200
+            review = read_probe_receipt(row['sglang_auth_receipt'], scope(version))
+            assert review['source_receipt_closed']
+            headers.append(review['receipt']['header'])
+    legacy, actual = headers
+    assert legacy['peer_endpoint_sha256'] is None
+    assert actual['channel_kind'] == 'TCP'
+    assert actual['peer_endpoint_sha256'] == sha256_hex(canonical_json({'address': '127.0.0.1', 'port': urlsplit(url).port}))
+    assert legacy['request_header_sha256'] == actual['request_header_sha256'] == sha256_hex(b'1' * 32)
 
 
 def test_tool_busy_preserves_original_result_and_changed_scope_or_extra_fields_fail():

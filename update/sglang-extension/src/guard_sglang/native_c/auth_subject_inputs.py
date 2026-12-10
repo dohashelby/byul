@@ -9,11 +9,12 @@ import importlib,types,re
 from guard.models import canonical_json,sha256_hex
 from guard.runtime.bounded import strict_json
 from .trial_scope import _scope
-from .gateway_auth_monitor import RUNTIME_SOURCE,_child
+from .gateway_auth_monitor import checked_runtime_sources,_child
 
 
-def prepare_subject_inputs(*,env,target,auth_original,auth_original_sha256,principal_ids,approval_document_sha256):
+def prepare_subject_inputs(*,env,target,auth_original,auth_original_sha256,principal_ids,approval_document_sha256,runtime_source=None):
     _scope(env)
+    runtime_source=checked_runtime_sources(runtime_source)
     digest=lambda v:type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
     if (type(auth_original) is not bytes or not 0<len(auth_original)<=262144
             or not digest(auth_original_sha256) or sha256_hex(auth_original)!=auth_original_sha256
@@ -24,12 +25,12 @@ def prepare_subject_inputs(*,env,target,auth_original,auth_original_sha256,princ
         raise ValueError('C_ROLE_SUBJECT_EXISTING_APPROVED_INPUT_REQUIRED')
     from .role_route_execution import upstream_role_executor
     from guard.runtime.kubernetes_routes import KubernetesRoutesHTTP
-    upstream_role_executor();KubernetesRoutesHTTP(target,env)
+    upstream_role_executor();transport=KubernetesRoutesHTTP(target,env)
     if target.get('environment_ref')!=env.ref().model_dump(mode='json'):
         raise ValueError('C_ROLE_SUBJECT_TARGET_ENV_CHANGED')
     module=importlib.import_module('serving_runtime.gateway.auth')
     raw=Path(module.__file__).read_bytes()
-    if sha256_hex(raw)!=RUNTIME_SOURCE[module.__name__]:raise ValueError('C_ROLE_SUBJECT_PARSER_SOURCE_CHANGED')
+    if sha256_hex(raw)!=runtime_source[module.__name__]:raise ValueError('C_ROLE_SUBJECT_PARSER_SOURCE_CHANGED')
     from guard.adapters.vllm_lifecycle_sensor import code_digest
     compiled=compile(raw,module.__file__,'exec',dont_inherit=True,optimize=__import__('sys').flags.optimize)
     for name in ('_parse','_string_list'):
@@ -42,7 +43,7 @@ def prepare_subject_inputs(*,env,target,auth_original,auth_original_sha256,princ
         _,principals,route_roles=module._parse(document)
     except (ValueError,TypeError,KeyError,RecursionError):
         raise ValueError('C_ROLE_SUBJECT_CONFIG_INVALID') from None
-    model=target['model_mapping']['api_model'];subjects={}
+    model=transport.api_model;subjects={}
     for label,pid in principal_ids.items():
         matches=[p for p in principals if p.principal_id==pid]
         if len(matches)!=1 or matches[0].disabled:

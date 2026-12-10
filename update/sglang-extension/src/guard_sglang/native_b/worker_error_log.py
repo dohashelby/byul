@@ -110,10 +110,34 @@ def project_worker_error_log(envelope,*,config):
         # status snapshot may precede that original. Do not erase the captured
         # record; callback return/counter coverage is separately incomplete.
         missing.add('worker_error_log_status_or_export_return_not_covering_originals')
+    # A clean transport declaration cannot fill a missing published detail.
+    # The source observer allocates a sequence for every matching record,
+    # exports at most MAX_DETAILS, and counts callback returns separately.
+    # Preserve each independently validated detail if this final coverage is
+    # incomplete; do not fabricate an error/cleanup event from the counters.
+    expected_details=None if status is None else min(status['matching_source_record_count'],observer.MAX_DETAILS)
+    expected_sequences=set() if expected_details is None else set(range(1,expected_details+1))
+    covered=bool(status is not None and seen==expected_sequences
+        and status['export_callback_return_count']==expected_details
+        and status['last_gap'] is None and status['closed']
+        and status['current_install_process'] and status['own_filter_still_registered'] is False)
+    if status is not None and not status['current_install_process']:
+        missing.add('worker_error_log_install_generation_unverified')
+    if status is not None and (seen!=expected_sequences or status['export_callback_return_count']!=expected_details):
+        missing.add('worker_error_log_retained_record_coverage_unverified')
+    coverage={'matching_source_record_count':None if status is None else status['matching_source_record_count'],
+        'export_callback_return_count':None if status is None else status['export_callback_return_count'],
+        'expected_detail_attempt_count':expected_details,'retained_detail_count':len(rows),
+        'retained_sequences':sorted(seen),'missing_detail_sequences':sorted(expected_sequences-seen),
+        'unexpected_detail_sequences':sorted(seen-expected_sequences),
+        'detail_omitted_count':None if status is None else status['detail_omitted_count'],
+        'final_status_covers_retained_detail_set':covered,
+        'details_complete':bool(covered and status['detail_omitted_count']==0),
+        'counter_is_not_an_error_or_cleanup_original':True}
     if not rows:missing.add('worker_error_log_record_unobserved')
     return {'schema':'guard-sglang-worker-error-log-review/1',**{k:config[k] for k in observer.SCOPE},
         'session':config['session'],'data_origin':envelope['data_origin'],'original_sha256':sha256_hex(raw),'records':rows,
-        'observer_status':deepcopy(status),'missing':sorted(missing),'raw_error_text_collected':False,
+        'observer_status':deepcopy(status),'recording_coverage':coverage,'missing':sorted(missing),'raw_error_text_collected':False,
         'original_primary_log_sink_write_verified':False,'producer_authenticated':False,'whole_scope_complete':False}
 
 

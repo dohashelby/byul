@@ -9,7 +9,7 @@ from . import loaded_dependencies,sensor,supply
 from .supply_analysis import _bound,_version
 from .process_observation import _context,_hash
 
-TRIGGER_SENSORS=frozenset({'fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2'})
+TRIGGER_SENSORS=frozenset({'30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2'})
 
 
 def correlate_worker_dependency_export(export_raw,*,export_sha256,envelope,config,capture,receipt,

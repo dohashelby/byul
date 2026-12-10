@@ -18,6 +18,7 @@ ROOT = PurePosixPath("/guard-lifecycle")
 CONFIG = "req13-launch.json"
 SCRIPT = "req13-launch.py"
 PROCESS = "req13-process.py"
+SOURCE_READER_PROCESS = "guard_sglang_process_observation.py"
 MODULE = "sglang.launch_server"
 
 
@@ -51,7 +52,8 @@ def prepare_req13_launch(env, *, endpoint, output_directory, startup_output_dire
     if rendered_deployment is not None or workload_entry is not None:
         launch["deployment"] = _bind_workload(env, rendered_deployment, workload_entry, launch["command"])
         launch["original_workload_sha256"] = _sha(rendered_deployment)
-    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes(), PROCESS: process}, launch
+    return {**assets, CONFIG: raw, SCRIPT: Path(__file__).read_bytes(),
+            PROCESS: process, SOURCE_READER_PROCESS: process}, launch
 
 
 def _bind_workload(env, original, entry, command):

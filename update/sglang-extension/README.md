@@ -59,3 +59,15 @@ the core provider or importing the engine:
 The packaged sensor retains B's existing bytes. A stdlib-owned monitoring
 probe checks accounting and restoration of other monitoring tools. Those
 local checks do not register a production observer or qualify an engine image.
+
+### Selected two release startup
+
+`sglang_owned_req03_owned_startup` and `sglang_owned_req13_startup_run` use the selected SGLang pair runner and publish Guard EVD, RES and RPT in candidate then baseline order. Prepare a new sealed plan with the matching run preparation contract when recipe source bytes change. Previously sealed evidence remains linked to its original plan.
+
+For REQ-13, prepare the plan with `require_native=True` and `require_startup=True`. Supply each side's exact rendered deployment and pinned workload entry, endpoint and two private mailbox directories. The approved owner callback stages the supplied assets, enters the selected deployment, yields a Ready `Req13Target` with its source reader and artifact preservation callback, and handles restoration on exit. The selected runner verifies the command and opens the existing identity bound mailbox before sending the original requests.
+
+For the retained Seoul inputs, `tools/prepare_req13_seoul.py --help` describes offline preparation of both R48 overlays and the EXAMPLE plan store. The resulting manifest pins the plan, both deployments and the observer assets. The selected `sglang_owned_req13_seoul_run` requires the approved manifest digest and a protected REQ-13 inference credential reference. Its owner can pass `Req13SeoulDeployment.activate` from `guard_sglang.req13_seoul_owner` to reuse the existing engine replacement and restoration, with a site stager for the fresh private directories and a target builder for the approved current Gateway and two probes. The stager preserves its files on failed restoration. The site preflight requires the retained Gateway image and selected bundle path, the exact original engine spec before replacement, and no remaining engine Pods after restoration. It keeps credentials in memory and uses the existing bounded Guard request path.
+
+### Pinned sensor sources
+
+Edit the canonical request flow sensor in `native_a/sglang_reuse_a_request_flow_sensor.py` and graph sensor in `native_b/graph_sensor.py`. Run `python hatch_build.py --sync` from the extension directory to regenerate their compatibility files under `native_c`. The wheel build refuses inconsistent bytes. The generated files keep their original module names and paths in the checkout and wheel, so existing recipe entries and standalone deployments can still read the sensor source directly.

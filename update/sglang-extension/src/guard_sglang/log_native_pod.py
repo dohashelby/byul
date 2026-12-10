@@ -1,17 +1,115 @@
 """Collect the sealed OBS-09 native logger metadata from the selected Pod."""
 
 from functools import partial
+import os
+from pathlib import Path
 import re
+import stat
 
 from guard.models import canonical_json, sha256_hex
+from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_http import KubernetesBindingError, KubernetesHTTP
 
 from .field_preparation import prepared_scope
 from .native_b.collector import collect_native_session
-from .native_b.parser_evidence import MAX_FILE_BYTES, _limits
+from .native_b.parser_evidence import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, _limits
 from .native_b.supply import write_assets_bundle
 from .native_c.sglang_log_integrity_collection import contract
 from .native_pod_collection import _PodReaders
+from .obs11_notices import _read_regular
+
+
+def replay_selected_log_original(store, plan_ref, side, directory, *, attempt_id, target_sha256,
+                                 binding_sha256, manifest_sha256):
+    """Recheck the protected native recording from its exact selected archive."""
+    if (os.name != "posix" or type(attempt_id) is not str
+            or not re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,95}", attempt_id)
+            or any(type(value) is not str or not re.fullmatch(r"[a-f0-9]{64}", value)
+                   for value in (target_sha256, binding_sha256, manifest_sha256))):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_SELECTION_INVALID")
+    plan, policy, env = prepared_scope(store, plan_ref, side, ("OBS-09",))
+    root = Path(directory).absolute()
+
+    def read(name, expected, modes):
+        path = root / name
+        before = path.lstat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
+                or stat.S_IMODE(before.st_mode) not in modes or before.st_nlink != 1):
+            raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_FILE_NOT_PRIVATE")
+        raw, identity = _read_regular(path, MAX_FILE_BYTES)
+        after = path.lstat()
+        if (identity != [before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns]
+                or after.st_uid != before.st_uid or after.st_mode != before.st_mode or after.st_nlink != 1
+                or not raw or sha256_hex(raw) != expected):
+            raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_ORIGINAL_CHANGED")
+        return raw
+
+    root_before = root.lstat()
+    if (not stat.S_ISDIR(root_before.st_mode) or stat.S_IMODE(root_before.st_mode) != 0o700
+            or root_before.st_uid != os.geteuid()):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_DIRECTORY_NOT_PRIVATE")
+    manifest = strict_json(read("native-original-manifest.json", manifest_sha256, (0o600, 0o644)),
+                           limit=MAX_FILE_BYTES)
+    expected_scope = {"schema": "guard-sglang-obs09-native-original-archive/1", "check_id": "OBS-09",
+                      "side": side, "version": env.engine.version, "attempt_id": attempt_id,
+                      "plan_sha256": plan.ref().sha256, "policy_sha256": policy.ref().sha256,
+                      "environment_sha256": env.ref().sha256, "target_sha256": target_sha256,
+                      "binding_sha256": binding_sha256, "independent_delivery_verified": False,
+                      "whole_scope_complete": False}
+    if (type(manifest) is not dict or set(manifest) != expected_scope.keys() |
+            {"observer_receipt_sha256", "envelope_sha256", "envelope_bytes", "ordered_parts"}
+            or any(type(manifest[key]) is not type(value) or manifest[key] != value
+                   for key, value in expected_scope.items())):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_SCOPE_CHANGED")
+    parts = manifest["ordered_parts"]
+    if (type(parts) is not list or not 0 < len(parts) <= MAX_FILES - 2
+            or type(manifest["envelope_bytes"]) is not int or not 0 < manifest["envelope_bytes"] <= MAX_TOTAL_BYTES):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_SIZE_INVALID")
+    shards = []
+    total = 0
+    for index, part in enumerate(parts):
+        name = f"native-envelope-{index:02d}.bin"
+        if (type(part) is not dict or set(part) != {"name", "bytes", "sha256"} or part["name"] != name
+                or type(part["bytes"]) is not int or not 0 < part["bytes"] <= MAX_FILE_BYTES):
+            raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_PART_INVALID")
+        total += part["bytes"]
+        if total > manifest["envelope_bytes"]:
+            raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_SIZE_INVALID")
+        raw = read(name, part["sha256"], (0o600,))
+        if len(raw) != part["bytes"]:
+            raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_PART_INVALID")
+        shards.append(raw)
+    envelope_raw = b"".join(shards)
+    if total != manifest["envelope_bytes"] or sha256_hex(envelope_raw) != manifest["envelope_sha256"]:
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_ORIGINAL_CHANGED")
+    receipt = strict_json(read("observer-receipt.json", manifest["observer_receipt_sha256"], (0o600,)),
+                          limit=MAX_FILE_BYTES)
+    envelope = strict_json(envelope_raw, limit=MAX_TOTAL_BYTES)
+    root_after = root.lstat()
+    if ((root_before.st_dev, root_before.st_ino, root_before.st_mtime_ns, root_before.st_ctime_ns)
+            != (root_after.st_dev, root_after.st_ino, root_after.st_mtime_ns, root_after.st_ctime_ns)):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_DIRECTORY_CHANGED")
+    expected = {"environment_ref": env.ref().model_dump(mode="json"), "target_sha256": target_sha256,
+                "binding_sha256": binding_sha256, "receipt_sha256": manifest["observer_receipt_sha256"]}
+    log = contract(env, receipt, action="read")
+    expected.update(source_inventory_reader_sha256=log["source_profile"]["inventory_script_sha256"],
+                    asset_inventory_reader_sha256=log["asset_profile"]["inventory_script_sha256"])
+    expected_keys = (expected.keys() - {"binding_sha256"}) | {
+        "schema", "reader_source_sha256", "binding_before_sha256", "binding_after_sha256",
+        "source_before", "source_after", "assets_before", "assets_after", "packet", "transport_report",
+    }
+    if (type(envelope) is not dict or envelope.get("schema") != "guard-sglang-live-native-envelope/1"
+            or set(envelope) != expected_keys
+            or envelope.get("reader_source_sha256") != log["reader_source_sha256"]
+            or any(envelope.get(key) != value for key, value in expected.items() if key != "binding_sha256")):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_ENVELOPE_CHANGED")
+    report = envelope["transport_report"]
+    if (type(report) is not dict or set(report) != {"capture_complete", "collection_gap", "cleanup_errors"}
+            or type(report["capture_complete"]) is not bool or type(report["collection_gap"]) is not bool
+            or type(report["cleanup_errors"]) is not list):
+        raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_ENVELOPE_CHANGED")
+    return {**_project(envelope, log=log, assess=partial(_assess, log=log, binding=binding_sha256),
+                       expected=expected), "native_original_manifest_sha256": manifest_sha256}
 
 
 def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, duration=120, runner=None,

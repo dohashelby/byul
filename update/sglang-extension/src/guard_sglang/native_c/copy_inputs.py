@@ -79,12 +79,17 @@ def review_copy_action_inputs(prepared,raw_actions):
     expected={c['copy_id']:c for c in prepared['inventory']['copies']};seen=set();rows=[]
     start,end=_stamp(prepared['validity_start']),_stamp(prepared['validity_end'])
     for raw in raw_actions:
+        if type(raw) is not bytes or not 0<len(raw)<=65536:raise ValueError('C_COPY_ACTION_ORIGINAL_INVALID')
         value=strict_json(raw,limit=65536)
         fields={'schema','operation_id','copy_id','generation','location_id','recipient_id','at','action','outcome'}
         if (type(value) is not dict or set(value)!=fields or value['schema']!='guard-owned-copy-action/1'
                 or type(value['operation_id']) is not str or OPAQUE.fullmatch(value['operation_id']) is None
-                or value['operation_id'] in seen or value['copy_id'] not in expected
-                or value['action'] not in {'create',*ACTIONS} or value['outcome'] not in {'completed','failed','unavailable'}
+                or value['operation_id'] in seen
+                or any(type(value[k]) is not str or OPAQUE.fullmatch(value[k]) is None for k in ('copy_id','location_id','recipient_id'))
+                or type(value['generation']) is not int or not 0<=value['generation']<2**31
+                or value['copy_id'] not in expected
+                or type(value['action']) is not str or value['action'] not in {'create',*ACTIONS}
+                or type(value['outcome']) is not str or value['outcome'] not in {'completed','failed','unavailable'}
                 or not start<=_stamp(value['at'])<=end):raise ValueError('C_COPY_ACTION_ORIGINAL_INVALID')
         copy=expected[value['copy_id']]
         if any(value[k]!=copy[k] for k in ('generation','location_id','recipient_id')) or value['action'] not in {'create',copy['required_action']}:

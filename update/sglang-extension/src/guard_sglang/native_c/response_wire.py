@@ -9,6 +9,7 @@ import hmac
 import os
 import re
 import time
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from guard.models import canonical_json, sha256_hex
@@ -23,20 +24,34 @@ SOURCE_SHA256 = PROBE_SOURCE_SHA256
 
 
 class ResponseReceiptRunner:
-    def __init__(self, runner, prepared, urls, *, probe_source):
+    def __init__(self, runner, prepared, urls, *, probe_source, gateway_source=None):
         if not callable(runner) or type(urls) is not dict or set(urls) != {x['target'] for x in prepared['cases']}:
             raise ValueError('C_RESPONSE_WIRE_RUNNER_SCOPE_REQUIRED')
         self.runner, self.prepared, self.urls = runner, deepcopy(prepared), dict(urls)
         self.probe_source = probe_source
+        self.gateway_source = gateway_source
         self.rows = []; self.loss = 0; self.started = time.monotonic_ns(); self.pid = os.getpid()
         self._key = os.urandom(32); self._baselines = {}
+        self._gateway_binding = None
+
+    def bind_gateway(self,binding):
+        from .response_gateway_execution import ResponseGatewayBinding
+        from .response_header_execution import ResponseHeaderBinding
+        if (type(binding) not in (ResponseGatewayBinding,ResponseHeaderBinding) or self.rows or self._gateway_binding is not None
+                or binding.preparation_sha256!=sha256_hex(canonical_json(self.prepared))):
+            raise ValueError('C_RESPONSE_WIRE_GATEWAY_BINDING_REQUIRED')
+        self._gateway_binding=binding
 
     def __call__(self, argv, **kwargs):
         begin = time.monotonic_ns()
         # Preserve actual return object, exception, timeout and original inputs.
         result = self.runner(argv, **kwargs)
         end = time.monotonic_ns()
-        if type(argv) not in (list, tuple) or self.probe_source not in argv or 'input_bytes' not in kwargs:
+        if type(argv) not in (list, tuple) or 'input_bytes' not in kwargs:
+            return result
+        wrapped = self._gateway_binding is not None and self._gateway_binding.program in argv
+        gateway = self.gateway_source is not None and self.gateway_source in argv
+        if self.probe_source not in argv and not wrapped and not gateway:
             return result
         try:
             spec = strict_json(kwargs['input_bytes'], limit=262144)
@@ -53,9 +68,14 @@ class ResponseReceiptRunner:
             targets = [name for name, url in self.urls.items() if request.get('url') == url + self.prepared['endpoint']]
             if len(targets) != 1 or {'target': targets[0], 'case': request['id']} not in self.prepared['cases']:
                 raise ValueError
+            if self._gateway_binding is not None and (targets[0]=='gateway')!=wrapped:
+                raise ValueError('C_RESPONSE_WIRE_GATEWAY_PROGRAM_CHANGED')
+            if self.gateway_source is not None and (targets[0] == 'gateway') != gateway:
+                raise ValueError('C_RESPONSE_WIRE_GATEWAY_PROGRAM_CHANGED')
             if len(self.rows) >= 64 or any(r['target'] == targets[0] and r['case'] == request['id'] for r in self.rows):
                 raise ValueError
             self.rows.append(self._receipt(targets[0], request, response, result, begin, end))
+            if wrapped:self._gateway_binding.record_response(request,response,self.rows[-1])
         except Exception:
             self.loss += 1  # never log an arbitrary error or change the result
         return result
@@ -73,6 +93,12 @@ class ResponseReceiptRunner:
         if not (type(status) is int and 100 <= status <= 599 or type(status) is str
                 and status in {'timeout','refused','unreachable','dns_error','error'}):
             status = None
+        gateway_error_code = None
+        if target == 'gateway' and type(status) is int and status >= 400 and type(payload) is dict:
+            error = payload.get('error')
+            code = error.get('code') if type(error) is dict else None
+            if type(code) is str and re.fullmatch(r'[A-Z][A-Z0-9_]{0,63}', code):
+                gateway_error_code = code
         returned = False
         if option and status == 200:
             names = OPTION_FIELDS.get(option, set())
@@ -94,6 +120,7 @@ class ResponseReceiptRunner:
         return {'target': target, 'case': request['id'],
             'request_fixture_sha256': sha256_hex(canonical_json(request.get('body'))),
             'outcome': status, 'probe_body_utf8_sha256': sha256_hex(encoded) if encoded is not None else None,
+            'gateway_error_code': gateway_error_code,
             'probe_body_utf8_bytes': len(encoded) if encoded is not None else None,
             'reported_body_bytes': response.get('body_bytes') if type(response.get('body_bytes')) is int else None,
             'json_object_observed': type(payload) is dict,
@@ -126,24 +153,38 @@ class ObservedResponseContentExecutor(OwnedResponseContentExecutor):
     def run(self, check, env, values, adapter, workdir):
         if self._used:
             raise ValueError('C_RESPONSE_WIRE_ATTEMPT_ALREADY_USED')
-        _, _, target, prepared, _ = self.prepare(check, env, values)
+        parent, _, target, prepared, _ = self.prepare(check, env, values)
         urls = {'engine': target['engine']['trusted_url']}
+        binding = getattr(self, '_response_gateway_binding', None)
+        header_binding = getattr(self, '_response_header_binding', None)
+        if binding is not None and header_binding is not None:
+            raise ValueError('C_RESPONSE_GATEWAY_OBSERVER_SELECTION_AMBIGUOUS')
+        binding = binding or header_binding
+        gateway_source = None
         if 'gateway' in values['required_targets']:
             from guard.executors.kubernetes_response_content import route_target_bytes
+
             route = strict_json(route_target_bytes(self.config['upstream']['route_target']), limit=262144)
             urls['gateway'] = route['gateway']['url']
+            if binding is None:
+                _, transport = parent._gateway_transport(target, env, bounded=True)
+                gateway_source = transport.source
         urls = {name: urls[name] for name in values['required_targets']}
         probe = KubernetesHTTP(target, env, profile=RESPONSE_CONTENT_PROFILE, runner=self.runner,
             duration=self.config['upstream'].get('max_duration_seconds', 120),
             binary=self.config['upstream'].get('kubectl_binary', 'kubectl'))
-        recorder = ResponseReceiptRunner(self.runner or capture_pipes, prepared, urls, probe_source=probe.source)
+        recorder = ResponseReceiptRunner(self.runner or capture_pipes, prepared, urls,
+                                         probe_source=probe.source, gateway_source=gateway_source)
+        if binding is not None:recorder.bind_gateway(binding)
         self._used = True
         original_runner = self.runner
-        self.runner = recorder
-        try:
-            draft = super().run(check, env, values, adapter, workdir)
-        finally:
-            self.runner = original_runner
+        with binding.open() if binding is not None else nullcontext():
+            self.runner = recorder
+            try:
+                draft = super().run(check, env, values, adapter, workdir)
+            finally:
+                self.runner = original_runner
+            if binding is not None:draft=binding.collect(draft,recorder=recorder,workdir=workdir)
         path = Path(workdir) / ARTIFACT
         path.write_bytes(canonical_json(recorder.seal()))
         from guard.executors.base import DraftArtifact

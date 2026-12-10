@@ -43,10 +43,65 @@ def test_observation_state_exit_archive_uses_pinned_watch_and_keeps_incomplete_v
     draft = executor.run(check, env, {}, None, tmp_path / "draft")
     review = json.loads(draft.artifacts[0].path.read_bytes())
     assert review["facts"]["original_recording_sha256"] == sha256_hex(original)
+    assert review["facts"] == review["review"]["historical_collection"]["facts"]
+    assert draft.status.value == "ABORTED" and not review["new_live_execution"]
     assert draft.observations["activation_scope_complete"].value is False
     assert draft.observations["activation_violations"].collected is False
     with pytest.raises(ValueError, match="HISTORICAL_EXIT_SCOPE_INVALID"):
         SavedObserverExecutor("observation_state", {**settings, "attempt_sha256": "0" * 64}).prepare(check, env, {})
+    packet["recording_sha256"] = "0" * 64
+    _, settings["envelope_sha256"] = write(tmp_path / "envelope.json", envelope)
+    with pytest.raises(ValueError, match="SGLANG_STARTUP_EXIT_RAW_INVALID"):
+        executor.prepare(check, env, {})
+    packet["last_stage"] = "read_retained_file_after_watch"
+    for key in ("recording_sha256", "recording_bytes", "recording_base64"):
+        packet[key] = None
+    _, settings["envelope_sha256"] = write(tmp_path / "envelope.json", envelope)
+    missing, usable = executor.prepare(check, env, {})
+    assert not usable and missing["facts"]["original_recording_sha256"] is None
+    assert "historical_original_recording_unavailable" in missing["observations"]["activation_missing"]["value"]
+
+
+def test_observation_state_history_stays_supplemental_in_paired_guard_report(tmp_path, monkeypatch):
+    pack_path = Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
+    pack = load_pack(pack_path)
+    values = {
+        "observation_state_required_components": ["engine"],
+        "profiler_backend_kind": "torch", "profiler_required_ranks": ["0"],
+    }
+    policy_file, _ = write(tmp_path / "policy.json", policy(
+        pack.ref(), scope={"include": ["OBS-02"]}, values={"OBS-02": values},
+    ).to_dict())
+    sides, originals = {}, {}
+    for side, version in RELEASES.items():
+        side_dir = tmp_path / side
+        side_dir.mkdir()
+        env = environment(id=f"ENV-{side.upper()}", engine={"name": "sglang", "version": version})
+        config, receipt, envelope, original = historical_exit_example(side_dir, monkeypatch, version)
+        config["watch"]["environment_sha256"] = env.ref().sha256
+        envelope["packet"]["watch_packet"]["environment_sha256"] = env.ref().sha256
+        envelope["packet"]["input_sha256"] = envelope["stdin_sha256"] = sha256_hex(canonical_json(config))
+        capture = {k: config["watch"][k] for k in ("target_sha256", "binding_sha256", "attempt_sha256")}
+        for name, value in (("watch", config), ("receipt", receipt), ("envelope", envelope)):
+            file, digest = write(side_dir / (name + ".json"), value)
+            capture.update({name: f"{side}/{file}", name + "_sha256": digest})
+        env_file, _ = write(side_dir / "env.json", env.to_dict())
+        sides[side] = {"environment": f"{side}/{env_file}", "captures": {"OBS-02": capture}}
+        originals[side] = sha256_hex(original)
+    inputs, out, store_path = (tmp_path / name for name in ("input.json", "report.json", "store"))
+    write(inputs, {"schema": "guard-sglang-observer-archive-run/1", "policy": policy_file, "sides": sides})
+    assert main(["replay-observers", "--pack", str(pack_path), "--inputs", str(inputs),
+                 "--store", str(store_path), "--out", str(out)]) == 0
+    report = json.loads(out.read_bytes())
+    assert report["pair_rows"] == 2 and not report["new_live_execution"] and not report["whole_scope_complete"]
+    for entry in report["supplemental_archive_review"]:
+        assert entry["analysis"]["facts"]["original_recording_sha256"] == originals[entry["side"]]
+        assert entry["analysis"]["observations"]["activation_scope_complete"]["value"] is False
+    store = Store.read_only(store_path)
+    assert len(list(store.iter_kind("EVD"))) == len(list(store.iter_kind("RES"))) == 2
+    assert len(list(store.iter_kind("RPT"))) == 1
+    assert all(row["verdict"] != "PASS" and "CONFIRMED_VIOLATION" not in row["failure_tags"]
+               for row in report["security_results"])
 
 
 @pytest.mark.parametrize("damage", [None, "archive_pin", "binding", "foreign_guard_option"])

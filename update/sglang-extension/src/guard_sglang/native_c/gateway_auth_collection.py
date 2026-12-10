@@ -12,9 +12,13 @@ READER_SHA256='497b5dde428a324d0b01bb7176fee03d533c05e6adf50e8c918050960f73bc11'
 
 def gateway_reader(prepared,*,env,policy,action='seal'):
     if type(prepared) is not dict or type(prepared.get('scope')) is not dict or action not in {'read','seal'}:raise ValueError('C_GATEWAY_AUTH_CAPTURE_SCOPE_REQUIRED')
-    s=prepared['scope'];_,expected=prepare_gateway_auth(env=env,policy=policy,session=prepared.get('session'),
-        **{k:s.get(k) for k in ('plan_sha256','target_sha256','attempt_sha256','context','approved_auth_config_sha256','subjects','window_ns','max_calls')})
-    if prepared!=expected:raise ValueError('C_GATEWAY_AUTH_CAPTURE_PREPARATION_CHANGED')
+    if prepared.get('schema')=='guard-sglang-req13-inference-preparation/1':
+        from .gateway_req13_inference import validate_req13_preparation
+        validate_req13_preparation(prepared,env=env,policy=policy)
+    else:
+        s=prepared['scope'];_,expected=prepare_gateway_auth(env=env,policy=policy,session=prepared.get('session'),runtime_source=prepared.get('runtime_source'),
+            **{k:s.get(k) for k in ('plan_sha256','target_sha256','attempt_sha256','context','approved_auth_config_sha256','subjects','window_ns','max_calls')})
+        if prepared!=expected:raise ValueError('C_GATEWAY_AUTH_CAPTURE_PREPARATION_CHANGED')
     raw=(Path(__file__).parent/'assets/sglang_profiler_recording_reader_v1.py.txt').read_bytes()
     if sha256_hex(raw)!=READER_SHA256:raise ValueError('C_GATEWAY_AUTH_CAPTURE_READER_CHANGED')
     source=raw.decode()

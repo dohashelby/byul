@@ -68,7 +68,7 @@ def rejected_original(tmp_path,plan,state,expected,target):
     assert decision.result=='INVALID'
     recorder=RequestRecords(tmp_path/'records',expected['observation_session_id'],lambda:state,'sglang',
         environment='S',run_id=expected['run_id'],target_context=lambda:target)
-    recorder.clear_context(plan.scope['path']);recorder.bind_context(state)
+    recorder.clear_context('POST '+plan.scope['path']);recorder.bind_context(state)
     recorder.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
     rid='a'*32
     row=recorder.build('final',rid,decision,attempted=False,backend_receipt='not_available',response='none',error_code=None,

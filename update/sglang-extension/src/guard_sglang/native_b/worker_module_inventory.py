@@ -114,9 +114,16 @@ def review_worker_module_coverage(envelope,*,config,dependency_configs,total_fil
         if item['module'] not in selected:missing.append(item)
         elif selected[item['module']]!=item['path_sha256']:conflicting.append(item)
         else:matched.append(item)
+    observed={item['module'] for item in review['file_modules']}
+    unobserved=[{'module':name,'selected_path_sha256':selected[name]} for name in sorted(set(selected)-observed)]
     return {'schema':'guard-sglang-worker-module-scope-review/1','inventory':review,'selected_file_modules':matched,
         'unselected_file_modules':missing,'selected_path_mismatches':conflicting,
         'all_observed_file_modules_in_configured_scope':bool(review['file_modules'] and review['collection_usable'] and not missing and not conflicting),
+        'configured_file_modules_unobserved':unobserved,
+        'observed_file_module_scope_resolved_and_selected':bool(review['file_modules'] and review['collection_usable']
+            and not missing and not conflicting and not review['unresolved_modules']),
+        'configured_file_module_scope_matches_inventory':bool(review['file_modules'] and review['collection_usable']
+            and not missing and not conflicting and not unobserved and not review['unresolved_modules']),
         'builtin_frozen_declarations_not_automatically_approved':True,'file_content_and_native_maps_require_original_readers':True,
         'all_active_dependencies_approved':False,'whole_check_verified':False}
 

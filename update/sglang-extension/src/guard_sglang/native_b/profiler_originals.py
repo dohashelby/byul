@@ -123,3 +123,21 @@ class ProfilerTraceOriginalExecutor(ConfigUseReplayExecutor):
     def _originals(self):
         return {name:self.inputs[name] for name in ('receipt_raw','envelope_raw','trace_config_raw',
             'trace_envelope_raw','reader_template','asset_inventory_template')}
+
+
+def profiler_trace_original_factory(config):
+    """Selected Guard config -> existing protected profiler original reader.
+
+    Scope and policy digest come from the current caller, never a saved
+    review. The executor repeats original source/actor/session/trace checks.
+    This factory performs no control request, engine import or device call.
+    """
+    section=config.get('profiler_observation') if type(config) is dict else None
+    settings=section.get('trace_originals') if type(section) is dict else None
+    required={'directory','manifest_sha256','environment_ref','target_sha256','binding_sha256',
+        'capture_attempt_sha256','policy_values_sha256'}
+    if (type(settings) is not dict or set(settings)!=required
+            or type(settings['directory']) is not str or not settings['directory']):
+        raise ValueError('SGLANG_PROFILER_ORIGINAL_FACTORY_CONFIG_UNVERIFIED')
+    from .original_inputs import make_original_executor
+    return make_original_executor(kind='profiler_trace',**deepcopy(settings))

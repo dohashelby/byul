@@ -170,7 +170,7 @@ def test_source_qualifier_exception_does_not_expose_its_private_message_or_dispa
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
-def test_actual_live_selected_factory_original_Guard_EVD_RES_RPT_keeps_evidence_failure_not_violation(version,tmp_path):
+def test_actual_live_selected_factory_original_Guard_EVD_RES_RPT_keeps_evidence_failure_not_violation(version,tmp_path,*,setup_provider=None):
     from guard.models import Environment,Policy,Plan,Pack,Evidence,utcnow
     from guard.models.objects import Artifact
     from guard.core.judge import judge_evidence
@@ -186,7 +186,7 @@ def test_actual_live_selected_factory_original_Guard_EVD_RES_RPT_keeps_evidence_
         inputs={'pack':pack.ref(),'policy':policy.ref(),'environments':[env.ref()]},inventory_complete={'SUP':False},
         items=[dict(check_id='SUP-08',check_revision=definition.revision,applicability='UNDETERMINED',
             reason='Own metadata collection contract, no field source admission',selected=True,priority='HIGH')]).seal()
-    plan,config,_,events,*_=setup(tmp_path,version,scope_updates=dict(
+    plan,config,_,events,*_=(setup_provider or setup)(tmp_path,version,scope_updates=dict(
         plan_ref=official.ref().model_dump(mode='json'),policy_ref=policy.ref().model_dump(mode='json'),
         environment_ref=env.ref().model_dump(mode='json'),attempt_id='EXAMPLE-code-live'))
     executor=executor_factory('input_validation','sglang-owned-strict-code-selection',version)(

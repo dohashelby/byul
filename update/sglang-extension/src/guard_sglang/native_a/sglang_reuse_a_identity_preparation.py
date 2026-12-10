@@ -79,6 +79,9 @@ def candidate_session(version,*,slot='lif10',include_flow=True,include_scheduler
 
 
 def validate_session(receipt):
+    if type(receipt) is dict and receipt.get('schema')=='guard-sglang-owned-a-identity-session/2':
+        from .sglang_reuse_a_identity_cohort import validate_identity_cohort
+        return validate_identity_cohort(receipt)
     try:
         if type(receipt) is not dict:raise ValueError
         assets,release=_assets(receipt['version'],receipt['session'],receipt['slot'],
@@ -97,6 +100,8 @@ def validate_session(receipt):
 
 
 def bind_exact_selection(receipt,scope,*,observe_send_wait=False):
+    if type(receipt) is not dict or receipt.get('schema')!='guard-sglang-owned-a-identity-session/1':
+        raise ValueError('SGLANG_IDENTITY_EXACT_SELECTION_MODE_REQUIRED')
     assets=validate_session(receipt)
     return _receipt(receipt['version'],receipt['session'],receipt['slot'],receipt['native_flow_enabled'],
         receipt['native_scheduler_flow_enabled'],assets,source_profile(receipt['version']),
@@ -104,6 +109,8 @@ def bind_exact_selection(receipt,scope,*,observe_send_wait=False):
 
 
 def bind_request_options(receipt,*,enabled=True):
+    if type(receipt) is not dict or receipt.get('schema')!='guard-sglang-owned-a-identity-session/1':
+        raise ValueError('SGLANG_IDENTITY_OPTIONS_MODE_UNSUPPORTED')
     assets=validate_session(receipt)
     return _receipt(receipt['version'],receipt['session'],receipt['slot'],receipt['native_flow_enabled'],
         receipt['native_scheduler_flow_enabled'],assets,source_profile(receipt['version']),

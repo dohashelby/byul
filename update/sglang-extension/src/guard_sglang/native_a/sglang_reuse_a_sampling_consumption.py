@@ -24,7 +24,7 @@ class SglangReuseASamplingConsumptionCapture:
     current_worker_verification_receipt_sha256:str
 
 
-def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,seed_candidates=()):
+def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,seed_candidates=(),*,version=None):
     """Called only after the protected original/current native case checks.
 
     Constructor references and stop counts cannot qualify a consumer event.
@@ -67,12 +67,17 @@ def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,
         # helper Python entry/return joined to this exact constructor generation
         # closes this program-boundary subcondition; numeric/device values do not.
         consumers=[];none_arguments=[]
+        from .sglang_reuse_a_sampling_processing import processing_source_release
+        # A syntactically valid digest is not the selected engine source. The
+        # current-case receipt cannot replace this fixed release comparison.
+        source_pin=processing_source_release(version)['sha256'] if version in {'0.5.22','0.5.23'} else None
         for candidate in seed_candidates:
             from .sglang_reuse_a_sampling_seed import HELPERS
             if (type(candidate) is not dict or type(candidate.get('helper_point')) is not str or candidate['helper_point'] not in HELPERS
                     or any(not _hash(candidate.get(k)) for k in ('scope_sha256','native_request_hmac_sha256',
                         'membership_record_sha256','source_receipt_sha256','sampling_info_object_hmac_sha256',
                         'native_parent_operation_sha256','helper_operation_sha256','helper_code_sha256','helper_source_sha256'))
+                    or source_pin is None or candidate.get('helper_source_sha256')!=source_pin
                     or type(candidate.get('matching_constructor_generations')) is not int
                     or candidate['matching_constructor_generations']!=1):continue
             same=[info for info,path in matched if path
@@ -247,7 +252,7 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
     if 'stop' in body and stop_capture is not None:
         from .sglang_reuse_a_sampling_stop import qualified_stop_input_review
         stop_review=qualified_stop_input_review(plan,name,case,stop_capture)
-    _review_exposed_metadata(result,body,state,matched,capture,stop_review,case.get('seed_helper_candidates',()))
+    _review_exposed_metadata(result,body,state,matched,capture,stop_review,case.get('seed_helper_candidates',()),version=plan.scope['version'])
     result['protected_capture_sha256']=sha256_hex(canonical_json(vars(capture)))
     from .sglang_reuse_a_sampling_invocations import review_sampling_invocations
     result['sampling_invocation_accounting']=review_sampling_invocations(case,matched,version=plan.scope['version'],

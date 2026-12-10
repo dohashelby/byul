@@ -117,3 +117,44 @@ def compare_sampling_gateway_native_identity(plan,cohort,sampling_receipt,name,o
     if not result['identity_consistent']:result['gaps'].append('sampling_gateway_id_native_asgi_hmac_mismatch')
     result['binding_sha256']=sha256_hex(canonical_json(result))
     return result
+
+
+def sampling_case_identity_bound(plan,review,name,row,*,expected):
+    """Bind the existing current private comparator output to this reduction.
+
+    This is a private derived-review consumer, never a saved-JSON issuer or
+    source/worker authority. The live collector already performs the real HMAC
+    comparison; positive runner qualification must not omit that comparison.
+    Native rejection before assignment has a separate original error proof.
+    """
+    try:
+        collection=review.get('collection');identities=review.get('gateway_native_identity');native=review.get('native')
+        if (type(collection) is not dict or collection.get('gateway_native_identity_required') is not True
+                or type(identities) is not dict or type(native) is not dict or type(native.get('cases')) is not dict
+                or type(native.get('original_pair')) is not dict or type(row) is not dict):return False
+        identity=identities.get(name);case=native['cases'].get(name)
+        if type(identity) is not dict or type(case) is not dict:return False
+        error=row.get('native_rejection_verified') is True
+        schema='guard-sglang-sampling-gateway-error-identity/1' if error else 'guard-sglang-sampling-gateway-native-identity/1'
+        if (identity.get('schema')!=schema or identity.get('case_id')!=name or identity.get('identity_consistent') is not True
+                or identity.get('gaps')!=[] or identity.get('private_session_sha256')!=plan.scope['identity_session_sha256']
+                or not _hash(identity.get('private_session_sha256')) or not _hash(identity.get('binding_sha256'))
+                or identity['binding_sha256']!=sha256_hex(canonical_json({k:v for k,v in identity.items() if k!='binding_sha256'}))
+                or any(identity.get(k)!=row.get(k) or not _hash(identity.get(k)) for k in
+                    ('case_binding_sha256','journal_sha256','request_id_sha256','case_attempt_sha256'))
+                or identity['case_binding_sha256']!=plan.binding(name,expected)
+                or identity.get('original_pair_sha256')!=sha256_hex(canonical_json(native['original_pair']))
+                or identity.get('native_case_sha256')!=sha256_hex(canonical_json(case))
+                or identity.get('native_scope_sha256')!=case.get('scope_sha256')
+                or identity.get('native_scope_sha256')!=sha256_hex(canonical_json({**plan.scope,'attempt_id':plan.scope['attempt_id']+'/'+name}))
+                or any(not _hash(identity.get(k)) for k in ('asgi_request_hmac_sha256','asgi_invocation_hmac_sha256'))):return False
+        if error:
+            return (identity.get('native_request_hmac_sha256') is None and case.get('native_request_hmac_sha256') is None
+                and identity.get('membership_original_sha256') is None and case.get('membership_original_sha256') is None
+                and _hash(identity.get('error_event_sha256')) and _hash(identity.get('rejection_capture_sha256')))
+        return (identity.get('native_request_hmac_sha256')==case.get('native_request_hmac_sha256')
+            and _hash(identity.get('native_request_hmac_sha256'))
+            and identity.get('membership_original_sha256')==case.get('membership_original_sha256')
+            and _hash(identity.get('membership_original_sha256')))
+    except (KeyError,TypeError,ValueError):
+        return False

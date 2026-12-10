@@ -13,6 +13,17 @@ from .catalog import (
 )
 
 _OWNED_EVIDENCE_CONTRACTS = frozenset({
+    "sglang_owned_identity_gateway_collector",
+    "sglang_owned_buffer_inputs", "sglang_owned_model_authorization_inputs",
+    "sglang_owned_buffer_sites", "sglang_owned_buffer_session",
+    "sglang_owned_buffer_capture", "sglang_owned_buffer_trial_collector",
+    "sglang_owned_buffer_install_bootstrap", "sglang_owned_buffer_loader_bootstrap",
+    "sglang_owned_identity_cohort_bind", "sglang_owned_identity_cohort_bootstrap",
+    "sglang_owned_identity_cohort_attempt_markers",
+    "sglang_owned_retry_inputs", "sglang_owned_retry_trial_collector",
+    "sglang_owned_input_gateway_cohort", "sglang_owned_input_gateway_shapes",
+    "sglang_owned_input_matrix_normal_inputs", "sglang_owned_input_matrix_source_probe",
+    "sglang_owned_model_input_cohort", "sglang_owned_model_cohort_bootstrap",
     "sglang_owned_asgi_send_wait", "sglang_owned_input_boundaries",
     "sglang_owned_model_descriptor", "sglang_owned_termination_receipts",
     "sglang_owned_retry_effective", "sglang_owned_identity_source_bundle",
@@ -119,6 +130,8 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_response_case_report": (".native_c.response_report", "review_response_report"),
     "sglang_owned_req13_run_preparation": (".req13_run", "prepare_req13_run"),
     "sglang_owned_req13_run": (".req13_run", "execute_req13_run"),
+    "sglang_owned_req13_startup_run": (".req13_owned_startup", "execute_req13_owned_startup"),
+    "sglang_owned_req13_seoul_run": (".req13_seoul", "execute_req13_seoul"),
     "sglang_owned_req13_native_launch": (".native_c.response_native", "prepare_native_response_launch"),
     "sglang_owned_req13_native_bootstrap": (".native_c.response_native", "prepare_native_response_bootstrap"),
     "sglang_owned_req13_native_session": (".native_c.response_native", "open_native_session"),
@@ -160,8 +173,6 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_startup_source_fixture": (".native_b.startup_trial_analysis", "startup_fixture_contract"),
     "sglang_owned_startup_fixture_replay": (".native_b.startup_trial_analysis", "replay_startup_fixture_files"),
     "sglang_owned_req08_run": (".req08_run", "execute_req08_run"),
-    "sglang_owned_config_use_review": (".native_b.config_use", "review_config_use"),
-    "sglang_owned_config_use_evidence_inputs": (".native_b.config_use", "config_use_evidence_inputs"),
     "sglang_owned_record_artifact_preparation": (".native_b.record_selection", "prepare_record_selection"),
     "sglang_owned_record_artifact_review": (".native_b.record_selection", "review_record_selection"),
     "sglang_owned_record_set_preparation": (".native_b.record_set", "prepare_record_set"),
@@ -183,6 +194,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_req03_run_preparation": (".req03_campaign", "prepare_req03_campaign"),
     "sglang_owned_req03_study_preparation": (".req03_campaign", "prepare_req03_study"),
     "sglang_owned_req03_current_target": (".req03_campaign", "open_req03_current_target"),
+    "sglang_owned_req03_held_program": (".req03_owned_startup", "held_startup"),
+    "sglang_owned_req03_deployment_preview": (".req03_deployment_preflight", "prepare_req03_deployment"),
+    "sglang_owned_req03_owned_startup": (".req03_owned_startup", "execute_req03_owned_startup"),
+    "sglang_owned_req03_native_engine_preparation": (".req03_campaign", "prepare_req03_native_engine"),
     "sglang_owned_req03_run": (".req03_campaign", "execute_req03_campaign"),
     "sglang_owned_auth_subject_inputs": (".native_c.auth_subject_inputs", "prepare_subject_inputs"),
     "sglang_owned_role_authorization_check": (".native_c.role_authorization", "propose_check"),
@@ -199,12 +214,14 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_selected_native_pod_collection": (".native_pod_collection", "collect_selected_native"),
     "sglang_owned_selected_model_pod_collection": (".native_pod_collection", "collect_selected_model_inputs"),
     "sglang_owned_selected_log_pod_collection": (".log_native_pod", "collect_selected_log"),
+    "sglang_owned_replay_log_pod_original": (".log_native_pod", "replay_selected_log_original"),
     "sglang_owned_profiler_control": (".native_b.profiler_control", "normal_profiler_control_contract"),
     "sglang_owned_profiler_trace_input": (".native_b.profiler_trace", "prepare_trace_input"),
     "sglang_owned_profiler_trace_recipe": (".native_b.profiler_trace", "trace_metadata_contract"),
     "sglang_owned_profiler_trace_correspondence": (".native_b.profiler_trace", "correlate_profiler_trace"),
     "sglang_owned_profiler_session": (".native_b.profiler_session", "profiler_session_evidence_inputs"),
     "sglang_owned_profiler_session_trace": (".native_b.profiler_session", "correlate_session_trace"),
+    "sglang_owned_graph_runner_source_inventory": (".native_b.graph_runner_inventory", "graph_runner_source_inventory_contract"),
     "sglang_owned_native_collection": (".native_b.collector", "collect_native_session"),
     "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
     "sglang_owned_cache_lineage": (".native_b.cache_lineage", "analyze_cache_publication"),
@@ -261,6 +278,17 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-owned-copy-action-files-v1"
+                and executor == "required_event_record"
+                and version in RELEASES.values()):
+            from .native_c.copy_action_files import selected_copy_action_file_factory
+
+            return selected_copy_action_file_factory
+        if (implementation == "sglang-selected-installed-log-originals-v1" and executor == "log_analysis"
+                and version in RELEASES.values()):
+            from .native_c.log_installed_factory import selected_log_analysis_factory
+
+            return selected_log_analysis_factory
         if (implementation in ("sglang-owned-req13-field-v1", "sglang-owned-req13-native-field-v1")
                 and executor == "response_content"
                 and version in RELEASES.values()):
@@ -306,9 +334,14 @@ class SGLangProvider(EngineProvider):
                 and executor in SAVED_GATEWAY.values()):
             return partial(_saved_gateway, executor)
         if (version in RELEASES.values() and (executor, implementation) in (
-                ("stream_buffer", OWNED_COHORT_BUDGET_IMPL), ("input_validation", "sglang-owned-strict-code-selection"),
+                ("stream_buffer", OWNED_COHORT_BUDGET_IMPL),
+                ("stream_buffer", "sglang-owned-buffer-recording"),
+                ("input_validation", "sglang-owned-input-matrix-normal"),
+                ("input_validation", "sglang-owned-strict-code-selection"),
                 ("input_validation", "sglang-owned-strict-reused-input"),
                 ("sampling_validation", "sglang-owned-sampling-trials"),
+                ("sampling_validation", "sglang-owned-two-phase-sampling"),
+                ("request_binding", "sglang-owned-identity-Gateway"),
                 ("template_validation", "sglang-owned-template-trials"))):
             from .native_a.sglang_reuse_a_factory import executor_factory
 
@@ -321,16 +354,21 @@ class SGLangProvider(EngineProvider):
             from .native_c.usage_review import usage_factory
 
             return usage_factory
-        if (implementation == "sglang-owned-plugin-actor-originals-v1" and executor == "supply_boot"
-                and version in RELEASES.values()):
-            from .native_b.plugin_originals import plugin_actor_original_factory
-
-            return plugin_actor_original_factory
         if (implementation == "sglang-owned-normal-startup-episode-archive-v1" and executor == "observation_state"
                 and version in RELEASES.values()):
             from .native_b.normal_episode_executor import normal_startup_episode_factory
 
             return normal_startup_episode_factory
+        if (implementation == "sglang-owned-profiler-trace-originals-v1" and executor == "profiler_observation"
+                and version in RELEASES.values()):
+            from .native_b.profiler_originals import profiler_trace_original_factory
+
+            return profiler_trace_original_factory
+        if (implementation == "sglang-owned-plugin-actor-originals-v1" and executor == "supply_boot"
+                and version in RELEASES.values()):
+            from .native_b.plugin_originals import plugin_actor_original_factory
+
+            return plugin_actor_original_factory
         if (implementation == "sglang-owned-configuration-episode-archive-v1" and executor == "observation_state"
                 and version in RELEASES.values()):
             from .native_b.episode_executor import configuration_episode_factory
@@ -351,6 +389,14 @@ class SGLangProvider(EngineProvider):
                  | {path for package in ("native_a", "native_b") for path in (root / package).rglob("*")
                     if path.is_file() and path.suffix in {".py", ".txt", ".json"}}
                  | stored_recipe_files(factory))
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.copy_action_files":
+            from .native_c.copy_action_files import recipe_files as copy_action_recipe_files
+
+            files |= copy_action_recipe_files()
+        if getattr(factory, "__module__", None) == __package__ + ".native_c.log_installed_factory":
+            from .native_c.log_installed_factory import recipe_files as log_recipe_files
+
+            files |= log_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".native_c.permission_effects":
             from .native_c.permission_effects import permission_recipe_files
 
@@ -364,15 +410,21 @@ class SGLangProvider(EngineProvider):
 
             files |= observed_role_route_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".req13_run":
+            from .native_c.gateway_wrapper_review import recipe_files as wrapper_recipe_files
             from .native_c.response_installation import recipe_files
             from .native_c.response_loading import recipe_files as loading_recipe_files
             from .native_c.response_native_execution import recipe_files as native_recipe_files
+            from .native_c.response_gateway_probe import recipe_files as gateway_probe_recipe_files
+            from .native_c.response_gateway_execution import recipe_files as gateway_execution_recipe_files
 
-            files |= recipe_files() | loading_recipe_files() | native_recipe_files()
+            files |= (recipe_files() | loading_recipe_files() | native_recipe_files()
+                      | gateway_probe_recipe_files() | gateway_execution_recipe_files() | wrapper_recipe_files())
         if getattr(factory, "__module__", None) == __package__ + ".req03_campaign":
             from .native_c.gateway_auth_launch import recipe_files
+            from .native_c.native_role_inputs import recipe_files as native_role_input_recipe_files
+            from .native_c.role_report import recipe_files as role_report_recipe_files
 
-            files |= recipe_files()
+            files |= recipe_files() | native_role_input_recipe_files() | role_report_recipe_files()
         if getattr(factory, "__module__", None) == __package__ + ".native_c.usage_activity_execution":
             from .native_c.usage_activity_execution import file_activity_recipe_files
 
@@ -498,10 +550,18 @@ class SGLangProvider(EngineProvider):
             from .stored_trial import run_owned_normal_trial
 
             return run_owned_normal_trial(*args, **kwargs)
+        if name == "sglang_owned_store_kubernetes_trial":
+            from .stored_kubernetes_trial import run_owned_kubernetes_trial
+
+            return run_owned_kubernetes_trial(*args, **kwargs)
         if name == "sglang_owned_egress_trial_inputs":
             from .native_c.egress_inputs import prepare_egress_inputs
 
             return prepare_egress_inputs(*args, **kwargs)
+        if name == "sglang_owned_egress_native_inventory_inputs":
+            from .native_c.egress_inputs import prepare_egress_inputs_from_inventory
+
+            return prepare_egress_inputs_from_inventory(*args, **kwargs)
         return super().evidence_contract(name, *args, **kwargs)
 
 

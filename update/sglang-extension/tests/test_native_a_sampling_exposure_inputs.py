@@ -57,7 +57,7 @@ def test_policy_refusal_message_hash_is_consumed_without_logging_private_content
     for index,name in enumerate(n for n,c in plan.cases.items() if 'expected_gateway_rejection' in c):
         decision=validator(plan.body(name));rid=f'{index+1:032x}'
         row=dict(schema_version='runtime-mvp-record/1.0',phase='final',recorded_at='2026-12-05T12:00:00Z',
-            request_id=rid,upstream_request_id=rid,route=plan.scope['path'],backend_kind='sglang',
+            request_id=rid,upstream_request_id=rid,route='POST '+plan.scope['path'],backend_kind='sglang',
             data_origin='external_backend',stream=False,**{k:expected[k] for k in ('environment','run_id','observation_session_id','target_id')},
             target={'instance_id':'EXAMPLE'},policy=dict(sha256=expected['runtime_policy_sha256'],profile='default'),
             auth=dict(state='authenticated',principal_id='EXAMPLE-owned-actor'),

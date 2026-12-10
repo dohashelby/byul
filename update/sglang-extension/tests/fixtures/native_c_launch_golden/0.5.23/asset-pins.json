@@ -1,0 +1,8 @@
+{
+  "gateway-auth-launch.json": "77b133f4b8893fdc677a050d009661f4eb7f5c15400d7c6935b91045b3ccc97f",
+  "gateway-auth-launch-base.py": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39",
+  "gateway-auth-launch-monitor.py": "0ade67cb5ae74b6595e644aff19dcf748113b6ae63475af8b389c37f6ff9cd40",
+  "gateway-auth-launch-wire.py": "e459e4d73dfc004dfac2dec29407db64ecf2b87ac7c8504c5bee6fedd8dad2ed",
+  "gateway-auth-launch-agent.py": "49798ead3cf720d2b064656c196707cf62b115cdd734d88ba63bcd9fe69e24ab",
+  "gateway-auth-launch-bootstrap.py": "ac82259596ffe02b3f248744f4c2f2c8ac25378e99c9ca4ceb09d04143a6cbd1"
+}

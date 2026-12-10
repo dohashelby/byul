@@ -11,7 +11,7 @@ from .backend_records import sglang_reuse_b_backend
 from .renderer_consumption import valid_provenance
 from .reader_parent_results import valid_monitor as valid_parent_monitor,valid_event as valid_parent_event
 
-PARENT_RESULT_SENSORS=frozenset({'fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596',
+PARENT_RESULT_SENSORS=frozenset({'30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','00a021ee10242865a6f1f5905723830bebfd7cffbf2d7b9eaae2631a7f77b596',
     '40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219'})
 
 FLAGS = {'gpu_completion_verified', 'whole_scope_complete'}
@@ -152,8 +152,31 @@ def sglang_reuse_b_loader_task_monitor(value,monitor):
     return value['coverage_complete']==complete
 
 
+def sglang_reuse_b_parser_delegation(value):
+    keys={'dependency_verified','source_sha256','body_code_sha256','calls','return_events',
+        'omitted_calls','unfinished_calls','details','policy_enforcement_verified'}
+    if (type(value) is not dict or set(value)!=keys or type(value['dependency_verified']) is not bool
+            or value['policy_enforcement_verified'] is not False
+            or any(not _integer(value[k]) for k in ('calls','return_events','omitted_calls','unfinished_calls'))
+            or value['return_events']>value['calls'] or value['unfinished_calls']!=value['calls']-value['return_events']
+            or type(value['details']) is not list or len(value['details'])!=min(value['calls'],4)
+            or value['omitted_calls']!=value['calls']-len(value['details'])):return False
+    if value['dependency_verified']:
+        if not _hash(value['source_sha256']) or not _hash(value['body_code_sha256']):return False
+    elif value['source_sha256'] is not None or value['body_code_sha256'] is not None or value['calls']:return False
+    for index,row in enumerate(value['details'],1):
+        if (type(row) is not dict or set(row)!={'index','owned_model_path','trust_remote_code','return_observed','result_reference'}
+                or type(row['index']) is not int or row['index']!=index or type(row['owned_model_path']) is not bool
+                or row['trust_remote_code'] is not None and type(row['trust_remote_code']) is not bool
+                or type(row['return_observed']) is not bool or row['result_reference'] is not None and not _hash(row['result_reference'])
+                or not row['return_observed'] and row['result_reference'] is not None):return False
+    returns=sum(row['return_observed'] for row in value['details'])
+    return returns<=value['return_events'] and len(value['details'])-returns<=value['unfinished_calls']
+
+
 def sglang_reuse_b_derivation(value):
-    return value is None or (type(value) is dict and set(value) in (DERIVATION_FIELDS,DERIVATION_FIELDS|{'get_config_policy'})
+    return value is None or (type(value) is dict and set(value) in (DERIVATION_FIELDS,DERIVATION_FIELDS|{'get_config_policy'},DERIVATION_FIELDS|{'get_config_policy','parser_delegation'})
+        and ('parser_delegation' not in value or sglang_reuse_b_parser_delegation(value['parser_delegation']))
         and (value.get('get_config_policy') is None or type(value['get_config_policy']) is dict
             and set(value['get_config_policy'])=={'owned_model_path','trust_remote_code','model_config_parser'}
             and type(value['get_config_policy']['owned_model_path']) is bool
@@ -512,6 +535,11 @@ def parse_recording(raw, prepared):
                     or any(type(flags[k]) is not int or flags[k] not in ((0,1,2) if k == 'optimize' else (0,1))
                            for k in ('optimize','isolated','ignore_environment','no_site','no_user_site'))):
                 raise ValueError('SGLANG_SUPPLY_CONSUMPTION_INVALID')
+            if type(derivation) is dict and 'parser_delegation' in derivation:
+                delegation=derivation['parser_delegation']
+                if (prepared['assets']['guard_supply_sensor.py']['sha256']!='30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4'
+                        or delegation['dependency_verified'] and delegation['source_sha256']!=sources.get(sensor.HF_CONFIG)):
+                    raise ValueError('SGLANG_SUPPLY_PARSER_DELEGATION_SOURCE_INVALID')
             qualified = p['source_verified'] and module in ready
             op = p['operation']
             if p['phase'] == 'CALL':
@@ -550,7 +578,7 @@ def parse_recording(raw, prepared):
             model_fields = MODEL_FIELDS <= set(p)
             provenance_fields={'source_body_file_before','source_body_file_after'}
             provenance=provenance_fields<=set(p)
-            if provenance and (prepared['assets']['guard_supply_sensor.py']['sha256'] not in ('40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e')
+            if provenance and (prepared['assets']['guard_supply_sensor.py']['sha256'] not in ('40da92270c24914b547fb2eda1134d36724eeb90ed39f0bf54749bb8e2d3e219','53560a1c681874283616575bd1d1feaad325ad35239ccc750efa71c0be4044f2','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4')
                     or prepared['assets'].get('guard_source_provenance.py',{}).get('sha256')!=sensor.SOURCE_FILE_PROBE_SHA256):
                 raise ValueError('SGLANG_SUPPLY_SOURCE_FILE_PRODUCER_UNSUPPORTED')
             if (slot != 'supconsumption' or set(p) not in [fields|receipt|extra for fields in (WORKER_CONFIG_FIELDS,
@@ -618,7 +646,7 @@ def parse_recording(raw, prepared):
                 'source_callback_changed','inherited_inactive','already_attempted_or_in_progress','callback_return_unconfirmed')
             allowed_gaps=('dependency_collection_or_private_export_unconfirmed','inherited_dependency_collector_inactive',
                 'dependency_probe_callback_changed','dependency_probe_status_unverified')
-            if (prepared['assets']['guard_supply_sensor.py']['sha256']!='fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e'
+            if (prepared['assets']['guard_supply_sensor.py']['sha256'] not in ('fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e','30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4')
                     or slot!='supconsumption' or set(p)!=fields or p['point']!='ModelRunner.load_model'
                     or p['source_module']!=sensor.MODEL_RUNNER or not _integer(p['operation'],1)
                     or p['source_sha256']!=sources[sensor.MODEL_RUNNER] or not _hash(p['body_code_sha256'])

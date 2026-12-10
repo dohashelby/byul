@@ -59,7 +59,9 @@ def review_startup_native_response_report(store,report_ref,evidence_ref):
     correlation = correlate_startup_native(startup, native, request=strict_json(request, limit=128*1024),
                                            armed_raw=armed, prepared=cases)
     wire, _ = _original(store, evd, WIRE, 256*1024)
-    options = review_native_option_application(native, prepared=cases, wire_packet=strict_json(wire, limit=256*1024))
+    from .response_gateway_headers import evidence_headers
+    header_links=evidence_headers(store,evd,prepared=cases,wire_packet=strict_json(wire,limit=256*1024))
+    options = review_native_option_application(native, prepared=cases, wire_packet=strict_json(wire, limit=256*1024),header_links=header_links)
     return {**review,'schema':'guard-sglang-response-native-startup-report-supplement/1',
         'startup_original':{'name':a.name,'sha256':a.sha256},'startup_correlation':correlation,
         'option_application_review':options,

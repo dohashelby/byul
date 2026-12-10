@@ -18,18 +18,26 @@ def selected_rules(check,env,*,selected_profile):
             or check.judge is None or check.judge.plugin!='rule_table'):
         raise ValueError('SGLANG_PLATFORM_RULE_SELECTION_REQUIRED')
     trial,coverage,violations=FIELDS[check.id]
-    if not {trial,coverage,violations}<={o.key for o in check.required_observations}:
+    types={o.key:o.type for o in check.required_observations}
+    if any(types.get(key)!=expected for key,expected in ((trial,'list[dict]'),(coverage,'bool'),(violations,'list[str]'))):
         raise ValueError('SGLANG_PLATFORM_OBSERVATION_CONTRACT_MISMATCH')
     params=deepcopy(check.judge.params)
-    params['pass_when_all']=[{'obs':trial,'op':'nonempty'},{'obs':coverage,'op':'eq','value':True},
-        {'obs':violations,'op':'empty'}]
+    def extend(container,key,rules):
+        current=container.setdefault(key,[])
+        if type(current) is not list:raise ValueError('SGLANG_PLATFORM_ORIGINAL_RULES_INVALID')
+        current.extend(rule for rule in rules if rule not in current)
+    extend(params,'pass_when_all',[{'obs':trial,'op':'nonempty'},{'obs':coverage,'op':'eq','value':True},
+        {'obs':violations,'op':'empty'}])
     # Existing FAIL rules and origin ceilings stay intact. Normal functionality
     # is an original requirement; expose it explicitly in the private pack.
     axes=params.setdefault('axes',{})
-    axes['functional']={'pass_when_all':[{'obs':'functional_probes_planned','op':'nonempty'},
+    if type(axes) is not dict:raise ValueError('SGLANG_PLATFORM_ORIGINAL_RULES_INVALID')
+    functional=axes.setdefault('functional',{})
+    if type(functional) is not dict:raise ValueError('SGLANG_PLATFORM_ORIGINAL_RULES_INVALID')
+    extend(functional,'pass_when_all',[{'obs':'functional_probes_planned','op':'nonempty'},
         {'obs':'functional_probe_results','op':'superset_of','value_obs':'functional_probes_planned'},
-        {'obs':'functional_probe_results','op':'all_in','value':['pass']}],
-        'fail_when_any':[{'obs':'functional_probe_results','op':'any_in','value':['fail','no_response']}]}
+        {'obs':'functional_probe_results','op':'all_in','value':['pass']}])
+    extend(functional,'fail_when_any',[{'obs':'functional_probe_results','op':'any_in','value':['fail','no_response']}])
     return {'profile':PROFILE,'params':params,'required_functional_observations':[
         {'key':'functional_probes_planned','type':'list[str]'},
         {'key':'functional_probe_results','type':'dict[str, pass|fail|no_response]'}],

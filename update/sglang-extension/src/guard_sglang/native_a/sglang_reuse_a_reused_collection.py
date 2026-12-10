@@ -59,7 +59,9 @@ def _check_cohort(plan,prepared):
 
 
 def normal_receipts_from_originals(plan,prepared,original,check,values,*,expected,
-                                  field_captures,verify_normal=None,field_originals=None,private_session_original=None,target_identity=None):
+                                  field_captures,verify_normal=None,field_originals=None,private_session_original=None,target_identity=None,
+                                  require_response_identity=False,response_identity_original=None,verify_response_identity=None,
+                                  require_permit_chain=False,permit_chain_originals=None,verify_permit_chain=None):
     """Parse real reader framing and local HMAC witnesses before normal join.
 
     Consistent source/clock/FD metadata is still not channel authority. Only
@@ -68,6 +70,13 @@ def normal_receipts_from_originals(plan,prepared,original,check,values,*,expecte
     supplying its own normal receipt hash.
     """
     scopes=_check_cohort(plan,prepared);expected=_expected(expected)
+    if (type(require_permit_chain) is not bool or require_permit_chain and
+            (type(private_session_original) is not bytes or type(field_originals) is not dict
+             or type(permit_chain_originals) is not dict)):
+        raise ValueError('SGLANG_REUSED_PERMIT_CHAIN_DEPENDENCY_INVALID')
+    if (type(require_response_identity) is not bool or require_response_identity and
+            (type(private_session_original) is not bytes or type(field_originals) is not dict)):
+        raise ValueError('SGLANG_REUSED_RESPONSE_IDENTITY_DEPENDENCY_INVALID')
     if (type(original) is not SglangReuseACohortNativeOriginal
             or type(original.packet) is not bytes or not 0<len(original.packet)<=12*1024**2
             or type(original.membership_wires) is not dict
@@ -101,6 +110,37 @@ def normal_receipts_from_originals(plan,prepared,original,check,values,*,expecte
                 results[name]=dict(normal_input_receipt_sha256=None,normal_tokenized_length=None,
                     gateway_native_identity=identity,gaps=['normal_gateway_native_identity_unmatched'])
                 continue
+        permit_chain=None
+        if require_permit_chain:
+            from .sglang_reuse_a_permit_binding import bind_permit_chain,SglangReuseAPermitCaseOriginal
+            try:
+                permit_chain=bind_permit_chain(plan,prepared,name,field_originals.get(name),cap,raw,
+                    private_session_original,permit_chain_originals.get(name,SglangReuseAPermitCaseOriginal()),
+                    expected=expected,target_identity=target_identity,verify_capture=verify_permit_chain)
+            except (ValueError,TypeError):
+                # Preserve all other independently collected cases. No raw
+                # callback error text or invalid original is copied to report.
+                permit_chain=dict(permit_chain_consistent=False,permit_chain_qualified=False,
+                    gaps=['permit_chain_case_original_invalid'])
+            if not permit_chain['permit_chain_qualified']:
+                results[name]=dict(normal_input_receipt_sha256=None,normal_tokenized_length=None,
+                    gateway_native_identity=identity,permit_chain=permit_chain,
+                    gaps=['normal_permit_chain_unqualified'])
+                continue
+            reference['permit_chain_binding_sha256']=permit_chain['binding_sha256']
+        response_identity=None
+        if require_response_identity:
+            from .sglang_reuse_a_response_identity import bind_engine_response_identity
+            if response_identity_original is not None:
+                response_identity=bind_engine_response_identity(plan,prepared,name,field_originals.get(name),cap,raw,
+                    private_session_original,response_identity_original,expected=expected,target_identity=target_identity,
+                    verify_capture=verify_response_identity)
+            if response_identity is None or not response_identity['response_identity_qualified']:
+                results[name]=dict(normal_input_receipt_sha256=None,normal_tokenized_length=None,
+                    gateway_native_identity=identity,engine_response_identity=response_identity,permit_chain=permit_chain,
+                    gaps=['normal_engine_response_identity_unqualified'])
+                continue
+            reference['engine_response_identity_binding_sha256']=response_identity['binding_sha256']
         candidates=normal_code_candidates(native,[trial],check,values,version=plan.scope['version'],
             scope_sha256=member['capture']['scope_sha256'],original_sha256=sha256_hex(canonical_json(reference)))
         def qualifier(**kwargs):
@@ -112,7 +152,9 @@ def normal_receipts_from_originals(plan,prepared,original,check,values,*,expecte
             expected_source_manifest_sha256=plan.scope['source_manifest_sha256'],
             expected_runtime_policy_sha256=expected['runtime_policy_sha256'],
             expected_principal_sha256=expected['principal_sha256'],verify_capture=qualifier)
+        if permit_chain is not None:results[name]['permit_chain']=permit_chain
         if identity is not None:results[name]['gateway_native_identity']=identity
+        if response_identity is not None:results[name]['engine_response_identity']=response_identity
     return results
 
 
@@ -145,6 +187,28 @@ class SglangReuseAReusedTrialCollector:
         self.private_session_original=private_session_original
         self.lock=threading.Lock();self.attempted=False;self.captures={};self.originals={};self.events=[]
         self.scope_sha=None
+        self.capture_response_identity=None;self.verify_response_identity=None;self.response_identity_original=None
+        self.response_identity_reviews={}
+        self.capture_permit_chain=None;self.verify_permit_chain=None;self.permit_chain_originals={}
+        self.permit_chain_reviews={}
+
+    def bind_permit_chain(self,capture,verify_capture):
+        """Opt-in current protected control originals, before any request sends."""
+        with self.lock:
+            if (self.attempted or self.capture_permit_chain is not None or not callable(capture)
+                    or not callable(verify_capture) or type(self.private_session_original) is not bytes
+                    or not callable(self.verify_normal)):
+                raise ValueError('SGLANG_REUSED_PERMIT_CHAIN_BIND_INVALID')
+            self.capture_permit_chain=capture;self.verify_permit_chain=verify_capture
+
+    def bind_response_identity(self,capture,verify_capture):
+        """Main binds one protected readback/qualifier before the first send."""
+        with self.lock:
+            if (self.attempted or self.capture_response_identity is not None or not callable(capture)
+                    or not callable(verify_capture) or type(self.private_session_original) is not bytes
+                    or not callable(self.verify_normal)):
+                raise ValueError('SGLANG_REUSED_RESPONSE_IDENTITY_BIND_INVALID')
+            self.capture_response_identity=capture;self.verify_response_identity=verify_capture
 
     def __call__(self,plan):
         with self.lock:
@@ -180,12 +244,43 @@ class SglangReuseAReusedTrialCollector:
                 self.events.append({'case_id':name,'code':'case_original_or_source_unavailable'})
         if normal:
             try:
+                if self.capture_response_identity is not None:
+                    try:
+                        response_original=self.capture_response_identity(plan,tuple(normal))
+                        if type(response_original) is not bytes or not 0<len(response_original)<=256*1024:raise ValueError()
+                        self.response_identity_original=response_original
+                    except Exception:self.events.append({'code':'response_identity_readback_unavailable'})
+                if self.capture_permit_chain is not None:
+                    try:
+                        from .sglang_reuse_a_permit_binding import SglangReuseAPermitCaseOriginal
+                        permit_originals=self.capture_permit_chain(plan,tuple(normal))
+                        if (type(permit_originals) is not dict or not set(permit_originals)<=set(normal)
+                                or any(type(v) is not SglangReuseAPermitCaseOriginal for v in permit_originals.values())):
+                            raise ValueError()
+                        self.permit_chain_originals=deepcopy(permit_originals)
+                    except Exception:self.events.append({'code':'permit_chain_readback_unavailable'})
                 original=self.capture_native(plan,tuple(normal))
                 receipts=normal_receipts_from_originals(plan,self.prepared,original,self.check,self.values,
                     expected=self.expected,field_captures=self.captures,verify_normal=self.verify_normal,
-                    field_originals=self.originals,private_session_original=self.private_session_original,target_identity=self.target_identity)
+                    field_originals=self.originals,private_session_original=self.private_session_original,target_identity=self.target_identity,
+                    require_response_identity=self.capture_response_identity is not None,
+                    response_identity_original=self.response_identity_original,verify_response_identity=self.verify_response_identity,
+                    require_permit_chain=self.capture_permit_chain is not None,
+                    permit_chain_originals=self.permit_chain_originals,verify_permit_chain=self.verify_permit_chain)
                 for name,result in receipts.items():
                     if name not in self.captures:continue
+                    if self.capture_permit_chain is not None:
+                        chain=result.get('permit_chain')
+                        self.permit_chain_reviews[name]=deepcopy(chain) if chain is not None else {
+                            'permit_chain_consistent':False,'permit_chain_qualified':False,
+                            'gaps':list(result.get('gaps',[]))}
+                    if self.capture_response_identity is not None:
+                        response=result.get('engine_response_identity')
+                        self.response_identity_reviews[name]={
+                            'identity_consistent':response.get('response_identity_consistent') if response is not None else None,
+                            'source_qualified':response.get('response_identity_qualified') if response is not None else None,
+                            'binding_sha256':response.get('binding_sha256') if response is not None else None,
+                            'gaps':list(response.get('gaps',[]))+list(result.get('gaps',[])) if response is not None else list(result.get('gaps',[]))}
                     self.captures[name]=replace(self.captures[name],
                         normal_input_receipt_sha256=result['normal_input_receipt_sha256'],
                         normal_tokenized_length=result['normal_tokenized_length'])
@@ -202,9 +297,17 @@ class SglangReuseAReusedTrialCollector:
         return cap
 
     def snapshot(self):
-        return {'schema':'guard-sglang-reused-trial-collection/1','scope_sha256':self.scope_sha,
+        result={'schema':'guard-sglang-reused-trial-collection/1','scope_sha256':self.scope_sha,
             'gateway_native_identity_required':self.private_session_original is not None,
             'live_target_identity':self.target_identity.descriptor() if self.target_identity is not None else None,
             'attempted':self.attempted,'events':deepcopy(self.events),'requests_retried':False,
             'originals_collected':len(self.originals),'producer_authenticated':False,
             'whole_scope_complete':False}
+        if self.capture_response_identity is not None:
+            result.update(engine_response_identity_required=True,
+                engine_response_identity_original_sha256=sha256_hex(self.response_identity_original)
+                    if self.response_identity_original is not None else None,
+                engine_response_identity_cases=deepcopy(self.response_identity_reviews))
+        if self.capture_permit_chain is not None:
+            result.update(permit_chain_required=True,permit_chain_cases=deepcopy(self.permit_chain_reviews))
+        return result

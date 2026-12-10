@@ -10,7 +10,7 @@ from guard.store.packs import get_pack
 
 from .catalog import RELEASES
 from .field_preparation import prepared_scope
-from .obs09_chain import review_selected_chain
+from .obs09_chain import _archive_path, review_selected_chain
 
 _ARTIFACT = "obs09-archive-review.json"
 _REASON = "SGLANG_OBS09_ARCHIVE_PRODUCER_AUTHORITY_UNVERIFIED"
@@ -19,20 +19,26 @@ _REASON = "SGLANG_OBS09_ARCHIVE_PRODUCER_AUTHORITY_UNVERIFIED"
 def publish_archive(store, plan_ref, attempt_id, inputs, *, root):
     if type(inputs) is not dict or inputs.keys() != RELEASES.keys():
         raise ValueError("SGLANG_OBS09_ARCHIVE_RELEASE_PAIR_REQUIRED")
-    root = Path(root)
+    root = Path(root).resolve()
     reviews = {}
     for side in RELEASES:
         item = inputs[side]
-        if (type(item) is not dict or set(item) != {"target_sha256", "manifest", "manifest_sha256"}
-                or any(type(value) is not str or not value for value in item.values())):
+        fields = {"target_sha256", "manifest", "manifest_sha256"}
+        if (type(item) is not dict or not fields <= item.keys() <= fields | {"native_original"}
+                or any(type(item[key]) is not str or not item[key] for key in fields)):
             raise ValueError("SGLANG_OBS09_ARCHIVE_INPUT_INVALID")
         plan, _, env = prepared_scope(store, plan_ref, side, ("OBS-09",))
         if {candidate.check_id for candidate in plan.items if candidate.selected} != {"OBS-09"}:
             raise ValueError("SGLANG_OBS09_ARCHIVE_DEDICATED_PLAN_REQUIRED")
-        reviews[Side(side)] = (env, review_selected_chain(
+        review = review_selected_chain(
             store, plan_ref, side, attempt_id, item["target_sha256"],
-            root / item["manifest"], item["manifest_sha256"],
-        ))
+            _archive_path(root, item["manifest"]), item["manifest_sha256"],
+        )
+        if "native_original" in item:
+            review["native_original"] = _review_native_original(
+                store, plan_ref, side, attempt_id, item["target_sha256"], root, item["native_original"],
+            )
+        reviews[Side(side)] = (env, review)
     pack = get_pack(store, plan.inputs.pack)
     with execution_lock(store.root, plan.id):
         existing = store.find_latest("EVD", lambda evd: evd.plan == plan_ref
@@ -58,6 +64,28 @@ def publish_archive(store, plan_ref, attempt_id, inputs, *, root):
             "evidence": [item.ref().model_dump(mode="json") for item in evidence],
             "results": [item.ref().model_dump(mode="json") for item in judged],
             "new_live_execution": False, "whole_scope_complete": False}
+
+
+def _review_native_original(store, plan_ref, side, attempt_id, target_sha256, root, original):
+    from .log_native_pod import replay_selected_log_original
+
+    fields = {"directory", "binding_sha256", "manifest_sha256"}
+    if (type(original) is not dict or original.keys() != fields
+            or any(type(value) is not str or not value for value in original.values())):
+        raise ValueError("SGLANG_OBS09_NATIVE_ARCHIVE_INPUT_INVALID")
+    projection = replay_selected_log_original(
+        store, plan_ref, side, _archive_path(root, original["directory"]), attempt_id=attempt_id,
+        target_sha256=target_sha256, binding_sha256=original["binding_sha256"],
+        manifest_sha256=original["manifest_sha256"],
+    )
+    return {
+        "manifest_sha256": projection["native_original_manifest_sha256"],
+        "binding_sha256": original["binding_sha256"],
+        "native_collection_usable": projection["native_collection_usable"],
+        "gaps": projection["gaps"],
+        "same_event_correlation_verified": False,
+        "producer_authenticated": False,
+    }
 
 
 def _archive_evidence(store, plan, attempt_id, reviews, existing, check):

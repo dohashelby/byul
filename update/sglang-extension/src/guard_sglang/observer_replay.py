@@ -174,7 +174,10 @@ class SavedObserverExecutor:
             from .native_b.historical_cause import historical_startup_cause_evidence_inputs
 
             projected = historical_startup_cause_evidence_inputs(envelope, config=selected, receipt=receipt)
-            return projected, projected["review"]["historical_collection"]["collection_usable"]
+            historical = projected["review"]["historical_collection"]
+            # Keep the archived exit artifact's facts contract while Guard consumes
+            # the richer cause-aware observations and their original gaps.
+            return {**projected, "facts": historical["facts"]}, historical["collection_usable"]
         reviewed = startup_exit_collection_contract(selected, receipt)["project"](envelope)
         return reviewed, reviewed["collection_usable"]
 

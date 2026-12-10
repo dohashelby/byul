@@ -42,6 +42,15 @@ def review_sampling_required_conditions(plan,review,*,expected):
     cohort_ok=(type(trials) is list and len(by_id)==len(trials)==len(plan.cases)
         and set(by_id)==set(plan.cases) and all(valid_row(n,r) for n,r in by_id.items()) and context_ok)
     condition('exact_case_source_actor_policy_response_cohort',cohort_ok,['all planned current qualified case originals without collection errors'])
+    from .sglang_reuse_a_sampling_identity import sampling_case_identity_bound
+    native_identity_cases=[name for name,case in plan.cases.items()
+        if case['role'] in {'normal','boundary','parallel-normal','normal-after'}
+            and by_id.get(name,{}).get('normal_completed') is True
+        or by_id.get(name,{}).get('native_rejection_verified') is True]
+    missing_identity=[name for name in native_identity_cases
+        if not sampling_case_identity_bound(plan,review,name,by_id.get(name,{}),expected=expected)]
+    condition('gateway_native_request_identity',bool(native_identity_cases) and not missing_identity,
+        missing_identity or ([] if native_identity_cases else ['native identity original cases unobserved']))
     route_conflicts=[]
     for name,case in plan.cases.items():
         option=case['option']
@@ -56,7 +65,7 @@ def review_sampling_required_conditions(plan,review,*,expected):
         ['explicit source-bound selected strict max_n=1 count and combination profile'])
     normals=review.get('normal_source_consumption',{});normals=normals if type(normals) is dict else {}
     normal_ids=[n for n,c in plan.cases.items() if c['role'] in {'normal','boundary','parallel-normal','normal-after'}]
-    missing_normal=[];missing_count=[]
+    missing_normal=[];missing_count=[];missing_invocations=[]
     for name in normal_ids:
         row=by_id.get(name,{});native=normals.get(name,{})
         accounting=native.get('sampling_invocation_accounting')
@@ -66,6 +75,22 @@ def review_sampling_required_conditions(plan,review,*,expected):
         except ValueError:result['sampling_invocation_observations'][name]=None
         else:
             result['sampling_invocation_observations'][name]=deepcopy(accounting)
+        accepted=result['sampling_invocation_observations'][name]
+        native_review=review.get('native')
+        native_cases=native_review.get('cases') if type(native_review) is dict else None
+        native_case=native_cases.get(name) if type(native_cases) is dict else None
+        # Keep actual total/coverage unknown. This condition checks the
+        # already observed calls, their constructor and exact native case;
+        # an empty/missing list is never successful attribution.
+        calls_ok=(type(accepted) is dict and type(native_case) is dict
+            and valid_row(name,row) and binding_ok
+            and accepted['scope_sha256']==native_case.get('scope_sha256')
+            and accepted['native_request_hmac_sha256']==native_case.get('native_request_hmac_sha256')
+            and type(accepted['completed_sampler_observations']) is int
+            and accepted['completed_sampler_observations']>0
+            and accepted['constructor_bound_sampler_observations']==accepted['completed_sampler_observations']
+            and accepted['unreturned_sampler_observations']==0 and not accepted['gaps'])
+        if not calls_ok:missing_invocations.append(name)
         if row.get('rejected_before_relay') is True and plan.cases[name]['role']=='boundary':
             result['policy_restricted_boundaries'].append(dict(case_id=name,option=plan.cases[name]['option'],
                 reason='selected_in_range_vector_not_admitted_by_current_route_policy',
@@ -91,6 +116,7 @@ def review_sampling_required_conditions(plan,review,*,expected):
                         result['verified_boundary_violations'].append(dict(case_id=name,**violation))
     condition('normal_boundary_combination_normalized_to_runner_path',bool(normal_ids) and not missing_normal,missing_normal)
     condition('actual_native_request_count',bool(normal_ids) and not missing_count,missing_count)
+    condition('observed_sampler_invocation_attribution',bool(normal_ids) and not missing_invocations,missing_invocations)
     invalid=[n for n,c in plan.cases.items() if c['role'] in {'single-invalid','count-invalid'}]
     missing_rejection=[n for n in invalid if not (by_id.get(n,{}).get('qualified') is True
         and by_id[n].get('status') in plan.values['rejection_codes']

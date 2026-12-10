@@ -4,7 +4,7 @@ from guard.models import canonical_json,sha256_hex
 from . import supply,sensor
 from .supply_analysis import _bound,_version
 
-SOURCE_SENSORS=frozenset({'fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e'})
+SOURCE_SENSORS=frozenset({'30924db58a4e06c13911d4ee4fc5fc1099041d0bd881e2e698f704dbd81b9fe4','fc78e83e2b2b5ec20c676f3fc8f072ca222c4d3508158da359d28b0497f0305e'})
 
 
 def review_dependency_diagnostics(capture,receipt,*,environment_ref,target_sha256):

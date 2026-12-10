@@ -400,6 +400,22 @@ def sglang_reuse_b_profile_parent_correspondence(capture, reader_capture, target
         'constructor_count':eligible,'joined_constructor_count':len(rows),'whole_scope_complete':False,
         'native_producer_registered':False,'gpu_completion_verified':False}
 
+def config_parser_delegation(call):
+    """Existing exact parser child return correspondence, not authorization."""
+    derivation=call.get('config_derivation') or {};data=derivation.get('parser_delegation')
+    policy=derivation.get('get_config_policy');details=data['details'] if data is not None else []
+    observed=bool(call['source_pair_verified'] and call['actual_body_execution_observed'] and call['phase']=='RETURN'
+        and derivation.get('dependencies_verified') is True and data is not None and data['dependency_verified']
+        and data['calls']==data['return_events']==1 and not data['omitted_calls'] and not data['unfinished_calls']
+        and policy is not None and policy['owned_model_path'] and type(policy['trust_remote_code']) is bool
+        and details[0]['owned_model_path'] and details[0]['trust_remote_code'] is policy['trust_remote_code']
+        and details[0]['return_observed'] and details[0]['result_reference'] is not None
+        and details[0]['result_reference']==derivation.get('get_config_result_reference'))
+    return {'schema':'guard-sglang-config-parser-delegation/1','input_policy':deepcopy(policy),
+        'parser_body':deepcopy(data),'same_getter_parser_input_and_return_observed':observed,
+        'actual_import_authorization_verified':False,'policy_enforcement_verified':False,'whole_scope_complete':False}
+
+
 def _config_derived_lineages(summary,call,reference_matches,startup_links,recording_sha256,*,approved_config):
     """Exact getter/copy/object lineage; optional approval filter is explicit.
 
@@ -437,6 +453,7 @@ def _config_derived_lineages(summary,call,reference_matches,startup_links,record
                         'cached_base_reference':derivation['deepcopy_input_reference'],
                         'assigned_hf_config_reference':derivation['assigned_hf_config_reference'],
                         'approved_getter_policy':(origins[0].get('config_derivation') or {}).get('get_config_policy'),
+                        'approved_getter_parser_delegation':config_parser_delegation(origins[0]),
                         'worker_config_fields_before':worker['config_fields_before'],
                         'worker_config_fields_after':worker['config_fields_after'],
                         'model_constructor_field_consumption':sglang_reuse_b_model_field_correspondence(
@@ -473,6 +490,7 @@ def sglang_reuse_b_analyze_consumption(capture, target_sha256, *, environment_re
                 'source_sha256': call['source_sha256'], 'body_code_sha256': call['body_code_sha256'],
                 'actual_source_body_execution_observed': True, 'python_flags': call['python_flags'],
                 'gpu_completion_verified': False, 'dynamic_import_enforcement_verified': False}
+            if call['point']=='ModelConfig.__init__':item['config_parser_delegation']=config_parser_delegation(call)
             if check_id == 'SUP-05':
                 file = call['file_after']
                 item.update(config_file_identity=file,

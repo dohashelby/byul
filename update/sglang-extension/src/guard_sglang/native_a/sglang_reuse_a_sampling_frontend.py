@@ -48,6 +48,94 @@ def sampling_scalar_snapshot(owner,fields,*,normalization_tokenizer_present=None
         auxiliary_sampling=auxiliary_snapshot(owner,fields,normalization_tokenizer_present=normalization_tokenizer_present))
 
 
+def input_validation_snapshot(owner,obj,input_ids,fields):
+    """Existing plain metadata only; no properties, token values or defaults."""
+    def scalar(found,value,kind):
+        if not found:return dict(kind='missing',value=None)
+        if value is None:return dict(kind='none',value=None)
+        if type(value) is kind and (kind is bool or 0<=value<2**31):return dict(kind='bool' if kind is bool else 'int',value=value)
+        return dict(kind='unobserved',value=None)
+    limits={}
+    for name in ('context_len','num_reserved_tokens','allow_auto_truncate','validate_total_tokens'):
+        found,value=_read(owner,name,fields)
+        limits[name]=scalar(found,value,bool if name in {'allow_auto_truncate','validate_total_tokens'} else int)
+    found,params=_read(obj,'sampling_params',fields,allow_slots=True)
+    has_new=found and type(params) is dict and 'max_new_tokens' in params
+    count=len(input_ids) if type(input_ids) is list else None
+    return dict(schema='guard-sglang-input-validation-snapshot/1',limits=limits,
+        input=dict(kind='list' if type(input_ids) is list else 'none' if input_ids is None else 'unobserved',
+            tokens=count if type(count) is int and count<2**31 else None),
+        max_new_tokens=scalar(has_new,params['max_new_tokens'] if has_new else None,int))
+
+
+def valid_input_validation_snapshot(value):
+    if (type(value) is not dict or set(value)!={'schema','limits','input','max_new_tokens'}
+            or value['schema']!='guard-sglang-input-validation-snapshot/1'
+            or type(value['limits']) is not dict or set(value['limits'])!={'context_len','num_reserved_tokens',
+                'allow_auto_truncate','validate_total_tokens'}):return False
+    def valid(v,kind):
+        if type(v) is not dict or set(v)!={'kind','value'} or type(v['kind']) is not str:return False
+        if v['kind'] in {'missing','none','unobserved'}:return v['value'] is None
+        return v['kind']==('bool' if kind is bool else 'int') and type(v['value']) is kind and (kind is bool or 0<=v['value']<2**31)
+    for name,v in value['limits'].items():
+        if not valid(v,bool if name in {'allow_auto_truncate','validate_total_tokens'} else int):return False
+    inp=value['input']
+    return (type(inp) is dict and set(inp)=={'kind','tokens'} and type(inp['kind']) is str and inp['kind'] in {'list','none','unobserved'}
+        and (type(inp['tokens']) is int and 0<=inp['tokens']<2**31 if inp['kind']=='list' else inp['tokens'] is None)
+        and valid(value['max_new_tokens'],int))
+
+
+def review_input_validation_events(events,*,version,scopes):
+    """Closed metadata pairs only; settings/RETURN do not prove enforcement."""
+    from .sglang_reuse_a_sampling_error_site import valid_error_site
+    if (type(events) is not list or len(events)>256 or type(scopes) is not dict or not scopes
+            or any(type(s) is not dict or not _hash(s.get('context_sha256')) for s in scopes.values())):
+        raise ValueError('SGLANG_INPUT_VALIDATION_EVENT_SET_INVALID')
+    selected={sha256_hex(canonical_json(s)):s for s in scopes.values()}
+    pin=_input_release(version)['sources'][TOKENIZER.replace('.','/')+'.py'];opened={};pairs=[]
+    fields={'schema','version','point','module','source_sha256','code_sha256','source_receipt_sha256','scope_sha256',
+        'context','operation_sha256','asgi_request_hmac_sha256','asgi_invocation_hmac_sha256','native_request_hmac_sha256',
+        'owner_object_hmac_sha256','request_object_hmac_sha256','producer_authenticated','token_values_observed',
+        'whole_scope_complete','phase','monotonic_ns','asgi_context_active','state','error_site'}
+    digests={k for k in fields if k.endswith('_sha256')}
+    for row in events:
+        if (type(row) is not dict or set(row)!=fields or row['schema']!='guard-sglang-input-validation-call/1'
+                or row['version']!=version or row['point']!='TokenizerManager._validate_one_request' or row['module']!=TOKENIZER
+                or row['source_sha256']!=pin['sha256'] or any(not _hash(row[k]) for k in digests)
+                or not _context(row['context']) or row['scope_sha256'] not in selected
+                or row['context'] is None or sha256_hex(canonical_json(row['context']))!=selected[row['scope_sha256']]['context_sha256']
+                or type(row['monotonic_ns']) is not int
+                or not selected[row['scope_sha256']]['window_ns']['start_ns']<=row['monotonic_ns']<=selected[row['scope_sha256']]['window_ns']['end_ns']
+                or type(row['asgi_context_active']) is not bool or type(row['phase']) is not str or row['phase'] not in {'CALL','RETURN','RAISE'}
+                or any(row[k] is not False for k in ('producer_authenticated','token_values_observed','whole_scope_complete'))
+                or not valid_input_validation_snapshot(row['state'])
+                or (not (type(row['error_site']) is dict and type(row['error_site'].get('kind')) is str
+                    and valid_error_site(row['error_site'])) if row['phase']=='RAISE' else row['error_site'] is not None)):
+            raise ValueError('SGLANG_INPUT_VALIDATION_EVENT_INVALID')
+        operation=row['operation_sha256']
+        if row['phase']=='CALL':
+            if operation in opened or not row['asgi_context_active']:raise ValueError('SGLANG_INPUT_VALIDATION_OPERATION_INVALID')
+            opened[operation]=[row,None]
+        else:
+            prior=opened.get(operation)
+            changes={'phase','monotonic_ns','asgi_context_active','state','error_site'}
+            if (prior is None or prior[1] is not None or row['monotonic_ns']<prior[0]['monotonic_ns']
+                    or any(row[k]!=prior[0][k] for k in fields-changes)):
+                raise ValueError('SGLANG_INPUT_VALIDATION_RETURN_INVALID')
+            prior[1]=row;before=prior[0];limits=before['state']['limits']
+            observed=(limits['context_len']['kind']=='int' and limits['context_len']['value']>0
+                and limits['num_reserved_tokens']['kind']=='int'
+                and all(limits[k]['kind']=='bool' for k in ('allow_auto_truncate','validate_total_tokens')))
+            pairs.append(dict(call=before,returned=row,owner_settings_observed=observed,
+                settings_unchanged=limits==row['state']['limits'],asgi_active_through_call=row['asgi_context_active'],
+                original_value_error_raise_observed=row['phase']=='RAISE' and row['error_site']['original_raise_instruction_observed'],
+                settings_read_by_validation_body_verified=False,
+                actual_limit_enforcement_verified=False,token_values_verified=False,worker_consumption_verified=False))
+    return dict(schema='guard-sglang-input-validation-review/1',pairs=pairs,
+        incomplete_calls=sum(p[1] is None for p in opened.values()),event_bound_reached=len(events)>=256,
+        producer_authenticated=False,current_target_and_source_qualified=False,whole_scope_complete=False)
+
+
 class SglangReuseASamplingFrontend:
     def __init__(self,version,*,membership,request_context,source_modules,fields,object_fingerprint,
                  context_provider,exported,emit,code_digest,source_receipt_sha256,max_events=256):
@@ -154,6 +242,59 @@ class SglangReuseASamplingFrontend:
                 source_module=IO,source_sha256=info['source_sha256'],
                 observed_monotonic_ns=time.monotonic_ns(),snapshot=request_count_snapshot(obj,self.fields))
         except BaseException:return None
+
+    def wrap_input_validation(self,wrapped,original):
+        """Enclose the existing input wrapper, without replacing its source body.
+
+        The interval encloses SG_INPUT_CALL; it is not a new Python body/device
+        completion event. Exceptions and return identity remain untouched.
+        """
+        if (type(original) is not types.FunctionType or not callable(wrapped)
+                or original.__code__.co_qualname!='TokenizerManager._validate_one_request'):
+            raise ValueError('SGLANG_INPUT_VALIDATION_SOURCE_POINT_INVALID')
+        pin=self.input['sources'][TOKENIZER.replace('.','/')+'.py'];digest=self.digest(original.__code__)
+        @functools.wraps(wrapped)
+        def observed(*args,**kwargs):
+            metadata=None;selected=None;owner=obj=ids=None
+            try:
+                selected=self._selected();owner=args[0] if args else kwargs.get('self')
+                obj=args[1] if len(args)>1 else kwargs.get('obj');ids=args[2] if len(args)>2 else kwargs.get('input_ids')
+                info=self.modules.get(TOKENIZER)
+                if (selected is not None and type(owner) is self.exported(TOKENIZER,'TokenizerManager')
+                        and any(type(obj) is self.exported(IO,name) for name in ('GenerateReqInput','EmbeddingReqInput'))
+                        and type(info) is dict and info.get('source_sha256')==pin['sha256'] and _hash(info.get('code_sha256'))):
+                    found,rid=_read(obj,'rid',self.fields,allow_slots=True)
+                    if found and type(rid) is str and 0<len(rid)<=512:
+                        request,member,context=selected
+                        metadata=dict(schema='guard-sglang-input-validation-call/1',version=self.version,
+                            point='TokenizerManager._validate_one_request',module=TOKENIZER,
+                            source_sha256=pin['sha256'],code_sha256=digest,source_receipt_sha256=self.receipt,
+                            scope_sha256=member.scope_sha256,context=context,operation_sha256=sha256_hex(os.urandom(32)),
+                            asgi_request_hmac_sha256=request['request'],asgi_invocation_hmac_sha256=request['invocation'],
+                            native_request_hmac_sha256=native_fingerprint(member.key,'native-request',rid),
+                            owner_object_hmac_sha256=self.object_id(owner),request_object_hmac_sha256=self.object_id(obj),
+                            producer_authenticated=False,token_values_observed=False,whole_scope_complete=False)
+                        self._write('INPUT_VALIDATE',{**metadata,'phase':'CALL','monotonic_ns':time.monotonic_ns(),
+                            'asgi_context_active':True,'state':input_validation_snapshot(owner,obj,ids,self.fields),'error_site':None})
+            except BaseException:metadata=None
+            try:result=wrapped(*args,**kwargs)
+            except BaseException as error:
+                if metadata is not None:
+                    try:
+                        from .sglang_reuse_a_sampling_error_site import value_error_site
+                        self._write('INPUT_VALIDATE',{**metadata,'phase':'RAISE','monotonic_ns':time.monotonic_ns(),
+                            'asgi_context_active':selected[0].get('closed') is False,
+                            'state':input_validation_snapshot(owner,obj,ids,self.fields),
+                            'error_site':value_error_site(error,original.__code__)})
+                    except BaseException:pass
+                raise
+            if metadata is not None:
+                try:self._write('INPUT_VALIDATE',{**metadata,'phase':'RETURN','monotonic_ns':time.monotonic_ns(),
+                    'asgi_context_active':selected[0].get('closed') is False,
+                    'state':input_validation_snapshot(owner,obj,ids,self.fields),'error_site':None})
+                except BaseException:pass
+            return result
+        return observed
 
     def dto_return(self,result,original,*,request_count=None):
         """After actual parent _create_tokenized_object RETURN, before native SEND."""

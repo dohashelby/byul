@@ -159,9 +159,12 @@ class SglangReuseASamplingPhasedExecutor:
     """
     name='sampling_validation'
     version='0.1.0+sglang-owned-two-phase-sampling'
-    def __init__(self,*,expected,provide_phase,activate,seal):
+    def __init__(self,*,expected,provide_phase,activate,seal,selected_version=None):
         if not all(callable(v) for v in (provide_phase,activate,seal)):
             raise ValueError('SGLANG_SAMPLING_PHASE_CALLBACK_REQUIRED')
+        if selected_version is not None and (type(selected_version) is not str or selected_version not in {'0.5.22','0.5.23'}):
+            raise ValueError('SGLANG_SAMPLING_PHASE_EXECUTOR_SCOPE_INVALID')
+        self.selected_version=selected_version
         self.expected=_expected(expected);self.provide=provide_phase;self.activate=activate;self.seal=seal
         self.lock=threading.Lock();self.attempted=False
 
@@ -171,7 +174,8 @@ class SglangReuseASamplingPhasedExecutor:
         with self.lock:
             if self.attempted:raise ValueError('SGLANG_SAMPLING_PHASE_ALREADY_ATTEMPTED')
             self.attempted=True
-        if check.id!='REQ-10' or check.executor!=self.name or env.engine.name!='sglang':
+        if (check.id!='REQ-10' or check.executor!=self.name or env.engine.name!='sglang'
+                or self.selected_version is not None and env.engine.version!=self.selected_version):
             raise ValueError('SGLANG_SAMPLING_PHASE_EXECUTOR_SCOPE_INVALID')
         root=Path(workdir);root.mkdir(parents=True,exist_ok=True);started=utcnow()
         drafts=[];plans=[];reviews=[];lifecycle=[];error=None;cleanup_errors=[];previous_seal=None
@@ -259,3 +263,18 @@ class SglangReuseASamplingPhasedExecutor:
                 phase_lifecycle_sha256=sha256_hex(canonical_json(lifecycle)),review_sha256=sha256_hex(canonical_json(report)),
                 native_slot_cap_per_phase=16,requests_sent_by_this_coordinator=False),
             abort_reason=error,cleanup_errors=cleanup_errors,started_at=started,finished_at=utcnow())
+
+
+def factory(executor,config,*,version):
+    """Explicit trusted callback configuration, no JSON callback discovery.
+
+    Main's SGLang-only provider may whitelist this implementation. It must
+    supply actual protected phase installers/sealers and current collectors;
+    this selector itself installs nothing and grants no source/field authority.
+    """
+    key='sglang_owned_sampling_phases'
+    if (executor!='sampling_validation' or type(version) is not str or version not in {'0.5.22','0.5.23'}
+            or type(config) is not dict or set(config)!={key} or type(config[key]) is not dict
+            or set(config[key])!={'expected','provide_phase','activate','seal'}):
+        raise ValueError('SGLANG_SAMPLING_PHASE_FACTORY_CONFIGURATION_INVALID')
+    return SglangReuseASamplingPhasedExecutor(**config[key],selected_version=version)

@@ -4,6 +4,7 @@ import json
 import re
 
 from guard.runtime.bounded import strict_json
+from guard.models import canonical_json as _cohort_canonical,sha256_hex as _cohort_hash
 from . import sglang_reuse_a_identity_sensor as sensor
 from .sglang_reuse_a_identity_preparation import validate_session
 from .sglang_reuse_a_identity_preparation import source_profile
@@ -31,6 +32,9 @@ def canonical(row):
 
 def parse_recording(raw, prepared):
     validate_session(prepared)
+    cohort=prepared.get('cohort_selection_scopes')
+    selections={_cohort_hash(_cohort_canonical(value)):value for value in (cohort or {}).values()}
+    observed_scopes=set();observed_requests=set()
     flow_enabled = prepared.get('native_flow_enabled') is True
     scheduler_enabled = prepared.get('native_scheduler_flow_enabled') is True
     release = source_profile(prepared['version'])
@@ -109,7 +113,9 @@ def parse_recording(raw, prepared):
         elif event == 'SG_IDENTITY_ASGI':
             attempt_key = 'asgi_attempt_hmac_sha256'
             status_phase = p.get('phase') == 'RESPONSE_START_SEND_RETURN'
-            if (set(p) - {attempt_key, 'http_status'} != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
+            scope_key='selection_scope_sha256'
+            extra={scope_key} if cohort is not None and p.get('phase')=='APP_ENTER' else set()
+            if (set(p) - {attempt_key, 'http_status'} - extra != {'phase', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
                     'more_body', 'output_delivery_verified'} or type(p['phase']) is not str
                     or status_phase and (prepared['slot'] not in {'lif10', 'lif12', 'req12'}
                         or type(p.get('http_status')) is not int or not 100 <= p['http_status'] <= 599)
@@ -125,6 +131,16 @@ def parse_recording(raw, prepared):
                 raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_INVALID')
             invocation = p['asgi_invocation_hmac_sha256']
             if p['phase'] == 'APP_ENTER':
+                if cohort is not None:
+                    selected=selections.get(p.get(scope_key)) if _hash(p.get(scope_key)) else None
+                    if (selected is None or p[scope_key] in observed_scopes
+                            or not _hash(p['asgi_request_hmac_sha256']) or p['asgi_request_hmac_sha256'] in observed_requests):
+                        raise ValueError('SGLANG_IDENTITY_COHORT_SCOPE_UNMATCHED')
+                    if _cohort_hash(_cohort_canonical(context))!=selected['context_sha256']:
+                        raise ValueError('SGLANG_IDENTITY_COHORT_CONTEXT_UNMATCHED')
+                    if not selected['window_ns']['start_ns']<=timestamp<=selected['window_ns']['end_ns']:
+                        raise ValueError('SGLANG_IDENTITY_COHORT_WINDOW_UNMATCHED')
+                    observed_scopes.add(p[scope_key]);observed_requests.add(p['asgi_request_hmac_sha256'])
                 if invocation in invocations:
                     raise ValueError('SGLANG_REQUEST_IDENTITY_ASGI_SEQUENCE_INVALID')
                 invocations[invocation] = {'request': p['asgi_request_hmac_sha256'], 'closed': False,
@@ -358,4 +374,8 @@ def parse_recording(raw, prepared):
     # This private parser's preparation/asset closure is distinct from legacy
     # host adapters; do not make an old common schema silently accept it.
     summary['schema']='guard-sglang-owned-a-request-identity-summary/1'
+    if cohort is not None:
+        if asgi and observed_scopes!=set(selections):gaps.add('selected_identity_cohort_asgi_unobserved')
+        summary.update(cohort_observed_scope_sha256=sorted(observed_scopes),
+            cohort_prepared_sha256=_cohort_hash(_cohort_canonical(prepared)),gaps=sorted(gaps))
     return rows, summary

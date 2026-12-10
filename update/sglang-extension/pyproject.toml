@@ -16,3 +16,5 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/guard_sglang"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]

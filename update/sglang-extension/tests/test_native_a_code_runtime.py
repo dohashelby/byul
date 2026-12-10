@@ -14,11 +14,13 @@ from test_native_a_sampling_trials import source_files
 from test_native_a_field_inputs import check,values
 
 
-def specimen(tmp_path,version='0.5.23'):
+def specimen(tmp_path,version='0.5.23',*,gateway_image=None,scope_updates=None):
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.gateway.validator import validate_request
+    from guard_sglang.native_a.sglang_reuse_a_gateway_image_sources import IMAGE_CATALOG_SHA256
+    catalog=IMAGE_CATALOG_SHA256 if gateway_image is not None else GATEWAY_CATALOG_SHA256
     plan,config,env,events,originals,caps=setup(tmp_path,version,
-        scope_updates={'gateway_source_sha256':GATEWAY_CATALOG_SHA256})
+        scope_updates={**(scope_updates or {}),'gateway_source_sha256':catalog})
     root=Path(__file__).resolve().parents[3]
     document=json.loads((root/'runtime/examples/mvp/policy-v1.2-default-sampling.json').read_bytes())
     document.update(allowed_models=['owned-model'],target_id='EXAMPLE-target')
@@ -31,14 +33,15 @@ def specimen(tmp_path,version='0.5.23'):
         for row in rows:row['policy']['sha256']=state.sha256
         originals[name]=b'\n'.join(canonical_json(row) for row in rows)
         caps[name]=replace(caps[name],case_binding_sha256=case_binding(plan,name,expected),
-            journal_sha256=sha256_hex(originals[name]),gateway_source_sha256=GATEWAY_CATALOG_SHA256)
+            journal_sha256=sha256_hex(originals[name]),gateway_source_sha256=catalog)
     called=[]
     def validator(body):
         called.append(sha256_hex(canonical_json(body)))
         return validate_request(canonical_json(body),'application/json',state,request_kind='chat')
     def prepare(actual):
-        return prepare_code_runtime_probe(actual,policy_original=raw,installed_gateway_files=source_files(),
-            policy_validator=validator,expected=expected)
+        return prepare_code_runtime_probe(actual,policy_original=raw,
+            installed_gateway_files=source_files(gateway_image=gateway_image,version=version),
+            policy_validator=validator,expected=expected,gateway_image=gateway_image)
     return plan,config,env,events,raw,validator,prepare,called
 
 

@@ -510,9 +510,16 @@ def test_unknown_observation_total_stays_unknown(live_client, fake):
     assert window["total"] is None and window["truncated"] is None
 
 
-def test_malformed_gateway_summary_returns_typed_platform_error(live_client, fake, monkeypatch):
+@pytest.mark.parametrize("response_body", [
+    {"counts": {"ALLOWED": {"value": "private diagnostic"}}, "total": 1},
+    {},
+    {"counts": {"ALLOWED": True}, "total": 1},
+    {"counts": {"ALLOWED": 3.5}, "total": 3},
+    {"counts": {"ALLOWED": 0}, "total": -1},
+])
+def test_malformed_gateway_summary_returns_typed_platform_error(live_client, fake, monkeypatch, response_body):
     data = dict(fake.endpoints)
-    data["summary"] = {"counts": {"ALLOWED": {"value": "private diagnostic"}}}
+    data["summary"] = response_body
     monkeypatch.setattr(fake, "endpoints", data)
     response = live_client.get("/api/runtime/summary")
     assert response.status_code == 502

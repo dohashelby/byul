@@ -1750,13 +1750,13 @@ class LiveRuntimeSource:
 
     def summary(self) -> Summary:
         data = self._get("/api/summary")
-        try:
-            raw = data.get("counts", {})
-            counts = {outcome: int(raw.get(result, 0)) for result, outcome in SUMMARY_RESULT_TO_OUTCOME.items()}
-            counts["unknown"] = int(data.get("incomplete", 0))
-            total = int(data.get("total", sum(counts.values())))
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            raise RuntimeInvalidResponse("invalid request summary") from None
+        if not isinstance(data, dict) or not isinstance(raw := data.get("counts"), dict):
+            raise RuntimeInvalidResponse("invalid request summary")
+        counts = {outcome: raw.get(result, 0) for result, outcome in SUMMARY_RESULT_TO_OUTCOME.items()}
+        counts["unknown"] = data.get("incomplete", 0)
+        total = data.get("total")
+        if any(type(value) is not int or value < 0 for value in (*counts.values(), total)):
+            raise RuntimeInvalidResponse("invalid request summary counts")
         corrupt = data.get("corrupt_lines")
         corrupt_total = sum(v for v in corrupt.values() if isinstance(v, int)) if isinstance(corrupt, dict) else None
         return Summary(

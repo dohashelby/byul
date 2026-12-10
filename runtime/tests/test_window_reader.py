@@ -14,6 +14,21 @@ def _iso(base: datetime, offset_s: float) -> str:
 
 
 class WindowReaderTests(unittest.TestCase):
+    def test_audit_reader_merges_pid_streams_in_timestamp_order(self):
+        from serving_runtime.observation.window_reader import read_engine_audit_window
+
+        base = datetime(2026, 12, 11, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for pid, offsets in ((1, (1, 3)), (2, (0, 2))):
+                rows = ({"wall": _iso(base, offset), "ordinal": offset} for offset in offsets)
+                (root / f"engine_audit.core.pid{pid}.jsonl").write_text(
+                    "".join(json.dumps(row) + "\n" for row in rows)
+                )
+            rows, coverage = read_engine_audit_window(root, start_dt=base, end_dt=base + timedelta(seconds=3))
+            self.assertEqual([row["ordinal"] for row in rows], [0, 1, 2, 3])
+            self.assertFalse(coverage["nonmonotonic_timestamps"])
+
     def test_audit_reader_checks_all_rotated_files_for_window_rows(self) -> None:
         from serving_runtime.observation.window_reader import read_engine_audit_window
 

@@ -172,21 +172,15 @@ def _extract_line_time_bounds(
     return min_b, max_b, min_b is not None
 
 
-def _row_within_exact_window(row: dict[str, Any], state: dict[str, Any]) -> bool:
-    exact_lower = state.get("exact_lower_dt")
-    exact_upper = state.get("exact_upper_dt")
-    if exact_lower is None or exact_upper is None:
-        return True
-    parsed: list[datetime] = []
+def _row_timestamps(row: dict[str, Any], state: dict[str, Any]) -> list[datetime]:
+    parsed = []
     for field in state["time_fields"]:
         val = row.get(field)
         if isinstance(val, str) and val:
             dt = _parse_iso_bytes(val.encode("ascii", errors="ignore"), state)
             if dt is not None:
                 parsed.append(dt)
-    if not parsed:
-        return True
-    return max(parsed) >= exact_lower and min(parsed) <= exact_upper
+    return parsed
 
 
 def _scan_lines_reverse(
@@ -229,11 +223,15 @@ def _scan_lines_reverse(
         except (UnicodeDecodeError, json.JSONDecodeError):
             state["corrupt_lines"] += 1
             continue
-        if not isinstance(row, dict) or not _row_within_exact_window(row, state):
+        if not isinstance(row, dict):
+            continue
+        stamps = _row_timestamps(row, state)
+        newest = max(stamps) if stamps else None
+        if newest is not None and (newest < state["exact_lower_dt"] or min(stamps) > state["exact_upper_dt"]):
             continue
         if row_filter is not None and not row_filter(row):
             continue
-        state["records"].append(row)
+        state["records"].append((newest or datetime.min.replace(tzinfo=timezone.utc), row))
     return block_newest, block_oldest
 
 
@@ -386,8 +384,10 @@ def _read_jsonl_window(
         "exact_upper_dt": exact_upper_dt,
         "time_fields": time_fields,
     }
+    nonmonotonic = False
     for stream in _discover_streams(target_path):
         state.pop("previous_timestamp", None)
+        state.pop("nonmonotonic_timestamps", None)
         for path in stream:
             covered = _scan_file_reverse(
                 path,
@@ -400,10 +400,12 @@ def _read_jsonl_window(
             )
             if covered or state["byte_limit_hit"] or state["row_limit_hit"]:
                 break
+        nonmonotonic |= state.get("nonmonotonic_timestamps", False)
         if state["byte_limit_hit"] or state["row_limit_hit"]:
             break
 
     state["records"].reverse()
+    state["records"].sort(key=lambda record: record[0])
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
@@ -413,7 +415,7 @@ def _read_jsonl_window(
         "truncated": state["truncated"],
         "corrupt_lines": state["corrupt_lines"],
         "stop_at_lower_bound": budget.stop_at_lower_bound,
-        "nonmonotonic_timestamps": state.get("nonmonotonic_timestamps", False),
+        "nonmonotonic_timestamps": nonmonotonic,
         "read_errors": state["read_errors"],
         "relay_gap_overlap": False,
         "files_read": state["files_read"],
@@ -428,7 +430,7 @@ def _read_jsonl_window(
             reason for key, reason in (("byte_limit_hit", "audit_byte_limit"), ("row_limit_hit", "audit_row_limit"))
             if state[key]
         ]
-    return state["records"], coverage
+    return [row for _, row in state["records"]], coverage
 
 
 def read_engine_audit_window(
@@ -788,8 +790,10 @@ def read_gateway_candidates_window(
         "files_read": 0,
         "oldest_b": None,
     }
+    nonmonotonic = False
     for stream in _discover_streams(target_path):
         state.pop("previous_timestamp", None)
+        state.pop("nonmonotonic_timestamps", None)
         for path in stream:
             covered = _scan_gw_candidates_file(
                 path,

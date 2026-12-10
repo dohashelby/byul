@@ -128,7 +128,7 @@ class CheckDef(BaseModel):
     @model_serializer(mode="wrap")
     def _optional_framework_metadata(self, handler):
         data = handler(self)
-        for key in ("framework_id", "mechanism_ids"):
+        for key in ("framework_id", "mechanism_ids", "severity"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data

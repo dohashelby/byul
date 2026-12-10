@@ -1700,6 +1700,11 @@
       "manifest_sha256": "c050ba7c734c98082e947da11c89e2a95341081365c6e8dd9b36135cbae0f97f",
       "reviewed_by": "Codex / BYUL UPDATE / binary-v3 critical-only; B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-10T20:11:32+09:00"
+    },
+    {
+      "manifest_sha256": "247e8cdc8e4a37b8ebc06cf6f6fc76aaa6d8bb41dca96ef1ef9b11ed9d647b5e",
+      "reviewed_by": "Codex / BYUL UPDATE / binary-v3 critical-only (pack ref 불변 보완); B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-10T20:33:39+09:00"
     }
   ]
 }

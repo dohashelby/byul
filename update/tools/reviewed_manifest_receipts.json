@@ -1695,6 +1695,11 @@
       "manifest_sha256": "7f3a9b18636d9e6f9fde74e93fc6a6960c75989cc05c92e292acf6ecc4f10306",
       "reviewed_by": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-05T07:00:15+00:00"
+    },
+    {
+      "manifest_sha256": "c050ba7c734c98082e947da11c89e2a95341081365c6e8dd9b36135cbae0f97f",
+      "reviewed_by": "Codex / BYUL UPDATE / binary-v3 critical-only; B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-10T20:11:32+09:00"
     }
   ]
 }

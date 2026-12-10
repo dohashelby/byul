@@ -1,4 +1,13 @@
-## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
+## 2026-12-10 — critical-only 판정(binary-v3) 구현(GPU·현장 실행 전, 코드 준비 상태)
+
+- 한 일: 사용자 결정(2026-12-10 "critical-only 새 판정 도입")에 따라 `verdict_version: binary-v3`를 넣었다. 점검 등급 표는 `src/guard/reference/verdict_severity.py`(critical 15개 확정, PASS 규칙 없는 8개는 advisory)이고 `CheckDef.severity`가 있으면 그 값이 우선한다.
+  - `core/judge.py`: v3에서 RES에 `severity`·`advisory_gap`을 기록한다. 점검 판정은 그대로 FAIL/PASS이고, 확정 위반이 없는 advisory FAIL만 `advisory_gap: true`다. `GUARD_VERDICT_VERSION`으로 판본을 고르고 미설정이면 v2다. 저장 RPT 재생은 그 RPT의 판본을 쓴다.
+  - `core/report.py`: 목적·영역 집계에서 확정 위반 없는 advisory FAIL을 제외한다(critical FAIL·확정 위반만 전체 FAIL). 보고서에 제외 점검 목록과 `verdict_version`을 남긴다.
+  - `models/objects.py`·`models/checkdef.py`: v3 필드와 계약(advisory gap은 PASS가 될 수 없고 확정 위반일 수 없다).
+  - `docs/dev-1/verdict-binary-v3-critical-only.md`, `DECISIONS.md`, `CLAUDE.md`·`AGENTS.md` 9절, `tests/test_verdict_binary_v3.py`(9건).
+- 테스트 결과: 로컬 Windows CPython 3.12.14에서 직접 시험만 실행했다(프로젝트 규칙상 최종 판정은 Linux CI). `tests/test_verdict_binary_v3.py` 9 passed, `test_verdict_binary_v2.py`+`test_security_verdicts.py`+`test_report.py`+`test_aggregate.py`+`test_judge_rule_table.py` 82 passed, `test_engine_neutral_core.py`+`tests/invariants` 138 passed·1 skipped. `compileall` 통과. 전체 suite·wheel 설치 시험은 CI에서 확인해야 한다.
+- 남은 것: (1) 팩 개정에서 `CheckDef.severity`를 데이터로 넣고 등급 표를 팩으로 옮긴다. (2) platform 보고서 화면에서 advisory 행을 별도 표시한다. (3) `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다. (4) SGLang 88행은 여전히 `code_ready 0/88`이므로 v3로도 critical 15개는 FAIL이다. v3는 보고서를 내게 하지만 PASS를 만들지 않는다. (5) v3 결과는 v2·과거 결과와 비교하지 않는다.
+
 
 - 한 일: `adapters/assets/vllm_code_selection_surface.json`(0.30.0·0.31.0 행, `source_reviewed: false`)을 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개)과 저장소 고정 자료로 검토하려 했다. 인자·env를 정의하는 파일(`engine/arg_utils.py`·`entrypoints/openai/cli_args.py`·`envs.py`·`plugins/__init__.py`·`config/*`·parser plugin 적재기·`transformers_utils/config.py`)은 두 쪽 모두 없고, `tests/fixtures`에도 없다. 설치 bytes 근거가 없으므로 검토 기록을 만들지 않고 `source_reviewed`는 false 그대로 두었다(자산 bytes 불변).
   - `.github/scripts/gpu63/campaign_update.py` `IMAGE_SOURCE_PATHS`에 16개를 더했다: `vllm/engine/arg_utils.py`, `entrypoints/openai/cli_args.py`, `utils/argparse_utils.py`, `plugins/__init__.py`, `config/{model,load,lora,parallel,speculative,structured_outputs}.py`, `entrypoints/openai/tool_parsers/abstract_tool_parser.py`·`tool_parsers/abstract_tool_parser.py`(판본별 위치 둘), `reasoning/abs_reasoning_parsers.py`, `transformers_utils/{config,utils}.py`, `model_executor/model_loader/__init__.py`. `vllm/envs.py`·`entrypoints/openai/api_server.py`는 OBS-09 수집으로 이미 들어 있다. 위치는 업스트림 태그 소스 기준 추정이고, 없는 경로는 null로 온다. 검토에 꼭 필요한 5개는 `CODE_SELECTION_SOURCE_PATHS`로 묶었다.

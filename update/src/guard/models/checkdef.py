@@ -105,6 +105,8 @@ class CheckDef(BaseModel):
     question: str
     review_order: str
     impact: Literal["HIGH", "MEDIUM", "LOW"] | None = None
+    # binary-v3(2026-12-10 사용자 결정) 점검 등급. 없으면 reference.verdict_severity의 표를 쓴다.
+    severity: Literal["critical", "advisory"] | None = None
     applies_when: AppliesWhen
     policy_params: list[PolicyParam] = Field(default_factory=list)
     normal_control: str

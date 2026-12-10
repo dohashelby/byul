@@ -1,7 +1,7 @@
 // API 호출. 화면은 플랫폼 API(/api/*)만 부른다. runtime·update를 직접 부르지 않는다.
 import { csrfHeaders, sessionExpired } from "./auth";
 
-export type ApiErrorKind = "disconnected" | "unauthorized" | "not_found" | "invalid" | "server" | "network";
+export type ApiErrorKind = "disconnected" | "unauthorized" | "forbidden" | "not_found" | "invalid" | "server" | "network";
 
 export class ApiError extends Error {
   constructor(
@@ -17,6 +17,7 @@ export class ApiError extends Error {
     if (this.status === 0) return "network";
     if (this.code === "RUNTIME_UNREACHABLE") return "disconnected";
     if (this.code === "RUNTIME_UNAUTHORIZED") return "unauthorized";
+    if (this.status === 403) return "forbidden";
     if (this.status === 404) return "not_found";
     if (this.status === 422) return "invalid";
     return "server";

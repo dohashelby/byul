@@ -6,7 +6,7 @@ import s from "./runtime-ui.module.css";
 
 const headings = {
   loading: "불러오는 중", empty: "데이터 없음", disconnected: "런타임 연결 단절",
-  unauthorized: "런타임 인증 거부", invalid: "형식 오류", not_found: "항목 미발견", error: "API 오류",
+  unauthorized: "런타임 인증 거부", forbidden: "권한 없음", invalid: "형식 오류", not_found: "항목 미발견", error: "API 오류",
 };
 type State = keyof typeof headings;
 
@@ -16,7 +16,7 @@ export function RuntimeStateView({ kind, detail, retry }: { kind: State; detail?
     <span aria-hidden="true">{problem ? "!" : kind === "loading" ? "◷" : "○"}</span>
     <strong>{headings[kind]}</strong>
     {detail && <details data-technical><summary>상세 보기</summary>{detail}</details>}
-    {retry && kind !== "loading" && <button type="button" onClick={retry}>다시 시도</button>}
+    {retry && kind !== "loading" && kind !== "forbidden" && <button type="button" onClick={retry}>다시 시도</button>}
   </div>;
 }
 

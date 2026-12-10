@@ -49,14 +49,15 @@ export function Measured({ value, suffix = "" }: { value: number | null | undefi
   return value == null || !Number.isFinite(value) ? <span className={s.muted}>미수집</span> : <>{value.toLocaleString("ko-KR")}{suffix}</>;
 }
 
-export function RuntimeState({ state, retry }: { state: "loading" | "empty" | "error"; retry?: () => void }) {
+export function RuntimeState({ state, retry }: { state: "loading" | "empty" | "error" | "forbidden"; retry?: () => void }) {
   const [icon, text] = {
     loading: ["◷", "기록을 불러오는 중입니다."],
     empty: ["○", "선택한 범위에 표시할 기록이 없습니다."],
     error: ["!", "기록을 불러오지 못했습니다."],
+    forbidden: ["!", "권한 없음"],
   }[state];
-  return <div className={s.state} role="status"><span aria-hidden="true">{icon}</span>{text}
-    {state !== "loading" && retry && <button type="button" onClick={retry}>다시 시도</button>}
+  return <div className={s.state} role={state === "forbidden" || state === "error" ? "alert" : "status"}><span aria-hidden="true">{icon}</span>{text}
+    {state !== "loading" && state !== "forbidden" && retry && <button type="button" onClick={retry}>다시 시도</button>}
   </div>;
 }
 

@@ -1,3 +1,4 @@
+import { errorKind } from "../components/Misc";
 import { useAuth } from "../api/auth";
 import type { RuntimeEvent } from "../api/types";
 import { DataTable, type Column } from "../components/DataTable";
@@ -85,7 +86,7 @@ export function EventsPage() {
         <summary>조회 범위</summary><EventWindowNote data={data} />
       </details>}
     </div>
-    {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : "error"} retry={retry} /> : <div className={s.grid}>
+    {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : errorKind(q.error) === "forbidden" ? "forbidden" : "error"} retry={retry} /> : <div className={s.grid}>
       {rows.length > chart.untimed && <Panel title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다.">
         <SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={150} />
       </Panel>}

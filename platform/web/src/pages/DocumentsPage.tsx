@@ -122,7 +122,7 @@ export function EnvironmentEditorPage() {
     });
   };
 
-  if (isNew && !canWrite) return <StateView kind="error" detail="이 작업을 수행할 권한이 없습니다." />;
+  if (isNew && !canWrite) return <StateView kind="forbidden" />;
   if (!isNew && (revs.isError || current.isError)) return <InputLoadError retry={() => { void revs.refetch(); void current.refetch(); }} />;
   if (!isNew && revs.isSuccess && latest === null) return <StateView kind="empty" detail="저장된 환경 판본이 없습니다." />;
   if (!doc) return <StateView kind="loading" />;
@@ -186,7 +186,7 @@ export function PolicyEditorPage() {
     });
   };
 
-  if (isNew && !canWrite) return <StateView kind="error" detail="이 작업을 수행할 권한이 없습니다." />;
+  if (isNew && !canWrite) return <StateView kind="forbidden" />;
   if (!isNew && (revs.isError || current.isError)) return <InputLoadError retry={() => { void revs.refetch(); void current.refetch(); }} />;
   if (!isNew && revs.isSuccess && latest === null) return <StateView kind="empty" detail="저장된 정책 판본이 없습니다." />;
   if (!doc) return <StateView kind="loading" />;

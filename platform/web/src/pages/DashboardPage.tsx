@@ -1,3 +1,4 @@
+import { errorKind } from "../components/Misc";
 import { Link } from "react-router-dom";
 import { KeyValue } from "../components/DetailPanel";
 import { Time } from "../components/Value";
@@ -20,6 +21,7 @@ export function DashboardPage() {
   const overview = useViewOverview(view.env, view.refresh);
   const gpu = useViewGpu(view.refresh);
   const o = overview.data;
+  const accessDenied = [overview.error, requests.error, events.error].some((error) => errorKind(error) === "forbidden");
   const observedStatus = o?.status?.item;
   const status = !view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget ? observedStatus : null;
   const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
@@ -75,6 +77,8 @@ export function DashboardPage() {
   ];
   const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
 
+
+  if (accessDenied) return <RuntimeState state="forbidden" />;
 
   return <section className={`${s.surface} ${s.dashboard}`} aria-label="현황">
     <Toolbar view={view} retry={retry} updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}

@@ -131,3 +131,12 @@ describe("공식 결과 아님 띠", () => {
     expect(isUnofficial({ ...exampleVR, official: true })).toBe(false);
   });
 });
+
+
+it("shows denied access as a permission state", async () => {
+  const { ApiError } = await import("../src/api/client");
+  const { errorKind, StateView } = await import("../src/components/Misc");
+  const error = new ApiError(403, "ROLE_FORBIDDEN", "이 작업을 수행할 권한이 없습니다.");
+  render(<StateView kind={errorKind(error)} />);
+  expect(screen.getByRole("alert").textContent).toContain("권한 없음");
+});

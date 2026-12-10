@@ -98,3 +98,18 @@ def test_stale_pod_empty_receipts_and_unqualified_clock_cannot_pass():
                              {"observation_session_id": session}, {}, True, "fixture", now)
     for field in ("engine_audit_fresh", "engine_receipts", "engine_clock"):
         assert not states[field], field
+
+
+def test_fresh_previous_canary_does_not_pass_after_receipt_failure(tmp_path):
+    from serving_runtime.observation.engine_receipts import EngineReceipts
+
+    now = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    request_id = "c" * 32
+    path = tmp_path / "receipts.json"
+    path.write_text(json.dumps({
+        "schema_version": "runtime-engine-receipts/1.0", "context": "fixture", "state": "error",
+        "collected_at": now.isoformat(), "receipts": [{"request_id": request_id, "observed_at": now.isoformat()}],
+    }))
+    receipts = EngineReceipts(path, context="fixture")
+    assert receipts.lookup(request_id, None, now=now)["status"] == "observed"
+    assert receipts.lookup(request_id, None, now=now, require_healthy=True)["status"] == "unavailable"

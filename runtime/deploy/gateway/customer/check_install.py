@@ -157,7 +157,7 @@ def main():
 
     pods = ready_pods(_read(args.observation_dir / "target-pods.json"), args.context, now)
     receipt = EngineReceipts(args.observation_dir / "engine-receipts/engine-receipts.json",
-                             context=args.context).lookup(args.receipt_request_id, None, now=now)
+                             context=args.context).lookup(args.receipt_request_id, None, now=now, require_healthy=True)
     try:
         relay = subprocess.run(["systemctl", "is-active", "--quiet", "byul-customer-relay.service"],
                                capture_output=True, timeout=5, check=False).returncode == 0

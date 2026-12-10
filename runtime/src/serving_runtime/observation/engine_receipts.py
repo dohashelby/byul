@@ -77,7 +77,8 @@ class EngineReceipts:
             self._cache = (key, loaded)
         return loaded
 
-    def lookup(self, request_id: str, recorded_at: str | None, *, now: datetime | None = None) -> dict[str, Any]:
+    def lookup(self, request_id: str, recorded_at: str | None, *, now: datetime | None = None,
+               require_healthy: bool = False) -> dict[str, Any]:
         """Return {status, observed_at, collected_at}; status is observed/not_observed/unavailable/not_configured."""
         if self.path is None:
             return {"status": "not_configured", "observed_at": None, "collected_at": None}
@@ -93,14 +94,16 @@ class EngineReceipts:
             "observed_at": observed.isoformat().replace("+00:00", "Z") if observed else None,
             "collected_at": collected.isoformat().replace("+00:00", "Z"),
         }
+        current = now or datetime.now(timezone.utc)
+        fresh = data["state"] == "ok" and -5 <= (current - collected).total_seconds() <= self.stale_after_s
+        if require_healthy and not fresh:
+            return {"status": "unavailable", "observed_at": None, "collected_at": result["collected_at"]}
         if observed:
             return {"status": "observed", **result}
-        current = now or datetime.now(timezone.utc)
         try:
             at = _time(recorded_at)
         except (ValueError, TypeError):
             return {"status": "unavailable", **result}
-        fresh = data["state"] == "ok" and -5 <= (current - collected).total_seconds() <= self.stale_after_s
         covered = (
             data["window_started_at"] is not None
             and data["window_started_at"] <= at

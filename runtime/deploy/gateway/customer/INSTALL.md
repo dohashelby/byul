@@ -123,13 +123,13 @@ tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo tar -C /opt/byul/ru
 WHEEL_NAME=serving_runtime-0.0.0.dev0-py3-none-any.whl
 BYUL_INSTALL_STAGE=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-install.XXXXXXXX')
 scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
-  "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
+  "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$RELEASE/check_install.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
 ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
-  sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' /opt/byul/ && \
+  sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/check_install.py' /opt/byul/ && \
   sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' /opt/byul/ && \
   rm '$BYUL_INSTALL_STAGE/$WHEEL_NAME' '$BYUL_INSTALL_STAGE/install_collectors.py' \
-     '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' && \
+     '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/check_install.py' && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
@@ -357,12 +357,12 @@ ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secur
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
-Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. 조회 토큰 파일은 보호 경로에 둔다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백 여부를 함께 확인한다.
+Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백 여부를 함께 확인한다.
 
 `gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 실패 중에는 설치 인수를 보류한다.
 
 ```sh
-/opt/byul/runtime/.venv/bin/python "$RELEASE/check_install.py" --gateway-url http://localhost:18080 \
+sudo /opt/byul/runtime/.venv/bin/python /opt/byul/check_install.py --gateway-url http://localhost:18080 \
   --gateway-token-file "$VIEWER_TOKEN_FILE" --observation-dir "$OBS_ROOT" \
   --context "$BYUL_CONTEXT" --relay-state "$CONTROL_RELAY_STATE_ROOT/relay-state.json" \
   --receipt-request-id "$CANARY_REQUEST_ID"

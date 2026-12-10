@@ -51,7 +51,8 @@ def test_relay_role_grants_exec_only_to_the_selected_agent(installer):
     ]
 
 
-def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_path, monkeypatch):
+@pytest.mark.parametrize("allow_unrelated", [False, True])
+def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_path, monkeypatch, allow_unrelated):
     from types import SimpleNamespace
 
     path = tmp_path / "relay.conf"
@@ -71,9 +72,11 @@ def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_pat
 
     def run(command, **kwargs):
         if "get" in command:
-            return SimpleNamespace(stdout=json.dumps({"items": [pod]}))
+            items = [pod] if "--field-selector" in command else [pod, {"metadata": {"name": "unrelated-pod"}}]
+            return SimpleNamespace(stdout=json.dumps({"items": items}))
         if "can-i" in command:
-            answer = "yes" if "pods/current-agent" in command else "no"
+            allowed = "pods/current-agent" in command or allow_unrelated and "pods/unrelated-pod" in command
+            answer = "yes" if allowed else "no"
             return SimpleNamespace(stdout=answer, returncode=answer != "yes")
         return SimpleNamespace()
 
@@ -83,5 +86,11 @@ def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_pat
 
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer, "issue", issue)
-    installer.provision_credential({"kubeconfig": str(path), "namespace": "ns", "context": "target", "engine_node": "engine"})
-    assert path.read_text() == "dedicated replacement"
+    cfg = {"kubeconfig": str(path), "namespace": "ns", "context": "target", "engine_node": "engine"}
+    if allow_unrelated:
+        with pytest.raises(PermissionError, match="named Pod authorization"):
+            installer.provision_credential(cfg)
+        assert path.read_text() == "previous credential"
+    else:
+        installer.provision_credential(cfg)
+        assert path.read_text() == "dedicated replacement"

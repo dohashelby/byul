@@ -96,9 +96,17 @@ def provision_credential(cfg):
         args.output = Path(directory) / "credential"
         with redirect_stdout(StringIO()):
             issue(args)
-        for resource, expected in ((f"pods/{ready[0]}", "yes"), ("pods", "no")):
+        relay_kubectl = [*kubectl, "--kubeconfig", str(args.output)]
+        listing = subprocess.run([*relay_kubectl, "get", "pods", "-o", "json"],
+                                 capture_output=True, text=True, timeout=30, check=True)
+        pod_names = {pod["metadata"]["name"] for pod in json.loads(listing.stdout)["items"]}
+        if ready[0] not in pod_names:
+            raise PermissionError("the selected relay Pod changed during installation")
+        permissions = [(f"pods/{ready[0]}", "yes"), ("pods", "no")]
+        permissions.extend((f"pods/{name}", "no") for name in sorted(pod_names - {ready[0]}))
+        for resource, expected in permissions:
             permission = subprocess.run(
-                [*kubectl, "--kubeconfig", str(args.output), "auth", "can-i", "create", resource, "--subresource=exec"],
+                [*relay_kubectl, "auth", "can-i", "create", resource, "--subresource=exec"],
                 capture_output=True, text=True, timeout=30, check=False,
             )
             if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):

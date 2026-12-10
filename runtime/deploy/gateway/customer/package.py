@@ -3,8 +3,11 @@
 
 import argparse
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
+import re
 import shutil
+import tarfile
 from zipfile import ZipFile
 from tempfile import TemporaryDirectory
 
@@ -17,6 +20,7 @@ EXTRA = (
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
 )
+DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools)(?:$|[._-])", re.I)
 ROOT_SOURCES = (
     "INSTALL.md",
     "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
@@ -63,11 +67,48 @@ def overlay_sources(source, output):
         _copy(source / TOOLS / name, output / name)
 
 
+def _excluded(name):
+    return any(DISALLOWED_COMPONENT.search(part) for part in PurePosixPath(name).parts)
+
+
+def require_customer_paths(names):
+    for name in names:
+        if _excluded(name):
+            raise ValueError("noncustomer component in customer package: " + name)
+
+
+def _check_image(image, wheel):
+    expected = _digest(wheel)
+    installed = False
+    with tarfile.open(image, "r:*") as archive:
+        manifest = json.load(archive.extractfile("manifest.json"))
+        layers = {name for entry in manifest for name in entry["Layers"]}
+        for name in layers:
+            with tarfile.open(fileobj=archive.extractfile(name), mode="r|*") as layer:
+                for item in layer:
+                    parts = PurePosixPath(item.name).parts
+                    if parts[:2] != ("opt", "serving-runtime"):
+                        continue
+                    require_customer_paths(["/".join(parts[2:])])
+                    if item.name == "opt/serving-runtime/dist/" + wheel.name:
+                        if hashlib.file_digest(layer.extractfile(item), "sha256").hexdigest() != expected:
+                            raise ValueError("Gateway archive wheel differs from the supplied product wheel")
+                        installed = True
+    if not installed:
+        raise ValueError("Gateway archive has no matching product wheel")
+
+
 def assemble(source, template, output, wheel, image, web_dist):
     names = verify_template(template)
+    with ZipFile(wheel) as archive:
+        members = archive.namelist()
+        require_customer_paths(members)
+        if not any(name.endswith(".dist-info/WHEEL") for name in members):
+            raise ValueError("invalid product wheel")
+    _check_image(image, wheel)
     output.mkdir()
     for name in names:
-        if name not in {"ALLOWLIST.txt", "RELEASE_INFO.md"}:
+        if name not in {"ALLOWLIST.txt", "RELEASE_INFO.md"} and not _excluded(name):
             _copy(template / name, output / name)
     overlay_sources(source, output)
     runtime = Path("runtime/src/serving_runtime")
@@ -78,9 +119,6 @@ def assemble(source, template, output, wheel, image, web_dist):
         shutil.copytree(product_source, output / runtime)
     for path in (output / "wheels").iterdir():
         path.unlink()
-    with ZipFile(wheel) as archive:
-        if not any(name.endswith(".dist-info/WHEEL") for name in archive.namelist()):
-            raise ValueError("invalid product wheel")
     _copy(wheel, output / "wheels" / wheel.name)
     (output / "wheels/serving_runtime.whl.sha256").write_text(f"{_digest(wheel)}  {wheel.name}\n")
     _copy(image, output / "images/gateway-linux-amd64.tar")
@@ -88,6 +126,7 @@ def assemble(source, template, output, wheel, image, web_dist):
     shutil.copytree(web_dist, output / "platform/web/dist")
     (output / "RELEASE_INFO.md").write_text("# BYUL customer candidate\n\nLocal package prepared for review.\n")
     paths = sorted(path.relative_to(output).as_posix() for path in output.rglob("*") if path.is_file())
+    require_customer_paths(paths)
     (output / "ALLOWLIST.txt").write_text("\n".join(sorted([*paths, "ALLOWLIST.txt", "SHA256SUMS"])) + "\n")
     paths = sorted([*paths, "ALLOWLIST.txt"])
     (output / "SHA256SUMS").write_text("".join(f"{_digest(output / name)}  {name}\n" for name in paths))

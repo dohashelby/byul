@@ -34,3 +34,14 @@ def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path
     assert "Gateway 노드 이미지 반입" in guide
     assert "kubernetes.io/hostname" in guide
     assert "check_install.py" in guide
+
+
+@pytest.mark.parametrize("name", ["runtime/labtools/tool.py", "runtime/audit/lab_adapter.py",
+                                  "runtime/audit/injection.py", "runtime/devtools/mock_engine.py"])
+def test_customer_allowlist_rejects_lab_components(name):
+    spec = importlib.util.spec_from_file_location("customer_package_policy", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.require_customer_paths(["runtime/observation/labels.py"])
+    with pytest.raises(ValueError, match="noncustomer"):
+        package.require_customer_paths([name])

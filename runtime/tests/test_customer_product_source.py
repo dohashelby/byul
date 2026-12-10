@@ -34,3 +34,19 @@ def test_customer_entry_points_do_not_import_development_tools(tmp_path):
     for module in pkg.rglob("*.py"):
         assert "serving_runtime.devtools" not in module.read_text(), module.name
     assert "engine = MockEngine" not in (pkg / "gateway/app.py").read_text()
+
+
+def test_customer_source_rejects_the_unbundled_development_entry_point(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    source_builder().stage(RUNTIME / "src/serving_runtime", tmp_path / "serving_runtime")
+    result = subprocess.run([
+        sys.executable, "-B", "-c",
+        "from argparse import ArgumentParser, Namespace\n"
+        "from serving_runtime.cli.mvp import _check_conflicts\n"
+        "_check_conflicts(Namespace(command='mvp', policy_bundle=None), ArgumentParser())",
+    ], cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(tmp_path)}, text=True, capture_output=True)
+    assert result.returncode == 2
+    assert "development Gateway command is unavailable" in result.stderr

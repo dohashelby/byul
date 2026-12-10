@@ -75,6 +75,18 @@ def _disable_demo_cli(path):
                      '    parser.error("development commands are unavailable in the customer build")\n')])
 
 
+def _disable_unbundled_gateway(path):
+    source = path.read_text()
+    signature = "def _check_conflicts(args, parser):\n"
+    if source.count(signature) != 1:
+        raise ValueError("Gateway CLI configuration check changed")
+    source = source.replace(signature, signature +
+                            '    if args.command == "mvp":\n'
+                            '        parser.error("development Gateway command is unavailable in the customer build")\n')
+    ast.parse(source)
+    path.write_text(source)
+
+
 def _check_product_imports(output):
     for path in output.rglob("*.py"):
         tree = ast.parse(path.read_text())
@@ -96,6 +108,7 @@ def stage(source: Path, output: Path):
     _remove_fixture_hook(output / "audit_plugin/plugin.py")
     _remove_gateway_devtools(output / "gateway/app.py")
     _disable_demo_cli(output / "cli/demo.py")
+    _disable_unbundled_gateway(output / "cli/mvp.py")
     _check_product_imports(output)
 
 

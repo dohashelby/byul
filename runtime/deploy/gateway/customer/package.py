@@ -2,6 +2,7 @@
 """Assemble a candidate customer package from a verified release template."""
 
 import argparse
+import gzip
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -9,7 +10,7 @@ import re
 import shutil
 import tarfile
 from zipfile import ZipFile
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from product_source import stage
 
@@ -144,12 +145,38 @@ def assemble(source, template, output, wheel, image, web_dist):
     (output / "SHA256SUMS").write_text("".join(f"{_digest(output / name)}  {name}\n" for name in paths))
 
 
+def archive_customer(folder, destination):
+    names = (folder / "ALLOWLIST.txt").read_text().splitlines()
+    require_customer_paths(names)
+    with NamedTemporaryFile(dir=destination.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w") as archive:
+                    for name in names:
+                        path = folder / _relative(name)
+                        info = archive.gettarinfo(str(path), f"{folder.name}/{name}")
+                        if not info.isfile() or path.resolve() != path.absolute():
+                            raise ValueError("customer archive entries must be regular files")
+                        info.uid = info.gid = info.mtime = 0
+                        info.uname = info.gname = ""
+                        with path.open("rb") as stream:
+                            archive.addfile(info, stream)
+            output.flush()
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source", "template", "output", "wheel", "image", "web-dist"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     assemble(args.source, args.template.resolve(), args.output, args.wheel, args.image, args.web_dist)
+    if args.archive is not None:
+        archive_customer(args.output.resolve(), args.archive)
 
 
 if __name__ == "__main__":

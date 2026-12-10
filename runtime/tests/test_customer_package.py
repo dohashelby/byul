@@ -45,3 +45,20 @@ def test_customer_allowlist_rejects_lab_components(name):
     package.require_customer_paths(["runtime/observation/labels.py"])
     with pytest.raises(ValueError, match="noncustomer"):
         package.require_customer_paths([name])
+
+
+def test_customer_archive_contains_only_allowlisted_files(tmp_path):
+    import tarfile
+
+    spec = importlib.util.spec_from_file_location("customer_package_archive", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    folder = tmp_path / "customer"
+    folder.mkdir()
+    (folder / "ALLOWLIST.txt").write_text("ALLOWLIST.txt\nimage.tar\n")
+    (folder / "image.tar").write_bytes(b"image")
+    (folder / "._image.tar").write_bytes(b"metadata")
+    archive = tmp_path / "customer.tar.gz"
+    package.archive_customer(folder, archive)
+    with tarfile.open(archive) as bundle:
+        assert bundle.getnames() == ["customer/ALLOWLIST.txt", "customer/image.tar"]

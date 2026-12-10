@@ -289,6 +289,20 @@ cd "$stage"
 # A retry after a dropped connection waits for any earlier preparation still running, then starts over.
 exec 9>"$stage/prepare.lock"
 flock 9
+# No package upgrade during the run: campaign-4541edbc579e (2026-12-10) lost its baseline window at
+# 10:45 when the boot-time apt-daily-upgrade run (unattended-upgrades + needrestart) restarted
+# containerd, kubelet and the campaign unit itself (SIGTERM, then REFUSED_SECOND_START). The timers
+# are stopped for this boot only (not disabled; the next boot starts them again), and a package run
+# already in progress is waited for, never killed mid-dpkg.
+sudo -n systemctl stop apt-daily.timer apt-daily-upgrade.timer
+for _ in $(seq 1 180); do
+    systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service 2>/dev/null \
+        || pgrep -x unattended-upgr >/dev/null || pgrep -x dpkg >/dev/null || break
+    sleep 5
+done
+if pgrep -x dpkg >/dev/null || systemctl is-active --quiet apt-daily-upgrade.service; then
+    echo "NODE_PACKAGE_RUN_STILL_ACTIVE" >&2; exit 1
+fi
 rm -rf tree
 mkdir tree
 tar --extract --gzip --no-same-owner --file source.tar.gz --directory tree

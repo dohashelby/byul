@@ -533,6 +533,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send_read_refusal(status, code, message)
         return False
 
+    def _send_management(self, resource, load):
+        try:
+            payload = load()
+        except OSError:
+            code = f"GATEWAY_{resource.upper().replace('-', '_')}_UNAVAILABLE"
+            self._send_query_error(503, code, f"Gateway {resource} could not be read")
+            return
+        self._send_json(200, payload)
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path
@@ -561,19 +570,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, document)
             return
         if path == "/api/status":
-            self._send_json(200, self.dependencies.status())
+            self._send_management('status', self.dependencies.status)
             return
         if path == "/api/policy":
-            self._send_json(200, self.dependencies.policy_status())
+            self._send_management('policy', self.dependencies.policy_status)
             return
         if path == "/api/baseline":
-            self._send_json(200, self.dependencies.baseline_status())
+            self._send_management('baseline', self.dependencies.baseline_status)
             return
         if path == "/api/collectors":
-            self._send_json(200, self.dependencies.collectors_status())
+            self._send_management('collectors', self.dependencies.collectors_status)
             return
         if path == "/api/revalidation":
-            self._send_json(200, self.dependencies.revalidation_status())
+            self._send_management('revalidation', self.dependencies.revalidation_status)
             return
         if path.startswith("/api/incidents/"):
             serve_incident_window(self, path, parsed.query)
@@ -582,22 +591,22 @@ class Handler(BaseHTTPRequestHandler):
             self._observation_list(parsed.query, evidence=path.endswith("/evidence"))
             return
         if path == "/api/lab-report":
-            self._send_json(200, self.dependencies.lab_report())
+            self._send_management('lab-report', self.dependencies.lab_report)
             return
         if path == "/api/target":
-            self._send_json(200, self.dependencies.target_status())
+            self._send_management('target', self.dependencies.target_status)
             return
         if path == "/api/phase-timeline":
-            self._send_json(200, self.dependencies.phase_timeline())
+            self._send_management('phase-timeline', self.dependencies.phase_timeline)
             return
         if path == "/api/tetragon-status":
-            self._send_json(200, self.dependencies.tetragon_status())
+            self._send_management('tetragon-status', self.dependencies.tetragon_status)
             return
         if path == "/api/gpu-status":
-            self._send_json(200, self.dependencies.gpu_status())
+            self._send_management('gpu-status', self.dependencies.gpu_status)
             return
         if path == "/api/summary":
-            self._send_json(200, self.dependencies.queries.summary())
+            self._send_management('summary', self.dependencies.queries.summary)
             return
         if path == "/api/requests":
             serve_requests_list(self, parsed.query)

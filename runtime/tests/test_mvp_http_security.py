@@ -649,3 +649,21 @@ class SlowClientHttpTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_gateway_status_storage_failure_has_safe_error():
+    from types import SimpleNamespace
+    from serving_runtime.gateway.http_handler import Handler
+
+    def unavailable():
+        raise OSError("internal storage path")
+
+    handler = object.__new__(Handler)
+    handler.path = "/api/status"
+    handler._authorize_get = lambda path: True
+    handler.dependencies = SimpleNamespace(status=unavailable)
+    sent = []
+    handler._send_json = lambda status, payload: sent.append((status, payload))
+    Handler.do_GET(handler)
+    assert sent == [(503, {"error": {"code": "GATEWAY_STATUS_UNAVAILABLE",
+                                    "message": "Gateway status could not be read"}})]

@@ -1313,7 +1313,7 @@ export function PolicyForm(props: FormProps<PolicyDoc> & { canPreview?: boolean 
             <FieldMessages ctx={ctx} path="/verification/pack" />
             <ListField ctx={ctx} path="/verification/scope/include" label="범위 포함" />
             <ListField ctx={ctx} path="/verification/scope/exclude" label="범위 제외" />
-            <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }, { value: "zeroday-lab", label: "시험용 (zeroday-lab)" }]} />
+            <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }]} />
             <JsonField ctx={ctx} path="/verification/values" label="점검별 정책 값 (check_id → 값)" rows={6} />
             <JsonField ctx={ctx} path="/verification/exceptions" label="예외 목록" rows={4} />
             <JsonField ctx={ctx} path="/runtime/enforcement" label="집행 의도" rows={8} hint="집행 의도 원본 JSON을 입력합니다. 쓰지 않으면 null로 둡니다." />

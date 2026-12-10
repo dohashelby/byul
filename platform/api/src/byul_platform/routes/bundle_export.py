@@ -22,7 +22,7 @@ from pydantic import Field
 from ..auth import SessionAttributedBody, require_policy_writer
 from ..contracts import canonical_sha256
 from ..state import AppState, get_state
-from .documents import _get, _reject
+from .documents import _customer_profile_rejection, _get, _reject
 
 router = APIRouter(prefix="/api", tags=["policies"])
 
@@ -96,6 +96,8 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "CONFIRMED 판본만 내보낼 수 있습니다"}], 409)
     if canonical_sha256(policy.document) != policy.sha256:
         return _reject("HASH_MISMATCH", [{"path": "/policy", "message": "저장된 정책 해시와 판본 내용이 다릅니다"}], 409)
+    if rejected := _customer_profile_rejection(policy.document):
+        return rejected
     environment = _get(state.environments, body.environment_id, body.environment_revision)
     if canonical_sha256(environment.document) != environment.sha256:
         return _reject("HASH_MISMATCH", [{"path": "/environment", "message": "저장된 환경 해시와 판본 내용이 다릅니다"}], 409)

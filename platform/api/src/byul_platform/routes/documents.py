@@ -214,6 +214,16 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
     return _diff(state.policies, doc_id, from_revision, to_revision)
 
 
+def _customer_profile_rejection(document):
+    runtime = document.get("runtime")
+    gateway = runtime.get("gateway") if isinstance(runtime, dict) else None
+    if isinstance(gateway, dict) and gateway.get("profile") == "zeroday-lab":
+        return _reject("PROFILE_NOT_AVAILABLE", [{
+            "path": "/runtime/gateway/profile", "message": "고객 정책에서 사용할 수 있는 집행 프로필을 선택하세요.",
+        }])
+    return None
+
+
 @router.post(
     "/policies",
     status_code=201,
@@ -225,6 +235,8 @@ def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(requir
                 state: AppState = Depends(get_state)) -> Any:
     reject_server_owned_identity(document, frozenset({"approval"}))
     doc = copy.deepcopy(document)
+    if rejected := _customer_profile_rejection(doc):
+        return rejected
     if isinstance(doc.get("verification"), dict) and doc["verification"].get("pack") == {"id": "", "revision": 0}:
         doc["verification"]["pack"] = dict(MVP_PACK)
     if doc.get("status", "DRAFT") != "DRAFT":
@@ -300,6 +312,8 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
                 "path": "/revision", "message": "이 초안을 작성한 계정은 승인할 수 없습니다",
             }], 403)
     doc = copy.deepcopy(latest.document)
+    if rejected := _customer_profile_rejection(doc):
+        return rejected
     env_ref = doc.get("environment_ref")
     engine = engine_identity({})
     if env_ref is not None:

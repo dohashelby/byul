@@ -362,6 +362,7 @@ def _read_jsonl_window(
     margin_s: float,
     budget: _ScanBudget,
     row_filter: Callable[[dict[str, Any]], bool] | None,
+    merge_streams_by_time: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     exact_lower_dt = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
     exact_upper_dt = (end_dt + timedelta(seconds=margin_s)).astimezone(timezone.utc)
@@ -415,7 +416,8 @@ def _read_jsonl_window(
             break
 
     state["records"].reverse()
-    state["records"].sort(key=lambda record: record[0])
+    if merge_streams_by_time:
+        state["records"].sort(key=lambda record: record[0])
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
@@ -469,6 +471,7 @@ def read_engine_audit_window(
             stop_at_lower_bound=False, max_pages=max_pages,
         ),
         row_filter=row_filter,
+        merge_streams_by_time=True,
     )
     g_start, g_end = gap_window if gap_window is not None else (start_dt, end_dt)
     gap_margin = 0.0 if gap_window is not None else margin_s

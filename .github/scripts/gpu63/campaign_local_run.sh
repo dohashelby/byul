@@ -137,6 +137,7 @@ describe() { cloud ec2 describe-instances --instance-ids "$BYUL_INSTANCE" | jq -
 state() { describe | jq -er '.State.Name'; }
 description="byul-$campaign"
 source_cidr="" rule_id="" start_attempted=0 workload_running=0 unit=""
+extra_rule_ids=()
 
 cleanup() {
     rc=$?
@@ -157,6 +158,10 @@ cleanup() {
         cloud ec2 revoke-security-group-ingress --group-id "$BYUL_SECURITY_GROUP" \
             --security-group-rule-ids "$rule_id" >"$out/ssh-rule-removed.json"
     fi
+    for extra in ${extra_rule_ids[@]+"${extra_rule_ids[@]}"}; do
+        cloud ec2 revoke-security-group-ingress --group-id "$BYUL_SECURITY_GROUP" \
+            --security-group-rule-ids "$extra" >>"$out/ssh-rule-removed.json" || receipt "SSH_RULE_REMOVE_FAILED $extra"
+    done
     describe >"$out/instance-after.json"
     if jq -e '.State.Name == "stopped"' "$out/instance-after.json" >/dev/null; then
         receipt INSTANCE_STOPPED
@@ -189,6 +194,27 @@ if ! cloud ec2 describe-security-group-rules --filters "Name=group-id,Values=$BY
         | jq -er '.SecurityGroupRules[0].SecurityGroupRuleId')
 fi
 receipt SSH_FOR_THIS_MACHINE_ONLY
+# This machine's public address can change mid-run (campaign-463d035c114d, 2026-12-10: the workload
+# finished at 13:34 but the poll could not reach the node from the new address, so the instance ran
+# idle until 15:47). On an unreachable node, look up the address again and, if it changed, allow the
+# new one too (same description, this machine only). The cleanup removes every rule this run added.
+refresh_source() {
+    local ip cidr permission id
+    ip=$(curl -4fsS --max-time 10 https://checkip.amazonaws.com) || return 0
+    [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    cidr="$ip/32"
+    [ "$cidr" = "$source_cidr" ] && return 0
+    if ! cloud ec2 describe-security-group-rules --filters "Name=group-id,Values=$BYUL_SECURITY_GROUP" \
+            | jq -e --arg s "$cidr" 'any(.SecurityGroupRules[]; .IsEgress == false and .CidrIpv4 == $s and .FromPort == 22)' >/dev/null; then
+        permission=$(jq -cn --arg s "$cidr" --arg d "$description" \
+            '[{IpProtocol:"tcp",FromPort:22,ToPort:22,IpRanges:[{CidrIp:$s,Description:$d}]}]')
+        id=$(cloud ec2 authorize-security-group-ingress --group-id "$BYUL_SECURITY_GROUP" --ip-permissions "$permission" \
+            | jq -er '.SecurityGroupRules[0].SecurityGroupRuleId') || return 0
+        extra_rule_ids+=("$id")
+    fi
+    source_cidr=$cidr
+    receipt SSH_SOURCE_ADDRESS_CHANGED
+}
 
 start_attempted=1
 AWS_MAX_ATTEMPTS=1 cloud ec2 start-instances --instance-ids "$BYUL_INSTANCE" >"$out/start.json"
@@ -218,7 +244,7 @@ remote_status() {  # one short remote command; returns its status, retrying only
         status=0
         "${remote[@]}" "$1" </dev/null >>"$out/ssh.stdout" 2>>"$out/ssh.stderr" || status=$?
         [ "$status" -ne 255 ] && return "$status"
-        [ "$attempt" -lt 5 ] && { receipt "SSH_RETRY $attempt"; sleep 10; }
+        [ "$attempt" -lt 5 ] && { receipt "SSH_RETRY $attempt"; refresh_source; sleep 10; }
     done
     return 255
 }
@@ -230,7 +256,7 @@ upload() {  # local file -> remote path, verified by SHA-256, a few attempts
             got=$("${remote[@]}" "sha256sum $2" </dev/null 2>>"$out/ssh.stderr" | cut -d ' ' -f 1) || got=""
             [ "$got" = "$want" ] && return 0
         fi
-        [ "$attempt" -lt 4 ] && { receipt "UPLOAD_RETRY ${2##*/} $attempt"; sleep 10; }
+        [ "$attempt" -lt 4 ] && { receipt "UPLOAD_RETRY ${2##*/} $attempt"; refresh_source; sleep 10; }
     done
     return 1
 }
@@ -242,7 +268,7 @@ fetch() {  # remote command output -> local file (whole or nothing); $2 gzip als
             mv -f "$file.part" "$file"
             return 0
         fi
-        [ "$attempt" -lt 5 ] && { receipt "FETCH_RETRY ${file##*/} $attempt"; sleep 10; }
+        [ "$attempt" -lt 5 ] && { receipt "FETCH_RETRY ${file##*/} $attempt"; refresh_source; sleep 10; }
     done
     rm -f "$file.part"
     return 1
@@ -529,6 +555,7 @@ while :; do
     else
         failures=$((failures + 1))
         if [ "$failures" -eq 1 ] || [ $((failures % 10)) -eq 0 ]; then receipt "POLL_RETRY $failures"; fi
+        refresh_source
         # Unreachable well past the deadline: stop waiting; the cleanup stops the instance (and the unit).
         if [ "$(date +%s)" -ge $((local_deadline + 600)) ]; then
             runner_status=255

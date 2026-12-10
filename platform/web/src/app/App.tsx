@@ -89,7 +89,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (auth.status === "anonymous") return <LoginPage message={auth.message} />;
   if (auth.status === "signed_in" && auth.user.password_change_required) return <ForcedPasswordPage user={auth.user} />;
   return <>
-    {auth.status === "signed_in" && auth.user.must_change && (
+    {auth.status === "signed_in" && auth.user.must_change && !auth.user.default_password && (
       <div className="small" role="status">
         비밀번호 변경이 필요합니다. <a href="/account/password">비밀번호 변경</a>
       </div>

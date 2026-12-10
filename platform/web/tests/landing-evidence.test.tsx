@@ -1,6 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { LandingPage } from "../src/pages/LandingPage";
+import { __setAuthForTest } from "../src/api/auth";
 import { useMeta } from "../src/api/hooks";
 import { mockApi, renderAt } from "./helpers";
 
@@ -9,6 +10,21 @@ function MetaReady() {
 }
 
 describe("첫 화면 자료 출처", () => {
+  it("로그인한 첫 화면에 기본 비밀번호 경고와 계정 동작을 표시한다", () => {
+    __setAuthForTest({ status: "signed_in", user: {
+      id: "admin", role: "admin", default_password: true, must_change: true, password_change_required: false,
+    } });
+    try {
+      mockApi({});
+      renderAt("/", "/", <LandingPage />);
+      expect(screen.getByText(/기본 비밀번호.*사용 중/)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "비밀번호 변경" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "로그아웃" })).toBeTruthy();
+    } finally {
+      __setAuthForTest({ status: "loading" });
+    }
+  });
+
   it("실측 증거가 연결되면 여전히 예시인 출처만 알린다", async () => {
     mockApi({ "/api/meta": { example_mode: true, sources: [
       { name: "runtime", mode: "example" }, { name: "update", mode: "example" },

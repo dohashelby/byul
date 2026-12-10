@@ -46,7 +46,6 @@ it("로그인이 켜져 있고 세션이 없으면 로그인 화면만 보이고
   fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "admin" } });
   fireEvent.click(screen.getByRole("button", { name: "로그인" }));
   await screen.findByText("보호된 화면");
-  expect(screen.getByRole("link", { name: "비밀번호 변경" }).getAttribute("href")).toBe("/account/password");
   const login = calls.find(c => c.url === "/api/auth/login")!;
   expect(login.method).toBe("POST");
   expect(JSON.parse(login.body!)).toEqual({ username: "admin", password: "admin" });
@@ -97,7 +96,7 @@ it("상단에 계정·역할·로그아웃과 기본 비밀번호 경고를 보�
     </QueryClientProvider>,
   );
   await screen.findByText("admin · 관리자");
-  expect(screen.getByText(/기본 비밀번호\(admin\) 사용 중/)).toBeTruthy();
+  expect(screen.getByText(/기본 비밀번호 사용 중/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "비밀번호 변경" }).getAttribute("href")).toBe("/account/password");
   fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
   await waitFor(() => expect(calls.some(c => c.url === "/api/auth/logout" && c.headers["X-CSRF-Token"] === "c")).toBe(true));

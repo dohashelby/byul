@@ -9,12 +9,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 52px;
+  min-height: 52px;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 0 24px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.controls {
   display: flex;
   align-items: center;
   gap: 8px;

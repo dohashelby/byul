@@ -521,13 +521,10 @@ button.metric:hover {
   border-bottom: 1px solid var(--border);
   font-weight: 600;
 }
-.bannerExample {
+.bannerExample,
+.bannerUnofficial {
   background: var(--warn-soft);
   color: var(--warn);
-}
-.bannerUnofficial {
-  background: var(--error-soft);
-  color: var(--error);
 }
 .warningBox {
   margin: 0;

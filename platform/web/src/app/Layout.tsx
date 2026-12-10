@@ -227,7 +227,7 @@ function Pagebar() {
 }
 
 /** 로그인한 계정·역할, 비밀번호 변경, 로그아웃. 로그인이 꺼진 배포에서는 숨긴다. */
-function UserMenu() {
+export function UserMenu() {
   const auth = useAuth();
   const [params] = useSearchParams();
   if (auth.status !== "signed_in") return null;
@@ -244,6 +244,12 @@ function UserMenu() {
       </button>
     </span>
   );
+}
+
+export function DefaultPasswordWarning() {
+  const auth = useAuth();
+  if (auth.status !== "signed_in" || !auth.user.default_password) return null;
+  return <Banner kind="unofficial">기본 비밀번호 사용 중 · 비밀번호를 변경하세요.</Banner>;
 }
 
 function pad2(n: number) {
@@ -263,7 +269,6 @@ function useRuntimeStale(connection: Meta["runtime_connection"] | undefined): st
 }
 
 export function Layout() {
-  const auth = useAuth();
   const meta = useMeta();
   const runtimeStale = useRuntimeStale(meta.data?.runtime_connection);
   const { pathname } = useLocation();
@@ -284,9 +289,7 @@ export function Layout() {
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
         <Pagebar />
-        {auth.status === "signed_in" && auth.user.default_password && (
-          <Banner kind="unofficial">기본 비밀번호(admin) 사용 중 · 상단 [비밀번호 변경]에서 바꾸세요</Banner>
-        )}
+        <DefaultPasswordWarning />
         {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
         {unavailable.length > 0 && (
           <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>

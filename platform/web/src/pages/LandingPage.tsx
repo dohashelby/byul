@@ -2,7 +2,7 @@
 // 카드를 누르면 그 영역으로 들어가고, 사이드바에는 그 영역 메뉴만 뜬다.
 import { Link, useSearchParams } from "react-router-dom";
 import { useMeta } from "../api/hooks";
-import { ThemeToggle } from "../app/Layout";
+import { DefaultPasswordWarning, ThemeToggle, UserMenu } from "../app/Layout";
 import { AREAS } from "../app/nav";
 import { SourceExampleBanner } from "../components/SourceExampleBanner";
 import { carry } from "../lib/url";
@@ -19,8 +19,12 @@ export function LandingPage() {
           <span className={s.brandName}>byul</span>
           <span className={s.brandTag}>PLATFORM</span>
         </span>
-        <ThemeToggle />
+        <div className={s.controls}>
+          <UserMenu />
+          <ThemeToggle />
+        </div>
       </header>
+      <DefaultPasswordWarning />
       <SourceExampleBanner meta={meta.data} />
       <main className={s.main}>
         <nav className={s.grid} aria-label="영역">

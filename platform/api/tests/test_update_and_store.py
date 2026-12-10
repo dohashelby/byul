@@ -392,10 +392,9 @@ def test_environment_schema_errors_point_at_fields(store_client):
 
 def test_false_fact_without_absence_evidence_warns(store_client):
     r = store_client.post("/api/environments", json=_env())
-    warnings = r.json()["warnings"]
-    assert warnings == [
-        {"path": "/facts/shared_or_remote_weights/absence_evidence", "message": warnings[0]["message"]}
-    ]
+    warnings = [warning for warning in r.json()["warnings"] if warning["path"].startswith("/facts/")]
+    assert [warning["path"] for warning in warnings] == ["/facts/shared_or_remote_weights/absence_evidence"]
+    assert "비사용 근거" in warnings[0]["message"]
 
 
 def test_policy_saved_as_draft_only(store_client):

@@ -133,6 +133,7 @@ class IdentityCollector:
         self._clock_history = []
         self._published_clock_session = None
         self._has_published = False
+        self._clock_gateway_generation = None
         if (gateway_pod is None) != (gateway_session is None) or (
             gateway_session is not None and not re.fullmatch(r"[0-9a-f]{32}", gateway_session)
         ):
@@ -253,14 +254,18 @@ class IdentityCollector:
             "unavailable_nodes": [],
             "node_coverage": [],
         }
+        stage = "node_readiness"
         try:
             ready_nodes = node_readiness(self.run, self.context)
+            stage = "scoped_pods"
             pods = json.loads(self.kube("get", "pods", "-l", self.selector, "-o", "json"))["items"]
+            stage = "tetragon_agents"
             agents = json.loads(
                 self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json", namespace="kube-system")
             )["items"]
             by_node = {}
             agent_uids = {}
+            stage = "scoped_policies"
             policies = json.loads(self.kube("get", "tracingpoliciesnamespaced", "-o", "json"))["items"]
             label_keys = {k for p in policies for k in p.get("spec", {}).get("podSelector", {}).get("matchLabels", {})}
             engine_nodes = {
@@ -277,6 +282,7 @@ class IdentityCollector:
                     and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
                     and pod.get("spec", {}).get("nodeName")
                 }
+            stage = "agent_coverage"
             for agent in agents:
                 if agent["metadata"].get("deletionTimestamp"):
                     continue
@@ -300,6 +306,7 @@ class IdentityCollector:
                 result["agents"].append(
                     {"node": node, "pod_uid": agent["metadata"]["uid"], "restart_count": state.get("restartCount")}
                 )
+            stage = "container_scope"
             containers = {}
             for pod in pods:
                 if pod.get("status", {}).get("phase") != "Running" or pod["metadata"].get("deletionTimestamp"):
@@ -340,7 +347,12 @@ class IdentityCollector:
             }
             result["node_coverage"] = list(coverage_by_node.values())
             gateway = self._gateway_binding(by_node)
+            if gateway is not None and self._clock_gateway_generation is None:
+                self._clock_gateway_generation = gateway
+            if gateway != self._clock_gateway_generation:
+                gateway = None
             clock_samples = []
+            stage = "process_probe"
             for node, coverage in coverage_by_node.items():
                 if node not in by_node:
                     raise ValueError("scoped node has no ready Tetragon agent")
@@ -405,7 +417,7 @@ class IdentityCollector:
                 result["records"].extend(node_records)
                 coverage["sampled_container_count"] = len(sampled_containers)
                 coverage["process_count"] = len(node_records)
-            if self._gateway_binding(by_node) == gateway:
+            if gateway is not None and self._gateway_binding(by_node) == gateway:
                 clock_samples = self._retain_clock_samples(clock_samples, gateway, agent_uids)
             else:
                 clock_samples = []
@@ -414,6 +426,12 @@ class IdentityCollector:
                 for sample in clock_samples:
                     if sample["node"] in coverage_by_node:
                         coverage_by_node[sample["node"]]["clock_sample"] = True
+            if self.gateway_pod is not None:
+                result["clock_collection"] = (
+                    "ready" if clock_samples else "gateway_binding_unavailable" if gateway is None
+                    else "sample_unavailable"
+                )
+            stage = "policy_projection"
             for policy in policies:
                 probes = comparable_spec(policy["spec"]).get("kprobes", [])
                 result["policies"].append(
@@ -426,7 +444,8 @@ class IdentityCollector:
                 )
         except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
             result.update(
-                state="error", error="scoped process identities could not be verified", records=[], policies=[]
+                state="error", error="scoped process identities could not be verified", error_stage=stage,
+                records=[], policies=[],
             )
             result.pop("clock_samples", None)
             for coverage in result["node_coverage"]:

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Install or remove only BYUL customer host collector systemd user units.
+
+Run as the dedicated collector UID. A customer security operator supplies a
+scoped kubeconfig separately; this script never grants Kubernetes privileges.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+
+MARK = "# managed-by: byul-customer-collector/1\n"
+UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
+         "byul-customer-identities.service")
+FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
+          "engine_selector", "output_dir", "reader_gid", "policies"}
+CLOCK_BINDING = {"gateway_pod", "gateway_session"}
+SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
+
+
+def settings(path: Path) -> dict:
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or set(doc) - FIELDS - CLOCK_BINDING or FIELDS - set(doc):
+        raise ValueError("collector settings fields differ from the template")
+    if not CLOCK_BINDING <= doc.keys() or not isinstance(doc.get("gateway_session"), str) or not re.fullmatch(
+        r"[0-9a-f]{32}", doc["gateway_session"],
+    ):
+        raise ValueError("clock collection requires the current Gateway Pod and observation session")
+    for key in (FIELDS - {"reader_gid", "policies"}) | CLOCK_BINDING:
+        if not isinstance(doc[key], str) or not SAFE.fullmatch(doc[key]):
+            raise ValueError(f"{key} has unsafe characters")
+    if type(doc["reader_gid"]) is not int or doc["reader_gid"] <= 0:
+        raise ValueError("reader_gid must be a positive integer")
+    if not isinstance(doc["policies"], list) or not doc["policies"] or any(
+        not isinstance(item, str) or not SAFE.fullmatch(item) for item in doc["policies"]
+    ):
+        raise ValueError("policies must contain names")
+    for key in ("python", "runtime_root", "kubeconfig", "output_dir"):
+        if not Path(doc[key]).is_absolute() or ".." in Path(doc[key]).parts:
+            raise ValueError(f"{key} must be an absolute canonical path")
+    return doc
+
+
+def unit(command: list[str], cfg: dict, name: str) -> str:
+    return (MARK + "[Unit]\nDescription=BYUL customer " + name + "\n"
+            "[Service]\nType=simple\n"
+            f"WorkingDirectory={cfg['runtime_root']}\n"
+            f"Environment=PYTHONPATH={cfg['runtime_root']}/src\n"
+            f"Environment=KUBECONFIG={cfg['kubeconfig']}\n"
+            "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n"
+            "ExecStart=" + " ".join(command) + "\n"
+            "Restart=on-failure\nRestartSec=5\n"
+            "[Install]\nWantedBy=default.target\n")
+
+
+def render(cfg: dict) -> dict[str, str]:
+    py, root, context, ns = (cfg[key] for key in ("python", "runtime_root", "context", "namespace"))
+    output, group = cfg["output_dir"], str(cfg["reader_gid"])
+    common = [py, "-B", "-m"]
+    result = {
+        UNITS[0]: unit(common + ["tools.k8s_observation_feed", "--kube-context", context,
+                       "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
+                       "--output-dir", output, "--reader-group", group, "--phase-timeline",
+                       "--hubble-only", "--include-forwarded",
+                       "--hubble-heartbeat-feed-path", output + "/hubble.jsonl"],
+                       cfg, "Hubble and target snapshot feed"),
+        UNITS[1]: unit(common + ["tools.tetragon_stream", "--context", context,
+                       "--namespace", ns, *sum((["--policy", name] for name in cfg["policies"]), []),
+                       "--output", output, "--reader-group", group,
+                       "--heartbeat-feed-path", output + "/tetragon.jsonl",
+                       "--engine-process-events", "--engine-process-namespace", ns,
+                       "--engine-process-label", cfg["engine_selector"]], cfg, "Tetragon stream"),
+    }
+    result[UNITS[2]] = unit(common + ["tools.tetragon_identities", "--context", context,
+                            "--namespace", ns, "--selector", cfg["engine_selector"],
+                            "--output", output + "/tetragon-identities.json",
+                            "--reader-group", group, "--watch", "--clock-history", "120",
+                            "--clock-gateway-pod", cfg["gateway_pod"],
+                            "--clock-gateway-session-id", cfg["gateway_session"]],
+                            cfg, "Tetragon identities and clocks")
+    return result
+
+
+def command(*args: str) -> None:
+    subprocess.run(args, check=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "remove"))
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    cfg = settings(args.config)
+    home = Path.home() / ".config/systemd/user"
+    if args.action == "install":
+        if not args.dry_run:
+            credential = Path(cfg["kubeconfig"])
+            if (credential.is_symlink() or credential.stat().st_uid != os.geteuid()
+                    or stat.S_IMODE(credential.stat().st_mode) != 0o600):
+                raise PermissionError("collector kubeconfig must be owner-only 0600")
+            if cfg["reader_gid"] not in os.getgroups():
+                raise PermissionError("collector UID lacks the reader group")
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name, content in render(cfg).items():
+            path = home / name
+            if path.exists() and not path.read_text().startswith(MARK):
+                raise FileExistsError(f"unmanaged unit exists: {path}")
+            if args.dry_run:
+                print(f"would write {path}: {content.split('ExecStart=')[1].splitlines()[0]}")
+            else:
+                path.write_text(content, encoding="utf-8")
+                path.chmod(0o600)
+        if not args.dry_run:
+            command("systemctl", "--user", "daemon-reload")
+            for name in render(cfg):
+                command("systemctl", "--user", "enable", "--now", name)
+    else:
+        for name in UNITS:
+            path = home / name
+            if not path.exists():
+                continue
+            if not path.read_text().startswith(MARK):
+                raise PermissionError(f"will not remove unmanaged unit: {path}")
+            if args.dry_run:
+                print(f"would stop and remove {path}")
+            else:
+                command("systemctl", "--user", "disable", "--now", name)
+                path.unlink()
+        if not args.dry_run:
+            command("systemctl", "--user", "daemon-reload")
+
+
+if __name__ == "__main__":
+    main()

@@ -25,7 +25,13 @@ import { RuntimeCheckScope } from "./RuntimeCheckScope";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
-const gib = (bytes: number | null) => `${((bytes ?? 0) / 1024 ** 3).toFixed(2)}GiB`;
+function storageSize(bytes: number | null | undefined) {
+  if (bytes == null) return "미확인";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
 
 function OperatingIdentity({ event }: { event: RuntimeEvent }) {
   const raw = event.native.record.identity;
@@ -72,6 +78,9 @@ function CollectorSummary({ c }: { c: Collector }) {
   }
   const lines: [ReactNode, boolean][] = [];
   if (d.kind === "engine_audit_health") {
+    const rotation = d.rotation_profiles?.map((profile) =>
+      `${storageSize(profile.max_bytes)} · 보관본 ${profile.backup_count}개`).join(" / ");
+    lines.push([`감사 폴더 사용량 ${storageSize(d.audit_storage_bytes)} · 회전 ${rotation || "미확인"}`, false]);
     lines.push([
       <>누락된 감사 span <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
       c.state === "degraded",
@@ -183,7 +192,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   }
   if (d.kind === "record_retention") {
     lines.push([
-      `${d.mode === "enforce" ? "삭제 적용" : "보고만(삭제 안 함)"} · ${d.max_age_days ?? "–"}일/${gib(d.max_bytes)} · 현재 ${gib(d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
+      `${d.mode === "enforce" ? "삭제 적용" : "보고만(삭제 안 함)"} · ${d.max_age_days ?? "–"}일/${storageSize(d.max_bytes)} · 저널 사용량 ${storageSize(d.current_bytes ?? d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
       d.over_size_limit || d.removable_lines > 0,
     ]);
     if (d.holds_state === "error") lines.push(["보존 목록을 읽지 못해 삭제를 건너뛰었습니다.", true]);
@@ -301,8 +310,8 @@ export function RuntimeObservePage() {
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
-                          <Technical><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && <CollectorSummary c={c} />}</Technical>
-                          {c.detail?.kind === "engine_audit_health" && <CollectorSummary c={c} />}
+                          <Technical><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
+                          {(c.detail?.kind === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>

@@ -3860,6 +3860,11 @@ export interface components {
             kv_hook_install_errors?: number;
             vllm_hook_errors?: number;
             active_writers: number;
+            audit_storage_bytes?: number | null;
+            rotation_profiles?: {
+                max_bytes: number;
+                backup_count: number;
+            }[];
             unapproved_import_count?: number | null;
             import_coverage_complete?: boolean | null;
         };
@@ -3968,6 +3973,7 @@ export interface components {
             max_age_days: number | null;
             max_bytes: number | null;
             total_bytes: number | null;
+            current_bytes?: number | null;
             over_size_limit: boolean;
             removable_lines: number;
             holds_state: string | null;

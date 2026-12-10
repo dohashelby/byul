@@ -117,3 +117,24 @@ it("수집 상태를 번역하고 오류 원문은 반출 역할만 펼칠 수 �
     __setAuthForTest({ status: "loading" });
   }
 });
+
+
+it("감사 사용량과 저널 보관 설정을 수집 상태에 표시한다", async () => {
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [
+    { ...status.collectors[0], source: "engine_audit_health", detail: {
+      kind: "engine_audit_health", dropped_spans: 0, active_writers: 1,
+      audit_storage_bytes: 1048576, rotation_profiles: [{ max_bytes: 33554432, backup_count: 3 }],
+    } },
+    { ...status.collectors[0], source: "record_retention", detail: {
+      kind: "record_retention", mode: "enforce", max_age_days: 7, max_bytes: 5368709120,
+      current_bytes: 2048, total_bytes: 4096, over_size_limit: false, removable_lines: 0,
+      holds_state: "ok", holds_error: null, errors: [], last_deletion: null,
+    } },
+  ];
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  expect(await screen.findByText(/감사 폴더 사용량 1.0 MiB · 회전 32.0 MiB · 보관본 3개/)).toBeTruthy();
+  expect(screen.getByText(/삭제 적용 · 7일\/5.00 GiB · 저널 사용량 2.0 KiB/)).toBeTruthy();
+});

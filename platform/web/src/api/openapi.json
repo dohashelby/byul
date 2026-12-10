@@ -13741,6 +13741,34 @@
             "type": "integer",
             "minimum": 0
           },
+          "audit_storage_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "rotation_profiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "max_bytes",
+                "backup_count"
+              ],
+              "properties": {
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "backup_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
           "unapproved_import_count": {
             "type": [
               "integer",
@@ -14288,6 +14316,13 @@
               "integer",
               "null"
             ]
+          },
+          "current_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           },
           "over_size_limit": {
             "type": "boolean"

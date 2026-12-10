@@ -75,6 +75,21 @@ def _parse_dependencies(value):
     }
 
 
+def _storage_bytes(directory):
+    total = 0
+    try:
+        for path in directory.iterdir():
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    except OSError:
+        return None
+    return total
+
+
 def collect_audit_writer_health(directory: str | Path, *, now: datetime | None = None) -> dict:
     now = now if now is not None else datetime.now(timezone.utc)
     writers = []
@@ -98,11 +113,15 @@ def collect_audit_writer_health(directory: str | Path, *, now: datetime | None =
             stale += 1
             continue
         writers.append(row)
+    rotations = sorted({(row["rotation_max_bytes"], row["rotation_backup_count"]) for row in writers
+                        if row.get("rotation_max_bytes", 0) > 0 and "rotation_backup_count" in row})
     state = "unavailable"
     if writers:
         state = "degraded" if any(row["state"] == "degraded" for row in writers) else "ok"
     return {
         "state": state, "writers": writers,
+        "audit_storage_bytes": _storage_bytes(Path(directory)),
+        "rotation_profiles": [{"max_bytes": size, "backup_count": backups} for size, backups in rotations],
         **{key: sum(row[key] for row in writers if key in row)
            for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if any(key in row for row in writers)},
         "dropped_spans": sum(row["dropped_spans"] for row in writers) if writers else None,

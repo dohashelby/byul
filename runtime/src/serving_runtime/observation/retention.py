@@ -395,6 +395,7 @@ class RecordRetention:
             "limits": {"max_age_days": self.max_age / timedelta(days=1), "max_bytes": self.max_bytes},
             "cutoff": cutoff.isoformat(),
             "total_bytes": total_bytes,
+            "current_bytes": remaining if self.enforce else total_bytes,
             "over_size_limit": total_bytes > self.max_bytes,
             "over_size_limit_after": remaining > self.max_bytes,
             "holds": hold_state,

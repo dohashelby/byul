@@ -481,6 +481,14 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
             "dropped_spans": dropped if item.get("state") in {"ok", "degraded"}
             and type(dropped) is int and dropped >= 0 else None,
             "active_writers": len(_l(value.get("writers"))),
+            **({"audit_storage_bytes": _int(value.get("audit_storage_bytes"))}
+               if "audit_storage_bytes" in value else {}),
+            **({"rotation_profiles": [
+                {"max_bytes": profile["max_bytes"], "backup_count": profile["backup_count"]}
+                for profile in _l(value.get("rotation_profiles"))
+                if isinstance(profile, dict) and type(profile.get("max_bytes")) is int and profile["max_bytes"] > 0
+                and type(profile.get("backup_count")) is int and profile["backup_count"] >= 0
+            ]} if "rotation_profiles" in value else {}),
             **{key: value[key] for key in ("kv_prefix_omitted", "kv_resource_omitted", "kv_hook_errors", "kv_hook_install_errors",
                                              "vllm_hook_errors")
                if item.get("state") in {"ok", "degraded"} and type(value.get(key)) is int and value[key] >= 0},
@@ -579,6 +587,7 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
             "max_age_days": _num(limits.get("max_age_days")),
             "max_bytes": _int(limits.get("max_bytes")),
             "total_bytes": _int(value.get("total_bytes")),
+            **({"current_bytes": _int(value.get("current_bytes"))} if "current_bytes" in value else {}),
             "over_size_limit": value.get("over_size_limit") is True,
             "removable_lines": sum(_nonneg(_d(f).get("removable_lines")) for f in files.values()),
             "holds_state": _str_or_none(holds.get("state")),

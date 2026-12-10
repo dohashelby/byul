@@ -16,3 +16,20 @@ def test_distinct_kv_counters_preserve_zero_and_missing(tmp_path):
     assert result["kv_resource_omitted"] == 3
     assert result["kv_hook_errors"] == 2
     assert "kv_hook_install_errors" not in result
+
+
+def test_audit_health_exposes_local_disk_usage_and_observed_rotation(tmp_path):
+    from datetime import datetime, timezone
+    import json
+
+    now = datetime.now(timezone.utc)
+    (tmp_path / "engine_audit.jsonl").write_bytes(b"{}\n")
+    heartbeat = {
+        "schema_version": "runtime-audit-writer-heartbeat/1.0", "pid": 1, "updated_at": now.isoformat(),
+        "dropped_spans": 0, "written_spans": 1, "healthy": True, "rotation_max_bytes": 1024, "rotation_backup_count": 1,
+    }
+    path = tmp_path / "engine.audit-heartbeat.json"
+    path.write_text(json.dumps(heartbeat))
+    result = collect_audit_writer_health(tmp_path, now=now)
+    assert result["audit_storage_bytes"] == 3 + path.stat().st_size
+    assert result["rotation_profiles"] == [{"max_bytes": 1024, "backup_count": 1}]

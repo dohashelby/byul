@@ -6,6 +6,7 @@
   "namespace": "byul-serving",
   "engine_selector": "app=serving-engine",
   "engine_kind": "vllm",
+  "engine_container": "engine",
   "output_dir": "/srv/serving/observation",
   "reader_gid": 10010,
   "policies": ["approved-tracing-policy"],

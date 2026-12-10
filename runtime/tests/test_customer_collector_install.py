@@ -52,6 +52,15 @@ def test_collector_uses_the_selected_phase_parser(tmp_path, kind, expected):
     assert f"--phase-timeline --phase-engine {expected} " in unit
 
 
+def test_receipt_collector_reads_the_approved_engine_container(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.update(gateway_session="a" * 32, engine_container="engine-server")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[3]]
+    assert "--container engine-server " in unit
+
+
 def test_installer_verifies_approved_active_policies(monkeypatch):
     from types import SimpleNamespace
 

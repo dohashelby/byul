@@ -21,6 +21,7 @@ export ENGINE_NODE_SSH=operator@engine-worker.example
 export AGENT_IMAGE='registry.customer.example/byul/python-agent@sha256:REPLACE_PINNED_AGENT_IMAGE_DIGEST'
 export ENGINE_SELECTOR='app=serving-engine'
 export ENGINE_KIND=vllm                 # 또는 sglang
+export ENGINE_CONTAINER=engine         # 승인 대상 Pod의 엔진 컨테이너 이름
 export ENGINE_URL='http://engine.byul-serving.svc.cluster.local:8000'
 export ENGINE_POD_PORT=8000
 export MODEL_ALIAS=approved-model
@@ -164,6 +165,8 @@ ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -c 'import sys; from
 ```
 
 ## 5. Gateway 렌더·설치
+
+수신증 점검을 위해 배포 전에 승인 엔진이 전달된 요청 ID를 엔진 컨테이너 로그에서 식별할 수 있는지 확인한다. vLLM은 승인된 설정의 `--enable-request-id-headers`와 `--enable-log-requests`를 확인한다. SGLang은 해당 엔진 판본이 전달된 ID를 요청 로그의 `rid`로 기록하는지 확인한다. 실제 연동 확인에는 승인된 정상 카나리를 쓰고 결과에는 요청 ID와 관측 시각만 남긴다. 승인 설정에서 ID를 관측할 수 없으면 설치 인수를 보류한다.
 
 vLLM 엔진에는 제품 wheel만 설치하는 감사 오버레이를 먼저 적용한다. 현재 엔진 Deployment의 컨테이너 이름이 `engine`인지, 이미지 digest와 모델 승인값이 정책 묶음과 일치하는지 확인한다. 패치는 엔진 이미지를 교체하지 않으며 initContainer가 제품 wheel SHA-256을 검증한다. 제품 wheel에는 SGLang 감사 플러그인도 포함된다. 아래 설치 예는 vLLM 오버레이를 적용한다. SGLang 감사는 승인된 SGLang 배포에서 별도로 설치·점검하며, 센서·시계·대상 결속을 확인하기 전에는 단독 귀속을 합격 처리하지 않는다.
 
@@ -331,7 +334,7 @@ from pathlib import Path
 cfg=json.loads(Path(sys.argv[1]).read_text())
 cfg.update(context=os.environ['BYUL_CONTEXT'], namespace=os.environ['BYUL_NAMESPACE'],
            engine_selector=os.environ['ENGINE_SELECTOR'], output_dir=os.environ['OBS_ROOT'],
-           engine_kind=os.environ['ENGINE_KIND'],
+           engine_kind=os.environ['ENGINE_KIND'], engine_container=os.environ['ENGINE_CONTAINER'],
            policies=os.environ['TRACING_POLICIES'].split(','))
 Path(sys.argv[2]).write_text(json.dumps(cfg, indent=2)+'\n')
 PY

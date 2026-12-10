@@ -19,6 +19,7 @@ UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
+OPTIONAL_FIELDS = {"engine_kind", "engine_container"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -26,10 +27,14 @@ SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 def settings(path: Path) -> dict:
     doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict) or set(doc) - FIELDS - CLOCK_BINDING - {"engine_kind"} or FIELDS - set(doc):
+    if not isinstance(doc, dict) or set(doc) - FIELDS - CLOCK_BINDING - OPTIONAL_FIELDS or FIELDS - set(doc):
         raise ValueError("collector settings fields differ from the template")
     if doc.get("engine_kind", "vllm") not in ("vllm", "sglang"):
         raise ValueError("engine_kind must be vllm or sglang")
+    if "engine_container" in doc:
+        container = doc["engine_container"]
+        if not isinstance(container, str) or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", container):
+            raise ValueError("engine_container must be a Kubernetes container name")
     if not CLOCK_BINDING <= doc.keys() or not isinstance(doc.get("gateway_session"), str) or not re.fullmatch(
         r"[0-9a-f]{32}", doc["gateway_session"],
     ):
@@ -87,10 +92,12 @@ def render(cfg: dict) -> dict[str, str]:
                             "--clock-gateway-pod", cfg["gateway_pod"],
                             "--clock-gateway-session-id", cfg["gateway_session"]],
                             cfg, "Tetragon identities and clocks")
-    result[UNITS[3]] = unit(common + ["tools.engine_receipts", "--context", context, "--namespace", ns,
-                            "--selector", cfg["engine_selector"], "--output",
-                            output + "/engine-receipts/engine-receipts.json", "--watch"],
-                            cfg, "Engine request receipts")
+    receipts = common + ["tools.engine_receipts", "--context", context, "--namespace", ns,
+                         "--selector", cfg["engine_selector"]]
+    if "engine_container" in cfg:
+        receipts.extend(["--container", cfg["engine_container"]])
+    receipts.extend(["--output", output + "/engine-receipts/engine-receipts.json", "--watch"])
+    result[UNITS[3]] = unit(receipts, cfg, "Engine request receipts")
     return result
 
 

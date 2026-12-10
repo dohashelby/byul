@@ -22,7 +22,7 @@ from guard.collectors.manual import ManualEvidenceError, build_template, dump_te
 from guard.collectors.policy_template import write_policy_template
 from guard.configuration import validate_requested_config
 from guard.core.execution_recipe import execution_lock, validate_policy_time
-from guard.core.judge import VERDICT_V2, judge_plan, verdict_mode_of
+from guard.core.judge import default_verdict_mode, judge_plan, verdict_mode_of
 from guard.core.report import build_report
 from guard.core.run import recover_pending_locked, run_plan
 from guard.core.select import select as select_plan
@@ -308,8 +308,8 @@ def judge(
     st = _store(store, cfg)
     pl, pk = _plan_and_pack(st, plan, pack, allow_snapshot=True)
     attempt, judgment_time, evds, original = _replay_inputs(st, pl, from_report, attempt, as_of)
-    # A stored original report is replayed with its own verdict version; new judgments use binary-v2.
-    mode = VERDICT_V2 if original is None else verdict_mode_of(original)
+    # A stored original report is replayed with its own verdict version; new judgments use the configured one.
+    mode = default_verdict_mode() if original is None else verdict_mode_of(original)
     results = judge_plan(st, pk, pl, judgment_time or utcnow(), attempt_id=attempt, evidence=evds,
                          verdict_mode=mode)
     counts: dict[str, int] = {}
@@ -347,7 +347,7 @@ def report(
             for side in (row.single, row.baseline, row.candidate)
             if side is not None and side.result is not None
         ]
-        mode = VERDICT_V2 if original is None else verdict_mode_of(original)
+        mode = default_verdict_mode() if original is None else verdict_mode_of(original)
         rpt = build_report(st, pk, pl, judgment_time, attempt_id=attempt, evidence=evds, judged=judged,
                            verdict_mode=mode, original_report=original)
         st.put(rpt)

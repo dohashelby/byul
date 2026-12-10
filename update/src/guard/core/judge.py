@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Iterable
 
@@ -34,6 +35,7 @@ from guard.models import (
     weakest_origin,
 )
 from guard.models.objects import ExceptionMark, JudgeInfo, Verdicts
+from guard.reference.verdict_severity import severity_of
 from guard.store import Store
 
 _ALLOWED = {Verdict.PASS, Verdict.FAIL, Verdict.UNKNOWN}
@@ -51,7 +53,19 @@ _INCOMPLETE_EXECUTION_TAGS = {
 VERDICT_LEGACY = "legacy"
 VERDICT_V1 = "binary-v1"
 VERDICT_V2 = "binary-v2"
-VERDICT_MODES = (VERDICT_LEGACY, VERDICT_V1, VERDICT_V2)
+VERDICT_V3 = "binary-v3"
+VERDICT_MODES = (VERDICT_LEGACY, VERDICT_V1, VERDICT_V2, VERDICT_V3)
+DEFAULT_VERDICT_MODE = VERDICT_V2
+# 새 판정의 판본을 고르는 환경 변수. 결과 객체에 판본이 기록되므로 실행별로 감사할 수 있다.
+VERDICT_MODE_ENV = "GUARD_VERDICT_VERSION"
+
+
+def default_verdict_mode() -> str:
+    """새 판정의 기본 판본. 미설정이면 binary-v2(기존 의미)다."""
+    value = os.environ.get(VERDICT_MODE_ENV, DEFAULT_VERDICT_MODE)
+    if value not in VERDICT_MODES:
+        raise ValueError(f"unknown verdict mode {value!r}")
+    return value
 
 
 def resolve_verdict_mode(binary_security: bool | None, verdict_mode: str | None, default: str) -> str:
@@ -69,6 +83,8 @@ def resolve_verdict_mode(binary_security: bool | None, verdict_mode: str | None,
 
 def verdict_mode_of(obj) -> str:
     """Verdict semantics recorded on a sealed RES or RPT."""
+    if getattr(obj, "verdict_version", None) == VERDICT_V3:
+        return VERDICT_V3
     if getattr(obj, "verdict_version", None) == VERDICT_V2:
         return VERDICT_V2
     return VERDICT_V1 if getattr(obj, "security_verdict_version", None) == VERDICT_V1 else VERDICT_LEGACY
@@ -142,11 +158,13 @@ def judge_evidence(
         raise ValueError("JUDGMENT_TIMEZONE_REQUIRED")
     as_of = as_of.astimezone(timezone.utc)
     mode = resolve_verdict_mode(binary_security, verdict_mode,
-                                VERDICT_V2 if plan is not None else VERDICT_LEGACY)
+                                default_verdict_mode() if plan is not None else VERDICT_LEGACY)
     binary_security = mode != VERDICT_LEGACY
     v2 = mode == VERDICT_V2
-    # binary-v2 judges only the security axis. Normal-function checks are part of its PASS gate.
-    judged_axes = ("security",) if v2 else AXES
+    v3 = mode == VERDICT_V3
+    security_only = v2 or v3
+    # binary-v2/v3 judge only the security axis. Normal-function checks are part of its PASS gate.
+    judged_axes = ("security",) if security_only else AXES
     unjudged_prefixes = tuple(f"{axis}:" for axis in AXES if axis not in judged_axes)
 
     reasons: list[str] = []
@@ -187,7 +205,7 @@ def judge_evidence(
                     v = Verdict(out.verdicts.get(axis, Verdict.UNKNOWN))
                     if v not in _ALLOWED:
                         reasons.append(f"{axis}: plugin returned {v.value}; "
-                                       + ("not PASS" if v2 else "treated as UNKNOWN"))
+                                       + ("not PASS" if security_only else "treated as UNKNOWN"))
                         v = Verdict.UNKNOWN
                     verdicts[axis] = v
                     if binary_security and axis == "security":
@@ -197,7 +215,7 @@ def judge_evidence(
                                               else SecurityFailureTag.CONFIRMED_VIOLATION)
                         security_tags.update(tag for tag in getattr(out, "security_failure_tags", ())
                                              if tag in _PLUGIN_FAILURE_TAGS)
-                if v2:
+                if security_only:
                     # The functional/performance rules of a check are part of its security question
                     # (2026-12-04): not judged as axes, but a security PASS needs them to hold.
                     axis_rules = params.get("axes") if isinstance(params, dict) else None
@@ -231,7 +249,7 @@ def judge_evidence(
         for axis in judged_axes:
             if verdicts[axis] == Verdict.PASS and blocks:
                 verdicts[axis] = Verdict.UNKNOWN
-                reasons.append(f"{axis}: PASS not established: {'; '.join(blocks)}" if v2
+                reasons.append(f"{axis}: PASS not established: {'; '.join(blocks)}" if security_only
                                else f"{axis}: PASS withheld: {'; '.join(blocks)}")
             elif verdicts[axis] == Verdict.FAIL and blocks:
                 reasons.append(f"{axis}: FAIL kept despite: {'; '.join(blocks)}")
@@ -244,7 +262,17 @@ def judge_evidence(
         if not security_tags:
             security_tags.add(SecurityFailureTag.INSUFFICIENT_EVIDENCE)
 
-    if v2:
+    # binary-v3 (2026-12-10): an advisory check stays FAIL unless a violation is confirmed, but the
+    # report aggregation counts only critical FAIL and confirmed violations.
+    severity = severity_of(check) if v3 else None
+    advisory_gap = bool(
+        v3 and severity == "advisory" and verdicts["security"] == Verdict.FAIL
+        and SecurityFailureTag.CONFIRMED_VIOLATION not in security_tags)
+    if advisory_gap:
+        reasons.append("security: binary-v3 advisory check (not a confirmed violation); "
+                       "excluded from the aggregated security verdict")
+
+    if security_only:
         verdicts["functional"] = verdicts["performance"] = None
     elif evd.comparability.cpu is not None:
         verdicts["performance"] = Verdict.UNKNOWN
@@ -276,7 +304,9 @@ def judge_evidence(
         evaluation_mode="carryover" if carryover else None,
         security_verdict_version="binary-v1" if binary_security else None,
         security_failure_tags=sorted(security_tags) if binary_security else [],
-        verdict_version=VERDICT_V2 if v2 else None,
+        verdict_version=VERDICT_V3 if v3 else (VERDICT_V2 if v2 else None),
+        severity=severity,
+        advisory_gap=advisory_gap,
     ).seal()
 
 
@@ -332,7 +362,7 @@ def judge_plan(store: Store, pack: Pack, plan: Plan, as_of: datetime, *,
 def judge_plan_locked(store: Store, pack: Pack, plan: Plan, as_of: datetime, *,
                       attempt_id: str | None = None, evidence: Iterable[Evidence] | None = None,
                       binary_security: bool | None = None, verdict_mode: str | None = None) -> list[Result]:
-    mode = resolve_verdict_mode(binary_security, verdict_mode, VERDICT_V2)
+    mode = resolve_verdict_mode(binary_security, verdict_mode, default_verdict_mode())
     if plan.inputs.pack != pack.ref():
         raise ValueError("plan was made with a different pack revision")
     policy = store.resolve(plan.inputs.policy)
@@ -348,7 +378,7 @@ def judge_plan_locked(store: Store, pack: Pack, plan: Plan, as_of: datetime, *,
     prior: dict[str, Result] = {}
     same_time: dict[str, Result] = {}
     security_version = None if mode == VERDICT_LEGACY else VERDICT_V1
-    version = VERDICT_V2 if mode == VERDICT_V2 else None
+    version = mode if mode in (VERDICT_V2, VERDICT_V3) else None
     for result in store.iter_kind("RES") if evd_refs else ():
         eid = result.evidence.id
         if eid not in evd_refs or not result_for_policy(result, plan.inputs.policy):

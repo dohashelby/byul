@@ -567,7 +567,13 @@ class Result(GuardObject):
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
     # binary-v2 (2026-12-04): the security verdict is the only verdict and is PASS or FAIL;
     # functional and performance are not judged. Omitted when None so older hashes hold.
-    verdict_version: Literal["binary-v2"] | None = None
+    # binary-v3 (2026-12-10): advisory checks pass unless a violation is confirmed. Such a pass
+    # keeps its tags in advisory_tags and is marked advisory_gap instead of failing.
+    verdict_version: Literal["binary-v2", "binary-v3"] | None = None
+    severity: Literal["critical", "advisory"] | None = None
+    # binary-v3: an advisory FAIL that is not a confirmed violation. It stays FAIL on the check
+    # (no PASS without execution) but is excluded from the aggregated security verdict.
+    advisory_gap: bool = False
 
     @model_validator(mode="after")
     def _security_verdict_contract(self) -> "Result":
@@ -580,6 +586,13 @@ class Result(GuardObject):
                 raise ValueError("binary-v2 verdicts keep security verdict version binary-v1")
             if self.verdicts.functional is not None or self.verdicts.performance is not None:
                 raise ValueError("binary-v2 judges only the security axis")
+        if self.severity is not None and self.verdict_version != "binary-v3":
+            raise ValueError("a check severity belongs to binary-v3 only")
+        if self.advisory_gap:
+            if self.verdict_version != "binary-v3" or self.severity != "advisory":
+                raise ValueError("an advisory gap applies only to a binary-v3 advisory check")
+            if self.verdicts.security != Verdict.FAIL or SecurityFailureTag.CONFIRMED_VIOLATION in tags:
+                raise ValueError("an advisory gap is a FAIL without a confirmed violation")
         if self.security_verdict_version is None:
             if tags:
                 raise ValueError("security failure tags require a verdict version")
@@ -592,9 +605,12 @@ class Result(GuardObject):
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
-        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version", "verdict_version"))
+        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version", "verdict_version",
+                                          "severity"))
         if not self.security_failure_tags:
             data.pop("security_failure_tags", None)
+        if not self.advisory_gap:
+            data.pop("advisory_gap", None)
         return data
 
 
@@ -767,7 +783,7 @@ class Report(GuardObject):
     as_of: datetime | None = None
     diagnostic_artifacts: list[Artifact] | None = None
     security_verdict_version: Literal["binary-v1"] | None = None
-    verdict_version: Literal["binary-v2"] | None = None
+    verdict_version: Literal["binary-v2", "binary-v3"] | None = None
 
     @model_validator(mode="after")
     def _verdict_version_contract(self) -> "Report":

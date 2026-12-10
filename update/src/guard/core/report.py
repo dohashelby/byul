@@ -41,6 +41,7 @@ from guard.models.objects import (
     SideResult,
 )
 from guard.store import Store
+from guard.reference.verdict_severity import severity_of
 from guard.report.change import summarize_change
 
 from .aggregate import aggregate, aggregate_v2
@@ -58,7 +59,9 @@ from .judge import (
     VERDICT_LEGACY,
     VERDICT_V1,
     VERDICT_V2,
+    VERDICT_V3,
     _policy_exception_statuses,
+    default_verdict_mode,
     plan_evidence,
     resolve_verdict_mode,
     result_for_policy,
@@ -106,6 +109,7 @@ def _side(res: Result | None, evidence: Evidence | None = None, *, binary_securi
           verdict_mode: str | None = None) -> SideResult:
     mode = resolve_verdict_mode(None if verdict_mode is not None else binary_security, verdict_mode, VERDICT_V1)
     v2 = mode == VERDICT_V2
+    security_only = mode in (VERDICT_V2, VERDICT_V3)
     source = {} if evidence is None else {
         "evidence_ref": evidence.ref(), "execution_status": evidence.execution.status, "data_origin": evidence.data_origin,
     }
@@ -120,21 +124,21 @@ def _side(res: Result | None, evidence: Evidence | None = None, *, binary_securi
         tags.append(SecurityFailureTag.INSUFFICIENT_EVIDENCE)
         reason = ("security: no evidence or result for the selected check" if evidence is None
                   else "security: no result for the selected evidence")
-        shown = {"failure_reason": failure_reason(tags)} if v2 else {}
+        shown = {"failure_reason": failure_reason(tags)} if security_only else {}
         return SideResult(result=None, security=Verdict.FAIL, security_failure_tags=tags, reasons=[reason],
                           **shown, **source)
     shown = {}
-    if v2 and res.verdicts.security == Verdict.FAIL:
+    if security_only and res.verdicts.security == Verdict.FAIL and res.security_failure_tags:
         shown["failure_reason"] = failure_reason(res.security_failure_tags)
     return SideResult(
         result=res.ref(),
         security=res.verdicts.security,
         security_failure_tags=res.security_failure_tags,
-        # binary-v2 reports show only the security axis, even for older carried or previous results.
-        functional=None if v2 else res.verdicts.functional,
-        performance=None if v2 else res.verdicts.performance,
+        # binary-v2/v3 reports show only the security axis, even for older carried or previous results.
+        functional=None if security_only else res.verdicts.functional,
+        performance=None if security_only else res.verdicts.performance,
         verification_level=res.verification_level,
-        reasons=_verdict_reasons(res, v2=v2),
+        reasons=_verdict_reasons(res, v2=security_only),
         **shown,
         **source,
     )
@@ -237,9 +241,10 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
                  attempt_id: str | None = None, evidence: list[Evidence] | None = None,
                  judged: list[Result] | None = None, binary_security: bool | None = None,
                  original_report: Report | None = None, verdict_mode: str | None = None) -> Report:
-    mode = resolve_verdict_mode(binary_security, verdict_mode, VERDICT_V2)
+    mode = resolve_verdict_mode(binary_security, verdict_mode, default_verdict_mode())
     binary_security = mode != VERDICT_LEGACY
-    v2 = mode == VERDICT_V2
+    v3 = mode == VERDICT_V3
+    security_only = mode in (VERDICT_V2, VERDICT_V3)
     if plan.inputs.pack != pack.ref():
         raise ValueError("plan was made with a different pack revision")
     policy: Policy = store.resolve(plan.inputs.policy)
@@ -261,7 +266,8 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
         return ((r.evidence.id, r.evidence.revision, r.evidence.sha256) in evd_refs
                 and result_for_policy(r, plan.inputs.policy)
                 and (r.security_verdict_version is not None) == binary_security
-                and (r.verdict_version == VERDICT_V2) == v2
+                and (r.verdict_version is not None) == security_only
+                and (not security_only or r.verdict_version == mode)
                 and (as_of is None or r.as_of is None or r.as_of == as_of))
 
     for r in judged if judged is not None else store.find_latest("RES", matches):
@@ -288,9 +294,9 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
     rows: list[CheckRow] = []
     not_selected: list[NotSelected] = []
     manual: list[str] = []
-    by_purpose: dict[str, list[tuple[Verdict, list[SecurityFailureTag]]]] = defaultdict(list)
+    by_purpose: dict[str, list[tuple[Verdict, list[SecurityFailureTag], str | None]]] = defaultdict(list)
     counts: dict[str, dict[str, int]] = defaultdict(lambda: {"manual": 0, "automated": 0, "not_run": 0})
-    by_area: dict[str, list[tuple[Verdict, list[SecurityFailureTag]]]] = defaultdict(list)
+    by_area: dict[str, list[tuple[Verdict, list[SecurityFailureTag], str | None]]] = defaultdict(list)
     area_purposes: dict[str, set[str]] = defaultdict(set)
 
     for item in plan.items:
@@ -320,7 +326,7 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
                     raise ValueError("carried-over security result must be PASS")
                 row["carried_over"] = carried
                 row["single"] = _side(result, evidence, verdict_mode=mode)
-                if v2 and result.verdict_version != VERDICT_V2:
+                if security_only and result.verdict_version != mode:
                     limitations.append(f"{check.id}: 이월 PASS는 이전 판정 판본으로 낸 결과다(보안 PASS 의미는 같음)")
                 carried_results.append(result)
                 carried_evidence.append(evidence)
@@ -334,9 +340,10 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
                                           evidence_source=_source(evidence)))
             rows.append(CheckRow(**row))
             if carried is not None:
-                verdict = (result.verdicts.security, list(result.security_failure_tags))
+                verdict = (result.verdicts.security, list(result.security_failure_tags),
+                       severity_of(pack.checks[check.id]) if v3 else None)
             elif item.not_selected_reason == NotSelectedReason.NOT_APPLICABLE:
-                verdict = (Verdict.NOT_APPLICABLE, [])
+                verdict = (Verdict.NOT_APPLICABLE, [], None)
             else:
                 continue  # 정책 범위 밖: 집계하지 않는다
         else:
@@ -355,8 +362,8 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
                 rb, rc = row["baseline"], row["candidate"]
                 same_attempt = bool(b and c and b.execution.attempt_id == c.execution.attempt_id and (
                     attempt_id is None or b.execution.attempt_id == attempt_id))
-                if v2:
-                    # binary-v2 compares the security axis only and never yields Comparison.UNKNOWN.
+                if security_only:
+                    # binary-v2/v3 compare the security axis only and never yield Comparison.UNKNOWN.
                     if same_attempt:
                         row["comparison"], row["comparison_reasons"] = security_comparison_v2(
                             rb.security, rb.security_failure_tags, b.comparability,
@@ -393,7 +400,8 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
             rows.append(CheckRow(**row))
             # update 모드의 목적·영역 집계는 후보(candidate) 기준
             shown = row[sides[-1].value]
-            verdict = (shown.security, list(shown.security_failure_tags))
+            verdict = (shown.security, list(shown.security_failure_tags),
+                       severity_of(check) if v3 else None)
         for p in [check.purpose, *check.secondary_purposes]:
             by_purpose[p].append(verdict)
             area_purposes[check.area].add(p)
@@ -401,9 +409,24 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
 
     inv = plan.inventory_complete
 
+    advisory_checks = sorted({r.check_id for r in results.values() if getattr(r, "advisory_gap", False)})
+    if advisory_checks:
+        limitations.append(
+            f"advisory 점검 {len(advisory_checks)}개는 FAIL이지만 확정 위반이 아니어서 전체 판정에서 제외했다(binary-v3): "
+            + ", ".join(advisory_checks))
+
     def summary(pairs, complete: bool) -> AxisSummary:
-        if not v2:
-            return AxisSummary(security=aggregate((v for v, _ in pairs), complete), inventory_complete=complete)
+        if not security_only:
+            return AxisSummary(security=aggregate((v for v, *_ in pairs), complete), inventory_complete=complete)
+        if v3:
+            # advisory FAIL without a confirmed violation does not drive the aggregated verdict.
+            pairs = [(v, tags) for v, tags, severity in pairs
+                     if not (severity == "advisory" and v == Verdict.FAIL
+                             and SecurityFailureTag.CONFIRMED_VIOLATION not in tags)]
+            if not pairs:
+                pairs = [(Verdict.PASS, [])]
+        else:
+            pairs = [(v, tags) for v, tags, _ in pairs]
         verdict, basis, tags = aggregate_v2(pairs, complete)
         if verdict != Verdict.FAIL:
             return AxisSummary(security=verdict, inventory_complete=complete)
@@ -493,7 +516,7 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
     incomplete = [p for p, s in purpose_summary.items() if not s.inventory_complete]
     if incomplete:
         limitations.append(f"점검 목록 미완결 보호 목적: {len(incomplete)}개 — "
-                           + ("집계 FAIL(PASS 미입증)" if v2 else "집계 PASS 불가"))
+                           + ("집계 FAIL(PASS 미입증)" if security_only else "집계 PASS 불가"))
     scope_out = [n for n in not_selected if n.reason == NotSelectedReason.POLICY_SCOPE.value]
     if scope_out:
         limitations.append(f"정책 범위 밖으로 제외: {len(scope_out)}개 점검")
@@ -548,5 +571,5 @@ def build_report(store: Store, pack: Pack, plan: Plan, as_of: datetime | None, *
         execution_attempt_id=attempt_id,
         as_of=as_of,
         security_verdict_version=VERDICT_V1 if binary_security else None,
-        verdict_version=VERDICT_V2 if v2 else None,
+        verdict_version=mode if security_only else None,
     ).seal()

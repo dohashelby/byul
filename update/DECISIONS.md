@@ -1,3 +1,15 @@
+## 2026-12-10 — critical-only 판정(binary-v3): critical 점검만 전체 FAIL을 만든다
+
+사용자 결정(2026-12-10, "진짜 크리티컬한 것만 FAIL로 나오도록"). 설계는 [verdict-binary-v3-critical-only.md](docs/dev-1/verdict-binary-v3-critical-only.md). 2026-12-04 binary-v2를 대체하지 않고 그 위에 등급을 더한다.
+
+- 새 판정 판본 `verdict_version: binary-v3`는 점검마다 `severity`(critical·advisory)를 기록한다. 등급 표는 `src/guard/reference/verdict_severity.py`이고, 팩의 `CheckDef.severity`가 있으면 그 값이 우선한다. 기본은 확정된 영향도(2026-11-08 HIGH 33·MEDIUM 38·LOW 6)에서 HIGH를 critical로 두되, PASS 규칙이 구조적으로 없는 점검(2026-12-01 OBS-03·PLT-01·PLT-02·PLT-07·PLT-08·REQ-07·SUP-03·SUP-04)은 advisory다.
+- 2026-12-10 확정 critical 15개: OBS-01, PLT-04, REQ-01, REQ-03, REQ-05, REQ-11, REQ-12, REQ-20, SUP-05, SUP-07, SUP-08, SUP-09, SUP-10, SUP-12, SUP-13. 나머지 점검은 advisory다.
+- **점검별 판정은 바꾸지 않는다.** 실행하지 않은 점검을 PASS로 만들지 않는다(INV-02, 저장소 무결성). advisory 점검도 증거가 모자라면 그 점검의 RES는 FAIL(사유 태그)이고 `advisory_gap: true`를 남긴다.
+- **전체 집계만 바뀐다.** 목적·영역·보고서 집계는 critical FAIL과 확정 위반(`CONFIRMED_VIOLATION`)만 FAIL로 센다. 확정 위반이 없는 advisory FAIL은 집계에서 제외하고 보고서 한계에 점검 목록을 적는다. critical FAIL이 없으면 집계는 PASS다.
+- `severity`는 advisory 점검의 `CONFIRMED_VIOLATION`을 약화하지 않는다. 위반이 확인되면 등급과 무관하게 FAIL이고 집계에 들어간다.
+- 새 판정은 `GUARD_VERDICT_VERSION=binary-v3`로 고른다. 미설정이면 기존 `binary-v2`다. RES/RPT에 판본이 기록되므로 실행별로 감사할 수 있다.
+- v3 결과는 v2·이전 결과와 비교하지 않는다(같은 임계값이 아니다). 이전 객체는 값 그대로 읽고 재판정하지 않는다.
+
 ## 2026-12-04 — 소비 소스 계약의 새 판본 행은 줄 단위 도출 + 구역별 검토 기록으로 더한다
 
 - REQ-11처럼 계약이 "이 줄들이 이미지에서 그대로 실행된다"인 소비 소스 계약은, 새 판본 행을 계약 줄 구간이 설치 bytes에서 글자 그대로 같은 블록 하나로 옮겨질 때만 만든다(다른 줄은 양쪽 ast docstring 줄만 허용·보고). 감싼 함수·클래스의 나머지 변경은 넓혀 받지 않고, 범위 텍스트 SHA에 묶인 검토 기록이 모든 변경 구역을 덮고 고정 요청에 영향 없음(`non_affecting`)으로 판단할 때만 받는다. adapter 데이터(`adapters/assets/vllm_consumer_contract_rows.json`)의 행은 `tools/req11_release_row.py`의 `candidate_row`와 같아야 하고 손으로 쓰지 않는다(0.30.0 행은 로컬 python 금지로 셸 도구로 export bytes에서 계산했고, CI 시험이 도구로 같은 행을 다시 만들어 대조하기 전까지 준비 상태다). 생산자 신원 파일 `adapters/vllm.py`는 고치지 않고 provider 조회(`engine_provider.evidence_contract`, adapter 답이 없을 때만)로 더한다. 관측기 핀(함수 단위 동일 확인)과 OBS-09 계약 행 규칙은 그대로다.

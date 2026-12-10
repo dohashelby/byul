@@ -40,6 +40,7 @@ import time
 from typing import Any, Callable
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
+from serving_runtime.observation.audit_time_index import index_append, index_path
 from serving_runtime.observation.audit_health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
 from tools import node_agent_reader as reader
 from tools.node_relay_gaplog import GapLogMixin, new_gap
@@ -203,6 +204,10 @@ class Relay(GapLogMixin):
             suffix += 1
             kept = live.with_name(f"{live.name}.segment-{segment}.{suffix}")
         os.link(live, kept, follow_symlinks=False)
+        try:
+            index_path(live).replace(index_path(kept))
+        except FileNotFoundError:
+            pass
         self._atomic(live, b"", 0o640)
 
     # --- gaps ----------------------------------------------------------------------------
@@ -290,7 +295,19 @@ class Relay(GapLogMixin):
             cut = buffer.rfind(b"\n") + 1
             if cut:
                 chunk, start = buffer[:cut], stream["offset"]
+                previous = None
+                if group == "engine_audit":
+                    try:
+                        previous = live.stat()
+                    except FileNotFoundError:
+                        pass
                 self._append(live, chunk)
+                if group == "engine_audit":
+                    try:
+                        index_append(live, previous, chunk)
+                    except OSError:
+                        # Readers fall back to the bounded scan if the index is stale.
+                        pass
                 self._provenance(directory, {
                     "schema": PROVENANCE_SCHEMA, "node": self.node, "transport": TRANSPORT, "trust": TRUST,
                     "stream": key, "source": source, "segment": stream["segment"], "start": start, "end": start + cut,

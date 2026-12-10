@@ -259,3 +259,36 @@ class WindowReaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_audit_index_reads_only_overlapping_chunks(tmp_path):
+    from serving_runtime.observation.audit_time_index import index_append
+    from serving_runtime.observation.window_reader import read_engine_audit_window
+
+    start = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    path = tmp_path / "engine_audit.core.pid1.jsonl"
+
+    def write(offsets, padding):
+        content = "".join(json.dumps({"wall": _iso(start, offset), "id": offset, "pad": "x" * padding}) + "\n"
+                          for offset in offsets).encode()
+        previous = path.stat() if path.exists() else None
+        with path.open("ab") as stream:
+            stream.write(content)
+        index_append(path, previous, content)
+
+    write(range(100), 260)
+    write([101], 0)
+    write(range(110, 160), 260)
+    args = dict(start_dt=start + timedelta(seconds=101), end_dt=start + timedelta(seconds=101),
+                margin_s=0, max_read_bytes=1024, block_size=256)
+    rows, coverage = read_engine_audit_window(path, **args)
+    assert [row["id"] for row in rows] == [101]
+    assert not coverage["truncated"]
+    assert coverage["bytes_read"] < 256
+
+    # A stale index can never hide freshly appended audit records.
+    with path.open("ab") as stream:
+        stream.write(json.dumps({"wall": _iso(start, 101), "id": "late"}).encode() + b"\n")
+    rows, coverage = read_engine_audit_window(path, **args)
+    assert "late" in [row["id"] for row in rows]
+    assert coverage["truncated"]

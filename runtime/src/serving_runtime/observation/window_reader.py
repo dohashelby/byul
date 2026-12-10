@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any
 
 from serving_runtime.common.request_ids import sglang_rid_from_gateway_final
+from serving_runtime.observation.audit_time_index import AUDIT_TIME_FIELDS, overlap_ranges
 from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit_drop_coverage
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
@@ -66,7 +68,7 @@ def resolve_gateway_margin_s(
                         return parsed
     return DEFAULT_GATEWAY_MARGIN_S
 _ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(?:(segment)-(\d+)(?:\.(\d+))?|(\d+)))?$")
-_ENGINE_TIME_FIELDS = ("start_wall", "end_wall", "wall")
+_ENGINE_TIME_FIELDS = AUDIT_TIME_FIELDS
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
 _OBS_TIME_FIELDS = ("observed_at", "recorded_at", "time")
 _UTC_ISO_PREFIX_RE = re.compile(rb"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
@@ -110,7 +112,7 @@ def _discover_streams(
         return []
 
     for path in candidates:
-        if path.name == RELAY_GAPS_FILENAME:
+        if path.name in {RELAY_GAPS_FILENAME, "relay-provenance.jsonl"}:
             continue
         match = rotation_pattern.match(path.name)
         if not match:
@@ -247,7 +249,8 @@ def _scan_file_reverse(
 ) -> bool:
     """Scan one file in reverse blocks. Return True if the stream can stop early."""
     try:
-        file_size = path.stat().st_size
+        info = path.stat()
+        file_size = info.st_size
     except OSError:
         state["read_errors"] += 1
         return False
@@ -256,51 +259,58 @@ def _scan_file_reverse(
         return False
 
     block_size = state["block_size"]
-    pos = file_size
-    tail = b""
     file_oldest: bytes | None = None
     stop_at_lower_bound = state["stop_at_lower_bound"]
     state["files_read"] += 1
     try:
         with path.open("rb") as handle:
-            while pos > 0:
-                remaining = state["read_pages"] * state["page_bytes"] - state["bytes_read"]
-                if remaining == 0 and state["read_pages"] < state["max_pages"]:
-                    state["read_pages"] += 1
-                    remaining = state["page_bytes"]
-                if remaining <= 0:
-                    state["byte_limit_hit"] = True
-                    state["truncated"] = True
-                    return False
-                want = min(block_size, pos)
-                read_len = min(want, remaining)
-                pos -= read_len
-                handle.seek(pos)
-                chunk = handle.read(read_len)
-                state["bytes_read"] += len(chunk)
-                parts = (chunk + tail).split(b"\n")
-                if pos > 0:
-                    tail = parts[0]
-                    complete = parts[1:]
-                else:
-                    tail = b""
-                    complete = parts
-                b_newest, b_oldest = _scan_lines_reverse(
-                    complete,
-                    time_re=time_re,
-                    lower_b=lower_b,
-                    upper_b=upper_b,
-                    raw_filter=raw_filter,
-                    row_filter=row_filter,
-                    state=state,
-                )
-                if b_oldest is not None and (file_oldest is None or b_oldest < file_oldest):
-                    file_oldest = b_oldest
-                if state["byte_limit_hit"] or state["row_limit_hit"]:
-                    return False
-                if (stop_at_lower_bound and b_newest is not None and b_newest < lower_b
-                        and not state.get("nonmonotonic_timestamps")):
-                    return True
+            opened = os.fstat(handle.fileno())
+            if (opened.st_ino, opened.st_size, opened.st_mtime_ns) != (info.st_ino, file_size, info.st_mtime_ns):
+                state["read_errors"] += 1
+                return False
+            ranges = None if stop_at_lower_bound else overlap_ranges(
+                path, opened, state["exact_lower_dt"], state["exact_upper_dt"]
+            )
+            for first, pos in ranges if ranges is not None else [(0, file_size)]:
+                tail = b""
+                while pos > first:
+                    remaining = state["read_pages"] * state["page_bytes"] - state["bytes_read"]
+                    if remaining == 0 and state["read_pages"] < state["max_pages"]:
+                        state["read_pages"] += 1
+                        remaining = state["page_bytes"]
+                    if remaining <= 0:
+                        state["byte_limit_hit"] = True
+                        state["truncated"] = True
+                        return False
+                    want = min(block_size, pos - first)
+                    read_len = min(want, remaining)
+                    pos -= read_len
+                    handle.seek(pos)
+                    chunk = handle.read(read_len)
+                    state["bytes_read"] += len(chunk)
+                    parts = (chunk + tail).split(b"\n")
+                    if pos > first:
+                        tail = parts[0]
+                        complete = parts[1:]
+                    else:
+                        tail = b""
+                        complete = parts
+                    b_newest, b_oldest = _scan_lines_reverse(
+                        complete,
+                        time_re=time_re,
+                        lower_b=lower_b,
+                        upper_b=upper_b,
+                        raw_filter=raw_filter,
+                        row_filter=row_filter,
+                        state=state,
+                    )
+                    if b_oldest is not None and (file_oldest is None or b_oldest < file_oldest):
+                        file_oldest = b_oldest
+                    if state["byte_limit_hit"] or state["row_limit_hit"]:
+                        return False
+                    if (stop_at_lower_bound and b_newest is not None and b_newest < lower_b
+                            and not state.get("nonmonotonic_timestamps")):
+                        return True
     except OSError:
         state["read_errors"] += 1
         return False

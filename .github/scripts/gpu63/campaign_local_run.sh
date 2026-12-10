@@ -309,7 +309,7 @@ fi
 # stays old (campaign-b99a22769832: `nvidia-smi` failed at the host gate, `MAIN_OWNED_PROCESS_UNAVAILABLE`).
 # Name that before the workload starts; it clears on the next boot, which loads the new module.
 if ! smi=$(nvidia-smi -L 2>&1); then
-    echo "NODE_GPU_DRIVER_UNAVAILABLE ${smi: -300}" >&2; exit 1
+    echo "NODE_GPU_DRIVER_UNAVAILABLE $(printf "%s" "$smi" | tail -c 300)" >&2; exit 1
 fi
 rm -rf tree
 mkdir tree

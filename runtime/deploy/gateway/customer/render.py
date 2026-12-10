@@ -158,6 +158,7 @@ def render(values):
         "inference_tls_cert": TLS + "/tls.crt", "inference_tls_key": TLS + "/tls.key",
         "data_dir": JOURNAL, "kube_context": values["kube_context"],
         "target_pod_snapshot": OBSERVATION + "/target-pods.json",
+        "engine_receipts_path": OBSERVATION + "/engine-receipts/engine-receipts.json",
         "tetragon_identities_path": OBSERVATION + "/tetragon-identities.json", **capacity,
     }
     volumes = [

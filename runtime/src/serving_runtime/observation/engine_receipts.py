@@ -13,9 +13,17 @@ import re
 import threading
 from typing import Any
 
+from serving_runtime.common.request_ids import vllm_gateway_id
+
 SCHEMA = "runtime-engine-receipts/1.0"
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 MAX_BYTES = 4 * 1024 * 1024
+
+
+def _canonical_id(value: object) -> str | None:
+    if isinstance(value, str):
+        return value if REQUEST_ID.fullmatch(value) else vllm_gateway_id(value)
+    return None
 
 
 def _time(value: object) -> datetime:
@@ -53,9 +61,12 @@ class EngineReceipts:
             raise ValueError("state")
         receipts = {}
         for item in value["receipts"]:
-            if not isinstance(item, dict) or not REQUEST_ID.fullmatch(str(item.get("request_id"))):
+            request_id = _canonical_id(item.get("request_id")) if isinstance(item, dict) else None
+            if request_id is None:
                 raise ValueError("receipt")
-            receipts[item["request_id"]] = _time(item["observed_at"])
+            observed = _time(item["observed_at"])
+            if request_id not in receipts or observed < receipts[request_id]:
+                receipts[request_id] = observed
         loaded = {
             "state": value["state"],
             "collected_at": _time(value["collected_at"]),
@@ -77,7 +88,7 @@ class EngineReceipts:
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return {"status": "unavailable", "observed_at": None, "collected_at": None}
         collected = data["collected_at"]
-        observed = data["receipts"].get(request_id)
+        observed = data["receipts"].get(_canonical_id(request_id))
         result = {
             "observed_at": observed.isoformat().replace("+00:00", "Z") if observed else None,
             "collected_at": collected.isoformat().replace("+00:00", "Z"),

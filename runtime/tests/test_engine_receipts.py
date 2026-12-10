@@ -191,6 +191,17 @@ class LookupTests(unittest.TestCase):
             receipts.lookup(OTHER, "2026-11-09T02:55:00Z", now=NOW + timedelta(minutes=5))["status"], "unavailable"
         )
 
+    def test_tagged_and_bare_receipts_share_the_earliest_observation(self):
+        self.publish(receipts=[
+            {"request_id": f"byul-cb-{RID}", "observed_at": "2026-11-09T02:55:01Z"},
+            {"request_id": RID, "observed_at": "2026-11-09T02:55:02Z"},
+        ])
+        receipts = EngineReceipts(self.path)
+        for request_id in (RID, f"byul-cb-{RID}"):
+            result = receipts.lookup(request_id, "2026-11-09T02:55:00Z", now=NOW)
+            self.assertEqual(result["status"], "observed")
+            self.assertEqual(result["observed_at"], "2026-11-09T02:55:01Z")
+
     def test_error_state_and_invalid_files_never_claim_absence(self):
         receipts = EngineReceipts(self.path)
         self.publish(state="error", reason="TIMEOUT")

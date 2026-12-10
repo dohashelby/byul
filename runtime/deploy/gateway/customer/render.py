@@ -47,7 +47,7 @@ def _validate(values):
     }
     optional = {
         "direct_engine_pod_port", "capacity", "tolerations", "resources",
-        "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret",
+        "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret", "retention_hold",
     }
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
@@ -118,6 +118,8 @@ def _validate(values):
         raise ValueError("observation_scope requires valid environment and run_id identifiers")
     if "phase_timeline" in values and type(values["phase_timeline"]) is not bool:
         raise ValueError("phase_timeline must be a boolean")
+    if "retention_hold" in values and type(values["retention_hold"]) is not bool:
+        raise ValueError("retention_hold must be a boolean")
     capacity = values.get("capacity", {})
     if not isinstance(capacity, dict) or capacity.keys() - CAPACITY_FIELDS:
         raise ValueError("unsupported capacity setting")
@@ -189,6 +191,8 @@ def render(values):
         engine["credential"] = {"file": credential_dir + "/token"}
     volumes.append(_directory("observation", values["observation_host_path"]))
     mounts.append(_mount("observation", OBSERVATION))
+    if values.get("retention_hold"):
+        options["retention_hold_path"] = JOURNAL + "/retention-hold.json"
     if values.get("phase_timeline"):
         options["observation_timeline_path"] = OBSERVATION + "/phase-timeline.json"
     if values.get("direct_engine_pod_port") is not None:

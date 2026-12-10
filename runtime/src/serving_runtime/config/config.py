@@ -68,7 +68,7 @@ class MVPConfig:
     retention_max_age_days: float = 7.0
     retention_max_bytes: int = 5 * 1024**3
     retention_interval_s: float = 3600.0
-    retention_enforce: bool = False
+    retention_enforce: bool = True
     retention_hold_path: str | None = None
     lab_report_path: str | None = None
     native_receipt_feed_path: str | None = None

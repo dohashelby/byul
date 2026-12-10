@@ -146,8 +146,9 @@ def _add_arguments_2(mvp_parser):
     mvp_parser.add_argument("--retention-interval", type=float, default=3600.0, metavar="SECONDS")
     mvp_parser.add_argument(
         "--retention-enforce",
-        action="store_true",
-        help="보존 한도를 넘은 기록을 실제로 삭제(기본은 보고만)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="보존 한도를 넘은 기록을 삭제(기본 켬). 증거 보존은 retention hold로 지정",
     )
     mvp_parser.add_argument("--retention-hold", metavar="PATH", help="삭제하지 않을 실행·요청 ID 목록")
     mvp_parser.add_argument("--lab-report", metavar="PATH")

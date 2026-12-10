@@ -143,6 +143,8 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic ser
 
 `OBS_ROOT`는 수집기 UID가 소유하고 GID 10010이 읽는 구조다. 위 생성 명령 뒤 수집기 설치 시 소유 UID를 지정하고 2750을 확인한다. 고객이 기존 PVC를 쓸 때는 `journal.existing_pvc`와 준비된 private `pvc_subpath`를 설정하고, hostPath 명령은 생략한다.
 
+Gateway는 기본으로 보관 기간과 용량을 적용한다. 먼저 보존할 실행·요청을 기존 `runtime-retention-hold/1.0` 형식으로 지정하고, 저널 폴더의 `retention-hold.json`에 저장한다. 고객 배포 입력의 `retention_hold`를 `true`로 설정하면 Gateway가 해당 파일을 읽는다. 감사 플러그인의 파일 회전은 `BYUL_AUDIT_MAX_BYTES`와 `BYUL_AUDIT_BACKUP_COUNT`로 설정한다. 기본은 파일당 32MiB, 보관본 세 개다.
+
 ## 5. Gateway 렌더·설치
 
 vLLM 엔진에는 제품 wheel만 설치하는 감사 오버레이를 먼저 적용한다. 현재 엔진 Deployment의 컨테이너 이름이 `engine`인지, 이미지 digest와 모델 승인값이 정책 묶음과 일치하는지 확인한다. 패치는 엔진 이미지를 교체하지 않으며 initContainer가 제품 wheel SHA-256을 검증한다. SGLang 감사 플러그인은 별도 시제품 브랜치에 있어 이 제품 패키지에 포함되지 않는다. SGLang에서 실행 사건의 요청 단독 귀속은 현장 합격으로 세지 않는다.

@@ -253,3 +253,10 @@ def test_customer_backend_credential_matches_secret_mount(tmp_path):
     config_path = tmp_path / "backend.json"
     config_path.write_text(json.dumps(backend))
     assert load_backend_config(config_path).authorization == "Bearer fixture-backend-secret"
+
+
+def test_gateway_retention_enforces_by_default_and_accepts_report_only():
+    parser = build_parser()
+    assert MVPConfig().retention_enforce is True
+    assert parser.parse_args(["serve"]).retention_enforce is True
+    assert parser.parse_args(["serve", "--no-retention-enforce"]).retention_enforce is False

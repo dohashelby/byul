@@ -146,8 +146,9 @@ class CliSurfaceContractTests(unittest.TestCase):
         problems, allowed = surface.compare(
             before,
             legacy,
-            set(),
+            {"mvp --retention-enforce"},
             {
+                "mvp --retention-enforce,--no-retention-enforce",
                 "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
                 "mvp --engine-audit-dir",
@@ -156,7 +157,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 12)
+        self.assertEqual(len(allowed), 14)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

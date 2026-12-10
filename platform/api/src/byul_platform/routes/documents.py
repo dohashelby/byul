@@ -287,7 +287,8 @@ def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(requir
     status_code=201,
     response_model=PolicySaved,
     responses={400: {"description": "Session-owned identity supplied"}, 403: {"description": "Role forbidden"},
-               409: {"model": SaveRejected}, 422: {"model": SaveRejected}},
+               409: {"model": SaveRejected}, 422: {"model": SaveRejected},
+               503: {"model": SaveRejected}},
     tags=["policies"],
 )
 def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
@@ -326,7 +327,13 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
                 return _reject("BAD_REQUEST", [{"path": "/environment_ref",
                                "message": "저장된 승인 대상과 환경이 다릅니다"}], 409)
             engine = engine_identity(target["engine"])
-    report = latest_result(state, engine)
+    try:
+        report = latest_result(state, engine)
+    except (OSError, ValueError, RecursionError):
+        return _reject("VERIFICATION_SOURCE_UNAVAILABLE", [{
+            "path": "/update_verification",
+            "message": "검증 결과 자료원을 읽을 수 없습니다. 설치 파일과 보고서 설정을 확인하세요.",
+        }], 503)
     if report is not None:
         side = "candidate" if report["mode"] == "update" else "single"
         failed = sorted(

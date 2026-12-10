@@ -225,3 +225,25 @@ def test_environment_save_replaces_server_generated_metadata(tmp_path):
         saved = response.json()["saved"]["document"]
         assert saved["revision"] == 1 and saved["created_at"] != env["created_at"]
         assert client.post("/api/environments", headers=headers, json={**env, "approval": None}).status_code == 422
+
+
+def test_confirm_translates_unavailable_verification_source(tmp_path, store_client, monkeypatch):
+    from byul_platform.sources.update import ExampleUpdateSource
+
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state.update, "base", ExampleUpdateSource(tmp_path / "missing-examples"))
+    environment, policy = _inputs()
+    saved = store_client.post("/api/environments", json=environment).json()["saved"]
+    policy.update(status="DRAFT")
+    policy.pop("approval")
+    policy["verification"]["pack"] = dict(MVP_PACK)
+    policy["environment_ref"]["sha256"] = saved["meta"]["sha256"]
+    assert store_client.post("/api/policies", json=policy).status_code == 201
+
+    for allow_unverified in (False, True):
+        response = store_client.post(f"/api/policies/{policy['policy_id']}/confirm",
+                                     json={"revision": 1, "allow_unverified_update": allow_unverified})
+        assert response.status_code == 503
+        assert response.json()["code"] == "VERIFICATION_SOURCE_UNAVAILABLE"
+        assert "missing-examples" not in response.text
+    assert len(state.policies.revisions(policy["policy_id"])) == 1

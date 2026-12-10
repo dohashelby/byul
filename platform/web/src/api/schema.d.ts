@@ -5263,6 +5263,15 @@ export interface operations {
                     "application/json": components["schemas"]["SaveRejected"];
                 };
             };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveRejected"];
+                };
+            };
         };
     };
     export_bundle_api_policies__doc_id__revisions__revision__bundle_post: {

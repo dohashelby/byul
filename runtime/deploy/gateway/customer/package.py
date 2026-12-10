@@ -18,10 +18,11 @@ from product_source import stage
 TOOLS = Path("runtime/deploy/gateway/customer")
 EXTRA = (
     Path("contracts/examples/verification-result.json"),
+    Path("platform/api/src/byul_platform/bundle_inputs.py"),
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
 )
-DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools)(?:$|[._-])", re.I)
+DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools|raw)(?:$|[._-])", re.I)
 ROOT_SOURCES = (
     "INSTALL.md",
     "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",

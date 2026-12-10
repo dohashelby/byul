@@ -573,6 +573,7 @@ class Relay(GapLogMixin):
             failures.append("AUDIT_LIST_TRUNCATED")
         if not self._flush_gap_lines():
             failures.append("GAP_LOG_FAILED")
+        self.state["last_successful_cycle_at"] = _iso(now) if not failures else None
         try:
             self._save_state()
         except OSError:

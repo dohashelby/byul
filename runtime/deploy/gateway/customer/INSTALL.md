@@ -120,9 +120,17 @@ tar -C "$RELEASE/runtime" -cf - . | ssh "$ENGINE_NODE_SSH" "sudo tar -C '$ENGINE
 ssh "$ENGINE_NODE_SSH" "sudo chown -R root:10010 '$ENGINE_CODE_ROOT' && sudo chmod -R g+rX,o-rwx '$ENGINE_CODE_ROOT'"
 ssh "$GW_NODE_SSH" 'sudo install -d -m 0755 /opt/byul/runtime /etc/byul'
 tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo tar -C /opt/byul/runtime -xf -'
-scp "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl" "$GW_NODE_SSH:/tmp/byul-product.whl"
-scp "$RELEASE/install_collectors.py" "$GW_NODE_SSH:/tmp/byul-install-collectors.py"
-ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps /tmp/byul-product.whl && sudo install -m 0755 /tmp/byul-install-collectors.py /opt/byul/install_collectors.py && rm /tmp/byul-product.whl /tmp/byul-install-collectors.py"
+WHEEL_NAME=serving_runtime-0.0.0.dev0-py3-none-any.whl
+BYUL_INSTALL_STAGE=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-install.XXXXXXXX')
+scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
+  "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
+ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
+  sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
+  sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' /opt/byul/ && \
+  sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' /opt/byul/ && \
+  rm '$BYUL_INSTALL_STAGE/$WHEEL_NAME' '$BYUL_INSTALL_STAGE/install_collectors.py' \
+     '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' && \
+  rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
 ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json && cd '$BUNDLE_ROOT' && sudo ln -s '$BUNDLE_ID' current"
@@ -147,7 +155,7 @@ Gateway는 기본으로 보관 기간과 용량을 적용한다. 먼저 보존�
 
 ## 5. Gateway 렌더·설치
 
-vLLM 엔진에는 제품 wheel만 설치하는 감사 오버레이를 먼저 적용한다. 현재 엔진 Deployment의 컨테이너 이름이 `engine`인지, 이미지 digest와 모델 승인값이 정책 묶음과 일치하는지 확인한다. 패치는 엔진 이미지를 교체하지 않으며 initContainer가 제품 wheel SHA-256을 검증한다. SGLang 감사 플러그인은 별도 시제품 브랜치에 있어 이 제품 패키지에 포함되지 않는다. SGLang에서 실행 사건의 요청 단독 귀속은 현장 합격으로 세지 않는다.
+vLLM 엔진에는 제품 wheel만 설치하는 감사 오버레이를 먼저 적용한다. 현재 엔진 Deployment의 컨테이너 이름이 `engine`인지, 이미지 digest와 모델 승인값이 정책 묶음과 일치하는지 확인한다. 패치는 엔진 이미지를 교체하지 않으며 initContainer가 제품 wheel SHA-256을 검증한다. 제품 wheel에는 SGLang 감사 플러그인도 포함된다. 아래 설치 예는 vLLM 오버레이를 적용한다. SGLang 감사는 승인된 SGLang 배포에서 별도로 설치·점검하며, 센서·시계·대상 결속을 확인하기 전에는 단독 귀속을 합격 처리하지 않는다.
 
 ```sh
 export PRODUCT_WHEEL_SHA256=$(sha256sum "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl" | cut -d' ' -f1)
@@ -237,15 +245,38 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" apply -f "$RELEASE/engine
 
 ## 6. 엔진 노드 중계
 
-엔진 감사·관리 기록은 엔진 노드 에이전트가 읽고, 중계가 Gateway 노드로 복사한다. Gateway 노드에 패키지의 `install_relay.py`와 `collector_rbac.py`를 같은 폴더에 둔다. 설치 설정에는 승인된 context·namespace·엔진 노드, 전용 kubeconfig 경로, 통제 노드 저장 경로를 지정한다.
-
-전용 kubeconfig가 없으면 설치기는 현재 Ready 엔진 에이전트 한 개를 찾고 권한을 서버 dry-run으로 확인한 뒤 적용한다. 권한은 서비스 namespace의 Pod 조회와 해당 에이전트 Pod의 `pods/exec`로 제한한다. 설치를 실행하는 운영 자격으로 전용 단기 kubeconfig를 발급하고 relay UID의 0600 파일로 저장한다. 중계 서비스는 즉시 시작하며 부팅 후에도 시작한다.
+엔진 노드 에이전트가 읽은 기록을 Gateway 노드로 복사한다. 4단계에서 Gateway 노드의 `/opt/byul/`에 복사한 `install_relay.py`와 `collector_rbac.py`를 사용한다. Gateway 노드에서 설치를 실행할 운영 자격은 승인된 context를 가진 kubeconfig로 준비한다.
 
 ```sh
-sudo env KUBECONFIG="$INSTALLER_KUBECONFIG" python3 "$RELEASE/install_relay.py" install --config "$RELAY_CONFIG"
+export RELAY_CONFIG=/secure/byul-relay.json
+export INSTALLER_KUBECONFIG_ON_GATEWAY=/secure/approved-installer.kubeconfig
+umask 077
+python3 - "$RELAY_CONFIG" <<'PY'
+import json, os, sys
+from pathlib import Path
+settings = {
+    "python": "/opt/byul/runtime/.venv/bin/python",
+    "runtime_root": "/opt/byul/runtime",
+    "kubeconfig": "/etc/byul/customer-relay.kubeconfig",
+    "context": os.environ["BYUL_CONTEXT"],
+    "namespace": os.environ["BYUL_NAMESPACE"],
+    "engine_node": os.environ["ENGINE_NODE"],
+    "management_dir": os.environ["CONTROL_MANAGEMENT_ROOT"],
+    "audit_dir": os.environ["CONTROL_AUDIT_ROOT"],
+    "state_dir": os.environ["CONTROL_RELAY_STATE_ROOT"],
+    "approved_dir": os.environ["CONTROL_APPROVED_ROOT"],
+    "asset_report_dir": os.environ["CONTROL_ASSET_REPORT_ROOT"],
+    "gpu_dir": os.environ["CONTROL_GPU_ROOT"],
+}
+with Path(sys.argv[1]).open("x") as output:
+    json.dump(settings, output, indent=2)
+PY
+ssh "$GW_NODE_SSH" 'sudo install -m 0600 /dev/stdin /etc/byul/customer-relay.json' < "$RELAY_CONFIG"
+ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  /opt/byul/runtime/.venv/bin/python /opt/byul/install_relay.py install --config /etc/byul/customer-relay.json"
 ```
 
-현재 자격을 갱신하거나 에이전트가 교체됐을 때는 새 Pod 이름으로 제한 Role을 다시 적용하고 같은 경로의 kubeconfig를 원자적으로 교체한 뒤 중계를 다시 시작한다. 자격이 만료되면 중계 점검은 실패한다.
+설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 자격 만료·에이전트 교체 때는 설치기를 다시 실행해 현재 에이전트와 새 자격을 연결한다.
 
 ## 7. 센서 피드와 신원 수집
 
@@ -326,13 +357,15 @@ ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secur
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
-Gateway 노드에서 운영 포트를 로컬로 연결한 상태로 설치 점검을 실행한다. 조회 토큰 파일은 운영자가 보호 경로에 제공한다. 관측 피드, 1분 이내 감사, 수신증, 현재 세션의 엔진 노드 시계 표본, 중계가 모두 통과하면 종료 코드는 0이다.
+Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. 조회 토큰 파일은 보호 경로에 둔다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백 여부를 함께 확인한다.
 
 `gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 실패 중에는 설치 인수를 보류한다.
 
 ```sh
-python3 "$RELEASE/check_install.py" --gateway-url http://localhost:18080 \
-  --gateway-token-file "$VIEWER_TOKEN_FILE" --observation-dir "$OBS_ROOT"
+/opt/byul/runtime/.venv/bin/python "$RELEASE/check_install.py" --gateway-url http://localhost:18080 \
+  --gateway-token-file "$VIEWER_TOKEN_FILE" --observation-dir "$OBS_ROOT" \
+  --context "$BYUL_CONTEXT" --relay-state "$CONTROL_RELAY_STATE_ROOT/relay-state.json" \
+  --receipt-request-id "$CANARY_REQUEST_ID"
 ```
 
 수집기를 제거할 때 제한 kubeconfig와 RBAC를 회수한다.

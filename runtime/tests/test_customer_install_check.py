@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import importlib.util
+import json
+import sys
 
 from test_customer_collector_install import CUSTOMER
 
@@ -15,32 +18,40 @@ def test_customer_check_reports_only_ready_with_current_clock_and_audit():
     session = "a" * 32
     collectors = [{"source": key, "state": "ok"} for key in health.OBSERVATION_FEEDS]
     collectors.append({"source": "engine_audit_health", "state": "ok", "last_value": {
-        "writers": [{"updated_at": now.isoformat()}],
+        "writers": [{"updated_at": now.isoformat(), "pod_uid": "current-engine", "state": "ok"}],
     }})
-    clock_sample = {"node": "engine", "gateway_observation_session_id": session, "valid_until": now.isoformat()}
-    receipt = {"schema_version": "runtime-engine-receipts/1.0", "state": "ok", "collected_at": now.isoformat()}
-    clock = {"state": "ok", "clock_samples": [clock_sample]}
+    sample = {
+        "schema_version": "runtime-node-clock-sample/1.0", "node": "engine",
+        "gateway_observation_session_id": session, "valid_from": (now - timedelta(seconds=3)).isoformat(),
+        "sampled_at": (now - timedelta(seconds=2)).isoformat(), "valid_until": (now - timedelta(seconds=1)).isoformat(),
+        "measurement": {"kube_context": "fixture"}, "offset_lower_ms": 0, "offset_upper_ms": 1,
+    }
+    sample["evidence_sha256"] = hashlib.sha256(json.dumps(sample, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    receipt = {"status": "observed", "observed_at": now.isoformat(), "collected_at": now.isoformat()}
+    clock = {"state": "ok", "context": "fixture", "clock_samples": [sample]}
     status = {"observation_session_id": session}
-    assert all(health.evaluate(collectors, receipt, clock, {"engine"}, status, True, now).values())
+    relay = {"schema": "node-observation-relay-state/1.0", "node": "engine", "gaps": [],
+             "last_successful_cycle_at": now.isoformat()}
+    pods = {"current-engine": "engine"}
+    assert all(health.evaluate(collectors, receipt, clock, pods, status, relay, True, "fixture", now).values())
     receipt["collected_at"] = (now - timedelta(seconds=61)).isoformat()
-    clock_sample["gateway_observation_session_id"] = "b" * 32
-    states = health.evaluate(collectors, receipt, clock, {"engine"}, status, False, now)
+    status["observation_session_id"] = "b" * 32
+    relay["last_successful_cycle_at"] = None
+    states = health.evaluate(collectors, receipt, clock, pods, status, relay, True, "fixture", now)
     assert not states["engine_receipts"]
     assert not states["engine_clock"]
     assert not states["relay_active"]
 
 
 def test_customer_check_reports_failed_gateway_endpoint_without_response_content(monkeypatch, tmp_path, capsys):
-    import json
-    import sys
-
     script = CUSTOMER / "check_install.py"
     spec = importlib.util.spec_from_file_location("customer_health", script)
     health = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(health)
     token_file = tmp_path / "token"
     token_file.write_text("test-only-token")
-    monkeypatch.setattr(sys, "argv", [str(script), "--gateway-token-file", str(token_file)])
+    monkeypatch.setattr(sys, "argv", [str(script), "--gateway-token-file", str(token_file), "--context", "fixture", "--relay-state", str(tmp_path / "relay.json"),
+                                      "--receipt-request-id", "c" * 32])
 
     class Connection:
         def __init__(self, *args, **kwargs):
@@ -66,3 +77,24 @@ def test_customer_check_reports_failed_gateway_endpoint_without_response_content
         "code": "GATEWAY_HTTP_ERROR",
         "http_status": 403,
     }
+
+
+def test_stale_pod_empty_receipts_and_unqualified_clock_cannot_pass():
+    script = CUSTOMER / "check_install.py"
+    spec = importlib.util.spec_from_file_location("customer_health", script)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    now = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    session = "a" * 32
+    collectors = [{"source": "engine_audit_health", "state": "ok", "last_value": {
+        "writers": [{"updated_at": now.isoformat(), "pod_uid": "previous-engine"}],
+    }}]
+    receipt = {"schema_version": "runtime-engine-receipts/1.0", "state": "ok",
+               "collected_at": now.isoformat(), "receipts": []}
+    clock = {"state": "ok", "clock_samples": [{
+        "node": "engine", "gateway_observation_session_id": session, "valid_until": now.isoformat(),
+    }]}
+    states = health.evaluate(collectors, receipt, clock, {"current-engine": "engine"},
+                             {"observation_session_id": session}, {}, True, "fixture", now)
+    for field in ("engine_audit_fresh", "engine_receipts", "engine_clock"):
+        assert not states[field], field

@@ -9,6 +9,9 @@ from pathlib import Path
 import subprocess
 from urllib.parse import urlsplit
 
+from serving_runtime.enforcement.attribution import qualified_direct_clock_sample
+from serving_runtime.observation.engine_receipts import EngineReceipts, REQUEST_ID
+
 
 OBSERVATION_FEEDS = ("observation_feed_hubble", "observation_feed_tetragon", "target_pods")
 LIMIT = 4 * 1024 * 1024
@@ -22,24 +25,53 @@ def _recent(value, now, seconds=60):
         return False
 
 
-def evaluate(collectors, receipt, clock, nodes, status, relay_active, now):
+def _objects(value):
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def ready_pods(target, context, now):
+    if target.get("state") != "ok" or target.get("context") != context or not _recent(target.get("collected_at"), now):
+        return {}
+    pods = {}
+    for item in _objects(target.get("items")):
+        meta, spec, status = (item.get(key) for key in ("metadata", "spec", "status"))
+        if not all(isinstance(group, dict) for group in (meta, spec, status)):
+            continue
+        uid, node = meta.get("uid"), spec.get("nodeName")
+        if (isinstance(uid, str) and uid and isinstance(node, str) and node
+                and not meta.get("deletionTimestamp") and status.get("phase") == "Running"
+                and any(cond.get("type") == "Ready" and cond.get("status") == "True"
+                        for cond in _objects(status.get("conditions")))):
+            pods[uid] = node
+    return pods
+
+
+def evaluate(collectors, receipt, clock, pods, status, relay, relay_active, context, now):
     reported = {row.get("source"): row for row in collectors}
     audit = reported.get("engine_audit_health", {})
-    writers = (audit.get("last_value") or {}).get("writers", [])
+    audit_value = audit.get("last_value")
+    writers = _objects(audit_value.get("writers")) if isinstance(audit_value, dict) else []
+    writer_uids = {writer["pod_uid"] for writer in writers
+                   if isinstance(writer.get("pod_uid"), str) and writer.get("state") == "ok"
+                   and _recent(writer.get("updated_at"), now)}
+    nodes = set(pods.values())
     session = status.get("observation_session_id")
     samples = {
-        sample.get("node") for sample in clock.get("clock_samples", [])
+        sample["node"] for sample in _objects(clock.get("clock_samples"))
         if session and sample.get("gateway_observation_session_id") == session
-        and _recent(sample.get("valid_until"), now)
+        and isinstance(sample.get("measurement"), dict) and sample["measurement"].get("kube_context") == context
+        and qualified_direct_clock_sample(sample) and _recent(sample.get("valid_until"), now, 30)
     }
     return {
-        **{name: reported.get(name, {}).get("state") == "ok" for name in OBSERVATION_FEEDS},
-        "engine_audit_fresh": audit.get("state") == "ok" and bool(writers)
-        and all(_recent(writer.get("updated_at"), now) for writer in writers),
-        "engine_receipts": receipt.get("schema_version") == "runtime-engine-receipts/1.0"
-        and receipt.get("state") == "ok" and _recent(receipt.get("collected_at"), now),
-        "engine_clock": clock.get("state") == "ok" and bool(nodes) and nodes <= samples,
-        "relay_active": relay_active,
+        **{name: reported.get(name, {}).get("state") == "ok" for name in OBSERVATION_FEEDS if name != "target_pods"},
+        "target_pods": bool(pods) and reported.get("target_pods", {}).get("state") == "ok",
+        "engine_audit_fresh": audit.get("state") == "ok" and bool(pods) and set(pods) <= writer_uids,
+        "engine_receipts": receipt.get("status") == "observed"
+        and _recent(receipt.get("observed_at"), now) and _recent(receipt.get("collected_at"), now),
+        "engine_clock": clock.get("state") == "ok" and clock.get("context") == context and bool(nodes) and nodes <= samples,
+        "relay_active": relay_active and relay.get("schema") == "node-observation-relay-state/1.0"
+        and relay.get("node") in nodes and relay.get("gaps") == []
+        and _recent(relay.get("last_successful_cycle_at"), now, 15),
     }
 
 
@@ -92,7 +124,12 @@ def main():
     parser.add_argument("--gateway-url", default="http://localhost:8080")
     parser.add_argument("--gateway-token-file", required=True, type=Path)
     parser.add_argument("--observation-dir", default=Path("/srv/serving/observation"), type=Path)
+    parser.add_argument("--context", required=True, help="approved Kubernetes context")
+    parser.add_argument("--relay-state", required=True, type=Path)
+    parser.add_argument("--receipt-request-id", required=True, help="Gateway request ID from a recent successful canary")
     args = parser.parse_args()
+    if not REQUEST_ID.fullmatch(args.receipt_request_id):
+        parser.error("provide the Gateway ID of a successful canary")
     url = urlsplit(args.gateway_url)
     if (url.scheme not in {"http", "https"} or not url.hostname or url.username
             or (url.scheme == "http" and url.hostname != "localhost")
@@ -118,18 +155,16 @@ def main():
         print(json.dumps(exc.details))
         return 1
 
-    target = _read(args.observation_dir / "target-pods.json")
-    nodes = set()
-    if target.get("state") == "ok" and _recent(target.get("collected_at"), now):
-        nodes = {pod["spec"]["nodeName"] for pod in target.get("items", [])
-                 if pod.get("status", {}).get("phase") == "Running" and pod.get("spec", {}).get("nodeName")}
+    pods = ready_pods(_read(args.observation_dir / "target-pods.json"), args.context, now)
+    receipt = EngineReceipts(args.observation_dir / "engine-receipts/engine-receipts.json",
+                             context=args.context).lookup(args.receipt_request_id, None, now=now)
     try:
         relay = subprocess.run(["systemctl", "is-active", "--quiet", "byul-customer-relay.service"],
                                capture_output=True, timeout=5, check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         relay = False
-    result = evaluate(collectors, _read(args.observation_dir / "engine-receipts/engine-receipts.json"),
-                      _read(args.observation_dir / "tetragon-identities.json"), nodes, status, relay, now)
+    result = evaluate(collectors, receipt, _read(args.observation_dir / "tetragon-identities.json"),
+                      pods, status, _read(args.relay_state), relay, args.context, now)
     print(json.dumps(result, sort_keys=True))
     return 0 if all(result.values()) else 1
 

@@ -50,13 +50,14 @@ import pytest
 from tests.test_mvp_metadata_wiring import sources  # noqa: F401 - shared paired fixture (0.30.0 -> 0.31.0)
 from guard import application
 from guard.collectors import engine_callbacks, lifecycle
-from guard.configuration import SUPPLY_WINDOW_SUPPORTED_CHECKS, reviewed_normal_executors
+from guard.configuration import (KUBERNETES_BOUND_CHECK_OPTIONS, SUPPLY_WINDOW_SUPPORTED_CHECKS, reviewed_check_settings,
+                                 reviewed_normal_executors)
 from guard.core import run
 from guard.core.execution_recipe import bind_recipe
 from guard.core.select import select
 from guard.executors import execution_scope, passive_api_hop, registry
 from guard.executors.base import EvidenceDraft
-from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LAB_TARGET_REQUIRED,
+from guard.executors.kubernetes_lab_targets import (LAB_TARGET_CAUSES, LAB_TARGET_CHECKS, LOCAL_USAGE_CHECKS,
                                                     REGISTERED_PRODUCER_CHECKS, SENSOR_OVERLAY_CHECKS,
                                                     STOCK_OVERLAY_PARTS)
 from guard.executors.kubernetes_passive_egress_policy import CILIUM_AGENT_IMAGE, CILIUM_AGENT_IMAGE_ID
@@ -73,14 +74,10 @@ SIDES = ("baseline", "candidate")
 VERSIONS = {"baseline": "0.30.0", "candidate": "0.31.0"}
 
 # check -> exact NOT_RUN cause on both sides. Only checks whose stop waits on a recorded user decision.
-EXPECTED_NOT_RUN = {
-    # OBS-05 (usage report): DECISIONS.md "2026-12-04 — 12회차 FAIL 원인별 결정 3건", item "lab 전용 점검을
-    # 기본 대상에서 연다", opened REQ-06·08·09·10·12·19·20 and LIF-07·14 on the stock target and left OBS-05
-    # out; the lab boundary itself (DECISIONS.md "lab 대상 필요" entry, D6 cause codes 2026-12-03) is unchanged.
-    # Its executor needs a usage sink Pod and engine env, and VE-NURI declares usage_allowed=false
-    # (design note stock-overlay-observation-target.md under dev-1). Opening it needs a new user decision.
-    "OBS-05": f"{LAB_TARGET_REQUIRED}; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV",
-}
+# Empty since 2026-12-11 (user goal "NOT_RUN 0"): OBS-05 (usage report), the last entry, runs OBS-04's local
+# observation entry on the stock target because VE-NURI declares usage_allowed=false. Its allowed branch
+# (usage sink Pod, engine env) keeps the lab gate (`LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV`) outside that entry.
+EXPECTED_NOT_RUN = {}
 # check -> NOT_RUN cause raised inside the check's own dispatch (not a pre-dispatch gate) because the
 # census replaced another check's run. PLT-08 has no executor `run`: run.py dispatches it as the
 # passive projection of the same attempt's PLT-01 run artifact (`probe_log.jsonl`, written by the real
@@ -290,11 +287,14 @@ def test_campaign_has_no_not_run_beyond_pending_decisions(tmp_path, monkeypatch,
 
 
 def test_expected_not_run_is_only_the_undecided_lab_gate():
-    # OBS-05 stays the one lab-only check the 2026-12-04 decision did not open; its cause is the
-    # gate's own string, not a copy.
-    assert set(EXPECTED_NOT_RUN) == {"OBS-05"}
+    # 2026-12-11: no NOT_RUN waits on a decision. OBS-05 stays the one lab-only gate outside the overlay
+    # declarations, but the campaign gives it the local observation entry that this gate does not read.
+    assert EXPECTED_NOT_RUN == {}
     assert ("OBS-05", "boundary_egress") in LAB_TARGET_CHECKS - SENSOR_OVERLAY_CHECKS
-    assert EXPECTED_NOT_RUN["OBS-05"] == f"{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[('OBS-05', 'boundary_egress')]}"
+    assert LAB_TARGET_CAUSES[("OBS-05", "boundary_egress")] == "LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV"
+    assert ("OBS-05", "boundary_egress") in LOCAL_USAGE_CHECKS
+    entry = reviewed_check_settings("OBS-05")
+    assert entry == {KUBERNETES_BOUND_CHECK_OPTIONS["OBS-05"]: True}
 
 
 def test_overlay_targets_declare_every_stock_overlay_part_the_campaign_reads(tmp_path, front, sources):  # noqa: F811

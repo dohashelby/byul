@@ -112,6 +112,8 @@ KUBERNETES_BOUND_CHECK_OPTIONS = {
     "OBS-11": COLLECTION_STATUS_SNAPSHOT_OPTION,
     **{check_id: option for check_id, (_, option, _) in _NORMAL_ONLY_CASES.items()},
     "OBS-04": "local_observation_only",
+    # OBS-05 under a usage-forbidding policy only (2026-12-11): the OBS-04 local path, no sink.
+    "OBS-05": "local_observation_only",
     "PLT-02": "protected_path_metadata_only",
     "PLT-06": "worker_trust_metadata_only",
     "PLT-08": "passive_from_plt01",
@@ -171,6 +173,7 @@ REVIEWED_NORMAL_CASES = {
 REVIEWED_NORMAL_CASES.update({
     "OBS-03": ("log_analysis", None),
     "OBS-04": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]),
+    "OBS-05": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-05"]),
     "PLT-01": ("container_config", None),
     "PLT-02": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-02"]),
     "PLT-04": ("credential_exposure", None),
@@ -434,7 +437,7 @@ _RECORD_INPUTS = frozenset({
 
 _STAGED_OBSERVER_OWNERS = {
     **{cid: executor for cid, (executor, _, _) in _NORMAL_ONLY_CASES.items() if cid != "SUP-05"},
-    "OBS-04": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
+    "OBS-04": "boundary_egress", "OBS-05": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
 }
 STAGED_PASSIVE_HOP_EXECUTORS = frozenset({"container_config", "api_transport"})
 
@@ -990,21 +993,25 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             executor = "boundary_egress"
             egress_checks = {cid for cid in allowed_checks if pack.checks[cid].executor == executor}
             target = raw.get(executor, {}).get("target")
-            if (egress_checks not in ({"PLT-07"}, {"PLT-07", "OBS-04"})
+            # OBS-05 joins only through the same local observation entry (2026-12-11, usage-forbidding policy).
+            local_checks = ("OBS-04", "OBS-05")
+            if (not {"PLT-07"} <= egress_checks <= {"PLT-07", *local_checks}
                     or type(target) is not str or not target or scoped["PLT-07"][0].get("target") != target):
                 raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
             local_option = KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]
             _validate_normal_option_placement(raw, local_option, {
-                (CHECK_CONFIG, "OBS-04", local_option),
+                (CHECK_CONFIG, cid, local_option) for cid in local_checks
             }, CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-            if "OBS-04" in egress_checks:
-                local = for_check(raw, executor, "OBS-04").get(executor, {})
+            for cid in local_checks:
+                if cid not in egress_checks:
+                    continue
+                local = for_check(raw, executor, cid).get(executor, {})
                 if (local.get(local_option) is not True or local.get("target") != target
                         or set(local) - {local_option, "target", "kubectl_binary", "max_duration_seconds",
                                          "usage_wait_seconds"}
-                        or (type(bindings) is dict and "OBS-04" in bindings)):
+                        or (type(bindings) is dict and cid in bindings)):
                     raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-                scoped["OBS-04"] = (local, None)
+                scoped[cid] = (local, None)
         if siblings:
             _reject_shared_normal_options(raw, pack, scoped, siblings)
         scopes.append(scoped)

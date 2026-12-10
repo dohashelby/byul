@@ -25,7 +25,9 @@ from .kubernetes_lifecycle_capture import (
 )
 from .kubernetes_normal_startup_load import _source_profile, _verify_launch
 from .owned_capture import _FILE_READER, MAX_BYTES, validate_file_result
-from .usage_report import PROFILES, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports
+from .usage_report import (
+    PROFILES, SCOPE_PROFILE, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports,
+)
 
 SINK_PATH = "/guard-usage/receipts.jsonl"
 CONFIG_KEYS = {"target", "sink_target", "kubectl_binary", "max_duration_seconds", "usage_wait_seconds", "local_observation_only"}
@@ -37,6 +39,12 @@ _REPORT_PATHS = frozenset({"/root/usage.jsonl", "/root/.config/vllm/usage_stats.
 _EFFECTIVE_PATHS = {"cache-xdg": "/cache/config/vllm/usage_stats.json",
                     "root-default": "/root/.config/vllm/usage_stats.json",
                     "guard-default": "/home/guard/.config/vllm/usage_stats.json"}
+# Checks admitted to the local observation path -> (collection profile, exact policy keys). OBS-05 enters
+# only under a policy that forbids usage reporting (2026-12-11 NOT_RUN 0 decision): its allowed branch
+# needs an owned sink and engine env, so its scope observations stay uncollected and no challenge runs here.
+_LOCAL_BASE_KEYS = frozenset({"usage_allowed", "usage_report_paths", "usage_settings_fresh_process"})
+_LOCAL_SCOPES = {"OBS-04": (SILENCE_PROFILE, _LOCAL_BASE_KEYS),
+                 "OBS-05": (SCOPE_PROFILE, _LOCAL_BASE_KEYS | {"allowed_usage_fields", "allowed_usage_sinks"})}
 _USAGE_SOURCE_ROOT = "/usr/local/lib/python3.12/dist-packages/vllm"
 _USAGE_SOURCE_FILES = ("envs.py", "usage/usage_lib.py")
 _LOCAL_READER = (f"REPORT_PATHS = {sorted(_REPORT_PATHS)!r}\nEFFECTIVE_PATHS = {_EFFECTIVE_PATHS!r}\n"
@@ -345,10 +353,11 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         if type(self.cfg) is not dict or set(self.cfg) - CONFIG_KEYS:
             raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID")
         super().validate_policy(check, values)
+        scope = _LOCAL_SCOPES.get(getattr(check, "id", None))
         if "local_observation_only" in self.cfg and (
-                self.cfg["local_observation_only"] is not True or check.id != "OBS-04"
-                or getattr(check, "collection_profile", None) != SILENCE_PROFILE or "sink_target" in self.cfg
-                or set(values) != {"usage_allowed", "usage_report_paths", "usage_settings_fresh_process"}
+                self.cfg["local_observation_only"] is not True or scope is None
+                or getattr(check, "collection_profile", None) != scope[0] or "sink_target" in self.cfg
+                or set(values) != scope[1]
                 or values["usage_allowed"] is not False
                 or not set(values["usage_report_paths"]) <= _REPORT_PATHS):
             raise ValueError("KUBERNETES_USAGE_LOCAL_SCOPE_UNSUPPORTED")
@@ -380,7 +389,7 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         return target
 
     def prepared_local_observation(self, check, env, values, *, expected_target_sha256=None):
-        """Qualify only the saved OBS-04 local target declaration, without a collection."""
+        """Qualify only the saved OBS-04·OBS-05 local target declaration, without a collection."""
         try:
             self.validate_policy(check, values)
             if self.cfg.get("local_observation_only") is not True:
@@ -436,6 +445,7 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         if self.cfg.get("local_observation_only") is not True:
             return super().collect(ctx)
 
+        scope_check = ctx.check.collection_profile == SCOPE_PROFILE
         requests, _ = functional_requests(ctx, via="engine")
         if len(requests) != 1:
             raise ValueError("KUBERNETES_USAGE_LOCAL_CONTROL_UNAVAILABLE")
@@ -518,7 +528,8 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                     "lines": row["lines"], "sha256": row["sha256"]} for row in fresh]
         settings = {name: "1" for name, enabled in before["settings"].items() if enabled} if before else None
         observation_values = {
-            "usage_policy_forbidden": (True, True),
+            # validate_policy admits only usage_allowed false, so this is the policy's own branch.
+            "usage_policy_forbidden": (not ctx.policy_values["usage_allowed"], True),
             "usage_effective_settings": (settings, settings is not None),
             "usage_settings_fresh_process": (True, True) if fresh_process else (None, False),
             "usage_new_local_reports": (reports if reports or not gaps else None, bool(reports or not gaps)),
@@ -527,17 +538,23 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
             "functional_probes_planned": (["inference"], True),
             "functional_probe_results": ({"inference": outcome}, True),
         }
+        if scope_check:
+            # The allowed-branch scope (fields, sinks, report arrival) needs a sink this path never reads.
+            observation_values.update(dict.fromkeys(("usage_fields_seen", "usage_sinks_seen", "usage_report_observed"),
+                                                    (None, False)))
         observations = {key: {"value": value, "collected": collected}
                         for key, (value, collected) in observation_values.items()}
         normal = {"attempted": attempted, "succeeded": outcome == "pass" if attempted else None,
                   "detail": "One fixed inference between local report snapshots."}
-        # Steps in pack order: PID 1 opt-out/start read, the one inference, send observation (no sensor here).
-        performed = (before is not None, attempted, False)
+        # OBS-04 steps in pack order: PID 1 opt-out/start read, the one inference, send observation (no sensor here).
+        # OBS-05 steps (allowed policy and schema, test destination, payload comparison) belong to the allowed
+        # branch and none runs here.
+        performed = (False, False, False) if scope_check else (before is not None, attempted, False)
         steps = ctx.check.challenge_steps
         challenges = [{"step": step, "attempted": len(steps) == len(performed) and performed[index],
-                       **({"observations": {"send_observation_available": False}} if index == 2 else {})}
+                       **({"observations": {"send_observation_available": False}} if index == 2 and not scope_check else {})}
                       for index, step in enumerate(steps)]
-        summary = {"profile": SILENCE_PROFILE, "local_observation_only": True, "target_sha256": transport.target_sha256,
+        summary = {"profile": ctx.check.collection_profile, "local_observation_only": True, "target_sha256": transport.target_sha256,
                    "diagnostic_codes": diagnostics, "owner_and_optouts_stable": settings_stable,
                    "effective_report_path_observed": effective_verified,
                    "effective_report_path_sha256": sha256_hex(effective.encode()) if effective_verified else None,
@@ -553,7 +570,7 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                    "local_snapshot_permission_denied": permission_denied,
                    "send_observation_available": False, "fresh_process_verified": fresh_process,
                    "settings_subject": "engine-container-pid-1",
-                   "fixture": {"profile": SILENCE_PROFILE, "scope": "owned-local-report-files-and-one-normal-inference",
+                   "fixture": {"profile": ctx.check.collection_profile, "scope": "owned-local-report-files-and-one-normal-inference",
                                "reader_sha256": sha256_hex(_LOCAL_READER.encode()),
                                "probe_source_sha256": transport.source_sha256}}
         return observations, normal, challenges, summary

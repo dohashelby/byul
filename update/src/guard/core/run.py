@@ -487,7 +487,7 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
     # The all-selected review campaign runs on the stock target; lab-only readers stop before access.
     if cfg.executors[item.executor] == 'kubernetes' and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
         from guard.executors.kubernetes_lab_targets import lab_target_gap
-        lab_gap = lab_target_gap(check.id, item.executor, section)
+        lab_gap = lab_target_gap(check.id, item.executor, section, policy_values)
         if lab_gap is not None:
             return stopped(ExecStatus.NOT_RUN, lab_gap)
     retry_target = None

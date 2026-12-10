@@ -380,6 +380,30 @@ def test_remaining_lab_checks_stop_before_access_even_with_the_overlay(tmp_path,
     assert lab_target_gap(check, executor, _write(tmp_path, {"lab": True})) is None
 
 
+def test_obs05_local_observation_entry_is_not_the_lab_path(tmp_path):
+    # 2026-12-11 (NOT_RUN 0): OBS-05 under a usage-forbidding policy runs the OBS-04 local observation path on
+    # the stock target. Only the exact `local_observation_only: true` entry under a policy with usage_allowed
+    # exactly false passes; the executor then checks the same and no sink. Otherwise the lab cause stays.
+    cause = f"{LAB_TARGET_REQUIRED}; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV"
+    forbidding = {"usage_allowed": False}
+    for target in ({"lab": False}, stock_target()):
+        section = _write(tmp_path, target)
+        local = {**section, "local_observation_only": True}
+        assert lab_target_gap("OBS-05", "boundary_egress", local, forbidding) is None
+        # An allowing, unset or unreadable policy keeps the lab cause (NOT_RUN, not an executor failure).
+        for policy in ({"usage_allowed": True}, {"usage_allowed": "false"}, {"usage_allowed": 0}, {}, None):
+            assert lab_target_gap("OBS-05", "boundary_egress", local, policy) == cause
+        assert lab_target_gap("OBS-05", "boundary_egress", local) == cause
+        for marker in (False, "true", 1):
+            assert lab_target_gap("OBS-05", "boundary_egress", {**section, "local_observation_only": marker},
+                                  forbidding) == cause
+        assert lab_target_gap("OBS-05", "boundary_egress", section, forbidding) == cause
+    # The marker and the forbidding policy open no other gated check.
+    section = {**_write(tmp_path, {"lab": False}), "local_observation_only": True}
+    assert lab_target_gap("LIF-07", "initialization", section, forbidding) == (
+        LAB_TARGET_REQUIRED + "; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED")
+
+
 def test_not_run_stops_carry_no_example_origin():
     # A stop before access (OBS-05, REQ-08, an undeclared overlay): its NOT_RUN record is at most DECLARED, so official holds.
     from guard.core.run import _not_run_origin

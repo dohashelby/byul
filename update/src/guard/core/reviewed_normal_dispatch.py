@@ -20,6 +20,7 @@ _TYPES = {
     "OBS-02": ("kubernetes_normal_serving_readiness", "KubernetesNormalServingReadinessExecutor"),
     "OBS-03": ("kubernetes_log_analysis", "KubernetesLogAnalysisExecutor"),
     "OBS-04": ("kubernetes_usage_report", "kubernetes_boundary_egress.<locals>.Dispatch"),
+    "OBS-05": ("kubernetes_usage_report", "kubernetes_boundary_egress.<locals>.Dispatch"),
     "OBS-11": ("kubernetes_log_integrity", "KubernetesLogIntegrityExecutor"),
     "PLT-01": ("kubernetes_container_config", "KubernetesContainerConfigExecutor"),
     "PLT-02": ("kubernetes_ipc_product", "KubernetesIPCProductExecutor"),

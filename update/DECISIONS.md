@@ -1,3 +1,10 @@
+## 2026-12-11 — 실행 실패 0 목표 유지(binary-v3에서도)
+
+- 사용자 결정(2026-12-11, "응, 0개 목표로"): binary-v3에서 미실행·실행 실패가 PASS(사유 태그)여도, 일괄 실측의 NOT_RUN·ABORTED를 0으로 만드는 개발은 계속한다. 이는 2026-12-09 "위반 탐지에 필요한 것만"의 예외로, 실행 안정성 작업에 포함한다.
+- 16차(campaign-463d035c114d) 기준 남은 대상: REQ-06 두 판본 ABORTED(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`), OBS-05 두 판본 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV`).
+- REQ-06 원인: 취소 시험용 응답이 `max_output_tokens=1`로 생성 직후 끝나 취소 단계를 건너뜀 → baseline `STORED_RESPONSE_SCOPE_INCOMPLETE` → candidate 파생 중단. 시험 요청 절차만 고친다(취소 대상만 길게 생성, 생성 직후 취소). `_REVIEWED_COLLECTION_ABORTS` 완화는 하지 않는다.
+- OBS-05: 추가 기동 없이 OBS-04의 본 대상 local 관측 경로로 실행한다. VE-NURI 정책이 usage 보고 금지(`usage_allowed=false`)라 이 경로에서는 정책 금지 사실만 관측하고 보고·sink 관측은 주장하지 않는다(미수집). 판정·팩·정책값은 바꾸지 않으며 실행 상태만 NOT_RUN→COMPLETED가 된다. 허용 분기(sink·엔진 env·추가 기동)는 정책 허용 개정과 별도 결정 때만 연다.
+
 ## 2026-12-09 — 판정 완화: FAIL은 영향도 HIGH 위반 확인만 (binary-v3)
 
 사용자 결정(2026-12-09, "개발해야 할 것을 줄이는 것을 목적으로 PASS 규칙을 완화해 진짜 심각한 일만 FAIL"):

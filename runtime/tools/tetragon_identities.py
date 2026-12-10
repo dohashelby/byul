@@ -13,7 +13,7 @@ import time
 from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA
 from serving_runtime.enforcement.clock_history import history_path, retire_clock_snapshot
 from serving_runtime.enforcement.tetragon import comparable_spec
-from tools.tetragon_trial import atomic_json, run
+from tools.tetragon_observation_io import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
 from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, read_bracket
 from tools.tetragon_node_scope import node_readiness

@@ -21,8 +21,15 @@ EXTRA = (
     Path("platform/api/src/byul_platform/bundle_inputs.py"),
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
+    Path("runtime/tools/tetragon_observation_io.py"),
 )
 DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools|raw)(?:$|[._-])", re.I)
+NONCUSTOMER_TOOLS = {
+    "runtime/tools/tetragon_exec_demo.py",
+    "runtime/tools/tetragon_exec_trial.py",
+    "runtime/tools/tetragon_trial.py",
+    "runtime/tools/trial_cli.py",
+}
 ROOT_SOURCES = (
     "INSTALL.md",
     "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
@@ -70,7 +77,9 @@ def overlay_sources(source, output):
 
 
 def _excluded(name):
-    return any(DISALLOWED_COMPONENT.search(part) for part in PurePosixPath(name).parts)
+    return name in NONCUSTOMER_TOOLS or any(
+        DISALLOWED_COMPONENT.search(part) for part in PurePosixPath(name).parts
+    )
 
 
 def require_customer_paths(names):

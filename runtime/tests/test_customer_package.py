@@ -39,7 +39,9 @@ def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path
 
 
 @pytest.mark.parametrize("name", ["runtime/labtools/tool.py", "runtime/audit/lab_adapter.py",
-                                  "runtime/audit/injection.py", "runtime/devtools/mock_engine.py", "evidence/raw-2/example.json"])
+                                  "runtime/audit/injection.py", "runtime/devtools/mock_engine.py", "evidence/raw-2/example.json",
+                                  "runtime/tools/tetragon_trial.py", "runtime/tools/trial_cli.py",
+                                  "runtime/tools/tetragon_exec_demo.py", "runtime/tools/tetragon_exec_trial.py"])
 def test_customer_allowlist_rejects_lab_components(name):
     spec = importlib.util.spec_from_file_location("customer_package_policy", SCRIPT)
     package = importlib.util.module_from_spec(spec)

@@ -28,7 +28,7 @@ from tools.k8s_observation_feed import (
     _utc_now,
     GAP_SCHEMA,
 )
-from tools.tetragon_trial import run, atomic_json
+from tools.tetragon_observation_io import run, atomic_json
 from tools.tetragon_node_scope import node_readiness, engine_nodes
 from serving_runtime.target.target import parse_label_selector, validate_kubernetes_name
 

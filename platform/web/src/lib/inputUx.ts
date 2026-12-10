@@ -14,7 +14,7 @@ export function hasConfirmedAnswer(value: unknown): boolean {
 export function inputIssueLabel(path: string): string {
   const jsonLabels: Record<string, string> = { "/verification/values": "점검별 정책 JSON", "/verification/exceptions": "검증 예외 JSON", "/runtime/enforcement": "집행 의도 JSON", "/runtime/exec_exceptions": "실행 예외 JSON" };
   if (jsonLabels[path]) return jsonLabels[path];
-  const labels: Record<string, string> = { environment_id: "환경 ID", policy_id: "정책 ID", environment_ref: "기준 환경", target_ref: "대상 ID", name: "엔진", version: "엔진 판본", image_digest: "이미지 digest", id: "모델명", valid_from: "유효 시작", valid_until: "유효 종료", pack: "검증 Pack", allowed_models: "허용 모델", output_max_tokens: "최대 출력 토큰", max_input_tokens: "입력 길이 한도" };
+  const labels: Record<string, string> = { environment_id: "환경 ID", policy_id: "정책 ID", deployment: "배치 종류", runtime_kind: "실행 엔진 종류", gateway_schema_version: "Gateway 정책 스키마", kubernetes_context: "Kubernetes 컨텍스트", namespace: "네임스페이스", engine_labels: "엔진 라벨", engine_container: "엔진 컨테이너", enforcement_intent: "집행 의도", decision: "승인 결정", scope: "승인 범위", conditions: "승인 조건", requirements: "근거 문서", environment_ref: "기준 환경", target_ref: "대상 ID", name: "엔진", version: "엔진 판본", image_digest: "이미지 digest", id: "모델명", valid_from: "유효 시작", valid_until: "유효 종료", pack: "검증 Pack", allowed_models: "허용 모델", output_max_tokens: "최대 출력 토큰", max_input_tokens: "입력 길이 한도" };
   const req = /^\/framework_values\/requirements\/([^/]+)(?:\/(?:values|numbers)\/([^/]+))?/.exec(path);
   if (req) {
     const requirement = ALL_REQUIREMENTS.find((r) => r.id === req[1]);

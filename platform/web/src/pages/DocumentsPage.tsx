@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams as useRouteParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams as useRouteParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAuth } from "../api/auth";
 import {
@@ -22,7 +22,7 @@ import { DOC_STATUS } from "../lib/labels";
 import { EnvironmentForm, PolicyForm, factWarnings, newEnvironment, newPolicy, nextPolicyVersion } from "./forms";
 import p from "./pages.module.css";
 import { BundleExport } from "./BundleExport";
-import { EditorIntro, EditorSaveBar, InputIssueSummary, useEditorStatus } from "../components/InputEditor";
+import { EditorIntro, EditorSaveBar, InputIssueSummary, PreparationGroup, missingRequiredInputs, useEditorStatus } from "../components/InputEditor";
 
 const TITLE: Record<DocKind, string> = { environments: "환경", policies: "정책" };
 
@@ -52,7 +52,7 @@ export function DocListPage({ kind }: { kind: DocKind }) {
             columns={[
               { id: "doc_id", header: "ID", cell: (r) => <span className="mono">{r.doc_id}</span>, sort: (r) => r.doc_id },
               { id: "revision", header: "최신 판본", cell: (r) => r.revision, sort: (r) => r.revision },
-              ...(kind === "policies" ? [{ id: "label", header: "policy_version", cell: (r: typeof data.items[number]) => <Value v={r.label} mono /> }] : []),
+              ...(kind === "policies" ? [{ id: "label", header: "정책 버전", cell: (r: typeof data.items[number]) => <Value v={r.label} mono /> }] : []),
               { id: "target", header: "대상", cell: (r) => <Value v={r.target_ref} mono />, sort: (r) => r.target_ref },
               { id: "status", header: "상태", cell: (r) => <EnumBadge table={DOC_STATUS} value={r.status} />, sort: (r) => r.status },
               { id: "saved_at", header: "수정 시각", cell: (r) => <Time iso={r.saved_at} />, sort: (r) => r.saved_at },
@@ -87,10 +87,12 @@ export function EnvironmentEditorPage() {
   const current = useEnvironmentRevision(id ?? null, latest);
   const save = useSaveEnvironment();
   const navigate = useNavigate();
+  const location = useLocation();
   const [doc, setDoc] = useState<EnvironmentDoc | null>(isNew ? newEnvironment() : null);
   const editor = useEditorStatus(doc, isNew);
+  const fields = useRef<HTMLFieldSetElement>(null);
   const [issues, setIssues] = useState<FieldIssue[]>([]);
-  const [serverWarnings, setServerWarnings] = useState<FieldIssue[]>([]);
+  const [serverWarnings, setServerWarnings] = useState<FieldIssue[]>(() => location.state?.saveWarnings ?? []);
   const [savedRev, setSavedRev] = useState<number | null>(null);
 
   useEffect(() => {
@@ -101,7 +103,12 @@ export function EnvironmentEditorPage() {
   }, [current.data, doc, isNew]);
 
   const onSave = () => {
-    if (!canWrite || !doc || editor.localIssues.length) return;
+    if (!canWrite || !doc || !fields.current || editor.localIssues.length) return;
+    const missing = missingRequiredInputs(fields.current);
+    if (missing.length) {
+      setIssues(missing);
+      return;
+    }
     save.mutate(doc, {
       onSuccess: (res) => {
         setIssues([]);
@@ -109,7 +116,7 @@ export function EnvironmentEditorPage() {
         setSavedRev(res.saved.meta.revision);
         setDoc(res.saved.document);
         editor.markSaved(res.saved.document);
-        if (isNew) navigate(`/environments/${encodeURIComponent(res.saved.meta.doc_id)}`, { replace: true });
+        if (isNew) navigate(`/environments/${encodeURIComponent(res.saved.meta.doc_id)}`, { replace: true, state: { saveWarnings: res.warnings } });
       },
       onError: (e) => setIssues(rejected(e)),
     });
@@ -125,7 +132,8 @@ export function EnvironmentEditorPage() {
       <EditorIntro kind="환경" isNew={isNew} context={[doc.target.engine.name || "엔진 미선택", doc.target.engine.version || "판본 미확인", doc.target.model.id || "모델 미입력"]} />
       {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />}
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
-      <fieldset className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="환경 입력">
+      {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
+      <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="환경 입력">
         <EnvironmentForm doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={warnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && <History kind="environments" id={id} />}
@@ -142,9 +150,11 @@ export function PolicyEditorPage() {
   const current = usePolicyRevision(id ?? null, latest);
   const save = useSavePolicy();
   const navigate = useNavigate();
+  const location = useLocation();
   const [doc, setDoc] = useState<PolicyDoc | null>(isNew ? newPolicy() : null);
   const editor = useEditorStatus(doc, isNew);
-  const [issues, setIssues] = useState<FieldIssue[]>([]);
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const [issues, setIssues] = useState<FieldIssue[]>(() => location.state?.saveWarnings ?? []);
   const [savedRev, setSavedRev] = useState<number | null>(null);
   const [serverWarnings, setServerWarnings] = useState<FieldIssue[]>([]);
 
@@ -157,7 +167,12 @@ export function PolicyEditorPage() {
   }, [current.data, doc, isNew]);
 
   const onSave = () => {
-    if (!canWrite || !doc || editor.localIssues.length) return;
+    if (!canWrite || !doc || !fields.current || editor.localIssues.length) return;
+    const missing = missingRequiredInputs(fields.current);
+    if (missing.length) {
+      setIssues(missing);
+      return;
+    }
     save.mutate(isNew ? doc : { ...doc, policy_version: nextPolicyVersion(doc.policy_version) }, {
       onSuccess: (res) => {
         setIssues([]);
@@ -165,7 +180,7 @@ export function PolicyEditorPage() {
         setSavedRev(res.saved.meta.revision);
         setDoc(res.saved.document);
         editor.markSaved(res.saved.document);
-        if (isNew) navigate(`/policies/${encodeURIComponent(res.saved.meta.doc_id)}`, { replace: true });
+        if (isNew) navigate(`/policies/${encodeURIComponent(res.saved.meta.doc_id)}`, { replace: true, state: { saveWarnings: res.warnings } });
       },
       onError: (e) => setIssues(rejected(e)),
     });
@@ -180,8 +195,9 @@ export function PolicyEditorPage() {
       <EditorIntro kind="정책" isNew={isNew} context={[doc.policy_id || "새 정책", doc.environment_ref ? `${doc.environment_ref.id} · 판본 ${doc.environment_ref.revision}` : "기준 환경 미선택"]} />
       {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />}
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
+      {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
-      <fieldset className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="정책 입력">
+      <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="정책 입력">
         <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
@@ -264,7 +280,7 @@ function History({ kind, id }: { kind: DocKind; id: string }) {
         columns={[
           { id: "revision", header: "판본", cell: (r) => r.revision, sort: (r) => r.revision },
           { id: "status", header: "상태", cell: (r) => <EnumBadge table={DOC_STATUS} value={r.status} /> },
-          { id: "label", header: "policy_version", cell: (r) => <Value v={r.label} mono />, hidden: kind === "environments" },
+          { id: "label", header: "정책 버전", cell: (r) => <Value v={r.label} mono />, hidden: kind === "environments" },
           { id: "saved_at", header: "저장 시각", cell: (r) => <Time iso={r.saved_at} />, sort: (r) => r.saved_at },
           { id: "sha", header: "정규 해시", cell: (r) => <Short value={r.sha256} n={16} /> },
         ]}

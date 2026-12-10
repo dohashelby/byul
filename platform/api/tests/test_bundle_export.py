@@ -270,3 +270,21 @@ def test_update_binding_requires_acknowledgment_and_survives_export(store_client
     assert binding["state"] == "unverified_allowed"
     assert binding["engine"] == {"name": "vllm", "version": env["target"]["engine"]["version"],
                                  "image_digest": env["target"]["engine"]["image_digest"]}
+
+
+def test_draft_save_warns_about_bundle_fields_before_export(store_client):
+    environment, policy = _inputs()
+    environment["deployment"].pop("engine_container")
+    saved_environment = store_client.post("/api/environments", json=environment)
+    assert saved_environment.status_code == 201
+    assert any(w["path"] == "/deployment/engine_container" and "묶음 발급" in w["message"]
+               for w in saved_environment.json()["warnings"])
+
+    policy.update(status="DRAFT")
+    policy.pop("approval")
+    policy["verification"]["pack"] = dict(MVP_PACK)
+    policy["environment_ref"]["sha256"] = saved_environment.json()["saved"]["meta"]["sha256"]
+    draft = store_client.post("/api/policies", json=policy)
+    assert draft.status_code == 201
+    assert any(w["path"] == "/deployment/engine_container" and "묶음 발급" in w["message"]
+               for w in draft.json()["warnings"])

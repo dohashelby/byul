@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from ..auth import is_evidence_exporter, reject_server_owned_identity, require_policy_writer
 from ..contracts import canonical_sha256
+from ..bundle_inputs import bundle_input_warnings
 from ..diff import json_diff
 from ..models import (
     EnvironmentRevision,
@@ -184,7 +185,7 @@ def save_environment(document: EnvironmentDoc = Body(...), state: AppState = Dep
         saved = state.environments.append(doc_id, doc["revision"], doc, status="DRAFT", label=None)
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/revision", "message": "같은 판본이 이미 있습니다. 다시 저장하세요"}], 409)
-    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": fact_warnings(doc)})
+    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": [*fact_warnings(doc), *bundle_input_warnings(doc)]})
 
 
 # --- 정책 --------------------------------------------------------------------
@@ -251,6 +252,7 @@ def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(requir
 
     # 기준 환경 판본이 저장소에 있으면 해시를 저장소 값으로 채우고, 다르면 거부한다.
     env_ref = doc.get("environment_ref")
+    stored_env = None
     if isinstance(env_ref, dict) and isinstance(env_ref.get("id"), str) and isinstance(env_ref.get("revision"), int):
         try:
             stored_env = state.environments.get(env_ref["id"], env_ref["revision"])
@@ -279,7 +281,11 @@ def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(requir
         return _reject("SCHEMA_INVALID", [{"path": "/policy_id", "message": "ID 형식이 맞지 않습니다"}])
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/", "message": "같은 판본이 이미 있습니다. 다시 저장하세요"}], 409)
-    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": [w.model_dump() for w in [*prepared.warnings, *prepared.gaps]]})
+    warnings = [w.model_dump() for w in [*prepared.warnings, *prepared.gaps]]
+    warnings.extend(bundle_input_warnings(stored_env.document, doc) if stored_env is not None else [{
+        "path": "/environment_ref", "message": "묶음 발급에 사용할 환경 판본을 지정하세요.",
+    }])
+    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": warnings})
 
 
 @router.post(

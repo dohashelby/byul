@@ -21,6 +21,7 @@ from pydantic import Field
 
 from ..auth import SessionAttributedBody, require_policy_writer
 from ..contracts import canonical_sha256
+from ..bundle_inputs import bundle_intent, bundle_server_values, missing_bundle_inputs
 from ..state import AppState, get_state
 from .documents import _customer_profile_rejection, _get, _reject
 
@@ -32,49 +33,6 @@ class BundleExportRequest(SessionAttributedBody):
     environment_revision: int = Field(ge=1)
     server_values_override: dict[str, Any] | None = None
     bundle_id: str | None = None
-
-
-def _server_values(environment: dict[str, Any]) -> dict[str, Any]:
-    target = environment.get("target") or {}
-    engine = target.get("engine") or {}
-    model = target.get("model") or {}
-    placement = environment.get("deployment") or {}
-    server: dict[str, Any] = {
-        "schema_version": "runtime-bundle-server-values/1.0",
-        "gateway_schema_version": placement.get("gateway_schema_version"),
-        "target": {
-            "schema_version": "runtime-target/1.0",
-            "target_id": target.get("target_ref"),
-            "engine": {"kind": engine.get("runtime_kind"), "version": engine.get("version"),
-                       "image_digest": engine.get("image_digest")},
-            "model": {"id": model.get("id"), "revision": model.get("revision")},
-            "kubernetes": {"context": placement.get("kubernetes_context"),
-                           "namespace": placement.get("namespace"),
-                           "selector": placement.get("engine_labels"),
-                           "container": placement.get("engine_container")},
-        },
-    }
-    if placement.get("gateway_cache_isolation") is not None:
-        server["gateway_cache_isolation"] = placement["gateway_cache_isolation"]
-    if environment.get("schema_version") == "byul-environment/0.2" and "launch_settings" in placement:
-        server["target"]["launch_settings"] = placement["launch_settings"]
-    return server
-
-
-def _missing(server: dict[str, Any], intent: Any) -> list[str]:
-    required = [
-        ("/target/engine/runtime_kind", server["target"]["engine"].get("kind")),
-        ("/target/engine/image_digest", server["target"]["engine"].get("image_digest")),
-        ("/target/model/id", server["target"]["model"].get("id")),
-        ("/deployment/gateway_schema_version", server.get("gateway_schema_version")),
-        ("/deployment/kubernetes_context", server["target"]["kubernetes"].get("context")),
-        ("/deployment/namespace", server["target"]["kubernetes"].get("namespace")),
-        ("/deployment/engine_labels", server["target"]["kubernetes"].get("selector")),
-        ("/deployment/engine_container", server["target"]["kubernetes"].get("container")),
-    ]
-    if intent is None:
-        required.append(("/deployment/enforcement_intent", None))
-    return [path for path, value in required if value is None or value == "" or value == {}]
 
 
 def _json(path: Path, value: dict[str, Any]) -> None:
@@ -113,13 +71,10 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
             "path": "/server_values_override",
             "message": "서버 값은 승인에 사용한 환경 판본에서 가져옵니다. 변경하려면 새 환경과 정책 판본을 승인하세요",
         }])
-    server = _server_values(environment.document)
-    enforcement = (policy.document.get("runtime") or {}).get("enforcement")
-    intent = enforcement.get("intent") if isinstance(enforcement, dict) else None
-    if intent is None:
-        intent = (environment.document.get("deployment") or {}).get("enforcement_intent")
+    server = bundle_server_values(environment.document)
+    intent = bundle_intent(environment.document, policy.document)
     try:
-        missing = _missing(server, intent)
+        missing = missing_bundle_inputs(server, intent)
     except (AttributeError, KeyError, TypeError):
         return _reject("SERVER_VALUES_INVALID", [{"path": "/server_values_override", "message": "서버 값 객체 구조가 맞지 않습니다"}])
     if missing:

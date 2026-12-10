@@ -3,6 +3,27 @@ import type { FieldIssue, InputCatalog } from "../api/types";
 import { focusInputIssue, inputIssueLabel, openInputSection } from "../lib/inputUx";
 import s from "./inputEditor.module.css";
 
+export function missingRequiredInputs(fields: HTMLFieldSetElement): FieldIssue[] {
+  const issues = new Map<string, FieldIssue>();
+  const required = fields.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+    'input[aria-required="true"], select[aria-required="true"], textarea[aria-required="true"]',
+  );
+  for (const field of required) {
+    if (field.matches(":disabled")) continue;
+    const container = field.closest<HTMLElement>("[data-field-path]");
+    const path = container?.dataset.fieldPath;
+    if (!path || field.value.trim() && (field.dataset.listInput !== "true" || /[^,\s]/.test(field.value))) continue;
+    issues.set(path, { path, message: "필수 값을 입력하세요." });
+  }
+  const requiredChoices = fields.querySelectorAll<HTMLElement>('[data-required-choice][data-field-path]');
+  for (const group of requiredChoices) {
+    if (group.querySelector('[role="radio"][aria-checked="true"]')) continue;
+    const path = group.dataset.fieldPath!;
+    issues.set(path, { path, message: "필수 항목을 선택하세요." });
+  }
+  return [...issues.values()];
+}
+
 export function useEditorStatus(doc: unknown, isNew: boolean) {
   const signature = (value: unknown) => {
     if (!value || typeof value !== "object") return JSON.stringify(value);
@@ -37,7 +58,7 @@ export function useEditorStatus(doc: unknown, isNew: boolean) {
 
 export function EditorIntro({ kind, isNew, context }: { kind: "환경" | "정책"; isNew: boolean; context: string[] }) {
   return <header className={s.hero}>
-    <div><span className={s.eyebrow}>UPDATE · {kind === "환경" ? "시험 대상" : "검증 기준"}</span>
+    <div><span className={s.eyebrow}>정책·환경 · {kind === "환경" ? "시험 대상" : "검증 기준"}</span>
       <h1>{kind} {isNew ? "등록" : "편집"}</h1>
       <p>{kind === "환경" ? "저장된 자료를 재사용하고, 바뀐 환경만 확인하세요." : "적용할 기준을 정하고, 실행에 연결되는 값을 확인하세요."}</p>
     </div>
@@ -53,7 +74,7 @@ export function EditorSaveBar({ onSave, pending, dirty, issues, localError, save
   const state = pending ? "저장 중" : failed && issues.length ? "저장 실패 · 입력 확인 필요" : issues.length ? "저장 전 확인 필요" : dirty ? "미저장 변경 있음" : savedRev !== null ? "저장됨" : "아직 저장하지 않음";
   return <div className={s.saveBar}>
     <div className={s.saveInfo} role="status" aria-live="polite"><span className={s.status} data-tone={issues.length ? "error" : dirty ? "warn" : "neutral"}>{state}</span>
-      <span className={s.saveHint}>{savedRev !== null && !dirty && !issues.length ? `판본 ${savedRev}로 저장했습니다.` : "저장하면 새 초안(DRAFT)이 생깁니다. 시험은 실행되지 않습니다."}</span>
+      <span className={s.saveHint}>{savedRev !== null && !dirty && !issues.length ? `저장된 판본 ${savedRev}` : "저장하면 새 초안(DRAFT)이 생깁니다. 시험은 실행되지 않습니다."}</span>
     </div>
     <button className={`btn btn-primary ${s.saveButton}`} aria-label={pending ? "저장 중" : "새 판본으로 저장 (DRAFT)"} type="button" onClick={onSave} disabled={pending || localError}>
       {pending ? "저장 중…" : issues.length ? "확인 후 다시 저장" : "초안 저장"}<span aria-hidden="true"> ↗</span>

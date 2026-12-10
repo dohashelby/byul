@@ -13,8 +13,10 @@ import { mockApi, renderAt } from "./helpers";
 
 const catalog: InputCatalog = { pack: { id: "PACK-BASELINE", revision: 34 }, available: false, reason: "Pack 34 준비 미완료", versions: [], bindings: [], parameters: {}, fixed_values: {}, limitations: [] };
 function policy(): PolicyDoc {
-  return { ...newPolicy(), policy_id: "ux-policy", target_ref: "demo-target", verification: { ...newPolicy().verification, pack: { id: "PACK-BASELINE", revision: 34 } },
-    runtime: { ...newPolicy().runtime, gateway: { ...newPolicy().runtime.gateway, allowed_models: ["demo-model"] } } };
+  return { ...newPolicy(), policy_id: "ux-policy", target_ref: "demo-target", validity: { valid_from: "2026-11-12T00:00:00Z", valid_until: null }, verification: { ...newPolicy().verification, pack: { id: "PACK-BASELINE", revision: 34 } },
+    runtime: { ...newPolicy().runtime, gateway: { ...newPolicy().runtime.gateway, allowed_models: ["demo-model"] } },
+    framework_values: { catalog_version: "byul-framework-input/0.1", framework_checklist_sha256: null,
+      requirements: {}, approval_terms: { decision: "adopted", scope: "시험 환경", conditions: null } } };
 }
 const meta = { doc_id: "ux-policy", revision: 1, status: "DRAFT", sha256: "a".repeat(64), label: "1", saved_at: "2026-11-12T00:00:00Z" };
 function routes(doc = policy(), preview?: Partial<PolicyInputPreview>) {
@@ -122,9 +124,19 @@ describe("input UX boundaries", () => {
     mockApi(routes());
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
     await screen.findByDisplayValue("ux-policy");
-    expect(await screen.findByText("판본 1로 저장했습니다.")).toBeTruthy();
+    expect(await screen.findByText("저장된 판본 1")).toBeTruthy();
     expect(screen.queryByText("아직 저장하지 않음")).toBeNull();
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
+  });
+
+  it("blocks draft submission when a required policy field is blank", async () => {
+    const calls = mockApi(routes());
+    renderAt("/policies/new", "/policies/new", <PolicyEditorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    const issues = await screen.findByRole("alert", { name: "입력 내용을 확인해 주세요" });
+    expect(calls.some(({ url, method }) => url === "/api/inputs/policy-preview" && method === "POST")).toBe(false);
+    expect(issues.textContent).toContain("정책 ID");
+    expect(calls.some(({ url, method }) => url === "/api/policies" && method === "POST")).toBe(false);
   });
 
   it("shows a recoverable load failure instead of leaving the editor loading forever", async () => {
@@ -174,7 +186,7 @@ describe("input UX boundaries", () => {
     await waitFor(() => expect(screen.getByRole("group", { name: "정책 입력" }).hasAttribute("disabled")).toBe(true));
     expect(submitted).not.toHaveProperty("approval");
     finish(new Response(JSON.stringify({ saved: { meta: { ...meta, revision: 2 }, document: { ...submitted, approval: null } }, warnings: [] }), { status: 201 }));
-    await screen.findByText("판본 2로 저장했습니다.");
+    await screen.findByText("저장된 판본 2");
     expect((screen.getByLabelText(/대상 ID \(target_ref\)/) as HTMLInputElement).value).toBe("edited-target");
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
     const savedUnload = new Event("beforeunload", { cancelable: true });

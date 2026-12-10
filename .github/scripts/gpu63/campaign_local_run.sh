@@ -295,13 +295,21 @@ flock 9
 # are stopped for this boot only (not disabled; the next boot starts them again), and a package run
 # already in progress is waited for, never killed mid-dpkg.
 sudo -n systemctl stop apt-daily.timer apt-daily-upgrade.timer
+# (Not `pgrep unattended-upgr`: the always-running shutdown helper has that name, so the wait never
+# ended early; campaign-b99a22769832 spent the whole 15 minutes here.)
 for _ in $(seq 1 180); do
     systemctl is-active --quiet apt-daily.service apt-daily-upgrade.service 2>/dev/null \
-        || pgrep -x unattended-upgr >/dev/null || pgrep -x dpkg >/dev/null || break
+        || pgrep -x dpkg >/dev/null || break
     sleep 5
 done
 if pgrep -x dpkg >/dev/null || systemctl is-active --quiet apt-daily-upgrade.service; then
     echo "NODE_PACKAGE_RUN_STILL_ACTIVE" >&2; exit 1
+fi
+# An earlier boot's upgrade can replace the NVIDIA user-space libraries while the loaded kernel module
+# stays old (campaign-b99a22769832: `nvidia-smi` failed at the host gate, `MAIN_OWNED_PROCESS_UNAVAILABLE`).
+# Name that before the workload starts; it clears on the next boot, which loads the new module.
+if ! smi=$(nvidia-smi -L 2>&1); then
+    echo "NODE_GPU_DRIVER_UNAVAILABLE ${smi: -300}" >&2; exit 1
 fi
 rm -rf tree
 mkdir tree

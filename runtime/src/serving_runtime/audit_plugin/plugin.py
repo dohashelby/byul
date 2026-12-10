@@ -96,6 +96,17 @@ class AuditSpan:
     cpu_ns: int | None = None
 
 
+def rotation_settings(environ: Mapping[str, str]) -> tuple[int, int]:
+    try:
+        size = int(environ.get("BYUL_AUDIT_MAX_BYTES", str(32 * 1024 * 1024)))
+        backups = int(environ.get("BYUL_AUDIT_BACKUP_COUNT", "3"))
+    except ValueError as exc:
+        raise ValueError("audit rotation settings must be integers") from exc
+    if size <= 0 or backups < 0:
+        raise ValueError("audit rotation requires positive max bytes and nonnegative backup count")
+    return size, backups
+
+
 class AuditSpanWriter:
     """Thread-safe rotating JSONL writer for engine audit spans.
 
@@ -110,11 +121,15 @@ class AuditSpanWriter:
         self,
         path: str | Path,
         *,
-        max_bytes: int = 32 * 1024 * 1024,
-        backup_count: int = 3,
+        max_bytes: int | None = None,
+        backup_count: int | None = None,
         max_queue_size: int = 8192,
         options: WriterOptions | None = None,
     ) -> None:
+        if max_bytes is None or backup_count is None:
+            configured_bytes, configured_backups = rotation_settings(os.environ)
+            max_bytes = configured_bytes if max_bytes is None else max_bytes
+            backup_count = configured_backups if backup_count is None else backup_count
         if max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
         if backup_count < 0:
@@ -232,6 +247,8 @@ class AuditSpanWriter:
                 "dropped_spans": self.dropped_spans,
                 "written_spans": self.written_spans,
                 "runtime_fail_closed": self.runtime_fail_closed,
+                "rotation_max_bytes": self.max_bytes,
+                "rotation_backup_count": self.backup_count,
                 **{key: getattr(self, key) for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
                    if hasattr(self, key)},
             }
@@ -258,6 +275,8 @@ class AuditSpanWriter:
                 "schema_version": AUDIT_HEARTBEAT_SCHEMA, "updated_at": _utc_iso_now(),
                 "pid": os.getpid(), "pod_uid": self.pod_uid, "healthy": status["healthy"],
                 "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
+                "rotation_max_bytes": status["rotation_max_bytes"],
+                "rotation_backup_count": status["rotation_backup_count"],
                 **{key: status[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if key in status},
             }
             if self.dependency_monitor is not None:
@@ -793,6 +812,7 @@ def register(
     runtime_fail_closed = _env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False)
     async_write = _env_bool(env, "BYUL_AUDIT_ASYNC_WRITE", True)
     engine = (env.get("BYUL_AUDIT_ENGINE") or "vllm").strip() or "vllm"
+    max_bytes, backup_count = rotation_settings(env)
 
     hook_specs = list(specs) if specs is not None else _resolve_vllm_hook_specs(fail_closed_startup)
     if fail_closed_startup and not hook_specs:
@@ -803,11 +823,15 @@ def register(
         if writer is not None:
             if writer.path != Path(process_log_path):
                 raise RuntimeError("audit writer path changed; restart the engine process")
-            if (writer.runtime_fail_closed, writer.async_write, writer.engine) != (runtime_fail_closed, async_write, engine):
+            if (writer.runtime_fail_closed, writer.async_write, writer.engine, writer.max_bytes, writer.backup_count) != (
+                runtime_fail_closed, async_write, engine, max_bytes, backup_count,
+            ):
                 raise RuntimeError("audit writer configuration changed; restart the engine process")
         if writer is None:
             writer = AuditSpanWriter(
                 process_log_path,
+                max_bytes=max_bytes,
+                backup_count=backup_count,
                 options=WriterOptions(
                     engine=engine,
                     pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"),

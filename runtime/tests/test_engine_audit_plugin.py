@@ -914,3 +914,11 @@ class ToolParserAndGrammarStageHookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_rotation_settings_from_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("BYUL_AUDIT_MAX_BYTES", "1024")
+    monkeypatch.setenv("BYUL_AUDIT_BACKUP_COUNT", "1")
+    with AuditSpanWriter(tmp_path / "audit.jsonl") as writer:
+        assert (writer.max_bytes, writer.backup_count) == (1024, 1)
+        assert (writer.health_status()["rotation_max_bytes"], writer.health_status()["rotation_backup_count"]) == (1024, 1)

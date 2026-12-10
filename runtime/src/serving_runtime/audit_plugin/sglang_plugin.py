@@ -18,7 +18,7 @@ import time
 from typing import Any, Callable, Iterator, Mapping
 
 from serving_runtime.audit_plugin.context import WriterOptions, request_context
-from serving_runtime.audit_plugin.plugin import AuditSpan, AuditSpanWriter
+from serving_runtime.audit_plugin.plugin import AuditSpan, AuditSpanWriter, rotation_settings
 from serving_runtime.audit_plugin.process_setup import env_bool, resolve_process_log_path
 from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable, resolve_process_slot_path
 from serving_runtime.audit_plugin.sys_audit import (
@@ -178,7 +178,8 @@ def register(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     with _REGISTER_LOCK:
         if _REGISTERED_WRITER is not None and _REGISTERED_PID == pid:
             return {"plugin": "byul_audit", "engine": "sglang", "status": "already_registered"}
-        writer = _SGLangAuditWriter(path, options=WriterOptions(
+        max_bytes, backup_count = rotation_settings(env)
+        writer = _SGLangAuditWriter(path, max_bytes=max_bytes, backup_count=backup_count, options=WriterOptions(
             engine="sglang", plugin_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             pod_uid=env.get("BYUL_AUDIT_POD_UID") or env.get("POD_UID"),
             runtime_fail_closed=env_bool(env, "BYUL_AUDIT_RUNTIME_FAIL_CLOSED", False),

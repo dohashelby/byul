@@ -46,6 +46,8 @@ def parse_audit_heartbeat(data: bytes) -> dict:
         **({"dependencies": dependencies} if dependencies is not None else {}),
         **{key: row[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
            if type(row.get(key)) is int and row[key] >= 0},
+        **{key: row[key] for key in ("rotation_max_bytes", "rotation_backup_count")
+           if type(row.get(key)) is int and row[key] >= 0},
         "updated_at": stamp, "pid": pid, "pod_uid": pod_uid,
         "dropped_spans": dropped, "written_spans": written,
         "state": "ok" if row["healthy"] and dropped == 0 else "degraded",

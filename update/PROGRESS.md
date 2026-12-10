@@ -1,3 +1,15 @@
+## 2026-12-10 — 16차 캠페인 결과(binary-v3 첫 일괄), 노드 운영 사고 3건 수정
+
+- 16차 캠페인(campaign-463d035c114d, 0.30.0→0.31.0 L4 43개, 소스 9a6263af, 실측 11:50–13:34 약 1시간 44분): 실행기 실패 0. 판정 binary-v3에서 FAIL은 PLT-08·SUP-07·SUP-12뿐(두 판본 모두 HIGH 위반 확인, STILL_FAILING). LIF-01·REQ-07·REQ-13은 위반 확인이지만 HIGH가 아니어서 PASS(`confirmed_violation_not_failed`). LIF-07은 처음으로 COMPLETED, SUP-04 측정 오류 위반은 사라짐. 남은 실행 실패: REQ-06 두 판본 ABORTED(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`, 영향도 MEDIUM이라 판정은 PASS), OBS-05 NOT_RUN(설계상).
+- 같은 날 실패한 시도와 원인:
+  - campaign-4541edbc579e: 부팅 뒤 apt-daily-upgrade(unattended-upgrades·needrestart)가 containerd·kubelet·캠페인 unit을 재시작(SIGTERM, REFUSED_SECOND_START). 준비 단계에서 이번 부팅 동안만 apt 타이머를 멈추고 진행 중인 패키지 작업은 기다림(f6f45f5f, 9b87189e).
+  - campaign-b99a22769832·786b359e3a02: 그 업데이트가 커널만 7.0.0-1021로 올리고 NVIDIA 580-server 모듈은 못 깔아 `nvidia-smi` 실패. 노드 부팅 커널을 1018로 고정(`/etc/default/grub.d/99-byul-pin-kernel.cfg`)하고 커널·NVIDIA 모듈 메타 패키지 4개를 apt hold(노드 설정, 저장소 밖). 준비 단계가 드라이버 불가를 `NODE_GPU_DRIVER_UNAVAILABLE`로 이름 붙임(9a6263af).
+  - 16차 도중 Mac 공인 IP가 바뀌어 폴링이 닿지 못해 노드가 15:47까지 빈 채로 켜져 있었다(약 2시간 13분). 재시도 때 주소를 다시 보고 새 주소 규칙을 더하고 cleanup이 모두 지움(1d272613).
+- 비용: 16차 노드 약 3시간 58분 약 $5.05, 실패 시도·노드 진단 약 $2.3. Cost Explorer 기준 12-01~12-10 사용 $23.73 전액 크레딧.
+- 테스트 결과: 로컬 실행 없음. 9a6263af PR #329 CI 5개 워크플로 통과. 1d272613은 CI 확인 중.
+- 다음: 0.32·0.33 GPU 확인과 REQ-10 재등록(0.33 REQ-17 행 포함). REQ-06 ABORTED는 MEDIUM이라 판정 영향 없음(사용자 요청 시만).
+- 막힌 것: 없음.
+
 ## 2026-12-09 — 15차 캠페인 결과, 원인별 수정, 판정 완화(binary-v3) 결정
 
 - 15차 캠페인(campaign-97c3901a0b55, 0.30.0→0.31.0 L4 43개, 소스 8570a88e, 노드 약 1시간 54분·약 $2.41): NOT_RUN 1(OBS-05), ABORTED 2(LIF-07·REQ-06), PASS 판본 수 21(14차 16). 새로 PASS: LIF-12·REQ-12(출력 전달 구성원)·REQ-11 기준판. ABORTED→COMPLETED: LIF-10·12·14·REQ-12, NOT_RUN→COMPLETED: REQ-08·19.

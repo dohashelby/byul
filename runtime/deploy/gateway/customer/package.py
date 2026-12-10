@@ -6,6 +6,9 @@ import hashlib
 from pathlib import Path, PurePosixPath
 import shutil
 from zipfile import ZipFile
+from tempfile import TemporaryDirectory
+
+from product_source import stage
 
 
 TOOLS = Path("runtime/deploy/gateway/customer")
@@ -67,6 +70,12 @@ def assemble(source, template, output, wheel, image, web_dist):
         if name not in {"ALLOWLIST.txt", "RELEASE_INFO.md"}:
             _copy(template / name, output / name)
     overlay_sources(source, output)
+    runtime = Path("runtime/src/serving_runtime")
+    with TemporaryDirectory() as directory:
+        product_source = Path(directory) / "serving_runtime"
+        stage(source / runtime, product_source)
+        shutil.rmtree(output / runtime)
+        shutil.copytree(product_source, output / runtime)
     for path in (output / "wheels").iterdir():
         path.unlink()
     with ZipFile(wheel) as archive:

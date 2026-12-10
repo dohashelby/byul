@@ -1,4 +1,6 @@
 import importlib.util
+
+import pytest
 import json
 from pathlib import Path
 
@@ -6,6 +8,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "runtime/deploy/gateway/customer/package.py"
+
+
+@pytest.fixture(autouse=True)
+def customer_script_imports(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
 
 
 def test_package_stages_the_verification_example(tmp_path):

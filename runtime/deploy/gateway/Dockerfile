@@ -11,6 +11,11 @@
 # Run from runtime/ (the build context is the runtime project root).
 # Unlike deploy/lab/Dockerfile this image carries no test assets or probe files.
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM ${PYTHON_IMAGE} AS product-source
+COPY src/serving_runtime /shared/serving_runtime
+COPY deploy/gateway/customer/product_source.py /product_source.py
+RUN python /product_source.py /shared/serving_runtime /customer/serving_runtime
+
 FROM ${PYTHON_IMAGE}
 
 # Debian has published fixes ahead of the upstream slim image rebuild.
@@ -30,7 +35,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/serving-runtime
 
-COPY src/serving_runtime /opt/serving-runtime/serving_runtime
+COPY --from=product-source /customer/serving_runtime /opt/serving-runtime/serving_runtime
 COPY pyproject.toml /tmp/pyproject.toml
 COPY deploy/gateway/build_wheel.py /tmp/build_wheel.py
 

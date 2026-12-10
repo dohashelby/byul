@@ -82,6 +82,15 @@ def _check_image(image, wheel):
     installed = False
     with tarfile.open(image, "r:*") as archive:
         manifest = json.load(archive.extractfile("manifest.json"))
+        platforms = {
+            (config["os"], config["architecture"])
+            for entry in manifest if (config := json.load(archive.extractfile(entry["Config"])))
+        }
+        if len(platforms) != 1:
+            raise ValueError("customer Gateway archive must target one platform")
+        operating_system, architecture = next(iter(platforms))
+        if operating_system != "linux" or architecture not in {"amd64", "arm64"}:
+            raise ValueError("unsupported customer Gateway architecture")
         layers = {name for entry in manifest for name in entry["Layers"]}
         for name in layers:
             with tarfile.open(fileobj=archive.extractfile(name), mode="r|*") as layer:
@@ -96,6 +105,7 @@ def _check_image(image, wheel):
                         installed = True
     if not installed:
         raise ValueError("Gateway archive has no matching product wheel")
+    return architecture
 
 
 def assemble(source, template, output, wheel, image, web_dist):
@@ -105,10 +115,10 @@ def assemble(source, template, output, wheel, image, web_dist):
         require_customer_paths(members)
         if not any(name.endswith(".dist-info/WHEEL") for name in members):
             raise ValueError("invalid product wheel")
-    _check_image(image, wheel)
+    architecture = _check_image(image, wheel)
     output.mkdir()
     for name in names:
-        if name not in {"ALLOWLIST.txt", "RELEASE_INFO.md"} and not _excluded(name):
+        if name not in {"ALLOWLIST.txt", "RELEASE_INFO.md", "images/gateway-linux-amd64.tar"} and not _excluded(name):
             _copy(template / name, output / name)
     overlay_sources(source, output)
     runtime = Path("runtime/src/serving_runtime")
@@ -121,7 +131,9 @@ def assemble(source, template, output, wheel, image, web_dist):
         path.unlink()
     _copy(wheel, output / "wheels" / wheel.name)
     (output / "wheels/serving_runtime.whl.sha256").write_text(f"{_digest(wheel)}  {wheel.name}\n")
-    _copy(image, output / "images/gateway-linux-amd64.tar")
+    _copy(image, output / "images" / f"gateway-linux-{architecture}.tar")
+    guide = output / "INSTALL.md"
+    guide.write_text(guide.read_text().replace("gateway-linux-amd64.tar", f"gateway-linux-{architecture}.tar"))
     shutil.rmtree(output / "platform/web/dist")
     shutil.copytree(web_dist, output / "platform/web/dist")
     (output / "RELEASE_INFO.md").write_text("# BYUL customer candidate\n\nLocal package prepared for review.\n")

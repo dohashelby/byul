@@ -57,6 +57,10 @@ class RuntimeUnavailable(RuntimeError):
     """runtime에 연결하지 못했거나 runtime이 오류를 돌려줌."""
 
 
+class RuntimeInvalidResponse(RuntimeUnavailable):
+    """The upstream endpoint responded, but its response could not be used."""
+
+
 class RuntimeUnauthorized(RuntimeError):
     """조회 토큰이 없거나 거부됨."""
 
@@ -1446,7 +1450,7 @@ class RuntimeClient:
         try:
             return response.json()
         except ValueError:
-            raise RuntimeUnavailable("invalid JSON") from None
+            raise RuntimeInvalidResponse("invalid JSON") from None
 
     def get_bytes(self, path: str) -> bytes:
         return self._response(path).content
@@ -1746,14 +1750,18 @@ class LiveRuntimeSource:
 
     def summary(self) -> Summary:
         data = self._get("/api/summary")
-        raw = data.get("counts", {}) if isinstance(data, dict) else {}
-        counts = {v: int(raw.get(k, 0)) for k, v in SUMMARY_RESULT_TO_OUTCOME.items()}
-        counts["unknown"] = int(data.get("incomplete", 0))
+        try:
+            raw = data.get("counts", {})
+            counts = {outcome: int(raw.get(result, 0)) for result, outcome in SUMMARY_RESULT_TO_OUTCOME.items()}
+            counts["unknown"] = int(data.get("incomplete", 0))
+            total = int(data.get("total", sum(counts.values())))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            raise RuntimeInvalidResponse("invalid request summary") from None
         corrupt = data.get("corrupt_lines")
         corrupt_total = sum(v for v in corrupt.values() if isinstance(v, int)) if isinstance(corrupt, dict) else None
         return Summary(
             counts=counts,
-            total=int(data.get("total", sum(counts.values()))),
+            total=total,
             corrupt_lines=corrupt_total,
             generated_at=_str_or_none(data.get("generated_at")),
             counts_lower_bound=_d(data.get("window")).get("counts_lower_bound") is True,

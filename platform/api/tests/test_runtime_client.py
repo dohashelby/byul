@@ -508,3 +508,16 @@ def test_unknown_observation_total_stays_unknown(live_client, fake):
     response = live_client.get("/api/runtime/events")
     window = response.json()["source_windows"]["hubble"]
     assert window["total"] is None and window["truncated"] is None
+
+
+def test_malformed_gateway_summary_returns_typed_platform_error(live_client, fake, monkeypatch):
+    data = dict(fake.endpoints)
+    data["summary"] = {"counts": {"ALLOWED": {"value": "private diagnostic"}}}
+    monkeypatch.setattr(fake, "endpoints", data)
+    response = live_client.get("/api/runtime/summary")
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "RUNTIME_RESPONSE_INVALID"
+    assert "private diagnostic" not in response.text
+    overview = live_client.get("/api/overview").json()
+    assert overview["requests"] is None
+    assert overview["requests_error"]["code"] == "RUNTIME_RESPONSE_INVALID"

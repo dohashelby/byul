@@ -19,7 +19,7 @@ export class ApiError extends Error {
     if (this.code === "RUNTIME_UNAUTHORIZED") return "unauthorized";
     if (this.status === 403) return "forbidden";
     if (this.status === 404) return "not_found";
-    if (this.status === 422) return "invalid";
+    if (this.status === 422 || this.code === "RUNTIME_RESPONSE_INVALID") return "invalid";
     return "server";
   }
 }

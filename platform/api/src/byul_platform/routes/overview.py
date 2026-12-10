@@ -10,7 +10,7 @@ from ..auth import is_evidence_exporter
 from ..viewer_projection import viewer_source
 
 from ..models import Meta, Overview
-from ..sources.runtime import RuntimeUnauthorized, RuntimeUnavailable
+from ..sources.runtime import RuntimeInvalidResponse, RuntimeUnauthorized, RuntimeUnavailable
 from ..state import AppState, get_state, partition
 from . import runtime as runtime_routes
 from .verification import engine_identity, latest_result
@@ -19,6 +19,8 @@ router = APIRouter(prefix="/api", tags=["overview"])
 
 
 def _error(error: Exception) -> dict[str, str]:
+    if isinstance(error, RuntimeInvalidResponse):
+        return {"code": "RUNTIME_RESPONSE_INVALID", "message": "런타임 조회 응답의 형식을 확인하세요."}
     if isinstance(error, RuntimeUnauthorized):
         return {"code": "RUNTIME_UNAUTHORIZED", "message": "runtime이 조회 토큰을 거부했습니다"}
     return {"code": "RUNTIME_UNREACHABLE", "message": "runtime에 연결하지 못했습니다"}

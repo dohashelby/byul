@@ -28,3 +28,41 @@ def test_customer_check_reports_only_ready_with_current_clock_and_audit():
     assert not states["engine_receipts"]
     assert not states["engine_clock"]
     assert not states["relay_active"]
+
+
+def test_customer_check_reports_failed_gateway_endpoint_without_response_content(monkeypatch, tmp_path, capsys):
+    import json
+    import sys
+
+    script = CUSTOMER / "check_install.py"
+    spec = importlib.util.spec_from_file_location("customer_health", script)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    token_file = tmp_path / "token"
+    token_file.write_text("test-only-token")
+    monkeypatch.setattr(sys, "argv", [str(script), "--gateway-token-file", str(token_file)])
+
+    class Connection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, method, endpoint, **kwargs):
+            self.status = 200 if endpoint == "/api/status" else 403
+
+        def getresponse(self):
+            return self
+
+        def read(self, limit):
+            return b'{}' if self.status == 200 else b'do-not-print'
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(health, "HTTPConnection", Connection)
+    assert health.main() == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "gateway_api": False,
+        "endpoint": "/api/collectors",
+        "code": "GATEWAY_HTTP_ERROR",
+        "http_status": 403,
+    }

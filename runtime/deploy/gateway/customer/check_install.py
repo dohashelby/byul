@@ -53,18 +53,38 @@ def _read(path):
         return {}
 
 
+class GatewayCheckError(Exception):
+    def __init__(self, code, endpoint=None, http_status=None):
+        self.details = {"gateway_api": False, "code": code}
+        if endpoint is not None:
+            self.details["endpoint"] = endpoint
+        if http_status is not None:
+            self.details["http_status"] = http_status
+
+
 def _api(url, token, endpoint):
     cls = HTTPSConnection if url.scheme == "https" else HTTPConnection
     connection = cls(url.hostname, url.port, timeout=10)
     try:
         connection.request("GET", endpoint, headers={"Authorization": f"Bearer {token}"})
         response = connection.getresponse()
+        if response.status != 200:
+            raise GatewayCheckError("GATEWAY_HTTP_ERROR", endpoint, response.status)
         data = response.read(LIMIT + 1)
-        if response.status != 200 or len(data) > LIMIT:
-            raise ValueError("Gateway check could not be authorized or read")
-        return json.loads(data)
+    except (OSError, HTTPException) as exc:
+        raise GatewayCheckError("GATEWAY_CONNECTION_FAILED", endpoint) from exc
     finally:
         connection.close()
+
+    if len(data) > LIMIT:
+        raise GatewayCheckError("GATEWAY_RESPONSE_TOO_LARGE", endpoint)
+    try:
+        result = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", endpoint) from exc
+    if not isinstance(result, dict):
+        raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", endpoint)
+    return result
 
 
 def main():
@@ -78,15 +98,24 @@ def main():
             or (url.scheme == "http" and url.hostname != "localhost")
             or url.path not in ("", "/") or url.query or url.fragment):
         parser.error("use a Gateway HTTPS origin or a local port-forward on localhost")
+    try:
+        url.port
+    except ValueError:
+        parser.error("invalid Gateway port")
     now = datetime.now(timezone.utc)
     try:
-        token = args.gateway_token_file.read_text().strip()
-        if not token:
-            raise ValueError("Gateway token is empty")
+        try:
+            token = args.gateway_token_file.read_text().strip()
+        except (OSError, UnicodeError) as exc:
+            raise GatewayCheckError("GATEWAY_TOKEN_UNREADABLE") from exc
+        if not token or not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
+            raise GatewayCheckError("GATEWAY_TOKEN_INVALID")
         status = _api(url, token, "/api/status")
-        collectors = _api(url, token, "/api/collectors")["collectors"]
-    except (OSError, HTTPException, ValueError, KeyError):
-        print(json.dumps({"gateway_api": False}))
+        collectors = _api(url, token, "/api/collectors").get("collectors")
+        if not isinstance(collectors, list) or any(not isinstance(row, dict) for row in collectors):
+            raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", "/api/collectors")
+    except GatewayCheckError as exc:
+        print(json.dumps(exc.details))
         return 1
 
     target = _read(args.observation_dir / "target-pods.json")

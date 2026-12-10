@@ -241,7 +241,7 @@ class RecordRetention:
 
     def _appended_requests(self, positions, finished):
         """Read only bytes added since each initial scan, while deletion locks are held."""
-        changed = set()
+        changed, active_runs = set(), set()
         for name, (offset, identity) in list(positions.items()):
             if name in finished:
                 continue  # This transaction already rewrote this file under the same locks.
@@ -265,8 +265,12 @@ class RecordRetention:
                     request_id = record.get("request_id") if isinstance(record, dict) else None
                     if isinstance(request_id, str) and request_id:
                         changed.add("request:" + request_id)
+                        if name == "gateway_records.jsonl" and record.get("phase") == "started":
+                            run = record.get("run_id")
+                            if isinstance(run, str) and run:
+                                active_runs.add(run)
                 positions[name] = (source.tell(), current)
-        return changed
+        return changed, active_runs
 
     @staticmethod
     def _file_removal_plan(name, scanned, units, removal):
@@ -300,6 +304,17 @@ class RecordRetention:
         positions = {}
         for managed in MANAGED_FILES:
             scanned[managed.name] = self._scan_file(managed, hold_runs, hold_requests, units, positions)
+
+        # A sensor row may only name its run. Keep the run's sensor rows when
+        # a linked request is held or still active, without asserting attribution.
+        observation_runs = {
+            run for key, unit in units.items()
+            if key.startswith("request:") and (unit.held or unit.in_progress(now))
+            for run in unit.run_ids
+        }
+        for unit in units.values():
+            if "observations.jsonl" in unit.lines and unit.run_ids & observation_runs:
+                unit.held = True
 
         removal: dict[str, str] = {}
         for key, unit in units.items():
@@ -336,13 +351,21 @@ class RecordRetention:
         # A broken hold file must not lead to deleting what it meant to protect.
         can_delete = self.enforce and hold_state["state"] != "error"
         files: dict[str, Any] = {}
-        skipped, finished = set(), set()
+        skipped, finished, appended_active_runs = set(), set(), set()
 
         def select_unchanged(name, drop):
             runs, requests, state = load_holds(self.hold_path)
             if state["state"] == "error":
                 return set()
-            skipped.update(self._appended_requests(positions, finished))
+            changed, active_runs = self._appended_requests(positions, finished)
+            skipped.update(changed)
+            appended_active_runs.update(active_runs)
+            if name == "observations.jsonl":
+                runs.update(appended_active_runs)
+                for request in requests:
+                    unit = units.get("request:" + request)
+                    if unit is not None:
+                        runs.update(unit.run_ids)
             skipped.update(
                 key
                 for key in removal

@@ -187,7 +187,7 @@ value.update(namespace=os.environ['BYUL_NAMESPACE'], gateway_image=os.environ['G
              observation_host_path=os.environ['OBS_ROOT'],
              observation_scope={'environment': os.environ['BYUL_ENVIRONMENT'],
                                 'run_id': os.environ['BYUL_RUN_ID']},
-             phase_timeline=True,
+             phase_timeline=True, retention_hold=True,
              cache_salt_secret='serving-gateway-cache-salt',
              direct_engine_pod_port=int(os.environ['ENGINE_POD_PORT']))
 value['engine']={'kind': os.environ['ENGINE_KIND'], 'base_url': os.environ['ENGINE_URL'],
@@ -396,7 +396,7 @@ serving-runtime serve --config "$NODE_CONFIG" \
   --retention-hold "$RETENTION_HOLD_PATH" --no-retention-enforce
 ```
 
-렌더한 배포에서는 같은 값을 `node.toml` 최상위에 `retention_max_age_days`, `retention_max_bytes`, `retention_hold_path`, `retention_enforce`로 지정할 수 있습니다. 렌더한 ConfigMap은 불변이므로 배포 원본의 새 리비전에서 설정과 참조를 함께 갱신합니다. 보류 파일은 다음 구조로 준비합니다. 실제 보류에는 승인된 ID를 추가합니다.
+렌더한 배포에서는 같은 값을 `node.toml` 최상위에 `retention_max_age_days`, `retention_max_bytes`, `retention_hold_path`, `retention_enforce`로 지정할 수 있습니다. 렌더한 ConfigMap은 불변이므로 배포 원본의 새 리비전에서 설정과 참조를 함께 갱신합니다. 보류 파일은 다음 구조로 준비합니다. 실제 보류에는 승인된 ID를 추가합니다. 실행 단위 증거가 필요하면 해당 실행 ID를 보류하고, 범위 식별자가 없는 원본은 별도 보존합니다.
 
 ```json
 {"schema":"runtime-retention-hold/1.0","run_ids":[],"request_ids":[]}

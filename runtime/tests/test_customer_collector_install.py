@@ -1,6 +1,10 @@
 import importlib.util
 import json
 from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tomllib
 
 import pytest
 
@@ -47,9 +51,35 @@ def test_installer_verifies_approved_active_policies(monkeypatch):
         installer.verify_policies(cfg)
 
 
-def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkeypatch):
-    import sys
+def test_collector_heartbeat_paths_match_gateway_with_a_different_host_mount(tmp_path):
+    host = "/srv/byul/observation"
+    values = json.loads((CUSTOMER / "customer.example.json").read_text())
+    values["observation_host_path"] = host
+    path = tmp_path / "gateway.json"
+    path.write_text(json.dumps(values))
+    manifest = subprocess.check_output(
+        [sys.executable, str(CUSTOMER / "render.py"), str(path)], text=True,
+    )
+    _, config_map, deployment, _ = [
+        json.loads(document) for document in manifest.split("---\n")[1:]
+    ]
+    pod = deployment["spec"]["template"]["spec"]
+    host_mount = next(volume for volume in pod["volumes"] if volume["name"] == "observation")
+    assert host_mount["hostPath"]["path"] == host
+    node = tomllib.loads(config_map["data"]["node.toml"])
 
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    units = installer.render({**config, "output_dir": host})
+    for name, collector, output_option, path_option in (
+        (installer.UNITS[0], "hubble", "--output-dir", "--hubble-heartbeat-feed-path"),
+        (installer.UNITS[1], "tetragon", "--output", "--heartbeat-feed-path"),
+    ):
+        command = shlex.split(units[name].split("ExecStart=", 1)[1].splitlines()[0])
+        assert command[command.index(output_option) + 1] == host
+        assert command[command.index(path_option) + 1] == node["observation_feeds"][collector]
+
+
+def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkeypatch):
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
     credential = tmp_path / "kubeconfig"
     credential.touch(mode=0o600)

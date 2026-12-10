@@ -19,6 +19,8 @@ UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
+# This installer's output directory is on the host. The Gateway reads it here.
+GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 
@@ -66,12 +68,12 @@ def render(cfg: dict) -> dict[str, str]:
                        "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
                        "--output-dir", output, "--reader-group", group, "--phase-timeline",
                        "--hubble-only", "--include-forwarded",
-                       "--hubble-heartbeat-feed-path", output + "/hubble.jsonl"],
+                       "--hubble-heartbeat-feed-path", GATEWAY_OBSERVATION_DIR + "/hubble.jsonl"],
                        cfg, "Hubble and target snapshot feed"),
         UNITS[1]: unit(common + ["tools.tetragon_stream", "--context", context,
                        "--namespace", ns, *sum((["--policy", name] for name in cfg["policies"]), []),
                        "--output", output, "--reader-group", group,
-                       "--heartbeat-feed-path", output + "/tetragon.jsonl",
+                       "--heartbeat-feed-path", GATEWAY_OBSERVATION_DIR + "/tetragon.jsonl",
                        "--engine-process-events", "--engine-process-namespace", ns,
                        "--engine-process-label", cfg["engine_selector"]], cfg, "Tetragon stream"),
     }

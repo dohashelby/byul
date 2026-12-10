@@ -35,7 +35,9 @@ def test_installer_provisions_dedicated_credential_and_enables_relay(installer, 
     installer.main()
     provision.assert_called_once_with(cfg)
     assert f"Environment=KUBECONFIG={cfg['kubeconfig']}" in unit.read_text()
-    assert run.call_args.args == (["systemctl", "enable", "--now", unit.name],)
+    assert [call.args[0] for call in run.call_args_list][-2:] == [
+        ["systemctl", "enable", unit.name], ["systemctl", "restart", unit.name],
+    ]
 
 
 def test_relay_role_grants_exec_only_to_the_selected_agent(installer):
@@ -47,3 +49,39 @@ def test_relay_role_grants_exec_only_to_the_selected_agent(installer):
         {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]},
         {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"], "resourceNames": ["node-agent"]},
     ]
+
+
+def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    path = tmp_path / "relay.conf"
+    path.write_text("previous credential")
+    path.chmod(0o600)
+    monkeypatch.setattr(installer.stat, "S_ISREG", lambda mode: True)
+    original_lstat = installer.Path.lstat
+
+    def lstat(self):
+        found = original_lstat(self)
+        return SimpleNamespace(st_mode=found.st_mode, st_uid=10000) if self == path else found
+
+    monkeypatch.setattr(installer.Path, "lstat", lstat)
+    monkeypatch.setattr(installer.os, "chown", Mock())
+    pod = {"metadata": {"name": "current-agent"}, "spec": {"nodeName": "engine"},
+           "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
+
+    def run(command, **kwargs):
+        if "get" in command:
+            return SimpleNamespace(stdout=json.dumps({"items": [pod]}))
+        if "can-i" in command:
+            answer = "yes" if "pods/current-agent" in command else "no"
+            return SimpleNamespace(stdout=answer, returncode=answer != "yes")
+        return SimpleNamespace()
+
+    def issue(args):
+        args.output.write_text("dedicated replacement")
+        args.output.chmod(0o600)
+
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    monkeypatch.setattr(installer, "issue", issue)
+    installer.provision_credential({"kubeconfig": str(path), "namespace": "ns", "context": "target", "engine_node": "engine"})
+    assert path.read_text() == "dedicated replacement"

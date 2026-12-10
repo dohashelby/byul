@@ -70,7 +70,6 @@ def provision_credential(cfg):
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != 10000:
             raise PermissionError("relay kubeconfig must be a 0600 regular file owned by the relay UID")
-        return
 
     context, namespace = cfg["context"], cfg["namespace"]
     kubectl = ["kubectl", "--context", context, "-n", namespace]
@@ -97,8 +96,15 @@ def provision_credential(cfg):
         args.output = Path(directory) / "credential"
         with redirect_stdout(StringIO()):
             issue(args)
+        for resource, expected in ((f"pods/{ready[0]}", "yes"), ("pods", "no")):
+            permission = subprocess.run(
+                [*kubectl, "--kubeconfig", str(args.output), "auth", "can-i", "create", resource, "--subresource=exec"],
+                capture_output=True, text=True, timeout=30, check=False,
+            )
+            if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):
+                raise PermissionError("relay credential does not match the named Pod authorization")
         os.chown(args.output, 10000, 10000)
-        os.link(args.output, path)
+        os.replace(args.output, path)
 
 
 def main():
@@ -118,7 +124,8 @@ def main():
         UNIT.write_text(render(cfg))
         UNIT.chmod(0o644)
         subprocess.run(["systemctl", "daemon-reload"], check=True)
-        subprocess.run(["systemctl", "enable", "--now", UNIT.name], check=True)
+        subprocess.run(["systemctl", "enable", UNIT.name], check=True)
+        subprocess.run(["systemctl", "restart", UNIT.name], check=True)
     elif UNIT.exists():
         subprocess.run(["systemctl", "disable", "--now", UNIT.name], check=True)
         UNIT.unlink()

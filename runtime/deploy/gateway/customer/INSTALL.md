@@ -328,6 +328,8 @@ ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul
 
 Gateway 노드에서 운영 포트를 로컬로 연결한 상태로 설치 점검을 실행한다. 조회 토큰 파일은 운영자가 보호 경로에 제공한다. 관측 피드, 1분 이내 감사, 수신증, 현재 세션의 엔진 노드 시계 표본, 중계가 모두 통과하면 종료 코드는 0이다.
 
+`gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 실패 중에는 설치 인수를 보류한다.
+
 ```sh
 python3 "$RELEASE/check_install.py" --gateway-url http://localhost:18080 \
   --gateway-token-file "$VIEWER_TOKEN_FILE" --observation-dir "$OBS_ROOT"
@@ -344,21 +346,21 @@ rm "$COLLECTOR_KUBECONFIG"
 
 ## 기록 보관
 
-Gateway의 보관 기본값은 7일 또는 관리 대상 기록 합산 5GiB 중 먼저 도달하는 쪽입니다. 기본은 보고 모드이며 1시간마다 `record_retention` 상태를 갱신합니다. 적용 전에 `GET /api/collectors`에서 예상 삭제량, 보류, 오류를 확인하고 승인된 보관 창에서만 집행을 켭니다. 관리 대상은 Gateway 요청·경로 거부, 엔진 수신증, Gateway 관측 저널입니다. 통제 노드에 중계한 엔진 감사 JSONL·슬롯과 원본 센서 피드는 별도로 용량을 계산합니다.
+Gateway의 보관 기본값은 7일 또는 관리 대상 기록 합산 5GiB 중 먼저 도달하는 쪽입니다. 삭제 집행이 기본으로 켜져 있으며 1시간마다 `record_retention` 상태를 갱신합니다. 보류 파일을 먼저 연결하고, 삭제 예정량을 확인할 때는 보고 모드로 실행해 `GET /api/collectors`를 조회합니다. 관리 대상은 Gateway 요청·경로 거부, 엔진 수신증, Gateway 관측 저널입니다. 통제 노드에 중계한 엔진 감사 JSONL·슬롯과 원본 센서 피드는 별도로 용량을 계산합니다.
 
 | 옵션 | 값 |
 | --- | --- |
 | `--retention-max-age-days` | 양수 일수. 예를 들어 7 |
 | `--retention-max-bytes` | 양의 정수 바이트. 5GiB는 5368709120 |
 | `--retention-hold` | 읽기 전용으로 마운트한 보류 JSON의 컨테이너 내 경로 |
-| `--retention-enforce` | 승인 후 추가하면 삭제를 집행합니다. 기본은 보고 모드입니다. |
+| `--retention-enforce` / `--no-retention-enforce` | 기본값은 삭제 집행입니다. 보고 모드에는 `--no-retention-enforce`를 지정합니다. |
 
 Gateway 실행 인자에서 설정하는 예입니다. 보류 파일 경로는 운영자가 준비한 읽기 전용 마운트와 맞춥니다.
 
 ```sh
 serving-runtime serve --config "$NODE_CONFIG" \
   --retention-max-age-days 7 --retention-max-bytes 5368709120 \
-  --retention-hold "$RETENTION_HOLD_PATH"
+  --retention-hold "$RETENTION_HOLD_PATH" --no-retention-enforce
 ```
 
 렌더한 배포에서는 같은 값을 `node.toml` 최상위에 `retention_max_age_days`, `retention_max_bytes`, `retention_hold_path`, `retention_enforce`로 지정할 수 있습니다. 렌더한 ConfigMap은 불변이므로 배포 원본의 새 리비전에서 설정과 참조를 함께 갱신합니다. 보류 파일은 다음 구조로 준비합니다. 실제 보류에는 승인된 ID를 추가합니다.
@@ -367,7 +369,7 @@ serving-runtime serve --config "$NODE_CONFIG" \
 {"schema":"runtime-retention-hold/1.0","run_ids":[],"request_ids":[]}
 ```
 
-보류된 기록과 삭제 여부를 판단할 수 없는 기록은 유지되므로 디스크에는 별도 여유가 필요합니다. 장기 보관은 고객 로그 시스템에 권한이 제한된 수집 경로로 반출합니다. 반출 대상, 보존 기간, 조회 권한을 고객이 지정하고 원본과 반출본의 해시를 대조합니다. 로컬 사고 조회는 기본 128MiB 읽기 예산을 사용하며 엔진 감사에는 50만 행 상한도 있습니다. 로컬 보관을 늘려도 오래된 사건의 단독 귀속 범위가 함께 늘어나지는 않습니다.
+보류된 기록과 삭제 여부를 판단할 수 없는 기록은 유지되므로 디스크에는 별도 여유가 필요합니다. 장기 보관은 고객 로그 시스템에 권한이 제한된 수집 경로로 반출합니다. 반출 대상, 보존 기간, 조회 권한을 고객이 지정하고 원본과 반출본의 해시를 대조합니다. 사건 분석의 읽기 예산은 아래 설치 안내의 고정값 표에서 확인합니다. 로컬 보관을 늘려도 오래된 사건의 단독 귀속 범위가 함께 늘어나지는 않습니다.
 
 | 디스크 산정 입력 | 현장 측정값 | 산정 |
 | --- | --- | --- |
@@ -378,6 +380,17 @@ serving-runtime serve --config "$NODE_CONFIG" \
 | 요청당 관리 저널 바이트 | — | 관리 대상 증가 바이트 ÷ 성공 요청 수 |
 | 기본 한도로 보관 가능한 요청 수·시간 | — | 5GiB와 7일 중 먼저 닿는 기준을 관측 처리량으로 환산 |
 | 통제 감사의 하루 증가량·필요 디스크 | — | 관측 증가율 × 24시간. 보류·회전·반출 지연 여유를 별도로 합산 |
+
+### 고정값과 의미
+
+| 입력·조회 | 코드의 고정값 | 한도에 닿으면 |
+| --- | --- | --- |
+| 엔진 수신증 피드 | 파일당 4 MiB | 상한을 넘는 스냅샷은 무효로 처리합니다. Gateway 저널의 요청 기록과 독립된 근거로 취급합니다. |
+| 엔진 감사 heartbeat | 파일당 256 KiB | 작성자의 heartbeat를 상태 집계에서 제외합니다. 집계 누락은 오류 0건의 근거가 될 수 없습니다. |
+| Hubble·Tetragon 관측 수신 | JSONL 한 줄당 1 MiB | 초과 행을 정상 사건으로 수집하지 않습니다. 수집 상태와 읽기 범위를 함께 확인합니다. |
+| 최근 사건·요청 집계 | 저널별 4 MiB 또는 4,096행 | 읽은 범위를 기준으로 집계합니다. 잘리면 표시된 수치는 하한입니다. |
+| 사건 창의 엔진 감사 | 기본 128 MiB 페이지, 최대 4페이지 및 50만 행 | 시간 색인으로 관련 범위를 고릅니다. 끝까지 읽지 못하면 coverage의 잘림을 확인합니다. |
+| 엔진의 처리 중 요청 표 | 감사 플러그인 프로세스당 64슬롯, 슬롯당 1,024바이트 | 가득 차면 새 항목을 기록하지 못할 수 있습니다. 표에 항목이 없다는 사실만으로 처리 중 요청이 없다고 판정할 수 없습니다. |
 
 ## 8. 인수
 

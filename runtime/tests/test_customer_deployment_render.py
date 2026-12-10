@@ -92,6 +92,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
     assert config.data_dir == mounts["journal"]["mountPath"]
     assert config.target_pod_snapshot.startswith(mounts["observation"]["mountPath"] + "/")
     assert config.engine_receipts_path == mounts["observation"]["mountPath"] + "/engine-receipts/engine-receipts.json"
+    assert config.engine_audit_dir == mounts["observation"]["mountPath"] + "/engine-audit"
     if phase_timeline:
         assert config.observation_timeline_path == mounts["observation"]["mountPath"] + "/phase-timeline.json"
     else:

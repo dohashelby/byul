@@ -59,7 +59,6 @@ def render(base: dict, split: dict) -> list[dict]:
         "asset_manifest_path": "/etc/byul/approved/asset-manifest.json",
         "asset_report_path": "/var/lib/byul/asset-report/asset-report.json",
         "gpu_state_path": customer.OBSERVATION + "/gpu-status/gpu-state.json",
-        "engine_audit_dir": customer.OBSERVATION + "/engine-audit",
     }
     additions = "".join(f"{name} = {json.dumps(value)}\n" for name, value in settings.items())
     text = text.replace("\n[observation_feeds]\n", "\n" + additions + "\n[observation_feeds]\n", 1)

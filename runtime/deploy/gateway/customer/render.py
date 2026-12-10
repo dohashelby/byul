@@ -159,6 +159,7 @@ def render(values):
         "data_dir": JOURNAL, "kube_context": values["kube_context"],
         "target_pod_snapshot": OBSERVATION + "/target-pods.json",
         "engine_receipts_path": OBSERVATION + "/engine-receipts/engine-receipts.json",
+        "engine_audit_dir": OBSERVATION + "/engine-audit",
         "tetragon_identities_path": OBSERVATION + "/tetragon-identities.json", **capacity,
     }
     volumes = [

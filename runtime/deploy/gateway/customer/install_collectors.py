@@ -15,7 +15,7 @@ import subprocess
 
 MARK = "# managed-by: byul-customer-collector/1\n"
 UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
-         "byul-customer-identities.service")
+         "byul-customer-identities.service", "byul-customer-engine-receipts.service")
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
@@ -82,6 +82,10 @@ def render(cfg: dict) -> dict[str, str]:
                             "--clock-gateway-pod", cfg["gateway_pod"],
                             "--clock-gateway-session-id", cfg["gateway_session"]],
                             cfg, "Tetragon identities and clocks")
+    result[UNITS[3]] = unit(common + ["tools.engine_receipts", "--context", context, "--namespace", ns,
+                            "--selector", cfg["engine_selector"], "--output",
+                            output + "/engine-receipts/engine-receipts.json", "--watch"],
+                            cfg, "Engine request receipts")
     return result
 
 

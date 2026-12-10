@@ -15,7 +15,7 @@ EXTRA = (
     Path("runtime/tools/engine_receipts.py"),
 )
 ROOT_SOURCES = (
-    "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
+    "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 
 

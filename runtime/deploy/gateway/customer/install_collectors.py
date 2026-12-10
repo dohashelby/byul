@@ -122,7 +122,8 @@ def main() -> None:
                 raise PermissionError("collector UID lacks the reader group")
             verify_policies(cfg)
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for name, content in render(cfg).items():
+        units = render(cfg)
+        for name, content in units.items():
             path = home / name
             if path.exists() and not path.read_text().startswith(MARK):
                 raise FileExistsError(f"unmanaged unit exists: {path}")
@@ -133,8 +134,8 @@ def main() -> None:
                 path.chmod(0o600)
         if not args.dry_run:
             command("systemctl", "--user", "daemon-reload")
-            for name in render(cfg):
-                command("systemctl", "--user", "enable", "--now", name)
+            command("systemctl", "--user", "enable", *units)
+            command("systemctl", "--user", "restart", *units)
     else:
         for name in UNITS:
             path = home / name

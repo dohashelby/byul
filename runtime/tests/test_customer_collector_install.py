@@ -45,3 +45,35 @@ def test_installer_verifies_approved_active_policies(monkeypatch):
     cfg["policies"] = ["absent-policy"]
     with pytest.raises(ValueError, match="approved tracing policy is absent"):
         installer.verify_policies(cfg)
+
+
+def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkeypatch):
+    import sys
+
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    credential = tmp_path / "kubeconfig"
+    credential.touch(mode=0o600)
+    config.update(kubeconfig=str(credential), gateway_pod="gateway-old", gateway_session="a" * 32)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(installer.os, "getgroups", lambda: [config["reader_gid"]])
+    monkeypatch.setattr(installer, "verify_policies", lambda cfg: None)
+    monkeypatch.setattr(sys, "argv", ["install_collectors.py", "install", "--config", str(path)])
+    commands = []
+    monkeypatch.setattr(installer, "command", lambda *args: commands.append(args))
+
+    installer.main()
+    config.update(gateway_pod="gateway-new", gateway_session="b" * 32)
+    path.write_text(json.dumps(config))
+    commands.clear()
+    installer.main()
+
+    identity = tmp_path / ".config/systemd/user" / installer.UNITS[2]
+    assert "--clock-gateway-pod gateway-new" in identity.read_text()
+    assert "--clock-gateway-session-id " + "b" * 32 in identity.read_text()
+    assert commands == [
+        ("systemctl", "--user", "daemon-reload"),
+        ("systemctl", "--user", "enable", *installer.UNITS),
+        ("systemctl", "--user", "restart", *installer.UNITS),
+    ]

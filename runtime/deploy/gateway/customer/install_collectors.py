@@ -85,6 +85,17 @@ def render(cfg: dict) -> dict[str, str]:
     return result
 
 
+def verify_policies(cfg: dict) -> None:
+    result = subprocess.run(
+        ["kubectl", "--kubeconfig", cfg["kubeconfig"], "--context", cfg["context"],
+         "-n", cfg["namespace"], "get", "tracingpoliciesnamespaced", "-o", "json"],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    names = {policy["metadata"]["name"] for policy in json.loads(result.stdout)["items"]}
+    if set(cfg["policies"]) - names:
+        raise ValueError("approved tracing policy is absent from the serving namespace")
+
+
 def command(*args: str) -> None:
     subprocess.run(args, check=True)
 
@@ -105,6 +116,7 @@ def main() -> None:
                 raise PermissionError("collector kubeconfig must be owner-only 0600")
             if cfg["reader_gid"] not in os.getgroups():
                 raise PermissionError("collector UID lacks the reader group")
+            verify_policies(cfg)
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
         for name, content in render(cfg).items():
             path = home / name

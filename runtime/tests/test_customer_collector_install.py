@@ -33,3 +33,15 @@ def test_standard_install_renders_identity_collector_with_clock_enabled(tmp_path
     assert "--clock-gateway-session-id " + "a" * 32 in identities
     assert "--watch" in identities
     assert "[Install]" in identities
+
+
+def test_installer_verifies_approved_active_policies(monkeypatch):
+    from types import SimpleNamespace
+
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    result = SimpleNamespace(stdout='{"items":[{"metadata":{"name":"approved-tracing-policy"}}]}')
+    monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: result)
+    installer.verify_policies(cfg)
+    cfg["policies"] = ["absent-policy"]
+    with pytest.raises(ValueError, match="approved tracing policy is absent"):
+        installer.verify_policies(cfg)

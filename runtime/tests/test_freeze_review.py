@@ -120,7 +120,7 @@ class FreezeReviewTests(unittest.TestCase):
 
             def update():
                 begun.set()
-                index.note_append("new")
+                index.append_records([{"event_key": "new"}])
                 done.set()
 
             thread = Thread(target=update)

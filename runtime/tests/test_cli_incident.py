@@ -275,7 +275,19 @@ class IncidentCliTests(unittest.TestCase):
             events[0]["process"].update(pid=400, tid=400, parent={"pid": 100})
             events[1].update(event_type="process_exit", container_id="engine", container_pid=200)
             events[2].update(event_type="process_exec")
+            import hashlib
+            from serving_runtime.observation.event_key_index import EventKeyIndex
+
+            for event in events:
+                clock = event["identity"]["clock_sample"]
+                clock["measurement"] = {"method": "synthetic-integration-fixture"}
+                clock.pop("evidence_sha256")
+                clock["evidence_sha256"] = hashlib.sha256(
+                    json.dumps(clock, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
             obs_path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+            obs_path.chmod(0o600)
+            EventKeyIndex(JsonlStore(obs_path)).db.close()
 
             gateway = object.__new__(GatewayApp)
             gateway.config = SimpleNamespace(

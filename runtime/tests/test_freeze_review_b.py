@@ -23,7 +23,7 @@ class FreezeReviewBTests(unittest.TestCase):
         handler.headers = Message()
         handler.dependencies = SimpleNamespace(
             observations=SimpleNamespace(query=lambda _: {"observations": [event]}),
-            queries=SimpleNamespace(attribute_observations=lambda rows: rows),
+            queries=SimpleNamespace(attribute_observations=lambda rows, *, coverage: rows),
             authorize_read=lambda _: None,
             authorize_evidence_export=lambda _: (403, "FORBIDDEN", "evidence role required"),
         )

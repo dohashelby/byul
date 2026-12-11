@@ -240,6 +240,8 @@ def _coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bo
         # A full audit scan does not use timestamp order to skip input.
         or (coverage.get("nonmonotonic_timestamps") and coverage.get("stop_at_lower_bound") is not False)
         or coverage.get("incident_clock_unbounded")
+        or coverage.get("observation_window_incomplete")
+        or coverage.get("gateway_window_incomplete")
         or coverage.get("read_errors")
         or (include_relay_gap and coverage.get("relay_gap_overlap"))
     )

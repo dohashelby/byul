@@ -426,7 +426,11 @@ def _event_audit_coverage(audit_coverage, engine_audit_path, clock, *, per_event
 
 
 def _read_projected_audit(engine_audit_path, observed_times):
-    if engine_audit_path is None or not observed_times or Path(engine_audit_path).suffix == ".slots":
+    if engine_audit_path is None:
+        return None
+    if not observed_times:
+        return [], {"record_count": 0, "truncated": False}
+    if Path(engine_audit_path).suffix == ".slots":
         return load_engine_audit_bundle(engine_audit_path)
     # Bound reads to the events that have possible requests. Older unrelated
     # JSONL bytes are outside this scope and do not degrade current attribution.
@@ -441,12 +445,67 @@ def _read_projected_audit(engine_audit_path, observed_times):
     return records, coverage
 
 
-def project_request_attribution(events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None):
+def _window_incomplete(coverage):
+    return bool(coverage and any(coverage.get(key) for key in ("truncated", "read_errors", "corrupt_lines")))
+
+
+def _gateway_window_store(store, start, end, margin):
+    records, coverage = read_gateway_window(store.path, start_dt=start, end_dt=end, margin_s=margin)
+    return _JournalWindowStore(records, coverage, store.path.exists()), coverage
+
+
+def _project_indexed_event_groups(events, observation_store, gateway_store, margin, late_clock, engine_audit_path):
+    projected = list(events)
+    groups = defaultdict(list)
+    for index, event in enumerate(events):
+        if event.get("source") == "tetragon":
+            at = timestamp(event.get("observed_at"))
+            groups[at.replace(second=0, microsecond=0) if at is not None else None].append((index, event))
+    audit_bundle = _read_projected_audit(
+        engine_audit_path,
+        [timestamp(event["observed_at"]) for minute, group in groups.items() if minute is not None
+         for _, event in group if _event_scope(event) is not None],
+    )
+    for minute, group in groups.items():
+        selected = [event for _, event in group]
+        gateway = gateway_store
+        observation_coverage = gateway_coverage = {"truncated": True}
+        if minute is not None:
+            times = [timestamp(event["observed_at"]) for event in selected]
+            start, end = min(times), max(times)
+            indexed, observation_coverage = read_observation_window(
+                observation_store.path, start_dt=start, end_dt=end, margin_s=0, require_index=True,
+            )
+            indexed_events = {event.get("event_key"): event for event in indexed}
+            if any(not event.get("event_key") or event != indexed_events.get(event["event_key"]) for event in selected):
+                observation_coverage["truncated"] = True
+            gateway, gateway_coverage = _gateway_window_store(
+                gateway_store, start - timedelta(seconds=60), end + timedelta(seconds=60), margin,
+            )
+        attributed = project_request_attribution(
+            selected, gateway, late_clock=late_clock, engine_audit_path=engine_audit_path,
+            observation_coverage=observation_coverage, gateway_coverage=gateway_coverage,
+            audit_bundle=audit_bundle, per_event_gaps=True,
+        )
+        for (index, _), event in zip(group, attributed):
+            projected[index] = event
+    return projected
+
+
+def project_request_attribution(
+    events, gateway_store, *, late_clock=None, engine_audit_path=None, audit_bundle=None,
+    observation_coverage=None, gateway_coverage=None, observation_store=None, gateway_margin_s=None,
+    per_event_gaps=False,
+):
     """Expose concurrent candidates without asserting a causal request link."""
     if not any(item.get("source") == "tetragon" for item in events):
         return events
+    if observation_store is not None and gateway_margin_s is not None:
+        return _project_indexed_event_groups(
+            events, observation_store, gateway_store, gateway_margin_s, late_clock, engine_audit_path,
+        )
     intervals, counts, window, coverage = _request_intervals(gateway_store)
-    per_event_gaps = audit_bundle is None and engine_audit_path is not None
+    per_event_gaps = per_event_gaps or (audit_bundle is None and engine_audit_path is not None)
     summary = _coverage_summary(coverage)
     projected = []
     audit_inputs = []
@@ -471,6 +530,10 @@ def project_request_attribution(events, gateway_store, *, late_clock=None, engin
         audit_records, audit_coverage = audit_bundle
         for item, req, all_candidates, clock, obs_dt in audit_inputs:
             ev_cov = _event_audit_coverage(audit_coverage, engine_audit_path, clock, per_event_gaps=per_event_gaps)
+            if _window_incomplete(observation_coverage):
+                ev_cov = {**ev_cov, "observation_window_incomplete": True}
+            if _window_incomplete(gateway_coverage) or window != "read" or req.get("partial_overlap_count"):
+                ev_cov = {**ev_cov, "gateway_window_incomplete": True}
             req["attribution_evidence"] = build_plugin_attribution_evidence(
                 item,
                 all_candidates,
@@ -490,6 +553,7 @@ def project_request_observations(
     *,
     late_clock=None,
     engine_audit_path=None,
+    gateway_margin_s=None,
 ):
     """Return bounded references to Tetragon events that match this request's interval."""
     projection = {
@@ -510,6 +574,12 @@ def project_request_observations(
         projection["reasons"].append("gateway_session_mismatch")
         return projection
     _, scope, start, end, upstream_id, response_rid = interval
+    if gateway_margin_s is not None:
+        observation_rows, observation_bounds = read_observation_window(
+            observation_store.path, start_dt=start, end_dt=end, margin_s=60, require_index=True,
+        )
+        observation_store = _JournalWindowStore(observation_rows, observation_bounds, observation_store.path.exists())
+        gateway_store, _ = _gateway_window_store(gateway_store, start, end, gateway_margin_s)
     events, projection["observation_window"], observation_coverage = _read_rows(
         observation_store, time_key="observed_at", continuity_reason="sensor_continuity_unverified"
     )
@@ -586,9 +656,13 @@ def project_request_observations(
                             audit_bundle[0],
                             timestamp(event.get("observed_at")),
                             timestamp(event.get("observed_at")),
-                            coverage=_event_audit_coverage(
-                                audit_bundle[1], engine_audit_path, clock, per_event_gaps=True
-                            ),
+                            coverage={
+                                **_event_audit_coverage(audit_bundle[1], engine_audit_path, clock, per_event_gaps=True),
+                                "observation_window_incomplete": projection["observation_window"] != "read",
+                                "gateway_window_incomplete": (
+                                    projection["gateway_window"] != "read" or bool(request.get("partial_overlap_count"))
+                                ),
+                            },
                         )
                     }
                     if audit_bundle is not None
@@ -605,8 +679,8 @@ def project_request_observations(
     return projection
 
 
-class _WindowGatewayStore:
-    """Read-only adapter exposing window_reader Gateway rows to project_request_attribution."""
+class _JournalWindowStore:
+    """Expose a bounded journal snapshot using the request projection port."""
 
     def __init__(self, rows: list[dict], coverage: dict, exists: bool) -> None:
         self._rows = rows
@@ -615,9 +689,9 @@ class _WindowGatewayStore:
 
     def read_recent_with_metadata(self):
         corrupt = [None] * int(self._coverage.get("corrupt_lines", 0))
-        truncated = bool(self._coverage.get("truncated", False))
+        truncated = _window_incomplete(self._coverage)
         metadata = {
-            "file_state": "present" if self._exists else "missing",
+            "file_state": "read" if self._exists else "missing",
             "byte_limit_hit": bool(self._coverage.get("byte_limit_hit", False)),
             "record_limit_hit": False,
             "incomplete_final_line": False,
@@ -716,15 +790,6 @@ def attribute_incident_window(
     if gw_start is None or gw_end is None or gw_start > gw_end:
         raise ValueError("start_at and end_at must be valid ISO8601 timestamps with start_at <= end_at")
     opts = read_options or WindowReadOptions()
-    obs_rows, obs_cov = read_observation_window(
-        observation_records_path,
-        start_dt=gw_start,
-        end_dt=gw_end,
-        margin_s=0.0,
-        max_read_bytes=opts.max_read_bytes,
-    )
-    obs_rows = _normalized_unique_observations(obs_rows, obs_cov)
-    obs_rows = _filter_obs_by_pod(obs_rows, pod)
     gw_path = Path(gateway_records_path)
     gw_rows, gw_cov = read_gateway_window(
         gw_path,
@@ -738,11 +803,18 @@ def attribute_incident_window(
     clock_index = load_incident_clock_index(
         observation_records_path, start_dt=gw_start, end_dt=gw_end, session=session,
         snapshot_path=clock_snapshot_path, context=clock_context,
+        require_observation_index=opts.require_observation_index,
     )
     clock_window = resolve_incident_clock_window(clock_index, gw_start, gw_end, scope)
     eng_start, eng_end = clock_window.engine_bounds(gw_start, gw_end) if clock_window else (gw_start, gw_end)
+    obs_rows, obs_cov = read_observation_window(
+        observation_records_path, start_dt=eng_start, end_dt=eng_end, margin_s=0.0,
+        max_read_bytes=opts.max_read_bytes, require_index=opts.require_observation_index,
+    )
+    obs_rows = _normalized_unique_observations(obs_rows, obs_cov)
+    obs_rows = _filter_obs_by_pod(obs_rows, pod)
     keep_scoped_event_clocks(obs_rows, session)
-    gw_adapter = _WindowGatewayStore(gw_rows, gw_cov, gw_path.exists())
+    gw_adapter = _JournalWindowStore(gw_rows, gw_cov, gw_path.exists())
 
     audit_bundle = _read_incident_audit(
         engine_audit_path,
@@ -764,6 +836,8 @@ def attribute_incident_window(
         ) if session else None,
         engine_audit_path=engine_audit_path,
         audit_bundle=audit_bundle,
+        observation_coverage=obs_cov,
+        gateway_coverage=gw_cov,
     )
     return {
         "window": {

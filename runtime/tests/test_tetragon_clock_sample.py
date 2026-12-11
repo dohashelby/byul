@@ -347,3 +347,70 @@ class ClockCollectorTests(TestCase):
                 ],
                 timeout=2,
             )
+
+
+def test_collector_automatically_rebinds_current_gateway_and_discards_racing_pod(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from tools.tetragon_identities import IdentityCollector
+
+    collector = IdentityCollector(
+        "test", "serving", "app=engine", tmp_path / "identities",
+        gateway_selector="app=serving-gateway",
+    )
+    boot = "00000000-0000-0000-0000-000000000001"
+    monkeypatch.setattr(Path, "read_text", lambda *args, **kwargs: boot)
+    monkeypatch.setattr(collector, "_node_clock", lambda name: SimpleNamespace(node_boot_id=boot))
+
+    def pod(number):
+        return {
+            "metadata": {"name": f"gateway-{number}", "uid": f"pod-{number}"},
+            "spec": {"nodeName": "gateway-node"},
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [
+                    {"name": "gateway", "ready": True, "containerID": f"generation-{number}", "restartCount": 0}
+                ],
+            },
+        }
+
+    seen = []
+    selected = 1
+    observed = 1
+
+    def kubernetes(*args, **kwargs):
+        seen.append(args)
+        if args[:2] == ("get", "pods"):
+            return json.dumps({"items": [pod(selected)]})
+        if args[0] == "logs":
+            return f"BYUL_CLOCK_SESSION {str(selected) * 32}\n"
+        return json.dumps(pod(observed))
+
+    monkeypatch.setattr(collector, "kube", kubernetes)
+    agents = {"gateway-node": "local-agent"}
+    assert collector._gateway_binding(agents)["pod_uid"] == "pod-1"
+    assert collector.gateway_session == "1" * 32
+    selected = 2
+    assert collector._gateway_binding(agents) is None
+    assert collector.gateway_session == "1" * 32
+    observed = 2
+    assert collector._gateway_binding(agents)["pod_uid"] == "pod-2"
+    assert collector.gateway_session == "2" * 32
+    assert sum(call[0] == "logs" for call in seen) == 3
+
+
+
+def test_measured_clock_gap_rejects_wall_step_on_same_boot():
+    from serving_runtime.enforcement.attribution import _clock_progress_uncertainty
+
+    source = {"gateway": {"pod_uid": "same"}, "tetragon_pod_uid": "agent"}
+    start = {"node_boot_sha256": "same", "gateway_after_ns": 2_000_000_000,
+             "gateway_mono_after_ns": 3_000_000_000, "gateway_mono_before_ns": 2_990_000_000, "node_wall_ns": 5_000_000_000,
+             "node_uptime_ns": 4_000_000_000, "node_wall_precision_ns": 1}
+    end = {"node_boot_sha256": "same", "gateway_before_ns": 8_000_000_000,
+           "gateway_mono_before_ns": 9_000_000_000, "gateway_mono_after_ns": 9_010_000_000, "node_wall_ns": 11_000_000_000,
+           "node_uptime_ns": 10_000_000_000, "node_wall_precision_ns": 1}
+    assert _clock_progress_uncertainty({**source, "last": start}, {**source, "first": end}) == 21
+    stepped = {**end, "node_wall_ns": end["node_wall_ns"] + 1_000_000_000}
+    assert _clock_progress_uncertainty({**source, "last": start}, {**source, "first": stepped}) is None
+    gateway_step = {**end, "gateway_before_ns": end["gateway_before_ns"] + 80_000_000}
+    assert _clock_progress_uncertainty({**source, "last": start}, {**source, "first": gateway_step}) is None

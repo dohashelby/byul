@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 import time
 
-from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA
-from serving_runtime.enforcement.clock_history import history_path, retire_clock_snapshot
+from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA, qualified_direct_clock_sample
+from serving_runtime.enforcement.clock_history import history_path, read_clock_snapshot, retire_clock_snapshot
 from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_observation_io import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
@@ -123,6 +123,7 @@ class IdentityCollector:
         reader_gid=None,
         gateway_pod=None,
         gateway_session=None,
+        gateway_selector=None,
         clock_history_s=CLOCK_HISTORY_S,
     ):
         if not 0 <= clock_history_s <= 3600:
@@ -140,6 +141,11 @@ class IdentityCollector:
             raise ValueError("clock collection requires the Gateway Pod and its observation session")
         if gateway_pod is not None and not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", gateway_pod):
             raise ValueError("invalid Gateway Pod name")
+        if gateway_selector is not None and (gateway_pod is not None or not re.fullmatch(
+            r"[a-zA-Z0-9_.=/,-]{1,253}", gateway_selector
+        )):
+            raise ValueError("clock discovery requires a Gateway label selector and no fixed session")
+        self.gateway_selector = gateway_selector
         self.gateway_pod, self.gateway_session = gateway_pod, gateway_session
         self.context, self.namespace, self.selector = context, namespace, selector
         self.output, self.run = Path(output), runner
@@ -209,11 +215,36 @@ class IdentityCollector:
             )
         )
 
+    def _saved_gateway_session(self, generation):
+        # A collector restart may happen after Kubernetes rotates startup logs.
+        # Reuse only a measured snapshot for this exact container generation.
+        snapshot = read_clock_snapshot(self.output, context=self.context, archived=True)
+        samples = list(snapshot.get("clock_samples", ()))
+        for group in snapshot.get("clock_history", {}).values():
+            samples.extend(group)
+        matched = {
+            row["gateway_observation_session_id"] for row in samples
+            if qualified_direct_clock_sample(row)
+            and isinstance(row.get("measurement"), dict)
+            and row["measurement"].get("gateway") == generation
+        }
+        return next(iter(matched)) if len(matched) == 1 else None
+
     def _gateway_binding(self, agents):
-        if self.gateway_pod is None:
+        if self.gateway_pod is None and self.gateway_selector is None:
             return None
         try:
-            pod = json.loads(self.kube("get", "pod", self.gateway_pod, "-o", "json", timeout=2))
+            if self.gateway_selector is None:
+                pod = json.loads(self.kube("get", "pod", self.gateway_pod, "-o", "json", timeout=2))
+            else:
+                items = json.loads(self.kube("get", "pods", "-l", self.gateway_selector, "-o", "json", timeout=2))["items"]
+                ready = [item for item in items if item["status"].get("phase") == "Running"
+                         and not item["metadata"].get("deletionTimestamp")
+                         and any(container.get("name") == "gateway" and container.get("ready")
+                                 for container in item["status"].get("containerStatuses", []))]
+                if len(ready) != 1:
+                    return None
+                pod = ready[0]
             status, metadata = pod["status"], pod["metadata"]
             node = pod["spec"]["nodeName"]
             container = next(c for c in status["containerStatuses"] if c.get("name") == "gateway")
@@ -229,13 +260,32 @@ class IdentityCollector:
             remote = self._node_clock(agents[node])
             if remote is None or local_boot != remote.node_boot_id:
                 return None
-            return {
+            generation = {
                 "pod_uid": metadata["uid"],
                 "node": node,
                 "container_id": container["containerID"],
                 "restart_count": container["restartCount"],
                 "boot_sha256": hashlib.sha256(local_boot.encode()).hexdigest(),
             }
+            if self.gateway_selector is not None and generation != self._clock_gateway_generation:
+                name = metadata["name"]
+                session = self._saved_gateway_session(generation)
+                if session is None:
+                    log = self.kube("logs", name, "-c", "gateway", "--limit-bytes=8192", timeout=2)
+                    sessions = re.findall(r"^BYUL_CLOCK_SESSION ([0-9a-f]{32})$", log, flags=re.M)
+                    if len(sessions) != 1:
+                        return None
+                    session = sessions[0]
+                current = json.loads(self.kube("get", "pod", name, "-o", "json", timeout=2))
+                container_now = next(c for c in current["status"]["containerStatuses"] if c.get("name") == "gateway")
+                if (current["metadata"]["uid"] != generation["pod_uid"]
+                        or current["metadata"].get("deletionTimestamp") or not container_now.get("ready")
+                        or container_now.get("containerID") != generation["container_id"]
+                        or container_now.get("restartCount") != generation["restart_count"]):
+                    return None
+                self.gateway_session = session
+                self._clock_gateway_generation = generation
+            return generation
         except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
             return None
 
@@ -426,7 +476,7 @@ class IdentityCollector:
                 for sample in clock_samples:
                     if sample["node"] in coverage_by_node:
                         coverage_by_node[sample["node"]]["clock_sample"] = True
-            if self.gateway_pod is not None:
+            if self.gateway_pod is not None or self.gateway_selector is not None:
                 result["clock_collection"] = (
                     "ready" if clock_samples else "gateway_binding_unavailable" if gateway is None
                     else "sample_unavailable"
@@ -474,6 +524,7 @@ def main():
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--reader-group", type=int)
     parser.add_argument("--interval", type=float, default=5)
+    parser.add_argument("--clock-gateway-selector", help="label selector matching the single ready Gateway Pod")
     parser.add_argument("--clock-gateway-pod", help="Gateway Pod on this Linux host, in --namespace")
     parser.add_argument("--clock-gateway-session-id", help="current Gateway observation_session_id")
     parser.add_argument(
@@ -494,6 +545,7 @@ def main():
             reader_gid=args.reader_group,
             gateway_pod=args.clock_gateway_pod,
             gateway_session=args.clock_gateway_session_id,
+            gateway_selector=args.clock_gateway_selector,
             clock_history_s=args.clock_history,
         )
     except ValueError as error:
@@ -501,7 +553,7 @@ def main():
     while True:
         result = collector.collect()
         status = {"state": result["state"], "processes": len(result["records"])}
-        if args.clock_gateway_pod is not None:
+        if args.clock_gateway_pod is not None or args.clock_gateway_selector is not None:
             status["clock_samples"] = len(result.get("clock_samples", []))
         print(json.dumps(status), flush=True)
         if not args.watch:

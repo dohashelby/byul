@@ -14442,6 +14442,11 @@
           "kind": {
             "const": "metrics"
           },
+          "kv_cache_usage_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
           "fields": {
             "type": "array",
             "items": {

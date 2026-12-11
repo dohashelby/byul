@@ -7,6 +7,7 @@ from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
 from pathlib import Path
 import subprocess
+import time
 from urllib.parse import urlsplit
 
 from serving_runtime.enforcement.attribution import qualified_direct_clock_sample
@@ -100,9 +101,13 @@ class GatewayCheckError(Exception):
             self.details["http_status"] = http_status
 
 
-def _api(url, token, endpoint):
+class CheckDeadlineReached(Exception):
+    pass
+
+
+def _api(url, token, endpoint, timeout=10):
     cls = HTTPSConnection if url.scheme == "https" else HTTPConnection
-    connection = cls(url.hostname, url.port, timeout=10)
+    connection = cls(url.hostname, url.port, timeout=timeout)
     try:
         connection.request("GET", endpoint, headers={"Authorization": f"Bearer {token}"})
         response = connection.getresponse()
@@ -133,6 +138,7 @@ def main():
     parser.add_argument("--context", required=True, help="approved Kubernetes context")
     parser.add_argument("--relay-state", required=True, type=Path)
     parser.add_argument("--receipt-request-id", required=True, help="Gateway request ID from a recent successful canary")
+    parser.add_argument("--wait-seconds", type=int, default=0, help="Retry transient reads and readiness (0–60 seconds)")
     args = parser.parse_args()
     if not REQUEST_ID.fullmatch(args.receipt_request_id):
         parser.error("provide the Gateway ID of a successful canary")
@@ -145,34 +151,65 @@ def main():
         url.port
     except ValueError:
         parser.error("invalid Gateway port")
-    now = datetime.now(timezone.utc)
+    if not 0 <= args.wait_seconds <= 60:
+        parser.error("--wait-seconds must be in the range 0–60")
     try:
-        try:
-            token = args.gateway_token_file.read_text().strip()
-        except (OSError, UnicodeError) as exc:
-            raise GatewayCheckError("GATEWAY_TOKEN_UNREADABLE") from exc
-        if not token or not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
-            raise GatewayCheckError("GATEWAY_TOKEN_INVALID")
-        status = _api(url, token, "/api/status")
-        collectors = _api(url, token, "/api/collectors").get("collectors")
-        if not isinstance(collectors, list) or any(not isinstance(row, dict) for row in collectors):
-            raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", "/api/collectors")
-    except GatewayCheckError as exc:
-        print(json.dumps(exc.details))
+        token = args.gateway_token_file.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        print(json.dumps(GatewayCheckError("GATEWAY_TOKEN_UNREADABLE").details))
+        return 1
+    if not token or not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
+        print(json.dumps(GatewayCheckError("GATEWAY_TOKEN_INVALID").details))
         return 1
 
+    deadline = time.monotonic() + args.wait_seconds
+    result = GatewayCheckError("GATEWAY_CHECK_TIMEOUT").details
+    passed = False
+    while True:
+        try:
+            result = check(args, url, token, deadline if args.wait_seconds else None)
+            passed = all(result.values())
+            retryable = not passed
+        except CheckDeadlineReached:
+            break
+        except GatewayCheckError as exc:
+            result = exc.details
+            code, status = result["code"], result.get("http_status")
+            passed = False
+            retryable = code == "GATEWAY_CONNECTION_FAILED" or status in {408, 429, 502, 503, 504}
+        remaining = deadline - time.monotonic()
+        if passed or not retryable or remaining <= 0:
+            break
+        time.sleep(min(2, remaining))
+    print(json.dumps(result, sort_keys=True))
+    return 0 if passed else 1
+
+
+def check(args, url, token, deadline):
+    def timeout(limit):
+        if deadline is None:
+            return limit
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CheckDeadlineReached
+        return min(limit, remaining)
+
+    status = _api(url, token, "/api/status", timeout(10))
+    collectors = _api(url, token, "/api/collectors", timeout(10)).get("collectors")
+    if not isinstance(collectors, list) or any(not isinstance(row, dict) for row in collectors):
+        raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", "/api/collectors")
+
+    now = datetime.now(timezone.utc)
     pods = ready_pods(_read(args.observation_dir / "target-pods.json"), args.context, now)
     receipt = EngineReceipts(args.observation_dir / "engine-receipts/engine-receipts.json",
                              context=args.context).lookup(args.receipt_request_id, None, now=now, require_healthy=True)
     try:
         relay = subprocess.run(["systemctl", "is-active", "--quiet", "byul-customer-relay.service"],
-                               capture_output=True, timeout=5, check=False).returncode == 0
+                               capture_output=True, timeout=timeout(5), check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         relay = False
-    result = evaluate(collectors, receipt, _read(args.observation_dir / "tetragon-identities.json"),
-                      pods, status, _read(args.relay_state), relay, args.context, now)
-    print(json.dumps(result, sort_keys=True))
-    return 0 if all(result.values()) else 1
+    return evaluate(collectors, receipt, _read(args.observation_dir / "tetragon-identities.json"),
+                    pods, status, _read(args.relay_state), relay, args.context, now)
 
 
 if __name__ == "__main__":

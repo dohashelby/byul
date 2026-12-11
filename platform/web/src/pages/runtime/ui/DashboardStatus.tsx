@@ -24,11 +24,13 @@ export function healthText(status?: RuntimeStatus | null) {
 
 export function ServingStatus({ status, gpu, to }: { status?: RuntimeStatus | null; gpu?: GpuStatusResponse; to: string }) {
   const current = gpu?.item?.state === "ok" && gpu.item.fresh ? gpu.item.gpus ?? [] : [];
+  const metric = status?.collectors.find((collector) => collector.source === "metrics" && collector.state === "ok")?.detail;
+  const kvCacheUsage = metric?.kind === "metrics" ? metric.kv_cache_usage_percent : null;
   return <div aria-label="서빙 상태">
     <dl className={s.serving}>
       <dt>엔진 준비</dt><dd>{healthText(status)}</dd>
       <dt>동시 요청</dt><dd><Measured value={status?.concurrency.in_flight} /></dd>
-      <dt>KV 캐시 사용률</dt><dd><Measured value={null} suffix="%" /></dd>
+      <dt>KV 캐시 사용률</dt><dd><Measured value={kvCacheUsage} suffix="%" /></dd>
       {current.length === 0 ? <><dt>GPU 사용률</dt><dd><Measured value={null} /></dd><dt>GPU 메모리</dt><dd><Measured value={null} /></dd></>
         : current.map((device) => <div key={device.index} className={s.gpuMetrics}>
           <dt>{device.name || "GPU"}{current.length > 1 ? ` · ${device.index + 1}` : ""}{gpu?.source?.mode === "example" && <> <EvidenceBadge variant="example">예시</EvidenceBadge></>}</dt><dd><Measured value={device.utilization_percent} suffix="%" /></dd>

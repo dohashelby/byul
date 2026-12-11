@@ -27,7 +27,7 @@ if "exec" in args:
                 keep = payload.get("policy_name") in flags[flags.index("--policy-names") + 1].split(",")
             else:
                 target = payload.get("process", {}).get("pod") or {}
-                keep = (kind.upper() in flags[flags.index("--event-types") + 1].split(",")
+                keep = (kind.upper() in [flags[i + 1] for i, flag in enumerate(flags[:-1]) if flag == "--event-types"]
                         and target.get("namespace") == flags[flags.index("--namespace") + 1]
                         and target.get("pod_labels", {}).get("app") == "serving-engine")
             if keep:

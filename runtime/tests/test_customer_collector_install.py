@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import sys
 import tomllib
+from unittest.mock import patch
 
 import pytest
 
@@ -12,11 +13,13 @@ import pytest
 CUSTOMER = Path(__file__).resolve().parents[1] / "deploy/gateway/customer"
 SPEC = importlib.util.spec_from_file_location("customer_collectors", CUSTOMER / "install_collectors.py")
 installer = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(installer)
+with patch.object(sys, "path", [str(CUSTOMER), *sys.path]):
+    SPEC.loader.exec_module(installer)
 
 
 def test_missing_clock_binding_is_an_install_configuration_error(tmp_path):
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.pop("gateway_selector", None)
     config.pop("gateway_pod", None)
     config.pop("gateway_session", None)
     path = tmp_path / "settings.json"
@@ -25,8 +28,18 @@ def test_missing_clock_binding_is_an_install_configuration_error(tmp_path):
         installer.settings(path)
 
 
+def test_standard_install_automatically_discovers_current_gateway(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[2]]
+    assert "--clock-gateway-selector app=serving-gateway" in unit
+    assert "--interval 2" in unit
+
+
 def test_standard_install_renders_identity_collector_with_clock_enabled(tmp_path):
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.pop("gateway_selector")
     config.update(gateway_pod="serving-gateway-example", gateway_session="a" * 32)
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(config))
@@ -42,7 +55,6 @@ def test_standard_install_renders_identity_collector_with_clock_enabled(tmp_path
 @pytest.mark.parametrize(("kind", "expected"), [(None, "vllm"), ("vllm", "vllm"), ("sglang", "sglang")])
 def test_collector_uses_the_selected_phase_parser(tmp_path, kind, expected):
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
-    config.update(gateway_session="a" * 32)
     config.pop("engine_kind", None)
     if kind is not None:
         config["engine_kind"] = kind
@@ -54,7 +66,7 @@ def test_collector_uses_the_selected_phase_parser(tmp_path, kind, expected):
 
 def test_receipt_collector_reads_the_approved_engine_container(tmp_path):
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
-    config.update(gateway_session="a" * 32, engine_container="engine-server")
+    config.update(engine_container="engine-server")
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(config))
     unit = installer.render(installer.settings(path))[installer.UNITS[3]]
@@ -65,7 +77,7 @@ def test_installer_verifies_approved_active_policies(monkeypatch):
     from types import SimpleNamespace
 
     cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
-    result = SimpleNamespace(stdout='{"items":[{"metadata":{"name":"approved-tracing-policy"}}]}')
+    result = SimpleNamespace(returncode=0, stdout='{"items":[{"metadata":{"name":"approved-tracing-policy"}}]}')
     monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: result)
     installer.verify_policies(cfg)
     cfg["policies"] = ["absent-policy"]
@@ -105,6 +117,7 @@ def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkey
     config = json.loads((CUSTOMER / "collector.example.json").read_text())
     credential = tmp_path / "kubeconfig"
     credential.touch(mode=0o600)
+    config.pop("gateway_selector")
     config.update(kubeconfig=str(credential), gateway_pod="gateway-old", gateway_session="a" * 32)
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(config))

@@ -625,7 +625,15 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
                 "counter_reset_now": reset.get("detected_this_poll") is True,
                 "last_counter_reset_at": _str_or_none(last_reset.get("detected_at")),
             })
-        return {"kind": "metrics", "fields": fields}
+        detail = {"kind": "metrics", "fields": fields}
+        cache = _d(value.get("kv_cache_usage"))
+        samples = _l(cache.get("samples"))
+        if (item.get("state") == "ok" and cache.get("state") == "ok" and cache.get("declared_type") == "gauge"
+                and cache.get("unit") == "ratio" and len(samples) == 1):
+            ratio = _num(_d(samples[0]).get("value"))
+            if ratio is not None and 0 <= ratio <= 1:
+                detail["kv_cache_usage_percent"] = round(100 * ratio, 2)
+        return detail
     if source in {"asset_integrity","cache_integrity"}:
         counts = _d(value.get("counts"))
         return {

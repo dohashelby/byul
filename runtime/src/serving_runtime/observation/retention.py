@@ -8,12 +8,15 @@ gap stays visible instead of looking like normal operation.
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from heapq import merge
 import json
 import os
 from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
 import threading
 from typing import Any
 
@@ -26,6 +29,7 @@ RUN_SCHEMA = "runtime-retention-run/1.0"
 DEFAULT_MAX_AGE_DAYS = 7
 DEFAULT_MAX_BYTES = 5 * 1024**3
 INFLIGHT_GRACE = timedelta(hours=1)
+OBSERVATION_JOURNAL = "observations.jsonl"
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,7 @@ MANAGED_FILES = (
     ManagedFile("gateway_records.jsonl", "recorded_at", "request_id"),
     ManagedFile("gateway_route_rejections.jsonl", "recorded_at", "request_id"),
     ManagedFile("engine_receipts.jsonl", "received_at", "request_id"),
-    ManagedFile("observations.jsonl", "observed_at", None),
+    ManagedFile(OBSERVATION_JOURNAL, "observed_at", None),
 )
 
 
@@ -161,6 +165,7 @@ class RecordRetention:
         hold_requests: set[str],
         units: dict[str, _Unit],
         positions: dict,
+        observations: sqlite3.Connection,
     ) -> tuple[int, int, set[str]]:
         """Add one file to shared units and return its unclassified/size/unit keys."""
 
@@ -211,6 +216,14 @@ class RecordRetention:
                     unclassified += 1
                     if not (managed.group_field and isinstance(group, str) and group):
                         continue
+                if managed.name == OBSERVATION_JOURNAL:
+                    observations.execute(
+                        "INSERT INTO observations(line, stamp, size, held, run_id, request_id) VALUES(?, ?, ?, ?, ?, ?)",
+                        (line_number, timestamp.isoformat(timespec="microseconds"), len(raw_line), held,
+                         run_id if isinstance(run_id, str) else None,
+                         request_id if isinstance(request_id, str) else None),
+                    )
+                    continue
                 unit = units.get(key)
                 if unit is None:
                     units[key] = _Unit(
@@ -297,13 +310,31 @@ class RecordRetention:
         return lines, entry
 
     def _run(self, now: datetime) -> dict[str, Any]:
+        with TemporaryDirectory(prefix="byul-retention-") as scratch, closing(
+            sqlite3.connect(Path(scratch) / "observations.sqlite3")
+        ) as observations:
+            observations.executescript("""
+                PRAGMA journal_mode=OFF;
+                PRAGMA cache_size=-8192;
+                PRAGMA temp_store=FILE;
+                CREATE TABLE observations(
+                    line INTEGER PRIMARY KEY, stamp TEXT NOT NULL, size INTEGER NOT NULL,
+                    held INTEGER NOT NULL, run_id TEXT, request_id TEXT, removal TEXT
+                );
+            """)
+            try:
+                return self._retention_plan(now, observations)
+            except sqlite3.Error as error:
+                raise OSError("retention planning failed") from error
+
+    def _retention_plan(self, now, observations):
         hold_runs, hold_requests, hold_state = load_holds(self.hold_path)
         cutoff = now - self.max_age
         units: dict[str, _Unit] = {}
         scanned: dict[str, tuple[int, int, set[str]]] = {}
         positions = {}
         for managed in MANAGED_FILES:
-            scanned[managed.name] = self._scan_file(managed, hold_runs, hold_requests, units, positions)
+            scanned[managed.name] = self._scan_file(managed, hold_runs, hold_requests, units, positions, observations)
 
         # A sensor row may only name its run. Keep the run's sensor rows when
         # a linked request is held or still active, without asserting attribution.
@@ -312,9 +343,11 @@ class RecordRetention:
             if key.startswith("request:") and (unit.held or unit.in_progress(now))
             for run in unit.run_ids
         }
-        for unit in units.values():
-            if "observations.jsonl" in unit.lines and unit.run_ids & observation_runs:
-                unit.held = True
+        observations.execute("CREATE INDEX observation_run ON observations(run_id)")
+        observations.executemany("UPDATE observations SET held=1 WHERE run_id=?", ((run,) for run in observation_runs))
+        observations.execute(
+            "UPDATE observations SET removal='age' WHERE held=0 AND stamp < ?", (cutoff.isoformat(timespec="microseconds"),)
+        )
 
         removal: dict[str, str] = {}
         for key, unit in units.items():
@@ -328,8 +361,12 @@ class RecordRetention:
                 removal[key] = "age"
 
         total_bytes = sum(size for _unclassified, size, _keys in scanned.values())
-        remaining = total_bytes - sum(units[key].size for key in removal)
+        observation_age_bytes = observations.execute(
+            "SELECT coalesce(sum(size), 0) FROM observations WHERE removal='age'"
+        ).fetchone()[0]
+        remaining = total_bytes - sum(units[key].size for key in removal) - observation_age_bytes
         if remaining > self.max_bytes:
+            observations.execute("CREATE TABLE size_removal(line INTEGER PRIMARY KEY)")
             candidates = sorted(
                 (
                     (unit.newest, key)
@@ -342,11 +379,29 @@ class RecordRetention:
                 ),
                 key=lambda item: item[0],
             )
-            for _newest, key in candidates:
+            observation_candidates = observations.execute(
+                "SELECT stamp, line, size FROM observations WHERE held=0 AND removal IS NULL ORDER BY stamp, line"
+            )
+            candidate_rows = merge(
+                ((at.isoformat(timespec="microseconds"), key, units[key].size) for at, key in candidates),
+                observation_candidates,
+                key=lambda row: row[0],
+            )
+            has_size_removal = False
+            for _newest, key, size in candidate_rows:
                 if remaining <= self.max_bytes:
                     break
-                removal[key] = "size"
-                remaining -= units[key].size
+                if isinstance(key, int):
+                    observations.execute("INSERT INTO size_removal VALUES (?)", (key,))
+                    has_size_removal = True
+                else:
+                    removal[key] = "size"
+                remaining -= size
+            observation_candidates.close()
+            if has_size_removal:
+                observations.execute(
+                    "UPDATE observations SET removal='size' WHERE line IN (SELECT line FROM size_removal)"
+                )
 
         # A broken hold file must not lead to deleting what it meant to protect.
         can_delete = self.enforce and hold_state["state"] != "error"
@@ -360,12 +415,24 @@ class RecordRetention:
             changed, active_runs = self._appended_requests(positions, finished)
             skipped.update(changed)
             appended_active_runs.update(active_runs)
-            if name == "observations.jsonl":
+            if name == OBSERVATION_JOURNAL:
                 runs.update(appended_active_runs)
                 for request in requests:
                     unit = units.get("request:" + request)
                     if unit is not None:
                         runs.update(unit.run_ids)
+                observations.execute("CREATE TEMP TABLE IF NOT EXISTS late_holds(kind TEXT, value TEXT, PRIMARY KEY(kind, value))")
+                observations.execute("DELETE FROM late_holds")
+                observations.executemany("INSERT INTO late_holds VALUES (?, ?)",
+                                         ((kind, value) for kind, values in (("run", runs), ("request", requests))
+                                          for value in values))
+                return (
+                    line for (line,) in observations.execute(
+                        "SELECT line FROM observations WHERE removal IS NOT NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM late_holds WHERE (kind='run' AND value=run_id) "
+                        "OR (kind='request' AND value=request_id)) ORDER BY line"
+                    )
+                )
             skipped.update(
                 key
                 for key in removal
@@ -376,9 +443,25 @@ class RecordRetention:
 
         plans = {}
         for name, snapshot in scanned.items():
-            plans[name], files[name] = self._file_removal_plan(name, snapshot, units, removal)
+            if name == OBSERVATION_JOURNAL:
+                unclassified, size, _ = snapshot
+                count, held, age, volume, first, last = observations.execute(
+                    "SELECT count(*), count(*) FILTER(WHERE held=1), count(*) FILTER(WHERE removal='age'), "
+                    "count(*) FILTER(WHERE removal='size'), min(stamp) FILTER(WHERE removal IS NOT NULL), "
+                    "max(stamp) FILTER(WHERE removal IS NOT NULL) FROM observations"
+                ).fetchone()
+                plans[name] = range(age + volume)
+                files[name] = {
+                    "bytes": size, "units": count, "held_units": held, "unclassified_lines": unclassified,
+                    "removable_by_age": age, "removable_by_size": volume, "removable_lines": age + volume,
+                    "removable_range": {"from": datetime.fromisoformat(first).isoformat(),
+                                        "to": datetime.fromisoformat(last).isoformat()} if first is not None else None,
+                    "removed_lines": 0, "durability": "not_applicable",
+                }
+            else:
+                plans[name], files[name] = self._file_removal_plan(name, snapshot, units, removal)
         with ExitStack() as locks:
-            if can_delete and removal:
+            if can_delete and any(plans.values()):
                 for managed in MANAGED_FILES:
                     locks.enter_context(JsonlStore(self.data_dir / managed.name).locked())
             for name, lines in plans.items():
@@ -386,7 +469,8 @@ class RecordRetention:
                 if can_delete and lines:
                     try:
                         _kept, removed = JsonlStore(self.data_dir / name).remove_lines(
-                            lines, select=lambda drop: select_unchanged(name, drop)
+                            lines, select=lambda drop: select_unchanged(name, drop),
+                            ordered=name == OBSERVATION_JOURNAL,
                         )
                         entry["removed_lines"] = removed
                         if removed:
@@ -465,12 +549,20 @@ class RecordRetention:
         if self._last_deletion_cache is not None:
             return self._last_deletion_cache
         try:
-            records, _corrupt = self.log.read_all()
+            newest = None
+            with self.log._open(os.O_RDONLY) as journal:
+                for raw in journal:
+                    try:
+                        record = json.loads(raw)
+                    except (ValueError, RecursionError):
+                        continue
+                    if isinstance(record, dict) and record.get("deleted"):
+                        newest = record
+            if newest is not None:
+                self._last_deletion_cache = self._deletion_view(newest)
+                return self._last_deletion_cache
         except OSError:
             return None
-        for record in reversed(records):
-            if record.get("deleted"):
-                return self._deletion_view(record)
         return None
 
     def collect(self) -> tuple[dict[str, Any], str]:
@@ -487,4 +579,10 @@ class RecordRetention:
                 last_value=summary,
                 data_origin="gateway_local",
             )
+        from serving_runtime.observation.event_key_index import EventKeyIndex
+        from serving_runtime.observation.window_reader import _discover_streams
+
+        for stream in _discover_streams(self.data_dir / OBSERVATION_JOURNAL):
+            for member in stream:
+                EventKeyIndex(JsonlStore(member)).db.close()
         return summary, "gateway_local"

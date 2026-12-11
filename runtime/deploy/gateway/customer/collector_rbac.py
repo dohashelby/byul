@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 
 NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\Z")
@@ -98,23 +99,54 @@ def render_relay(args):
     print(json.dumps(relay_binding(args), indent=2))
 
 
+def read_kubernetes(parts, *, check=True, deadline=None):
+    """Retry transient kubectl reads with a bounded budget; keep auth denials final."""
+    if deadline is None:
+        deadline = time.monotonic() + 30
+    transient = ("connection refused", "connection reset", "i/o timeout", "context deadline exceeded",
+                 "serviceunavailable", "service unavailable", "too many requests", "unexpected eof",
+                 "the server is currently unable to handle the request")
+    while True:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Kubernetes state read timed out")
+            result = subprocess.run(parts, text=True, capture_output=True, check=False, timeout=min(10, remaining))
+            if result.returncode == 0 or not any(hint in (result.stderr or "").lower() for hint in transient):
+                if check:
+                    if result.returncode:
+                        raise subprocess.CalledProcessError(result.returncode, parts)
+                return result
+        except subprocess.TimeoutExpired:
+            if deadline - time.monotonic() <= 0:
+                raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Kubernetes state read timed out")
+        time.sleep(min(1, remaining / 2))
+
+
 def run(*parts):
-    return subprocess.check_output(parts, text=True).strip()
+    # TokenRequest is a write. It is bounded and is issued only once.
+    return subprocess.check_output(parts, text=True, timeout=30).strip()
 
 
 def issue(args):
     namespace, sa, context = (checked(args.namespace), checked(args.service_account), args.context)
     if args.output.exists():
         raise FileExistsError("collector credential already exists; rotate explicitly")
-    view = json.loads(run("kubectl", "--context", context, "config", "view",
-                          "--raw", "--flatten", "--minify", "-o", "json"))
+    view = json.loads(read_kubernetes(["kubectl", "--context", context, "config", "view",
+                                      "--raw", "--flatten", "--minify", "-o", "json"]).stdout)
     cluster = view["clusters"][0]["cluster"]
     if not cluster.get("server", "").startswith("https://") or not cluster.get("certificate-authority-data"):
         raise ValueError("CA-pinned HTTPS Kubernetes endpoint required")
     token = run("kubectl", "--context", context, "-n", namespace,
                 "create", "token", sa, "--duration=4h")
     try:
-        payload = token.split(".")[1]
+        parts = token.split(".")
+        if len(parts) != 3 or any(not re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in parts):
+            raise ValueError("invalid JWT encoding")
+        payload = parts[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         remaining = datetime.fromtimestamp(int(claims["exp"]), timezone.utc) - datetime.now(timezone.utc)
     except (IndexError, KeyError, TypeError, ValueError) as error:

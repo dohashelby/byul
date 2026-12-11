@@ -13,13 +13,15 @@ import re
 import stat
 import subprocess
 
+from collector_rbac import read_kubernetes
+
 MARK = "# managed-by: byul-customer-collector/1\n"
 UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
          "byul-customer-identities.service", "byul-customer-engine-receipts.service")
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
-OPTIONAL_FIELDS = {"engine_kind", "engine_container"}
+OPTIONAL_FIELDS = {"engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -31,15 +33,23 @@ def settings(path: Path) -> dict:
         raise ValueError("collector settings fields differ from the template")
     if doc.get("engine_kind", "vllm") not in ("vllm", "sglang"):
         raise ValueError("engine_kind must be vllm or sglang")
+    interval = doc.get("identity_poll_seconds", 2)
+    if type(interval) is not int or not 1 <= interval <= 10:
+        raise ValueError("identity_poll_seconds must be an integer from 1 to 10")
     if "engine_container" in doc:
         container = doc["engine_container"]
         if not isinstance(container, str) or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", container):
             raise ValueError("engine_container must be a Kubernetes container name")
-    if not CLOCK_BINDING <= doc.keys() or not isinstance(doc.get("gateway_session"), str) or not re.fullmatch(
+    binding = doc.keys() & CLOCK_BINDING
+    if "gateway_selector" in doc:
+        selector = doc["gateway_selector"]
+        if binding or not isinstance(selector, str) or not re.fullmatch(r"[a-zA-Z0-9_.=/,-]{1,253}", selector):
+            raise ValueError("gateway_selector must be a label selector without a fixed Pod or session")
+    elif binding != CLOCK_BINDING or not isinstance(doc.get("gateway_session"), str) or not re.fullmatch(
         r"[0-9a-f]{32}", doc["gateway_session"],
     ):
-        raise ValueError("clock collection requires the current Gateway Pod and observation session")
-    for key in (FIELDS - {"reader_gid", "policies"}) | CLOCK_BINDING:
+        raise ValueError("clock collection requires a Gateway selector or a fixed Pod and observation session")
+    for key in (FIELDS - {"reader_gid", "policies"}) | binding:
         if not isinstance(doc[key], str) or not SAFE.fullmatch(doc[key]):
             raise ValueError(f"{key} has unsafe characters")
     if type(doc["reader_gid"]) is not int or doc["reader_gid"] <= 0:
@@ -85,12 +95,16 @@ def render(cfg: dict) -> dict[str, str]:
                        "--engine-process-events", "--engine-process-namespace", ns,
                        "--engine-process-label", cfg["engine_selector"]], cfg, "Tetragon stream"),
     }
+    gateway = (
+        ["--clock-gateway-selector", cfg["gateway_selector"]]
+        if "gateway_selector" in cfg else
+        ["--clock-gateway-pod", cfg["gateway_pod"], "--clock-gateway-session-id", cfg["gateway_session"]]
+    )
     result[UNITS[2]] = unit(common + ["tools.tetragon_identities", "--context", context,
                             "--namespace", ns, "--selector", cfg["engine_selector"],
                             "--output", output + "/tetragon-identities.json",
-                            "--reader-group", group, "--watch", "--clock-history", "120",
-                            "--clock-gateway-pod", cfg["gateway_pod"],
-                            "--clock-gateway-session-id", cfg["gateway_session"]],
+                            "--reader-group", group, "--watch", "--interval", str(cfg.get("identity_poll_seconds", 2)),
+                            "--clock-history", "120", *gateway],
                             cfg, "Tetragon identities and clocks")
     receipts = common + ["tools.engine_receipts", "--context", context, "--namespace", ns,
                          "--selector", cfg["engine_selector"]]
@@ -102,10 +116,9 @@ def render(cfg: dict) -> dict[str, str]:
 
 
 def verify_policies(cfg: dict) -> None:
-    result = subprocess.run(
+    result = read_kubernetes(
         ["kubectl", "--kubeconfig", cfg["kubeconfig"], "--context", cfg["context"],
          "-n", cfg["namespace"], "get", "tracingpoliciesnamespaced", "-o", "json"],
-        check=True, capture_output=True, text=True, timeout=30,
     )
     names = {policy["metadata"]["name"] for policy in json.loads(result.stdout)["items"]}
     if set(cfg["policies"]) - names:

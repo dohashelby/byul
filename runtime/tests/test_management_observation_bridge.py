@@ -164,7 +164,7 @@ def test_duplicate_restart_storage_failure_and_recovery(tmp_path):
     try:
         recorder.record(allowed=True, path="/health", status_code=403, method="GET")
         collector = Collector("observation_feed_management_listener", feed.collect)
-        with patch.object(feed.store, "append", side_effect=OSError("private-details")):
+        with patch.object(feed.store, "append_batch", side_effect=OSError("private-details")):
             collector.collect()
         assert collector.snapshot()["state"] == "error" and feed._offset == 0
         collector.collect()

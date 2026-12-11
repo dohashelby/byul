@@ -57,6 +57,11 @@ class AgentTest(unittest.TestCase):
         self.before = {"bundle_id": "old", "approval": "verified", "policy_id": None, "mode": None, "spec_sha256": None}
         self.intent = parse_intent(intent_document())
 
+    def test_loads_tetragon_tool_with_dataclass(self):
+        tool = self.agent.tool("tetragon_mode")
+        identity = tool.ModePolicyIdentity("runtime-tg-asset-01", "fixture-uid", "fixture-digest")
+        self.assertEqual(identity.policy_id, "runtime-tg-asset-01")
+
     def test_sync_reports_unavailable_status_without_exposing_exception_details(self):
         op = operation("enforcement.apply")
         with patch.object(self.agent, "current", side_effect=StatusUnavailable("private fixture detail")):

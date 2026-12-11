@@ -157,17 +157,23 @@ class Agent:
         # Tools are installed/trusted local code; never supplied in an operation.
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
+        previous_module = sys.modules.get(spec.name)
+        sys.modules[spec.name] = module
         sys.path.insert(0, self.config.tools_dir)
         try:
             spec.loader.exec_module(module)
         finally:
             sys.path.pop(0)
+            if previous_module is None:
+                sys.modules.pop(spec.name, None)
+            else:
+                sys.modules[spec.name] = previous_module
         return module
 
-    def run(self, command):
+    def run(self, command, *, timeout=70):
         if command and command[0] == "kubectl" and self.config.kubeconfig:
             command = [command[0], "--kubeconfig", self.config.kubeconfig, *command[1:]]
-        return subprocess.run(command, capture_output=True, text=True, timeout=70, check=False)
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
 
     def current(self):
         cfg = self.config
@@ -568,81 +574,64 @@ class Agent:
 
     def sync_mode(self, name):
         """Read every scheduled daemon; partial or mixed observations fail closed."""
-        result = self.run(
-            [
-                "kubectl",
-                "--context",
-                self.config.context,
-                "-n",
-                "kube-system",
-                "get",
-                "daemonset",
-                "tetragon",
-                "-o",
-                "json",
-            ]
-        )
-        if result.returncode:
-            return None
-        status = json.loads(result.stdout).get("status", {})
+        return self.sync_modes((name,))[name][0]
+
+    def sync_modes(self, names, deadline=None):
+        """Read each daemon once per round, including pending or unavailable daemons."""
+        base = ["kubectl", "--context", self.config.context, "-n", "kube-system"]
+
+        def query(args):
+            try:
+                if deadline is None:
+                    result = self.run([*base, *args])
+                else:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    result = self.run([*base, *args], timeout=min(5, remaining))
+                return result.stdout if result.returncode == 0 else None
+            except subprocess.TimeoutExpired:
+                return None
+
+        daemonset = query(["get", "daemonset", "tetragon", "-o", "json"])
+        pods = query(["get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json"])
+        if daemonset is None or pods is None:
+            return {name: (None, []) for name in names}
+        status = json.loads(daemonset).get("status", {})
+        items = json.loads(pods).get("items", [])
         desired = status.get("desiredNumberScheduled", 0)
-        pods = self.run(
-            [
-                "kubectl",
-                "--context",
-                self.config.context,
-                "-n",
-                "kube-system",
-                "get",
-                "pods",
-                "-l",
-                "app.kubernetes.io/name=tetragon",
-                "-o",
-                "json",
-            ]
-        )
-        if pods.returncode:
-            return None
-        items = json.loads(pods.stdout).get("items", [])
-        if not desired or len(items) != desired or status.get("numberReady") != desired:
-            return None
-        nodes, modes = set(), set()
+        complete = bool(desired and len(items) == desired and status.get("numberReady") == desired)
+        nodes = set()
+        observations = {name: [] for name in names}
         tool = self.tool("tetragon_mode")
         for pod in items:
+            meta = pod["metadata"]
             node = pod.get("spec", {}).get("nodeName")
-            if (
-                not node
-                or node in nodes
-                or pod.get("metadata", {}).get("deletionTimestamp")
-                or not any(
-                    c.get("name") == "tetragon" and c.get("ready") is True
-                    for c in pod.get("status", {}).get("containerStatuses", [])
-                )
-            ):
-                return None
-            nodes.add(node)
-            result = self.run(
-                [
-                    "kubectl",
-                    "--context",
-                    self.config.context,
-                    "-n",
-                    "kube-system",
-                    "exec",
-                    pod["metadata"]["name"],
-                    "-c",
-                    "tetragon",
-                    "--",
-                    "tetra",
-                    "tracingpolicy",
-                    "list",
-                ]
+            ready = (
+                node and node not in nodes and not meta.get("deletionTimestamp")
+                and any(c.get("name") == "tetragon" and c.get("ready") is True
+                        for c in pod.get("status", {}).get("containerStatuses", []))
             )
-            row = tool.parse_policy_row(result.stdout, name, self.config.namespace) if not result.returncode else None
-            if not row or row.get("state") != "enabled":
-                return None
-            modes.add(row.get("mode"))
-        return next(iter(modes)) if len(modes) == 1 else None
+            nodes.add(node)
+            complete = complete and bool(ready)
+            output = query(["exec", meta["name"], "-c", "tetragon", "--", "tetra", "tracingpolicy", "list"]) if ready else None
+            observed_at = datetime.now(timezone.utc).isoformat()
+            for name in names:
+                row = tool.parse_policy_row(output, name, self.config.namespace) if output is not None else None
+                mode = row.get("mode") if row and row.get("state") == "enabled" else None
+                observations[name].append({
+                    "pod": meta["name"],
+                    "pod_uid": meta.get("uid"),
+                    "daemon_created_at": meta.get("creationTimestamp"),
+                    "observed_at": observed_at,
+                    "state": ("enabled" if mode else "pending") if output is not None else "unavailable",
+                    "mode": mode if mode in {"monitor", "monitor_only", "enforce"} else None,
+                })
+        checks = {}
+        for name, rows in observations.items():
+            modes = {row["mode"] for row in rows}
+            checks[name] = (modes.pop() if complete and len(modes) == 1 else None, rows)
+        return checks
 
     def sync_gateway(self, inference=False):
         self.current()
@@ -729,6 +718,7 @@ class Agent:
                 namespace=self.config.namespace,
                 run=self.run,
                 read_mode=self.sync_mode,
+                read_daemons=self.sync_modes,
                 verify_gateway=verify,
                 components=payload["components"],
                 cilium_apply=payload.get("cilium_apply", False),

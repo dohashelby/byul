@@ -193,7 +193,7 @@ class TetragonStream:
         # tetra combines flags within a single request with AND, so the
         # policy and engine lifecycle filters need separate subscriptions.
         filters = (
-            ["--namespace", self.engine_process_namespace, "--event-types", "PROCESS_EXEC,PROCESS_EXIT",
+            ["--namespace", self.engine_process_namespace, "--event-types", "PROCESS_EXEC", "--event-types", "PROCESS_EXIT",
              "--cel-expression", self.engine_filter]
             if engine_process else ["--policy-names", ",".join(self.policies)]
         )

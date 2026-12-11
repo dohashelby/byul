@@ -159,24 +159,59 @@ def _drift_ms(span):
     return -(-microseconds * CLOCK_MAX_DRIFT_PPM // 1_000_000_000) + 1
 
 
+def _clock_progress_uncertainty(before, after):
+    """Return the remaining measurement ambiguity in milliseconds, or None."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return None
+    if any(before.get(key) != after.get(key) for key in ("gateway", "tetragon_pod_uid")):
+        return None
+    left, right = before.get("last"), after.get("first")
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return None
+    if not left.get("node_boot_sha256") or left["node_boot_sha256"] != right.get("node_boot_sha256"):
+        return None
+    try:
+        gateway_wall = right["gateway_before_ns"] - left["gateway_after_ns"]
+        gateway_steady = right["gateway_mono_before_ns"] - left["gateway_mono_after_ns"]
+        node_wall = right["node_wall_ns"] - left["node_wall_ns"]
+        node_steady = right["node_uptime_ns"] - left["node_uptime_ns"]
+        if any(type(value) is not int for value in (gateway_wall, gateway_steady, node_wall, node_steady)):
+            return None
+        if min(gateway_wall, gateway_steady, node_wall, node_steady) < 0:
+            return None
+        # The co-read Gateway timestamps have no /proc quantization.
+        if abs(gateway_wall - gateway_steady) * 1_000_000 > gateway_steady * CLOCK_MAX_DRIFT_PPM:
+            return None
+        # /proc/uptime floors to centiseconds. Its read and the node wall
+        # read both occur inside each remotely measured Gateway bracket.
+        node_resolution = max(left["node_wall_precision_ns"], right["node_wall_precision_ns"]) + 10_000_000
+        read_separation = max(
+            left["gateway_mono_after_ns"] - left["gateway_mono_before_ns"],
+            right["gateway_mono_after_ns"] - right["gateway_mono_before_ns"],
+        )
+        unexplained_node_delta = max(0, abs(node_wall - node_steady) - node_resolution - read_separation)
+        if unexplained_node_delta * 1_000_000 > node_steady * CLOCK_MAX_DRIFT_PPM:
+            return None
+    except (KeyError, TypeError):
+        return None
+    return -(-(node_resolution + read_separation) // 1_000_000)
+
+
 def _bridge(before, after, at):
     """Bound the offset at ``at`` from the nearest samples on each side."""
     if before["gateway_observation_session_id"] != after["gateway_observation_session_id"]:
         return None, "session_conflict"
     before_measurement, after_measurement = before.get("measurement"), after.get("measurement")
-    if isinstance(before_measurement, dict) and isinstance(after_measurement, dict):
-        if any(before_measurement.get(key) != after_measurement.get(key) for key in ("gateway", "tetragon_pod_uid")):
-            return None, "clock_source_changed"
-        before_first = before_measurement.get("first")
-        after_first = after_measurement.get("first")
-        if isinstance(before_first, dict) and isinstance(after_first, dict):
-            if before_first.get("node_boot_sha256") != after_first.get("node_boot_sha256"):
-                return None, "clock_source_changed"
+    uncertainty = 0
+    if before_measurement is not None or after_measurement is not None:
+        uncertainty = _clock_progress_uncertainty(before_measurement, after_measurement)
+        if uncertainty is None:
+            return None, "clock_progress_unverified"
     gap_start, gap_end = timestamp(before["valid_until"]), timestamp(after["valid_from"])
     if gap_end - gap_start > CLOCK_MAX_BRIDGE:
         return None, "bridge_gap_too_long"
-    widen_before = _drift_ms(at - gap_start)
-    widen_after = _drift_ms(gap_end - at)
+    widen_before = _drift_ms(at - gap_start) + uncertainty
+    widen_after = _drift_ms(gap_end - at) + uncertainty
     lower = max(before["offset_lower_ms"] - widen_before, after["offset_lower_ms"] - widen_after)
     upper = min(before["offset_upper_ms"] + widen_before, after["offset_upper_ms"] + widen_after)
     if lower > upper:

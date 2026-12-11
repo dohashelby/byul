@@ -9,8 +9,8 @@ def coverage_summary(value):
     if not isinstance(value, dict):
         return None
     summary = _select(value, (
-        "state", "truncated", "byte_limit_hit", "record_count", "corrupt_lines", "read_errors",
-        "relay_gap_overlap", "clock_state", "incident_clock_unbounded", "duplicate_event_keys", "nonmonotonic_timestamps",
+        "state", "index_state", "truncated", "byte_limit_hit", "record_count", "corrupt_lines", "read_errors",
+        "relay_gap_overlap", "clock_state", "incident_clock_unbounded", "observation_window_incomplete", "gateway_window_incomplete", "duplicate_event_keys", "nonmonotonic_timestamps",
     ))
     for key in ("gateway", "observation", "audit"):
         if isinstance(value.get(key), dict):

@@ -10,6 +10,7 @@ import os
 import sqlite3
 import re
 import stat
+import time
 from pathlib import Path
 from typing import Any, Iterable
 from uuid import uuid4
@@ -41,6 +42,7 @@ class ObservationFeed:
 
     _SEEN_LIMIT = 10_000
     _MAX_BATCH_BYTES = 4 * 1024 * 1024
+    _MAX_POLL_PROCESS_SECONDS = 1
     _MAX_LINE_BYTES = 1024 * 1024
     _IDENTITY_WAIT_S = 12
 
@@ -713,7 +715,12 @@ class ObservationFeed:
         rejected: list[dict[str, Any]] = []
         first_line_number = self._line_number + 1
         processed = consumed = 0
+        pending = {}
+        waiting_for_identity = False
+        budget_ends_at = time.monotonic() + self._MAX_POLL_PROCESS_SECONDS
         for index, raw_record in enumerate(raw_lines, start=1):
+            if processed and time.monotonic() >= budget_ends_at:
+                break
             processed = index
             consumed += len(raw_record)
             raw_line = raw_record.removesuffix(b"\n").removesuffix(b"\r")
@@ -785,12 +792,13 @@ class ObservationFeed:
                 + b"\0"
                 + raw_line
             ).hexdigest()
-            if event_key in self._seen_set:
+            if event_key in self._seen_set or event_key in pending:
                 duplicate_count += 1
                 continue
             if self._await_identity_sample(item, identity_index):
                 # Keep this row at the durable cursor. The next collection
                 # retries it with a fresh index before consuming newer rows.
+                waiting_for_identity = True
                 processed -= 1
                 consumed -= len(raw_record)
                 break
@@ -802,25 +810,36 @@ class ObservationFeed:
                 self._remember(event_key)
                 continue
             item["event_key"] = event_key
+            if item.get("observation_purpose") != "health_check":
+                pending[event_key] = item
+                continue
             try:
                 with self.store.locked():
-                    if self._key_index is None and item.get("observation_purpose") != "health_check":
-                        self._key_index = EventKeyIndex(self.store)
                     if self._key_index is not None:
                         self._key_index.sync()
                         if self._key_index.contains(event_key):
                             duplicate_count += 1
                             continue
-                    if item.get("observation_purpose") == "health_check":
-                        self._save_health_receipt(item)
-                    else:
-                        self.store.append(item)
-                        assert self._key_index is not None
-                        self._key_index.note_append(event_key)
+                    self._save_health_receipt(item)
             except (OSError, sqlite3.Error) as error:
                 raise self._storage_failure(error, "event_record", heartbeat) from error
             self._remember(event_key)
             accepted_count += 1
+
+        if pending:
+            try:
+                with self.store.locked():
+                    if self._key_index is None:
+                        self._key_index = EventKeyIndex(self.store)
+                    self._key_index.sync()
+                    new = [event for key, event in pending.items() if not self._key_index.contains(key)]
+                    self._key_index.append_records(new)
+            except (OSError, sqlite3.Error) as error:
+                raise self._storage_failure(error, "event_record", heartbeat) from error
+            for event in new:
+                self._remember(event["event_key"])
+            accepted_count += len(new)
+            duplicate_count += len(pending) - len(new)
 
         self._offset += consumed
         self._line_number += processed
@@ -842,7 +861,7 @@ class ObservationFeed:
             idle=False,
         )
         value["checkpoint_reset_reason"] = checkpoint_error
-        if processed < len(raw_lines):
+        if waiting_for_identity:
             value["waiting_for_identity_sample"] = True
         self._checkpoint_error = None
         return (

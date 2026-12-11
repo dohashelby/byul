@@ -8,6 +8,8 @@
 
 ## 1. 값 고정과 패키지 검증
 
+정책 묶음을 발급하는 운영자 단말과 Gateway 노드에서 Python 3.12 및 해당 버전의 `venv` 모듈을 준비한다. Debian·Ubuntu에서는 해당 Python 버전의 venv 패키지(`python3.12-venv`, 배포판 기본 Python이 3.12인 경우 `python3-venv`)를 설치한다. 양쪽에서 `python3.12 -m venv --help`와 임시 환경 생성을 확인한 뒤 설치를 진행한다.
+
 ```sh
 export RELEASE=/secure/byul-release
 export KUBECONFIG=/secure/customer.kubeconfig
@@ -57,7 +59,7 @@ export HUBBLE_SELECTOR='k8s-app=hubble-relay'
 export HUBBLE_SERVICE=hubble-relay
 test -f "$RELEASE/SHA256SUMS" && (cd "$RELEASE" && sha256sum -c SHA256SUMS)
 kubectl --context "$BYUL_CONTEXT" get nodes
-kubectl --context "$BYUL_CONTEXT" get pods -A | grep -E 'cilium|hubble|tetragon'
+sensor_pods=$(kubectl --context "$BYUL_CONTEXT" get pods -A) && printf '%s\n' "$sensor_pods" | grep -E 'cilium|hubble|tetragon'
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get pods -l "$ENGINE_SELECTOR" -o wide
 ```
 
@@ -82,7 +84,14 @@ sudo ctr --namespace k8s.io images ls
 
 ```sh
 export POLICY_FILE=/secure/approved-policy.json
-export POLICY_SHA256=$(sha256sum "$POLICY_FILE" | cut -d' ' -f1)
+export POLICY_SHA256=$(python3 - "$POLICY_FILE" <<'PYCODE'
+import hashlib, json, sys
+from pathlib import Path
+policy = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+canonical = json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+print(hashlib.sha256(canonical).hexdigest())
+PYCODE
+)
 export SERVER_VALUES_FILE=/secure/approved-server-values.json
 export INTENT_FILE=/secure/approved-intent.json
 export BUNDLE_ID=customer-approved-revision
@@ -106,9 +115,26 @@ PY
 
 ## 4. 노드 저장소와 인증 입력
 
-Gateway가 쓸 노드에서 승인 묶음을 배포한다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
+Gateway가 쓸 노드에서 승인 묶음을 배포한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID 10000)과 그룹 byul-observe(GID 10010)의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID 10010과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
 
 ```sh
+ssh "$GW_NODE_SSH" 'sudo sh -es' <<'RELAY_IDENTITY' || exit 1
+check_entry() {
+    by_number=$(getent "$1" "$2" || test "$?" -eq 2)
+    by_name=$(getent "$1" "$3" || test "$?" -eq 2)
+    test "$by_number" = "$by_name"
+}
+check_entry group 10000 byul-runtime
+check_entry group 10010 byul-observe
+check_entry passwd 10000 byul-runtime
+if id byul-runtime >/dev/null 2>&1; then
+    test "$(id -g byul-runtime)" = 10000
+    test "$(getent passwd byul-runtime | cut -d: -f7)" = /usr/sbin/nologin
+fi
+getent group byul-runtime >/dev/null || groupadd -g 10000 byul-runtime
+getent group byul-observe >/dev/null || groupadd -g 10010 byul-observe
+getent passwd byul-runtime >/dev/null || useradd -u 10000 -g 10000 -M -s /usr/sbin/nologin byul-runtime
+RELAY_IDENTITY
 ssh "$GW_NODE_SSH" "sudo install -d -o 10000 -g 10000 -m 0700 '$JOURNAL_ROOT'"
 ssh "$GW_NODE_SSH" "sudo install -d -o root -g 10000 -m 0750 '$BUNDLE_ROOT' '$BUNDLE_ROOT/$BUNDLE_ID'"
 ssh "$GW_NODE_SSH" "sudo install -d -o root -g 10010 -m 2750 '$OBS_ROOT'"
@@ -116,11 +142,16 @@ ssh "$GW_NODE_SSH" "sudo install -d -o 10000 -g 10000 -m 0750 '$CONTROL_MANAGEME
 scp "$APPROVED_ASSET_MANIFEST" "$GW_NODE_SSH:/tmp/byul-asset-manifest.json"
 ssh "$GW_NODE_SSH" "sudo install -o root -g 10000 -m 0640 /tmp/byul-asset-manifest.json '$CONTROL_APPROVED_ROOT/asset-manifest.json' && rm /tmp/byul-asset-manifest.json"
 ssh "$ENGINE_NODE_SSH" "test -d '$ENGINE_MANAGEMENT_ROOT' && test -d '$ENGINE_GPU_ROOT' && test -d '$ENGINE_AUDIT_ROOT' && test -d '$ENGINE_MODEL_ROOT'"
+ssh "$ENGINE_NODE_SSH" "sudo chgrp 10010 '$ENGINE_AUDIT_ROOT' && sudo chmod 2750 '$ENGINE_AUDIT_ROOT'"
 ssh "$ENGINE_NODE_SSH" "sudo install -d -o root -g 10010 -m 0750 '$ENGINE_CODE_ROOT'"
 tar -C "$RELEASE/runtime" -cf - . | ssh "$ENGINE_NODE_SSH" "sudo tar -C '$ENGINE_CODE_ROOT' -xf -"
 ssh "$ENGINE_NODE_SSH" "sudo chown -R root:10010 '$ENGINE_CODE_ROOT' && sudo chmod -R g+rX,o-rwx '$ENGINE_CODE_ROOT'"
 ssh "$GW_NODE_SSH" 'sudo install -d -m 0755 /opt/byul/runtime /etc/byul'
-tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo tar -C /opt/byul/runtime -xf -'
+tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo sh -ec "
+  tar --no-same-owner -C /opt/byul/runtime -xf -
+  chmod 0755 /opt/byul/runtime
+  chmod -R u=rwX,go=rX /opt/byul/runtime/src /opt/byul/runtime/tools
+"'
 WHEEL_NAME=serving_runtime-0.0.0.dev0-py3-none-any.whl
 BYUL_INSTALL_STAGE=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-install.XXXXXXXX')
 scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
@@ -134,25 +165,33 @@ ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
-ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json && cd '$BUNDLE_ROOT' && sudo ln -s '$BUNDLE_ID' current"
+ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json && sudo ln -s '$BUNDLE_ID' '$BUNDLE_ROOT/current'"
 kubectl --context "$BYUL_CONTEXT" create namespace "$BYUL_NAMESPACE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic serving-gateway-auth --from-file=auth.json="$AUTH_FILE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret tls serving-gateway-inference-tls --cert="$TLS_CRT" --key="$TLS_KEY" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 umask 077
 python3 - "$CACHE_SALT_FILE" <<'PY'
 import os,secrets,sys
-path=sys.argv[1]
-if not os.path.exists(path):
+from pathlib import Path
+path=Path(sys.argv[1])
+if not path.exists():
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,'wb') as out: out.write(secrets.token_bytes(32))
+    with os.fdopen(fd,'w',encoding='ascii') as out:
+        out.write(secrets.token_urlsafe(32))
+key=path.read_bytes()
+try:
+    key.decode('utf-8')
+except UnicodeDecodeError:
+    raise SystemExit('cache salt key must be UTF-8 text') from None
+if len(key)<32 or b'\x00' in key:
+    raise SystemExit('cache salt key requires at least 32 UTF-8 bytes and no NUL')
 PY
-test "$(wc -c < "$CACHE_SALT_FILE")" -ge 32
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic serving-gateway-cache-salt --from-file=cache_salt_key="$CACHE_SALT_FILE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 ```
 
 `OBS_ROOT`는 수집기 UID가 소유하고 GID 10010이 읽는 구조다. 위 생성 명령 뒤 수집기 설치 시 소유 UID를 지정하고 2750을 확인한다. 고객이 기존 PVC를 쓸 때는 `journal.existing_pvc`와 준비된 private `pvc_subpath`를 설정하고, hostPath 명령은 생략한다.
 
-Gateway는 기본으로 보관 기간과 용량을 적용한다. 먼저 보존할 실행·요청을 기존 `runtime-retention-hold/1.0` 형식으로 지정하고, 저널 폴더의 `retention-hold.json`에 저장한다. 고객 배포 입력의 `retention_hold`를 `true`로 설정하면 Gateway가 해당 파일을 읽는다. 감사 플러그인의 파일 회전은 `BYUL_AUDIT_MAX_BYTES`와 `BYUL_AUDIT_BACKUP_COUNT`로 설정한다. 기본은 파일당 32MiB, 보관본 세 개다.
+Gateway는 기본으로 보관 기간과 용량을 적용한다. 업그레이드에서는 기존 Gateway를 재시작하거나 저널을 정리하기 전에 보존 대상과 실제 저널 경로를 확인한다. 다음 절차로 hold 파일을 먼저 검증하고, 새 배포에서도 같은 파일을 참조하도록 설정한다. 현재 설정에서 hold가 비활성화되어 있으면 보관 정리를 일시 중지한 상태에서 새 설정을 적용하고, 설치 후 점검에서 hold 적용을 확인한 뒤 보관 정리를 재개한다. 먼저 보존할 실행·요청을 기존 `runtime-retention-hold/1.0` 형식으로 지정하고, 저널 폴더의 `retention-hold.json`에 저장한다. 고객 배포 입력의 `retention_hold`를 `true`로 설정하면 Gateway가 해당 파일을 읽는다. 감사 플러그인의 파일 회전은 `BYUL_AUDIT_MAX_BYTES`와 `BYUL_AUDIT_BACKUP_COUNT`로 설정한다. 기본은 파일당 32MiB, 보관본 세 개다.
 
 Gateway 배포 전에 승인된 목록을 저널 경로에 배치한다. 기존 보류 파일이 있으면 승인 목록과 대조하고 필요한 실행·요청을 모두 보존하는 판본을 검토한다. 아래 신규 설치 예시는 기존 파일을 발견하면 중단한다. PVC 환경은 준비된 private subpath 안에 같은 이름의 파일을 배치한다.
 
@@ -181,7 +220,7 @@ if [ "$ENGINE_KIND" = vllm ]; then
     --type strategic --patch-file /secure/customer-engine-audit.patch.yaml --dry-run=server -o json > /secure/engine-after-preview.json
   kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" patch deployment serving-engine \
     --type strategic --patch-file /secure/customer-engine-audit.patch.yaml
-  kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-engine --timeout=300s
+  kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-engine --timeout="${BYUL_ENGINE_ROLLOUT_TIMEOUT:-300s}"
 fi
 ```
 
@@ -232,31 +271,29 @@ PY
 python3 "$RELEASE/customer_split_full.py" "$CUSTOMER_JSON" "$SPLIT_JSON" > "$RENDERED"
 kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$RENDERED"
 kubectl --context "$BYUL_CONTEXT" apply -f "$RENDERED"
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway --timeout=180s
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status daemonset/byul-node-agent --timeout=180s
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway --timeout="${BYUL_GATEWAY_ROLLOUT_TIMEOUT:-180s}"
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status daemonset/byul-node-agent --timeout="${BYUL_NODE_AGENT_ROLLOUT_TIMEOUT:-180s}"
 ```
 
 `ENGINE_POD_PORT`는 엔진 Pod의 실제 수신 포트와 대조한다. 이 설정이 확인된 Pod 주소로 직접 전달하고 요청 기록에 `backend_pod`를 남긴다. Gateway readiness가 TCP만 확인하므로 이어서 `/api/status`의 묶음·대상·수집기 상태와 실제 정상 추론 요청을 확인해야 설치가 끝난다.
 
 ## 5-1. 고객 보호 정책 적용
 
-3단계에서 검증한 묶음으로 Cilium·Tetragon 정책의 적용 계획을 생성한다. 승인한 대상·라벨·규칙과 일치하면 같은 이름으로 적용한다. 기존 정책이 있는 환경은 적용 뒤 live spec을 승인 묶음의 렌더와 대조한다. API가 추가한 기본값은 같은 서버 dry-run의 결과로 비교한다.
+Gateway 노드에 설치된 `current` 묶음으로 Tetragon 관측 정책의 적용 계획을 생성한다. Gateway 노드의 승인 설치 자격 kubeconfig와 0600 토큰 환경 파일을 준비한다. 토큰 환경 파일은 역할별 `RUNTIME_VIEWER_TOKEN`과 `RUNTIME_INFERENCE_TOKEN`을 한 줄씩 담는다. Gateway 노드에서 활성 묶음을 읽어 3단계에서 검증한 묶음과 해시를 대조한다. 승인한 대상·라벨·규칙과 일치하면 같은 이름으로 적용한다. API가 추가한 기본값은 같은 서버 dry-run의 결과로 비교한다. 실행 뒤 데몬별 로드 상태를 최대 180초 동안 반복 확인한다. `BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS`로 1~180초를 지정할 수 있다. 결과 JSON에 정책·데몬 생성 시각, 해당 데몬의 최초 로드 관측과 안전 모드 확인 시각, 마지막 조회 상태를 남긴다. 전체 데몬이 같은 관측 모드를 확인해야 통과한다.
 
 ```sh
-/secure/byul-venv/bin/python -m serving_runtime enforce sync \
-  --bundle-dir "/secure/byul-issued/$BUNDLE_ID" --context "$BYUL_CONTEXT" \
-  --namespace "$BYUL_NAMESPACE" --components tetragon cilium --cilium-apply
-/secure/byul-venv/bin/python -m serving_runtime enforce sync \
-  --bundle-dir "/secure/byul-issued/$BUNDLE_ID" --context "$BYUL_CONTEXT" \
-  --namespace "$BYUL_NAMESPACE" --components tetragon cilium --cilium-apply --execute
+export INSTALLER_KUBECONFIG_ON_GATEWAY=/secure/approved-installer.kubeconfig
+export ENFORCE_TOKEN_ENV_ON_GATEWAY=/secure/approved-gateway-tokens.env
+ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
+  --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
+  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon"
+ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
+  --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
+  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon --execute"
 ```
 
-별도 엔진 관측자가 필요한 구성은 패키지의 `engine-management-observer.yaml`을 사용한다. TCP 8001 정책의 관측자와 엔진 라벨을 실설치와 대조한 뒤 같은 이름으로 적용한다.
-
-```sh
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" apply --dry-run=server -f "$RELEASE/engine-management-observer.yaml"
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" apply -f "$RELEASE/engine-management-observer.yaml"
-```
 
 ## 6. 엔진 노드 중계
 
@@ -291,26 +328,29 @@ ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   /opt/byul/runtime/.venv/bin/python /opt/byul/install_relay.py install --config /etc/byul/customer-relay.json"
 ```
 
-설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 자격 만료·에이전트 교체 때는 설치기를 다시 실행해 현재 에이전트와 새 자격을 연결한다.
+중계는 Gateway 노드의 승인된 서비스 UID·GID 10000과 보조 그룹 GID 10010으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 자격 만료·에이전트 교체 때는 설치기를 다시 실행해 현재 에이전트와 새 자격을 연결한다.
 
 ## 7. 센서 피드와 신원 수집
 
-먼저 현재 센서 Pod 이름을 고정해 최소 RBAC를 렌더·검토·적용하고 4시간짜리 CA 고정 kubeconfig를 발급한다. 센서 Pod가 교체되면 새 Pod 이름으로 RBAC를 다시 렌더·적용한다. 고객 namespace의 서비스 계정과 역할만 생성하며 Cilium·Tetragon 설치 자체는 건드리지 않는다.
+먼저 현재 센서 Pod 이름을 고정해 최소 RBAC를 렌더·검토·적용하고 4시간짜리 CA 고정 kubeconfig를 발급한다. 수집할 Tetragon 정책 이름은 앞에서 검증한 승인 묶음에서 생성해 적용된 정책과 대조한다. 센서 Pod가 교체되면 새 Pod 이름으로 RBAC를 다시 렌더·적용한다. 고객 namespace의 서비스 계정과 역할만 생성하며 Cilium·Tetragon 설치 자체는 건드리지 않는다.
 
 ```sh
 export COLLECTOR_RBAC=/secure/byul-collector-rbac.json
 python3 - "$RELEASE/collector_rbac.py" "$COLLECTOR_RBAC" <<'PY'
 import json, os, pathlib, subprocess, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+from collector_rbac import read_kubernetes
+
 def pods(selector):
-    raw=subprocess.check_output(['kubectl','--context',os.environ['BYUL_CONTEXT'],
-        '-n',os.environ['SENSOR_NAMESPACE'],'get','pods','-l',selector,'-o','json'], text=True)
+    raw=read_kubernetes(['kubectl','--context',os.environ['BYUL_CONTEXT'],
+        '-n',os.environ['SENSOR_NAMESPACE'],'get','pods','-l',selector,'-o','json']).stdout
     return [row['metadata']['name'] for row in json.loads(raw)['items']]
 cmd=['python3',sys.argv[1],'render','--namespace',os.environ['BYUL_NAMESPACE'],
      '--sensor-namespace',os.environ['SENSOR_NAMESPACE'],
      '--hubble-service',os.environ['HUBBLE_SERVICE']]
 for name in pods(os.environ['TETRAGON_SELECTOR']): cmd.extend(['--tetragon-pod',name])
 for name in pods(os.environ['HUBBLE_SELECTOR']): cmd.extend(['--hubble-pod',name])
-pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(cmd))
+pathlib.Path(sys.argv[2]).write_bytes(subprocess.check_output(cmd, timeout=30))
 PY
 kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$COLLECTOR_RBAC"
 kubectl --context "$BYUL_CONTEXT" apply -f "$COLLECTOR_RBAC"
@@ -319,12 +359,24 @@ chmod 0600 "$COLLECTOR_KUBECONFIG"
 KUBECONFIG="$COLLECTOR_KUBECONFIG" kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" auth can-i list pods
 ```
 
-수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12가 있어야 한다. 제품 Gateway UID 10000과 수집기 UID는 분리하고, 수집기만 GID 10010에 쓰기, Gateway는 GID 10010 읽기만 준다. 작업 시간이 토큰 수명에 가까우면 같은 범위로 새 토큰을 발급·재설치하고 예전 파일을 폐기한다.
+수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12를 수집기 계정이 실제로 실행할 수 있는 권한으로 설치한다. 공용 CLI 실행 파일에는 예를 들어 0755를 사용하고, 부모 디렉터리의 탐색 권한과 수집기 계정의 실행 경로에서 버전 명령이 성공하는지도 확인한다. 수집기 kubeconfig와 토큰 파일은 해당 계정 소유의 0600으로 유지한다. 제품 Gateway UID 10000과 수집기 UID는 분리하고, 수집기만 GID 10010에 쓰기, Gateway는 GID 10010 읽기만 준다. 작업 시간이 토큰 수명에 가까우면 같은 범위로 새 토큰을 발급·재설치하고 예전 파일을 폐기한다.
 
 ```sh
 export COLLECTOR_USER=byul-collector
 export COLLECTOR_UID=10011
-export TRACING_POLICIES=approved-tracing-policy  # 여러 개면 쉼표로 연결
+TRACING_POLICIES=$(PYTHONPATH="$RELEASE/runtime/src" python3 - "/secure/byul-issued/$BUNDLE_ID/intent.json" "$BYUL_NAMESPACE" <<'PYCODE'
+import sys
+from serving_runtime.enforcement.intent import load_intent
+from serving_runtime.enforcement.tetragon import render_observation_manifests
+intent = load_intent(sys.argv[1])
+if intent.namespace != sys.argv[2]:
+    raise SystemExit("승인 묶음의 namespace가 설치 대상과 다릅니다")
+policies = render_observation_manifests(intent)
+print(",".join(policy["metadata"]["name"] for policy in policies.values()))
+PYCODE
+)
+test -n "$TRACING_POLICIES"
+export TRACING_POLICIES
 ssh "$GW_NODE_SSH" "getent group 10010 >/dev/null || sudo groupadd -g 10010 byul-observe; id '$COLLECTOR_USER' >/dev/null 2>&1 || sudo useradd -u '$COLLECTOR_UID' -g 10010 -m -s /bin/bash '$COLLECTOR_USER'; sudo usermod -aG 10010 '$COLLECTOR_USER'; sudo chown '$COLLECTOR_USER':10010 '$OBS_ROOT'; sudo chmod 2750 '$OBS_ROOT'"
 ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-collector.kubeconfig' < "$COLLECTOR_KUBECONFIG"
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/customer-collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
@@ -340,48 +392,71 @@ Path(sys.argv[2]).write_text(json.dumps(cfg, indent=2)+'\n')
 PY
 ```
 
-Gateway가 기동한 뒤 현재 Pod와 운영 조회의 `observation_session_id`를 읽어 신원·시계 수집기를 연결한다. 조회 자격은 0600 `VIEWER_TOKEN_FILE`에서 읽으며 아래 명령은 값을 출력하지 않는다. Gateway 재기동 뒤에도 같은 절차로 새 Pod·세션을 반영한다.
+수집기 설정에 `"gateway_selector": "app=serving-gateway"`와 원하는 `identity_poll_seconds`(기본 2초, 허용 1~10초)를 넣는다. 수집기는 같은 namespace의 준비된 Gateway Pod 하나를 고르고, 현재 컨테이너 기동 로그에서 관측 세션을 읽는다. 새 Pod 또는 컨테이너가 준비되면 해당 세션으로 다시 결속한다. 기존 고객 설정의 고정 `gateway_pod`·`gateway_session`을 자동 결속으로 바꿀 때는 두 필드를 지우고 selector를 넣는다.
 
 ```sh
-export GATEWAY_POD=$(kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get pods -l app=serving-gateway -o jsonpath='{.items[0].metadata.name}')
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/serving-gateway 18080:8080 >/tmp/byul-port-forward.log 2>&1 &
-export BYUL_PORT_FORWARD_PID=$!
-export GATEWAY_SESSION=$(python3 - <<'PY'
-import json, os, pathlib, time, urllib.request
-token=pathlib.Path(os.environ['VIEWER_TOKEN_FILE']).read_text().strip()
-for attempt in range(20):
-    try:
-        req=urllib.request.Request('http://localhost:18080/api/status',
-                                   headers={'Authorization': 'Bearer '+token})
-        with urllib.request.urlopen(req, timeout=3) as response:
-            print(json.load(response)['observation_session_id'])
-        break
-    except OSError:
-        if attempt == 19:
-            raise
-        time.sleep(1)
-PY
-)
-kill "$BYUL_PORT_FORWARD_PID"
-python3 - /secure/customer-collector.json <<'PY'
-import json, os, pathlib, sys
-path=pathlib.Path(sys.argv[1]); data=json.loads(path.read_text())
-data.update(gateway_pod=os.environ['GATEWAY_POD'], gateway_session=os.environ['GATEWAY_SESSION'])
-path.write_text(json.dumps(data, indent=2)+'\n')
-PY
 ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secure/customer-collector.json
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
+## 7-1. 대상 수집 확인과 Cilium 정책 적용
+
+대상 Pod 수집이 준비된 뒤 Cilium과 Tetragon 정책을 대조한다. Cilium 적용 검증에는 현재 대상의 정상 추론이 포함된다. 새 설치에서는 대상 수집을 먼저 기동해야 Gateway가 지정 포트의 Ready 엔진 Pod에 요청을 전달할 수 있다.
+
+```sh
+ssh "$GW_NODE_SSH" "sudo env PYTHONPATH=/opt/byul:/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python - '$OBS_ROOT' '$BYUL_CONTEXT' '${BYUL_TARGET_COLLECTION_WAIT_SECONDS:-120}'" <<'PY'
+from datetime import datetime, timezone
+from pathlib import Path
+import sys, time
+from check_install import _read, ready_pods
+path = Path(sys.argv[1]) / 'target-pods.json'
+context = sys.argv[2]
+wait_seconds = int(sys.argv[3])
+if not 1 <= wait_seconds <= 600:
+    raise SystemExit('대상 Pod 수집 대기 시간은 1~600초')
+deadline = time.monotonic() + wait_seconds
+while time.monotonic() < deadline:
+    if ready_pods(_read(path), context, datetime.now(timezone.utc)):
+        break
+    time.sleep(min(2, max(0, deadline - time.monotonic())))
+else:
+    raise SystemExit('대상 Pod 수집 준비 시간 초과')
+PY
+```
+
+```sh
+export INSTALLER_KUBECONFIG_ON_GATEWAY=/secure/approved-installer.kubeconfig
+export ENFORCE_TOKEN_ENV_ON_GATEWAY=/secure/approved-gateway-tokens.env
+ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
+  --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
+  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon cilium --cilium-apply"
+ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
+  --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
+  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon cilium --cilium-apply --execute"
+```
+
+별도 엔진 관측자를 쓰는 구성은 Cilium의 Gateway→엔진 기본 정책을 적용하고 정상 추론을 확인한 뒤 관리 포트 정책을 추가한다. TCP 8001 정책의 관측자와 엔진 라벨을 실설치와 대조하고 `BYUL_ENABLE_ENGINE_MANAGEMENT_OBSERVER=1`을 지정한다. 관리 포트 정책은 엔진을 선택하는 인그레스 정책이므로 기본 허용 경로가 확인된 뒤 배치한다.
+
+```sh
+if [ "${BYUL_ENABLE_ENGINE_MANAGEMENT_OBSERVER:-0}" = 1 ]; then
+  kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" apply --dry-run=server -f "$RELEASE/engine-management-observer.yaml"
+  kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" apply -f "$RELEASE/engine-management-observer.yaml"
+fi
+```
+
+## 7-2. 설치 후 점검과 원복
+
 Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백, 보관 수집기의 hold 적용 상태를 함께 확인한다.
 
-`gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 실패 중에는 설치 인수를 보류한다.
+`gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 연결 실패, 일시 HTTP 오류와 아직 준비되지 않은 수집 상태는 같은 요청 ID로 최대 45초 확인한다. `BYUL_INSTALL_CHECK_WAIT_SECONDS`로 조절한다. 확인 중 정상으로 바뀐 뒤의 상태만 합격으로 기록하며, 자격·응답 형식 오류에서는 즉시 설치 인수를 보류한다.
 
 ```sh
 sudo /opt/byul/runtime/.venv/bin/python /opt/byul/check_install.py --gateway-url http://localhost:18080 \
   --gateway-token-file "$VIEWER_TOKEN_FILE" --observation-dir "$OBS_ROOT" \
   --context "$BYUL_CONTEXT" --relay-state "$CONTROL_RELAY_STATE_ROOT/relay-state.json" \
-  --receipt-request-id "$CANARY_REQUEST_ID"
+  --receipt-request-id "$CANARY_REQUEST_ID" --wait-seconds "${BYUL_INSTALL_CHECK_WAIT_SECONDS:-45}"
 ```
 
 수집기를 제거할 때 제한 kubeconfig와 RBAC를 회수한다.

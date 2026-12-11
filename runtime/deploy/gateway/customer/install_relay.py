@@ -4,15 +4,18 @@
 import argparse
 from contextlib import redirect_stdout
 from io import StringIO
+import grp
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 
-from collector_rbac import issue, relay_binding
+from collector_rbac import issue, read_kubernetes, relay_binding
 
 
 MARK = "# managed-by: byul-customer-relay/1\n"
@@ -64,7 +67,21 @@ def render(cfg):
             "NoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")
 
 
+def verify_relay_identity():
+    try:
+        user = pwd.getpwuid(10000)
+        groups = grp.getgrgid(10000), grp.getgrgid(10010)
+    except KeyError as error:
+        raise PermissionError("reserved BYUL relay user or group is missing") from error
+    if (
+        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", 10000, "/usr/sbin/nologin")
+        or tuple(group.gr_name for group in groups) != ("byul-runtime", "byul-observe")
+    ):
+        raise PermissionError("relay identity conflicts with the reserved BYUL user or group")
+
+
 def provision_credential(cfg):
+    verify_relay_identity()
     path = Path(cfg["kubeconfig"])
     if path.exists() or path.is_symlink():
         info = path.lstat()
@@ -73,19 +90,25 @@ def provision_credential(cfg):
 
     context, namespace = cfg["context"], cfg["namespace"]
     kubectl = ["kubectl", "--context", context, "-n", namespace]
-    result = subprocess.run(
-        [*kubectl, "get", "pods", "-l", "app=byul-node-agent",
-         "--field-selector", f"spec.nodeName={cfg['engine_node']}", "-o", "json"],
-        check=True, capture_output=True, text=True, timeout=30,
-    )
-    ready = [
-        pod["metadata"]["name"] for pod in json.loads(result.stdout)["items"]
-        if pod["spec"]["nodeName"] == cfg["engine_node"] and pod["status"]["phase"] == "Running"
-        and not pod["metadata"].get("deletionTimestamp")
-        and any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
-    ]
-    if len(ready) != 1:
-        raise ValueError("expected exactly one ready engine-node agent")
+    deadline = time.monotonic() + 30
+    while True:
+        result = read_kubernetes(
+            [*kubectl, "get", "pods", "-l", "app=byul-node-agent",
+             "--field-selector", f"spec.nodeName={cfg['engine_node']}", "-o", "json"],
+            deadline=deadline,
+        )
+        ready = [
+            pod["metadata"]["name"] for pod in json.loads(result.stdout)["items"]
+            if pod["spec"]["nodeName"] == cfg["engine_node"] and pod["status"]["phase"] == "Running"
+            and not pod["metadata"].get("deletionTimestamp")
+            and any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
+        ]
+        if len(ready) == 1:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("expected exactly one ready engine-node agent")
+        time.sleep(min(1, remaining / 2))
     args = argparse.Namespace(namespace=namespace, service_account="byul-relay", agent_pod=ready, context=context)
     manifest = json.dumps(relay_binding(args))
     for options in (["--dry-run=server"], []):
@@ -97,17 +120,16 @@ def provision_credential(cfg):
         with redirect_stdout(StringIO()):
             issue(args)
         relay_kubectl = [*kubectl, "--kubeconfig", str(args.output)]
-        listing = subprocess.run([*relay_kubectl, "get", "pods", "-o", "json"],
-                                 capture_output=True, text=True, timeout=30, check=True)
+        listing = read_kubernetes([*relay_kubectl, "get", "pods", "-o", "json"])
         pod_names = {pod["metadata"]["name"] for pod in json.loads(listing.stdout)["items"]}
         if ready[0] not in pod_names:
             raise PermissionError("the selected relay Pod changed during installation")
         permissions = [(f"pods/{ready[0]}", "yes"), ("pods", "no")]
         permissions.extend((f"pods/{name}", "no") for name in sorted(pod_names - {ready[0]}))
         for resource, expected in permissions:
-            permission = subprocess.run(
+            permission = read_kubernetes(
                 [*relay_kubectl, "auth", "can-i", "create", resource, "--subresource=exec"],
-                capture_output=True, text=True, timeout=30, check=False,
+                check=False,
             )
             if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):
                 raise PermissionError("relay credential does not match the named Pod authorization")

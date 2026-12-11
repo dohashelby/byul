@@ -42,6 +42,7 @@ class IncidentQuery:
         index = load_incident_clock_index(
             self.observation_records, start_dt=start, end_dt=end, session=scope[1] if scope else None,
             snapshot_path=self.clock_snapshot, context=self.clock_context,
+            require_observation_index=options.require_observation_index,
         )
         return query_stage_latency_window(
             self.gateway_records, self.engine_audit, start_at=start_at, end_at=end_at,

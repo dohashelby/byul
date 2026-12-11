@@ -16,6 +16,7 @@ from serving_runtime.common.request_ids import sglang_rid_from_gateway_final
 from serving_runtime.observation.audit_time_index import AUDIT_TIME_FIELDS, overlap_ranges
 from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit_drop_coverage
 from serving_runtime.config.config import MVPConfig
+from serving_runtime.observation.observation_time_index import database_path, indexed_window
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
 
 
@@ -29,6 +30,7 @@ DEFAULT_GATEWAY_MARGIN_S = float(MVPConfig.request_deadline_s)
 class WindowReadOptions:
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES
     gateway_margin_s: float | None = None
+    require_observation_index: bool = False
 
 
 def _positive_finite_float(value: Any) -> float | None:
@@ -494,14 +496,13 @@ def read_gateway_window(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read Gateway JSONL records for [start_dt, end_dt] without a fixed 4096-line tail cap."""
     resolved_margin = resolve_gateway_margin_s(request_deadline_s=margin_s)
-    return read_jsonl_window(
+    return _read_jsonl_window(
         gateway_records_path,
         start_dt=start_dt,
         end_dt=end_dt,
         time_fields=_GATEWAY_TIME_FIELDS,
         margin_s=resolved_margin,
-        max_read_bytes=max_read_bytes,
-        block_size=block_size,
+        budget=_ScanBudget(max_read_bytes, block_size, stop_at_lower_bound=False),
         row_filter=row_filter,
     )
 
@@ -514,8 +515,31 @@ def read_observation_window(
     margin_s: float = 60.0,
     max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
     block_size: int = DEFAULT_BLOCK_SIZE,
+    require_index: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read observation (Tetragon / runtime) JSONL records for [start_dt, end_dt]."""
+    path = Path(observation_path)
+    if require_index or database_path(path).exists():
+        rows, coverage = [], None
+        streams = _discover_streams(path)
+        for member in [item for stream in streams for item in reversed(stream)] or [path]:
+            remaining = max_read_bytes - (coverage["bytes_read"] if coverage else 0)
+            events, current = indexed_window(
+                member, start_dt - timedelta(seconds=margin_s), end_dt + timedelta(seconds=margin_s), remaining,
+            )
+            rows.extend(events)
+            if coverage is None:
+                coverage = current | {"max_read_bytes": max_read_bytes}
+            else:
+                for key in ("bytes_read", "read_errors", "corrupt_lines", "files_read", "record_count"):
+                    coverage[key] += current[key]
+                for key in ("truncated", "byte_limit_hit"):
+                    coverage[key] |= current[key]
+                if current["index_state"] != "ready":
+                    coverage["index_state"] = current["index_state"]
+        if streams != _discover_streams(path):
+            coverage.update(truncated=True, index_state="stale")
+        return rows, coverage
     return read_jsonl_window(
         observation_path,
         start_dt=start_dt,

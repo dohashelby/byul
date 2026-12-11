@@ -127,6 +127,58 @@ class SyncTests(unittest.TestCase):
         self.gateway.assert_called_once_with(False)
         self.assertEqual([s["stage"] for s in result["steps"]], ["validation", "render", "dry-run", "apply", "verify"])
 
+    def test_verifies_after_delayed_load_and_keeps_each_daemon_observation(self):
+        elapsed = [0]
+        ticks = 0
+
+        def daemons(names, deadline):
+            nonlocal ticks
+            ticks += 1
+            self.assertEqual(deadline, 180)
+            second_mode = "monitor" if ticks > 11 else None
+            def row(pod, mode):
+                return {"pod": pod, "pod_uid": pod, "daemon_created_at": "created",
+                        "observed_at": str(ticks), "state": "enabled" if mode else "pending", "mode": mode}
+            return {name: (second_mode, [row("first", "monitor"), row("second", second_mode)]) for name in names}
+
+        with patch("serving_runtime.enforcement.sync.time.monotonic", side_effect=lambda: elapsed[0]), patch(
+            "serving_runtime.enforcement.sync.time.sleep",
+            side_effect=lambda duration: elapsed.__setitem__(0, elapsed[0] + duration),
+        ):
+            report = self.sync(execute=True, read_daemons=daemons, include_daemon_evidence=True)
+        self.assertEqual(report["state"], "succeeded")
+        self.assertEqual(ticks, 12)
+        evidence = report["policies"][0]["daemon_observations"]
+        self.assertEqual([item["load_first_observed_at"] for item in evidence], ["1", "12"])
+        self.assertEqual([item["mode_first_confirmed_at"] for item in evidence], ["1", "12"])
+        self.assertEqual(len(self.cluster.mutations), len(self.manifests()))
+
+    def test_retries_unchanged_pending_policy_before_any_mutation(self):
+        policy = self.manifests()[0]
+        self.cluster.put("tetragon", policy)
+        self.cluster.modes[policy["metadata"]["name"]] = None
+        ticks = 0
+
+        def daemons(names, deadline):
+            nonlocal ticks
+            ticks += 1
+            if ticks <= 2:
+                self.assertFalse(self.cluster.mutations)
+            mode = "monitor" if ticks > 1 else None
+            return {name: (mode, [{"pod": "agent", "pod_uid": "agent", "observed_at": str(ticks),
+                                    "state": "enabled" if mode else "pending", "mode": mode}]) for name in names}
+
+        with patch("serving_runtime.enforcement.sync.time.sleep"):
+            preflight = self.sync(execute=False, read_daemons=daemons, include_daemon_evidence=True)
+            self.assertEqual(preflight["state"], "checked")
+            self.assertEqual(preflight["policies"][0]["daemon_observations"][0]["load_first_observed_at"], "2")
+            self.assertFalse(self.cluster.mutations)
+            ticks = 0
+            report = self.sync(execute=True, read_daemons=daemons, include_daemon_evidence=True)
+        self.assertEqual(report["state"], "succeeded")
+        self.assertEqual(report["policies"][0]["action"], "unchanged")
+        self.assertEqual(report["policies"][0]["daemon_observations"][0]["load_first_observed_at"], "2")
+
     def test_dry_run_never_mutates_even_with_cilium_opt_in(self):
         result = self.sync(components=["tetragon", "cilium"], cilium_apply=True)
         self.assertEqual((result["state"], result["code"]), ("checked", "DRY_RUN"))
@@ -289,6 +341,7 @@ class AgentSyncTests(unittest.TestCase):
     def test_agent_runs_shared_dry_run(self):
         cluster = Cluster()
         self.agent.run, self.agent.sync_mode = cluster.run, cluster.mode
+        self.agent.sync_modes = lambda names, deadline: {name: (cluster.mode(name), []) for name in names}
         result = self.agent.process(self.op)
         self.assertEqual((result["state"], result["code"]), ("checked", "DRY_RUN"), result)
         self.assertEqual(len(result["policies"]), len(render_observation_manifests(self.intent)))
@@ -301,6 +354,7 @@ class AgentSyncTests(unittest.TestCase):
         self.agent.config = replace(self.agent.config, execute=True)
         cluster = Cluster()
         self.agent.run, self.agent.sync_mode = cluster.run, cluster.mode
+        self.agent.sync_modes = lambda names, deadline: {name: (cluster.mode(name), []) for name in names}
         self.agent.sync_gateway = Mock()
         result = self.agent.process(self.op)
         self.assertEqual((result["state"], result["code"]), ("succeeded", "OK"), result)

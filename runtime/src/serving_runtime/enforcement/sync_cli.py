@@ -1,16 +1,20 @@
 """Local entry point using the same verified-current boundary and sync engine."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
 from ..operations.agent import Agent, Config, ID, Rejected, locked
-from .sync import SyncFailure, sync
+from .sync import SyncFailure, TETRAGON_LOAD_MAX_SECONDS, sync
 
 
 def main(args):
     report = {"state": "failed", "code": "VALIDATION_FAILED", "dry_run": not args.execute}
     try:
+        load_timeout = int(os.environ.get("BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS", TETRAGON_LOAD_MAX_SECONDS))
+        if not 1 <= load_timeout <= TETRAGON_LOAD_MAX_SECONDS:
+            raise ValueError("invalid Tetragon load timeout")
         agent = Agent(
             None,
             Config(
@@ -50,6 +54,9 @@ def main(args):
                 namespace=args.namespace,
                 run=agent.run,
                 read_mode=agent.sync_mode,
+                read_daemons=agent.sync_modes,
+                include_daemon_evidence=True,
+                tetragon_load_timeout=load_timeout,
                 verify_gateway=verify,
                 components=args.components,
                 cilium_apply=args.cilium_apply,

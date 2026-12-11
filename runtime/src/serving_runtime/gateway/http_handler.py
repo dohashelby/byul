@@ -473,7 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.dependencies.observations.query(filters)
-            payload["observations"] = self.dependencies.queries.attribute_observations(payload["observations"])
+            payload["observations"] = self.dependencies.queries.attribute_observations(
+                payload["observations"],
+                coverage={**(payload.get("window") or {}), "corrupt_lines": payload.get("corrupt_lines", 0)},
+            )
         except ValueError as error:
             self._send_query_error(400, "INVALID_QUERY", str(error))
             return

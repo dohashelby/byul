@@ -31,7 +31,7 @@ NONCUSTOMER_TOOLS = {
     "runtime/tools/trial_cli.py",
 }
 ROOT_SOURCES = (
-    "INSTALL.md",
+    "INSTALL.md", "render_engine_audit_patch.py",
     "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 
@@ -72,6 +72,7 @@ def overlay_sources(source, output):
             _copy(source / path, output / path)
     for path in EXTRA:
         _copy(source / path, output / path)
+    _copy(source / "runtime/deploy/gpu-lab-split/engine-audit.patch.yaml", output / "engine-audit.patch.yaml")
     for name in ROOT_SOURCES:
         _copy(source / TOOLS / name, output / name)
 

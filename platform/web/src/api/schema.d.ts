@@ -3996,6 +3996,7 @@ export interface components {
         RuntimeStatus_metrics_detail: {
             /** @constant */
             kind: "metrics";
+            kv_cache_usage_percent?: number;
             fields: {
                 name: string;
                 state: string;

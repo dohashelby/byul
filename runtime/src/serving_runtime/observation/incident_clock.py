@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from serving_runtime.enforcement.attribution import (
-    CLOCK_MAX_DRIFT_PPM, resolve_clock_sample, timestamp,
+    CLOCK_MAX_DRIFT_PPM, qualified_direct_clock_sample, resolve_clock_sample, timestamp,
 )
 from serving_runtime.enforcement.clock_history import clock_evidence_for_session, read_clock_snapshot
 from serving_runtime.observation.window_reader import read_observation_window
@@ -59,22 +59,34 @@ def load_incident_clock_index(
     session: str | None,
     snapshot_path: str | Path | None = None,
     context: str | None = None,
+    require_observation_index: bool = False,
 ) -> dict:
+    snapshot = {}
     if snapshot_path is not None:
         if not context:
             raise ValueError("--clock-context is required with --clock-snapshot")
-        return read_clock_snapshot(snapshot_path, context=context, archived=True)
+        snapshot = read_clock_snapshot(snapshot_path, context=context, archived=True)
     if not session or observation_path is None:
-        return {}
-    rows, _ = read_observation_window(
+        return snapshot
+    rows, coverage = read_observation_window(
         observation_path, start_dt=start_dt, end_dt=end_dt, margin_s=60, max_read_bytes=8 * 1024 * 1024,
+        require_index=require_observation_index,
     )
-    samples = {}
+    if coverage.get("truncated") or coverage.get("read_errors") or coverage.get("corrupt_lines"):
+        return {} if require_observation_index else snapshot
+    selected = clock_evidence_for_session(snapshot, session)
+    samples = {
+        sample["evidence_sha256"]: sample
+        for sample in selected.get("clock_samples", ())
+        if qualified_direct_clock_sample(sample)
+        and sample.get("gateway_observation_session_id") == session
+    }
     for row in rows:
         identity = row.get("identity")
         sample = identity.get("clock_sample") if isinstance(identity, dict) else row.get("clock_sample")
-        if (isinstance(sample, dict) and sample.get("gateway_observation_session_id") == session
-                and isinstance(sample.get("evidence_sha256"), str)):
+        if (qualified_direct_clock_sample(sample)
+                and (not require_observation_index or isinstance(sample.get("measurement"), dict))
+                and sample.get("gateway_observation_session_id") == session):
             samples.setdefault(sample["evidence_sha256"], sample)
     return {"clock_samples": list(samples.values())}
 
@@ -130,36 +142,40 @@ def resolve_incident_clock_window(
         if (instant := timestamp(row.get(field))) is not None
     }
     walls = sorted(boundaries)
-    anchors = boundaries | {lo + (hi - lo) / 2 for lo, hi in zip(walls, walls[1:])}
     segments = []
-    offsets = []
-    derivations = set()
-    for anchor in sorted(anchors):
+    spans = zip(walls, walls[1:]) if len(walls) != 1 else [(walls[0], walls[0])]
+    for first, last in spans:
+        anchor = first + (last - first) / 2
         sample, resolution = resolve_clock_sample(index, node=node, at=anchor, session=session)
         if sample is None:
             continue
-        first, last = (timestamp(sample[field]) for field in ("valid_from", "valid_until"))
         derivation = resolution["derivation"]
         lower, upper = sample["offset_lower_ms"], sample["offset_upper_ms"]
         if derivation == "bridged":
-            # The point estimate uses the drift to its anchor. Bound the
-            # entire segment too, so a stage near either edge is covered.
+            # Widen the bound from its anchor to either end of this part.
             drift = int((last - first).total_seconds() * CLOCK_MAX_DRIFT_PPM / 1000) + 1
             lower, upper = lower - drift, upper + drift
-        left, right = first + timedelta(milliseconds=lower), last + timedelta(milliseconds=upper)
-        if left <= end and start <= right:
-            segments.append((left, right))
-            offsets.append((lower, upper))
-            derivations.add(derivation)
-    covered_until = start
-    for left, right in sorted(segments):
-        if left > covered_until:
-            break
-        covered_until = max(covered_until, right)
-        if covered_until >= end:
-            return IncidentClockWindow(
-                min(low for low, _ in offsets), max(high for _, high in offsets), tuple(sorted(derivations)),
+        if first + timedelta(milliseconds=lower) <= end and start <= last + timedelta(milliseconds=upper):
+            segments.append((first, last, lower, upper, derivation))
+    components = []
+    for left, right, lower, upper, derivation in sorted(segments):
+        if not components or components[-1][1] < left:
+            components.append((left, right, lower, upper, {derivation}))
+        else:
+            first, last, low, high, derivations = components[-1]
+            components[-1] = (
+                first, max(last, right), min(low, lower), max(high, upper), derivations | {derivation},
             )
+    if len(components) != 1:
+        return None
+    first, last, low, high, derivations = components[0]
+    # Every possible engine instant for the Gateway window must be covered.
+    if first + timedelta(milliseconds=high) <= start and end <= last + timedelta(milliseconds=low):
+        window = IncidentClockWindow(low, high, tuple(sorted(derivations)))
+        left, right = window.engine_bounds(start, end)
+        if all(resolve_clock_sample(index, node=node, at=edge, session=session)[0] is not None
+               for edge in walls if left <= edge <= right):
+            return window
     return None
 
 

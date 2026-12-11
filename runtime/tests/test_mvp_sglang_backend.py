@@ -362,6 +362,7 @@ class SglangRelayPayloadTests(unittest.TestCase):
         gateway = SimpleNamespace(
             address=("127.0.0.1", 18080),
             inference_address=None,
+            observation_session_id="a" * 32,
             backend=SimpleNamespace(base_url="http://127.0.0.1:30000", kind="sglang"),
         )
         gateway.stop = lambda: None

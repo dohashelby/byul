@@ -114,7 +114,8 @@ def oci_digests(path: Path) -> dict[str, object]:
             member = image.getmember(name)
             if not member.isfile() or hashlib.sha256(image.extractfile(member).read()).hexdigest() != name.rsplit("/", 1)[-1]:
                 raise ValueError("OCI blob digest mismatch: " + name)
-        outer = json.load(image.extractfile("index.json"))
+        outer_bytes = image.extractfile("index.json").read()
+        outer = json.loads(outer_bytes)
         if len(outer.get("manifests", [])) != 1:
             raise ValueError("OCI archive must contain one tagged image")
 
@@ -127,21 +128,34 @@ def oci_digests(path: Path) -> dict[str, object]:
                 raise ValueError("OCI descriptor size mismatch: " + name)
             return json.loads(raw) if parse_json else raw
 
-        index_descriptor = outer["manifests"][0]
-        inner = read_descriptor(index_descriptor)
-        amd64 = [item for item in inner.get("manifests", [])
-                 if item.get("platform") == {"os": "linux", "architecture": "amd64"}]
-        if len(amd64) != 1:
-            raise ValueError("OCI archive must have exactly one linux/amd64 manifest")
-        manifest = read_descriptor(amd64[0])
+        tagged_descriptor = outer["manifests"][0]
+        tagged = read_descriptor(tagged_descriptor)
+        if "manifests" in tagged:
+            amd64 = [
+                item for item in tagged["manifests"]
+                if item.get("platform", {}).get("os") == "linux"
+                and item.get("platform", {}).get("architecture") == "amd64"
+            ]
+            if len(amd64) != 1:
+                raise ValueError("OCI archive must have exactly one linux/amd64 manifest")
+            manifest_descriptor = amd64[0]
+            manifest = read_descriptor(manifest_descriptor)
+            index_digest = tagged_descriptor["digest"]
+        else:
+            # Docker can put a single image manifest directly in index.json.
+            manifest_descriptor = tagged_descriptor
+            manifest = tagged
+            index_digest = "sha256:" + hashlib.sha256(outer_bytes).hexdigest()
+        if not isinstance(manifest.get("config"), dict) or not manifest.get("layers"):
+            raise ValueError("OCI image manifest has no config or layers")
         config = read_descriptor(manifest["config"])
         if config.get("os") != "linux" or config.get("architecture") != "amd64":
             raise ValueError("OCI image config architecture mismatch")
         for layer in manifest["layers"]:
             read_descriptor(layer, parse_json=False)
         return {
-            "oci_index_digest": index_descriptor["digest"],
-            "amd64_manifest_digest": amd64[0]["digest"],
+            "oci_index_digest": index_digest,
+            "amd64_manifest_digest": manifest_descriptor["digest"],
             "config_digest": manifest["config"]["digest"],
             "oci_blobs_verified": len(blobs),
             "amd64_layers_verified": len(manifest["layers"]),

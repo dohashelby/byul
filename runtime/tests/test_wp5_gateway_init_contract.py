@@ -440,7 +440,9 @@ def test_wp5_gateway_init_contract(case, tmp_path):
         if name == "Relay":
             kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}}
         if name == "QueryService":
-            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}}
+            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": 300.0}
+        if name == "EngineHealthEvents":
+            kwargs = {**kwargs, "maintain_time_index": True}
         calls.append([name, args, kwargs])
     assert observe(tmp_path / "case", CASES[case]) == {**expected, "attributes": attributes, "calls": calls}
 

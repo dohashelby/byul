@@ -319,9 +319,9 @@ def test_gateway_and_cli_read_sglang_audit_rid_without_normal_false_match(tmp_pa
         "identity": {"state": "confirmed", "pod_uid": "pod-sglang", "node": "gpu-1",
                      "clock_sample": {"schema_version": "runtime-node-clock-sample/1.0", "node": "gpu-1",
                                       "gateway_observation_session_id": session, "evidence_sha256": "f" * 64,
-                                      "valid_from": (at - timedelta(seconds=3)).isoformat(),
+                                      "valid_from": (at - timedelta(seconds=4)).isoformat(),
                                       "sampled_at": at.isoformat(),
-                                      "valid_until": (at + timedelta(seconds=3)).isoformat(),
+                                      "valid_until": (at + timedelta(seconds=4)).isoformat(),
                                       "offset_lower_ms": -20, "offset_upper_ms": 20}},
     }
     JsonlStore(tmp_path / "observations.jsonl").append(event)

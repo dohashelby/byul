@@ -45,9 +45,11 @@ class QueryService:
         observation_store: JsonlStore | None = None,
         late_clock: Callable | None = None,
         engine_audit_path: str | None = None,
+        gateway_margin_s: float | None = None,
     ) -> None:
         self._late_clock = late_clock
         self._engine_audit_path = engine_audit_path
+        self._gateway_margin_s = gateway_margin_s
         self._engine_log_lookup = engine_log_lookup
         self._gateway_store = gateway_store
         self._engine_store = engine_store
@@ -265,12 +267,15 @@ class QueryService:
             }
         return payload
 
-    def attribute_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def attribute_observations(self, observations: list[dict[str, Any]], *, coverage=None) -> list[dict[str, Any]]:
         return project_request_attribution(
             observations,
             self._gateway_store,
             late_clock=self._late_clock,
             engine_audit_path=self._engine_audit_path,
+            observation_coverage=coverage,
+            observation_store=self._observation_store,
+            gateway_margin_s=self._gateway_margin_s,
         )
 
     def _external_request_evidence(
@@ -465,6 +470,7 @@ class QueryService:
                                 self._gateway_store,
                                 late_clock=self._late_clock,
                                 engine_audit_path=self._engine_audit_path,
+                                gateway_margin_s=self._gateway_margin_s,
                             ),
                         }
                         if self._observation_store is not None

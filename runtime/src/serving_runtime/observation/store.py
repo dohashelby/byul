@@ -5,6 +5,7 @@ import os
 import stat
 from collections import deque
 from contextlib import contextmanager
+from itertools import chain
 from pathlib import Path
 import threading
 from typing import Any, Collection
@@ -63,7 +64,7 @@ class JsonlStore:
         self._allowed_reader_gids = frozenset(allowed_reader_gids)
 
     @contextmanager
-    def _open(self, flags: int, *, create: bool = False):
+    def _open(self, flags: int, *, create: bool = False, buffering: int = -1):
         """Pin the containing directory and reject unsafe existing files.
 
         Existing directories and files are never chmod'ed. Shared read access
@@ -108,7 +109,7 @@ class JsonlStore:
                 raise OSError("record file disappeared after opening") from None
             if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
                 raise PermissionError(f"{self.path.name}: record file changed while opening")
-            with os.fdopen(descriptor, "ab" if flags & os.O_APPEND else "rb") as stream:
+            with os.fdopen(descriptor, "ab" if flags & os.O_APPEND else "rb", buffering=buffering) as stream:
                 descriptor = -1
                 yield stream
         finally:
@@ -128,12 +129,28 @@ class JsonlStore:
             pass
 
     def append(self, record: dict[str, Any]) -> None:
-        encoded = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
-        with self._lock:
-            with self._open(os.O_WRONLY | os.O_APPEND, create=True) as output:
-                output.write(encoded)
-                output.flush()
-                os.fsync(output.fileno())
+        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True) as output:
+            output.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+
+    def append_batch(self, records: list[dict[str, Any]]) -> None:
+        if not records:
+            return
+        data = [(json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8") for record in records]
+        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
+            fd = output.fileno()
+            start = os.fstat(fd).st_size
+            try:
+                for row in data:
+                    if output.write(row) != len(row):
+                        raise OSError("short journal write")
+                os.fsync(fd)
+            except OSError:
+                # Keep the old cursor and journal boundary aligned on retry.
+                os.ftruncate(fd, start)
+                os.fsync(fd)
+                raise
 
     def read_all(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         records: list[dict[str, Any]] = []
@@ -404,19 +421,28 @@ class JsonlStore:
         rows.reverse()
         return rows, corrupt[:20], limited
 
-    def remove_lines(self, line_numbers: Collection[int], *, select=None) -> tuple[int, int]:
+    def remove_lines(self, line_numbers: Collection[int], *, select=None, ordered=False) -> tuple[int, int]:
         """Rewrite the file without the given 1-based lines; return (kept, removed).
 
         Lines appended after the caller chose ``line_numbers`` are kept, because
         existing line numbers do not move when new lines are appended.
         """
 
-        drop = set(line_numbers)
         with self._lock:
-            if select is not None:
-                drop = set(select(drop))
-            if not drop:
-                return -1, 0
+            if ordered:
+                selected = iter(select(line_numbers) if select is not None else line_numbers)
+                first = next(selected, None)
+                if first is None:
+                    return -1, 0
+                drop = chain((first,), selected)
+                pending = next(drop, None)
+            else:
+                drop = set(line_numbers)
+                if select is not None:
+                    drop = set(select(drop))
+                if not drop:
+                    return -1, 0
+                pending = None
             temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid4().hex}.tmp")
             kept = removed = 0
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -429,7 +455,13 @@ class JsonlStore:
                         os.fchown(output.fileno(), -1, original.st_gid)
                     os.fchmod(output.fileno(), stat.S_IMODE(original.st_mode))
                     for line_number, raw_line in enumerate(source, start=1):
-                        if line_number in drop:
+                        if ordered:
+                            remove = line_number == pending
+                            if remove:
+                                pending = next(drop, None)
+                        else:
+                            remove = line_number in drop
+                        if remove:
                             removed += 1
                             continue
                         output.write(raw_line)

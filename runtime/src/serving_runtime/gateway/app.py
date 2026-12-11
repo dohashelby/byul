@@ -267,7 +267,7 @@ class GatewayApp:
         root = Path(config.data_dir)
         source = IncidentQuery(
             root / "gateway_records.jsonl", config.engine_audit_dir, root / "observations.jsonl",
-            WindowReadOptions(gateway_margin_s=config.request_deadline_s),
+            WindowReadOptions(gateway_margin_s=config.request_deadline_s, require_observation_index=True),
             config.tetragon_identities_path, self._tetragon_context,
         )
         if kind == "attribute":
@@ -301,6 +301,7 @@ class GatewayApp:
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
             observation_store=self._observations.store,
+            gateway_margin_s=config.request_deadline_s,
             **({"engine_audit_path": config.engine_audit_dir} if config.engine_audit_dir else {}),
             **(
                 {
@@ -370,6 +371,7 @@ class GatewayApp:
                 "target": self._target_record_context(),
                 "policy_bundle": copy.deepcopy(self._policy_bundle),
             },
+            maintain_time_index=True,
         )
 
     def _init_collectors(self, config):
@@ -1337,6 +1339,7 @@ def run(config: MVPConfig) -> None:
             print(f"External {backend_name} backend: {gateway.backend.base_url}", flush=True)
         print(f"Data directory: {data_dir}", flush=True)
         print(f"Query API: {gateway_url}/api/ (화면: byul platform, RUNTIME_BASE_URL={gateway_url})", flush=True)
+        print(f"BYUL_CLOCK_SESSION {gateway.observation_session_id}", flush=True)
         try:
             threading.Event().wait()
         except KeyboardInterrupt:

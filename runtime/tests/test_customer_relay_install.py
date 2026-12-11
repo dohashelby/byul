@@ -55,6 +55,7 @@ def test_relay_role_grants_exec_only_to_the_selected_agent(installer):
 def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_path, monkeypatch, allow_unrelated):
     from types import SimpleNamespace
 
+    monkeypatch.setattr(installer, "verify_relay_identity", Mock())
     path = tmp_path / "relay.conf"
     path.write_text("previous credential")
     path.chmod(0o600)
@@ -73,11 +74,11 @@ def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_pat
     def run(command, **kwargs):
         if "get" in command:
             items = [pod] if "--field-selector" in command else [pod, {"metadata": {"name": "unrelated-pod"}}]
-            return SimpleNamespace(stdout=json.dumps({"items": items}))
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"items": items}))
         if "can-i" in command:
             allowed = "pods/current-agent" in command or allow_unrelated and "pods/unrelated-pod" in command
             answer = "yes" if allowed else "no"
-            return SimpleNamespace(stdout=answer, returncode=answer != "yes")
+            return SimpleNamespace(stdout=answer, stderr="", returncode=answer != "yes")
         return SimpleNamespace()
 
     def issue(args):
@@ -94,3 +95,13 @@ def test_existing_relay_credential_is_rotated_and_revalidated(installer, tmp_pat
     else:
         installer.provision_credential(cfg)
         assert path.read_text() == "dedicated replacement"
+
+
+def test_relay_rejects_unrelated_uid_before_issuing_credentials(installer, monkeypatch):
+    from types import SimpleNamespace
+
+    unrelated = SimpleNamespace(pw_name="existing-user", pw_gid=10000, pw_shell="/usr/sbin/nologin")
+    monkeypatch.setattr(installer.pwd, "getpwuid", lambda uid: unrelated)
+    monkeypatch.setattr(installer.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name="byul-runtime"))
+    with pytest.raises(PermissionError, match="identity conflicts"):
+        installer.provision_credential({})

@@ -15,7 +15,7 @@
 | --- | --- |
 | `engine` | `kind`에 `vllm` 또는 `sglang`, `base_url`에 실제 내부 엔진 주소, `model_map`에 앱 모델과 엔진의 이름을 넣습니다. 엔진 격리와 엔진 연결 보호는 실제 고객 네트워크에서 확인합니다. |
 | `tls_secret` / `auth_secret` | 같은 namespace의 기존 TLS 및 인증 Secret 이름을 지정합니다. 앱 자격과 운영자 조회 자격을 분리합니다. 고객판에서 조회와 증거 반출을 분리할 때는 `auth.json`에 조회 역할과 `GET /api/requests/*/evidence` 전용 `evidence_exporter` 역할을 따로 둡니다. |
-| `cache_salt_secret` | 선택 값입니다. 승인 정책에서 `per_principal`을 쓰려면 `cache_salt_key`에 32바이트 이상을 저장한 기존 Secret의 이름을 지정합니다. 원문을 고객 설정·ConfigMap에 넣지 않습니다. |
+| `cache_salt_secret` | 선택 값입니다. 승인 정책에서 `per_principal`을 쓰려면 `cache_salt_key`에 UTF-8로 32바이트 이상이고 NUL이 없는 비밀 텍스트를 저장한 기존 Secret의 이름을 지정합니다. 원문을 고객 설정·ConfigMap에 넣지 않습니다. |
 | `client_namespace` / `client_labels` | 추론 허용 원본의 namespace와 Pod 라벨을 지정합니다. Cilium의 기존 허용 정책과 합산한 실제 경로를 확인합니다. |
 | `bundle_root` / `journal` | 노드의 정책 묶음 부모 경로와 기록 저장 위치를 각각 입력합니다. JSON 예시는 호스트 디스크를 사용합니다. 기존 CSI PVC를 쓸 때는 `journal` 객체에 `{"existing_pvc": "승인된-PVC-이름", "pvc_subpath": "gateway-journal"}`을 지정하고 아래의 준비 절차를 따릅니다. |
 | `node_selector`, `tolerations` / `resources` | 저장·수집 인프라가 준비된 노드를 선택합니다. 필요한 toleration과 Kubernetes CPU·메모리 요청·제한만 넣습니다. |
@@ -62,7 +62,7 @@ vLLM 0.34.0 텍스트 배포에는 [엔진 출력 시퀀스 제한 패치](vllm-
 python3 -B deploy/gateway/customer/render.py /secure/customer.json > /secure/customer-gateway.yaml &&
 kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f /secure/customer-gateway.yaml &&
 kubectl --context "$BYUL_CONTEXT" apply -f /secure/customer-gateway.yaml &&
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/serving-gateway --timeout="${BYUL_GATEWAY_ROLLOUT_TIMEOUT:-180s}"
 ```
 
 제품 엔진에 `install-byul-audit` 오버레이가 있는 설치·갱신에서는 위 렌더 뒤 `apply` 대신 다음 명령을 사용합니다. 동결 원장으로부터 준비한 릴리스 JSON에 `deployment`, `container`, `image`(digest 고정 OCI 참조), `image_id`(리허설에서 확인한 CRI digest), `wheel_sha256`을 지정합니다. 미리 엔진 노드에서 승인 이미지를 사용할 수 있어야 합니다.

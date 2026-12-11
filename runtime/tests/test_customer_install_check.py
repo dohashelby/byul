@@ -83,6 +83,31 @@ def test_customer_check_reports_failed_gateway_endpoint_without_response_content
     }
 
 
+def test_install_wait_keeps_last_readiness_result_at_deadline(monkeypatch, tmp_path, capsys):
+    script = CUSTOMER / "check_install.py"
+    spec = importlib.util.spec_from_file_location("customer_health", script)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    token = tmp_path / "token"
+    token.write_text("test-only-token")
+    monkeypatch.setattr(sys, "argv", [str(script), "--gateway-token-file", str(token),
+                                      "--context", "fixture", "--relay-state", str(tmp_path / "relay"),
+                                      "--receipt-request-id", "c" * 32, "--wait-seconds", "1"])
+    observations = {"engine_audit_fresh": True, "engine_receipts": False}
+
+    def check(*args):
+        if current[0] == 0:
+            return observations
+        raise health.CheckDeadlineReached
+
+    current = [0]
+    monkeypatch.setattr(health, "check", check)
+    monkeypatch.setattr(health.time, "monotonic", lambda: current[0])
+    monkeypatch.setattr(health.time, "sleep", lambda seconds: current.__setitem__(0, current[0] + seconds))
+    assert health.main() == 1
+    assert json.loads(capsys.readouterr().out) == observations
+
+
 def test_stale_pod_empty_receipts_and_unqualified_clock_cannot_pass():
     script = CUSTOMER / "check_install.py"
     spec = importlib.util.spec_from_file_location("customer_health", script)

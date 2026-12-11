@@ -149,6 +149,15 @@ def render(values):
     namespace = values["namespace"]
     labels = {"app": NAME}
     engine = {"schema_version": "runtime-backend/1.0", **values["engine"]}
+    if engine["kind"] == "vllm":
+        engine.setdefault("metrics_url", engine["base_url"].rstrip("/") + "/metrics")
+        engine["metrics_map"] = {
+            "kv_cache_usage": {
+                "metric": "vllm:kv_cache_usage_perc", "type": "gauge", "unit": "ratio",
+                "source_doc": "https://docs.vllm.ai/en/v0.34.0/usage/metrics/", "verified": False,
+            },
+            **engine.get("metrics_map", {}),
+        }
     capacity = values.get("capacity", {}).copy()
     status_timeout = capacity.pop("status_timeout_s", None)
     if status_timeout is not None:

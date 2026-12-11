@@ -9,7 +9,7 @@
   "engine_container": "engine",
   "output_dir": "/srv/serving/observation",
   "reader_gid": 10010,
+  "identity_poll_seconds": 2,
   "policies": ["approved-tracing-policy"],
-  "gateway_pod": "serving-gateway-example",
-  "gateway_session": ""
+  "gateway_selector": "app=serving-gateway"
 }

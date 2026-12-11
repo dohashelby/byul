@@ -61,10 +61,10 @@ export function RuntimeState({ state, retry }: { state: "loading" | "empty" | "e
   </div>;
 }
 
-export function CopyId({ value }: { value: string }) {
+export function CopyId({ value, label }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return <span data-identifier className={s.identifier}><code>{value.length > 18 ? value.slice(0, 14) + "…" : value}</code>{" "}
-    <button type="button" aria-label="식별자 복사" onClick={() => {
+    <button type="button" className={label ? "btn btn-small" : undefined} aria-label={label ?? "식별자 복사"} onClick={() => {
       void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => setCopied(false));
     }}>{copied ? "복사됨" : "복사"}</button>
   </span>;

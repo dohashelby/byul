@@ -10,8 +10,10 @@ export function SeriesPlot<K extends string>({ buckets, size, series, onSelect, 
   onSelect: (start: number, end: number) => void;
 }) {
   const [drag, setDrag] = useState<{ from: number; to: number }>();
-  const totals = series.map((item) => buckets.reduce((total, bucket) => total + bucket[item.key], 0));
-  if (!totals.some(Boolean)) return null;
+  const visible = series.map((item) => ({
+    ...item, total: buckets.reduce((total, bucket) => total + bucket[item.key], 0),
+  })).filter((item) => item.total > 0);
+  if (!visible.length) return null;
   return <div className={s.chart}>
     <div className={s.plot} onMouseLeave={() => setDrag(undefined)}>
     <ResponsiveContainer width="100%" height={height}>
@@ -38,17 +40,17 @@ export function SeriesPlot<K extends string>({ buckets, size, series, onSelect, 
         <Tooltip cursor={{ fill: "var(--rt-hover)" }} isAnimationActive={false} content={({ active, payload }) => {
           const bucket = payload?.[0]?.payload as Bucket<K> | undefined;
           if (!active || !bucket) return null;
-          return <div className={s.tooltip}><strong>{bucket.label}</strong><dl>{series.map((item) =>
+          return <div className={s.tooltip}><strong>{bucket.label}</strong><dl>{visible.map((item) =>
             <div key={item.key} style={{ display: "contents" }}><dt>{item.label}</dt><dd>{bucket[item.key]}</dd></div>)}</dl></div>;
         }} />
-        {series.map((item) => <Bar key={item.key} dataKey={item.key} stackId="total" fill={item.color} isAnimationActive={false} />)}
+        {visible.map((item) => <Bar key={item.key} dataKey={item.key} stackId="total" fill={item.color} isAnimationActive={false} />)}
         {drag && drag.from !== drag.to && <ReferenceArea x1={buckets[drag.from]?.label} x2={buckets[drag.to]?.label} fill="var(--rt-hover)" fillOpacity={0.5} />}
       </BarChart>
     </ResponsiveContainer>
     </div>
     <ul className={s.inlineLegend} aria-label="추이 범례">
-      {series.map((item, index) => <li key={item.key}><span className={s.swatch} style={{ background: item.color }} />
-        <span>{item.label}</span> <strong>{totals[index]}</strong></li>)}
+      {visible.map((item) => <li key={item.key}><span className={s.swatch} style={{ background: item.color }} />
+        <span>{item.label}</span> <strong>{item.total}</strong></li>)}
     </ul>
   </div>;
 }

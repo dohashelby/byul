@@ -7,33 +7,12 @@ import { PHASE } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { EventPanel } from "./runtime/ui/EventPanel";
-import { AttributionBadge, attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, outcomeBadge, outcomeText, sourceText } from "./runtime/ui/eventDisplay";
+import { AttributionBadge, attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, outcomeBadge, sourceText } from "./runtime/ui/eventDisplay";
 import { CopyId, EvidenceBadge, Panel, RuntimeState } from "./runtime/ui/Panels";
 import { SeriesPlot } from "./runtime/ui/SeriesPanel";
 import { Toolbar, useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
+import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
-
-export function eventMatches(e: RuntimeEvent, f: Record<string, string | null>): boolean {
-  return (
-    (!f.source || e.source === f.source) &&
-    (!f.category || e.category === f.category) &&
-    (!f.outcome || e.outcome === f.outcome) &&
-    (!f.result || eventResult(e) === f.result) &&
-    (!f.rule || e.rule_ref === f.rule) &&
-    (!f.run || e.scope.run_id === f.run) &&
-    (!f.request || e.scope.request_id === f.request) &&
-    (!f.policy || e.policy_ref?.sha256 === f.policy) &&
-    (!f.check || (e.related_checks ?? []).includes(f.check))
-  );
-}
-
-const filters = [
-  { key: "source", label: "출처", read: (e: RuntimeEvent) => e.source, text: sourceText },
-  { key: "category", label: "분류", read: (e: RuntimeEvent) => e.category, text: categoryText },
-  { key: "result", label: "결과", read: eventResult, text: outcomeText },
-] as const;
-
-const extraFilters = { rule: "규칙", run: "실행", request: "요청", policy: "정책 해시", check: "관련 점검" };
 
 export function EventsPage() {
   const view = useRuntimeView();
@@ -44,8 +23,7 @@ export function EventsPage() {
   const selected = view.params.get("sel");
   const all = data?.items ?? [];
   const scoped = all.filter((event) => inRange(event.recorded_at, view.range) && view.match(event.target_ref));
-  const values = Object.fromEntries([...filters.map((filter) => filter.key), ...Object.keys(extraFilters), "outcome"]
-    .map((key) => [key, view.params.get(key)]));
+  const values = eventFilterValues(view.params);
   const rows = scoped.filter((event) => eventMatches(event, values));
   const current = all.find((event) => event.event_id === selected);
   const chart = bucketize(rows, (event) => event.recorded_at, eventResult, RESULT_SERIES.map((series) => series.key), view.range);
@@ -70,22 +48,13 @@ export function EventsPage() {
   ];
 
   return <section className={s.surface} aria-label="사건 로그">
-    <Toolbar view={view} updated={q.dataUpdatedAt} targets={all.map((event) => event.target_ref)} retry={retry} />
-    <div className={s.filters} aria-label="사건 필터">
-      {filters.map((filter) => {
-        const options = [...new Set([...scoped.map(filter.read), values[filter.key]].filter((value): value is string => Boolean(value)))];
-        return <label key={filter.key}>{filter.label}<select value={values[filter.key] ?? ""} onChange={(e) => view.patch({ [filter.key]: e.target.value || null, page: null })}>
-          <option value="">전체</option>{options.map((option) => <option key={option} value={option}>{filter.text(option)}</option>)}
-        </select></label>;
-      })}
-      {values.outcome && <button type="button" onClick={() => view.patch({ outcome: null })}>{outcomeText(values.outcome)} 필터 해제</button>}
-      {Object.entries(extraFilters).filter(([key]) => values[key]).map(([key, name]) =>
-        <button type="button" key={key} onClick={() => view.patch({ [key]: null, page: null })}>{name} 필터 해제</button>)}
+    <Toolbar view={view} updated={q.dataUpdatedAt} targets={all.map((event) => event.target_ref)} retry={retry}>
+      <EventFilters view={view} scoped={scoped} />
       {unknown > 0 && <span className={s.muted}>대상 미확인 {unknown}건</span>}
       {(data?.truncated || Object.keys(data?.source_windows ?? {}).length > 0) && <details className={s.statusDetails} data-technical>
         <summary>조회 범위</summary><EventWindowNote data={data} />
       </details>}
-    </div>
+    </Toolbar>
     {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : errorKind(q.error) === "forbidden" ? "forbidden" : "error"} retry={retry} /> : <div className={s.grid}>
       {rows.length > chart.untimed && <Panel title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다.">
         <SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={150} />

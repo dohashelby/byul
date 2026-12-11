@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { BundleExport } from "../src/pages/BundleExport";
 import type { RevisionMeta } from "../src/api/types";
@@ -20,7 +20,7 @@ const routes: Record<string, unknown> = {
 it("DRAFT는 내보내기를 막고 사유를 보여준다", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(routes[url]), { status: 200 })));
   renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("DRAFT", 1)]} />);
-  expect(await screen.findByText("DRAFT 판본은 승인 후 내보낼 수 있습니다.")).toBeTruthy();
+  expect(await screen.findByText("정책 판본을 승인하면 묶음을 내보낼 수 있습니다.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "정책 묶음 내보내기" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -52,7 +52,15 @@ it("성공하면 묶음 ID와 해시 및 적용 명령을 보여준다", async (
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(button);
   expect((await screen.findByRole("status")).textContent).toContain("bundle-test");
-  expect(screen.getByRole("status").textContent).toContain("b".repeat(64));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  const result = within(screen.getByRole("status"));
+  expect(result.getByText("b".repeat(14) + "…")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).not.toContain("b".repeat(64));
+  fireEvent.click(result.getByRole("button", { name: "묶음 목록 해시 복사" }));
+  expect(writeText).toHaveBeenCalledWith("b".repeat(64));
+  await result.findByText("복사됨");
+  vi.unstubAllGlobals();
   expect(screen.getByRole("status").textContent).toContain("--dry-run");
   const command = screen.getByRole("status").querySelector("pre")?.textContent ?? "";
   expect(command).toContain("serving_runtime bundle deploy");

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../../api/client";
 import { useDocList } from "../../../api/hooks";
@@ -26,7 +27,9 @@ export function useRuntimeView() {
 
 type View = ReturnType<typeof useRuntimeView>;
 
-export function Toolbar({ view, updated, targets, retry }: { view: View; updated: number; targets: (string | null | undefined)[]; retry: () => void }) {
+export function Toolbar({ view, updated, targets, retry, children }: {
+  view: View; updated: number; targets: (string | null | undefined)[]; retry: () => void; children: ReactNode;
+}) {
   const choices = [...new Set([...targets, view.selectedTarget].filter((value): value is string => Boolean(value)))];
   return <div className={s.toolbar} aria-label="런타임 조회 범위">
     <label>대상<select value={view.selectedTarget ?? ""} disabled={Boolean(view.env)}
@@ -34,6 +37,7 @@ export function Toolbar({ view, updated, targets, retry }: { view: View; updated
       <option value="">전체 대상</option>
       {choices.map((target) => <option key={target} value={target}>{target}</option>)}
     </select></label>
+    {children}
     <label className={s.toolbarEnd}>새로고침<select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>
       {Object.entries(refreshOptions).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
     </select></label>

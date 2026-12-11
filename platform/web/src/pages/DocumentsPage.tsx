@@ -13,7 +13,7 @@ import {
   useSavePolicy,
   type DocKind,
 } from "../api/hooks";
-import type { EnvironmentDoc, FieldIssue, PolicyDoc, SaveRejected } from "../api/types";
+import type { EnvironmentDoc, FieldIssue, PolicyDoc, PolicySaved, SaveRejected } from "../api/types";
 import { EnumBadge } from "../components/Badges";
 import { DataTable } from "../components/DataTable";
 import { PageHead, Query, StateView } from "../components/Misc";
@@ -149,14 +149,24 @@ export function PolicyEditorPage() {
   const latest = revs.data?.items.at(-1)?.revision ?? null;
   const current = usePolicyRevision(id ?? null, latest);
   const save = useSavePolicy();
+  const confirm = useConfirmPolicy(id ?? "");
   const navigate = useNavigate();
   const location = useLocation();
   const [doc, setDoc] = useState<PolicyDoc | null>(isNew ? newPolicy() : null);
   const editor = useEditorStatus(doc, isNew);
   const fields = useRef<HTMLFieldSetElement>(null);
-  const [issues, setIssues] = useState<FieldIssue[]>(() => location.state?.saveWarnings ?? []);
+  const [issues, setIssues] = useState<FieldIssue[]>([]);
   const [savedRev, setSavedRev] = useState<number | null>(null);
-  const [serverWarnings, setServerWarnings] = useState<FieldIssue[]>([]);
+  const [serverWarnings, setServerWarnings] = useState<FieldIssue[]>(() => location.state?.saveWarnings ?? []);
+  const approve = async (revision: number, allowUnverified: boolean) => {
+    const { saved, warnings }: PolicySaved = await confirm.mutateAsync({ revision, allow_unverified_update: allowUnverified });
+    const draft: PolicyDoc = { ...saved.document, status: "DRAFT" };
+    setDoc(draft);
+    editor.markSaved(draft);
+    setSavedRev(saved.meta.revision);
+    setServerWarnings(warnings);
+    setIssues([]);
+  };
 
   useEffect(() => {
     if (!isNew && current.data && !doc) {
@@ -167,7 +177,7 @@ export function PolicyEditorPage() {
   }, [current.data, doc, isNew]);
 
   const onSave = () => {
-    if (!canWrite || !doc || !fields.current || editor.localIssues.length) return;
+    if (!canWrite || confirm.isPending || !doc || !fields.current || editor.localIssues.length) return;
     const missing = missingRequiredInputs(fields.current);
     if (missing.length) {
       setIssues(missing);
@@ -193,15 +203,15 @@ export function PolicyEditorPage() {
   return (
     <div className={`page ${p.inputPage}`}>
       <EditorIntro kind="정책" isNew={isNew} context={[doc.policy_id || "새 정책", doc.environment_ref ? `${doc.environment_ref.id} · 판본 ${doc.environment_ref.revision}` : "기준 환경 미선택"]} />
-      {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={editor.localIssues.length > 0} savedRev={savedRev} />}
+      {canWrite && <EditorSaveBar onSave={onSave} pending={save.isPending} failed={save.isError} dirty={editor.dirty} issues={[...issues, ...editor.localIssues]} localError={confirm.isPending || editor.localIssues.length > 0} savedRev={savedRev} />}
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
       {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
-      <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="정책 입력">
+      <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending || confirm.isPending} aria-label="정책 입력">
         <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
-        <ConfirmPolicy key={`${id}:${latest}`} id={id} revision={latest} canWrite={canWrite} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />
+        <ConfirmPolicy key={`${id}:${latest}`} revision={latest} canWrite={canWrite} stored={current.data.document} edited={doc} onConfirm={approve} pending={save.isPending || confirm.isPending} />
       )}
       {!isNew && id && <History kind="policies" id={id} />}
       {!isNew && id && <BundleExport canIssue={canWrite} policyId={id} revisions={revs.data?.items ?? []} />}
@@ -214,8 +224,10 @@ function InputLoadError({ retry }: { retry: () => void }) {
 }
 
 /** 저장된 최신 DRAFT 판본을 승인한다. 승인은 그 내용 그대로 새 CONFIRMED 판본을 만든다. */
-function ConfirmPolicy({ id, revision, canWrite, stored, edited, onConfirmed }: { id: string; revision: number; canWrite: boolean; stored: PolicyDoc; edited: PolicyDoc; onConfirmed: (d: PolicyDoc) => void }) {
-  const confirm = useConfirmPolicy(id);
+function ConfirmPolicy({ revision, canWrite, stored, edited, onConfirm, pending }: {
+  revision: number; canWrite: boolean; stored: PolicyDoc; edited: PolicyDoc;
+  onConfirm: (revision: number, allowUnverified: boolean) => Promise<void>; pending: boolean;
+}) {
   const [allowUnverified, setAllowUnverified] = useState(false);
   const [issues, setIssues] = useState<FieldIssue[]>([]);
   if (stored.status === "CONFIRMED") {
@@ -230,24 +242,21 @@ function ConfirmPolicy({ id, revision, canWrite, stored, edited, onConfirmed }: 
   }
   if (!canWrite) return null;
   const dirty = JSON.stringify({ ...edited, status: "DRAFT" }) !== JSON.stringify(stored);
-  const onConfirm = () =>
-    confirm.mutate(
-      { revision, allow_unverified_update: allowUnverified },
-      {
-        onSuccess: (res) => {
-          setIssues([]);
-          onConfirmed(res.saved.document);
-        },
-        onError: (e) => setIssues(rejected(e)),
-      },
-    );
+  const submit = async () => {
+    setIssues([]);
+    try {
+      await onConfirm(revision, allowUnverified);
+    } catch (error) {
+      setIssues(rejected(error));
+    }
+  };
   return (
     <section className="card card-pad stack">
       <h2>판본 승인</h2>
       <div className="small muted">저장된 판본 {revision}을 그대로 승인합니다. 세션 계정과 역할, 승인 번호와 시각을 자동으로 기록합니다.</div>
       <div className="row wrap">
         <label className="small"><input type="checkbox" checked={allowUnverified} onChange={(e) => setAllowUnverified(e.target.checked)} /> 미검증 판본 허용</label>
-        <button type="button" className="btn" disabled={dirty || confirm.isPending} onClick={onConfirm}>
+        <button type="button" className="btn" disabled={dirty || pending} onClick={submit}>
           이 판본 승인
         </button>
       </div>
@@ -259,6 +268,25 @@ function ConfirmPolicy({ id, revision, canWrite, stored, edited, onConfirmed }: 
       ))}
     </section>
   );
+}
+
+function PolicyDiffValue({ value }: { value: unknown }) {
+  if (value === null || typeof value !== "object") return <AnyValue v={value} />;
+  const entries = Object.entries(value);
+  if (!entries.length) return <code>{JSON.stringify(value)}</code>;
+  return <details className={p.diffValue}>
+    <summary>
+      <span className={p.diffValuePreview}>
+        {entries.map(([key, item]) => <span key={key}>
+          <strong>{key}</strong>{": "}{item !== null && typeof item === "object"
+            ? Array.isArray(item) ? `목록 ${item.length}개` : `항목 ${Object.keys(item).length}개`
+            : <AnyValue v={item} />}
+        </span>)}
+      </span>
+      <span>JSON 원문</span>
+    </summary>
+    <pre>{JSON.stringify(value, null, 2)}</pre>
+  </details>;
 }
 
 function History({ kind, id }: { kind: DocKind; id: string }) {
@@ -273,6 +301,7 @@ function History({ kind, id }: { kind: DocKind; id: string }) {
     }
   }, [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const diff = useDocDiff(kind, id, from, to);
+  const diffValue = (value: unknown) => kind === "policies" ? <PolicyDiffValue value={value} /> : <AnyValue v={value} />;
   return (
     <section className="card card-pad stack">
       <h2>판본 이력</h2>
@@ -327,8 +356,8 @@ function History({ kind, id }: { kind: DocKind; id: string }) {
                         </span>
                       ),
                     },
-                    { id: "before", header: `판본 ${from}`, cell: (e) => (e.change === "added" ? <span className="muted">(없음)</span> : <AnyValue v={e.before} />) },
-                    { id: "after", header: `판본 ${to}`, cell: (e) => (e.change === "removed" ? <span className="muted">(없음)</span> : <AnyValue v={e.after} />) },
+                    { id: "before", header: `판본 ${from}`, cell: (e) => (e.change === "added" ? <span className="muted">(없음)</span> : diffValue(e.before)) },
+                    { id: "after", header: `판본 ${to}`, cell: (e) => (e.change === "removed" ? <span className="muted">(없음)</span> : diffValue(e.after)) },
                   ]}
                   rows={d.entries}
                   rowKey={(e) => e.path}

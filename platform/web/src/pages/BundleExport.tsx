@@ -1,8 +1,10 @@
 import { BundleApplyRequest } from "./RuntimeOperations";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision } from "../api/hooks";
 import type { RevisionMeta } from "../api/types";
 import { csrfHeaders } from "../api/auth";
+import { DOC_STATUS } from "../lib/labels";
+import { CopyId } from "./runtime/ui/Panels";
 
 type Metadata = {
   bundle_id: string;
@@ -26,6 +28,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   const [envRevision, setEnvRevision] = useState<number | null>(null);
   const environment = useEnvironmentRevision(envId || null, envRevision);
   const [bundleId, setBundleId] = useState("");
+  const bundleIdHelp = useId();
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
   const [result, setResult] = useState<Metadata | null>(null);
@@ -90,10 +93,10 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   return <section className="card card-pad stack">
     <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
     <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
-    {canIssue && <span className="small muted">CONFIRMED 판본과 환경 판본을 선택합니다. 받은 파일은 서버에서 직접 적용합니다.</span>}
+    {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
     <div className="row wrap">
       <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setPolicyRevision(Number(e.target.value))}>
-        {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {r.status}</option>)}
+        {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {DOC_STATUS[r.status]?.label ?? r.status}</option>)}
       </select></label>
       <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} onChange={(e) => { setEnvId(e.target.value); setEnvRevision(null); }}>
         {(envs.data?.items ?? []).map((r) => <option key={r.doc_id} value={r.doc_id}>{r.doc_id}</option>)}
@@ -102,21 +105,26 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         {(envRevisions.data?.items ?? []).map((r) => <option key={r.revision} value={r.revision}>{r.revision}</option>)}
       </select></label>
     </div>
-    <div className="row wrap">
-      {canIssue && <label className="small">묶음 ID (선택) <input className="input" value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>}
-    </div>
-    {canIssue && <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>}
-    {canIssue && !confirmed && <span className="small muted">DRAFT 판본은 승인 후 내보낼 수 있습니다.</span>}
+    {canIssue && <div className="row wrap">
+      <div className="stack">
+        <label className="small">묶음 ID (선택) <input className="input" aria-describedby={bundleIdHelp} value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>
+        <span className="small muted" id={bundleIdHelp}>비워 두면 묶음 ID를 자동으로 지정합니다.</span>
+      </div>
+      <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
+    </div>}
+    {canIssue && !confirmed && <span className="small muted">정책 판본을 승인하면 묶음을 내보낼 수 있습니다.</span>}
     {canIssue && errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}
     {canIssue && result && <div className="stack small" role="status">
       <strong>묶음 다운로드 완료: {result.bundle_id}</strong>
-      <div className="mono">bundle.json SHA-256: {result.bundle_sha256}</div>
-      <div className="mono">정책 정규 SHA-256: {result.policy_sha256}</div>
+      <div className="row wrap">묶음 목록 SHA-256 <CopyId label="묶음 목록 해시 복사" value={result.bundle_sha256} /></div>
+      <div className="row wrap">정책 SHA-256 <CopyId label="정책 해시 복사" value={result.policy_sha256} /></div>
       <div>서버 값 출처: {result.server_values_source === "human_input" ? `사람 입력 (${result.human_input_paths.join(", ")})` : "환경 판본"}</div>
-      {result.files.map((f) => <div key={f.role} className="mono">{f.role}: {f.sha256} ({f.bytes} bytes)</div>)}
+      {result.files.map((file) => <div key={file.role} className="row wrap">
+        {file.role} SHA-256 <CopyId label={`${file.role} 파일 해시 복사`} value={file.sha256} /> · {file.bytes}바이트
+      </div>)}
       <span>압축을 푼 뒤 운영 승인·검증 근거와 조회·추론 토큰을 준비하고 서버에서 아래 명령으로 검증하세요.</span>
       <pre style={{ whiteSpace: "pre-wrap" }}>{command}</pre>
-      <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(command)}>적용 명령 복사</button>
+      <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(command)}>검증 명령 복사</button></div>
     </div>}
   </section>;
 }

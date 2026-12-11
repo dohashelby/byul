@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Alert, HeadlessMantineProvider } from "@mantine/core";
+import bannerStyle from "../components/ui.module.css";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
@@ -16,6 +18,15 @@ import l from "./Layout.module.css";
 
 const THEME_KEY = "byul-platform-theme";
 const AREA_KEY = "byul-platform-area";
+
+const runtimeBadgeMeaning: Record<string, string> = {
+  requests: "처리 오류 요청",
+  policy: "요청 통제·정책 승인 경고",
+  revalidation: "처리 대기 중인 재검증 요청",
+  observe: "확인이 필요한 수집기",
+  tetragonFlagged: "확인이 필요한 프로세스 실행 기록",
+  cilium: "네트워크 정책 수집 경고",
+};
 
 /** 마지막으로 있던 영역. 두 영역에 걸친 화면(증거 목록)에서 사이드바를 정하는 데만 쓴다. */
 function useArea(pathname: string): AreaKey {
@@ -97,12 +108,12 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
   const problems = useRuntimeProblems();
   const badgeOf = (key: string | undefined): number => {
-    if (!key) return 0;
+    if (!key || !Object.hasOwn(runtimeBadgeMeaning, key)) return 0;
     if (key === "revalidation") return openReval;
     return problems ? (problems[key as keyof RuntimeProblems] as number) || 0 : 0;
   };
   // 오류 성격(처리 오류·Gateway 비활성·실패 등)은 빨강, 나머지 경고는 강조색(runtime 대시보드와 같음)
-  const errorBadges = new Set(["requests", "policy", "cilium", "lab"]);
+  const errorBadges = new Set(["requests", "policy", "cilium"]);
 
   return (
     <aside className={l.sidebar}>
@@ -128,14 +139,16 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
         {current.groups.map((g) => (
           <div key={g.title} className={l.group}>
             <span className={l.groupTitle}>{g.title}</span>
-            {g.items.map((i) => (
-              <NavLink key={i.path} to={`${i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
-                <span className={l.navLabel}>{i.label}</span>
-                {badgeOf(i.badge) ? (
-                  <span className={`${l.navBadge} ${errorBadges.has(i.badge ?? "") ? l.navBadgeError : ""}`}>{badgeOf(i.badge)}</span>
-                ) : null}
-              </NavLink>
-            ))}
+            {g.items.map((item) => {
+              const count = badgeOf(item.badge);
+              const meaning = count && item.badge ? `${runtimeBadgeMeaning[item.badge]} ${count}건` : undefined;
+              return <NavLink key={item.path} to={`${item.path}${keep}`} title={meaning ?? item.description}
+                aria-label={meaning ? `${item.label} · ${meaning}` : undefined}
+                className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
+                <span className={l.navLabel}>{item.label}</span>
+                {meaning && <span aria-hidden="true" className={`${l.navBadge} ${errorBadges.has(item.badge ?? "") ? l.navBadgeError : ""}`}>{count}</span>}
+              </NavLink>;
+            })}
           </div>
         ))}
       </nav>
@@ -246,10 +259,16 @@ export function UserMenu() {
   );
 }
 
-export function DefaultPasswordWarning() {
+export function PasswordChangeWarning() {
   const auth = useAuth();
-  if (auth.status !== "signed_in" || !auth.user.default_password) return null;
-  return <Banner kind="unofficial">기본 비밀번호 사용 중 · 비밀번호를 변경하세요.</Banner>;
+  const [params] = useSearchParams();
+  if (auth.status !== "signed_in" || !(auth.user.default_password || auth.user.must_change)) return null;
+  return <HeadlessMantineProvider>
+    <Alert unstyled role="status" className={`${bannerStyle.banner} ${bannerStyle.bannerUnofficial}`}>
+      {auth.user.default_password ? "기본 비밀번호 사용 중입니다. " : "비밀번호 변경이 필요합니다. "}
+      <Link to={`/account/password${carry(params)}`} aria-label="안내에서 비밀번호 변경">비밀번호 변경</Link>
+    </Alert>
+  </HeadlessMantineProvider>;
 }
 
 function pad2(n: number) {
@@ -289,7 +308,7 @@ export function Layout() {
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
         <Pagebar />
-        <DefaultPasswordWarning />
+        <PasswordChangeWarning />
         {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
         {unavailable.length > 0 && (
           <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>

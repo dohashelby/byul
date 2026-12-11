@@ -25,6 +25,23 @@ describe("첫 화면 자료 출처", () => {
     }
   });
 
+  it("비밀번호 변경이 필요한 계정에 머리글 아래 안내를 표시한다", () => {
+    __setAuthForTest({ status: "signed_in", user: {
+      id: "fixture-operator", role: "runtime_operator", default_password: false, must_change: true, password_change_required: false,
+    } });
+    try {
+      mockApi({});
+      renderAt("/", "/", <LandingPage />);
+      const header = screen.getByRole("banner");
+      const notice = screen.getByText(/비밀번호 변경이 필요합니다/).closest('[role="status"]');
+      expect(header.nextElementSibling).toBe(notice);
+      expect(screen.getByRole("link", { name: "안내에서 비밀번호 변경" }).getAttribute("href")).toBe("/account/password");
+      expect(screen.getByRole("link", { name: /업데이트 · 격리 검증/ }).textContent).toContain("엔진 업데이트를 격리 환경에서 검증합니다.");
+    } finally {
+      __setAuthForTest({ status: "loading" });
+    }
+  });
+
   it("실측 증거가 연결되면 여전히 예시인 출처만 알린다", async () => {
     mockApi({ "/api/meta": { example_mode: true, sources: [
       { name: "runtime", mode: "example" }, { name: "update", mode: "example" },

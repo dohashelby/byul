@@ -12,6 +12,7 @@ import { AttributionBadge, attributionFor, eventResult, RESULT_SERIES, eventTitl
 import { CopyId, EvidenceBadge, Fold, Panel, RuntimeState, Stat } from "./runtime/ui/Panels";
 import { SeriesPlot } from "./runtime/ui/SeriesPanel";
 import { Toolbar, useRuntimeView, useViewEvents, useViewGpu, useViewOverview, useViewRequests } from "./runtime/ui/ViewControls";
+import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
 
 export function DashboardPage() {
@@ -25,12 +26,19 @@ export function DashboardPage() {
   const observedStatus = o?.status?.item;
   const status = !view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget ? observedStatus : null;
   const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
-  const erows = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
+  const scopedEvents = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
+  const eventFilters = eventFilterValues(view.params);
+  const erows = scopedEvents.filter((event) => eventMatches(event, eventFilters));
   const important = erows.filter(isImportant).sort((a, b) =>
     Date.parse(b.occurred_at ?? b.recorded_at) - Date.parse(a.occurred_at ?? a.recorded_at)).slice(0, 5);
   const selected = (events.data?.items ?? []).find((event) => event.event_id === view.params.get("sel"));
-  const link = (path: string, params: Record<string, string> = {}) =>
-    `${path}${carry(view.params, path === "/runtime/events" && !view.env && view.selectedTarget ? { target: view.selectedTarget, ...params } : params)}`;
+  const link = (path: string, params: Record<string, string> = {}) => {
+    if (path !== "/runtime/events") return `${path}${carry(view.params, params)}`;
+    const activeFilters = Object.fromEntries(Object.entries(eventFilters)
+      .filter((entry): entry is [string, string] => entry[1] !== null));
+    const target: Record<string, string> = !view.env && view.selectedTarget ? { target: view.selectedTarget } : {};
+    return `${path}${carry(view.params, { ...activeFilters, ...target, ...params })}`;
+  };
   const retry = () => { void overview.refetch(); void events.refetch(); void requests.refetch(); void gpu.refetch(); };
 
   const count = (key: string) => qrows.filter((row) => row.outcome === key).length;
@@ -82,7 +90,9 @@ export function DashboardPage() {
 
   return <section className={`${s.surface} ${s.dashboard}`} aria-label="현황">
     <Toolbar view={view} retry={retry} updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
-      targets={[status?.target.target_ref, ...(requests.data?.items ?? []).map((r) => r.target_ref), ...(events.data?.items ?? []).map((e) => e.target_ref)]} />
+      targets={[status?.target.target_ref, ...(requests.data?.items ?? []).map((r) => r.target_ref), ...(events.data?.items ?? []).map((e) => e.target_ref)]}>
+      <EventFilters view={view} scoped={scopedEvents} />
+    </Toolbar>
     <div className={s.grid}>
       <section className={s.status} aria-label="통제·관측 현황">
         <div>보호 상태 <EvidenceBadge variant={attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"}>

@@ -682,3 +682,19 @@ section.attentionPanel {
   color: var(--surface);
   font-size: 16px;
 }
+
+.diffValue summary {
+  cursor: pointer;
+}
+.diffValuePreview {
+  display: inline-grid;
+  gap: 2px;
+  vertical-align: top;
+  margin-inline-end: 8px;
+  overflow-wrap: anywhere;
+}
+.diffValue pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

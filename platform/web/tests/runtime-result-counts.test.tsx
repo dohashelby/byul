@@ -1,5 +1,5 @@
 import { renderAt, mockApi, SOURCE } from "./helpers";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { DashboardPage } from "../src/pages/DashboardPage";
 import { EventsPage } from "../src/pages/EventsPage";
@@ -58,7 +58,11 @@ it("uses the same scoped incident counts in both legends and separates request t
   expect(counts?.slice(1).map(Number)).toEqual([1, 2, 0, 0]);
   const [, sole, detections, candidates, unknown] = counts!;
   expect(Number(sole) + Number(candidates) + Number(unknown)).toBeLessThanOrEqual(Number(detections));
-  expect(within(screen.getByLabelText("런타임 조회 범위")).getAllByRole("combobox")).toHaveLength(2);
+  const toolbar = within(screen.getByLabelText("런타임 조회 범위"));
+  expect(toolbar.getAllByRole("combobox")).toHaveLength(5);
+  fireEvent.change(toolbar.getByRole("combobox", { name: "결과" }), { target: { value: "network" } });
+  expect(await legend()).toEqual({ "네트워크 정책 차단": 1 });
+  expect(within(toolbar.getByRole("combobox", { name: "결과" })).getByRole("option", { name: "오류" })).toBeTruthy();
   dashboard.unmount();
   renderAt("/runtime/events" + filter, "/runtime/events", <EventsPage />);
   expect(await legend()).toEqual(totals);

@@ -38,10 +38,10 @@
 .panelHead h2 {font-size:14px; margin:0; color:var(--rt-ink)}
 .panelHead a {margin-left:auto; font-size:12px; white-space:nowrap; font-weight:600}
 .panelBody {padding:5px 8px}
-.info,.identifier button,.state button,.toolbar button,.filters button {font:inherit; padding:2px 5px; border:0; background:none; color:var(--rt-link); cursor:pointer}
-.toolbar,.filters {display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:4px 8px; margin-bottom:8px}
-.toolbar label,.filters label {display:flex; align-items:center; gap:5px; font-size:12px; color:var(--rt-muted)}
-.toolbar select,.filters select {font:inherit; color:var(--rt-ink); background:var(--rt-panel); border:1px solid var(--rt-line); border-radius:5px; min-height:27px; max-width:180px}
+.info,.identifier button:not(:global(.btn)),.state button,.toolbar button {font:inherit; padding:2px 5px; border:0; background:none; color:var(--rt-link); cursor:pointer}
+.toolbar {display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:4px 8px; margin-bottom:8px}
+.toolbar label {display:flex; align-items:center; gap:5px; font-size:12px; color:var(--rt-muted)}
+.toolbar select {font:inherit; color:var(--rt-ink); background:var(--rt-panel); border:1px solid var(--rt-line); border-radius:5px; min-height:27px; max-width:180px}
 .toolbar .toolbarEnd {margin-left:auto}
 .status {grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; padding:6px 8px; font-size:12px}
 .status div {display:flex; gap:5px; align-items:center}

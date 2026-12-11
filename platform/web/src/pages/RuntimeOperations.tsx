@@ -1,6 +1,6 @@
 import { Technical } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import ui from "../components/ui.module.css";
 import styles from "./RuntimeOperations.module.css";
@@ -23,16 +23,18 @@ function LabSettingsBadge({ data }: { data: Operations | null }) {
   </span></div>;
 }
 
-export function OperationCredentials({ token, setToken, actor, unknownRoleLabel = "현재 역할: 조회 후 확인" }: { token: string; setToken: (v: string) => void; actor?: Actor; unknownRoleLabel?: string }) {
+export function OperationCredentials({ token, setToken, actor, unknownRoleLabel = "현재 역할: 조회 후 확인", tokenHelp }: { token: string; setToken: (v: string) => void; actor?: Actor; unknownRoleLabel?: string; tokenHelp?: string }) {
   const [draft, setDraft] = useState("");
+  const tokenHelpId = useId();
   if (token === SESSION_CREDENTIAL) return <div className="row wrap">
-    <span>로그인 계정으로 요청 · {actor ? `현재 역할: ${ROLE_LABELS[actor.role] ?? actor.role} (${actor.role}) · ${actor.id}` : unknownRoleLabel}</span>
+    <span>로그인 계정으로 요청{actor ? ` · 현재 역할: ${ROLE_LABELS[actor.role] ?? actor.role} (${actor.role}) · ${actor.id}` : unknownRoleLabel && ` · ${unknownRoleLabel}`}</span>
   </div>;
   return <div className="row wrap">
-    {token ? <><span>운영 토큰 저장됨 · {actor ? `현재 역할: ${ROLE_LABELS[actor.role]} (${actor.role}) · ${actor.id}` : unknownRoleLabel}</span>
+    {token ? <><span>운영 토큰 저장됨{actor ? ` · 현재 역할: ${ROLE_LABELS[actor.role] ?? actor.role} (${actor.role}) · ${actor.id}` : unknownRoleLabel && ` · ${unknownRoleLabel}`}</span>
       <button className="btn" type="button" onClick={() => { setToken(""); setDraft(""); }}>토큰 지우기</button></> : <>
-      <label className="small">운영 토큰 <input className="input" type="password" autoComplete="off" value={draft} onChange={e => setDraft(e.target.value)} /></label>
+      <label className="small">운영 토큰 <input className="input" type="password" autoComplete="off" aria-describedby={tokenHelp ? tokenHelpId : undefined} value={draft} onChange={e => setDraft(e.target.value)} /></label>
       <button className="btn" type="button" disabled={!draft.trim()} onClick={() => { setToken(draft.trim()); setDraft(""); }}>토큰 저장</button>
+      {tokenHelp && <span className="small muted" id={tokenHelpId}>{tokenHelp}</span>}
     </>}
   </div>;
 }
@@ -43,6 +45,8 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
   const [token, setToken] = useOperationToken();
   const [server, setServer] = useState("");
   const [expected, setExpected] = useState("");
+  const serverHelp = useId();
+  const expectedHelp = useId();
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   async function request() {
@@ -57,11 +61,23 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
   }
   return <div className="stack">
     <h3>서버 적용 요청</h3>
-    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} />
-      <label>서버 ID <input className="input" value={server} onChange={e => setServer(e.target.value)} /></label>
-      <label>현재 적용 묶음 ID <input className="input" value={expected} onChange={e => setExpected(e.target.value)} /></label></div>
-    <button className="btn" type="button" onClick={request} disabled={pending || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
-    {message && <p role="status">{message}</p>}<Link to="/runtime/operations">운영 요청 목록</Link>
+    <p className="small muted">선택한 정책과 환경을 서버에 적용하도록 요청합니다. 요청은 별도 승인을 거쳐 실행됩니다.</p>
+    <OperationCredentials token={token} setToken={setToken} unknownRoleLabel="" tokenHelp="운영 요청을 등록할 권한이 있는 토큰을 입력하세요." />
+    <div className="row wrap">
+      <div className="stack">
+        <label className="small">서버 ID <input className="input" aria-describedby={serverHelp} value={server} onChange={e => setServer(e.target.value)} /></label>
+        <span className="small muted" id={serverHelp}>운영 요청 목록에 등록된 대상 서버의 ID입니다.</span>
+      </div>
+      <div className="stack">
+        <label className="small">현재 적용 묶음 ID <input className="input" aria-describedby={expectedHelp} value={expected} onChange={e => setExpected(e.target.value)} /></label>
+        <span className="small muted" id={expectedHelp}>대상 서버가 지금 사용 중인 묶음의 ID입니다.</span>
+      </div>
+    </div>
+    <div className="row wrap">
+      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
+      <Link className="btn" to="/runtime/operations">운영 요청 목록</Link>
+    </div>
+    {message && <p role="status">{message}</p>}
   </div>;
 }
 

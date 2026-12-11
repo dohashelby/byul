@@ -781,14 +781,16 @@ while sleep 60; do
         log "STOOD_DOWN units=$units logins=$logins processes=$processes gpu=$gpu sessions=$sessions"
         exit 0
     fi
-    # Nothing else runs, but an SSH login since this Mac's own last call (its done mark, else its last
-    # poll, else the workload end) is someone else's: an agent working over short per-command SSH calls
-    # holds no connection between them. Power off only `short` seconds after the latest such login. This
-    # is a delay, never a stand-down: without the done mark, this Mac's own fetches after its last poll
-    # count too. logind logs every pam_systemd login, PTY or not, with this message id.
+    # Nothing else runs, but an SSH login since this Mac's own last call (its done mark when that mark set
+    # the due time, else its last poll, else the workload end) is someone else's: an agent working over
+    # short per-command SSH calls holds no connection between them. Power off only `short` seconds after
+    # the latest such login. This is a delay, never a stand-down. A login before the reference is covered
+    # only because the due time is at least `short` seconds after the reference, so a done mark that did
+    # not set the due time (a late one) is not the reference: this Mac's own fetches and done mark after
+    # its last poll then count too. logind logs every pam_systemd login, PTY or not, with this message id.
     ref=$ended
     [ -n "$seen" ] && ref=$seen
-    [ -n "$done_at" ] && ref=$done_at
+    [ -n "$done_at" ] && [ "$due" -eq $(( done_at + short )) ] && ref=$done_at
     journal=$(journalctl -q --no-pager -o short-unix MESSAGE_ID=8d45620c1a4348dbb17410da57c60c66 \
         --since "@$(( ref + 5 ))") || { log PROBE_FAILED; continue; }
     if [ -n "$journal" ]; then

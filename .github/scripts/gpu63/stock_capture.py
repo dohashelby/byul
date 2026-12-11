@@ -127,14 +127,36 @@ def source_provenance(repo=None):
             "historical_source_snapshot": commit == HISTORICAL_SOURCE_TREE and digest == HISTORICAL_MANIFEST_SHA}
 
 
-def preflight(reference):
+def pair_releases(pair):
+    """A non-MVP comparison pair (2026-12-06 user decision, "1번"): exact catalog releases by version.
+
+    The MVP table (work order 0.1) stays the official pair; a run with this pair is marked as such.
+    Each version must have its own fully qualified, digest-pinned release profile image.
+    """
+    from guard.adapters.vllm_release_profiles import release_profile
+    if (type(pair) not in (tuple, list) or len(pair) != 2 or pair[0] == pair[1]
+            or not all(type(v) is str and re.fullmatch(r"\d+\.\d+\.\d+", v) for v in pair)):
+        raise ValueError("CAMPAIGN_PAIR_INVALID")
+    releases = {}
+    for side, role, version in zip(("baseline", "candidate"), ("기준 판본", "후보 판본"), pair):
+        profile = release_profile(version)
+        images = profile.get("images") if profile else None
+        image = images[0] if images else None
+        if (type(image) is not str or re.fullmatch(r"docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}", image) is None):
+            raise ValueError("CAMPAIGN_PAIR_RELEASE_UNPINNED")
+        releases[side] = {"role": role, "engine": "vllm", "version": version, "image": image}
+    return releases
+
+
+def preflight(reference, pair=None):
     source_provenance()
     approved = strict_json(pinned(reference, MODEL_REFERENCE), limit=CAP)
-    releases = versions()
+    releases = versions() if pair is None else pair_releases(pair)
+    expected = RELEASES if pair is None else dict(zip(("baseline", "candidate"), pair))
     if (approved.get("model_id") != MODEL or approved.get("inventory_sha256") != MODEL_INVENTORY
             or len(approved.get("files", ())) != 11
             or sha256_hex(canonical_json(approved["files"])) != MODEL_INVENTORY
-            or {side: row["version"] for side, row in releases.items()} != RELEASES):
+            or {side: row["version"] for side, row in releases.items()} != expected):
         raise ValueError("MAIN_APPROVED_INPUT_MISMATCH")
     approved_stock_files(approved)
     return approved, releases

@@ -21,6 +21,15 @@ SOURCE_PINS = {
                "7443e55184777dcc99f621b0d97d9149d52c2ea8b4304c6621eb4902e1c8ba5b"),
     "0.31.0": ("d17ab54969489de2338bea88190b4af78c8a1f66e866796f612ff554eea3cca9",
                "7d2573931b9684147b17018c1f6de318eea1c105556ffea03154201a72418afd"),
+    # 0.32.0·0.33.0: image install bytes (= tag source; the same pins as guard.adapters.vllm_startup_load).
+    # The path this probe drives is unchanged from 0.31.0: get_model_loader/LoadConfig, Source.fall_back_to_pt,
+    # the auto branch of _get_weights_iterator into safetensors_weights_iterator/pt_weights_iterator (same
+    # bodies), filter_duplicate_safetensors_files and the "Cannot find any model weights" refusal. The new
+    # Source.is_unused_weight defaults to None and the other changes sit on quantized/instanttensor paths.
+    "0.32.0": ("3101d49e14d78321ad9aa2aa5fb1a8d478d1c8a57511d12433afa5a174a53615",
+               "a8fd6c258774406b4611474a351c1e64ac320cda21d9e8f10d648ebaf621f7b8"),
+    "0.33.0": ("995afc9196c02ca600094d73aec7f07e3fbff0d873f1952c64e98e325b3b857d",
+               "d601523002f2f40a5467a7e68ad3c25625cda82bf5bdd888d6ef0ffcee5b1ec7"),
 }
 ROLE_CASES = {"normal": ("safetensors",), "challenge": ("pt", "object-descriptor", "truncated")}
 FILE_NAMES = {"safetensors": "model.safetensors", "pt": "weights.pt",

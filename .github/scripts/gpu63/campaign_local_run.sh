@@ -3,8 +3,8 @@
 #
 # Same provider pattern as the earlier retained-L4 runs: verify the exact stopped
 # instance, open SSH for this machine's /32 only, start, upload `git archive` of one
-# commit, run `campaign_update.py` as root on the node, fetch `export/`, then always
-# stop the instance and remove the SSH rule this script added.
+# commit, run `campaign_update.py` as root on the node, fetch `export/`, then stop the
+# instance (only this run's own boot, see below) and remove the SSH rule this script added.
 #
 # Since 2026-12-03 the workload runs detached on the node as a transient systemd unit
 # (`byul-<run>`): this Mac only makes short, retried SSH calls (upload, start, a poll every
@@ -39,8 +39,8 @@
 #     that never becomes ready, plus instance start, upload, prepare and fetch. Set it to about 1 hour.
 #   optional: BYUL_RELEASE_EXPECTED_HOURS (estimate hours of a --release run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]]
-#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE]
 #
 # The three mode flags are mutually exclusive; each mode has its own run root, estimate and fetch.
 #
@@ -61,11 +61,16 @@
 # same instance start (release_boot_check.py; each exact catalog image is pulled on the node first and
 # removed again if it was not resident). Each release has its own root `<run>-rN`; only their
 # `export/` folders are fetched (export-rN.tar.gz). Not a comparison, not a registration.
+#
+# --pair BASE,CANDIDATE (campaign only; 2026-12-06 user decision "1"): the campaign over a non-MVP pair of
+# exact catalog releases (e.g. 0.32.0,0.33.0) instead of the MVP table pair. Each release image comes from
+# the commit's release profile; an image not resident on the node is pulled first and removed again after
+# the run. The MVP table stays the official pair and the result records `pair.mvp_pair: false`.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false mode=campaign release=""
+commit="" confirmed="" out="" estimate_only=false mode=campaign release="" pair=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -78,9 +83,15 @@ while [ $# -gt 0 ]; do
         --release) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }
             [ $# -ge 2 ] || { echo "CAMPAIGN_RELEASE_INVALID: missing value" >&2; exit 2; }
             mode=release; release=$2; shift 2;;
+        --pair) [ $# -ge 2 ] || { echo "CAMPAIGN_PAIR_INVALID: missing value" >&2; exit 2; }; pair=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
+if [ -n "$pair" ]; then
+    [ "$mode" = campaign ] || { echo "CAMPAIGN_PAIR_WITHOUT_CAMPAIGN" >&2; exit 2; }
+    [[ "$pair" =~ ^[0-9]+\.[0-9]+\.[0-9]+,[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${pair%,*}" != "${pair#*,}" ] \
+        || { echo "CAMPAIGN_PAIR_INVALID: $pair" >&2; exit 2; }
+fi
 [ -f "$config" ] && [ "$(stat -f %Lp "$config" 2>/dev/null || stat -c %a "$config")" = 600 ] \
     || { echo "CAMPAIGN_PRIVATE_CONFIG_REQUIRED (0600): $config" >&2; exit 2; }
 # shellcheck disable=SC1090
@@ -124,9 +135,9 @@ fi
 repo=$(git rev-parse --show-toplevel)
 git -C "$repo" cat-file -e "$commit^{commit}"
 images="-"
-if [ "$mode" = release ]; then
+if [ "$mode" = release ] || [ -n "$pair" ]; then
     images=""
-    for version in ${release//,/ }; do
+    for version in $(tr , " " <<<"${release:-$pair}"); do
         image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
             | jq -er --arg v "$version" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
         [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
@@ -459,6 +470,8 @@ case "$mode" in
     # 2026-12-04 supply-window decision).
     *) limit_minutes=240 session_minutes=250;;
 esac
+# A pair run may first pull its two images (20m each at most, pair.sh).
+if [ -n "$pair" ]; then limit_minutes=$((limit_minutes + 40)) session_minutes=$((session_minutes + 40)); fi
 runtime_max=$(( (limit_minutes + 15) * 60 ))
 unit="byul-$campaign"
 
@@ -545,7 +558,7 @@ start_status=1
 for attempt in 1 2 3; do
     start_status=0
     "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
-        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:--}" "$images" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:-${pair:--}}" "$images" \
         >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
 set -euo pipefail
 umask 077
@@ -622,6 +635,59 @@ done
 exit "$status"
 RELEASE
     workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images")
+elif [ "$releases" != - ]; then
+    cat >"$stage/pair.sh" <<'PAIR'
+# A campaign over a non-MVP catalog pair (root, inside the transient unit; 2026-12-06 user decision).
+# Each exact image (linux/amd64 manifest digest) not resident is pulled first and removed again after
+# the front step, so the node keeps only its own images. One SIGTERM stops the pull or the front step
+# (its own namespace cleanup); the pulled images are still removed.
+set -u
+stage=$1 campaign=$2 model=$3 pair=$4 images=$5
+IFS=, read -r -a refs <<<"$images"
+if [ "${#refs[@]}" -ne 2 ]; then echo "PAIR_IMAGE_LIST_MISMATCH" >&2; exit 2; fi
+child="" stopping=0 status=0 pulled=()
+trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
+    local rc=0
+    "$@" &
+    child=$!
+    wait "$child" || rc=$?
+    while kill -0 "$child" 2>/dev/null; do
+        rc=0
+        wait "$child" || rc=$?
+    done
+    child=""
+    return "$rc"
+}
+for image in "${refs[@]}"; do
+    if [ "$stopping" -ne 0 ]; then status=143; break; fi
+    listed=$(ctr -n k8s.io images ls -q "name==$image") || { echo "PAIR_IMAGE_LIST_FAILED" >&2; status=5; break; }
+    grep -qxF "$image" <<<"$listed" && continue
+    avail=$(df --output=avail -B1G /var/lib/containerd | tail -n 1 | tr -d " ")
+    if ! [[ "$avail" =~ ^[0-9]+$ ]] || [ "$avail" -lt 40 ]; then
+        echo "PAIR_IMAGE_DISK_INSUFFICIENT ${avail}G" >&2; status=5; break
+    fi
+    # Recorded before the pull so a partial pull is removed again too.
+    pulled+=("$image")
+    if ! run_child timeout --signal=TERM 20m ctr -n k8s.io images pull --platform linux/amd64 "$image" >/dev/null; then
+        echo "PAIR_IMAGE_PULL_FAILED" >&2; status=5; break
+    fi
+done
+# A SIGTERM during the last pull starts no front step and is not a success.
+if [ "$stopping" -ne 0 ] && [ "$status" -eq 0 ]; then status=143; fi
+if [ "$status" -eq 0 ]; then
+    echo "PAIR_CAMPAIGN_START $pair pulled=${#pulled[@]}"
+    run_child "$stage/tree/update/.venv/bin/python" -B "$stage/tree/.github/scripts/gpu63/campaign_update.py" \
+        --root "/srv/byul-a/$campaign" --kubeconfig /etc/kubernetes/admin.conf \
+        --reference "$stage/model-reference.json" --model-root "$model" --pair "$pair" || status=$?
+    echo "PAIR_CAMPAIGN_EXIT $status"
+fi
+for image in ${pulled[@]+"${pulled[@]}"}; do
+    ctr -n k8s.io images rm "$image" >/dev/null 2>&1 || echo "PAIR_IMAGE_REMOVE_FAILED $image" >&2
+done
+exit "$status"
+PAIR
+    workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")
 else
     workload=("$stage/tree/update/.venv/bin/python" -B
         "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign"

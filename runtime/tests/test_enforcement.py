@@ -481,6 +481,7 @@ class ObservationApiTests(unittest.TestCase):
             engine_port=0,
             policy_path=str(POLICY_PATH),
             data_dir=str(self.data_dir),
+            retention_enforce=False,
         )
         try:
             self.gateway = GatewayApp(config, load_policy(POLICY_PATH), self.engine.address).start()

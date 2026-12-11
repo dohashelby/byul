@@ -158,6 +158,7 @@ def test_field_operator_and_exit_flow_through_installed_collector(tmp_path, monk
             auth_path.chmod(0o600)
             config = MVPConfig(
                 gateway_port=0, data_dir=str(data), policy_path=str(policy), auth_config_path=str(auth_path),
+                retention_enforce=False,
                 observation_environment=normal[0]["environment"], observation_run_id=normal[0]["run_id"],
                 observation_feeds=(("tetragon", str(feed_path)),),
                 observation_heartbeats=(("tetragon", str(spool / "tetragon.heartbeat.json")),),

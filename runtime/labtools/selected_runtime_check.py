@@ -480,7 +480,7 @@ def platform_server(runtime_url, viewer):
             raise RuntimeError("isolated platform did not stop")
 
 
-def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
+def retained_fixture_evidence(before, after, deleted, held_requests, held_run, held_request_run=None):
     """Independently compare real rows with the known fixture's exact hold set."""
     from collections import Counter
 
@@ -491,6 +491,7 @@ def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
             for row in rows
             if row.get("request_id") in held_requests
             or row.get("run_id") == held_run
+            or held_request_run is not None and name == "observations.jsonl" and row.get("run_id") == held_request_run
             or name == "gateway_route_rejections.jsonl"
             and (row.get("scope") or {}).get("run_id") == held_run
         ]
@@ -507,7 +508,7 @@ def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
         and all(matched.values())
         and all(deltas.values())
         and all(not corrupt for rows, corrupt in [*before.values(), *after.values()])
-        and observation_holds == {"hubble": 1, "tetragon": 1}
+        and observation_holds["hubble"] == observation_holds["tetragon"] == 1
         and gateway_phases == {"started": 1, "final": 1}
     )
     return valid, {
@@ -598,6 +599,7 @@ def isolated(
         retention_max_bytes=retention_max_bytes,
         retention_hold_path=str(hold),
         retention_interval_s=0.1,
+        retention_enforce=False,
     )
     engine = MockEngine(port=0).start() if backend == "mock" else None
 
@@ -636,6 +638,7 @@ def isolated(
             record.update(request_id=uuid4().hex, data_origin="synthetic")
             store.append(record)
         held_run = "synthetic-retention-held-" + uuid4().hex
+        unheld_observation_run = "synthetic-observation-unheld-" + uuid4().hex
         route_ids = [uuid4().hex, uuid4().hex]
         route_store = JsonlStore(Path(config.data_dir) / "gateway_route_rejections.jsonl")
         receipt_store = JsonlStore(Path(config.data_dir) / "engine_receipts.jsonl")
@@ -669,7 +672,7 @@ def isolated(
                         "kind": "network_flow" if source == "hubble" else "process_exec",
                         "observed_at": now(),
                         "data_origin": "synthetic",
-                        "run_id": held_run if index == 0 else config.run_id,
+                        "run_id": held_run if index == 0 else unheld_observation_run,
                         "environment": "isolated-acceptance",
                         "event_key": hashlib.sha256(f"{source}/{index}".encode()).hexdigest(),
                     }
@@ -800,7 +803,7 @@ def isolated(
             )
             remaining = {p.name: JsonlStore(p).read_all() for p in managed}
             actual_holds, hold_facts = retained_fixture_evidence(
-                before_rows, remaining, deleted, {ids[1], route_ids[1]}, held_run
+                before_rows, remaining, deleted, {ids[1], route_ids[1]}, held_run, config.run_id
             )
             all_four = (
                 set(deleted["files"]) == {p.name for p in managed}
@@ -904,29 +907,28 @@ def isolated(
                     "platform_errors": api_ret.get("errors"),
                     "platform_contract_valid": platform_doc.get("invalid") is None,
                 }
-                if (
-                    counts
-                    and counts == api_counts
-                    and raw_last.get("ran_at") == api_last.get("ran_at") == deleted["ran_at"]
-                ):
+                if counts and raw_last.get("ran_at") == deleted["ran_at"] and api_ret.get("mode") == "report_only":
                     break
                 time.sleep(min(0.01, max(0, projection_deadline - time.monotonic())))
             cases.append(
                 fact(
                     "A4-RETENTION-PROJECTION",
                     bool(projection)
-                    and projection["runtime_removed_lines"] == projection["platform_removed_lines"]
-                    and projection["runtime_last_deletion_at"]
-                    == projection["platform_last_deletion_at"]
-                    == deleted["ran_at"]
+                    and projection["runtime_removed_lines"]
+                    == {name: item["removed_lines"] for name, item in deleted["files"].items()}
+                    and projection["runtime_last_deletion_at"] == deleted["ran_at"]
+                    and projection["platform_removed_lines"] == {}
+                    and projection["platform_last_deletion_at"] is None
                     and projection["platform_max_bytes"] == retention_max_bytes
                     and projection["platform_max_age_days"] == retention_age_seconds / 86400
                     and projection["runtime_mode"] == projection["platform_mode"] == "report_only"
-                    and projection["runtime_holds_state"] == projection["platform_holds_state"] == "ok"
-                    and projection["runtime_errors"] == projection["platform_errors"] == []
+                    and projection["runtime_holds_state"] == "ok"
+                    and projection["platform_holds_state"] is None
+                    and projection["runtime_errors"] == []
+                    and projection["platform_errors"] is None
                     and projection["platform_contract_valid"],
                     projection or {},
-                    scope="owned runtime collector to Platform API deletion history and selected limits",
+                    scope="owned runtime deletion history; Platform viewer summary redaction and selected limits",
                 )
             )
             # Reconfigure by restarting only the owned Gateway. Production auth

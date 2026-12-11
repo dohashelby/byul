@@ -71,7 +71,7 @@ class TargetPolicySelectionTest(unittest.TestCase):
             "created_at": "2026-11-25T00:00:00Z", "data_origin": "EXAMPLE", "status": "DRAFT",
             "target_ref": target["target_id"],
             "environment_ref": {"id": env["environment_id"], "revision": 1, "sha256": env_digest},
-            "validity": {"valid_from": "2026-11-25T00:00:00Z", "valid_until": "2026-12-10T00:00:00Z"},
+            "validity": {"valid_from": "2026-11-25T00:00:00Z", "valid_until": "2099-12-10T00:00:00Z"},
             "approval": None,
             "verification": {"pack": {"id": "PACK-TEST", "revision": 1}, "values": {},
                              "scope": {"include": [], "exclude": []}, "exceptions": []},

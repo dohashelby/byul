@@ -23,7 +23,10 @@ FROM ${PYTHON_IMAGE}
 RUN set -eu; \
     apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update; \
     apt-get install -y --no-install-recommends --only-upgrade \
-        libssl3t64 libzstd1 openssl openssl-provider-legacy; \
+        libc6 libc-bin libssl3t64 libzstd1 openssl openssl-provider-legacy; \
+    for package in libc6 libc-bin; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.41-12+deb13u6'; \
+    done; \
     for package in libssl3t64 openssl openssl-provider-legacy; do \
         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1'; \
     done; \

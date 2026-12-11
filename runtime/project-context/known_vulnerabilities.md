@@ -1,5 +1,9 @@
 # Gateway 이미지 취약점 원장
 
+## 2026-12-11 libc 수정
+
+`CVE-2026-136270`의 Debian trixie 보안 저장소 수정판은 `2.41-12+deb13u6`이다. [Debian 보안 추적기](https://security-tracker.debian.org/tracker/CVE-2026-136270)는 기존 `2.41-12+deb13u5`를 취약, 수정판을 해결로 표시한다. 확인 당시 공식 `python:3.12-slim`의 [이미지 인덱스](https://hub.docker.com/layers/library/python/3.12-slim/images/sha256-e135dd05bcfc574a593c68183a77e58b24bd3753c81262a644603e52a3134a30)는 기존 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` 그대로였다. 따라서 Gateway 최종 스테이지에서 `libc6`·`libc-bin`을 보안 저장소에서 갱신하고 두 패키지 모두 수정판 이상인지 빌드 중 검사한다. 예외 승인 대상이 아니며 새 이미지의 스캔 통과가 최종 확인이다.
+
 기준은 `ce751836` linux/amd64 Gateway의 [Trivy 원본](https://github.com/dohashelby/byul/actions/runs/47285407832)이다. HIGH 54건은 모두 Debian 13 베이스 OS에서 나왔다. Python 의존성 검출은 0건이다. 수정 판본은 Debian trixie 배포판 기준이다.
 
 | CVE | 베이스 OS 바이너리 | 기존 판본 | trixie 수정 판본 | Gateway 사용 경로 |

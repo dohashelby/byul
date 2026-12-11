@@ -86,7 +86,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 
 시드니 노드에서 운영자 Mac의 네트워크가 끊기거나 잠자기에 들어가 SSH가 두 번 끊겼다(`Connection reset by peer`, exit 255). 이전에는 SSH 세션 하나 안에서 작업을 돌려서, 끊기면 기동 중이던 작업도 함께 죽었다. 보고는 남지 않았고, 소유 namespace와 Deployment는 노드에 남았다. 그 뒤 정리 trap이 약 1시간 뒤에 인스턴스를 정지했다. 그래서 다음처럼 바꿨다.
 
-- 원격 실행은 노드의 일시 systemd 단위 `byul-<실행 이름>`(`systemd-run --collect`)로 분리한다. 환경 변수, `timeout` 상한(사전 기동 60분, 일괄 190분), 명령은 이전과 같다. 단위 자체의 상한(`RuntimeMaxSec`)은 그보다 15분 길다.
+- 원격 실행은 노드의 일시 systemd 단위 `byul-<실행 이름>`(`systemd-run --collect`)로 분리한다. 환경 변수, `timeout` 상한(사전 기동 60분, 일괄 190분, 2026-12-06부터 일괄 240분), 명령은 이전과 같다. 단위 자체의 상한(`RuntimeMaxSec`)은 그보다 15분 길다.
 - 단위의 주 프로세스는 SIGTERM 한 번만 `timeout`에 넘긴다(`KillMode=mixed`). 앞단은 그 신호를 받고 자기 namespace를 정리한다. 종료 코드는 단계 폴더의 `workload.exit`에, 출력은 `workload.stdout|stderr`에 남는다.
 - Mac은 짧은 SSH만 쓴다. 각 호출은 끊기면 몇 번 다시 시도한다.
   - 올리기: SHA-256 대조.
@@ -110,6 +110,60 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
   - 목록을 읽은 뒤 이미 사라진 namespace(이전 정리가 시간 초과로 Terminating에 남긴 것 등)는 `--ignore-not-found`로 다시 확인해 없으면 건너뛴다. 이번 실행이 지운 것이 아니므로 `stale_namespaces_removed`에 넣지 않는다.
   - 하나라도 없어졌는지 확인하지 못하면 기동하지 않고 멈춘다. 코드는 `STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED`이고, 사전 기동이면 `PREBOOT_STALE_NAMESPACES_FAILED`도 붙는다.
   - 그 뒤 호스트 확인은 teardown과 같은 GPU 반환 대기(`release_gpu`, 최대 약 60초)를 거친다. 남은 engine이 잡고 있던 GPU가 늦게 풀려도 실패하지 않는다.
+
+### 노드 자동 정지와 AWS 로그인 만료 (2026-12-11)
+
+17차 캠페인(campaign-c4c7df757751) 도중 운영자 Mac의 AWS 로그인(`aws login`) 세션이 만료됐다. 작업과 결과 받기는 SSH라 끝까지 됐지만, 끝의 인스턴스 정지와 SSH 규칙 삭제는 거부됐다(`INSTANCE_STOP_UNVERIFIED`). 16차 도중 Mac 주소가 바뀐 경우처럼 Mac이 노드를 끄지 못할 때를 대비해 다음을 더했다. 독립 검토 세 차례(결함마다 반박 검증)와 모의 시험(노드 쪽 시나리오 42개, Mac 쪽 정리·폴링 시나리오 22개)을 거쳤다.
+
+- 노드 자동 정지: 작업 단위를 띄운 직후, 같은 부팅에서만 사는 두 번째 일시 단위 `byul-<실행 이름>-selfstop`을 띄운다.
+  - 끄는 시각:
+    - 기본은 작업 종료로부터 2시간 뒤다.
+    - Mac이 마지막으로 상태를 확인한 시각(`<단계 폴더>/operator.seen`, 확인할 때마다 갱신)으로부터 20분 뒤가 더 늦으면 그때까지 기다린다. 유예가 끝날 무렵 돌아온 Mac도 결과를 받을 수 있게 하기 위해서다.
+    - Mac의 완료 표시(`<단계 폴더>/operator.done`)로부터 20분 뒤가 더 이르면 그때 끈다. 완료 표시는 cleanup이 AWS 정지 직전에 쓴다.
+    - 자동 정지된 노드의 결과는 볼륨에 남는다.
+  - 인스턴스의 종료 동작(`instanceInitiatedShutdownBehavior`)이 `stop`일 때만 건다. `terminate`면 걸지 않는다(`NODE_SELF_STOP_NOT_ARMED`).
+  - 거는 호출이 연결 문제로 실패하면 주소를 다시 확인해 재시도한다. 그래도 안 되면 다음 상태 확인이 성공할 때 다시 건다.
+  - 상태 확인은 OS 부팅 ID와 자동 정지 단위의 상태도 읽는다.
+    - OS가 재부팅돼 자동 정지가 사라졌으면 다시 건다(`NODE_OS_REBOOTED`). 재부팅해도 인스턴스의 `LaunchTime`은 그대로다.
+    - 같은 부팅에서 끝난 자동 정지는 다시 걸지 않는다(`NODE_SELF_STOP_ENDED`). 다른 작업 때문에 물러났거나, 손으로 멈췄거나, 상한에 걸린 경우다. 노드도 이 실행의 자동 정지가 물러난 기록이 있으면 다시 걸기를 거부한다. 물러남은 정지를 그 작업에 넘긴다는 뜻이기 때문이다.
+  - 끄지 않고 기다리는 경우:
+    - SSH 연결이 있을 때
+    - 패키지 작업이 돌고 있을 때. apt 서비스 상태(`activating` 포함), 대기 중인 apt 작업, dpkg, unattended-upgrade 프로세스 가운데 하나라도 있으면 돌고 있는 것으로 본다. 준비 단계도 같은 판정으로 기다린다.
+    - 이 Mac의 마지막 연락(완료 표시, 없으면 마지막 상태 확인) 뒤에 다른 사람의 SSH 로그인이 있을 때. logind의 "New session" 기록으로 보고, 마지막 로그인 20분 뒤까지 미룬다(`DEFERRED`). 명령마다 짧게 접속하는 에이전트식 사용은 확인 순간에 연결이 없기 때문이다. 영구히 물러나지 않고 미루기만 하는 이유가 있다. 완료 표시가 없으면 이 Mac 자신의 결과 받기 접속도 여기에 잡히기 때문이다.
+  - 다음 중 하나라도 있으면 그 작업이 정지를 맡는 것으로 보고 영구히 물러난다(`STOOD_DOWN`):
+    - 다른 `byul-*` 단위
+    - 로그인 범위(`session-*.scope`, 연결을 끊고 남긴 작업 포함)
+    - vLLM·guard·앞단 프로세스(대소문자 무시, vLLM은 `VLLM::EngineCore`·`VLLM::Worker`로 이름을 바꾼다)
+    - GPU 계산 프로세스
+    - 로그인 사용자
+  - 확인 명령이 실패하면 "없음"으로 보지 않고 다음 분에 다시 확인한다. 작업 종료도 단위가 확실히 inactive·failed일 때만 인정한다.
+  - 판단 기록은 `<단계 폴더>/selfstop.log`에 남는다. 단위 상한(작업 상한 + 2시간 + 하루)에 걸려 멈추면 `STOPPED_BY_SIGNAL`이 남는다.
+- 시작:
+  - 시작 응답의 이전 상태(`PreviousState`)가 `stopped`가 아니면 확인 뒤에 누가 먼저 켠 것이다. 이 실행의 기동이 아니므로 정지도 규칙 삭제도 하지 않고 끝낸다(`INSTANCE_STARTED_ELSEWHERE`).
+  - 시작 응답을 확인하기 전에 실행이 끝난 경우(호출 실패, 신호):
+    - 응답이 이미 `start.json`에 있으면 그것으로 판단한다. `stopped`였으면 이 실행의 기동이므로 정지하고, 다른 값이면 남의 기동이므로 손대지 않는다. `start.json`은 호출마다 먼저 지우므로 이번 호출의 응답만 남는다.
+    - 응답이 없으면 약 10초 동안 세 번 조회한다. 시작 전 `LaunchTime` 그대로 계속 정지돼 있을 때만 아무것도 켜지지 않은 것으로 보고 평소대로 정리한다. 그보다 늦게 보이는 시작은 놓칠 수 있다.
+    - 그 밖에는 누구의 기동인지 알 수 없다. 정지도 규칙 삭제도 하지 않고, 요청 시각과 지금의 `LaunchTime`을 남긴다(`INSTANCE_START_UNCONFIRMED`, 종료 코드 4). 운영자가 판단한다.
+    - 시작 호출은 하위 셸에서 한다. 호출 도중 실행이 끝나도 정리 단계가 재시도 1회 설정과 `start.json`으로의 출력을 물려받지 않게 하기 위해서다.
+  - 기동 정보는 `instance-started.json`에 남는다.
+- cleanup은 이 실행의 기동만 정지한다.
+  - 실행이 자기 기동보다 오래 살 수 있게 됐다. 잠든 Mac이 자동 정지 뒤에 깨어나는 경우다. 그사이 다른 사람이 인스턴스를 다시 켰을 수 있다.
+  - `LaunchTime`이 시작 때와 다르면 정지하지 않는다. SSH 규칙도 그쪽이 쓰고 있을 수 있어 지우지 않는다(`INSTANCE_RELAUNCHED_ELSEWHERE`). 상태 확인 중에 알게 된 판정도 그대로 쓴다.
+  - 인스턴스 조회가 세 번 다 실패하면 실패 쪽으로 닫는다. 이 Mac이 15분 안에 확인한 기동(시작, 또는 같은 기동의 상태 확인)만 정지한다. 자동 정지는 마지막 상태 확인 뒤 20분이 지나야 끄므로, 그 기동은 아직 이 실행의 것이다. 그 밖에는 정지도 규칙 삭제도 하지 않는다(`INSTANCE_IDENTITY_UNVERIFIED`).
+  - 이 기동이 더는 실행 중이 아니면 기다리지 않고 끝낸다(`NODE_BOOT_ENDED`, 결과 위치는 `OUTPUT_LEFT_ON_NODE_VOLUME`). 이 확인은 상태 확인이 10번 실패할 때마다, Mac 시계가 5분 넘게 건너뛰었을 때(잠자기), 기한이 지났을 때 한다.
+  - 이 실행의 기동이 아직 `pending`이면(시작 직후에 실행이 끝난 경우) 실행 중이 될 때까지 기다린 뒤 정지한다. EC2는 `pending` 인스턴스의 정지를 거부한다(`IncorrectInstanceState`).
+  - 정지 대기(40×15초)는 인스턴스가 아직 `stopping`이면 두 번 더 한다. 16·17차 모두 정지에 약 8분 걸렸다.
+  - 정지를 확인하지 못하면 마지막 AWS 오류가 로그인 만료인지 본다. 만료면 `PROVIDER_LOGIN_EXPIRED`와 다시 로그인하는 명령을 남긴다.
+  - 마지막 상태 확인에서 자동 정지가 살아 있었으면 `NODE_SELF_STOP_PENDING`을 남긴다. 아니면 `NODE_SELF_STOP_NOT_CONFIRMED`를 남긴다. 다른 작업이 노드를 쓰면 자동 정지는 물러나거나 미루므로, 다시 로그인한 뒤 인스턴스 상태를 확인한다.
+- 결과 폴더 확인이 연결 문제(ssh 255)로 실패하면 "없음"과 구분해 `EXPORT_FETCH_FAILED unreachable` 등으로 남긴다.
+- SSH 규칙:
+  - 시작할 때 남은 규칙을 정리한다. 먼저 인스턴스가 정지돼 있고 다른 GPU 인스턴스가 없음을 확인한다.
+    - 대상은 이 스크립트 형식(`byul-<모드>-<12자리 hex>`) 설명이 붙은 22번 포트 규칙뿐이다. 설명이 다른 규칙은 건드리지 않는다.
+    - 이 Mac 주소의 규칙은 지웠다 다시 만들지 않고 이번 실행의 규칙으로 넘겨받는다(`STALE_SSH_RULE_ADOPTED`). EC2 조회는 바로 반영되지 않기 때문이다.
+    - 나머지는 지운다(`STALE_SSH_RULE_REMOVED`).
+  - 연결이 실패하면 주소가 같아도 이 주소의 규칙이 있는지 다시 보고, 없으면 다시 만든다(`SSH_RULE_RESTORED`). 아직 폴링 중인 이전 실행이 넘겨받은 규칙을 지울 수 있기 때문이다.
+- 새 기록 이름: `NODE_SELF_STOP_ARMED`, `NODE_SELF_STOP_NOT_ARMED`, `NODE_SELF_STOP_ENDED`, `NODE_SELF_STOP_PENDING`, `NODE_SELF_STOP_NOT_CONFIRMED`, `NODE_OS_REBOOTED`, `PROVIDER_LOGIN_EXPIRED`, `INSTANCE_STARTED_ELSEWHERE`, `INSTANCE_START_UNCONFIRMED`, `INSTANCE_RELAUNCHED_ELSEWHERE`, `INSTANCE_IDENTITY_UNVERIFIED`, `NODE_BOOT_ENDED`, `OUTPUT_LEFT_ON_NODE_VOLUME`, `STALE_SSH_RULE_ADOPTED`, `STALE_SSH_RULE_REMOVED`, `STALE_SSH_RULE_REMOVE_FAILED`, `SSH_RULE_RESTORED`. 노드의 `selfstop.log`: `ARMED`, `WORKLOAD_ENDED`, `DEFERRED`, `STOOD_DOWN`, `PROBE_FAILED`, `POWEROFF`, `STOPPED_BY_SIGNAL`.
+- 로그인이 만료됐을 때 운영자는 `aws login --profile <프로필>`로 다시 로그인한다. 다른 작업이 없으면 노드는 자동 정지가 끄고, 남은 규칙은 다음 실행이 정리한다. 노드를 바로 끄려면 두 가지를 확인한 뒤 정지한다: `instance-started.json`의 `LaunchTime`과 같은 기동인지, 노드에 다른 작업이 없는지.
 
 ### GPU 사전 기동 (2026-12-03, CI·GPU 확인 전)
 

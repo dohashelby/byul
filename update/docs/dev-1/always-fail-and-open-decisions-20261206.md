@@ -19,6 +19,7 @@
 
 ### NOT_RUN 관련 (1순위)
 - **OBS-05**: VE-NURI가 usage 보고를 금지해 팩 PASS 규칙(`usage_policy_forbidden == false`)이 성립하지 않고, 지금은 lab 관문에서 NOT_RUN. 선택지: (a) OBS-04 로컬 관측 경로로 실행(FAIL 조건 미충족·증거 부족, NOT_RUN 없음), (b) 일괄 범위에서 제외, (c) 팩·정책 변경. 12-04 "lab 전용 점검을 기본 대상에서 연다" 결정 목록에 OBS-05는 없었다.
+  - **해소(2026-12-11, `DECISIONS.md` "실행 실패 0 목표 유지"):** 사용자가 NOT_RUN 0 목표를 유지했고, (a)로 구현했다. `usage_allowed=false`일 때만 OBS-04 본 대상 로컬 경로로 실행한다. 17차(campaign-c4c7df757751)에서 두 판본 모두 COMPLETED였고, LOW라 binary-v3 PASS(CONDITIONS_UNMET·INSUFFICIENT_EVIDENCE)다. 허용 정책일 때는 여전히 lab 원인이 남으며, 그 경로는 정책이 허용으로 바뀔 때 결정한다.
 
 ### 정책 (기업 결정)
 - **OBS-03**: Gateway 로그를 원본으로 쓸지(12-03 결정은 update가 Gateway 로그를 읽지 않음), 정책을 엔진 로그만으로 줄일지.
@@ -54,6 +55,11 @@
 - **LIF-10**: 취소 사례를 위해 고정 전송 파일(`runtime/kubernetes_http.py`)을 고칠지(B 검토 신원 갱신), 0.30.0 종료 관측 행 추가 여부(0.31.0 결과 뒤).
 - **LIF-07(ABORTED)**: 기본 대상에도 노드 이미지 증명을 허용할지.
 - **REQ-06(ABORTED)**: direct 요청 송신 위치, 엔진 저장 기능 처리.
+  - **해소:**
+    - 2026-12-09 결정으로 엔진 직접 경로와 `VLLM_ENABLE_RESPONSES_API_STORE=1`을 쓴다.
+    - 2026-12-11 수정으로 취소 대상 응답을 길게 생성한 뒤 생성 직후 취소한다.
+    - 17차에서 두 판본 모두 COMPLETED였다. 취소는 응답이 queued일 때 들어갔다.
+    - 교차 행위자 접근 8건은 위반 후보로만 남았다. 소유자 신원을 확인하지 못했기 때문이다. 영향도가 MEDIUM이라 binary-v3에서 PASS다.
 - **재자격 생산자 신원**: 새 조인 모듈 2개(`sampling_limits_link.py`, `engine_callback_v1_stock.py`)를 생산자 신원 해시에 넣을지.
 - **LIF-14(일괄)**: 범위 확인 실패가 계속될 때 후보 판본을 막지 않도록 `_REVIEWED_COLLECTION_ABORTS`에 넣을지.
 - **PLT-01·PLT-04 worker 관측기 연결**: 센서가 스스로 붙이는 rw 기록 폴더(`/guard-worker-security/data`)를 PLT-01 `exec_writable_mounts` 판정에서 뺄지(VE-NURI 정책 메모의 열린 결정). 빼지 않으면 일괄에 연결하는 순간 센서 자신 때문에 PLT-01이 FAIL. 결정 전에는 관측기를 일괄에 연결하지 않는다.

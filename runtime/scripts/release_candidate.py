@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,8 +37,8 @@ KINDS = ("a-product", "a-lab", "m-vllm", "m-sglang")
 OLD_EXPIRY = datetime(2026, 12, 19, 23, 59, tzinfo=ZoneInfo("Asia/Seoul"))
 
 
-def run(*argv: str, cwd: Path = REPO) -> str:
-    completed = subprocess.run(argv, cwd=cwd, text=True, capture_output=True)
+def run(*argv: str, cwd: Path = REPO, env: dict[str, str] | None = None) -> str:
+    completed = subprocess.run(argv, cwd=cwd, env=env, text=True, capture_output=True)
     if completed.returncode:
         raise RuntimeError(f"{argv[0]} failed (exit {completed.returncode}): "
                            + (completed.stderr or completed.stdout)[-4000:])
@@ -258,9 +259,11 @@ def main() -> int:
         raise RuntimeError("release source must be a clean committed tree")
     revision = run("git", "rev-parse", "HEAD")
     run("docker", "info")
-    print("Building platform web assets", flush=True)
-    run("npm", "ci", cwd=REPO / "platform/web")
-    run("npm", "run", "build", cwd=REPO / "platform/web")
+    with tempfile.TemporaryDirectory(prefix="byul-npm-cache-") as cache:
+        npm_env = {**os.environ, "npm_config_cache": cache}
+        print("Building platform web assets", flush=True)
+        run("npm", "ci", cwd=REPO / "platform/web", env=npm_env)
+        run("npm", "run", "build", cwd=REPO / "platform/web", env=npm_env)
     if not web_dist.is_dir():
         raise FileNotFoundError("npm build did not produce platform/web/dist")
     with tempfile.TemporaryDirectory(prefix=".candidate-", dir=output.parent) as scratch:

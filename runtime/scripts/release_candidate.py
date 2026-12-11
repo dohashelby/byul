@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 from zipfile import ZipFile
 
@@ -35,8 +36,8 @@ KINDS = ("a-product", "a-lab", "m-vllm", "m-sglang")
 OLD_EXPIRY = datetime(2026, 12, 19, 23, 59, tzinfo=ZoneInfo("Asia/Seoul"))
 
 
-def run(*argv: str) -> str:
-    completed = subprocess.run(argv, cwd=REPO, text=True, capture_output=True)
+def run(*argv: str, cwd: Path = REPO) -> str:
+    completed = subprocess.run(argv, cwd=cwd, text=True, capture_output=True)
     if completed.returncode:
         raise RuntimeError(f"{argv[0]} failed (exit {completed.returncode}): "
                            + (completed.stderr or completed.stdout)[-4000:])
@@ -100,6 +101,52 @@ def verify_image(path: Path, wheel: Path) -> tuple[str, int]:
     return architecture, count
 
 
+def oci_digests(path: Path) -> dict[str, object]:
+    with tarfile.open(path, "r:*") as image:
+        all_names = image.getnames()
+        names = set(all_names)
+        blobs = [name for name in all_names if name.startswith("blobs/sha256/")
+                 and image.getmember(name).isfile()]
+        if not blobs or len(blobs) != len(set(blobs)):
+            raise ValueError("OCI blobs missing or duplicated")
+        for name in blobs:
+            member = image.getmember(name)
+            if not member.isfile() or hashlib.sha256(image.extractfile(member).read()).hexdigest() != name.rsplit("/", 1)[-1]:
+                raise ValueError("OCI blob digest mismatch: " + name)
+        outer = json.load(image.extractfile("index.json"))
+        if len(outer.get("manifests", [])) != 1:
+            raise ValueError("OCI archive must contain one tagged image")
+
+        def read_descriptor(descriptor, *, parse_json=True):
+            name = "blobs/" + descriptor["digest"].replace(":", "/")
+            if name not in names:
+                raise ValueError("OCI descriptor blob missing: " + name)
+            raw = image.extractfile(name).read()
+            if len(raw) != descriptor["size"]:
+                raise ValueError("OCI descriptor size mismatch: " + name)
+            return json.loads(raw) if parse_json else raw
+
+        index_descriptor = outer["manifests"][0]
+        inner = read_descriptor(index_descriptor)
+        amd64 = [item for item in inner.get("manifests", [])
+                 if item.get("platform") == {"os": "linux", "architecture": "amd64"}]
+        if len(amd64) != 1:
+            raise ValueError("OCI archive must have exactly one linux/amd64 manifest")
+        manifest = read_descriptor(amd64[0])
+        config = read_descriptor(manifest["config"])
+        if config.get("os") != "linux" or config.get("architecture") != "amd64":
+            raise ValueError("OCI image config architecture mismatch")
+        for layer in manifest["layers"]:
+            read_descriptor(layer, parse_json=False)
+        return {
+            "oci_index_digest": index_descriptor["digest"],
+            "amd64_manifest_digest": amd64[0]["digest"],
+            "config_digest": manifest["config"]["digest"],
+            "oci_blobs_verified": len(blobs),
+            "amd64_layers_verified": len(manifest["layers"]),
+        }
+
+
 def pack_bundle(directory: Path, destination: Path) -> None:
     with destination.open("wb") as output:
         with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
@@ -122,19 +169,42 @@ def pack_bundle(directory: Path, destination: Path) -> None:
                 raise ValueError("packed bundle bytes differ: " + name)
 
 
-def issue_bundles(source: Path, destination: Path, wheel_sha: str, expiry: datetime,
+def issue_bundles(source: Path, pins: dict, destination: Path, wheel_sha: str, expiry: datetime,
                   approved_by: str, approval_ref: str, revision: str) -> list[tuple[str, str, str]]:
-    now = datetime.now(timezone.utc).isoformat()
+    issued = datetime.now(timezone.utc)
+    now = issued.isoformat()
+    issue_id = issued.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
     result = []
     destination.mkdir()
+    if set(pins) != set(KINDS):
+        raise ValueError("source pin ledger must contain exactly four bundles")
     for kind in KINDS:
         old = source / kind
+        bundle_dirs = [path for path in old.iterdir() if path.is_dir()]
+        bundle_archives = list(old.glob("*.tar.gz"))
+        if len(bundle_dirs) != 1 or len(bundle_archives) != 1:
+            raise ValueError("approved source has ambiguous bundle files: " + kind)
+        old_bundle, old_archive = bundle_dirs[0], bundle_archives[0]
+        if (digest(old_bundle / "bundle.json") != pins[kind]["manifest_sha256"]
+                or digest(old_archive) != pins[kind]["archive_sha256"]):
+            raise ValueError("approved source pins differ: " + kind)
+        old_manifest = json.loads((old_bundle / "bundle.json").read_text())
+        verified_old = verify_policy_bundle(
+            old_bundle, now=datetime.fromisoformat(old_manifest["created_at"])
+        )
         policy = json.loads((old / "confirmed-policy.json").read_text())
         server = json.loads((old / "server-values.json").read_text())
         intent = old / "intent-source.json"
         if policy["status"] != "CONFIRMED" or not intent.is_file():
             raise ValueError("approved source bundle is incomplete: " + kind)
-        policy["policy_version"] += "-r" + revision[:8]
+        if (verified_old.bundle_id != old_manifest["bundle_id"]
+                or _sha(_canonical(policy)) != old_manifest["policy_ref"]["sha256"]
+                or policy["approval"] != old_manifest["approval"]
+                or policy["validity"] != old_manifest["validity"]
+                or server["target"] != json.loads((old_bundle / "target.json").read_text())
+                or json.loads(intent.read_text()) != json.loads((old_bundle / "intent.json").read_text())):
+            raise ValueError("approved source inputs differ from verified bundle: " + kind)
+        policy["policy_version"] += "-r" + revision[:8] + "-" + issue_id
         policy["created_at"] = now
         policy["validity"] = {"valid_from": now, "valid_until": expiry.isoformat()}
         policy["approval"] = {
@@ -150,7 +220,7 @@ def issue_bundles(source: Path, destination: Path, wheel_sha: str, expiry: datet
         policy_path, server_path = parent / "confirmed-policy.json", parent / "server-values.json"
         write_json(policy_path, policy)
         write_json(server_path, server)
-        bundle_id = f"byul-{kind}-{revision[:8]}-20261211b"
+        bundle_id = f"byul-{kind}-{revision[:8]}-{issue_id}"
         built = build_bundle(str(policy_path), _sha(_canonical(policy)), str(server_path),
                              str(intent), str(parent), bundle_id)
         verified = verify_policy_bundle(parent / bundle_id)
@@ -167,11 +237,13 @@ def issue_bundles(source: Path, destination: Path, wheel_sha: str, expiry: datet
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("template", "approved-source", "output", "valid-until", "approved-by", "approval-ref"):
+    for name in ("template", "approved-source", "source-pins", "output", "valid-until", "approved-by",
+                 "approval-ref"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--web-dist", type=Path, default=REPO / "platform/web/dist")
     args = parser.parse_args()
     template, approved = Path(args.template).resolve(), Path(args.approved_source).resolve()
+    pins = json.loads(Path(args.source_pins).read_text())
     output, web_dist = Path(args.output).resolve(), args.web_dist.resolve()
     expiry = datetime.fromisoformat(args.valid_until)
     if expiry.tzinfo is None or expiry <= OLD_EXPIRY or expiry <= datetime.now(timezone.utc):
@@ -189,6 +261,8 @@ def main() -> int:
         raise RuntimeError("release source must be a clean committed tree")
     revision = run("git", "rev-parse", "HEAD")
     run("docker", "info")
+    print("Building platform web assets", flush=True)
+    run("npm", "run", "build", cwd=REPO / "platform/web")
     with tempfile.TemporaryDirectory(prefix=".candidate-", dir=output.parent) as scratch:
         root = Path(scratch)
         print("Building customer wheel", flush=True)
@@ -203,13 +277,14 @@ def main() -> int:
         run("docker", "save", "--output", str(image), image_tag)
         print("Checking image layers and customer archive", flush=True)
         architecture, layer_paths = verify_image(image, wheel)
+        oci = oci_digests(image)
         customer = root / "customer-release"
         archive = root / ("byul-customer-" + revision[:8] + "-linux-amd64.tar.gz")
         assemble(REPO, template, customer, wheel, image, web_dist)
         archive_customer(customer, archive)
         archive_entries, checksums = verify_customer_archive(archive)
         print("Reissuing and verifying four policy bundles", flush=True)
-        bundles = issue_bundles(approved, root / "approved-bundles", wheel_sha, expiry,
+        bundles = issue_bundles(approved, pins, root / "approved-bundles", wheel_sha, expiry,
                                 args.approved_by, args.approval_ref, revision)
         report = {
             "revision": revision, "architecture": architecture,
@@ -220,9 +295,13 @@ def main() -> int:
                 {"kind": kind, "manifest_sha256": manifest, "archive_sha256": packed}
                 for kind, manifest, packed in bundles
             ],
+            **oci,
         }
         write_json(root / "result.json", report)
         lines = ["# BYUL customer candidate " + revision[:8], "", "| Artifact | SHA-256 |", "| --- | --- |",
+                 f"| OCI index | `{oci['oci_index_digest']}` |",
+                 f"| linux/amd64 manifest | `{oci['amd64_manifest_digest']}` |",
+                 f"| Image config | `{oci['config_digest']}` |",
                  f"| Gateway linux/amd64 image tar | `{report['image_tar_sha256']}` |",
                  f"| Customer wheel | `{wheel_sha}` |",
                  f"| Customer archive | `{report['archive_sha256']}` |"]
@@ -231,7 +310,8 @@ def main() -> int:
         lines += ["", f"Bundle expiry: `{expiry.isoformat()}`. Approval reference: "
                   f"`{args.approval_ref}`.", "",
                   f"Allowlist {archive_entries} entries; {checksums} checksums; "
-                  f"customer image layer paths {layer_paths}; prohibited paths 0.", ""]
+                  f"customer image layer paths {layer_paths}; OCI blobs {oci['oci_blobs_verified']}; "
+                  f"layers {oci['amd64_layers_verified']}; prohibited paths 0.", ""]
         (root / "고정값.md").write_text("\n".join(lines))
         shutil.move(str(root), output)
     print(json.dumps(report, ensure_ascii=False, indent=2))

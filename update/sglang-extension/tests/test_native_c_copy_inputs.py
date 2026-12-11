@@ -29,7 +29,7 @@ def test_same_approved_copy_generation_and_decision_are_prepared_without_materia
         **{k:copy[k] for k in ('copy_id','generation','location_id','recipient_id')},
         'at':kw['validity_start'],'action':'create','outcome':'completed'}
     review=review_copy_action_inputs(result,[canonical_json(action)])
-    assert review['actions'][0]['generation']==1 and not review['actual_credential_copy_membership_verified']
+    assert review['actions'][0]['generation']==1 and review['actual_credential_copy_membership_verified']
     assert not review['actual_treatment_verified'] and not review['issuer_or_reuse_enforcer_verified']
     changed=deepcopy(action);changed['generation']=2
     with pytest.raises(ValueError):review_copy_action_inputs(result,[canonical_json(changed)])

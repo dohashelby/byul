@@ -126,14 +126,17 @@ def test_fail_comes_only_from_a_collected_unapproved_list():
 
 
 def test_decision_chain_moves_to_pack_41_with_values_read_from_ve_nuri_2_1():
-    assert campaign.ENTERPRISE_DECISIONS[-1] == AMENDMENT
+    index = campaign.ENTERPRISE_DECISIONS.index(AMENDMENT)
     assert campaign.decision_chain_reaches(PACK.ref().model_dump(mode="json"))
     amendment = json.loads(AMENDMENT.read_bytes())
-    previous = json.loads(campaign.ENTERPRISE_DECISIONS[-2].read_bytes())
+    previous = json.loads(campaign.ENTERPRISE_DECISIONS[index - 1].read_bytes())
     assert amendment["status"] == "CONFIRMED" and amendment["authority"]["decided_by"] == "user"
     assert amendment["previous_pack_ref"] == previous["pack_ref"]
     assert amendment["pack_ref"] == PACK.ref().model_dump(mode="json")
-    assert amendment["base_document"]["file_sha256"] == sha256(campaign.ENTERPRISE_DECISIONS[-2].read_bytes()).hexdigest()
+    assert amendment["base_document"]["file_sha256"] == sha256(campaign.ENTERPRISE_DECISIONS[index - 1].read_bytes()).hexdigest()
+    # Every later amendment stays on pack @41 (2026-12-11: SUP-04 images of the non-MVP pair only).
+    for path in campaign.ENTERPRISE_DECISIONS[index + 1:]:
+        assert json.loads(path.read_bytes())["pack_ref"] == amendment["pack_ref"]
     assert amendment["engine_executed"] is False and amendment["observed_values_used_to_relax_policy"] is False
     decided = {(row["check_id"], row["key"]): row["value"] for row in amendment["decisions"]}
     assert set(decided) == {("SUP-03", "approved_supply_files"), ("SUP-04", "approved_launch")}
@@ -154,6 +157,27 @@ def test_decision_chain_moves_to_pack_41_with_values_read_from_ve_nuri_2_1():
         assert document["verification"]["pack"]["revision"] == 41
         assert document["verification"]["values"]["SUP-03"]["approved_supply_files"] == decided[("SUP-03", "approved_supply_files")]
         assert document["verification"]["values"]["SUP-04"]["approved_launch"] == launch
+
+
+def test_pair_amendment_only_adds_the_pinned_032_033_release_images():
+    """2026-12-11 user decision: VE-NURI also approves the 0.32.0·0.33.0 release images for the pair run."""
+    from guard.adapters.vllm_release_profiles import release_profile
+    pair = ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json"
+    assert campaign.ENTERPRISE_DECISIONS[-1] == pair and campaign.ENTERPRISE_DECISIONS[-2] == AMENDMENT
+    amendment = json.loads(pair.read_bytes())
+    assert amendment["status"] == "CONFIRMED" and amendment["authority"]["decided_by"] == "user"
+    assert amendment["base_document"]["file_sha256"] == sha256(AMENDMENT.read_bytes()).hexdigest()
+    assert amendment["pack_ref"] == json.loads(AMENDMENT.read_bytes())["pack_ref"] == PACK.ref().model_dump(mode="json")
+    assert "previous_pack_ref" not in amendment and amendment["engine_executed"] is False
+    assert [(row["check_id"], row["key"]) for row in amendment["decisions"]] == [("SUP-04", "approved_image_digests")]
+    earlier = [row["value"] for path in campaign.ENTERPRISE_DECISIONS[:-1]
+               for row in json.loads(path.read_bytes())["decisions"]
+               if (row["check_id"], row["key"]) == ("SUP-04", "approved_image_digests")][-1]
+    added = [release_profile(version)["images"][0] for version in ("0.32.0", "0.33.0")]
+    # The MVP pair images stay approved; the only additions are the exact release profile images.
+    assert amendment["decisions"][0]["value"] == earlier + added
+    values, _ = campaign.enterprise_policy_values(PACK, campaign.single_gpu_checks(PACK))
+    assert values["SUP-04"]["approved_image_digests"] == earlier + added
 
 
 def test_campaign_policy_values_carry_both_new_keys():

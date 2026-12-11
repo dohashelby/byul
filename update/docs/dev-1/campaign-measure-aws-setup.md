@@ -76,7 +76,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 3. 인스턴스를 켜고, 커밋 하나의 `git archive`를 올린다.
 4. 노드에서 root로 `campaign_update.py`를 실행한다.
 5. `export/`를 받아 온다.
-6. 끝나면 항상 인스턴스를 정지하고, 이 스크립트가 연 SSH 규칙을 지운다.
+6. 끝나면 항상 인스턴스를 정지하고, 이 스크립트가 연 SSH 규칙을 지운다. 2026-12-11부터는 이 실행의 기동(같은 `LaunchTime`)만 정지한다. 남의 기동이거나 확인할 수 없으면 손대지 않는다(아래 "노드 자동 정지와 AWS 로그인 만료" 참고).
 
 - 계정 값은 공개 저장소에 두지 않고 `~/.byul/aws-campaign.env`(0600)에 둔다. 들어가는 값은 인스턴스·보안 그룹·SSH 키·known hosts·클러스터 context SHA·상주 모델 경로·모델 기준 파일·단가·예상 시간·예산이다.
 - 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
@@ -138,7 +138,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
     - vLLM·guard·앞단 프로세스(대소문자 무시, vLLM은 `VLLM::EngineCore`·`VLLM::Worker`로 이름을 바꾼다)
     - GPU 계산 프로세스
     - 로그인 사용자
-  - 확인 명령이 실패하면 "없음"으로 보지 않고 다음 분에 다시 확인한다. 작업 종료도 단위가 확실히 inactive·failed일 때만 인정한다.
+  - 확인 명령이 실패하면 "없음"으로 보지 않고 다음 분에 다시 확인한다. 작업 종료도 확실할 때만 인정한다. 작업이 마지막에 쓰는 종료 기록(`workload.exit`)이 있으면 그 시각을 쓰고, 없으면 단위가 확실히 inactive·failed일 때만 인정한다. 끄기 직전에 단위가 아직 active면 종료를 취소하고 다시 기다린다.
   - 판단 기록은 `<단계 폴더>/selfstop.log`에 남는다. 단위 상한(작업 상한 + 2시간 + 하루)에 걸려 멈추면 `STOPPED_BY_SIGNAL`이 남는다.
 - 시작:
   - 시작 응답의 이전 상태(`PreviousState`)가 `stopped`가 아니면 확인 뒤에 누가 먼저 켠 것이다. 이 실행의 기동이 아니므로 정지도 규칙 삭제도 하지 않고 끝낸다(`INSTANCE_STARTED_ELSEWHERE`).
@@ -190,6 +190,23 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - 결과는 `~/.byul/runs/preboot-<id>/preboot.tar.gz`로 받는다. 안에 판본별 `preboot-<판본>.json`과 전체 `preboot.json`(`PREBOOT_READY` 또는 `PREBOOT_FAILED`, 사유 코드)이 있다. 모든 보고에 `evidence: false`, `measurement: false`, `counts_as_run: false`가 붙는다.
 - 시간 상한이나 운영자가 SIGTERM을 보내면 `PREBOOT_INTERRUPTED`를 적고, 만든 namespace를 지운 뒤 `preboot.json`을 남긴다. 판본 단계에서 예외가 나면 사유 코드는 `PREBOOT_VERSION_BASELINE_FAILED`·`PREBOOT_VERSION_CANDIDATE_FAILED`다. 사유 없이 끝나지 않은 경우는 `PREBOOT_INCOMPLETE`다.
 - 시작 로그 앞부분 수집 오류(`startup_log_prefix_error`)는 기록만 하고 준비 판정에 넣지 않는다. 일괄도 그 오류로 멈추지 않는다.
+
+### MVP 밖 비교 쌍 실행 (`--pair`, 2026-12-06 결정, 2026-12-11 #329로 이식)
+
+MVP 표(0.30.0→0.31.0)가 아닌 카탈로그 판본 쌍으로 같은 일괄 실측을 돌린다(`DECISIONS.md` 2026-12-06). MVP 표는 공식 쌍으로 그대로다.
+
+```bash
+.github/scripts/gpu63/campaign_local_run.sh --config ~/.byul/aws-campaign-3h.env --estimate --pair 0.32.0,0.33.0
+.github/scripts/gpu63/campaign_local_run.sh --config ~/.byul/aws-campaign-3h.env --commit <40자 SHA> --confirm-estimate <추정 USD> --pair 0.32.0,0.33.0
+```
+
+- 판본 이미지는 그 커밋의 `vllm_release_profiles.json`에서 판본별 `images[0]`을 고른다. 고정 digest가 없으면 시작 전에 `CAMPAIGN_RELEASE_IMAGE_UNPINNED`로 멈춘다.
+- 노드에서는 `pair.sh`가 다음 순서로 돈다. 한도는 일괄보다 40분 길다(280분).
+  1. 노드에 없는 이미지만 당긴다. 당기기 전에 `/var/lib/containerd` 여유가 40GiB 이상인지 보고, 개당 20분 안에 끝나야 한다.
+  2. `campaign_update.py --pair`를 돌린다.
+  3. 자기가 당긴 이미지만 지운다.
+- `result.json`에 `pair`가 남는다(`mvp_pair: false`). 보고서는 같은 제품 경로(EVD→RES→RPT)로 만든다.
+- VE-NURI 정책은 2026-12-11 7번째 개정부터 0.32.0·0.33.0 이미지도 승인한다. 다른 판본 쌍을 돌리면 SUP-04가 "승인 안 된 이미지 실행"으로 FAIL일 수 있다.
 
 ## 새 계정 실측 노드 구축 (2026-12-02)
 

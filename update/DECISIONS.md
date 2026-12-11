@@ -1,3 +1,16 @@
+## 2026-12-11 — 0.32→0.33 실측: VE-NURI 이미지 승인 추가와 SUP-12 판독 고정값
+
+사용자 지시(2026-12-11): "실제 사용자가 쓰는 것처럼 32, 33으로 한번 전체 돌리고 pass fail 몇갠지, fail 이유 뭔지 보고하고 끝내". 같은 날 선택지 두 개에 답했다.
+
+- **SUP-04 "0.32·0.33 승인 추가":** VE-NURI 결정 연쇄에 7번째 개정 `docs/dev-1/mvp-enterprise-policy-20261211.json`(같은 팩 @41)을 붙였다.
+  - SUP-04 `approved_image_digests`에 release profile의 0.32.0·0.33.0 고정 이미지를 더한다. 시나리오는 0.32 운영, 0.33 시험 승인이다.
+  - 0.30·0.31 이미지는 남겨서 MVP 쌍 일괄의 SUP-04가 바뀌지 않게 한다.
+  - 판정 규칙은 바꾸지 않는다.
+  - 이 개정이 없으면 SUP-04는 '정책이 승인하지 않은 이미지 실행'으로 FAIL이다. 정책이 0.30·0.31용으로만 쓰였기 때문이고, 사용자는 이 설명을 듣고 골랐다.
+- **SUP-12 "넣기":** 판독 프로브 `.github/scripts/gpu63/supply_reader_probe.py`(다른 세션 소유로 손대지 않던 파일)에 0.32.0·0.33.0 소스 고정값을 넣는다.
+  - 넣는 것은 PR #328 4c252ec3의 두 행과 시험 그대로다. 값은 `vllm_startup_load`의 이미지 대조 고정값과 같다.
+  - 없으면 SUP-12가 두 판본에서 ABORTED가 된다.
+
 ## 2026-12-11 — 실행 실패 0 목표 유지(binary-v3에서도)
 
 - 사용자 결정(2026-12-11, "응, 0개 목표로"): binary-v3에서 미실행·실행 실패가 PASS(사유 태그)여도, 일괄 실측의 NOT_RUN·ABORTED를 0으로 만드는 개발은 계속한다. 이는 2026-12-09 "위반 탐지에 필요한 것만"의 예외로, 실행 안정성 작업에 포함한다.
@@ -42,6 +55,11 @@
   - **REQ-03 runtime 수정 주체:** 이 세션이 이번에 한해 최상위 `runtime/`의 Gateway admin 전용 경로 등록을 고친다(update 작업의 runtime/ 비수정 규칙에 대한 REQ-03 한정 예외, runtime 시험과 별도 커밋).
 - **열린 질문(구현 중 확인, 사용자 결정 아님 — 제품 변경 필요):** 생산자 관측기 두 번째 기동과 LIF-14 변형 기동은 캠페인 앞단만으로 같은 `guard update` 실행에 넣을 수 없다. 제품은 판본마다 실행기별 대상 하나를 고정한다(`KubernetesTransition`이 검토 실행기 전부를 본 기동 target.json 하나로 묶고, `run.py`가 `_kubernetes_target_sha256_by_executor`로 실행기마다 그 해시를 주입). `engine_sensor`(REQ-17·18 등과 REQ-19·20)·`input_validation`(SUP-08과 REQ-08·09)은 본 기동과 실행기를 같이 쓰고, `sampling_validation`·`profiler_observation`도 본 기동 대상 해시로 고정된다. 공급 창(`supply_window`)은 SUP·LIF-01 전용(`SUPPLY_WINDOW_SUPPORTED_CHECKS`)이고 역할 파일(normal/challenge의 target·prepared)만 받는다. 필요한 제품 변경: 판본 안 "변형 창"(본 dispatch 뒤 앞단이 두 번째 기동의 target·prepared·manifest를 알리고, 제품이 그 bytes를 고정해 지정 점검만 그 대상 해시로 dispatch) 또는 점검별 대상 해시 고정. `core/`·`application.py`·`configuration.py` 변경이라 승인 뒤 한다. REQ-06(A)은 앞단 env와 저장 Responses 전송 경로 변경으로 구현했다.
 
+## 2026-12-08 — 0.33 REQ-17 관측 행은 다음 REQ-10 재등록 때 넣는다
+
+- 사용자 결정(2026-12-08): vLLM 0.33 `KVCacheManager.get_computed_blocks` 관측 행(REQ-17용)은 `vllm_observer_release_rows.json`에 지금 넣지 않는다. 다음 REQ-10 생산자 재등록 때 함께 넣는다. 그 파일이 REQ-10 생산자 신원(924f9289 등록)에 들어 있어서, 행을 더하면 0.30·0.31 등록이 풀린다. 구조를 바꿔 신원 밖으로 옮기는 안은 택하지 않았다.
+- 재등록 전까지 0.32→0.33 실측에서 0.33 REQ-17 ABORTED는 예상된 결과로 보고한다. 행은 PR #328 5a9bbb17에서 되돌렸다. 이 기록은 그 PR의 PROGRESS에만 있어서 2026-12-11 여기로 옮겼다.
+
 ## 2026-12-08 — REQ-08·09 투영 자격은 GPU 제품 경로로 만든다
 
 사용자 결정(2026-12-08, requalify-e861976d3e6a READY·첫 생산자 등록 뒤 선택지 응답).
@@ -58,6 +76,14 @@
 - **REQ-20 새 관측 지점:** CUDA 그래프 출력의 실제 소비를 보는 관측 지점을 설계해 더한다(고정값 검토·GPU 재자격). 그 전까지 `graph_output_consumption_unobserved`는 missing으로 남고 팩 규칙은 바꾸지 않는다.
 - 반영(2026-12-08, GPU 재자격 전 준비 상태): REQ-12는 /11 센서와 같은 지점(`OutputProcessor.add_request`·`RequestState.make_request_output`·`RequestOutputCollector.put/get/get_nowait`)에서 같은 판정 의미로 보는 새 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`, /37·/38 합성 체인)으로 구현했고(REQ-12 A/B 요청 ID 이름공간만 추적, 기록당 64행 상한), REQ-20은 CONSUME 지점 `GPUModelRunner._bookkeeping_sync`로 구현했다.
 - **LIF-10 기록 읽기 예산:** 검토 항목이 받는 선택 설정(`REVIEWED_OPTIONAL_SETTINGS`)에 `max_duration_seconds`를 더해 LIF-10도 LIF-12·REQ-12·LIF-14와 같은 300초를 쓴다. 두 판본에 같은 값이라 비교 조건은 바뀌지 않는다.
+
+## 2026-12-06 — MVP 밖 비교 쌍 실행 모드(`--pair`)
+
+- 사용자 결정(2026-12-06, "1번"): MVP 판본 표(0.30.0→0.31.0)는 공식 쌍으로 그대로 둔다. 카탈로그 판본의 쌍(예: 0.32.0,0.33.0)으로 일괄 실측을 돌리는 모드를 따로 둔다.
+  - 판본 이미지는 release profile 행에서만 고른다.
+  - 결과에는 `pair.mvp_pair: false`를 남긴다.
+  - 표, `stock_capture.RELEASES`, 공통 계층은 바꾸지 않는다.
+- 구현은 PR #328(e8e73fde·757ec770)에 있었고, 결정 기록은 그 커밋 메시지에만 있었다. 2026-12-11 PR #329로 옮기면서 여기에 적었다. 옮긴 곳은 `campaign_local_run.sh --pair`, `campaign_update.py --pair`, `stock_capture.pair_releases`다.
 
 ## 2026-12-06 — 항상 FAIL 점검과 열린 결정 목록
 

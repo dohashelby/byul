@@ -161,7 +161,10 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json",
                         # PACK-BASELINE@41 (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다"): SUP-03
                         # approved_supply_files and SUP-04 approved_launch, read from the existing VE-NURI 2.1 values.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json",
+                        # Same pack (2026-12-11 user decision): VE-NURI also approves the pinned 0.32.0 and 0.33.0
+                        # release images (SUP-04) for the non-MVP pair run; the MVP pair images stay approved.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):

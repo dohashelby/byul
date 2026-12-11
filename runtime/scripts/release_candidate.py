@@ -240,11 +240,10 @@ def main() -> int:
     for name in ("template", "approved-source", "source-pins", "output", "valid-until", "approved-by",
                  "approval-ref"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--web-dist", type=Path, default=REPO / "platform/web/dist")
     args = parser.parse_args()
     template, approved = Path(args.template).resolve(), Path(args.approved_source).resolve()
     pins = json.loads(Path(args.source_pins).read_text())
-    output, web_dist = Path(args.output).resolve(), args.web_dist.resolve()
+    output, web_dist = Path(args.output).resolve(), REPO / "platform/web/dist"
     expiry = datetime.fromisoformat(args.valid_until)
     if expiry.tzinfo is None or expiry <= OLD_EXPIRY or expiry <= datetime.now(timezone.utc):
         raise ValueError("bundle expiry must be timezone-aware and after 2026-12-19 23:59 KST")
@@ -252,8 +251,6 @@ def main() -> int:
         raise ValueError("independent approval provenance is required")
     if output.exists():
         raise FileExistsError("candidate output already exists: " + str(output))
-    if not web_dist.is_dir():
-        raise FileNotFoundError("built platform/web/dist is required")
     output.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output.parent).free < 10 * 1024**3:
         raise RuntimeError("less than 10 GiB free before image build")
@@ -262,7 +259,10 @@ def main() -> int:
     revision = run("git", "rev-parse", "HEAD")
     run("docker", "info")
     print("Building platform web assets", flush=True)
+    run("npm", "ci", cwd=REPO / "platform/web")
     run("npm", "run", "build", cwd=REPO / "platform/web")
+    if not web_dist.is_dir():
+        raise FileNotFoundError("npm build did not produce platform/web/dist")
     with tempfile.TemporaryDirectory(prefix=".candidate-", dir=output.parent) as scratch:
         root = Path(scratch)
         print("Building customer wheel", flush=True)
@@ -308,7 +308,9 @@ def main() -> int:
         lines += [f"| {kind} bundle manifest / archive | `{manifest}` / `{packed}` |"
                   for kind, manifest, packed in bundles]
         lines += ["", f"Bundle expiry: `{expiry.isoformat()}`. Approval reference: "
-                  f"`{args.approval_ref}`.", "",
+                  f"`{args.approval_ref}`.", "The approval metadata is a local reissue assertion from "
+                  "command inputs; bundle verification checks structure and binding. "
+                  "Deployment still requires the six recorded pre-run approvals.", "",
                   f"Allowlist {archive_entries} entries; {checksums} checksums; "
                   f"customer image layer paths {layer_paths}; OCI blobs {oci['oci_blobs_verified']}; "
                   f"layers {oci['amd64_layers_verified']}; prohibited paths 0.", ""]

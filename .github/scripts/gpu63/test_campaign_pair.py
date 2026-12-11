@@ -42,6 +42,9 @@ def test_runner_pair_mode_pulls_runs_the_front_with_the_pair_and_removes_pulled_
     assert 'if [ -n "$pair" ]; then limit_minutes=$((limit_minutes + 40))' in runner
     pair = runner.split("cat >\"$stage/pair.sh\" <<'PAIR'", 1)[1].split("\nPAIR\n", 1)[0]
     assert '--model-root "$model" --pair "$pair"' in pair
+    # Its own process group (own timeout, as in release.sh): one forwarded SIGTERM, not the unit's group one too.
+    assert 'run_child timeout --signal=TERM --kill-after=210s 240m \\\n' in pair
+    assert 'if [ "$stopping" -ne 0 ]; then status=143; fi' in pair
     assert 'ctr -n k8s.io images pull --platform linux/amd64 "$image"' in pair
     assert 'ctr -n k8s.io images rm "$image"' in pair and 'pulled+=("$image")' in pair
     assert 'workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")' in runner

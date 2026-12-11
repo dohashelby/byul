@@ -673,11 +673,16 @@ for image in "${refs[@]}"; do
         echo "PAIR_IMAGE_PULL_FAILED" >&2; status=5; break
     fi
 done
-# A SIGTERM during the last pull starts no front step and is not a success.
-if [ "$stopping" -ne 0 ] && [ "$status" -eq 0 ]; then status=143; fi
+# A SIGTERM during the pulls starts no front step and is reported as the stop it is.
+if [ "$stopping" -ne 0 ]; then status=143; fi
 if [ "$status" -eq 0 ]; then
     echo "PAIR_CAMPAIGN_START $pair pulled=${#pulled[@]}"
-    run_child "$stage/tree/update/.venv/bin/python" -B "$stage/tree/.github/scripts/gpu63/campaign_update.py" \
+    # The front step runs under its own `timeout` (its own process group, as in release.sh): the unit's
+    # group SIGTERM then reaches only this script, and the one SIGTERM forwarded here is passed on to the
+    # front step and its kubectl children back to back, so its namespace cleanup and result write see a
+    # single interrupt, as on the MVP path. 240m is the MVP front-step limit; the other 40m are the pulls'.
+    run_child timeout --signal=TERM --kill-after=210s 240m \
+        "$stage/tree/update/.venv/bin/python" -B "$stage/tree/.github/scripts/gpu63/campaign_update.py" \
         --root "/srv/byul-a/$campaign" --kubeconfig /etc/kubernetes/admin.conf \
         --reference "$stage/model-reference.json" --model-root "$model" --pair "$pair" || status=$?
     echo "PAIR_CAMPAIGN_EXIT $status"

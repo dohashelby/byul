@@ -3,7 +3,7 @@ import { Alert, HeadlessMantineProvider } from "@mantine/core";
 import bannerStyle from "../components/ui.module.css";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
+import { hasLabReportSource, useDocList, useLabReport, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
 import { useRuntimeProblems, type RuntimeProblems } from "../pages/runtime/problems";
 import { observationState } from "../pages/runtime/parts";
 import { Banner } from "../components/Misc";
@@ -107,6 +107,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const keep = carry(params);
   const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
   const problems = useRuntimeProblems();
+  const showLabMenu = hasLabReportSource(useLabReport().data);
   const badgeOf = (key: string | undefined): number => {
     if (!key || !Object.hasOwn(runtimeBadgeMeaning, key)) return 0;
     if (key === "revalidation") return openReval;
@@ -139,7 +140,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
         {current.groups.map((g) => (
           <div key={g.title} className={l.group}>
             <span className={l.groupTitle}>{g.title}</span>
-            {g.items.map((item) => {
+            {g.items.filter((item) => !item.requiresLab || showLabMenu).map((item) => {
               const count = badgeOf(item.badge);
               const meaning = count && item.badge ? `${runtimeBadgeMeaning[item.badge]} ${count}건` : undefined;
               return <NavLink key={item.path} to={`${item.path}${keep}`} title={meaning ?? item.description}

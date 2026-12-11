@@ -3,7 +3,7 @@ import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { ModeRequests } from "../RuntimeOperations";
-import { useTetragonStatus } from "../../api/hooks";
+import { hasLabReportSource, useLabReport, useTetragonStatus } from "../../api/hooks";
 import type { TetragonVerification } from "../../api/types";
 import { Badge } from "../../components/Badges";
 import { PageHead } from "../../components/Misc";
@@ -41,12 +41,13 @@ function downloadEvidence(report: TetragonVerification) {
 
 export function TetragonPolicyPage() {
   const query = useTetragonStatus();
+  const showLabMenu = hasLabReportSource(useLabReport().data);
   return <div className={runtimeUi.surface}>
     <PageHead title="파일·프로세스 정책 (Tetragon)" />
     <Subtabs tabs={[
       { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", active: false },
       { to: "/runtime/enforce/tetragon", label: "파일·프로세스 정책 (Tetragon)", active: true },
-      { to: "/runtime/enforce/lab", label: "검증 시험 (Lab)", active: false },
+      ...(showLabMenu ? [{ to: "/runtime/enforce/lab", label: "검증 시험 (Lab)", active: false }] : []),
     ]} />
     <ModeRequests />
     <Query q={query}>{(data) => {

@@ -54,6 +54,13 @@ export const useRequests = () =>
   useQuery({ queryKey: ["runtime", "requests"], queryFn: () => getJson<RequestList>("/api/runtime/requests"), ...live });
 export const useLabReport = () =>
   useQuery({ queryKey: ["runtime", "lab-report"], queryFn: () => getJson<LabReportResponse>("/api/runtime/lab-report"), ...live });
+// 고객 Gateway는 항상 not_configured를 반환한다. 보고서가 아직 없거나 읽히지
+// 않아도 live Lab 소스가 설정되어 있으면 확인할 메뉴가 필요하다.
+export function hasLabReportSource(data: LabReportResponse | undefined): boolean {
+  const state = data?.item?.state;
+  return data?.source.mode === "live" && (state === "ok" || state === "missing" || state === "error");
+}
+
 export const useTetragonStatus = () =>
   useQuery({ queryKey: ["runtime", "tetragon-status"], queryFn: () => getJson<TetragonStatusResponse>("/api/runtime/tetragon-status"), ...live });
 export const useGpuStatus = () =>

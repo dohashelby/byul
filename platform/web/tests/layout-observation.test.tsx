@@ -1,14 +1,20 @@
 import { cleanup, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { useRuntimeStatus } from "../src/api/hooks";
-import type { Collector, RuntimeStatus } from "../src/api/types";
+import { useLabReport, useRuntimeStatus } from "../src/api/hooks";
+import type { Collector, RuntimeLabReport, RuntimeStatus } from "../src/api/types";
 import { Layout } from "../src/app/Layout";
+import { RuntimeEnforcePage } from "../src/pages/runtime/RuntimeEnforcePage";
+import { TetragonPolicyPage } from "../src/pages/runtime/TetragonPolicyPage";
 import { observationState } from "../src/pages/runtime/parts";
 import { SOURCE, mockApi, renderAt } from "./helpers";
 
 const STATUS = Object.values(
   import.meta.glob("../../../contracts/examples/runtime-status.json", { eager: true, import: "default" }),
 )[0] as RuntimeStatus;
+
+const LAB_REPORT = Object.values(
+  import.meta.glob("../../../contracts/examples/runtime-lab-report.json", { eager: true, import: "default" }),
+)[0] as RuntimeLabReport;
 
 function StatusReady() {
   return useRuntimeStatus().data?.item ? <span>상태 조회 완료</span> : null;
@@ -21,6 +27,42 @@ function renderLayout(status: RuntimeStatus, path = "/runtime/overview") {
   });
   renderAt(path, path, <><Layout /><StatusReady /></>);
 }
+
+function LabReportReady() {
+  return useLabReport().isFetched ? <span>Lab 조회 완료</span> : null;
+}
+
+describe("런타임 Lab 메뉴", () => {
+  it.each([
+    { mode: "live", state: "not_configured", visible: false },
+    { mode: "example", state: "ok", visible: false },
+    { mode: "live", state: "ok", visible: true },
+    { mode: "live", state: "missing", visible: true },
+    { mode: "live", state: "error", visible: true },
+  ])("$mode / $state 상태에서 사이드바와 정책 화면의 Lab 메뉴를 일관되게 표시한다", async ({ mode, state, visible }) => {
+    mockApi({
+      "/api/runtime/status": { item: STATUS, invalid: null, source: { ...SOURCE, mode } },
+      "/api/runtime/lab-report": { item: { ...LAB_REPORT, state, configured_path: null, path: null, report: state === "ok" ? LAB_REPORT.report : null }, invalid: null, source: { ...SOURCE, mode } },
+    });
+    for (const [path, page] of [
+      ["/runtime/enforce/cilium", <RuntimeEnforcePage />],
+      ["/runtime/enforce/tetragon", <TetragonPolicyPage />],
+    ] as const) {
+      const view = renderAt(path, "/runtime/enforce/:sub", <><Layout />{page}<LabReportReady /></>);
+      await screen.findByText("Lab 조회 완료");
+      const link = screen.queryByRole("link", { name: "검증 시험 (Lab)" });
+      const tab = screen.queryByRole("tab", { name: /검증 시험 \(Lab\)/ });
+      if (visible) {
+        expect(link?.getAttribute("href")).toBe("/runtime/enforce/lab");
+        expect(tab?.getAttribute("href")).toBe("/runtime/enforce/lab");
+      } else {
+        expect(link).toBeNull();
+        expect(tab).toBeNull();
+      }
+      view.unmount();
+    }
+  });
+});
 
 describe("관측 연결 경고", () => {
   it("실제 runtime과 예시 증거가 섞이면 예시 경고의 대상을 구분한다", async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMatch } from "react-router-dom";
 import { Pagination, usePagination } from "./Pagination";
 import s from "./ui.module.css";
 
@@ -52,6 +53,7 @@ export function DataTable<T>({
     readHidden(storageKey, columns.filter((c) => c.hidden).map((c) => c.id)),
   );
   const [menu, setMenu] = useState(false);
+  const updateScreen = useMatch("/update/*");
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -104,7 +106,7 @@ export function DataTable<T>({
         <div className="grow row wrap">{toolbar}</div>
         <div className={s.colMenu} ref={menuRef}>
           <button className="btn btn-small" type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
-            열 {shown.length}/{columns.length}
+            {updateScreen ? `열 ${shown.length}/${columns.length}` : "열 선택"}
           </button>
           {menu && (
             <div className={s.colMenuList} role="menu">

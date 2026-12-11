@@ -2,7 +2,7 @@ import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 // 통제 적용. 삭제된 runtime 대시보드 renderCilium()·renderLabReport()를 옮겼다.
 import { useParams as useRouteParams } from "react-router-dom";
-import { useLabReport, useRuntimeStatus } from "../../api/hooks";
+import { hasLabReportSource, useLabReport, useRuntimeStatus } from "../../api/hooks";
 import { Badge } from "../../components/Badges";
 import { KeyValue } from "../../components/DetailPanel";
 import { PageHead } from "../../components/Misc";
@@ -13,7 +13,9 @@ import { StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
 export function RuntimeEnforcePage() {
   const { sub = "cilium" } = useRouteParams();
   const status = useRuntimeStatus().data?.item;
-  const lab = useLabReport().data?.item;
+  const labQuery = useLabReport();
+  const lab = labQuery.data?.item;
+  const showLabMenu = hasLabReportSource(labQuery.data);
   const problems = useRuntimeProblems();
   const collector = status?.collectors.find((c) => c.source === "cilium_policy");
   const detail = collector?.detail?.kind === "cilium_policy" ? collector.detail : null;
@@ -32,7 +34,7 @@ export function RuntimeEnforcePage() {
         tabs={[
           { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", count: problems?.ciliumCount, badge: problems?.cilium, active: sub === "cilium" },
           { to: "/runtime/enforce/tetragon", label: "파일·프로세스 정책 (Tetragon)", active: false },
-          { to: "/runtime/enforce/lab", label: "검증 시험 (Lab)", count: problems?.labCount, badge: problems?.lab, active: sub === "lab" },
+          ...(showLabMenu ? [{ to: "/runtime/enforce/lab", label: "검증 시험 (Lab)", count: problems?.labCount, badge: problems?.lab, active: sub === "lab" }] : []),
         ]}
       />
       {sub === "cilium" && (

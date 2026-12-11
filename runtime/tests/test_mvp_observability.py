@@ -803,7 +803,7 @@ class FeedReconnectTests(unittest.TestCase):
         started = self.helper._utc_now()
         sources = [("collector", FakeProcess())]
         self.helper.write_heartbeats({"hubble": (heartbeat, physical, started, sources)}, state="running")
-        with self.assertRaisesRegex(ValueError, "does not match the feed path"):
+        with self.assertRaisesRegex(ValueError, "OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path"):
             consumer.collect()
         self.helper.write_heartbeats({"hubble": (heartbeat, visible, started, sources)}, state="running")
         value, _ = consumer.collect()

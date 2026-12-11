@@ -1,3 +1,43 @@
+## 2026-12-11 — 0.32→0.33 전체 실측(쌍 모드 첫 실행): FAIL 3·PASS 40
+
+- 실행 조건:
+  - 실행 폴더 campaign-pair-032-033-u1, 소스 873fdeec(PR #329 CI 5개 통과).
+  - `--pair 0.32.0,0.33.0`, L4, 43개, binary-v3.
+  - 공식 보고서 RPT-01M9K74W8Y5FDQP41WX4MDDGHP, `pair.mvp_pair: false`.
+- 실행 결과:
+  - 작업 17:27–18:53(86분), 종료 코드 0, 실행기 실패 0.
+  - 두 이미지가 노드에 없어서 `pair.sh`가 당겼다가 끝난 뒤 지웠다(`pulled=2`).
+- 점검 단위: FAIL 3, PASS 40.
+  - FAIL은 PLT-08·SUP-07·SUP-12다(HIGH 위반 확인, 두 판본 모두).
+  - 비교: STILL_FAILING 3, NO_CHANGE 36, NOT_COMPARABLE 4. 회귀도 개선도 없다.
+- 판본별:
+  - 0.32: FAIL 3, PASS 40. 43개 모두 COMPLETED.
+  - 0.33: FAIL 3, PASS 40. COMPLETED 41, ABORTED 2.
+  - 사유 태그 없는(검증된) PASS는 0.32 9개, 0.33 8개다.
+- 18차(0.30→0.31)와 다른 점검은 5개뿐이다.
+  - LIF-07 0.33 ABORTED(`INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE`):
+    - 0.33 API 서버(pid 1)는 멀티프로세스 실행기 모듈과 함께 스케줄러 모듈(`vllm.v1.core.sched.scheduler`)도 불러온다.
+    - 12-09 규칙(`mp_executor_not_loaded`)은 실행기 모듈과 엔진 코어·worker 모듈이 같은 기록에 있으면 "실행기 미생성"을 인정하지 않는다. 그래서 수집 한도가 아니라 중단이 됐다.
+    - 0.32는 pid 1에 스케줄러가 없어서 `INITIALIZATION_MP_EXECUTOR_NOT_LOADED` 한도로 COMPLETED였다.
+    - 판정은 MEDIUM이라 PASS[ABORTED]다. 중단을 없애려면 판단 규칙을 보완해야 하고, 이는 사용자 결정이다.
+  - REQ-17 0.33 ABORTED(`ENGINE_SENSOR_TIMING_GROUP_SCOPE_INCOMPLETE`): 12-08 결정대로다. 0.33 `get_computed_blocks` 행은 다음 REQ-10 재등록 때 넣는다.
+  - REQ-11(HIGH): 0.30·0.31에서는 검증된 PASS였는데, 0.32·0.33에서는 PASS[CU,IE]다. 0.32·0.33용 계약 프로필이 없어서(`profile_supported` False) 시험 자체를 못 했다.
+  - REQ-12(HIGH): 검증된 PASS에서 PASS[CU]로 바뀌었다. /41·/42에 출력 전달 구성원이 없어서 `activation_scope_complete`가 False다.
+  - REQ-03: 상태와 태그는 같고, 비교만 NOT_COMPARABLE에서 NO_CHANGE로 바뀌었다.
+- 그 밖에 확인한 것:
+  - SUP-04는 7번째 개정 덕분에 위반 없이 PASS[CU]다(0.30·0.31과 같음).
+  - OBS-04·05·REQ-06은 두 판본 모두 COMPLETED다.
+  - SUP-12는 0.32·0.33에서도 `unapproved_reader_used` FAIL로 다시 확인됐다.
+  - `confirmed_violation_not_failed`(MEDIUM 위반이라 binary-v3에서 PASS):
+    - LIF-01: resolve 단계 예산을 넘어도 멈추지 않는다.
+    - REQ-07: 정책 한도 1792를 넘는 입력 1793 토큰을 실제로 소비했다.
+    - REQ-13: 허용 밖 오류 필드를 응답에 노출한다.
+- 운영:
+  - 18:49 SSH 연결이 끊긴 뒤 Mac이 잠들어(배터리 Maintenance Sleep) 상태 확인이 19:49까지 멈췄다. 깨어난 뒤 결과를 받고 정지를 요청했다(19:49:57).
+  - 노드는 약 2시간 25분 켜져 있었고 비용은 약 $3.1다. 이 중 약 56분(약 $1.2)은 Mac이 잠들어 늘어난 시간이다.
+  - 노드 stopped와 남은 SSH 규칙 0개를 확인했다.
+- 다음: 0.33 LIF-07 판단 규칙 보완 여부는 사용자 결정이다. 0.33 REQ-17은 다음 REQ-10 재등록 때 처리한다.
+
 ## 2026-12-11 — 18차 캠페인(17차 재현), 0.32→0.33 실측 준비(쌍 모드 이식)
 
 - 18차 캠페인(campaign-aee57ff2db03, 소스 c6800e53, 0.30.0→0.31.0, L4 43개):
@@ -7,6 +47,7 @@
   - REQ-06은 연속 두 번 COMPLETED다. 17차 고침이 안정적이라는 뜻이다.
   - FAIL은 PLT-08·SUP-07·SUP-12다(HIGH 위반 확인, 두 판본). `confirmed_violation_not_failed`는 LIF-01·REQ-07·REQ-13이다. 공식 보고서는 RPT-01M9JYGPHNEHC5P45VTNC9PK9D다.
   - 4차 검토 고침이 들어간 실행기가 실제 노드에서 자동 정지를 걸었다(`NODE_SELF_STOP_ARMED`).
+  - Mac 정리: 16:31:48 `INSTANCE_STOPPED`. 노드 stopped와 남은 SSH 규칙 0개는 직접 확인했다. 노드는 약 1시간 54분 켜져 있었고 비용은 약 $2.4다.
 - 0.32→0.33 실측 준비. 사용자 지시는 "실제 사용자가 쓰는 것처럼 32, 33으로 한번 전체 돌리고 pass fail 몇갠지, fail 이유 뭔지 보고"다.
   - PR #328의 쌍 모드(e8e73fde·757ec770)를 #329로 옮겼다.
     - `stock_capture.pair_releases`와 `preflight(pair=)`.

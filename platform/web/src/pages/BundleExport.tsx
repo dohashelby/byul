@@ -20,7 +20,11 @@ function shellQuote(value: string): string {
 }
 
 export function BundleExport({ policyId, revisions, canIssue }: { policyId: string; revisions: RevisionMeta[]; canIssue: boolean }) {
-  const [policyRevision, setPolicyRevision] = useState<number | null>(revisions.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? revisions.at(-1)?.revision ?? null);
+  const [selectedPolicyRevision, setSelectedPolicyRevision] = useState<number | null>(null);
+  const policyRevision = selectedPolicyRevision
+    ?? revisions.findLast((revision) => revision.status === "CONFIRMED")?.revision
+    ?? revisions.at(-1)?.revision
+    ?? null;
   const policy = usePolicyRevision(policyId, policyRevision);
   const envs = useDocList("environments");
   const [envId, setEnvId] = useState("");
@@ -33,11 +37,6 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
   const [result, setResult] = useState<Metadata | null>(null);
 
-  useEffect(() => {
-    if (policyRevision == null && revisions.length) {
-      setPolicyRevision(revisions.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? revisions.at(-1)!.revision);
-    }
-  }, [policyRevision, revisions]);
   useEffect(() => {
     const ref = policy.data?.document.environment_ref;
     if (ref?.id) {
@@ -95,7 +94,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
     {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
     <div className="row wrap">
-      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setPolicyRevision(Number(e.target.value))}>
+      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setSelectedPolicyRevision(Number(e.target.value))}>
         {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {DOC_STATUS[r.status]?.label ?? r.status}</option>)}
       </select></label>
       <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} onChange={(e) => { setEnvId(e.target.value); setEnvRevision(null); }}>

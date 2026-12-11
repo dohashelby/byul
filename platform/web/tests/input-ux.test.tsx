@@ -189,6 +189,7 @@ describe("input UX boundaries", () => {
     fireEvent.click(await screen.findByRole("button", { name: "이 판본 승인" }));
     await screen.findByText(/판본 2 승인됨/);
     expect(screen.getByText("저장된 판본 2")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "묶음 정책 판본" }) as HTMLSelectElement).value).toBe("2");
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
     fireEvent.change(screen.getByLabelText(/대상 ID \(target_ref\)/), { target: { value: "changed-after-approving" } });
     expect(screen.getByText("미저장 변경 있음")).toBeTruthy();

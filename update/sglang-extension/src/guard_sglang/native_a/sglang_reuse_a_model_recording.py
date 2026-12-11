@@ -6,7 +6,7 @@ from guard.runtime.bounded import strict_json
 from .sglang_reuse_a_recording_context import _context, _integer
 from .sglang_reuse_a_identity_recording import canonical
 from .sglang_reuse_a_model_preparation import validate_session
-from .sglang_reuse_a_model_sources import release
+from .sglang_reuse_a_model_sources import _configuration_revision, release
 from . import sglang_reuse_a_model_selection_sensor as sensor
 
 IDENTITY = {'point', 'source_module', 'operation', 'asgi_request_hmac_sha256', 'asgi_invocation_hmac_sha256',
@@ -27,37 +27,6 @@ def _selection(v):
         and (v['kind'] in {'unknown', 'none'} and values == []
             or v['kind'] == 'scalar' and len(values) == 1 and _hash(values[0])
             or v['kind'] == 'list' and all(x is None or _hash(x) for x in values)))
-
-
-def _configuration_revision(value):
-    if value is None:
-        return True
-    if (type(value) is not dict or set(value) != {'schema','observed_ns','model_config_revision',
-            'hf_config_commit','hf_config_reference','approved_revision_binding_verified',
-            'actual_weight_revision_verified','device_execution_verified'}
-            or value['schema'] != 'guard-sglang-request-configuration-revision-candidate/1'
-            or not _integer(value['observed_ns'])
-            or value['hf_config_reference'] is not None and not _hash(value['hf_config_reference'])
-            or any(value[k] is not False for k in ('approved_revision_binding_verified',
-                'actual_weight_revision_verified','device_execution_verified'))):
-        return False
-    for name in ('model_config_revision','hf_config_commit'):
-        item = value[name]
-        if type(item) is not dict or set(item) != {'kind','hmac_sha256','git_commit'}:
-            return False
-        if type(item['kind']) is not str or item['kind'] not in {'absent','none','empty','unknown','opaque','git_commit'}:
-            return False
-        if item['kind'] in {'opaque','git_commit'}:
-            if not _hash(item['hmac_sha256']):
-                return False
-        elif item['hmac_sha256'] is not None:
-            return False
-        if item['kind'] == 'git_commit':
-            if type(item['git_commit']) is not str or re.fullmatch('[0-9a-f]{40}',item['git_commit']) is None:
-                return False
-        elif item['git_commit'] is not None:
-            return False
-    return True
 
 
 def _supply_references(value):
@@ -85,6 +54,10 @@ def _supply_references(value):
 
 def parse_recording(raw, prepared):
     validate_session(prepared)
+    cohort = prepared.get('cohort_selection_scopes')
+    selections = {sha256_hex(canonical_json(v)):v for v in (cohort or {}).values()}
+    observed_scopes = set()
+    observed_requests = set()
     sources = release(prepared['version'])
     modules = {p.removesuffix('.py').replace('/', '.'): v['sha256'] for p, v in sources['sources'].items()}
     if type(raw) is not bytes or not 0 < len(raw) <= 2 * 1024**2 or not raw.endswith(b'\n'):
@@ -142,6 +115,9 @@ def parse_recording(raw, prepared):
             attempt_key='asgi_attempt_hmac_sha256'
             if attempt_key in p:
                 keys=keys|{attempt_key}
+            scope_key = 'selection_scope_sha256'
+            if cohort is not None and p.get('phase') == 'APP_ENTER':
+                keys=keys|{scope_key}
             if (set(p) != keys | ({'http_status'} if status_event else set())
                     or attempt_key in p and (p.get('phase')!='APP_ENTER' or not _hash(p[attempt_key]))
                     or type(p['phase']) is not str or p['phase'] not in {'APP_ENTER', 'APP_RETURN', 'APP_RAISE', 'DISCONNECT_RECEIVED', 'BODY_SEND_RETURN', 'RESPONSE_START_SEND_RETURN'}
@@ -154,6 +130,14 @@ def parse_recording(raw, prepared):
             i, phase = p['asgi_invocation_hmac_sha256'], p['phase']
             if phase == 'APP_ENTER':
                 selected=prepared['exact_selection_scope']
+                if cohort is not None:
+                    selected=selections.get(p.get(scope_key)) if _hash(p.get(scope_key)) else None
+                    if (selected is None or p[scope_key] in observed_scopes
+                            or not _hash(p['asgi_request_hmac_sha256'])
+                            or p['asgi_request_hmac_sha256'] in observed_requests):
+                        raise ValueError('SGLANG_MODEL_COHORT_SCOPE_UNMATCHED')
+                    observed_scopes.add(p[scope_key])
+                    observed_requests.add(p['asgi_request_hmac_sha256'])
                 if selected is not None and sha256_hex(canonical_json(context))!=selected['context_sha256']:
                     raise ValueError('SGLANG_MODEL_EXACT_CONTEXT_UNMATCHED')
                 if selected is not None and not selected['window_ns']['start_ns']<=timestamp<=selected['window_ns']['end_ns']:
@@ -273,7 +257,11 @@ def parse_recording(raw, prepared):
     if not ended: gaps.add('recording_end_unobserved')
     if any(not c['closed'] for c in calls.values()): gaps.add('native_call_end_unobserved')
     if any(not i['closed'] for i in invocations.values()): gaps.add('asgi_end_unobserved')
+    if cohort is not None and asgi and observed_scopes != set(selections):
+        gaps.add('model_cohort_selected_asgi_unobserved')
     return rows, {'schema': 'guard-sglang-model-selection-summary/1', 'context': context,
+        **({'cohort_observed_scope_sha256':sorted(observed_scopes),
+            'cohort_prepared_sha256':sha256_hex(canonical_json(prepared))} if cohort is not None else {}),
         'recording_closed': ended, 'calls': pairs, 'asgi': asgi, 'gaps': sorted(gaps),
         'unselected_auth_inventory_boundary': inventory_bound,
         'physical_process_binding_verified': False, 'producer_authenticated': False,

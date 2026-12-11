@@ -11,10 +11,10 @@ from .sglang_reuse_a_sampling_trials import SglangReuseASamplingPlan
 
 
 def prepare_sampling_exposure_phase(scope,values,*,model_alias,policy_original,
-                                    installed_gateway_files,policy_validator):
+                                    installed_gateway_files,policy_validator,gateway_image=None):
     if not callable(policy_validator):raise ValueError('SGLANG_SAMPLING_EXPOSURE_VALIDATOR_REQUIRED')
     plan=SglangReuseASamplingPlan(scope,values,model_alias=model_alias,policy_original=policy_original,
-        installed_gateway_files=installed_gateway_files)
+        installed_gateway_files=installed_gateway_files,gateway_image=gateway_image)
     policy=strict_json(policy_original,limit=1048576);extras=policy['extra_fields']
     if plan.scope['path']!='/v1/chat/completions' or not {'seed','stop'}<=set(plan.probe['exposed_extra_fields']):
         raise ValueError('SGLANG_SAMPLING_EXPOSURE_ROUTE_UNSUPPORTED')

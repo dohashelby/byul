@@ -19,6 +19,37 @@ MODULE='sglang.srt.managers.scheduler'
 POINT='run_scheduler_process'
 
 
+def attach_worker_log_entry_from_assets(cause_module,base,*,cause_source,legacy_source,base_source,
+        template,key,assets,read_file,code_digest,context_reader,directory_for_context,on_session_status):
+    """Install the existing pre-entry hook from its exact stdlib dependencies.
+
+    Main already authenticates this entry asset and the existing private cause
+    observer. No engine import, unknown module execution or key generation is
+    performed. Dependency bytes are all checked before any are executed.
+    """
+    import hashlib
+    pins={'worker_log_session_observation.py':SESSION_SHA256,
+        'worker_error_log_observation.py':'92b26ec128d0f929142cbb5c9e6152deb337d05505720ef26d21b4c2ed2d047d',
+        'startup_exit_observation.py':'256aafa16cd2873cbb59afef76dac34851a3fc3056cdf13fa06df58bec9c49f3'}
+    if (type(assets) is not dict or set(assets)!=set(pins)
+            or any(type(assets[name]) is not bytes or hashlib.sha256(assets[name]).hexdigest()!=pin
+                for name,pin in pins.items())):
+        raise ValueError('SGLANG_WORKER_LOG_ENTRY_ASSET_UNVERIFIED')
+    modules={}
+    for name,source in assets.items():
+        module=types.ModuleType('_guard_sglang_worker_entry_'+name[:-3])
+        module.__file__='<'+module.__name__+'>'
+        exec(compile(source,module.__file__,'exec',dont_inherit=True,optimize=0),vars(module))
+        modules[name]=module
+    return attach_worker_log_entry(cause_module,base,cause_source=cause_source,legacy_source=legacy_source,
+        base_source=base_source,template=template,key=key,
+        session_module=modules['worker_log_session_observation.py'],session_source=assets['worker_log_session_observation.py'],
+        observer_module=modules['worker_error_log_observation.py'],observer_source=assets['worker_error_log_observation.py'],
+        files_module=modules['startup_exit_observation.py'],files_source=assets['startup_exit_observation.py'],
+        read_file=read_file,code_digest=code_digest,context_reader=context_reader,
+        directory_for_context=directory_for_context,on_session_status=on_session_status)
+
+
 def _code(parent,*names):
     for name in names:
         found=[c for c in parent.co_consts if type(c) is types.CodeType and c.co_name==name]

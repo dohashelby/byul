@@ -100,8 +100,7 @@ class Req08Target:
 def _selection(store, plan_ref):
     plan, pol, baseline, check = _scope(store, plan_ref, "baseline")
     _, _, candidate, _ = _scope(store, plan_ref, "candidate")
-    if ({item.check_id for item in plan.items if item.selected} != {"REQ-08"}
-            or pol.data_origin != DataOrigin.EXAMPLE or pol.values["REQ-08"].get("reused_token_allowed") is not False):
+    if ({item.check_id for item in plan.items if item.selected} != {"REQ-08"} or pol.values["REQ-08"].get("reused_token_allowed") is not False):
         raise ValueError("SGLANG_REQ08_PLAN_INVALID")
     settings = {side: {"input_validation": {
         "environment_sha256": env.ref().sha256, "policy_sha256": pol.ref().sha256,

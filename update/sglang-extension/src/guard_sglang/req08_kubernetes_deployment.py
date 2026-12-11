@@ -5,7 +5,7 @@ from copy import deepcopy
 import re
 import time
 
-from guard.models import canonical_json
+from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
 from guard.runtime.kubernetes_binding import validate_container_binding, verify_owned_pod
 
@@ -20,6 +20,8 @@ _DEPLOYMENTS = {"engine": "serving-engine", "gateway": "serving-gateway"}
 
 class Req08KubernetesDeployments:
     """Existing kubectl context, approved side-specific inputs, and node stager."""
+
+    deployment_annotation = _ANNOTATION
 
     def __init__(self, *, context, namespace_uid, seeds, stage_node, preserve, runner=capture_pipes):
         if (type(context) is not str or not re.fullmatch(r"[A-Za-z0-9._:@/-]{1,200}", context)
@@ -60,22 +62,26 @@ class Req08KubernetesDeployments:
         return doc
 
     def _restore(self, role, prior, applied):
+        annotation = self.deployment_annotation
         current = self._deployment(role)
         if (current["metadata"]["uid"] != prior["metadata"]["uid"]
                 or current["spec"] != applied["spec"]
-                or current["metadata"].get("annotations", {}).get(_ANNOTATION) != applied["metadata"]["annotations"][_ANNOTATION]):
+                or current["metadata"].get("annotations", {}).get(annotation) != applied["metadata"]["annotations"][annotation]):
             raise ValueError("SGLANG_REQ08_ROLLBACK_CURRENT_DEPLOYMENT_CHANGED")
         replacement = deepcopy(current)
         replacement["spec"] = prior["spec"]
         annotations = replacement["metadata"]["annotations"]
-        if _ANNOTATION in prior["metadata"].get("annotations", {}):
-            annotations[_ANNOTATION] = prior["metadata"]["annotations"][_ANNOTATION]
+        if annotation in prior["metadata"].get("annotations", {}):
+            annotations[annotation] = prior["metadata"]["annotations"][annotation]
         else:
-            del annotations[_ANNOTATION]
+            del annotations[annotation]
         self._call(["replace", "-f", "-", "-o", "json"], value=replacement)
 
-    def _apply(self, role, requested, staged, cleanup):
+    def _apply(self, role, requested, staged, cleanup, *, expected_prior_spec_sha256=None):
+        annotation = self.deployment_annotation
         prior = self._deployment(role)
+        if expected_prior_spec_sha256 is not None and sha256_hex(canonical_json(prior["spec"])) != expected_prior_spec_sha256:
+            raise ValueError("SGLANG_OWNED_KUBERNETES_PRIOR_SPEC_CHANGED")
         if (requested["metadata"]["name"] != _DEPLOYMENTS[role]
                 or requested["metadata"]["namespace"] != _NAMESPACE
                 or requested["spec"]["selector"] != prior["spec"]["selector"]
@@ -89,11 +95,11 @@ class Req08KubernetesDeployments:
         replacement = deepcopy(prior)
         replacement["spec"]["replicas"] = 1
         replacement["spec"]["template"] = requested["spec"]["template"]
-        replacement["metadata"].setdefault("annotations", {})[_ANNOTATION] = staged["deployment_sha256"]
+        replacement["metadata"].setdefault("annotations", {})[annotation] = staged["deployment_sha256"]
         applied = self._call(["replace", "-f", "-", "-o", "json"], value=replacement)
         cleanup.callback(self._restore, role, prior, applied)
         if (applied["metadata"].get("uid") != prior["metadata"]["uid"]
-                or applied["metadata"].get("annotations", {}).get(_ANNOTATION) != staged["deployment_sha256"]):
+                or applied["metadata"].get("annotations", {}).get(annotation) != staged["deployment_sha256"]):
             raise ValueError("SGLANG_REQ08_KUBERNETES_REPLACEMENT_NOT_OBSERVED")
 
     def _pod(self, role, requested, namespace, timeout=POD_RUNNING_TIMEOUT_S):

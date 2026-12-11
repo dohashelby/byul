@@ -18,6 +18,18 @@ from guard_sglang.native_c.role_probe_execution import ObservedOwnedRoleRouteExe
 ATTEMPT='EXAMPLE-owned-role-attempt-v1'
 
 
+@pytest.fixture
+def owned_read_cleanup():
+    data=Path('/guard-lifecycle/data')
+    data.mkdir(mode=0o700,exist_ok=True)
+    assert data.stat().st_mode&0o777==0o700
+    callbacks=[]
+    yield callbacks
+    for close in reversed(callbacks):close()
+    path=Path('/guard-lifecycle/gateway-read-effects-live-preparation.json')
+    if path.exists():path.unlink() # exact synthetic receipt in private test namespace only
+
+
 def config(env,pol,cfg,pack=None):
     plan=select(pack or baseline_pack(),[env],pol);path=Path(cfg['upstream']['target']).with_name('selected-plan.json')
     raw=canonical_json(plan.model_dump(mode='json'));path.write_bytes(raw)
@@ -80,8 +92,9 @@ def test_sealed_PLAN_mismatch_fails_before_request_not_after_evidence_generation
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 @pytest.mark.parametrize('source_qualified',[False,True])
-def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but_not_fixture_roles(version,source_qualified,tmp_path):
-    import subprocess,sys,uuid
+@pytest.mark.parametrize('with_read_controls',[False,True])
+def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but_not_fixture_roles(version,source_qualified,with_read_controls,tmp_path,owned_read_cleanup):
+    import subprocess,sys,uuid,os
     from test_native_c_gateway_auth import fixture
     from test_native_c_gateway_auth_monitor import post,KEY
     from guard_sglang.native_c.gateway_auth import prepare_gateway_auth
@@ -90,7 +103,8 @@ def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but
     if source_qualified:
         from test_native_c_role_authorization import private_pack
         from tests.builders import policy
-        pack=private_pack(pack,env);pol=policy(pack.ref(),scope={'include':['REQ-03']},values={'REQ-03':pol.values['REQ-03']})
+        pack=private_pack(pack,env,read_paths=['/api/collectors'] if with_read_controls else None)
+        pol=policy(pack.ref(),scope={'include':['REQ-03']},values={'REQ-03':pol.values['REQ-03']})
         body=canonical_json(pol.model_dump(mode='json'));Path(cfg['policy']).write_bytes(body);cfg['policy_sha256']=sha256_hex(body)
     check=pack.checks['REQ-03'];c=config(env,pol,cfg,pack)
     separate=tmp_path/'observer';separate.mkdir()
@@ -102,6 +116,30 @@ def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but
     Path(prepared['data_directory']).mkdir(parents=True,mode=0o700)
     for name,body in assets.items():Path('/guard-lifecycle',name).write_bytes(body)
     monitor,writer=open_recording(base,prepared['scope'],'/guard-lifecycle/gateway-auth-settings.json')
+    owned_read_cleanup.append(lambda:writer.close('SEALED'))
+    effect=None
+    if with_read_controls:
+        import runpy
+        from types import SimpleNamespace
+        from serving_runtime.gateway.app import GatewayApp
+        from serving_runtime.gateway.http_handler import Handler
+        from test_native_c_gateway_read_effects import handler
+        from test_native_c_gateway_auth_monitor import VIEW
+        from guard_sglang.native_c.gateway_read_effects import prepare_read_effects
+        from guard_sglang.native_c.management_read_controls import PROFILE as READ_PROFILE
+        assets,read_config=prepare_read_effects(parent_request_sha256='c'*64,session=uuid.uuid4().hex,paths=['/api/collectors'])
+        for name,body in assets.items():
+            fd=os.open(Path('/guard-lifecycle',name),os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
+            with os.fdopen(fd,'wb') as stream:stream.write(body)
+        # Actual source/Writer on private filesystem; this declared library
+        # parent is not an actual Gateway installation or issuer receipt.
+        parent=SimpleNamespace(monitor=monitor,prepared=prepared,launch_request_sha256='c'*64)
+        effect=runpy.run_path('/guard-lifecycle/gateway-read-effects-bootstrap.py')['install'](parent)
+        owned_read_cleanup.append(effect.close)
+        app=GatewayApp.__new__(GatewayApp);app._collectors=SimpleNamespace(snapshots=lambda:[])
+        Handler.do_GET(handler(state,VIEW,'3'*32,app))
+        rp=tmp_path/'read-effects-prepared.json';body=canonical_json(effect.prepared);rp.write_bytes(body)
+        c['read_controls']={'profile':READ_PROFILE,'paths':['/api/collectors'],'prepared':str(rp),'prepared_sha256':sha256_hex(body)}
     try:assert post(state,KEY,'2'*32)[0] is not None
     finally:writer.close('SEALED')
     pp=tmp_path/'gateway-prepared.json';raw=canonical_json(prepared);pp.write_bytes(raw)
@@ -121,7 +159,7 @@ def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but
     draft=executor.run(check,env,pol.values['REQ-03'],SGLangAdapter(),tmp_path/'collected')
     names={a.name for a in draft.artifacts}
     assert {'sglang-gateway-auth-capture.json','sglang-gateway-auth-original.jsonl','sglang-gateway-auth-preparation.json','sglang-role-gateway-auth-join.json'}<=names
-    assert len(captures)==1 and captures[0]['sealed_marker_verified']
+    assert len(captures)==(2 if with_read_controls else 1) and all(p['sealed_marker_verified'] for p in captures)
     assert draft.status.value=='ABORTED' and not draft.config['gateway_auth_source_pairs_complete']
     assert not draft.config['actual_authorization_or_issuer_verified']
     store=Store(tmp_path/'store');store.put(env);store.put(pol)
@@ -141,9 +179,21 @@ def test_selected_post_batch_reader_attaches_actual_owned_observer_originals_but
     assert row['independent_read_arrivals_recomputed']
     assert row['independent_read_arrivals']['selected_read_intervals_complete']
     assert not row['independent_read_arrivals']['whole_check_verified']
+    if with_read_controls:
+        assert 'sglang-gateway-read-effects-join.json' in names
+        assert draft.config['selected_management_read_effects_complete'] is False
+        assert row['management_read_effects_recomputed']
+        assert len(row['management_read_effects']['rows'])==2
+        assert not row['management_read_effects']['selected_read_controls_complete']
+        assert all(not r['model_storage_or_device_effect_verified'] for r in row['management_read_effects']['rows'])
     if source_qualified:
         from guard_sglang.native_c.role_authorization import FIELDS,ARTIFACT
         assert ARTIFACT in names and row['authorization_observations_recomputed']
         assert all(draft.observations[k].collected and draft.observations[k].value is False for k in FIELDS)
         assert all(v['value'] is False for v in row['source_qualifiers'].values())
+        if with_read_controls:
+            from guard_sglang.native_c.management_read_verdict import FIELDS as READ_FIELDS
+            assert draft.config['management_read_source_verdict_observations_consumed']
+            assert row['management_read_verdict_observations_recomputed']
+            assert all(not draft.observations[k].collected and draft.observations[k].value is None for k in READ_FIELDS)
     with pytest.raises(ValueError,match='RPT_REQUIRED'):review_role_report(store,plan.ref())

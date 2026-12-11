@@ -134,6 +134,20 @@ def configure_sampling_loader(base,*,version,spec,input_session,membership,field
                     return selected(*args,**kwargs)
                 return normalized
             wrapped=super().wrap(module,point,original)
+            if point=='TokenizerManager._validate_one_request':
+                @functools.wraps(wrapped)
+                def validated(*args,**kwargs):
+                    selected=wrapped
+                    try:
+                        self._sampling();frontend=self.sampling_frontend
+                        if frontend is not None:
+                            key=(point,original)
+                            if key not in self.sampling_param_wrappers:
+                                self.sampling_param_wrappers[key]=frontend.wrap_input_validation(wrapped,original)
+                            selected=self.sampling_param_wrappers[key]
+                    except BaseException:pass
+                    return selected(*args,**kwargs)
+                return validated
             if point=='TokenizerManager._create_tokenized_object':
                 @functools.wraps(wrapped)
                 def created(*args,**kwargs):

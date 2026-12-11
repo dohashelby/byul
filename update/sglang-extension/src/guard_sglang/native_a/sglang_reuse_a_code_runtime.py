@@ -28,12 +28,13 @@ class SglangReuseACodeRuntimeProbe:
             other_native_route_applicability_resolved=False,whole_scope_complete=False)
 
 
-def prepare_code_runtime_probe(plan,*,policy_original,installed_gateway_files,policy_validator,expected):
+def prepare_code_runtime_probe(plan,*,policy_original,installed_gateway_files,policy_validator,expected,gateway_image=None):
     expected=_expected(expected)
     if (plan.check_id!='SUP-08' or type(policy_original) is not bytes
             or not 0<len(policy_original)<=1048576 or not callable(policy_validator)):
         raise ValueError('SGLANG_CODE_RUNTIME_PROBE_INPUT_INVALID')
-    source=gateway_source_preflight(installed_gateway_files)
+    source=gateway_source_preflight(installed_gateway_files,gateway_image=gateway_image,
+        version=plan.scope['version'] if gateway_image is not None else None)
     policy=strict_json(policy_original,limit=1048576)
     if (type(policy) is not dict or policy.get('schema_version')!='runtime-mvp/1.2'
             or policy.get('profile')!='default' or sha256_hex(policy_original)!=expected['runtime_policy_sha256']
@@ -59,7 +60,7 @@ def prepare_code_runtime_probe(plan,*,policy_original,installed_gateway_files,po
         cases[name]=dict(body_sha256=sha256_hex(canonical_json(body)),result=actual['result'],
             source=actual['source'],status=actual['http_status'],reason_code=actual['reason_code'],
             rule_id=actual['rule_id'],message_sha256=sha256_hex(actual['message'].encode()))
-    return SglangReuseACodeRuntimeProbe(plan.scope_sha,plan.policy_sha,sha256_hex(policy_original),GATEWAY_CATALOG_SHA256,cases)
+    return SglangReuseACodeRuntimeProbe(plan.scope_sha,plan.policy_sha,sha256_hex(policy_original),source['catalog_sha256'],cases)
 
 
 def review_code_runtime_probe(plan,probe,*,expected):

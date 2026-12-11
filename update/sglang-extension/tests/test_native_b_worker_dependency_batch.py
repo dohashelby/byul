@@ -1,7 +1,7 @@
 """One unchanged B54 callback fan-out; OWN unsupported/success IO examples."""
 from copy import deepcopy
 from pathlib import Path
-import json,os,threading,types
+import json,os,threading,types,time
 import pytest
 from guard_sglang.native_b import worker_dependency_batch as host,worker_dependency_batch_observation as producer
 from guard_sglang.native_b import loaded_dependencies_observation as dependency,supply
@@ -98,6 +98,11 @@ def joined_world(tmp_path,monkeypatch,version='0.5.23'):
     second=json.loads(encoded);second['input_sha256']=dependency.sha(dependency.canonical(configs[1]))
     second['packet']['input_sha256']=second['input_sha256']
     for point in ('before','after'):second['packet']['modules'][0][point]['module']='EXAMPLE.second_native'
+    # This OWN fixture models the real serial callback: the primary read
+    # completes before callback start; the second read follows inside it.
+    delta=second['packet']['finished_ns']+2-second['packet']['started_ns']
+    for key in ('started_ns','finished_ns','before_finished_ns','after_started_ns'):second['packet'][key]+=delta
+    for key in ('started_ns','finished_ns'):second['packet']['artifact_packet'][key]+=delta
     second_raw=dependency.canonical(second)+b'\n';env=deepcopy(args['envelope'])
     env['packet']=deepcopy(second['packet']);env['config_sha256']=second['input_sha256']
     collections=[{'index':0,'export_raw':encoded,'export_sha256':sha256_hex(encoded),'envelope':args['envelope']},
@@ -106,7 +111,8 @@ def joined_world(tmp_path,monkeypatch,version='0.5.23'):
     prepared=host.prepare_dependency_batch(configs,total_file_bytes=budget)
     status={'schema':'guard-sglang-worker-dependency-batch-status/1','config_sha256':prepared['config_sha256'],
         'input_sha256':prepared['input_sha256'],'attempted':True,'primary_export_callback_returned':True,
-        'additional_callback_returned':[1],'started_ns':1,'finished_ns':2,'gaps':[],
+        'additional_callback_returned':[1],'started_ns':args['envelope']['packet']['finished_ns']+1,
+        'finished_ns':second['packet']['finished_ns']+1,'gaps':[],
         'status_callback_returned':True,'shared_trigger_is_one_load':True,'whole_scope_complete':False}
     kwargs={k:args[k] for k in ('capture','receipt','environment_ref','target_sha256','capture_attempt_sha256')}
     kwargs.update(total_file_bytes=budget,status=status)
@@ -200,16 +206,23 @@ def test_real_callback_outputs_flow_through_existing_export_parser_and_source_jo
     args['total_file_bytes']=kwargs['total_file_bytes']
     def observe(config):
         assert config==configs[1]
-        return deepcopy(collections[1]['envelope']['packet'])
+        packet=deepcopy(collections[1]['envelope']['packet'])
+        now=time.monotonic_ns()
+        # One zero-duration OWN IO double fits even a coarse platform clock.
+        # Do not invent a future +10ns endpoint or relax production ordering.
+        for key in ('started_ns','finished_ns','before_finished_ns','after_started_ns'):packet[key]=now
+        for key in ('started_ns','finished_ns'):packet['artifact_packet'][key]=now
+        return packet
     monkeypatch.setattr(dependency,'observe',observe) # OWN IO only; actual factory and downstream parsers unchanged
     callback=producer.create_current_worker_batch_sink(configs,**args)
     callback(collections[0]['export_raw'])
     assert primary==[collections[0]['export_raw']] and len(additional)==1
     produced=deepcopy(collections)
     produced[1]['export_raw']=additional[0][1];produced[1]['export_sha256']=dependency.sha(additional[0][1])
+    produced[1]['envelope']['packet']=json.loads(additional[0][1])['packet']
     kwargs['status']=json.loads(statuses[-1])
     reviewed=host.review_dependency_batch(configs,produced,**kwargs)
-    assert reviewed['configured_group_correspondence_complete'] and reviewed['distinct_matched_worker_load_returns']==1
+    assert reviewed['configured_group_correspondence_complete'] and reviewed['distinct_matched_worker_load_returns']==1, reviewed['missing']
     assert not reviewed['producer_authenticated'] and not reviewed['whole_check_verified']
 
 

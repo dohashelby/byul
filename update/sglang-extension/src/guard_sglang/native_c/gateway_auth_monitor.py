@@ -12,6 +12,18 @@ RUNTIME_SOURCE={
  'serving_runtime.gateway.request_flow':'1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749',
  'serving_runtime.gateway.http_handler':'94e56881db0bc14f57474764654cacba55213655391637b650d62c58b06568b8',
  'serving_runtime.gateway.validator':'a5ce90a71193af80809f808c5da9684cde315c9ab4045e3d919342ee80b2980b'}
+RUNTIME_SOURCE_VARIANTS={'reviewed_lf':RUNTIME_SOURCE,'reviewed_main_crlf':{
+ 'serving_runtime.gateway.auth':'5db6cc0e237166f1eeabbb75c3b3c386ca5f914dfc8fabe43de843d3d17a086b',
+ 'serving_runtime.gateway.request_flow':'2a708a5e88e9a6f61966694336fb4bb81c80c6aa82a52599348b9cb1cbe6a0d0',
+ 'serving_runtime.gateway.http_handler':'c13f499e009fd4fc60f4635c167a32062bab91fc6cf692621e375b11296aa588',
+ 'serving_runtime.gateway.validator':'2cd1951f78df9995f6757d91a28192adfe39423c6ad2731af447ce24062872c6'}}
+
+def checked_runtime_sources(value=None):
+    value=RUNTIME_SOURCE if value is None else value
+    if type(value) is not dict or value not in RUNTIME_SOURCE_VARIANTS.values():
+        raise ValueError('C_GATEWAY_AUTH_REVIEWED_SOURCE_COMBINATION_REQUIRED')
+    return dict(value)
+
 ROUTES={'POST /v1/chat/completions','POST /v1/completions','GET /api/*'}
 STATES={'not_configured','authenticated','missing','invalid','unavailable'}
 def _hash(v):return type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
@@ -35,7 +47,8 @@ def _child(c,name):
 
 
 class GatewayAuthMonitor:
-    def __init__(self,scope,*,context_provider,emit,code_digest):
+    def __init__(self,scope,*,context_provider,emit,code_digest,runtime_source=None):
+        self.runtime_source=checked_runtime_sources(runtime_source)
         required={'schema','engine_version','environment_sha256','policy_sha256','plan_sha256','target_sha256','attempt_sha256',
             'context','approved_auth_config_sha256','subjects','window_ns','max_calls'}
         if (type(scope) is not dict or set(scope)!=required or scope['schema']!='guard-sglang-gateway-auth-scope/1'
@@ -66,7 +79,7 @@ class GatewayAuthMonitor:
         try:self.emit(event,value)
         except BaseException:self.counts['metadata_failures']+=1
     def _sources(self):
-        for name,pin in RUNTIME_SOURCE.items():
+        for name,pin in self.runtime_source.items():
             module=importlib.import_module(name);raw=Path(module.__file__).read_bytes()
             if _digest(raw)!=pin:raise ValueError('C_GATEWAY_AUTH_RUNTIME_SOURCE_CHANGED')
             self.modules[name]=module
@@ -112,7 +125,7 @@ class GatewayAuthMonitor:
             for code in self.targets:monitoring.set_local_events(self.tool,code,0)
             for event in (monitoring.events.PY_START,monitoring.events.PY_RETURN):monitoring.register_callback(self.tool,event,None)
             monitoring.free_tool_id(self.tool);raise
-        self._safe_emit('GATEWAY_AUTH_SOURCE',{'modules':dict(RUNTIME_SOURCE),'code_sha256':{k:self.code_digest(fn.__code__) for k,fn in self.functions.items()},
+        self._safe_emit('GATEWAY_AUTH_SOURCE',{'modules':dict(self.runtime_source),'code_sha256':{k:self.code_digest(fn.__code__) for k,fn in self.functions.items()},
             'mechanism':'CPYTHON_TOOL_OWNED_LOCAL_EVENTS','function_objects_replaced':False,'producer_authenticated':False})
         return {'state':'INSTALLED','source_verified':True,'tool_id':self.tool,'Runtime_sources_modified':False}
     def _binding(self,frame,point):
@@ -249,13 +262,14 @@ class GatewayAuthMonitor:
             self._safe_emit('GATEWAY_AUTH_ACCOUNTING',summary);return summary
 
 
-def open_recording(base,scope,settings_path):
+def open_recording(base,scope,settings_path,*,runtime_source=None):
     """Reuse an unchanged private Writer; no global/base module substitution.
 
     The real Linux process context is required. Closing via the existing seal
     control first detaches our local monitor and writes accounting. Unwound
     calls remain open: no global exception events or invented RETURNs.
     """
+    runtime_source=checked_runtime_sources(runtime_source)
     context=base._context()
     if not valid_context(context) or context!=scope.get('context'):raise ValueError('C_GATEWAY_AUTH_PROCESS_CHANGED')
     config,config_sha=base.load_settings(settings_path)
@@ -280,7 +294,7 @@ def open_recording(base,scope,settings_path):
             if monitor is not None:monitor.stop()
             return super().close(reason)
     writer=Writer(config,config_sha,context)
-    monitor=GatewayAuthMonitor(scope,context_provider=base._context,emit=writer.write,code_digest=base.code_digest)
+    monitor=GatewayAuthMonitor(scope,context_provider=base._context,emit=writer.write,code_digest=base.code_digest,runtime_source=runtime_source)
     holder['monitor']=monitor
     try:
         state=monitor.start()

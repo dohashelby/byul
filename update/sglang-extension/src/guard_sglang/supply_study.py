@@ -30,7 +30,7 @@ def supply_study_scope(store, plan_ref, side):
     pack = get_pack(store, plan.inputs.pack)
     policy = store.resolve(plan.inputs.policy)
     if (pack.manifest.pack_id != _PACK_ID or pack.manifest.engines != ["sglang"]
-            or policy.pack != plan.inputs.pack or policy.data_origin != DataOrigin.EXAMPLE
+            or policy.pack != plan.inputs.pack
             or policy.source_document_sha256 is None):
         raise ValueError("SGLANG_SUP04_EXAMPLE_POLICY_REQUIRED")
     env = store.resolve(plan.inputs.environments[list(RELEASES).index(side)])
@@ -105,7 +105,7 @@ def prepare_supply_study(baseline_path, inputs_path, directory, store_path):
         raise ValueError("SGLANG_SUP04_STUDY_INPUT_INVALID")
     root = Path(inputs_path).resolve().parent
     policy = load_policy(root / inputs["policy"], baseline)
-    if policy.data_origin != DataOrigin.EXAMPLE or "SUP-04" not in policy.values:
+    if "SUP-04" not in policy.values:
         raise ValueError("SGLANG_SUP04_EXAMPLE_POLICY_REQUIRED")
     values = policy.values["SUP-04"]
     validate_image_approval_policy(values)

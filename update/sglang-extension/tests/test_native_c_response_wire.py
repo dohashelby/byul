@@ -2,11 +2,49 @@
 from copy import deepcopy
 import json
 import pytest
-from guard.models import canonical_json
+from guard.adapters.openai_engine import SGLangAdapter
+from guard.models import canonical_json, sha256_hex
 from test_native_c_response_execution import produce, example
 from guard_sglang.native_c.response_wire import ObservedResponseContentExecutor, ResponseReceiptRunner, ARTIFACT
 from guard_sglang.native_c.response_wire_report import review_response_wire_report
 HTTP_PROBE = 'EXAMPLE-only-probe-sentinel'
+
+
+@pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
+def test_existing_gateway_route_program_preserves_normal_wire_receipt_without_observer(tmp_path, version):
+    from guard_sglang.native_c.response_execution import PROFILE
+    from test_native_c_response_gateway_probe import selection
+
+    selected, world = selection(tmp_path, version)
+    documents = {
+        "policy": canonical_json(selected["policy"].to_dict()),
+        "plan": canonical_json(selected["plan"].to_dict()),
+        "target": canonical_json(selected["target"]),
+        "route": canonical_json(selected["route_target"]),
+        "protocol": selected["protocol_raw"],
+    }
+    paths = {name: tmp_path / (name + ".input") for name in documents}
+    for name, body in documents.items():
+        paths[name].write_bytes(body)
+    config = {
+        "profile": PROFILE, "policy": str(paths["policy"]), "policy_sha256": sha256_hex(documents["policy"]),
+        "selected_plan": str(paths["plan"]), "selected_plan_raw_sha256": sha256_hex(documents["plan"]),
+        "target_raw_sha256": sha256_hex(documents["target"]), "target_sha256": sha256_hex(documents["target"]),
+        "route_target_raw_sha256": sha256_hex(documents["route"]),
+        "protocol_source": str(paths["protocol"]), "protocol_source_sha256": sha256_hex(documents["protocol"]),
+        "attempt_id": selected["attempt_id"],
+        "upstream": {"target": str(paths["target"]), "route_target": str(paths["route"]),
+                     "endpoint": selected["endpoint"], "request_timeout": 1, "allowed_key_env": "EXAMPLE_KEY"},
+    }
+    executor = ObservedResponseContentExecutor(config, runner=world.runner, environ={"EXAMPLE_KEY":"fixture-only-key"})
+    draft = executor.run(selected["check"], selected["env"], selected["policy"].values["REQ-13"],
+                         SGLangAdapter(), tmp_path / "work")
+    original = next(item for item in draft.artifacts if item.name == ARTIFACT)
+    result = json.loads(original.path.read_bytes())
+    originals = [(row["target"], row["case"], row["outcome"]) for row in result["rows"]]
+    assert ("gateway", "normal", 200) in originals and ("engine", "normal", 200) in originals
+    assert len(originals) == len(world.packets) and result["metadata_failures"] == 0
+    assert not result["actual_actor_authority_verified"]
 
 
 @pytest.mark.parametrize('version', ['0.5.22','0.5.23'])

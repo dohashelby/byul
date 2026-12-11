@@ -4,6 +4,7 @@ No engine/module import or HTTP service. Explicit EXAMPLE globals implement
 only inert owned dependencies; events are not an installed engine/GPU claim.
 """
 import ast,asyncio,json,os,sys,time,types
+from abc import ABC
 import subprocess
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +20,7 @@ from guard_sglang.native_c.response_native_execution import NativeResponseConten
 from test_native_c_response_execution import example,produce
 
 
-def fixture(tmp_path,version,prepared,*,real_reader=False,full_chat=False):
+def fixture(tmp_path,version,prepared,*,real_reader=False,full_chat=False,executor_thread=False,copy_thread_scope=False):
     context=base._context() if real_reader else {'pid':os.getpid(),'uid':os.geteuid() if os.name=='posix' else 0,
         'start_ticks':1,'boot_sha256':'a'*64,'pid_namespace':1,'time_namespace':1,'time_offsets_sha256':'b'*64}
     table={};paths={};roots={}
@@ -45,7 +46,7 @@ def fixture(tmp_path,version,prepared,*,real_reader=False,full_chat=False):
         if len(parts)==1:setattr(table[module],parts[0],fn)
         else:
             klass=vars(table[module]).get(parts[0])
-            if klass is None:klass=type(parts[0],(),{});setattr(table[module],parts[0],klass)
+            if klass is None:klass=type(parts[0],(ABC,),{});setattr(table[module],parts[0],klass)
             setattr(klass,parts[1],fn)
     def read(path,expected):
         raw=Path(path).read_bytes()
@@ -95,7 +96,13 @@ def fixture(tmp_path,version,prepared,*,real_reader=False,full_chat=False):
         if chat and not full_chat:
             # Actual fixed HTTP body only; missing converter/builder is a gap.
             return types.SimpleNamespace(id='EXAMPLE-chat',model=request.model,choices=[{'text':'ok','finish_reason':'length'}])
-        converted,same=instance._convert_to_internal_request(request,raw_request)
+        if executor_thread:
+            thread_request=types.SimpleNamespace(**vars(raw_request)) if copy_thread_scope else raw_request
+            if copy_thread_scope:thread_request.scope=dict(raw_request.scope)
+            converted,same=await asyncio.get_running_loop().run_in_executor(
+                None,instance._convert_to_internal_request,request,thread_request)
+        else:
+            converted,same=instance._convert_to_internal_request(request,raw_request)
         assert same is request;count[0]+=1
         build=instance._build_chat_response if chat else instance._build_completion_response
         return build(request,[{'text':'EXAMPLE-owned-output','output_ids':[0],
@@ -189,7 +196,8 @@ def test_same_fixed_http_body_without_native_conversion_is_a_gap(tmp_path,versio
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 def test_fixed_chat_conversion_and_response_token_ids_have_real_local_call_return_events(tmp_path,version):
-    p=prepared(tmp_path,version,'/v1/chat/completions');m,app,_=fixture(tmp_path,version,p,full_chat=True);m.start()
+    p=prepared(tmp_path,version,'/v1/chat/completions')
+    m,app,_=fixture(tmp_path,version,p,full_chat=True,executor_thread=True);m.start()
     try:
         dispatch(app,p['endpoint'],{'model':'EXAMPLE','messages':[{'role':'user','content':'EXAMPLE-private'}],'max_tokens':1,'return_token_ids':True})
         raw=m.seal()
@@ -199,6 +207,20 @@ def test_fixed_chat_conversion_and_response_token_ids_have_real_local_call_retur
     assert case['native_option_output_field_observed']
     builder=next(e for e in packet['rows'][0]['events'] if e['point']=='builder' and e['phase']=='RETURN')
     assert 'response_token_ids' in builder['option_output_fields_present']
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_executor_thread_does_not_join_an_equal_but_distinct_scope(tmp_path,version):
+    p=prepared(tmp_path,version,'/v1/chat/completions')
+    m,app,_=fixture(tmp_path,version,p,full_chat=True,executor_thread=True,copy_thread_scope=True)
+    m.start()
+    try:
+        dispatch(app,p['endpoint'],{'model':'EXAMPLE','messages':[{'role':'user','content':'EXAMPLE'}],'max_tokens':1})
+        packet=json.loads(m.seal())
+    finally:
+        m.abort()
+    assert {event['point'] for event in packet['rows'][0]['events']} == {'http','builder'}
+    assert not m.active_scopes
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])

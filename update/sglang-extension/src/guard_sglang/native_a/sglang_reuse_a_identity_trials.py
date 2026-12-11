@@ -18,9 +18,10 @@ from .sglang_reuse_a_reused_collection import SglangReuseAPrivateFieldRequest
 VARIANTS=('generated','distinct-body','collision-body','collision-header')
 
 
-def identity_route_probe(scope,*,policy_original,installed_gateway_files):
+def identity_route_probe(scope,*,policy_original,installed_gateway_files,gateway_image=None):
     selected,digest=_scope(scope)
-    gateway_source_preflight(installed_gateway_files)
+    source=gateway_source_preflight(installed_gateway_files,gateway_image=gateway_image,
+        version=selected['version'] if gateway_image is not None else None)
     if (type(policy_original) is not bytes or not 0<len(policy_original)<=1024**2
             or selected['path'] not in {'/v1/chat/completions','/v1/completions'}):
         raise ValueError('SGLANG_IDENTITY_ROUTE_PROBE_INVALID')
@@ -31,11 +32,12 @@ def identity_route_probe(scope,*,policy_original,installed_gateway_files):
         raise ValueError('SGLANG_IDENTITY_STRICT_POLICY_UNQUALIFIED')
     exposed=selected['path']=='/v1/chat/completions' and 'request_id' in extra
     result=dict(schema='guard-sglang-owned-identity-route-probe/1',version=selected['version'],scope_sha256=digest,
-        runtime_policy_sha256=sha256_hex(policy_original),gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,
+        runtime_policy_sha256=sha256_hex(policy_original),gateway_catalog_sha256=source['catalog_sha256'],
         request_id_gateway_exposed=exposed,request_id_policy_mode=extra['request_id']['mode'] if exposed else None,
         unexposed_body_expected_code=None if exposed else 'UNSUPPORTED_FIELD',
         native_request_id_support_verified=False,header_forwarding_verified=False,
         source_bytes_matched=True,installed_target_qualified=False,whole_scope_complete=False)
+    if gateway_image is not None:result['selected_gateway_image']=source['selected_gateway_image']
     result['probe_sha256']=sha256_hex(canonical_json(result));return result
 
 
@@ -58,9 +60,10 @@ class SglangReuseAIdentityRequest:
 
 class SglangReuseAIdentityPlan:
     """Eight cases, two finite one-shot slots per case; private own ID hints."""
-    def __init__(self,scope,*,model_alias,policy_original,installed_gateway_files):
+    def __init__(self,scope,*,model_alias,policy_original,installed_gateway_files,gateway_image=None):
         self.scope,self.scope_sha=_scope(scope);self.model=_alias(model_alias)
-        self.probe=identity_route_probe(scope,policy_original=policy_original,installed_gateway_files=installed_gateway_files)
+        self.probe=identity_route_probe(scope,policy_original=policy_original,installed_gateway_files=installed_gateway_files,
+            gateway_image=gateway_image)
         self.scopes={};self.stream_modes={};self._requests={};self.cases={}
         for index in range(8):
             stream=index>=4;variant=VARIANTS[index%4];shared=secrets.token_hex(16)

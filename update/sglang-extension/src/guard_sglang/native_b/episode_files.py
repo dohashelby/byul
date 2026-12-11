@@ -23,7 +23,7 @@ def read_normal_startup_directory(directory,*,receipt_sha256):
 def _read_episode_directory(directory,*,receipt_sha256,normal):
     if normal:
         from . import normal_episode
-        receipt_name=normal_episode.RECEIPT;schemas=(normal_episode.SCHEMA,normal_episode.PIPE_SCHEMA)
+        receipt_name=normal_episode.RECEIPT;schemas=(normal_episode.SCHEMA,normal_episode.PIPE_SCHEMA,normal_episode.COLLECTION_SCHEMA,normal_episode.READOUT_SCHEMA)
         pins=normal_episode.implementation_pins;replay_originals=normal_episode.replay_normal_startup_files
     else:
         receipt_name='episode-receipt.json';schemas=('guard-sglang-configuration-episode-evidence/1',)
@@ -65,7 +65,8 @@ def _read_episode_directory(directory,*,receipt_sha256,normal):
         if sha256_hex(raw)!=receipt_sha256:raise ValueError('SGLANG_EPISODE_RECEIPT_CHANGED')
         receipt=parser_evidence._json(raw)
         if (type(receipt) is not dict or type(receipt.get('schema')) is not str or receipt.get('schema') not in schemas
-                or receipt.get('implementation_pins')!=pins()
+                or receipt.get('implementation_pins')!=(pins(ancestry_collection=receipt['schema'] in (normal_episode.COLLECTION_SCHEMA,normal_episode.READOUT_SCHEMA),worker_log_collection=receipt['schema']==normal_episode.READOUT_SCHEMA)
+                    if normal else pins())
                 or type(receipt.get('files')) is not dict
                 or not 1<=len(receipt['files'])<parser_evidence.MAX_FILES):
             raise ValueError('SGLANG_EPISODE_FILE_SET_BOUND')

@@ -41,6 +41,10 @@ def declared(tmp_path,version='0.5.23'):
         review['health'][field]=dict(qualified=True,status='200',response_complete=True,
             case_binding_sha256=sampling_health_request(plan,field,expected=expected).case_binding_sha256,
             original_sha256='5'*64,verification_receipt_sha256='6'*64,clock_receipt_sha256='7'*64)
+    from test_native_a_sampling_identity_condition import declared_identity_reviews
+    declared_identity_reviews(plan,review)
+    from test_native_a_sampling_call_conditions import add_declared_accounting
+    add_declared_accounting(review)
     return plan,expected,review,raw,validator
 
 

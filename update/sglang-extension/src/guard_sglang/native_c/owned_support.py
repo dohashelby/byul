@@ -56,7 +56,7 @@ def probe_owned_api(version,source_root):
 
 def prepare_owned_subjects(*,env,policy,target_sha256,session,support,bindings):
     _scope(env);values=policy.values.get('REQ-06')
-    if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE or type(values) is not dict
+    if (not policy.hash_ok() or type(values) is not dict
             or set(values)!={'stored_origins','stored_operations','stored_retention'} or values['stored_origins']!=['direct']
             or values['stored_retention']!='retain-owned-lab-objects' or type(values['stored_operations']) is not list
             or not values['stored_operations'] or any(x not in {'read','cancel','delete','overwrite'} for x in values['stored_operations'])

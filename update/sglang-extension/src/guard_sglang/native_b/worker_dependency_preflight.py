@@ -85,3 +85,29 @@ def project_worker_preflight(envelope,*,template):
         'data_scope':template['artifact_policy']['input_kind'],'runtime_input_ready':not gaps,
         'runtime_config':deepcopy(c) if not gaps else None,'original_packet':deepcopy(p),'missing':sorted(gaps),
         'worker_role_or_approval_authenticated':False,'observer_installed':False,'whole_check_verified':False}
+
+
+def worker_dependency_sensor_inputs(envelope,*,template,dependency_module,sink):
+    """Current-worker preflight -> the unchanged supconsumption install ABI.
+
+    Main invokes the original prepare in each fresh selected interpreter,
+    before vendor import. A parent planning actor is never substituted here.
+    The existing sensor still authenticates mounted module bytes/code and the
+    original helper, and invokes the collector only after a qualified body.
+    """
+    import types
+    if (type(dependency_module) is not types.ModuleType or not callable(sink)
+            or type(vars(dependency_module).get('__file__')) is not str):
+        raise ValueError('SGLANG_WORKER_PREFLIGHT_SENSOR_INPUT_UNVERIFIED')
+    reviewed=project_worker_preflight(envelope,template=template)
+    kwargs=None
+    if reviewed['runtime_input_ready']:
+        kwargs={'worker_dependency_module':dependency_module,
+            'expected_worker_dependency_sha256':raw.OBSERVER_SHA256,
+            'worker_dependency_config':deepcopy(reviewed['runtime_config']),
+            'worker_dependency_sink':sink}
+    return {'schema':'guard-sglang-current-worker-sensor-inputs/1','preflight':reviewed,
+        'sensor_kwargs':kwargs,'runtime_input_ready':kwargs is not None,
+        'existing_sensor_source_code_and_sink_checks_required':True,
+        'same_source_load_return_and_export_binding_required':True,
+        'observer_installed':False,'approval_origin_authenticated':False,'whole_check_verified':False}

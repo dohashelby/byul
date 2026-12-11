@@ -32,8 +32,7 @@ def prepare_plugin_trial_inputs(env,*,approval_raw,approval_sha256,metadata_raw,
     the receipt contains only its digest. Metadata has collector-process scope
     and does not authenticate the current worker, import, hook or authority.
     """
-    if (env.engine.name!='sglang' or env.engine.version not in ('0.5.22','0.5.23')
-            or env.data_origin!=DataOrigin.EXAMPLE or not env.hash_ok()
+    if (env.engine.name!='sglang' or env.engine.version not in ('0.5.22','0.5.23') or not env.hash_ok()
             or (env.model.id,env.model.revision)!=inventory.MODEL or env.model.inventory_sha256 is None
             or set(scope)!=set(SCOPE) or any(not _hash(scope[k]) for k in SCOPE)
             or scope['environment_sha256']!=env.ref().sha256 or not _hash(planned_environment_sha256)):

@@ -8,6 +8,16 @@ from contextlib import contextmanager
 
 READY='response-native-ready.json';ARM='response-native-arm.json';ARMED='response-native-armed.json'
 SEAL='response-native-seal.json';ABORT='response-native-abort.json';DONE='response-native-done.json';ERROR='response-native-error.json'
+WORKER_ERRORS=frozenset({
+    'C_RESPONSE_NATIVE_MONITOR_SCOPE_OR_HELPER_CHANGED',
+    'C_RESPONSE_NATIVE_CURRENT_CONTEXT_CHANGED',
+    'C_RESPONSE_NATIVE_SELECTED_BODY_UNVERIFIED',
+    'C_RESPONSE_NATIVE_FUNCTION_CHANGED',
+    'C_RESPONSE_NATIVE_MONITOR_TOOL_BUSY',
+    'C_RESPONSE_NATIVE_INTERPRETER_UNSUPPORTED',
+    'C_RESPONSE_NATIVE_CONTROL_SCOPE_CHANGED',
+    'C_RESPONSE_NATIVE_ARM_TIMEOUT',
+})
 
 def canonical(value):return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -162,11 +172,14 @@ class DeferredController:
                 self.write(DONE,canonical({**self._meta('guard-sglang-response-native-done/1'),'arm_sha256':self.arm_sha,
                     'scope_sha256':self.monitor.scope_sha256,'native_original':receipt}))
                 self.state='DONE'
-            except Exception:
+            except Exception as failure:
                 if self.monitor:self.monitor.abort()
                 self.state='FAILED'
+                code=failure.args[0] if type(failure) is ValueError and failure.args else None
+                if code=='arm_timeout':code='C_RESPONSE_NATIVE_ARM_TIMEOUT'
+                if type(code) is not str or code not in WORKER_ERRORS:code='SOURCE_CONTROL_OR_SETUP_UNVERIFIED'
                 try:self.write(ERROR,canonical({**self._meta('guard-sglang-response-native-error/1'),
-                    'code':'SOURCE_CONTROL_OR_SETUP_UNVERIFIED','native_original_confirmed':False}))
+                    'code':code,'native_original_confirmed':False}))
                 except Exception:pass
 
     def start(self):
@@ -193,7 +206,15 @@ def open_native_mailbox(prepared,*,bootstrap,read,write,validate_preparation,str
     def document(name,expected_schema,wait=True):
         while True:
             failure=read(ERROR,128*1024,timeout=budget())
-            if failure is not None:raise ValueError('C_RESPONSE_NATIVE_WORKER_SETUP_OR_CONTROL_FAILED')
+            if failure is not None:
+                try:diagnostic=strict_json(failure,limit=128*1024)
+                except (TypeError,ValueError):diagnostic={}
+                if (type(diagnostic) is dict and diagnostic.get('schema')=='guard-sglang-response-native-error/1'
+                        and diagnostic.get('bootstrap_sha256')==boot_sha and diagnostic.get('input_kind')==bootstrap['input_kind']
+                        and diagnostic.get('native_original_confirmed') is False and context_valid(diagnostic.get('context'))
+                        and type(diagnostic.get('code')) is str and diagnostic['code'] in WORKER_ERRORS):
+                    raise ValueError(diagnostic['code'])
+                raise ValueError('C_RESPONSE_NATIVE_WORKER_SETUP_OR_CONTROL_FAILED')
             raw=read(name,128*1024,timeout=budget())
             if raw is not None:
                 value=strict_json(raw,limit=128*1024)

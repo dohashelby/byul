@@ -19,10 +19,12 @@ SCHEMA='guard-sglang-gateway-auth-launch/1'
 
 
 def prepare_launch(*,env,policy,plan,check,target,session,attempt_id,approved_auth_config_sha256,
-                   subjects,window_duration_ns,max_calls):
+                   subjects,window_duration_ns,max_calls,runtime_source=None):
     _scope(env)
-    if (not selected(check) or not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE
-            or not plan.hash_ok() or plan.data_origin is not DataOrigin.EXAMPLE
+    from .gateway_auth_monitor import checked_runtime_sources
+    selected_sources=checked_runtime_sources(runtime_source)
+    if (not selected(check) or not policy.hash_ok()
+            or not plan.hash_ok()
             or plan.inputs.policy!=policy.ref() or env.ref() not in plan.inputs.environments
             or type(target) is not dict or target.get('schema')!='guard-kubernetes-request-binding-target/1'
             or target.get('environment_ref')!=env.ref().model_dump(mode='json')
@@ -53,6 +55,12 @@ def prepare_launch(*,env,policy,plan,check,target,session,attempt_id,approved_au
         'plan':plan.model_dump(mode='json'),'check':check.model_dump(mode='json'),'target':target,
         'session':session,'attempt_id':attempt_id,'approved_auth_config_sha256':approved_auth_config_sha256,
         'subjects':subjects,'window_duration_ns':window_duration_ns,'max_calls':max_calls}
+    if runtime_source is not None:value['runtime_source']=selected_sources
+    return _launch_assets(value,selected_sources)
+
+
+def _launch_assets(value,selected_sources):
+    """Validated C-only selections share the same stdlib deployment assets."""
     raw=canonical_json(value)
     from . import gateway_auth_monitor as monitor
     assets={REQUEST:raw,'gateway-auth-launch-base.py':asset_bytes('vllm_lifecycle_sensor.py'),
@@ -60,7 +68,7 @@ def prepare_launch(*,env,policy,plan,check,target,session,attempt_id,approved_au
         'gateway-auth-launch-wire.py':Path(__file__).with_name('gateway_auth_wire.py').read_bytes(),
         'gateway-auth-launch-agent.py':Path(__file__).with_name('gateway_auth_launch_agent.py').read_bytes()}
     expected={name:sha256_hex(body) for name,body in assets.items()}
-    assets['gateway-auth-launch-bootstrap.py']=_bootstrap(expected,monitor.RUNTIME_SOURCE)
+    assets['gateway-auth-launch-bootstrap.py']=_bootstrap(expected,selected_sources)
     return assets,{'schema':'guard-sglang-gateway-auth-launch-preparation/1','request_sha256':sha256_hex(raw),
         'request_bytes':len(raw),'context_binding':'Read actual unchanged Writer context inside selected process at begin_launch',
         'window':'Source-local monotonic interval begins at begin_launch; not a requester or independent receiver clock',
@@ -106,13 +114,13 @@ def _checked(raw,expected):
             or re.fullmatch('[0-9a-f]{64}',expected) is None):raise ValueError('C_GATEWAY_LAUNCH_REQUEST_REQUIRED')
     if sha256_hex(raw)!=expected:raise ValueError('C_GATEWAY_LAUNCH_REQUEST_CHANGED')
     value=strict_json(raw,limit=2*1024**2)
-    if type(value) is not dict or set(value)!={'schema','environment','policy','plan','check','target','session','attempt_id',
+    if type(value) is not dict or set(value)-{'runtime_source'}!={'schema','environment','policy','plan','check','target','session','attempt_id',
             'approved_auth_config_sha256','subjects','window_duration_ns','max_calls'} or value['schema']!=SCHEMA:
         raise ValueError('C_GATEWAY_LAUNCH_REQUEST_REQUIRED')
     from guard.models import CheckDef
     env=Environment.model_validate(value['environment']);policy=Policy.model_validate(value['policy'])
     plan=Plan.model_validate(value['plan']);check=CheckDef.model_validate(value['check'])
-    assets,_=prepare_launch(env=env,policy=policy,plan=plan,check=check,**{k:value[k] for k in
+    assets,_=prepare_launch(env=env,policy=policy,plan=plan,check=check,runtime_source=value.get('runtime_source'),**{k:value[k] for k in
         ('target','session','attempt_id','approved_auth_config_sha256','subjects','window_duration_ns','max_calls')})
     if assets[REQUEST]!=raw:raise ValueError('C_GATEWAY_LAUNCH_NONCANONICAL_REQUEST')
     return value,env,policy,plan
@@ -122,12 +130,12 @@ from .gateway_auth_launch_agent import GatewayLaunch
 
 
 def begin_launch(raw,*,expected_sha256):
-    _checked(raw,expected_sha256)
+    value,_,_,_=_checked(raw,expected_sha256)
     from . import gateway_auth_monitor as monitor
     from .gateway_auth_launch_agent import begin
     return begin(raw,expected_sha256=expected_sha256,base_raw=asset_bytes('vllm_lifecycle_sensor.py'),
         monitor_raw=Path(monitor.__file__).read_bytes(),wire_raw=Path(__file__).with_name('gateway_auth_wire.py').read_bytes(),
-        runtime_source=monitor.RUNTIME_SOURCE)
+        runtime_source=monitor.checked_runtime_sources(value.get('runtime_source')))
 
 
 def recipe_files():

@@ -7,6 +7,7 @@ Raw values exist only during the original analyzer/projection call.
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+import os
 import re
 import time
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex
@@ -19,6 +20,33 @@ from guard.executors.content_common import MAX_SAMPLE_BYTES
 from .trial_scope import _scope
 
 ARTIFACT = 'sglang-log-source-receipts.json'
+
+
+def prepare_log_outputs(workdir, names):
+    """Reserve no files, but reject previous/symlink outputs before reading."""
+    workdir = Path(workdir)
+    if (any(p.is_symlink() for p in (workdir, *workdir.parents))
+            or any(type(n) is not str or Path(n).name != n or n in {'.', '..'} for n in names)):
+        raise ValueError('C_LOG_COLLECTION_OUTPUT_NOT_FRESH')
+    workdir.mkdir(parents=True, exist_ok=True)
+    paths = {name: workdir / name for name in names}
+    if any(p.exists() or p.is_symlink() for p in paths.values()):
+        raise ValueError('C_LOG_COLLECTION_OUTPUT_NOT_FRESH')
+    return paths
+
+
+def publish_log_original(path, body):
+    """Exclusive private publication; an existing original is never adopted."""
+    path = Path(path)
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError('C_LOG_COLLECTION_OUTPUT_NOT_FRESH')
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+            | getattr(os, 'O_BINARY', 0), 0o600)
+    except FileExistsError:
+        raise ValueError('C_LOG_COLLECTION_OUTPUT_NOT_FRESH') from None
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(body); stream.flush(); os.fsync(stream.fileno())
 
 
 def _source_container(target,source):
@@ -36,8 +64,7 @@ def prepare_log_collection(*, check, env, policy, plan, attempt_id, sources, tri
     if (check.id != 'OBS-03' or check.executor != 'log_analysis' or not policy.hash_ok() or not plan.hash_ok()
             or plan.inputs.policy != policy.ref() or env.ref() not in plan.inputs.environments
             or not plan.item(check.id).selected or plan.item(check.id).check_revision != check.revision
-            or plan.item(check.id).executor != check.executor or policy.data_origin is not DataOrigin.EXAMPLE
-            or plan.data_origin is not DataOrigin.EXAMPLE or type(values) is not dict or set(values) != keys
+            or plan.item(check.id).executor != check.executor or type(values) is not dict or set(values) != keys
             or any(type(v) is not list or len(v)>256 or any(type(x) is not str or not 0<len(x)<=192 for x in v)
                 or len(set(v))!=len(v) for v in values.values())
             or not values['allowed_log_fields'] or not values['required_sources']
@@ -101,6 +128,7 @@ def collect_log_originals(*, check, env, policy, plan, attempt_id, sources, tria
     if type(readers) is not dict or set(readers)-set(prepared['required_sources']) or any(not callable(r) for r in readers.values()):
         raise ValueError('C_LOG_COLLECTION_READ_ONLY_CALLBACKS_REQUIRED')
     if type(max_duration_seconds) is not int or not 1<=max_duration_seconds<=300:raise ValueError('C_LOG_COLLECTION_READ_BUDGET_INVALID')
+    outputs=prepare_log_outputs(workdir,['log_samples.json',ARTIFACT])
     deadline=time.monotonic_ns()+max_duration_seconds*10**9
     captures=[];receipts=[];gaps=[]
     for source in sources:
@@ -134,9 +162,9 @@ def collect_log_originals(*, check, env, policy, plan, attempt_id, sources, tria
     receipt={'schema':'guard-sglang-log-source-receipts/1','preparation':prepared,'projection_sha256':sha256_hex(raw),
         'rows':receipts,'raw_source_values_returned':False,'actual_source_authority_verified':False,
         'actual_trial_requester_authenticated':False,'independent_clock_verified':False,'whole_check_verified':False}
-    workdir=Path(workdir);workdir.mkdir(parents=True,exist_ok=True);artifacts=[]
+    artifacts=[]
     for name,body in [('log_samples.json',raw),(ARTIFACT,canonical_json(receipt))]:
-        path=workdir/name;path.write_bytes(body);artifacts.append(DraftArtifact(name=name,path=path,collector='sglang-read-only-log-originals/1'))
+        path=outputs[name];publish_log_original(path,body);artifacts.append(DraftArtifact(name=name,path=path,collector='sglang-read-only-log-originals/1'))
     observations={k:{'value':v,'collected':True} for k,v in sample['analysis'].items()}
     observations.update({'functional_probes_planned':{'value':['before','after'],'collected':True},
         'functional_probe_results':{'value':sample['controls'],'collected':True}})

@@ -55,6 +55,17 @@ def review_response_source_probe(env, target, *, attempt_id, config, envelope, l
         raise ValueError('C_RESPONSE_INSTALLATION_SELECTION_CHANGED')
     candidate = installation.project_installation(envelope, config=config, launch_argv_sha256=launch_argv_sha256)
     packet = candidate['packet']
+    source_gaps = set(candidate['collection_gaps'])
+    # The package inventory reader marks a source-only root as missing package
+    # metadata. Keep that finding and verify the selected files independently.
+    if packet['gaps'] == ['PACKAGE_METADATA_ROOT_MISSING']:
+        source_gaps.difference_update({'PACKAGE_METADATA_ROOT_MISSING', 'installation_inventory_incomplete'})
+    if (packet['actor_before'] != config['expected_context'] or packet['actor_after'] != config['expected_context']
+            or packet['mount_namespace'] != config['expected_mount_namespace'] or packet['mountinfo_sha256'] is None):
+        source_gaps.add('selected_source_actor_or_mount_unverified')
+    if ([row['id'] for row in packet['roots']] != [ROOT_ID] or packet['distributions']
+            or packet['pth_files'] or packet['omitted_distribution_details']):
+        source_gaps.add('selected_source_root_scope_unverified')
     selected = {(item['root'], sha256_hex(item['relative'].encode())): item['relative'] for item in config['source_files']}
     catalog = release(env.engine.version)
     found = {}
@@ -74,10 +85,12 @@ def review_response_source_probe(env, target, *, attempt_id, config, envelope, l
         'target_sha256': config['target_sha256'], 'binding_sha256': config['binding_sha256'],
         'config_sha256': sha256_hex(installation.canonical(config)),
         'observer_source_sha256': recipe['source_sha256'], 'packet_sha256': candidate['packet_sha256'],
-        'data_scope': candidate['data_scope'], 'collection_usable': candidate['collection_usable'],
-        'collection_gaps': candidate['collection_gaps'], 'missing_source_files': missing,
+        'data_scope': candidate['data_scope'], 'collection_usable': not source_gaps,
+        'collection_gaps': sorted(source_gaps), 'missing_source_files': missing,
+        'package_inventory_usable': candidate['collection_usable'],
+        'package_inventory_gaps': candidate['collection_gaps'],
         'source_files': [found[p] for p in SOURCE_FILES if p in found],
-        'selected_file_metadata_match_pinned_sources': bool(candidate['collection_usable'] and not missing
+        'selected_file_metadata_match_pinned_sources': bool(not source_gaps and not missing
             and all(item['matches_pinned_digest_and_size'] for item in found.values())),
         'observed_read_interval_ns': [packet['started_ns'], packet['finished_ns']],
         'reader_context_sha256': sha256_hex(canonical_json(config['expected_context'])),

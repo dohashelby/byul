@@ -47,12 +47,17 @@ def begin(raw,*,expected_sha256,base_raw,monitor_raw,wire_raw,runtime_source):
     value=json.loads(raw)
     fields={'schema','environment','policy','plan','check','target','session','attempt_id',
         'approved_auth_config_sha256','subjects','window_duration_ns','max_calls'}
-    if (type(value) is not dict or canonical_json(value)!=raw or set(value)!=fields
+    if (type(value) is not dict or canonical_json(value)!=raw or set(value)-{'runtime_source'}!=fields
             or value.get('schema')!='guard-sglang-gateway-auth-launch/1'
             or type(value['session']) is not str or re.fullmatch('[0-9a-f]{32}',value['session']) is None
             or type(value['window_duration_ns']) is not int or not 0<value['window_duration_ns']<2**63
             or type(value['max_calls']) is not int or not 1<=value['max_calls']<=512):
         raise ValueError('C_GATEWAY_LAUNCH_REQUEST_REQUIRED')
+    root=Path('/guard-lifecycle')
+    monitor=types.ModuleType('_sglang_c_gateway_launch_monitor');monitor.__file__=str(root/'gateway-auth-monitor.py')
+    exec(compile(monitor_raw,monitor.__file__,'exec',dont_inherit=True,optimize=0),vars(monitor))
+    if monitor.checked_runtime_sources(value.get('runtime_source'))!=runtime_source:
+        raise ValueError('C_GATEWAY_LAUNCH_SELECTED_RUNTIME_SOURCE_CHANGED')
     if os.name!='posix' or not hasattr(os,'O_NOFOLLOW'):raise ValueError('C_GATEWAY_LAUNCH_LINUX_REQUIRED')
     root=Path('/guard-lifecycle');fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     writer=None
@@ -81,15 +86,15 @@ def begin(raw,*,expected_sha256,base_raw,monitor_raw,wire_raw,runtime_source):
         finally:os.close(data)
         for name,body in assets.items():_write(fd,name,body)
         # Execute the exact materialized monitor, like the existing bootstrap.
-        monitor=types.ModuleType('_sglang_c_gateway_launch_monitor');monitor.__file__=str(root/'gateway-auth-monitor.py')
-        exec(compile(assets['gateway-auth-monitor.py'],monitor.__file__,'exec',dont_inherit=True,optimize=0),vars(monitor))
-        instance,writer=monitor.open_recording(base,prepared['scope'],str(root/'gateway-auth-settings.json'))
+        instance,writer=monitor.open_recording(base,prepared['scope'],str(root/'gateway-auth-settings.json'),runtime_source=runtime_source)
         if not instance.started or instance.stopped:raise ValueError('C_GATEWAY_LAUNCH_MONITOR_UNAVAILABLE')
         if base._context()!=actual:raise ValueError('C_GATEWAY_LAUNCH_PROCESS_CHANGED')
         current=os.stat(root,follow_symlinks=False)
         if (current.st_dev,current.st_ino)!=(identity.st_dev,identity.st_ino):raise ValueError('C_GATEWAY_LAUNCH_DIRECTORY_CHANGED')
         body=canonical_json(prepared);_write(fd,PREPARED,body)
-        return GatewayLaunch(instance,writer,prepared,body)
+        result=GatewayLaunch(instance,writer,prepared,body)
+        result.launch_request_sha256=expected_sha256
+        return result
     except BaseException:
         if writer is not None:writer.close('CONTROL_UNAVAILABLE')
         raise

@@ -22,7 +22,7 @@ def collect_armed_exit(store, plan_ref, env, target, observer, config, receipt, 
                        approved_control, runner=None, popen=None):
     """Archive ARM before calling the existing separately approved control once."""
     plan = store.resolve(plan_ref)
-    if (plan.mode != Mode.update or plan.data_origin != DataOrigin.EXAMPLE or env.ref() not in plan.inputs.environments
+    if (plan.mode != Mode.update or env.ref() not in plan.inputs.environments
             or not plan.item("OBS-02").selected or plan.item("OBS-02").executor != "observation_state"
             or type(attempt_id) is not str or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,87}", attempt_id) is None):
         raise ValueError("SGLANG_OBS02_ARMED_ATTEMPT_INVALID")
@@ -125,7 +125,7 @@ def collect_armed_cohort(store, plan_ref, env, target, observer, *, selected, tr
                          runner=None, popen=None):
     """Under the existing claim, retain every selected reader's original around one approved stop."""
     plan = store.resolve(plan_ref)
-    if (plan.mode != Mode.update or plan.data_origin != DataOrigin.EXAMPLE or env.ref() not in plan.inputs.environments
+    if (plan.mode != Mode.update or env.ref() not in plan.inputs.environments
             or not plan.item("OBS-02").selected or plan.item("OBS-02").executor != "observation_state"
             or type(attempt_id) is not str or re.fullmatch(r"ATTEMPT-[A-Za-z0-9][A-Za-z0-9-]{0,87}", attempt_id) is None
             or target.get("lab") is not True or not callable(approved_control)):

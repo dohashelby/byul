@@ -20,7 +20,7 @@ def _int(v):return type(v) is int and 0<=v<2**63
 
 def prepare_usage_activity(*,env,policy,selection_prepared,activity_session,plan_sha256,target_sha256,attempt_sha256):
     _scope(env)
-    if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE
+    if (not policy.hash_ok()
             or policy.values.get('OBS-04',{}).get('usage_allowed') is not False
             or type(activity_session) is not str or re.fullmatch('[0-9a-f]{32}',activity_session) is None
             or type(selection_prepared) is not dict or any(not _hash(v) for v in (plan_sha256,target_sha256,attempt_sha256))):

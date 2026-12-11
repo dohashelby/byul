@@ -1,6 +1,7 @@
 """Private deployment previews for both releases from pinned fixture documents."""
 
 from types import SimpleNamespace
+from copy import deepcopy
 
 import pytest
 
@@ -12,6 +13,35 @@ from guard_sglang import req03_private_probe as subject
 def _pin(value):
     raw = canonical_json(value)
     return {"raw": raw, "sha256": sha256_hex(raw)}
+
+
+@pytest.mark.parametrize('drift',[None,'selector','broad','probe'])
+def test_live_private_probe_binding_refuses_changed_workload_and_parallel_ingress(drift):
+    _,raw,_=scope('0.5.23')
+    probe=deepcopy(raw['probe'])
+    probe['metadata']['uid']='p01'
+    gateway={'metadata':{'uid':'g01','labels':{subject._LABEL:'owned-req03',subject._ROLE:'gateway'}}}
+    rule={'kind':'NetworkPolicy','metadata':{'name':'scoped','namespace':'serving-lab'},'spec':{
+        'podSelector':{'matchLabels':gateway['metadata']['labels']},'policyTypes':['Ingress'],'ingress':[{'ports':[{'port':9080}]}]}}
+    actual=deepcopy(rule)
+    rules=[actual]
+    if drift=='selector':
+        actual['spec']['podSelector']={}
+    if drift=='broad':
+        rules.append({'kind':'NetworkPolicy','metadata':{'name':'broad','namespace':'serving-lab'},
+            'spec':{'podSelector':{},'policyTypes':['Ingress'],'ingress':[{}]}})
+    if drift=='probe':
+        probe['spec']['automountServiceAccountToken']=True
+    answers=iter([probe,gateway,{'kind':'List','items':rules}])
+    routes=SimpleNamespace(binding={'external_probe':{'namespace':'owned-probe','pod':'approved-probe','pod_uid':'p01'},
+               'gateway':{'namespace':'serving-lab','pod':'serving-gateway','pod_uid':'g01'}},
+               base=SimpleNamespace(_call=lambda *args:next(answers)))
+    documents={'probe':raw['probe'],'gateway_network_policy':rule}
+    if drift is None:
+        subject.verify_private_probe_binding(routes,documents)
+    else:
+        with pytest.raises(ValueError,match='CURRENT_PRIVATE_PROBE_UNVERIFIED'):
+            subject.verify_private_probe_binding(routes,documents)
 
 
 def scope(version):

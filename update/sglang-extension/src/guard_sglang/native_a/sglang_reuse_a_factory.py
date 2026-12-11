@@ -67,6 +67,22 @@ def factory(executor, config):
 def executor_factory(executor, implementation, version=None):
     """Existing provider selector hook. None means use the caller's fallback."""
     from functools import partial
+    if (executor=='request_binding' and implementation=='sglang-owned-identity-Gateway'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_identity_gateway_trials import factory as identity_factory
+        return partial(identity_factory,executor,version=version)
+    if (executor=='sampling_validation' and implementation=='sglang-owned-two-phase-sampling'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_sampling_phases import factory as phased_factory
+        return partial(phased_factory,executor,version=version)
+    if (executor=='stream_buffer' and implementation=='sglang-owned-buffer-recording'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_buffer_analysis import factory as buffer_factory
+        return partial(buffer_factory,executor,version=version)
+    if (executor=='input_validation' and implementation=='sglang-owned-input-matrix-normal'
+            and type(version) is str and version in VERSIONS):
+        from .sglang_reuse_a_input_matrix_trials import factory as matrix_factory
+        return partial(matrix_factory,executor,version=version)
     if (executor=='template_validation' and implementation=='sglang-owned-template-trials'
             and type(version) is str and version in VERSIONS):
         from .sglang_reuse_a_template_trials import factory as template_factory
@@ -92,7 +108,59 @@ def executor_factory(executor, implementation, version=None):
 
 def evidence_contract(name,*args,**kwargs):
     """Explicit SGLang-only source consumers; never replace a common name."""
-    if name=='sglang_owned_identity_route_probe':
+    if name=='sglang_owned_identity_arrival_receiver_bootstrap':
+        from .sglang_reuse_a_entity_arrival_bundle import prepare_entity_arrival_receiver as selected
+    elif name=='sglang_owned_identity_arrival_source_bundle':
+        from .sglang_reuse_a_entity_arrival_bundle import entity_arrival_source_bundle as selected
+    elif name=='sglang_owned_identity_arrival_review':
+        from .sglang_reuse_a_identity_arrival_binding import review_identity_entity_arrival as selected
+    elif name=='sglang_owned_identity_gateway_collector':
+        from .sglang_reuse_a_identity_gateway_trials import SglangReuseAIdentityGatewayCollector as selected
+    elif name=='sglang_owned_permit_chain_bind':
+        from .sglang_reuse_a_permit_binding import bind_permit_chain as selected
+    elif name=='sglang_owned_response_store_source_bundle':
+        from .sglang_reuse_a_response_store_bundle import response_store_source_bundle as selected
+    elif name=='sglang_owned_response_identity_source_bundle':
+        from .sglang_reuse_a_response_bundle import response_identity_source_bundle as selected
+    elif name=='sglang_owned_response_identity_bind':
+        from .sglang_reuse_a_response_identity import bind_engine_response_identity as selected
+    elif name=='sglang_owned_identity_cohort_attempt_markers':
+        from .sglang_reuse_a_identity_attempts import identity_cohort_attempt_markers as selected
+    elif name=='sglang_owned_retry_trial_collector':
+        from .sglang_reuse_a_retry_collection import SglangReuseARetryTrialCollector as selected
+    elif name=='sglang_owned_identity_context_bootstrap':
+        from .sglang_reuse_a_identity_context import identity_context_bootstrap as selected
+    elif name=='sglang_owned_retry_inputs':
+        from .sglang_reuse_a_retry_preparation import SglangReuseARetryInputPlan as selected
+    elif name=='sglang_owned_identity_cohort_bind':
+        from .sglang_reuse_a_identity_cohort import bind_identity_cohort as selected
+    elif name=='sglang_owned_identity_cohort_bootstrap':
+        from .sglang_reuse_a_identity_cohort import identity_cohort_bootstrap as selected
+    elif name=='sglang_owned_buffer_install_bootstrap':
+        from .sglang_reuse_a_buffer_capture import buffer_install_bootstrap as selected
+    elif name=='sglang_owned_buffer_loader_bootstrap':
+        from .sglang_reuse_a_buffer_capture import buffer_loader_bootstrap as selected
+    elif name=='sglang_owned_buffer_sites':
+        from .sglang_reuse_a_buffer_sources import compile_buffer_sites as selected
+    elif name=='sglang_owned_buffer_session':
+        from .sglang_reuse_a_buffer_capture import prepare_buffer_session as selected
+    elif name=='sglang_owned_buffer_capture':
+        from .sglang_reuse_a_buffer_capture import buffer_capture_contract as selected
+    elif name=='sglang_owned_buffer_trial_collector':
+        from .sglang_reuse_a_buffer_trials import SglangReuseABufferTrialCollector as selected
+    elif name=='sglang_owned_model_input_cohort':
+        from .sglang_reuse_a_model_cohort import prepare_model_input_cohort as selected
+    elif name=='sglang_owned_model_cohort_bootstrap':
+        from .sglang_reuse_a_model_cohort import model_cohort_bootstrap as selected
+    elif name=='sglang_owned_model_authorization_inputs':
+        from .sglang_reuse_a_model_inputs import SglangReuseAModelInputPlan as selected
+    elif name=='sglang_owned_buffer_inputs':
+        from .sglang_reuse_a_buffer_preparation import SglangReuseABufferInputPlan as selected
+    elif name=='sglang_owned_input_gateway_shapes':
+        from .sglang_reuse_a_input_gateway_support import probe_gateway_input_shapes as selected
+    elif name=='sglang_owned_input_gateway_cohort':
+        from .sglang_reuse_a_input_gateway_support import prepare_source_compatible_gateway_cohort as selected
+    elif name=='sglang_owned_identity_route_probe':
         from .sglang_reuse_a_identity_trials import identity_route_probe as selected
     elif name=='sglang_owned_identity_trial_plan':
         from .sglang_reuse_a_identity_trials import SglangReuseAIdentityPlan as selected
@@ -216,6 +284,10 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_field_review import review_field_trials as selected
     elif name=='sglang_owned_strict_code_executor':
         from .sglang_reuse_a_field_executor import SglangReuseAStrictCodeSelectionExecutor as selected
+    elif name=='sglang_owned_input_matrix_source_probe':
+        from .sglang_reuse_a_input_matrix_preparation import probe_input_format_source as selected
+    elif name=='sglang_owned_input_matrix_normal_inputs':
+        from .sglang_reuse_a_input_matrix_preparation import SglangReuseAInputMatrixPlan as selected
     elif name=='sglang_owned_field_inputs':
         from .sglang_reuse_a_field_inputs import prepare_field_inputs as selected
     elif name=='sglang_owned_tokenizer_control_request':

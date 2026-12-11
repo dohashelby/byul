@@ -78,6 +78,13 @@ class SglangOwnedGatewayCaseBinding:
         self.stream_modes=MappingProxyType(dict(case_stream_modes))
         self.key=key;self.pid=os.getpid();self.lock=threading.Lock();self.used=set()
         self.current=contextvars.ContextVar('sglang_owned_gateway_case_binding',default=None)
+        self.response_observer=None;self.response_observer_failures=0
+
+    def bind_response_observer(self,observer):
+        with self.lock:
+            if os.getpid()!=self.pid or self.used or self.response_observer is not None or not callable(observer):
+                raise ValueError('SGLANG_GATEWAY_RESPONSE_OBSERVER_BIND_INVALID')
+            self.response_observer=observer
 
     def _begin(self,header,route,request_id):
         if (os.getpid()!=self.pid or type(header) is not str or not 0<len(header)<=4096
@@ -179,8 +186,24 @@ class _CaseFlow:
         state=None
         try:state=self.binding._begin(response.request_header(HEADER),route,request_id)
         except Exception:pass
-        token=self.binding.current.set(state)
-        try:return getattr(self.original,name)(_CaseIO(response,state) if state is not None else response,request_id)
-        finally:self.binding.current.reset(token)
+        token=self.binding.current.set(state);selected=None;succeeded=False
+        target=_CaseIO(response,state) if state is not None else response
+        try:
+            if state is not None and self.binding.response_observer is not None:
+                try:
+                    selected=self.binding.response_observer(target,state)
+                    from .sglang_reuse_a_entity_arrival import _GatewayIO
+                    if type(selected) is not _GatewayIO:raise ValueError()
+                    target=selected
+                except Exception:
+                    selected=None
+                    with self.binding.lock:self.binding.response_observer_failures+=1
+            result=getattr(self.original,name)(target,request_id);succeeded=True;return result
+        finally:
+            try:
+                if selected is not None:selected.observation_finished(succeeded)
+            except Exception:
+                with self.binding.lock:self.binding.response_observer_failures+=1
+            self.binding.current.reset(token)
     def chat(self,response,request_id):return self._call('chat','/v1/chat/completions',response,request_id)
     def completions(self,response,request_id):return self._call('completions','/v1/completions',response,request_id)

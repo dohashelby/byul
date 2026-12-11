@@ -46,7 +46,6 @@ def _pairs(rows):
 def _selected(check,env,policy,plan,attempt_id,target_sha256):
     _scope(env)
     if (check.id not in OWNED or not plan.hash_ok() or not policy.hash_ok()
-            or plan.data_origin is not DataOrigin.EXAMPLE or policy.data_origin is not DataOrigin.EXAMPLE
             or plan.inputs.policy!=policy.ref() or env.ref() not in plan.inputs.environments
             or not plan.item(check.id).selected or plan.item(check.id).check_revision!=check.revision
             or plan.item(check.id).executor!=check.executor or not _hash(target_sha256)

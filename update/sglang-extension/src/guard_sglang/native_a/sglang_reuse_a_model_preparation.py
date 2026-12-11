@@ -58,6 +58,9 @@ def candidate_session(version):
 
 
 def validate_session(receipt):
+    if type(receipt) is dict and receipt.get('schema') == 'guard-sglang-owned-a-model-session/2':
+        from .sglang_reuse_a_model_cohort import validate_model_cohort
+        return validate_model_cohort(receipt)
     try:
         if type(receipt) is not dict:
             raise ValueError
@@ -79,5 +82,7 @@ def validate_session(receipt):
 
 
 def bind_exact_selection(receipt, scope):
+    if type(receipt) is not dict or receipt.get('schema') != 'guard-sglang-owned-a-model-session/1':
+        raise ValueError('SGLANG_MODEL_EXACT_SELECTION_MODE_REQUIRED')
     assets = validate_session(receipt)
     return _receipt(receipt['version'], receipt['session'], assets, receipt['private_files'], scope)

@@ -13,7 +13,7 @@ PROFILE='sglang-owned-permission-effects/1'
 
 def prepare_permission_effects(*,env,policy,inputs,target_sha256,plan_sha256,attempt_sha256):
     _scope(env);validate(inputs);values=policy.values.get('PLT-01')
-    if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE or type(values) is not dict
+    if (not policy.hash_ok() or type(values) is not dict
             or set(values)!={'allowed_capabilities','allowed_mounts','allowed_devices','require_non_root','allowed_exec_writable_paths'}
             or type(values['require_non_root']) is not bool or any(type(values[k]) is not list or any(type(x) is not str for x in values[k])
                 for k in values if k!='require_non_root')

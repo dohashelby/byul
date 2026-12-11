@@ -21,7 +21,8 @@ class SetupHook:
         self.tool=5;self.name='guard_sglang_response_setup';self.seen=0;self.session=None
 
     def start(self):
-        if self.started or self.closed or sys.version_info[:3]!=(3,12,3):raise ValueError('C_RESPONSE_NATIVE_SETUP_UNAVAILABLE')
+        if self.started or self.closed:raise ValueError('C_RESPONSE_NATIVE_SETUP_UNAVAILABLE')
+        self.m=self.api['monitoring_runtime']()
         module=self.table.get(MODULE);fn=vars(module).get(POINT) if type(module) is types.ModuleType else None
         pin=self.api['points'](self.b['version'],self.b['endpoint'])['http'][2]
         self.source=self.provenance.inspect_selected_source_body(fn,module_name=MODULE,qualname=POINT,expected_source_sha256=pin['sha256'],
@@ -40,7 +41,7 @@ class SetupHook:
                 or not isinstance(tries[0].body[0].value.func,ast.Name)
                 or tries[0].body[0].value.func.id!='set_uvicorn_logging_configs'):
             raise ValueError('C_RESPONSE_NATIVE_SETUP_BEFORE_SERVE_POINT_UNVERIFIED')
-        self.line=tries[0].body[0].lineno;self.m=sys.monitoring
+        self.line=tries[0].body[0].lineno
         if self.m.get_tool(self.tool) is not None:raise ValueError('C_RESPONSE_NATIVE_SETUP_TOOL_BUSY')
         self.m.use_tool_id(self.tool,self.name);self.owned=True
         try:

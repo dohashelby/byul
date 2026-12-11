@@ -1,0 +1,60 @@
+{
+  "schema": "guard-sglang-buffer-http-source-candidates/1",
+  "engine_versions": [
+    "0.5.22",
+    "0.5.23"
+  ],
+  "profiles": [
+    {
+      "uvicorn_profile": "0.34.0",
+      "original_origin_sha256": "f7964e88f251243cd98138433ba22a63f2247df4f3588b8e84aeee1f6377c804",
+      "sources": {
+        "uvicorn.protocols.http.h11_impl": {
+          "sha256": "e1bf8ab302b9ec505a44f7875e52bfa32f2928ceaf1b585a00b0887911fed5b0",
+          "bytes": 20694
+        },
+        "uvicorn.protocols.http.httptools_impl": {
+          "sha256": "b6e4010a20faadfe4341ec90c0755ce39af11fda2ea233299178bd286e8d4419",
+          "bytes": 21805
+        },
+        "uvicorn.protocols.http.flow_control": {
+          "sha256": "d39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785",
+          "bytes": 1701
+        }
+      },
+      "actual_selected_image_compared": false
+    },
+    {
+      "uvicorn_profile": "0.54.0",
+      "original_origin_sha256": "7b8eb47b022d88977b20659d44d95d157c46316a5f0e45cd2d968598b3215192",
+      "sources": {
+        "uvicorn.protocols.http.h11_impl": {
+          "sha256": "a3154a6c2cfaaaebe19ac7aa255dfe9b6b7b490de1da95274c033aa093e8c322",
+          "bytes": 20886
+        },
+        "uvicorn.protocols.http.httptools_impl": {
+          "sha256": "1d4e1c579df4168433a61a01f10c628b31c1790e72dd9769d2b8633b22214033",
+          "bytes": 22564
+        },
+        "uvicorn.protocols.http.flow_control": {
+          "sha256": "d39d16560df512f3ce907c329c2a0c3f5cd7165fef3b753876eae5739bf2a785",
+          "bytes": 1701
+        }
+      },
+      "actual_selected_image_compared": false
+    }
+  ],
+  "metrics_utility": {
+    "upstream_commit": "478672ea46ca9cbdeba24a334cad2528a956e07a",
+    "source_path": "guard/adapters/vllm_stream_buffer_sensor.py",
+    "source_sha256": "c224517c891bf73b2eb1be20d55edfc95416d7938175932ba2bb9fa1ec31b93c",
+    "functions": [
+      "attrs",
+      "integer",
+      "transport_metrics"
+    ],
+    "original_observer_selector_or_profile_used": false
+  },
+  "actual_source_target_actor_qualified": false,
+  "producer_authenticated": false
+}

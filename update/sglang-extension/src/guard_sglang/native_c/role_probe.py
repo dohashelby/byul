@@ -13,6 +13,14 @@ from .gateway_auth import BASE_SHA256
 from . import role_probe_monitor as sensor
 
 PROBE_SHA256='ffa7d7f44236818ae0842344f88f2ec01c2f75ed5b4a0a6032cd6fb38a36587d'
+_MONITOR_WITH_CONNECTION_SOCKET_SHA256 = '1d34a86db9b5934da19b24b4929c2336d34a6fda4749955975a970e9594cd67d'
+_CONNECTION_SOCKET = b"                channel=vars(conn).get('sock');local_hash=peer_hash=None;channel_kind=None\n"
+_CLOSING_RESPONSE_SOCKET = b"""                if channel is None and vars(resp).get('will_close') is True:
+                    import io
+                    stream=vars(resp).get('fp')
+                    if type(stream) is io.BufferedReader and type(stream.raw) is socket.SocketIO:
+                        channel=vars(stream.raw).get('_sock')
+"""
 def _hash(v):return type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
 def _int(v):return type(v) is int and 0<=v<2**63
 
@@ -32,8 +40,9 @@ def original_probe_bytes():
     return raw
 
 
-def build_program(scope):
+def build_program(scope,*,require_monitor=False,observe_closing_socket=False):
     validate_scope(scope)
+    if type(require_monitor) is not bool:raise ValueError('C_ROLE_PROBE_MONITOR_SELECTION_INVALID')
     # The program is itself source-pinned. Re-reading canonical JSON must not
     # change its bytes merely because dict insertion order was different.
     from guard.runtime.bounded import strict_json
@@ -41,6 +50,14 @@ def build_program(scope):
     base=asset_bytes('vllm_lifecycle_sensor.py');source=original_probe_bytes()
     if sha256_hex(base)!=BASE_SHA256:raise ValueError('C_ROLE_PROBE_BASE_CHANGED')
     observer=Path(sensor.__file__).read_bytes()
+    if type(observe_closing_socket) is not bool:
+        raise ValueError('C_ROLE_PROBE_SOCKET_SELECTION_INVALID')
+    if observe_closing_socket:
+        # HTTP/1.0 detaches the connection at getresponse; its exact response
+        # reader still owns the same socket until the original body read.
+        if sha256_hex(observer) != _MONITOR_WITH_CONNECTION_SOCKET_SHA256 or observer.count(_CONNECTION_SOCKET) != 1:
+            raise ValueError('C_ROLE_PROBE_CLOSING_SOCKET_SOURCE_CHANGED')
+        observer = observer.replace(_CONNECTION_SOCKET, _CONNECTION_SOCKET + _CLOSING_RESPONSE_SOCKET, 1)
     # Existing original watchdog duration/whole-run budget is unchanged. All
     # credential-bearing requests are still read only from stdin by this
     # process; none is embedded in code, command args, environment or receipts.
@@ -55,9 +72,10 @@ def load(name,raw,pin):
 base=load('_sglang_owned_probe_base',__BASE__,__BASE_SHA__)
 sensor=load('_sglang_owned_probe_monitor',__MONITOR__,__MONITOR_SHA__)
 spec=json.loads(sys.stdin.read())
-results=sensor.run_original_batch(__SOURCE__,source_sha256=__SOURCE_SHA__,base=base,scope=__SCOPE__,spec=spec)
+results=sensor.run_original_batch(__SOURCE__,source_sha256=__SOURCE_SHA__,base=base,scope=__SCOPE__,spec=spec__REQUIRE__)
 sys.stdout.write(json.dumps(results,ensure_ascii=False))
 '''
+    program=program.replace('__REQUIRE__',',require_monitor=True' if require_monitor else '')
     for token,value in [('__BASE__',base),('__BASE_SHA__',BASE_SHA256),('__MONITOR__',observer),
         ('__MONITOR_SHA__',sha256_hex(observer)),('__SOURCE__',source),('__SOURCE_SHA__',PROBE_SHA256),('__SCOPE__',scope)]:
         program=program.replace(token,repr(value))
@@ -109,15 +127,25 @@ def read_probe_receipt(value,scope):
 
 class CapturingBase:
     """Per-selected-instance composition; no common class/module replacement."""
-    def __init__(self,base,scope,external_probe):self._base=base;self.scope=scope;self.external_probe=external_probe;self.receipts=[];self.losses=0
+    def __init__(self,base,scope,external_probe):
+        self._base=base;self.scope=scope;self.external_probe=external_probe;self.receipts=[];self.losses=0
+        self.before_external=None;self.external_started=False;self.external_admission_failed=False
     def __getattr__(self,name):return getattr(self._base,name)
     def _call(self,argv,**kwargs):
-        raw=self._base._call(argv,**kwargs)
         external=self.external_probe
         # Trusted engine discovery/control has no Gateway request ID. Keep its
         # original outcomes, but do not invent a new Gateway-ID requirement.
         selected=('--namespace='+external['namespace'] in argv and '--container='+external['container'] in argv
             and 'exec' in argv and argv[argv.index('exec')+1:argv.index('exec')+3]==['-i',external['pod']])
+        if selected and '-c' in argv and self.before_external is not None:
+            if self.external_admission_failed:raise RuntimeError('C_NATIVE_EXTERNAL_ADMISSION_ALREADY_FAILED')
+            if not self.external_started:
+                self.external_started=True
+                try:self.before_external() # Owned SGLang metadata only, before the original call.
+                except BaseException:
+                    self.external_admission_failed=True
+                    raise
+        raw=self._base._call(argv,**kwargs)
         if selected and '-c' in argv and type(raw) is list:
             for row in raw:
                 try:
@@ -128,7 +156,7 @@ class CapturingBase:
         return raw
 
 
-def observed_transport(target,env,*,scope,**kwargs):
+def observed_transport(target,env,*,scope,require_monitor=False,observe_closing_socket=False,**kwargs):
     from guard.runtime.kubernetes_routes import KubernetesRoutesHTTP
     validate_scope(scope)
     if scope['engine_version']!=env.engine.version or scope['environment_sha256']!=env.content_sha256 or scope['target_sha256']!=sha256_hex(canonical_json(target)):
@@ -137,7 +165,8 @@ def observed_transport(target,env,*,scope,**kwargs):
     # are original, including per-batch exact Pod generation checks.
     transport=KubernetesRoutesHTTP(target,env,**kwargs)
     transport.base=CapturingBase(transport.base,deepcopy(scope),deepcopy(transport.binding['external_probe']))
-    transport.source=build_program(scope);transport.source_sha256=sha256_hex(transport.source.encode())
+    transport.source=build_program(scope,require_monitor=require_monitor,observe_closing_socket=observe_closing_socket)
+    transport.source_sha256=sha256_hex(transport.source.encode())
     return transport
 
 

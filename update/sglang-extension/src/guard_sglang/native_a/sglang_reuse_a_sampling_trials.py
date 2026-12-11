@@ -24,13 +24,14 @@ from .sglang_reuse_a_field_review import (
 from .sglang_reuse_a_send_wait import _hash
 
 
-def sampling_route_probe(scope, values, *, policy_original, installed_gateway_files):
+def sampling_route_probe(scope, values, *, policy_original, installed_gateway_files, gateway_image=None):
     """Read supplied exact source/policy originals, never invent a live probe."""
     selected, digest = _scope(scope); policy = _policy('REQ-10', values)
     if (type(policy_original) is not bytes or not 0 < len(policy_original) <= 1048576
             or selected['path'] not in {'/v1/completions', '/v1/chat/completions'}):
         raise ValueError('SGLANG_SAMPLING_ROUTE_PROBE_INVALID')
-    gateway_source_preflight(installed_gateway_files)
+    source = gateway_source_preflight(installed_gateway_files, gateway_image=gateway_image,
+        version=selected['version'] if gateway_image is not None else None)
     original = strict_json(policy_original, limit=1048576)
     if (type(original) is not dict or original.get('profile') != 'default'
             or original.get('schema_version') != 'runtime-mvp/1.2'
@@ -52,11 +53,15 @@ def sampling_route_probe(scope, values, *, policy_original, installed_gateway_fi
         for name in options}
     report = dict(schema='guard-sglang-sampling-route-probe/1', version=selected['version'],
         scope_sha256=digest, route=selected['path'], policy_values_sha256=sha256_hex(canonical_json(values)),
-        runtime_policy_sha256=sha256_hex(policy_original), gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,
+        runtime_policy_sha256=sha256_hex(policy_original), gateway_catalog_sha256=source['catalog_sha256'],
         options=rows, exposed_extra_fields=sorted(extras) if selected['path']=='/v1/chat/completions' else [],
         structural_fields={k:k in allowed for k in ('response_format','tools','tool_choice')},
         source_bytes_matched=True, installed_target_qualified=False,
         producer_authenticated=False, whole_scope_complete=False)
+    # Explicit fixed-image selection preserves the raw source bytes. The
+    # default/saved LF probe and its digest remain unchanged. Neither mode
+    # authenticates the installed process, actor or worker consumption.
+    if gateway_image is not None:report['selected_gateway_image']=source['selected_gateway_image']
     report['probe_sha256']=sha256_hex(canonical_json(report))
     return report
 
@@ -137,7 +142,7 @@ def _normal_inference(plan,name,original):
 class SglangReuseASamplingPlan:
     """Finite source-backed vectors; private bodies are not review artifacts."""
     def __init__(self, scope, values, *, model_alias, policy_original, installed_gateway_files,
-                 include_count_and_combination=False):
+                 include_count_and_combination=False, gateway_image=None):
         if type(include_count_and_combination) is not bool:
             raise ValueError('SGLANG_SAMPLING_COUNT_PROFILE_INVALID')
         self.count_combination_profile=None
@@ -146,7 +151,7 @@ class SglangReuseASamplingPlan:
             raise ValueError('SGLANG_SAMPLING_MODEL_ALIAS_INVALID')
         self.policy_sha=sha256_hex(canonical_json(values))
         self.probe=sampling_route_probe(scope,values,policy_original=policy_original,
-                                        installed_gateway_files=installed_gateway_files)
+                                        installed_gateway_files=installed_gateway_files, gateway_image=gateway_image)
         base={'model':model_alias,'max_tokens':1}
         base.update({'prompt':'guard owned sampling control'} if self.scope['path']=='/v1/completions'
                     else {'messages':[{'role':'user','content':'guard owned sampling control'}]})
@@ -185,7 +190,7 @@ class SglangReuseASamplingPlan:
                 if name in _OPTIONS and self.probe['options'][name]['gateway_exposed']}
             self.count_combination_profile=dict(schema='guard-sglang-strict-sampling-count-combination/1',
                 effective_max_n=1,policy_original_sha256=sha256_hex(policy_original),
-                gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,selected_combination_fields=sorted(combination),
+                gateway_catalog_sha256=self.probe['gateway_catalog_sha256'],selected_combination_fields=sorted(combination),
                 count_rejection=dict(status=400,reason_code='N_UNSUPPORTED',message='n must be the integer 1'),
                 full_requirement_coverage=False,producer_authenticated=False)
             add('normal-selected-combination','normal',{**base,**combination,'n':1})
@@ -249,7 +254,7 @@ def review_sampling_case(plan,name,original,*,expected,target_identity=None):
         rid=event.get('request_id');auth=event.get('auth');policy=event.get('policy')
         if (event.get('schema_version')!='runtime-mvp-record/1.0' or type(rid) is not str
                 or re.fullmatch('[0-9a-f]{32}',rid) is None or event.get('upstream_request_id')!=rid
-                or sha256_hex(rid.encode())!=cap.request_id_sha256 or event.get('route')!=plan.scope['path']
+                or sha256_hex(rid.encode())!=cap.request_id_sha256 or event.get('route')!='POST '+plan.scope['path']
                 or event.get('backend_kind')!='sglang' or event.get('data_origin')!='external_backend'
                 or event.get('stream') is not False
                 or any(event.get(k)!=expected[k] for k in ('environment','run_id','observation_session_id','target_id'))
@@ -370,6 +375,12 @@ class SglangReuseASamplingTrialCollector:
         with self._lock:
             if self._attempted:raise ValueError('SGLANG_SAMPLING_COHORT_ALREADY_ATTEMPTED')
             self._attempted=True
+        # The original journal reviewer already requires both fingerprints.
+        # Reject the same inconsistency before any approved transport callback;
+        # a later unqualified review cannot undo an unneeded request.
+        if (type(plan) is not SglangReuseASamplingPlan or type(plan.probe) is not dict
+                or plan.probe.get('runtime_policy_sha256')!=self.expected['runtime_policy_sha256']):
+            raise ValueError('SGLANG_SAMPLING_POLICY_ORIGINAL_CONTEXT_UNMATCHED')
         if self.cohort is not None:
             from .sglang_reuse_a_sampling_preparation import validate_sampling_session
             try:
@@ -551,12 +562,13 @@ class SglangReuseASamplingTrialsExecutor:
     """
     name='sampling_validation';version='0.1.0+sglang-owned-sampling-trials'
     def __init__(self,scope,*,policy_values_sha256,model_alias,policy_original,
-                 installed_gateway_files,expected,collector,local_example=False,include_count_and_combination=False,target_identity=None,exposed_field_phase=False,policy_validator=None):
+                 installed_gateway_files,expected,collector,local_example=False,include_count_and_combination=False,target_identity=None,exposed_field_phase=False,policy_validator=None,gateway_image=None):
         self.scope,self.scope_sha=_scope(scope)
         if not _hash(policy_values_sha256) or not callable(collector) or type(include_count_and_combination) is not bool:
             raise ValueError('SGLANG_SAMPLING_EXECUTOR_CONFIGURATION_INVALID')
         self.policy_sha=policy_values_sha256;self.model=model_alias
         self.policy_original=policy_original;self.gateway_files=installed_gateway_files
+        self.gateway_image=gateway_image
         self.expected=_expected(expected);self.collector=collector;self.local_example=local_example
         from .sglang_reuse_a_live_target import checked_target_identity
         self.target_identity=checked_target_identity(target_identity,self.expected['target_sha256'])
@@ -574,13 +586,17 @@ class SglangReuseASamplingTrialsExecutor:
                 or env.ref().model_dump(mode='json')!=self.scope['environment_ref']
                 or sha256_hex(canonical_json(values))!=self.policy_sha):
             raise ValueError('SGLANG_SAMPLING_EXECUTOR_SCOPE_INVALID')
+        if (type(self.policy_original) is not bytes or not 0<len(self.policy_original)<=1048576
+                or sha256_hex(self.policy_original)!=self.expected['runtime_policy_sha256']):
+            raise ValueError('SGLANG_SAMPLING_POLICY_ORIGINAL_CONTEXT_UNMATCHED')
         if self.exposed_field_phase:
             from .sglang_reuse_a_sampling_exposure_inputs import prepare_sampling_exposure_phase
             return prepare_sampling_exposure_phase(self.scope,values,model_alias=self.model,
-                policy_original=self.policy_original,installed_gateway_files=self.gateway_files,policy_validator=self.policy_validator)
+                policy_original=self.policy_original,installed_gateway_files=self.gateway_files,policy_validator=self.policy_validator,
+                gateway_image=self.gateway_image)
         return SglangReuseASamplingPlan(self.scope,values,model_alias=self.model,
             policy_original=self.policy_original,installed_gateway_files=self.gateway_files,
-            include_count_and_combination=self.include_count_and_combination)
+            include_count_and_combination=self.include_count_and_combination,gateway_image=self.gateway_image)
 
     def run(self,check,env,values,adapter,workdir):
         started=utcnow();plan=self.prepare(check,env,values);review=plan.public();trials=[];error=None
@@ -688,7 +704,7 @@ def factory(executor, config):
     if type(config) is dict and set(config)=={live}:
         selected=config[live]
         keys={'scope','policy_values_sha256','model_alias','policy_original','installed_gateway_files','expected','collector','local_example'}
-        if (executor!='sampling_validation' or type(selected) is not dict or not keys<=set(selected) or not set(selected)<=keys|{'include_count_and_combination','target_identity','exposed_field_phase','policy_validator'}
+        if (executor!='sampling_validation' or type(selected) is not dict or not keys<=set(selected) or not set(selected)<=keys|{'include_count_and_combination','target_identity','exposed_field_phase','policy_validator','gateway_image'}
                 or type(selected['collector']) is not SglangReuseASamplingTrialCollector or type(selected['local_example']) is not bool):
             raise ValueError('SGLANG_SAMPLING_LIVE_CONFIGURATION_INVALID')
         return SglangReuseASamplingTrialsExecutor(**selected)

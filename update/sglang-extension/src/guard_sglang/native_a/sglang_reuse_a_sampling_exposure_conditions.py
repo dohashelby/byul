@@ -53,8 +53,8 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
             or any(c.get('body_sha256')!=sha256_hex(canonical_json(plan.body(n))) for n,c in plan.cases.items())):
         raise ValueError('SGLANG_SAMPLING_EXPOSED_PROFILE_UNMATCHED')
     common=review_sampling_required_conditions(plan,review,expected=expected)
-    names=('exact_case_source_actor_policy_response_cohort','actual_source_policy_branch_consistency',
-        'normal_boundary_combination_normalized_to_runner_path','actual_native_request_count',
+    names=('exact_case_source_actor_policy_response_cohort','gateway_native_request_identity','actual_source_policy_branch_consistency',
+        'normal_boundary_combination_normalized_to_runner_path','actual_native_request_count','observed_sampler_invocation_attribution',
         'exact_policy_or_native_rejection_boundary','independent_parallel_normal_client_controls')
     result=dict(schema='guard-sglang-sampling-exposed-phase-conditions/1',scope_sha256=plan.scope_sha,
         policy_values_sha256=plan.policy_sha,route_probe_sha256=plan.probe['probe_sha256'],

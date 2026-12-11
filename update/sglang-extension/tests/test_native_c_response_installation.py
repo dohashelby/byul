@@ -11,14 +11,14 @@ from guard_sglang.native_c.response_installation import (
 from guard_sglang.native_b import installation, installation_observation
 
 
-def retained(tmp_path, version):
+def retained(tmp_path, version, input_kind='EXAMPLE'):
     env, _, _, _, world, cfg = example(tmp_path, version)
     import json
     target = json.loads((tmp_path / 'target.json').read_bytes())
     old, _, packet, envelope = b_world(version)
     config, recipe = prepare_response_source_probe(env, target, attempt_id=cfg['attempt_id'],
         site_packages_root='/EXAMPLE/site-packages', reader_context=old['expected_context'],
-        mount_namespace=old['expected_mount_namespace'], input_kind='EXAMPLE')
+        mount_namespace=old['expected_mount_namespace'], input_kind=input_kind)
     for key in ('version', 'environment_sha256', 'target_sha256', 'binding_sha256', 'attempt_sha256', 'input_kind'):
         packet[key] = config[key]
     packet['roots'][0].update(id=ROOT_ID, metadata=False)
@@ -56,6 +56,36 @@ def test_exact_three_source_metadata_records_reuse_original_b_observer_without_l
         assert result[key] is False
     assert '/EXAMPLE/site-packages' not in repr(result)
     assert all(p.is_file() for p in recipe_files())
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+@pytest.mark.parametrize('damage', [None, 'changed-actor', 'missing-root', 'changed-binding', 'transport-gap',
+                                    'missing-source', 'changed-mount', 'additional-inventory-gap'])
+def test_source_only_field_inventory_requires_exact_actor_files_and_transport(tmp_path, version, damage):
+    env, target, kwargs, _ = retained(tmp_path, version, 'FIELD')
+    envelope = kwargs['envelope']
+    packet = envelope['packet']
+    packet.update(gaps=['PACKAGE_METADATA_ROOT_MISSING'], inventory_complete=False)
+    if damage == 'changed-actor':
+        packet['actor_after'] = None
+    elif damage == 'missing-root':
+        packet['roots'] = []
+    elif damage == 'changed-binding':
+        envelope['binding_after_sha256'] = 'f' * 64
+    elif damage == 'transport-gap':
+        envelope['transport_report']['collection_gap'] = True
+    elif damage == 'missing-source':
+        packet['source_files'].pop()
+    elif damage == 'changed-mount':
+        packet['mount_namespace'] = None
+    elif damage == 'additional-inventory-gap':
+        packet['gaps'].append('ROOT_INVENTORY_UNVERIFIED')
+    review = review_response_source_probe(env, target, **kwargs)
+    assert review['selected_file_metadata_match_pinned_sources'] is (damage is None)
+    assert not review['package_inventory_usable'] and not review['whole_check_verified']
+    assert 'PACKAGE_METADATA_ROOT_MISSING' in review['package_inventory_gaps']
+    if damage is None:
+        assert review['collection_usable'] and review['collection_gaps'] == []
 
 
 @pytest.mark.parametrize('damage', ['attempt', 'target', 'selection', 'observer-source'])

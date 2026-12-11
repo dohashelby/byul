@@ -157,6 +157,16 @@ def sglang_reuse_b_model_field_bodies(body, release, code_digest):
     return functions[0],function
 
 
+def sglang_reuse_b_hf_parser_body(getter,release,code_digest):
+    """Qualify the existing pinned parser body; never import or invoke it."""
+    klass=getter.__globals__.get('HfModelConfigParser')
+    function=type.__dict__['__dict__'].__get__(klass,type(klass)).get('parse') if isinstance(klass,type) else None
+    expected=release['sources'][HF_CONFIG.replace('.','/')+'.py']['sha256']
+    body=sglang_reuse_b_body(function,expected,code_digest)
+    if body.__globals__ is not getter.__globals__:raise ValueError('SGLANG_HF_PARSER_GLOBALS_UNVERIFIED')
+    return body
+
+
 def sglang_reuse_b_module_child(helper, owner, name):
     fields=helper._fields(owner);children=fields.get('_modules')
     return children.get(name) if type(children) is dict else fields.get(name)
@@ -1196,11 +1206,14 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
             if body.__globals__.get('__name__') != module:
                 raise ValueError('SGLANG_CONSUMPTION_GLOBALS_UNVERIFIED')
             observer = self
-            getter = copier = None
+            getter = copier = hf_parser = None
             field_model = field_embedding = None
             if point == 'ModelConfig.__init__':
                 try: getter, copier = sglang_reuse_b_derivation_bodies(body,release,base.code_digest)
                 except (OSError,ValueError,KeyError,TypeError): pass
+                if getter is not None:
+                    try:hf_parser=sglang_reuse_b_hf_parser_body(getter,release,base.code_digest)
+                    except (OSError,ValueError,KeyError,TypeError):pass
             constructor = point == 'Qwen2_5_VLForConditionalGeneration.__init__'
             if constructor:
                 try: field_model,field_embedding=sglang_reuse_b_model_field_bodies(body,release,base.code_digest)
@@ -1234,8 +1247,33 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                     'file_parses_in_get_config':0,'get_config_result_reference':None,
                     'deepcopy_calls':0,'deepcopy_returns':0,'deepcopy_input_reference':None,
                     'deepcopy_output_reference':None,'assigned_hf_config_reference':None,'get_config_policy':None}
+                parser_active={}
+                parser_data={'dependency_verified':hf_parser is not None,
+                    'source_sha256':source[HF_CONFIG] if hf_parser is not None else None,
+                    'body_code_sha256':base.code_digest(hf_parser.__code__) if hf_parser is not None else None,
+                    'calls':0,'return_events':0,'omitted_calls':0,'unfinished_calls':0,'details':[],
+                    'policy_enforcement_verified':False}
                 def profile(frame, event, result):
                     try:
+                        if (hf_parser is not None and frame.f_code is hf_parser.__code__ and frame.f_globals is hf_parser.__globals__):
+                            if (event=='call' and frame.f_back is not None and id(frame.f_back) in get_active
+                                    and frame.f_back.f_code is getter.__code__
+                                    and frame.f_locals.get('self') is frame.f_back.f_locals.get('parser')):
+                                parser_data['calls']+=1
+                                entry=None
+                                if len(parser_data['details'])<4:
+                                    trust=frame.f_locals.get('trust_remote_code');model_input=frame.f_locals.get('model')
+                                    entry={'index':parser_data['calls'],'owned_model_path':type(model_input) is str and model_input=='/models',
+                                        'trust_remote_code':trust if type(trust) is bool else None,
+                                        'return_observed':False,'result_reference':None}
+                                    parser_data['details'].append(entry)
+                                else:parser_data['omitted_calls']+=1
+                                parser_active[id(frame)]=entry
+                            elif event=='return' and id(frame) in parser_active:
+                                entry=parser_active.pop(id(frame));parser_data['return_events']+=1
+                                if entry is not None:
+                                    entry['return_observed']=True
+                                    entry['result_reference']=observer.sglang_reuse_b_config_reference(result,create=True) if result is not None else None
                         if field_model is not None and frame.f_code is field_model.__code__ and frame.f_globals is field_model.__globals__:
                             if (event=='call' and frame.f_back is not None and frame.f_back.f_code is body.__code__
                                     and frame.f_back.f_locals.get('self') is owner):
@@ -1436,6 +1474,8 @@ def configure(base, release, private, helper, slot, *, dispatch_probe=None, prof
                             after = sglang_reuse_b_config_file() if metadata['owned_model_input'] else None
                             derivation['assigned_hf_config_reference'] = observer.sglang_reuse_b_config_reference(
                                 helper._fields(owner).get('hf_config'))
+                            parser_data['unfinished_calls']=len(parser_active)
+                            derivation['parser_delegation']=parser_data
                             if constructor:
                                 field_data['stored_config_reference']=observer.sglang_reuse_b_config_reference(helper._fields(owner).get('config'))
                                 model=sglang_reuse_b_module_child(helper,owner,'model')

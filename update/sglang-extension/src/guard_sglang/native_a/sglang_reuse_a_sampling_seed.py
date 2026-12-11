@@ -4,6 +4,9 @@ Finite original Python functions only; no invocation, wrapping, synchronization
 or tensor lifetime extension. A compiled path without these events stays a gap.
 """
 import ast,dis,os,threading,time,types
+import stat,re
+from pathlib import Path,PurePosixPath
+from copy import deepcopy
 from dataclasses import dataclass,field
 from .sglang_reuse_a_sampling_worker import _verify_loaded_sampling_function,SglangReuseASamplingRowBinding
 from .sglang_reuse_a_sampling_processing import processing_source_release,MODULE
@@ -14,6 +17,138 @@ HELPERS={'sampling_from_probs_torch':('sampling_seed',1),
          'top_k_top_p_min_p_sampling_from_probs_torch':('sampling_seed',5),
          'multinomial_with_seed':('seed',1)}
 PARENTS=('Sampler._sample_from_probs','Sampler._sample_from_logprobs','Sampler._sample_from_logits')
+
+
+def probe_seed_runtime_sources(sites,*,runtime_module,scope_sha256,context_provider,code_digest):
+    """Read only existing export/code/public-library metadata in this process.
+
+    Main runs this on the approved current worker, before selecting a new
+    wrapper-argument ABI. No torch import, invocation, closure/argument/tensor
+    inspection or qualification is performed. Actual source inputs may be
+    absent: dispatch metadata must not manufacture them.
+    """
+    if (type(sites) is not tuple or not 1<=len(sites)<=3 or any(type(s) is not SglangReuseASeedSite for s in sites)
+            or len({s.version for s in sites})!=1 or not _hash(scope_sha256)
+            or type(runtime_module) is not types.ModuleType or vars(runtime_module).get('__name__')!='torch'
+            or not callable(context_provider) or not callable(code_digest)):
+        raise ValueError('SGLANG_SEED_RUNTIME_PROBE_INPUT_INVALID')
+    context=context_provider()
+    if (not _context(context) or context['pid']!=os.getpid() or not hasattr(os,'getuid')
+            or context['uid']!=os.getuid()):raise ValueError('SGLANG_SEED_RUNTIME_PROBE_CONTEXT_INVALID')
+    processing_source_release(sites[0].version)
+    module_path=vars(runtime_module).get('__file__')
+    if type(module_path) is not str or not Path(module_path).is_absolute():
+        raise ValueError('SGLANG_SEED_RUNTIME_PROBE_LIBRARY_ROOT_INVALID')
+    root=Path(module_path).parent
+    if any(p.is_symlink() for p in (root,*root.parents)):raise ValueError('SGLANG_SEED_RUNTIME_PROBE_LIBRARY_ROOT_INVALID')
+    cache={};records=[];gaps=set()
+    def identity(value):return (value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_gid,value.st_size,value.st_mtime_ns,value.st_ctime_ns)
+    def read(path):
+        if path in cache:return cache[path]
+        if (not hasattr(os,'O_NOFOLLOW') or path.suffix!='.py' or any(p.is_symlink() for p in (path,*path.parents))):
+            raise ValueError('source_unavailable')
+        relative=path.relative_to(root)
+        if '..' in relative.parts:raise ValueError('source_unavailable')
+        before=path.lstat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid not in {0,context['uid']}
+                or stat.S_IMODE(before.st_mode)&0o022 or not 0<before.st_size<=1024*1024):raise ValueError('source_unavailable')
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            opened=os.fstat(stream.fileno());raw=stream.read(1024*1024+1);after=os.fstat(stream.fileno())
+        if len(raw)!=opened.st_size or len({identity(v) for v in (before,opened,after,path.lstat())})!=1:
+            raise ValueError('source_unavailable')
+        value=(raw,dict(relative_path=relative.as_posix(),source_sha256=sha256_hex(raw),bytes=len(raw),
+            file_identity=list(identity(opened)),stable_during_probe=True))
+        cache[path]=value;return value
+    for site in sites:
+        if (type(site.wrapper_codes) is not tuple or type(site.wrapper_code_sha256) is not tuple
+                or len(site.wrapper_codes)!=len(site.wrapper_code_sha256) or len(site.wrapper_codes)>2
+                or any(not _hash(v) for v in site.wrapper_code_sha256)):
+            raise ValueError('SGLANG_SEED_RUNTIME_PROBE_SITE_INVALID')
+        for index,code in enumerate(site.wrapper_codes):
+            row=dict(point=site.point,wrapper_index=index,code_sha256=None,public_source=None,
+                loaded_code_matches_public_source=False,argument_abi=None)
+            try:
+                if type(code) is not types.CodeType or code_digest(code)!=site.wrapper_code_sha256[index]:raise ValueError('source_unavailable')
+                row['code_sha256']=site.wrapper_code_sha256[index]
+                path=Path(code.co_filename)
+                if not path.is_absolute():raise ValueError('source_unavailable')
+                raw,metadata=read(path);row['public_source']=metadata;found=[]
+                def visit(candidate):
+                    if candidate.co_qualname==code.co_qualname and candidate.co_firstlineno==code.co_firstlineno:found.append(candidate)
+                    for child in candidate.co_consts:
+                        if type(child) is types.CodeType:visit(child)
+                visit(compile(raw,str(path),'exec',dont_inherit=True,optimize=0))
+                if len(found)!=1 or code_digest(found[0])!=row['code_sha256']:raise ValueError('source_unavailable')
+                row['loaded_code_matches_public_source']=True
+                generic=(code.co_argcount==0 and code.co_kwonlyargcount==0 and code.co_flags&0x0c==0x0c
+                    and not code.co_flags&(0x20|0x80|0x200))
+                row['argument_abi']=dict(positional_count=code.co_argcount,keyword_only_count=code.co_kwonlyargcount,
+                    variadic_positional=bool(code.co_flags&0x04),variadic_keyword=bool(code.co_flags&0x08),
+                    variadic_names=list(code.co_varnames[:2]) if generic else None,
+                    generic_variadic_signature=generic,argument_values_read=False)
+                if not generic:gaps.add('seed_wrapper_argument_abi_not_prepared')
+            except Exception:
+                gaps.add('seed_wrapper_current_public_source_unverified')
+            records.append(row)
+    if not records:gaps.add('seed_export_has_no_observed_python_wrapper')
+    return dict(schema='guard-sglang-seed-runtime-source-probe/1',version=sites[0].version,scope_sha256=scope_sha256,
+        context=dict(context),observed_wrappers=records,gaps=sorted(gaps),data_origin='DECLARED',
+        wrapper_argument_reader_implemented=False,approved_image_source_verified=False,
+        seed_argument_verified=False,seed_values_verified=False,device_completion_verified=False,
+        producer_authenticated=False,whole_scope_complete=False)
+
+
+def review_seed_runtime_source_probe(value,sites,*,version,context,scope_sha256):
+    """Closed current-cohort diagnostic only; never argument/source authority."""
+    flags={'wrapper_argument_reader_implemented','approved_image_source_verified','seed_argument_verified',
+        'seed_values_verified','device_completion_verified','producer_authenticated','whole_scope_complete'}
+    keys={'schema','version','scope_sha256','context','observed_wrappers','gaps','data_origin',*flags}
+    def invalid():raise ValueError('SGLANG_SEED_RUNTIME_SOURCE_RECORD_INVALID')
+    if (type(value) is not dict or set(value)!=keys or value['schema']!='guard-sglang-seed-runtime-source-probe/1'
+            or value['version']!=version or value['scope_sha256']!=scope_sha256 or not _hash(scope_sha256)
+            or not _context(context) or value['context']!=context or value['data_origin']!='DECLARED'
+            or any(value[k] is not False for k in flags) or type(value['gaps']) is not list
+            or any(type(g) is not str for g in value['gaps']) or value['gaps']!=sorted(set(value['gaps']))):invalid()
+    expected=[(site.point,index,digest) for site in sites for index,digest in enumerate(site.wrapper_code_sha256)]
+    rows=value['observed_wrappers'];gaps=set()
+    if type(rows) is not list or len(rows)!=len(expected) or len(rows)>6:invalid()
+    for row,(point,index,digest) in zip(rows,expected):
+        if (type(row) is not dict or set(row)!={'point','wrapper_index','code_sha256','public_source','loaded_code_matches_public_source','argument_abi'}
+                or row['point']!=point or type(row['wrapper_index']) is not int or row['wrapper_index']!=index
+                or row['code_sha256'] not in (None,digest) or type(row['loaded_code_matches_public_source']) is not bool):invalid()
+        source=row['public_source'];abi=row['argument_abi'];matched=row['loaded_code_matches_public_source']
+        if source is not None:
+            if (type(source) is not dict or set(source)!={'relative_path','source_sha256','bytes','file_identity','stable_during_probe'}
+                    or type(source['relative_path']) is not str or re.fullmatch('[A-Za-z0-9_./-]{1,240}',source['relative_path']) is None
+                    or PurePosixPath(source['relative_path']).is_absolute() or '..' in PurePosixPath(source['relative_path']).parts
+                    or not source['relative_path'].endswith('.py') or not _hash(source['source_sha256'])
+                    or type(source['bytes']) is not int or not 0<source['bytes']<=1024*1024
+                    or source['stable_during_probe'] is not True or type(source['file_identity']) is not list
+                    or len(source['file_identity'])!=8 or any(not _integer(n) for n in source['file_identity'])
+                    or source['file_identity'][5]!=source['bytes'] or not stat.S_ISREG(source['file_identity'][2])
+                    or stat.S_IMODE(source['file_identity'][2])&0o022 or source['file_identity'][3] not in {0,context['uid']}):invalid()
+        if matched:
+            if (source is None or row['code_sha256']!=digest or type(abi) is not dict
+                    or set(abi)!={'positional_count','keyword_only_count','variadic_positional','variadic_keyword','variadic_names','generic_variadic_signature','argument_values_read'}
+                    or any(type(abi[k]) is not int or not 0<=abi[k]<=256 for k in ('positional_count','keyword_only_count'))
+                    or any(type(abi[k]) is not bool for k in ('variadic_positional','variadic_keyword','generic_variadic_signature'))
+                    or abi['argument_values_read'] is not False):invalid()
+            generic=abi['generic_variadic_signature'];names=abi['variadic_names']
+            if generic:
+                if (abi['positional_count']!=0 or abi['keyword_only_count']!=0 or not abi['variadic_positional'] or not abi['variadic_keyword']
+                        or type(names) is not list or len(names)!=2
+                        or any(type(n) is not str or re.fullmatch('[A-Za-z_][A-Za-z0-9_]{0,127}',n) is None for n in names)
+                        or len(set(names))!=2):invalid()
+            else:
+                if names is not None:invalid()
+                gaps.add('seed_wrapper_argument_abi_not_prepared')
+        else:
+            if abi is not None:invalid()
+            gaps.add('seed_wrapper_current_public_source_unverified')
+    if not rows:gaps.add('seed_export_has_no_observed_python_wrapper')
+    if value['gaps']!=sorted(gaps):invalid()
+    return deepcopy(value)
 
 
 @dataclass(frozen=True)

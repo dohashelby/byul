@@ -53,6 +53,8 @@ def review_policy_inventory(raw,pod_before,pod_after,*,namespace,pod_uid):
     if (type(value) is not dict or value.get('apiVersion')!='networking.k8s.io/v1'
             or value.get('kind')!='NetworkPolicyList' or type(value.get('metadata')) is not dict
             or not _text(value['metadata'].get('resourceVersion')) or value['metadata'].get('continue') not in (None,'')
+            or (value['metadata'].get('remainingItemCount') is not None
+                and (type(value['metadata']['remainingItemCount']) is not int or value['metadata']['remainingItemCount']!=0))
             or type(value.get('items')) is not list or len(value['items'])>4096):
         raise ValueError('C_EGRESS_COMPLETE_NATIVE_POLICY_LIST_REQUIRED')
     rows=[];uids=set();names=set()

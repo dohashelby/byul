@@ -122,18 +122,22 @@ class ProbeMonitor:
             'producer_authenticated':False}
 
 
-def run_original_batch(source,*,source_sha256,base,scope,spec):
+def run_original_batch(source,*,source_sha256,base,scope,spec,require_monitor=False):
     """Original batch semantics, no credential arguments/env/stdout expansion.
 
     Invoked only by an explicit SGLang transport. Extra metadata is separate
     from original result fields; the original sanitizer is left unchanged.
     """
+    if type(require_monitor) is not bool:raise ValueError('C_ROLE_PROBE_MONITOR_SELECTION_INVALID')
     if type(source) is not bytes or sha(source)!=source_sha256:raise ValueError('C_ROLE_PROBE_ASSET_CHANGED')
     if type(spec) is not dict or set(spec)!={'requests','timeout'} or type(spec['requests']) is not list or not 1<=len(spec['requests'])<=64:raise ValueError('C_ROLE_PROBE_BATCH_REQUIRED')
     module=types.ModuleType('_sglang_c_original_http_probe');module.__file__='guard-route-http-probe'
     exec(compile(source,module.__file__,'exec',dont_inherit=True,optimize=0),vars(module))
     monitor=ProbeMonitor(module,source,source_sha256=source_sha256,context_provider=base._context,scope=scope,code_digest=base.code_digest)
     installed=monitor.start()
+    if require_monitor and (not installed or type(monitor.context) is not dict):
+        if installed:monitor.stop()
+        raise RuntimeError('C_ROLE_PROBE_REQUIRED_MONITOR_UNAVAILABLE')
     requests=[]
     for original in spec['requests']:
         # The existing read API has no server-issued RequestRecords ID. Add

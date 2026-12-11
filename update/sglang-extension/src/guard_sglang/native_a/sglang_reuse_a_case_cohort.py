@@ -151,7 +151,8 @@ class CaseInvocationRegistry:
         return self.by_scope[context['selection_scope_sha256']].scope
 
     def snapshot(self):
-        return {'schema':'guard-sglang-exact-case-cohort/1','cases':{
-            name:child.snapshot() for name,child in self.children.items()},
-            'cohort_sha256':self.scope_sha256,'gaps':sorted(self.permit_gaps),
-            'request_authorization_verified':False,'producer_authenticated':False,'whole_scope_complete':False}
+        with self.lock:
+            return {'schema':'guard-sglang-exact-case-cohort/1','cases':{
+                name:child.registration_receipt() for name,child in self.children.items()},
+                'cohort_sha256':self.scope_sha256,'gaps':sorted(self.permit_gaps),
+                'request_authorization_verified':False,'producer_authenticated':False,'whole_scope_complete':False}

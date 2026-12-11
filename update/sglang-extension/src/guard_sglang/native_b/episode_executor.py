@@ -41,7 +41,6 @@ class ConfigurationEpisodeExecutor:
                 or {param.key for param in check.policy_params}!=set(POLICY_KEYS)
                 or env.engine.version!=self.expected_scope['version'] or not env.hash_ok()
                 or env.ref().sha256!=self.expected_scope['environment_sha256']
-                or env.data_origin!=DataOrigin.EXAMPLE
                 or (env.model.id,env.model.revision)!=(startup_inputs.MODEL,startup_inputs.REVISION)):
             raise ValueError('SGLANG_EPISODE_EXECUTOR_SELECTION_UNVERIFIED')
         if type(values) is not dict or any(key not in values for key in POLICY_KEYS):

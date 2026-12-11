@@ -28,7 +28,8 @@ class SglangOwnedPermitRecords:
     a target commit ACK before returning; then original RequestFlow can relay.
     Additional instrument latency is explicit, never deadline compliance proof.
     """
-    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256,case_binding=None,target_identity=None):
+    def __init__(self,original,*,scopes,key,expected,publish,source_receipt_sha256,case_binding=None,target_identity=None,
+                 attempt_markers=None):
         self.scopes=_cases(scopes);self.names=tuple(self.scopes)
         required={'environment','run_id','observation_session_id','target_id','target_sha256',
                   'runtime_policy_sha256','principal_sha256','model_alias'}
@@ -53,6 +54,14 @@ class SglangOwnedPermitRecords:
                     or not hmac.compare_digest(case_binding.key,key)):
                 raise ValueError('SGLANG_GATEWAY_CASE_BINDING_MISMATCH')
         self.case_binding=case_binding
+        # Explicit lif12/req12 caller supplies markers from the existing
+        # identity helper and protected finite receipt. No sequential fallback.
+        if attempt_markers is not None and (case_binding is None or type(attempt_markers) is not dict
+                or set(attempt_markers)!=set(self.scopes) or any(not _hash(v) for v in attempt_markers.values())
+                or len(set(attempt_markers.values()))!=len(attempt_markers)):
+            raise ValueError('SGLANG_GATEWAY_ATTEMPT_MARKERS_INVALID')
+        from types import MappingProxyType
+        self.attempt_markers=None if attempt_markers is None else MappingProxyType(dict(attempt_markers))
 
     def __getattr__(self,name):
         # Original trusted dependency only; no module/global mutation or raw
@@ -110,7 +119,8 @@ class SglangOwnedPermitRecords:
             self.next+=1
         registered=sha256_hex(canonical_json(record))
         raw=signed_case_permit(case_id=name,scope=scope,header_sha256=sha256_hex(rid.encode()),
-            registration_sha256=registered,verification_receipt_sha256=self.source_receipt,key=self.key)
+            registration_sha256=registered,verification_receipt_sha256=self.source_receipt,key=self.key,
+            attempt_hmac_sha256=None if self.attempt_markers is None else self.attempt_markers[name])
         start=time.monotonic_ns();ack=self.publish(name,raw);end=time.monotonic_ns()
         committed=(type(ack) is dict and ack.get('case_id')==name and ack.get('committed') is True
                    and ack.get('permit_sha256')==sha256_hex(raw))
@@ -122,6 +132,7 @@ class SglangOwnedPermitRecords:
                 'code':'registered_before_relay' if committed else 'target_commit_ack_unverified',
                 'request_authorization_verified':False,'producer_authenticated':False})
             if selected is not None:self.events[-1]['own_case_binding']=selected
+            if self.attempt_markers is not None:self.events[-1]['attempt_hmac_sha256']=self.attempt_markers[name]
 
     def registration_snapshot(self):
         with self.lock:

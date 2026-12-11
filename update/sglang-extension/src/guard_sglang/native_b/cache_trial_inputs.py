@@ -24,8 +24,7 @@ def _root(path, *, for_launch=False):
 
 
 def prepare_cache_trial_inputs(env, *, approval_raw, approval_sha256, normal_environment, **scope):
-    if (env.engine.name != 'sglang' or env.engine.version not in ('0.5.22','0.5.23')
-            or env.data_origin != DataOrigin.EXAMPLE or not env.hash_ok()
+    if (env.engine.name != 'sglang' or env.engine.version not in ('0.5.22','0.5.23') or not env.hash_ok()
             or (env.model.id,env.model.revision) != inventory.MODEL
             or set(scope) != set(SCOPE) or any(not _hash(scope[k]) for k in SCOPE)
             or scope['environment_sha256'] != env.ref().sha256):

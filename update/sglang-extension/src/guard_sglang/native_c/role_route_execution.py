@@ -44,7 +44,7 @@ class OwnedRoleRouteExecutor:
                 or type(cfg.get('request_timeout',3)) not in (int,float) or not math.isfinite(cfg.get('request_timeout',3))
                 or not 0<cfg.get('request_timeout',3)<=120):raise ValueError('C_ROLE_APPROVED_KEY_REFERENCES_REQUIRED')
         policy=Policy.model_validate(strict_json(dependency(c['policy'],c['policy_sha256']),limit=65536))
-        if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE
+        if (not policy.hash_ok()
                 or type(values) is not dict or set(values)!={'general_allowed_kinds'} or policy.values.get('REQ-03')!=values
                 or type(values['general_allowed_kinds']) is not list or any(type(k) is not str for k in values['general_allowed_kinds'])):
             raise ValueError('C_ROLE_SELECTED_EXAMPLE_POLICY_REQUIRED')

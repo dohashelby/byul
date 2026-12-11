@@ -39,6 +39,12 @@ def propose_check(check,env,*,selected_profile):
 
 
 def selected(check):
+    if getattr(check,'sglang_normal_native_handler_verdict',None) is not None:
+        from .native_handler_verdict import strip_extension
+        check=strip_extension(check)
+    if getattr(check,'sglang_management_read_source_verdict',None) is not None:
+        from .management_read_verdict import strip_read_extension
+        check=strip_read_extension(check)
     keys={o.key for o in check.required_observations};present=keys&set(FIELDS)
     profile=getattr(check,'sglang_role_authorization_profile',None)
     if not present and profile is None:return False

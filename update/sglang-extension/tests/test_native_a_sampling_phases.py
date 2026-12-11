@@ -41,7 +41,11 @@ def pair(tmp_path,version='0.5.23',*,expose_min=True):
         for row in review['trials']:row['case_binding_sha256']=plan.binding(row['case_id'],expected)
         for field,row in review['health'].items():
             row['case_binding_sha256']=sampling_health_request(plan,field,expected=expected).case_binding_sha256
-        review['native']={'original_pair':{'OWNED-EXAMPLE-pair':sha256_hex(plan.scope['attempt_id'].encode())}}
+        review['native']={**review.get('native',{}),'original_pair':{'OWNED-EXAMPLE-pair':sha256_hex(plan.scope['attempt_id'].encode())}}
+        from test_native_a_sampling_identity_condition import declared_identity_reviews
+        declared_identity_reviews(plan,review)
+        from test_native_a_sampling_call_conditions import add_declared_accounting
+        add_declared_accounting(review)
     return core,a,exposed,b,expected,raw,validator
 
 

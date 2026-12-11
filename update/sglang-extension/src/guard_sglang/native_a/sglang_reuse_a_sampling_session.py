@@ -78,6 +78,7 @@ class SglangReuseASamplingSession:
         if not _context(context):raise ValueError('SGLANG_SAMPLING_SESSION_CONTEXT_INVALID')
         parent=_writer_class(base)
         self.base=base;self.release=release;self.monitor=None;self.sites={};self.tool_id=tool_id;self.sources={}
+        self.cohort_sha256=cohort_sha256
         self.lock=threading.RLock();self.failed=False;self.pid=os.getpid()
         self.processing_site=None;self.processing_observer=None;self.processing_failed=False
         self.processing_attached=False;self.object_fingerprint=object_fingerprint;self.fields=fields
@@ -232,6 +233,15 @@ class SglangReuseASamplingSession:
                 except Exception:
                     self.emit('SEED_GAP',dict(point=point,code='SEED_HELPER_SOURCE_ABI_UNAVAILABLE',producer_authenticated=False))
             if not sites:raise ValueError()
+            # Existing checked finite sites only. This bounded source/ABI probe
+            # neither inspects runtime args nor invokes any engine function.
+            try:
+                from .sglang_reuse_a_sampling_seed import probe_seed_runtime_sources
+                metadata=probe_seed_runtime_sources(tuple(sites),runtime_module=torch,scope_sha256=self.cohort_sha256,
+                    context_provider=self.base._context,code_digest=self.base.code_digest)
+                self.emit('SEED_RUNTIME_SOURCE',metadata)
+            except Exception:
+                self.emit('SEED_RUNTIME_SOURCE_GAP',dict(code='SEED_RUNTIME_PUBLIC_SOURCE_UNAVAILABLE',producer_authenticated=False))
             self.seed_observer=SglangReuseASeedHelperObserver(tuple(sites),forward_site=self.processing_site,
                 tensor_class=vars(torch).get('Tensor'),binding_provider=self.binding.seed_helper_rows,
                 fields=self.fields,object_fingerprint=self.object_fingerprint,context_provider=self.base._context,emit=self.emit)

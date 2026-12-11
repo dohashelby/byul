@@ -23,7 +23,6 @@ def prepare_private_probe(store, plan_ref, side, *, inputs, holds):
     try:
         gateway_template = gateway["spec"]["template"]
         labels = gateway_template["metadata"]["labels"]
-        selector = gateway["spec"]["selector"]["matchLabels"]
         run = labels[_LABEL]
         team_labels = {_LABEL: run, _ROLE: "gateway"}
         probe_meta = approved_probe["metadata"]
@@ -33,7 +32,8 @@ def prepare_private_probe(store, plan_ref, side, *, inputs, holds):
         ingress, = [item for item in gateway_template["spec"]["containers"]
                     if item["name"] == route["ingress_container"]]
         if (type(run) is not str or not run or probe_meta["namespace"] == route["namespace"]
-                or any(labels.get(key) != value or selector.get(key) != value for key, value in team_labels.items())
+                or any(labels.get(key) != value for key, value in team_labels.items())
+                or not _selects(gateway["spec"]["selector"], labels)
                 or approved_probe["kind"] != "Pod" or approved_probe["apiVersion"] != "v1"
                 or _selects({"matchLabels": team_labels}, manifests["engine"]["spec"]["template"]["metadata"]["labels"])
                 or len(probe_spec["containers"]) != 1 or probe_spec.get("initContainers")
@@ -67,6 +67,35 @@ def prepare_private_probe(store, plan_ref, side, *, inputs, holds):
         "ingress_image": ingress["image"], "deployed": False, "negative_network_probe_verified": False,
         "actual_workload_identity_verified": False,
     }
+
+
+def verify_private_probe_binding(routes, documents):
+    """Confirm the applied probe and private policy without modifying either."""
+    probe, expected = documents['probe'], documents['gateway_network_policy']
+    gateway=routes.binding['gateway']
+    chosen=routes.binding['external_probe']
+    pdoc=routes.base._call(['--namespace='+chosen['namespace'],'get','pod',chosen['pod'],'-o','json'])
+    gwdoc=routes.base._call(['--namespace='+gateway['namespace'],'get','pod',gateway['pod'],'-o','json'])
+    policies=routes.base._call(['--namespace='+gateway['namespace'],'get','networkpolicies','-o','json'])
+    try:
+        spec=pdoc['spec']
+        wanted,=probe['spec']['containers']
+        live,=spec['containers']
+        actual,=[p for p in policies['items'] if p['metadata']['name']==expected['metadata']['name']]
+        labels=gwdoc['metadata']['labels']
+        if (pdoc['metadata']['uid']!=chosen['pod_uid'] or gwdoc['metadata']['uid']!=gateway['pod_uid']
+                or pdoc['metadata']['name']!=probe['metadata']['name'] or chosen['namespace']!=probe['metadata']['namespace']
+                or any(pdoc['metadata']['labels'].get(k)!=v for k,v in probe['metadata']['labels'].items())
+                or any(live.get(k)!=wanted.get(k) for k in ('name','image'))
+                or spec.get('hostNetwork',False) is not False or spec.get('automountServiceAccountToken') is not False
+                or spec.get('initContainers') or spec.get('ephemeralContainers')
+                or actual['metadata']['namespace']!=gateway['namespace'] or actual['spec']!=expected['spec']
+                or not _selects(expected['spec']['podSelector'],labels)):
+            raise ValueError
+        others={**policies,'items':[item for item in policies['items'] if item is not actual]}
+        _check_ingress_inventory(others,gateway['namespace'],labels)
+    except (AttributeError,KeyError,TypeError,ValueError):
+        raise ValueError('SGLANG_REQ03_CURRENT_PRIVATE_PROBE_UNVERIFIED') from None
 
 
 def _check_ingress_inventory(document, namespace, labels):

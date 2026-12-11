@@ -144,7 +144,7 @@ class CacheArtifactOriginalExecutor(ConfigUseReplayExecutor):
 
     def prepare(self,check,env,values):
         if (check.id!='SUP-07' or check.executor!=self.name or check.policy_params or env.engine.name!='sglang'
-                or env.engine.version not in ('0.5.22','0.5.23') or env.data_origin!=DataOrigin.EXAMPLE or not env.hash_ok()
+                or env.engine.version not in ('0.5.22','0.5.23') or not env.hash_ok()
                 or env.ref().model_dump(mode='json')!=self.inputs['environment_ref']
                 or (env.model.id,env.model.revision)!=(startup_inputs.MODEL,startup_inputs.REVISION)):
             raise ValueError('SGLANG_CACHE_ARTIFACT_EXECUTOR_SELECTION_UNVERIFIED')

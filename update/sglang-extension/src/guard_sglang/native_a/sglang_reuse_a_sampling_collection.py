@@ -34,7 +34,8 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     minimum_returns=[];minimum_return_gaps=[]
     minimum_apply_site=None;minimum_apply=[];minimum_apply_gaps=[]
     stop_site=None;stop_events=[];stop_gaps=[]
-    seed_sites=[];seed_events=[];seed_gaps=[]
+    seed_sites=[];seed_events=[];seed_gaps=[];seed_runtime_source=None;seed_runtime_gap=None
+    input_validations=[];input_validation_positions=[]
     for seq,line in enumerate(lines):
         row=strict_json(line,limit=16384)
         if (type(row) is not dict or set(row)!={'seq','event','monotonic_ns','previous_sha256','payload'}
@@ -68,10 +69,23 @@ def parse_sampling_recording(raw,*,receipt,prepared):
             sites[point]=SglangReuseASamplingSite(payload['version'],point,payload['module'],payload['source_sha256'],
                 payload['code_sha256'],tuple(tuple(p) for p in offsets),None)
         elif event=='SEED_SITE':
+            if seed_runtime_source is not None or seed_runtime_gap is not None:
+                raise ValueError('SGLANG_SEED_RUNTIME_SOURCE_ORDER_INVALID')
             from .sglang_reuse_a_sampling_seed import seed_site_from_descriptor
             site=seed_site_from_descriptor(payload,version=receipt['version'])
             if any(s.point==site.point for s in seed_sites):raise ValueError('SGLANG_SEED_SITE_REUSED')
             seed_sites.append(site)
+        elif event=='SEED_RUNTIME_SOURCE':
+            from .sglang_reuse_a_sampling_seed import review_seed_runtime_source_probe
+            if not seed_sites or seed_runtime_source is not None or seed_runtime_gap is not None:
+                raise ValueError('SGLANG_SEED_RUNTIME_SOURCE_ORDER_INVALID')
+            seed_runtime_source=review_seed_runtime_source_probe(payload,tuple(seed_sites),version=receipt['version'],
+                context=context,scope_sha256=receipt['cohort_sha256'])
+        elif event=='SEED_RUNTIME_SOURCE_GAP':
+            if (not seed_sites or seed_runtime_source is not None or seed_runtime_gap is not None
+                    or payload!={'code':'SEED_RUNTIME_PUBLIC_SOURCE_UNAVAILABLE','producer_authenticated':False}):
+                raise ValueError('SGLANG_SEED_RUNTIME_SOURCE_GAP_INVALID')
+            seed_runtime_gap=payload['code']
         elif event=='SEED_HELPER':
             if (payload.get('point') not in {s.point for s in seed_sites} or payload.get('context')!=context
                     or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp):
@@ -126,6 +140,11 @@ def parse_sampling_recording(raw,*,receipt,prepared):
                 raise ValueError('SGLANG_SAMPLING_EVENT_SCOPE_INVALID')
             if type(payload.get('point')) is not str or payload['point'] not in sites:raise ValueError('SGLANG_SAMPLING_EVENT_SITE_UNBOUND')
             events.append(payload)
+        elif event=='INPUT_VALIDATE':
+            if payload.get('context')!=context or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp:
+                raise ValueError('SGLANG_INPUT_VALIDATION_CONTEXT_INVALID')
+            input_validations.append(payload)
+            input_validation_positions.append(dict(operation_sha256=payload.get('operation_sha256'),phase=payload.get('phase'),seq=seq))
         elif event in {'PARAMS','DTO'}:
             if payload.get('context')!=context or not _integer(payload.get('monotonic_ns')) or payload['monotonic_ns']>stamp:
                 raise ValueError('SGLANG_SAMPLING_FRONTEND_CONTEXT_INVALID')
@@ -258,6 +277,8 @@ def parse_sampling_recording(raw,*,receipt,prepared):
     seed_source_review=seed_helper_candidates(info_return_review,seed_review)
     from .sglang_reuse_a_sampling_seed import review_seed_dispatch_events
     dispatch_review=review_seed_dispatch_events(seed_dispatches,tuple(seed_sites),scopes=prepared['cohort_selection_scopes'])
+    from .sglang_reuse_a_sampling_frontend import review_input_validation_events
+    input_validation_review=review_input_validation_events(input_validations,version=receipt['version'],scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_renderer_recording import review_renderer_events
     renderer_review=review_renderer_events(renderer,version=receipt['version'],scopes=prepared['cohort_selection_scopes'])
     from .sglang_reuse_a_token_witness import review_token_witness_events
@@ -287,13 +308,16 @@ def parse_sampling_recording(raw,*,receipt,prepared):
         sites=[dict(version=s.version,point=s.point,module=s.module,source_sha256=s.source_sha256,
             code_sha256=s.code_sha256,offsets=[list(p) for p in s.offsets]) for s in sites.values()],
         host_call_review=review,frontend_review=frontend_review,processing_review=processing_review,
-        frontend_error_review=frontend_error_review,
+        frontend_error_review=frontend_error_review,input_validation_review=input_validation_review,
+        input_validation_source_positions=input_validation_positions,
         info_return_review=info_return_review,info_processing_review=info_processing_review,
         minimum_return_review=minimum_return_review,minimum_prepare_review=minimum_prepare_review,
         minimum_apply_review=minimum_apply_review,
         minimum_apply_source_review=minimum_apply_source_review,
         stop_comparison_review=stop_review,
         seed_helper_review=seed_review,seed_helper_source_review=seed_source_review,seed_dispatch_review=dispatch_review,
+        seed_runtime_source_diagnostic=dict(observed=seed_runtime_source is not None,record=seed_runtime_source,gap=seed_runtime_gap,
+            argument_reader_verified=False,approved_source_verified=False,scope_meaning='current bootstrap cohort, not a per-request argument observation'),
         renderer_review=renderer_review,token_review=token_review,transfer_review=transfer_review,forward_review=forward_review,
         gaps=sorted(gaps),physical_process_binding_verified=False,
         producer_authenticated=False,current_target_and_source_qualified=False,whole_scope_complete=False)

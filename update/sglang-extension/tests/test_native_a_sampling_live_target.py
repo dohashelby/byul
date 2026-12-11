@@ -26,7 +26,7 @@ def specimen(tmp_path,version='0.5.23',*,kind='normal'):
     name={'normal':'normal-before','refusal':'min_tokens-single-invalid','native-error':'top_p-single-invalid'}[kind]
     rid=sha256_hex(name.encode())[:32]
     common=dict(schema_version='runtime-mvp-record/1.0',request_id=rid,upstream_request_id=rid,
-        route=plan.scope['path'],backend_kind='sglang',data_origin='external_backend',stream=False,
+        route='POST '+plan.scope['path'],backend_kind='sglang',data_origin='external_backend',stream=False,
         **{k:expected[k] for k in ('environment','run_id','observation_session_id','target_id')},
         target=target('2026-12-05T12:00:09Z'),policy=dict(sha256=expected['runtime_policy_sha256'],profile='default'),
         auth=dict(state='authenticated',principal_id='EXAMPLE-owned-actor'),request=dict(model='owned-model'))

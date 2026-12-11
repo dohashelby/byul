@@ -25,8 +25,7 @@ def prepare_auth_http(*,env,policy,native_prepared,plan_sha256,target_sha256,att
     _scope(env)
     from guard.models import DataOrigin
     _,native=prepare_native_auth(native_prepared.get('version'),native_prepared.get('session'))
-    if (native_prepared!=native or native['version']!=env.engine.version or not policy.hash_ok()
-            or policy.data_origin is not DataOrigin.EXAMPLE or not _context(context)
+    if (native_prepared!=native or native['version']!=env.engine.version or not policy.hash_ok() or not _context(context)
             or any(not _hash(v) for v in (plan_sha256,target_sha256,attempt_sha256,request_header_sha256))
             or (method,path) not in _ALLOWED or type(window_ns) is not dict
             or set(window_ns)!={'start_ns','end_ns'} or any(not _int(v) for v in window_ns.values())

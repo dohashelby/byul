@@ -16,6 +16,7 @@ import threading
 import time
 import types
 
+BUFFER_INSTALL_SHA256 = '71c977392ff41ad5356141473d543241a4e62a918005645d924d5828290dde4a'
 PROFILE = 'sglang-native-input-path-candidate/1'
 SCHEMA = 'guard-sglang-native-input-path-events/1'
 BASE_SHA256 = 'e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
@@ -928,7 +929,8 @@ def configure(base, release, private, slot, helper, *, request_context=None, asg
 
 
 def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow_sealed=False,
-            request_context=None, asgi_middleware=None, native_membership=None,sampling_observer=None):
+            request_context=None, asgi_middleware=None, native_membership=None,sampling_observer=None,
+            buffer_observer=None):
     global _BASE, Middleware
     if _BASE is not None or type(allow_sealed) is not bool: return False
     try:
@@ -959,6 +961,13 @@ def install(*, slot, expected_key_sha256, helper=None, helper_source=None, allow
         configure(base, release, private, slot, helper,
                   request_context=request_context, asgi_middleware=asgi_middleware,
                   native_membership=native_membership,sampling_observer=sampling_observer)
+        if buffer_observer is not None:
+            # Only this selected SGLang instance, before its original Finder.
+            # The source pin is independent of caller-supplied recipe hashes.
+            helper._dependency(ROOT / 'owned_a' / 'sglang_reuse_a_buffer_install.py', BUFFER_INSTALL_SHA256)
+            from .sglang_reuse_a_buffer_install import configure_selected_buffer
+            configure_selected_buffer(base,root=ROOT,spec=buffer_observer,private_key=private,helper=helper,
+                request_context=request_context,native_membership=native_membership,slot=slot)
         if allow_sealed:
             raw = helper._dependency(ROOT / 'guard_sealed_session.py', SEALED_HELPER_SHA256)
             sealed = types.ModuleType('_guard_sglang_input_path_sealed')

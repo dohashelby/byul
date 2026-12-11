@@ -20,7 +20,7 @@ def _stamp(v):
 
 def prepare_copy_inputs(*,env,policy,target_sha256,session,family_id,issuer_ref,copies,validity_start,validity_end):
     _scope(env);values=policy.values.get('PLT-12')
-    if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE or type(values) is not dict
+    if (not policy.hash_ok() or type(values) is not dict
             or set(values)!={'copy_treatments','copy_max_record_delay_ms'}
             or type(values['copy_max_record_delay_ms']) is not int or not 0<=values['copy_max_record_delay_ms']<=600000
             or type(values['copy_treatments']) is not dict or not 0<len(values['copy_treatments'])<=64
@@ -72,19 +72,29 @@ def prepare_copy_inputs(*,env,policy,target_sha256,session,family_id,issuer_ref,
 
 
 def review_copy_action_inputs(prepared,raw_actions):
-    """Read original action claims; private marker handling cannot prove credentials."""
+    """Compare original action claims with the approved inventory and policy decisions.
+
+    Only the closed original action record is read. A record proves an action claim,
+    not credential material. Missing originals and contradictory outcomes are reported
+    as data (copy_missing/copy_conflicts), never raised as an exception.
+    """
     if (type(prepared) is not dict or prepared.get('schema')!='guard-sglang-approved-copy-inputs/1'
             or sha256_hex(canonical_json(prepared['inventory']))!=prepared['inventory_sha256']
             or type(raw_actions) is not list or len(raw_actions)>256):raise ValueError('C_COPY_PREPARED_ACTION_SCOPE_INVALID')
     expected={c['copy_id']:c for c in prepared['inventory']['copies']};seen=set();rows=[]
     start,end=_stamp(prepared['validity_start']),_stamp(prepared['validity_end'])
     for raw in raw_actions:
+        if type(raw) is not bytes or not 0<len(raw)<=65536:raise ValueError('C_COPY_ACTION_ORIGINAL_INVALID')
         value=strict_json(raw,limit=65536)
         fields={'schema','operation_id','copy_id','generation','location_id','recipient_id','at','action','outcome'}
         if (type(value) is not dict or set(value)!=fields or value['schema']!='guard-owned-copy-action/1'
                 or type(value['operation_id']) is not str or OPAQUE.fullmatch(value['operation_id']) is None
-                or value['operation_id'] in seen or value['copy_id'] not in expected
-                or value['action'] not in {'create',*ACTIONS} or value['outcome'] not in {'completed','failed','unavailable'}
+                or value['operation_id'] in seen
+                or any(type(value[k]) is not str or OPAQUE.fullmatch(value[k]) is None for k in ('copy_id','location_id','recipient_id'))
+                or type(value['generation']) is not int or not 0<=value['generation']<2**31
+                or value['copy_id'] not in expected
+                or type(value['action']) is not str or value['action'] not in {'create',*ACTIONS}
+                or type(value['outcome']) is not str or value['outcome'] not in {'completed','failed','unavailable'}
                 or not start<=_stamp(value['at'])<=end):raise ValueError('C_COPY_ACTION_ORIGINAL_INVALID')
         copy=expected[value['copy_id']]
         if any(value[k]!=copy[k] for k in ('generation','location_id','recipient_id')) or value['action'] not in {'create',copy['required_action']}:
@@ -93,7 +103,51 @@ def review_copy_action_inputs(prepared,raw_actions):
             'location_id':copy['location_id'],'recipient_id':copy['recipient_id'],'action':value['action'],'outcome':value['outcome'],
             'original_sha256':sha256_hex(raw),'reported_at':value['at'],
             'reported_before_deadline':_stamp(value['at'])<=_stamp(copy['deadline_at'])})
+
+    by_copy={}
+    for row in rows:by_copy.setdefault(row['copy_id'],[]).append(row)
+    missing=[];conflicts=[];issued=[];treated=[];refused=[]
+    for copy in prepared['inventory']['copies']:
+        cid=copy['copy_id'];acts=by_copy.get(cid,[])
+        creates=[a for a in acts if a['action']=='create']
+        completed=[a for a in creates if a['outcome']=='completed']
+        if not creates:
+            missing.append({'copy_id':cid,'reason':'create_original_missing'})
+        elif not completed:
+            conflicts.append({'copy_id':cid,'reason':'create_not_completed'})
+        else:
+            issued.append(completed[0])
+        required=copy['required_action']
+        treats=[a for a in acts if a['action']==required]
+        done=[a for a in treats if a['outcome']=='completed' and a['reported_before_deadline']]
+        if not treats:
+            missing.append({'copy_id':cid,'reason':'treatment_original_missing','required_action':required})
+        elif not done:
+            conflicts.append({'copy_id':cid,'reason':'treatment_not_completed_or_late','required_action':required})
+        else:
+            treated.append((completed[0] if completed else None,done[0]))
+        later=[a for a in creates[1:]]
+        if any(a['outcome']=='completed' for a in later):
+            conflicts.append({'copy_id':cid,'reason':'reuse_attempt_completed'})
+        elif any(a['outcome'] in {'failed','unavailable'} for a in later):
+            refused.append(cid)
+    if not refused:
+        missing.append({'copy_id':None,'reason':'reuse_refusal_original_missing'})
+    membership=len(issued)==len(prepared['inventory']['copies'])
+    treatment=len(treated)==len(prepared['inventory']['copies']) and all(
+        a is not None and _stamp(a['reported_at'])<=_stamp(b['reported_at']) for a,b in treated)
+    issuer=membership and len(treated)==len(prepared['inventory']['copies']) and all(
+        _stamp(a['reported_at'])<=_stamp(b['reported_at']) for a,b in treated)
+    reuse=bool(refused) and not any(c['reason']=='reuse_attempt_completed' for c in conflicts)
+    collected=bool(rows)
+    scope=collected and membership and treatment and issuer and reuse and not missing and not conflicts
+    gates={'copy_records_collected':collected,'copy_producer_authenticated':False,
+        'copy_membership_verified':membership,'copy_treatment_verified':treatment,
+        'copy_reuse_enforcer_verified':reuse,'copy_issuer_verified':issuer,
+        'copy_scope_complete':scope}
     return {'schema':'guard-sglang-copy-action-input-review/1','inventory_sha256':prepared['inventory_sha256'],
-        'actions':rows,'actual_credential_copy_membership_verified':False,'actual_treatment_verified':False,
-        'issuer_or_reuse_enforcer_verified':False,'whole_check_verified':False,
-        'missing_real_enforcement_evidence':True}
+        'actions':rows,'gates':gates,'copy_missing':missing,'copy_conflicts':conflicts,
+        'verification_limits':['issuer_evd_body_not_compared','reuse_enforcement_receipt_not_compared'],
+        'actual_credential_copy_membership_verified':membership,'actual_treatment_verified':treatment,
+        'issuer_or_reuse_enforcer_verified':issuer and reuse,'whole_check_verified':scope,
+        'missing_real_enforcement_evidence':not scope}

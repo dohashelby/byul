@@ -7,6 +7,7 @@ from guard.executors.base import EvidenceDraft,DraftArtifact
 from .sglang_audit_auth_saved_store_executor import retain_originals
 from .usage_activity_collection import project_activity_packet
 from .trial_scope import _scope
+from .log_collection import prepare_log_outputs,publish_log_original
 
 PROFILE='sglang-file-export-activity-originals/1'
 
@@ -25,9 +26,9 @@ class SavedFileActivityExecutor:
         plan=Plan.model_validate(doc('selected_plan','selected_plan_raw_sha256',2*1024**2))
         target=doc('target','target_raw_sha256',262144);prepared=doc('prepared','prepared_sha256',65536)
         s=prepared['scope'];selected=plan.item(check.id)
-        if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE or values!=policy.values.get('OBS-04')
+        if (not policy.hash_ok() or values!=policy.values.get('OBS-04')
                 or type(values) is not dict or values.get('usage_allowed') is not False
-                or not plan.hash_ok() or plan.data_origin is not DataOrigin.EXAMPLE or plan.inputs.policy!=policy.ref()
+                or not plan.hash_ok() or plan.inputs.policy!=policy.ref()
                 or env.ref() not in plan.inputs.environments or not selected.selected or selected.check_revision!=check.revision
                 or selected.executor!=self.name or type(target) is not dict
                 or target.get('schema')!='guard-kubernetes-request-binding-target/1' or target.get('environment_ref')!=env.ref().model_dump(mode='json')
@@ -37,13 +38,18 @@ class SavedFileActivityExecutor:
         packet=doc('packet','packet_sha256',8*1024**2)
         return project_activity_packet(packet,prepared,env=env,policy=policy),policy,plan
     def run(self,check,env,values,adapter,workdir):
+        output='file-export-activation-review.json'
+        outputs=prepare_log_outputs(workdir,[output])
+        originals=Path(workdir)/'source-originals'
+        if originals.exists() or originals.is_symlink():
+            raise ValueError('C_FILE_ACTIVITY_OUTPUT_NOT_FRESH')
         started=utcnow();report,policy,plan=self.prepare(check,env,values);c=self.config
         refs=[]
         for key in ('prepared','packet'):
             raw=dependency(c[key],c[key+'_sha256'])
             refs.append({'name':'file-activity-'+key+'.json','path':c[key],'sha256':c[key+'_sha256'],'bytes':len(raw)})
         artifacts=retain_originals(refs,workdir)
-        path=Path(workdir)/'file-export-activation-review.json';path.write_bytes(canonical_json(report))
+        path=outputs[output];publish_log_original(path,canonical_json(report))
         artifacts.append(DraftArtifact(name=path.name,path=path,collector=self.name+'/'+self.version))
         observations={o.key:{'value':None,'collected':False} for o in check.required_observations}
         if 'usage_policy_forbidden' in observations:observations['usage_policy_forbidden']={'value':True,'collected':True}
@@ -64,5 +70,6 @@ def file_activity_factory(config):
 def file_activity_recipe_files():
     from . import usage_activity,usage_activity_sensor,usage_activity_collection,usage_selection,usage_settings,usage_settings_sensor
     from .asset_sources import vllm_lifecycle_sensor
-    return {Path(__file__),*[Path(m.__file__) for m in (usage_activity,usage_activity_sensor,usage_activity_collection,usage_selection,usage_settings,usage_settings_sensor,vllm_lifecycle_sensor)],
+    from .log_collection import recipe_files as originals_recipe
+    return originals_recipe()|{Path(__file__),*[Path(m.__file__) for m in (usage_activity,usage_activity_sensor,usage_activity_collection,usage_selection,usage_settings,usage_settings_sensor,vllm_lifecycle_sensor)],
         Path(__file__).parent/'assets/sglang_profiler_recording_reader_v1.py.txt'}

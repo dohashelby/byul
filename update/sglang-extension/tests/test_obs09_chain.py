@@ -119,7 +119,11 @@ def test_selected_log_archive_rejects_a_different_target(tmp_path, version, side
               "--out", str(tmp_path / "mismatched-review.json")])
 
 
-def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qualification(tmp_path):
+@pytest.mark.parametrize("include_native", [False, True])
+def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qualification(
+    tmp_path, monkeypatch, include_native,
+):
+    from guard_sglang import log_native_pod
     from guard_sglang.obs09_archive import publish_archive
     from guard_sglang.obs09_review import review_evidence
 
@@ -144,7 +148,40 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
         })
         inputs[side] = {"target_sha256": fingerprint("target"), "manifest": f"{side}/{manifest['path']}",
                         "manifest_sha256": manifest["sha256"]}
+    native_calls = []
+    if include_native:
+        for side in inputs:
+            inputs[side]["native_original"] = {
+                "directory": f"{side}/native",
+                "binding_sha256": fingerprint(f"{side}/binding"),
+                "manifest_sha256": fingerprint(f"{side}/native"),
+            }
+
+        def replay(current_store, plan_ref, side, directory, **scope):
+            assert current_store is store and plan_ref == plan.ref()
+            assert directory == tmp_path / side / "native"
+            assert scope == {
+                "attempt_id": "ATTEMPT-EXAMPLE-LOGS",
+                "target_sha256": fingerprint("target"),
+                "binding_sha256": fingerprint(f"{side}/binding"),
+                "manifest_sha256": fingerprint(f"{side}/native"),
+            }
+            native_calls.append(side)
+            return {
+                "native_original_manifest_sha256": scope["manifest_sha256"],
+                "native_collection_usable": side == "candidate",
+                "gaps": ["log_transport_incomplete"] if side == "baseline" else [],
+            }
+
+        monkeypatch.setattr(log_native_pod, "replay_selected_log_original", replay)
+        outside = {**inputs, "candidate": {**inputs["candidate"],
+                   "native_original": {**inputs["candidate"]["native_original"], "directory": "../foreign"}}}
+        with pytest.raises(ValueError, match="CHAIN_REFERENCE_OUTSIDE_ARCHIVE"):
+            publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", outside, root=tmp_path)
+        assert store.find_latest("EVD", lambda item: item.plan == plan.ref()) == []
+        native_calls.clear()
     result = publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", inputs, root=tmp_path)
+    assert native_calls == (["baseline", "candidate"] if include_native else [])
     report = store.resolve(Ref.model_validate(result["report"]))
     assert report.execution_attempt_id == "ATTEMPT-EXAMPLE-LOGS"
     evidence = [store.resolve(Ref.model_validate(ref)) for ref in result["evidence"]]
@@ -156,8 +193,24 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
         review = review_evidence(Store.read_only(store.root), item.ref())
         assert review["source_projection_sha256"] == item.artifacts[0].sha256
         assert review["archive"]["sealed_plan_selection_matched"]
+        native = review["archive"].get("native_original")
+        if include_native:
+            assert native == {
+                "manifest_sha256": fingerprint(f"{item.side.value}/native"),
+                "binding_sha256": fingerprint(f"{item.side.value}/binding"),
+                "native_collection_usable": item.side.value == "candidate",
+                "gaps": ["log_transport_incomplete"] if item.side.value == "baseline" else [],
+                "same_event_correlation_verified": False,
+                "producer_authenticated": False,
+            }
+        else:
+            assert native is None
         assert not review["whole_scope_complete"] and not review["new_live_observation"]
     assert publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-LOGS", inputs, root=tmp_path) == result
+    outside = {**inputs, "baseline": {**inputs["baseline"],
+               "manifest": str(tmp_path / inputs["baseline"]["manifest"])}}
+    with pytest.raises(ValueError, match="CHAIN_REFERENCE_OUTSIDE_ARCHIVE"):
+        publish_archive(store, plan.ref(), "ATTEMPT-EXAMPLE-DISALLOWED", outside, root=tmp_path)
 
 
 @pytest.mark.parametrize("damage,assessment,field,expected", [

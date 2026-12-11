@@ -68,5 +68,20 @@ def sglang_reuse_b_backend(value, *, methods=('stop','__exit__','export_chrome_t
                     or counts['python_exits'] > counts['python_entries']
                     or counts['native_c_returns'] + counts['native_c_errors'] > counts['native_c_entries']):
                 return False
+    # These are invariants of the exact existing Probe, including legacy
+    # recordings without dispatch_order. A closed detail prefix cannot fill
+    # impossible aggregate counts or a hook that was never installed.
+    totals=value['dispatches']
+    if (sum(c['python_entries']-c['python_exits'] for c in totals.values())!=value['unfinished_python_entries']
+            or sum(c['native_c_entries']-c['native_c_returns']-c['native_c_errors'] for c in totals.values())!=value['unfinished_native_entries']):
+        return False
+    if owner_counts:
+        if value['owner_observation_bound_reached'] and len(value['per_owner_dispatches'])!=16:return False
+        if any(sum(owner[method][key] for owner in value['per_owner_dispatches'].values())>count
+                for method,counts in totals.items() for key,count in counts.items()):return False
+    if not value['profile_hook_installed'] and (any(n for c in totals.values() for n in c.values())
+            or value['unfinished_python_entries'] or value['unfinished_native_entries']
+            or owner_counts and (value['per_owner_dispatches'] or value['owner_observation_bound_reached'])):
+        return False
     if ordered and not sglang_reuse_b_dispatch_order(value):return False
     return True

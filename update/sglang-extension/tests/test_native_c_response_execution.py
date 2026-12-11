@@ -104,7 +104,7 @@ def produce(tmp_path, version, state='complete', endpoint='/v1/chat/completions'
                           'collected_at': T0, 'collector': a.collector})
     evd = Evidence(id='EVD-EXAMPLE-response-source-cases', created_at=T0, data_origin=draft.data_origin,
         plan=plan.ref(), check_id='REQ-13', side='single', environment=env.ref(),
-        execution={'status': draft.status, 'attempt_id': config['attempt_id']},
+        execution={'status': draft.status, 'attempt_id': config['attempt_id'], 'abort_reason': draft.abort_reason},
         normal_control=draft.normal_control, challenges=draft.challenges, observations=draft.observations,
         artifacts=artifacts).seal()
     store.put(evd)

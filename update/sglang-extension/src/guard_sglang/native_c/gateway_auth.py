@@ -20,9 +20,10 @@ def _hash(v):return type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not Non
 
 
 def prepare_gateway_auth(*,env,policy,session,plan_sha256,target_sha256,attempt_sha256,
-                         context,approved_auth_config_sha256,subjects,window_ns,max_calls=128):
+                         context,approved_auth_config_sha256,subjects,window_ns,max_calls=128,runtime_source=None):
     _scope(env)
-    if (not policy.hash_ok() or policy.data_origin is not DataOrigin.EXAMPLE
+    runtime_source=sensor.checked_runtime_sources(runtime_source)
+    if (not policy.hash_ok()
             or type(session) is not str or re.fullmatch('[0-9a-f]{32}',session) is None
             or not _context(context) or any(not _hash(v) for v in
                 (plan_sha256,target_sha256,attempt_sha256,approved_auth_config_sha256))
@@ -44,7 +45,7 @@ def prepare_gateway_auth(*,env,policy,session,plan_sha256,target_sha256,attempt_
     base=asset_bytes('vllm_lifecycle_sensor.py')
     if sha256_hex(base)!=BASE_SHA256:raise ValueError('C_GATEWAY_AUTH_BASE_CHANGED')
     from .gateway_auth_wire import materialize
-    return materialize(scope,session,base,Path(sensor.__file__).read_bytes(),sensor.RUNTIME_SOURCE)
+    return materialize(scope,session,base,Path(sensor.__file__).read_bytes(),runtime_source)
 
 
 def _decision(v,scope):
@@ -81,11 +82,30 @@ def _decision(v,scope):
 
 
 def read_gateway_auth(raw,prepared,*,env,policy):
+    if type(prepared) is dict and prepared.get('schema')=='guard-sglang-req13-inference-preparation/1':
+        from .gateway_req13_inference import read_req13_inference_gateway
+        return read_req13_inference_gateway(raw,prepared,env=env,policy=policy)
     if type(prepared) is not dict or type(prepared.get('scope')) is not dict:raise ValueError('C_GATEWAY_AUTH_PREPARATION_REQUIRED')
     s=prepared['scope']
-    _,expected=prepare_gateway_auth(env=env,policy=policy,session=prepared.get('session'),
+    _,expected=prepare_gateway_auth(env=env,policy=policy,session=prepared.get('session'),runtime_source=prepared.get('runtime_source'),
         **{k:s.get(k) for k in ('plan_sha256','target_sha256','attempt_sha256','context','approved_auth_config_sha256','subjects','window_ns','max_calls')})
     if prepared!=expected:raise ValueError('C_GATEWAY_AUTH_PREPARATION_CHANGED')
+    return _read_checked_gateway_chain(raw,prepared,_recording_header(prepared))
+
+
+def _recording_header(prepared):
+    return {'schema':'guard-sglang-gateway-auth-recording/1','session':prepared['session'],'scope_sha256':prepared['scope_sha256'],
+        'settings_sha256':prepared['assets']['gateway-auth-settings.json']['sha256'],
+        'monitor_sha256':prepared['assets']['gateway-auth-monitor.py']['sha256'],'context':prepared['scope']['context'],'producer_authenticated':False}
+
+
+def _read_checked_gateway_chain(raw,prepared,header):
+    """Shared chain syntax after each explicit profile validates preparation.
+
+    Legacy and selected REQ13 single-inference APIs supply separate exact
+    headers. This helper is not a preparation validator or a public factory.
+    """
+    s=prepared['scope']
     if type(raw) is not bytes or not 0<len(raw)<=2*1024**2 or not raw.endswith(b'\n'):raise ValueError('C_GATEWAY_AUTH_ORIGINAL_REQUIRED')
     lines=raw.splitlines(keepends=True)
     if not 2<=len(lines)<=1030:raise ValueError('C_GATEWAY_AUTH_RECORD_BOUND')
@@ -98,13 +118,11 @@ def read_gateway_auth(raw,prepared,*,env,policy):
             raise ValueError('C_GATEWAY_AUTH_CHAIN_INVALID')
         previous=sha256_hex(line);last=row['monotonic_ns'];v=row['payload'];event=row['event']
         if seq==0:
-            if v!={'schema':'guard-sglang-gateway-auth-recording/1','session':prepared['session'],'scope_sha256':prepared['scope_sha256'],
-                    'settings_sha256':prepared['assets']['gateway-auth-settings.json']['sha256'],
-                    'monitor_sha256':prepared['assets']['gateway-auth-monitor.py']['sha256'],'context':s['context'],'producer_authenticated':False} or event!='START':
+            if v!=header or event!='START':
                 raise ValueError('C_GATEWAY_AUTH_HEADER_INVALID')
         elif event=='GATEWAY_AUTH_SOURCE':
             if (seq!=1 or source or set(v)!={'modules','code_sha256','mechanism','function_objects_replaced','producer_authenticated'}
-                    or v['modules']!=sensor.RUNTIME_SOURCE or type(v['code_sha256']) is not dict
+                    or v['modules']!=prepared['runtime_source'] or type(v['code_sha256']) is not dict
                     or set(v['code_sha256'])!={'role_gate','read_gate','caller_auth','caller_get','caller_post','caller_transport'} or any(not _hash(x) for x in v['code_sha256'].values())
                     or v['mechanism']!='CPYTHON_TOOL_OWNED_LOCAL_EVENTS' or v['function_objects_replaced'] is not False or v['producer_authenticated'] is not False):
                 raise ValueError('C_GATEWAY_AUTH_SOURCE_INVALID')

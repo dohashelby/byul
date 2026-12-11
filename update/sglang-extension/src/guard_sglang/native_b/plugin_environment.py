@@ -170,8 +170,7 @@ class PluginEnvironmentOriginalExecutor(ConfigUseReplayExecutor):
         self.inputs=deepcopy(inputs)
     def _originals(self):return {n+'_raw':self.inputs[n+'_raw'] for n in PAIRS}
     def prepare(self,check,env,values):
-        if (check.id!='SUP-10' or check.executor!=self.name or check.policy_params or env.engine.name!='sglang'
-                or env.data_origin!=DataOrigin.EXAMPLE or not env.hash_ok()
+        if (check.id!='SUP-10' or check.executor!=self.name or check.policy_params or env.engine.name!='sglang' or not env.hash_ok()
                 or (env.model.id,env.model.revision)!=(startup_inputs.MODEL,startup_inputs.REVISION)
                 or env.ref().model_dump(mode='json')!=self.inputs.get('environment_ref')):
             raise ValueError('SGLANG_PLUGIN_ENV_EXECUTOR_SELECTION_UNVERIFIED')

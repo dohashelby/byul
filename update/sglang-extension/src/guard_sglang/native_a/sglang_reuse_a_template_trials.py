@@ -18,9 +18,10 @@ ROLES=('normal','boundary','rendered-plus-one','literal-override-0','literal-ove
 NATIVE={name:str(i//2)+('-before' if i%2==0 else '-after') for i,name in enumerate(ROLES)}
 
 
-def template_route_probe(scope,values,*,policy_original,installed_gateway_files):
+def template_route_probe(scope,values,*,policy_original,installed_gateway_files,gateway_image=None):
     selected,digest=_scope(scope);policy=_policy('REQ-07',values)
-    gateway_source_preflight(installed_gateway_files)
+    source=gateway_source_preflight(installed_gateway_files,gateway_image=gateway_image,
+        version=selected['version'] if gateway_image is not None else None)
     if selected['path']!='/v1/chat/completions' or type(policy_original) is not bytes or not 0<len(policy_original)<=1024**2:
         raise ValueError('SGLANG_TEMPLATE_ROUTE_PROBE_INVALID')
     raw=strict_json(policy_original,limit=1024**2)
@@ -34,7 +35,7 @@ def template_route_probe(scope,values,*,policy_original,installed_gateway_files)
     limit=policy['max_rendered_input_tokens']
     result=dict(schema='guard-sglang-template-route-probe/1',version=selected['version'],scope_sha256=digest,
         policy_values_sha256=sha256_hex(canonical_json(values)),runtime_policy_sha256=sha256_hex(policy_original),
-        gateway_catalog_sha256=GATEWAY_CATALOG_SHA256,route=selected['path'],
+        gateway_catalog_sha256=source['catalog_sha256'],route=selected['path'],
         override_gateway_exposed=False,
         declared_override_rule_present='chat_template' in extras,
         override_policy_mode=None,request_override_allowed=policy['request_template_override_allowed'],
@@ -43,6 +44,7 @@ def template_route_probe(scope,values,*,policy_original,installed_gateway_files)
         gateway_total_limit_equals_selected_rendered_plus_output=context==limit+1,
         boundary_may_be_rejected_by_smaller_total_budget=context is not None and context<limit+1,
         source_bytes_matched=True,installed_target_qualified=False,producer_authenticated=False,whole_scope_complete=False)
+    if gateway_image is not None:result['selected_gateway_image']=source['selected_gateway_image']
     result['probe_sha256']=sha256_hex(canonical_json(result));return result
 
 
@@ -58,11 +60,12 @@ def prepare_template_cohort(prepared,scope):
 
 class SglangReuseATemplatePlan:
     """Exactly the original finite source-counted template specimens."""
-    def __init__(self,scope,values,*,model_alias,policy_original,installed_gateway_files,inputs):
+    def __init__(self,scope,values,*,model_alias,policy_original,installed_gateway_files,inputs,gateway_image=None):
         from .sglang_reuse_a_options_preparation import _base,_TEMPLATES
         self.scope,self.scope_sha=_scope(scope);self.values=_policy('REQ-07',values)
         base=_base('REQ-07',scope,values,model_alias);self.policy_sha=base['policy_values_sha256'];self.model=model_alias
-        self.probe=template_route_probe(scope,values,policy_original=policy_original,installed_gateway_files=installed_gateway_files)
+        self.probe=template_route_probe(scope,values,policy_original=policy_original,installed_gateway_files=installed_gateway_files,
+            gateway_image=gateway_image)
         if type(inputs) is not dict or set(inputs)-{'inputs_sha256'}!={*base,'length_probe_source_receipts','length_probe_is_producer_admission'}:
             raise ValueError('SGLANG_TEMPLATE_INPUT_PLAN_INVALID')
         saved=dict(inputs);digest=saved.pop('inputs_sha256',None)
@@ -343,7 +346,7 @@ def template_verdict_inputs(plan,trials,native):
 class SglangReuseATemplateTrialsExecutor:
     name='template_validation';version='sglang-owned-template-trials/1'
     def __init__(self,scope,*,policy_values_sha256,model_alias,expected,policy_original,installed_gateway_files,
-                 collector,prepared,receipt,inputs=None,input_preparer=None,verify_candidate=None,local_example=False):
+                 collector,prepared,receipt,inputs=None,input_preparer=None,verify_candidate=None,local_example=False,gateway_image=None):
         self.scope,self.scope_sha=_scope(scope)
         if (not _hash(policy_values_sha256) or not callable(collector) or (inputs is None)==(input_preparer is None)
                 or input_preparer is not None and not callable(input_preparer)
@@ -351,6 +354,7 @@ class SglangReuseATemplateTrialsExecutor:
             raise ValueError('SGLANG_TEMPLATE_EXECUTOR_CONFIGURATION_INVALID')
         self.policy_sha=policy_values_sha256;self.model=model_alias;self.expected=_expected(expected)
         self.policy_original=policy_original;self.gateway_files=installed_gateway_files;self.collector=collector
+        self.gateway_image=gateway_image
         self.prepared=deepcopy(prepared);self.receipt=deepcopy(receipt);self.inputs=deepcopy(inputs)
         self.input_preparer=input_preparer;self.verify=verify_candidate;self.local_example=local_example;self.input_attempted=False
     def prepare(self,check,env,values):
@@ -359,7 +363,8 @@ class SglangReuseATemplateTrialsExecutor:
             raise ValueError('SGLANG_TEMPLATE_EXECUTOR_SCOPE_INVALID')
         from .sglang_reuse_a_sampling_preparation import validate_sampling_session
         validate_sampling_session(self.receipt,self.prepared)
-        probe=template_route_probe(self.scope,values,policy_original=self.policy_original,installed_gateway_files=self.gateway_files)
+        probe=template_route_probe(self.scope,values,policy_original=self.policy_original,installed_gateway_files=self.gateway_files,
+            gateway_image=self.gateway_image)
         if probe['runtime_policy_sha256']!=self.expected['runtime_policy_sha256']:raise ValueError('SGLANG_TEMPLATE_POLICY_ORIGINAL_MISMATCH')
         return dict(check_id='REQ-07',probe=probe,inputs_prepared=self.inputs is not None,
             input_preparer_ready=self.input_preparer is not None,requests_sent=False)
@@ -373,7 +378,7 @@ class SglangReuseATemplateTrialsExecutor:
                 if self.input_attempted:raise ValueError()
                 self.input_attempted=True;self.inputs=self.input_preparer(self.scope,values,self.model)
             plan=SglangReuseATemplatePlan(self.scope,values,model_alias=self.model,policy_original=self.policy_original,
-                installed_gateway_files=self.gateway_files,inputs=self.inputs)
+                installed_gateway_files=self.gateway_files,inputs=self.inputs,gateway_image=self.gateway_image)
             originals=self.collector(plan)
             if type(originals) is not dict or not set(originals)<=set(plan.cases):raise ValueError()
             for name,original in originals.items():
@@ -423,7 +428,7 @@ def factory(executor,config):
     required={'scope','policy_values_sha256','model_alias','expected','policy_original','installed_gateway_files',
         'collector','prepared','receipt','inputs','input_preparer','verify_candidate','local_example'}
     if (executor!='template_validation' or type(config) is not dict or set(config)!={key}
-            or type(config[key]) is not dict or set(config[key])!=required):
+            or type(config[key]) is not dict or not required<=set(config[key]) or not set(config[key])<=required|{'gateway_image'}):
         raise ValueError('SGLANG_TEMPLATE_FACTORY_CONFIGURATION_INVALID')
     values=dict(config[key]);scope=values.pop('scope')
     if type(values['collector']) is not SglangReuseATemplateTrialCollector:

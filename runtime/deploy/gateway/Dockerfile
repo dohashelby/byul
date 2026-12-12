@@ -14,7 +14,9 @@ ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a2064
 FROM ${PYTHON_IMAGE} AS product-source
 COPY src/serving_runtime /shared/serving_runtime
 COPY deploy/gateway/customer/product_source.py /product_source.py
-RUN python /product_source.py /shared/serving_runtime /customer/serving_runtime
+# A private checkout may have owner-only files. The final Gateway runs as UID 10000.
+RUN python /product_source.py /shared/serving_runtime /customer/serving_runtime \
+    && chmod -R a+rX /customer/serving_runtime
 
 FROM ${PYTHON_IMAGE}
 

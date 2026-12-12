@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..models import RevalidationList, VerificationDetail, VerificationList
-from ..sources.report_evidence import enrich_report
+from ..sources.report_evidence import enrich_report, report_engine
 from ..sources.update import ReportEntry, report_view
 from ..state import AppState, get_state, partition
 
 router = APIRouter(prefix="/api/update", tags=["update"])
+_IMAGE_DIGEST = re.compile(r"(?:[a-z0-9][a-z0-9._:/-]*@)?(sha256:[0-9a-f]{64})")
 
 
 def _results(state: AppState) -> tuple[list[ReportEntry], list[dict[str, Any]], dict[str, Any]]:
@@ -34,9 +36,25 @@ def _results(state: AppState) -> tuple[list[ReportEntry], list[dict[str, Any]], 
     return valid, invalid, source
 
 
-def latest_result(state: AppState) -> dict[str, Any] | None:
+def engine_identity(engine: dict[str, Any]) -> dict[str, Any]:
+    image = engine.get("image_digest")
+    digest = _IMAGE_DIGEST.fullmatch(image) if isinstance(image, str) else None
+    return {
+        "name": engine.get("runtime_kind") or engine.get("name"),
+        "version": engine.get("version"),
+        "image_digest": digest.group(1) if digest else None,
+    }
+
+
+def latest_result(state: AppState, engine: dict[str, Any]) -> dict[str, Any] | None:
+    if not all(engine.values()):
+        return None
     valid, _, _ = _results(state)
-    return valid[0].candidate if valid else None
+    for entry in valid:
+        observed = report_engine(entry)
+        if observed is not None and engine_identity(observed) == engine:
+            return entry.candidate
+    return None
 
 
 @router.get("/results", response_model=VerificationList)

@@ -88,7 +88,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (auth.status === "loading") return <StateView kind="loading" />;
   if (auth.status === "anonymous") return <LoginPage message={auth.message} />;
   if (auth.status === "signed_in" && auth.user.password_change_required) return <ForcedPasswordPage user={auth.user} />;
-  return <>{children}</>;
+  return children;
 }
 
 export function App() {

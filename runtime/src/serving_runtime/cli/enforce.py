@@ -76,7 +76,7 @@ def _run_render(args):
     from ..enforcement.cilium import write_manifests
     from ..enforcement.intent import IntentError, load_intent
     from ..enforcement.security import render_pod_security
-    from ..enforcement.tetragon import render_manifests as render_tetragon
+    from ..enforcement.tetragon import render_observation_manifests as render_tetragon
 
     try:
         intent = load_intent(args.intent)
@@ -89,14 +89,7 @@ def _run_render(args):
     except (OSError, ValueError, IntentError) as error:
         print(f"통제 후보 생성 실패: {error}", file=sys.stderr)
         return 1
-    blocked_rules = len(
-        {rule for rule, mode in intent.tetragon_rule_modes if mode == "enforce"}
-        | {rule for rule, modes in intent.tetragon_allowed_modes if "enforce" in modes}
-    )
-    blocked_summary = f", 차단 규칙 {blocked_rules}개(미검증)" if blocked_rules else ""
-    print(
-        f"{len(written)}개 생성: Cilium 1.20.3 / Tetragon 1.7.1 문법 기준 후보, 클러스터 미적용·미검증{blocked_summary}"
-    )
+    print(f"{len(written)}개 생성: Cilium 1.20.3 / Tetragon 1.7.1 관측 정책, 클러스터 미적용·미검증")
     return 0
 
 

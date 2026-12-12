@@ -1,0 +1,12 @@
+{
+  "vllm": {
+    "allowed_local_media_path_configured": false,
+    "allowed_media_domains_configured": false,
+    "limit_mm_per_prompt": {"image": 4, "video": 0, "audio": 0}
+  },
+  "sglang": {
+    "allowed_media_domains_configured": false,
+    "enable_multimodal": true,
+    "limit_mm_per_prompt": {"image": 4, "video": 0, "audio": 0}
+  }
+}

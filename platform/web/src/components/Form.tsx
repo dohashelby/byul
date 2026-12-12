@@ -197,6 +197,7 @@ export function ListField({ ctx, path, label, required }: { ctx: FormCtx; path: 
       <input
         className={`input ${bad(ctx, path)}`}
         aria-required={required}
+        data-list-input="true"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -267,8 +268,8 @@ export function JsonField({ ctx, path, label, rows = 8, hint }: { ctx: FormCtx; 
             ctx.set(path, JSON.parse(e.target.value));
             setParseError(null);
             ctx.reportIssue?.(path, null);
-          } catch (err) {
-            const message = `JSON 형식 오류: ${(err as Error).message}`;
+          } catch {
+            const message = "JSON 형식을 확인하세요.";
             setParseError(message);
             ctx.reportIssue?.(path, message);
           }

@@ -1,0 +1,34 @@
+import importlib.util
+import json
+from pathlib import Path
+import tomllib
+
+
+CUSTOMER = Path(__file__).resolve().parents[1] / "deploy/gateway/customer"
+SPEC = importlib.util.spec_from_file_location("byul_split_full", CUSTOMER / "customer_split_full.py")
+split_config = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(split_config)
+
+
+def test_split_customer_paths_are_inside_the_observation_mount():
+    base = json.loads((CUSTOMER / "customer.example.json").read_text())
+    base["node_selector"] = {"kubernetes.io/hostname": "control"}
+    base["observation_host_path"] = "/srv/customer/observe"
+    split = {key: "/srv/customer/" + key for key in split_config.PATHS}
+    split.update(
+        agent_image="registry.example/byul/agent@sha256:" + "a" * 64,
+        engine_node_selector={"kubernetes.io/hostname": "engine"},
+        engine_node_name="engine",
+        control_audit=base["observation_host_path"] + "/engine-audit",
+        control_gpu=base["observation_host_path"] + "/gpu-status",
+    )
+    rendered = split_config.render(base, split)
+    cfg = tomllib.loads(next(row for row in rendered if row["kind"] == "ConfigMap")["data"]["node.toml"])
+    pod = next(row for row in rendered if row["kind"] == "Deployment")["spec"]["template"]["spec"]
+    mount = next(row for row in pod["containers"][0]["volumeMounts"] if row["name"] == "observation")
+    assert mount["mountPath"] == "/srv/serving/observation"
+    assert cfg["gpu_state_path"] == mount["mountPath"] + "/gpu-status/gpu-state.json"
+    assert cfg["engine_audit_dir"] == mount["mountPath"] + "/engine-audit"
+    for source in ("hubble", "tetragon"):
+        assert cfg["observation_feeds"][source] == mount["mountPath"] + f"/{source}.jsonl"
+        assert cfg["observation_heartbeats"][source] == mount["mountPath"] + f"/{source}.heartbeat.json"

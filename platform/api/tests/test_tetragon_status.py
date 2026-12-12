@@ -41,9 +41,19 @@ def test_live_projection_keeps_effects_separate_and_only_reads(tmp_path):
         calls.append((request.method,request.url.path))
         return httpx.Response(200,json=snapshot)
     runtime=RuntimeClient('http://runtime.test',None,transport=httpx.MockTransport(respond))
-    app=create_app(Settings(web_dist=tmp_path/'missing'))
+    from test_auth import login
+    app=create_app(Settings(web_dist=tmp_path/'missing', login_enabled=True, accounts_file=tmp_path/'accounts.json'))
     with TestClient(app) as client:
         client.app.state.byul.runtime=LiveRuntimeSource(runtime,'http://runtime.test')
+        accounts = client.app.state.auth.accounts
+        viewer = accounts.create("test-viewer", "viewer")
+        exporter = accounts.create("test-exporter", "evidence_exporter")
+        login(client, "test-viewer", viewer)
+        summary = client.get('/api/runtime/tetragon-status').json()['item']['verifications'][0]
+        assert summary['verification']['process_termination'] == 'confirmed'
+        assert summary['task_identity'] is None
+        assert summary['events'] == []
+        session = login(client, "test-exporter", exporter)
         response=client.get('/api/runtime/tetragon-status')
         assert response.status_code==200
         verification=response.json()['item']['verifications'][0]['verification']
@@ -58,5 +68,6 @@ def test_live_projection_keeps_effects_separate_and_only_reads(tmp_path):
         assert monitoring['events_verified'] is False
         assert monitoring['open_gap']['reason']=='agent_epoch_changed'
         assert calls==[('GET','/api/tetragon-status')]
-        assert client.post('/api/runtime/tetragon-status').status_code==405
+        assert client.post('/api/runtime/tetragon-status',
+                           headers={"X-CSRF-Token": session["csrf_token"]}).status_code == 405
     runtime.close()

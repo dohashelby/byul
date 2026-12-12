@@ -222,8 +222,10 @@ def test_isolated_200_history_real_http_retention_auth_and_load(tmp_path):
     assert managed["facts"]["legacy_scope_run_hold_preserved"] is True
     assert managed["facts"]["cross_file_receipt_hold_preserved"] is True
     projection = next(c for c in result["cases"] if c["id"] == "A4-RETENTION-PROJECTION")
-    assert projection["facts"]["runtime_removed_lines"] == projection["facts"]["platform_removed_lines"]
-    assert projection["facts"]["runtime_last_deletion_at"] == projection["facts"]["platform_last_deletion_at"]
+    assert projection["facts"]["runtime_removed_lines"]["gateway_records.jsonl"] > 0
+    assert projection["facts"]["runtime_last_deletion_at"]
+    assert projection["facts"]["platform_removed_lines"] == {}
+    assert projection["facts"]["platform_last_deletion_at"] is None
 
 
 @pytest.mark.parametrize(

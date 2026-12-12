@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 from copy import deepcopy
+import sqlite3
 import hashlib
 import json
 import threading
 from uuid import uuid4
+
+from serving_runtime.observation.event_key_index import EventKeyIndex
 
 
 def digest(value):
@@ -15,9 +18,11 @@ def digest(value):
 
 
 class EngineHealthEvents:
-    def __init__(self, store, context):
+    def __init__(self, store, context, *, maintain_time_index=False):
         self.store = store
         self.context = context
+        self._maintain_time_index = maintain_time_index
+        self._time_index = None
         self._states = {}
         self._pending = []
         self._lock = threading.Lock()
@@ -43,9 +48,21 @@ class EngineHealthEvents:
             pass
 
     def _flush(self):
-        while self._pending:
-            self.store.append(self._pending[0])
-            self._pending.pop(0)
+        if self._pending and self._maintain_time_index:
+            try:
+                with self.store.locked():
+                    if self._time_index is None:
+                        self._time_index = EventKeyIndex(self.store)
+                    self._time_index.sync()
+                    new = [row for row in self._pending if not self._time_index.contains(row["event_key"])]
+                    self._time_index.append_records(new)
+                    self._pending.clear()
+            except sqlite3.Error as error:
+                raise OSError("engine health journal index unavailable") from error
+        else:
+            while self._pending:
+                self.store.append(self._pending[0])
+                self._pending.pop(0)
         if self._lost_pending:
             raise OSError("engine health transition history incomplete")
 

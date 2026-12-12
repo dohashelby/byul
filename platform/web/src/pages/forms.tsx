@@ -426,8 +426,8 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
         <div className={p.formGrid}>
           <SelectField ctx={ctx} path="/target/engine/name" label="엔진" options={Object.entries(ENGINE_NAME).map(([value, label]) => ({ value, label }))} required />
           <SelectField ctx={ctx} path="/target/engine/runtime_kind" label="실행 엔진 종류" options={["vllm", "sglang", "mock"].map((value) => ({ value, label: value }))} />
-          <TextField ctx={ctx} path="/target/engine/version" label="버전" nullable required suggestions={catalog?.versions.filter((v) => v.engine === name).map((v) => v.version)} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
-          <TextField ctx={ctx} path="/target/engine/image_digest" label="이미지 digest" nullable required placeholder="sha256:… (모르면 비워 둠)" />
+          <TextField ctx={ctx} path="/target/engine/version" label="버전" nullable suggestions={catalog?.versions.filter((v) => v.engine === name).map((v) => v.version)} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
+          <TextField ctx={ctx} path="/target/engine/image_digest" label="이미지 digest" nullable placeholder="sha256:… (모르면 비워 둠)" />
           <TextField ctx={ctx} path="/target/engine/source_commit" label="소스 커밋" nullable placeholder="7~40자리 hex (모르면 비워 둠)" />
         </div>
       );
@@ -435,8 +435,8 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
     case "supply":
       return (
         <div className={p.formGrid}>
-          <TextField ctx={ctx} path="/target/model/id" label="API 모델명" hint="요청의 model 값과 일치하는 이름" nullable required />
-          <TextField ctx={ctx} path="/target/model/revision" label="모델 판본" nullable required />
+          <TextField ctx={ctx} path="/target/model/id" label="API 모델명" hint="요청의 model 값과 일치하는 이름" nullable />
+          <TextField ctx={ctx} path="/target/model/revision" label="모델 판본" nullable />
           {doc.target.model.inventory_sha256 && <ReadOnly label="snapshot 목록 해시" value={doc.target.model.inventory_sha256} />}
           <TextField ctx={ctx} path="/target/model/tokenizer_revision" label="토크나이저 판본" nullable />
         </div>
@@ -446,8 +446,8 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
         <div className={p.formGrid}>
           <NumberField ctx={ctx} path="/target/runtime/nodes" label="노드 수" optional />
           <NumberField ctx={ctx} path="/target/runtime/tp_groups" label="TP 그룹 수" optional />
-          <NumberField ctx={ctx} path="/target/runtime/gpu_count" label="GPU 수" nullable required />
-          <TextField ctx={ctx} path="/target/runtime/gpu_model" label="GPU 모델" nullable required suggestions={GPU_MODELS} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
+          <NumberField ctx={ctx} path="/target/runtime/gpu_count" label="GPU 수" nullable />
+          <TextField ctx={ctx} path="/target/runtime/gpu_model" label="GPU 모델" nullable suggestions={GPU_MODELS} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
           <TextField ctx={ctx} path="/target/runtime/driver" label="드라이버" nullable />
         </div>
       );
@@ -455,7 +455,7 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
       const deployment = doc.deployment;
       return (
         <div className="stack" style={{ gap: 10 }}>
-          <div className={p.qField}>
+          <div className={p.qField} data-required-choice data-field-path="/deployment">
             <div className={p.qLabel}>
               <span className={p.req}>배치 종류</span>
             </div>
@@ -1050,7 +1050,7 @@ function ExtraFieldsEditor({ ctx }: { ctx: FormCtx }) {
   );
 }
 
-export function PolicyForm(props: FormProps<PolicyDoc>) {
+export function PolicyForm(props: FormProps<PolicyDoc> & { canPreview?: boolean }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const setDoc = (d: PolicyDoc) => props.setDoc(normalizePolicy(d));
   const ctx = useCtx({ ...props, setDoc });
@@ -1062,7 +1062,9 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
   const envAnswers = { ...conditionValues(baseEnv ? profileOf(baseEnv) : null), facts: Object.fromEntries(Object.entries(baseEnv?.facts ?? {}).map(([k, f]) => [k, f?.value])) };
   const catalogQuery = useInputCatalog();
   const catalog = catalogQuery.data;
-  const preview = usePolicyInputPreview(doc);
+  const canPreview = props.canPreview ?? true;
+  const previewReady = !props.isNew || Boolean(doc.policy_id.trim() && doc.target_ref.trim() && doc.validity.valid_from);
+  const preview = usePolicyInputPreview(doc, canPreview && previewReady);
   ctx.issues = [...ctx.issues, ...(preview.data?.errors ?? []).filter((e) => !ctx.issues.some((old) => old.path === e.path))];
   const policyRevs = useDocRevisions("policies", props.isNew ? null : doc.policy_id);
   const confirmedRev = policyRevs.data?.items.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? null;
@@ -1175,13 +1177,13 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
         </div>
       </section>
 
-      <PolicyPreparation catalog={catalog} preview={preview.data} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); void preview.refetch(); }} />
+      {canPreview && <PolicyPreparation catalog={catalog} preview={preview.data} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); void preview.refetch(); }} />}
 
       <section id="pol-approval" className="card card-pad stack">
         <h2>승인 조건</h2>
         <div className="small muted">여기에는 무엇을 어떤 조건으로 승인하는지 적습니다. 승인자는 저장한 뒤 아래 '판본 승인'에서 기록합니다. 서명이 아닙니다.</div>
         <div className={p.qGrid}>
-          <div className={p.qField}>
+          <div className={p.qField} data-required-choice data-field-path="/framework_values/approval_terms/decision">
             <div className={p.qLabel}>
               <span className={p.req}>승인 결정</span>
             </div>
@@ -1196,7 +1198,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
               ]}
             />
           </div>
-          <label className={p.field}>
+          <label className={p.field} data-field-path="/framework_values/approval_terms/scope">
             <span className={p.req}>승인 범위</span>
             <input
               className="input"
@@ -1206,7 +1208,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
               onChange={(e) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, scope: e.target.value || null } }))}
             />
           </label>
-          <label className={p.field}>
+          <label className={p.field} data-field-path="/framework_values/requirements">
             <span className={changed ? p.req : undefined}>근거 문서</span>
             <input
               className="input"
@@ -1221,7 +1223,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
             />
           </label>
           {fv?.approval_terms.decision === "conditional" && (
-            <label className={p.field} style={{ gridColumn: "1 / -1" }}>
+            <label className={p.field} data-field-path="/framework_values/approval_terms/conditions" style={{ gridColumn: "1 / -1" }}>
               <span className={p.req}>승인 조건</span>
               <textarea
                 className="input"
@@ -1312,7 +1314,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
             <FieldMessages ctx={ctx} path="/verification/pack" />
             <ListField ctx={ctx} path="/verification/scope/include" label="범위 포함" />
             <ListField ctx={ctx} path="/verification/scope/exclude" label="범위 제외" />
-            <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }, { value: "zeroday-lab", label: "시험용 (zeroday-lab)" }]} />
+            <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }]} />
             <JsonField ctx={ctx} path="/verification/values" label="점검별 정책 값 (check_id → 값)" rows={6} />
             <JsonField ctx={ctx} path="/verification/exceptions" label="예외 목록" rows={4} />
             <JsonField ctx={ctx} path="/runtime/enforcement" label="집행 의도" rows={8} hint="집행 의도 원본 JSON을 입력합니다. 쓰지 않으면 null로 둡니다." />

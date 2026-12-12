@@ -609,3 +609,185 @@ def test_lab_report_conversion_preserves_source_schema(contracts, source_schema)
     document = lab_report_doc(payload)
     assert document["report"]["schema"] == source_schema
     assert contracts.errors("runtime-lab-report", document) == []
+
+def test_request_detail_projects_direct_pod_and_gateway_disconnect_without_native_receipts(contracts):
+    request_id = "a" * 32
+    pod = {
+        "namespace": "serving",
+        "pod_name": "engine-6f7",
+        "pod_uid": "23af4955-f91c-47a4-bbb1-8c351b5e0a0d",
+        "node": "worker-2",
+        "source": "direct_pod",
+    }
+    raw = {
+        "request_id": request_id,
+        "backend_kind": "sglang",
+        "gateway_records": [
+            {"phase": "final", "request_id": request_id, "delivery": {"attempted": True, "backend_pod": pod}}
+        ],
+        "termination_observation": {
+            "gateway_outcome": "client_disconnected",
+            "client_disconnect": "observed",
+            "engine_termination": "unconfirmed",
+            "worker_gpu_release": "unconfirmed",
+            "evidence_kind": None,
+            "projection_sha256": None,
+        },
+        "tetragon_attribution": {
+            "state": "unknown",
+            "entries": [],
+            "gateway_window": "read",
+            "observation_window": "read",
+            "truncated": False,
+            "reasons": ["clock_sample_missing"],
+            "coverage": {
+                "observation": {
+                    "state": "unavailable",
+                    "read": {"file_state": "missing", "file_bytes": None, "read_start_offset": None, "read_end_offset": None},
+                    "retained_time_range": {"earliest_at": None, "latest_at": None},
+                    "journal_order": "unknown",
+                    "continuity": "unverified",
+                    "reasons": ["sensor_continuity_unverified", "journal_missing"],
+                },
+            },
+        },
+    }
+    raw["tetragon_attribution"]["coverage"]["gateway"] = {
+        **raw["tetragon_attribution"]["coverage"]["observation"],
+        "state": "incomplete",
+        "read": {"file_state": "read", "file_bytes": 512, "read_start_offset": 0, "read_end_offset": 512},
+        "reasons": ["gateway_journal_continuity_unverified"],
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["delivery"]["backend_pod"] == pod
+    assert result["tetragon_attribution"] == raw["tetragon_attribution"]
+    assert result["engine_receipts"]["count"] == 0
+    assert result["termination_observation"] == raw["termination_observation"]
+
+    raw["gateway_records"][0]["delivery"]["attempted"] = False
+    assert "backend_pod" not in request_detail_doc(raw)["delivery"]
+
+
+def test_request_detail_passes_agent_audit_and_priority_fields(contracts) -> None:
+    request_id = "f" * 32
+    tools = {"names": ["get_order"], "count": 1, "definition_bytes": 180, "tool_choice": "named"}
+    structured = {"sha256": "a" * 64, "bytes": 96, "depth": 2, "properties": 3, "mode": "limits"}
+    priority = {
+        "value": 105,
+        "service_class": "standard",
+        "class_base": 100,
+        "usage_penalty": 5,
+        "aging_bonus": 0,
+        "waited_ms": 12.5,
+    }
+    resp_tools = {"names": ["get_order", "cancel_order"], "unallowed_names": ["cancel_order"], "unallowed_detected": True}
+    raw = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {
+                    "model": "demo-model",
+                    "max_tokens": 64,
+                    "tools": tools,
+                    "structured_output": structured,
+                    "priority": priority,
+                },
+                "delivery": {
+                    "attempted": True,
+                    "response_tool_calls": resp_tools,
+                },
+            }
+        ],
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["request"]["tools"] == tools
+    assert result["request"]["structured_output"] == structured
+    assert result["request"]["priority"] == priority
+    assert result["delivery"]["response_tool_calls"] == resp_tools
+
+    # Legacy record without any of the new audit fields still passes schema contract.
+    legacy = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [{"phase": "final", "request_id": request_id, "request": {"model": "demo-model"}, "delivery": {"attempted": True}}],
+    }
+    legacy_result = request_detail_doc(legacy)
+    assert contracts.errors("runtime-request-detail", legacy_result) == []
+    assert "tools" not in legacy_result["request"]
+    assert "structured_output" not in legacy_result["request"]
+    assert "priority" not in legacy_result["request"]
+    assert "response_tool_calls" not in legacy_result["delivery"]
+
+
+def test_request_detail_passes_phase3_agent_audit_fields_and_legacy_compat(contracts) -> None:
+    request_id = "e" * 32
+    tool_messages = {
+        "count": 2,
+        "items": [
+            {"bytes": 18, "sha256": "1" * 64},
+            {"bytes": 42, "sha256": "2" * 64},
+        ],
+    }
+    tool_call_markers = {
+        "detected": True,
+        "parser": "hermes",
+        "matched_markers": ["<tool_call>"],
+    }
+    resp_tools = {
+        "names": ["get_order"],
+        "unallowed_names": [],
+        "unallowed_detected": False,
+        "calls": [
+            {"name": "get_order", "arguments_bytes": 20, "arguments_sha256": "3" * 64},
+        ],
+    }
+    raw = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {
+                    "model": "demo-model",
+                    "max_tokens": 64,
+                    "tool_messages": tool_messages,
+                    "tool_call_markers": tool_call_markers,
+                },
+                "delivery": {
+                    "attempted": True,
+                    "response_tool_calls": resp_tools,
+                },
+            }
+        ],
+    }
+    result = request_detail_doc(raw)
+    assert contracts.errors("runtime-request-detail", result) == []
+    assert result["request"]["tool_messages"] == tool_messages
+    assert result["request"]["tool_call_markers"] == tool_call_markers
+    assert result["delivery"]["response_tool_calls"] == resp_tools
+
+    # Legacy record with old response_tool_calls (no calls) and without tool_messages/tool_call_markers
+    legacy_resp = {"names": ["get_order"], "unallowed_names": [], "unallowed_detected": False}
+    legacy = {
+        "request_id": request_id,
+        "evidence_state": "complete",
+        "gateway_records": [
+            {
+                "phase": "final",
+                "request_id": request_id,
+                "request": {"model": "demo-model"},
+                "delivery": {"attempted": True, "response_tool_calls": legacy_resp},
+            }
+        ],
+    }
+    legacy_result = request_detail_doc(legacy)
+    assert contracts.errors("runtime-request-detail", legacy_result) == []
+    assert "tool_messages" not in legacy_result["request"]
+    assert "tool_call_markers" not in legacy_result["request"]
+    assert legacy_result["delivery"]["response_tool_calls"] == legacy_resp

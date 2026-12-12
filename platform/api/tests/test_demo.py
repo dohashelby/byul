@@ -29,5 +29,5 @@ def test_demo_data_is_valid_and_served(tmp_path):
         assert len(c.get("/api/update/results").json()["items"]) == 2
         reval = c.get("/api/update/revalidation").json()
         assert reval["invalid"] == [] and len(reval["items"]) == 4
-        assert c.get("/api/evidence").json()["invalid"] == []
+        assert c.get("/api/evidence").status_code == 403
         assert c.get("/api/meta").json()["example_mode"] is True

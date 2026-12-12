@@ -6,7 +6,61 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any
+import re
+from typing import Any, ClassVar
+
+from serving_runtime.policy.multimodal_opening import MultimodalOpeningPolicy, parse_multimodal_opening
+from serving_runtime.policy.structured_opening import DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS, StructuredOutputPolicy
+from serving_runtime.policy.tool_opening import DEFAULT_AGENT_TOOL_CHOICES, ToolsOpeningPolicy
+
+
+_AGENT_ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+_AGENT_TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SHA256_HEX_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+DEFAULT_CACHE_ISOLATION = "per_principal"
+
+AGENT_MANAGED_REQUEST_FIELDS = frozenset(
+    {"tools", "tool_choice", "parallel_tool_calls", "response_format", "structured_outputs"}
+)
+
+
+@dataclass(frozen=True)
+class FieldOpeningPolicy:
+    """Effective feature switches with legacy agent denial semantics."""
+
+    tools: ToolsOpeningPolicy = field(default_factory=lambda: ToolsOpeningPolicy(enabled=False))
+    structured_output: StructuredOutputPolicy = field(default_factory=lambda: StructuredOutputPolicy(enabled=False))
+    multimodal: MultimodalOpeningPolicy = field(default_factory=MultimodalOpeningPolicy)
+    legacy_agent: bool = False
+
+    @property
+    def enabled_flags(self) -> dict[str, bool]:
+        return {
+            "tools": self.tools.enabled,
+            "structured_output": self.structured_output.enabled,
+            "multimodal": self.multimodal.enabled,
+        }
+
+    @property
+    def handles_tools(self) -> bool:
+        return self.tools.enabled or self.legacy_agent
+
+    @property
+    def handles_structured_output(self) -> bool:
+        return self.structured_output.enabled or self.legacy_agent
+
+    @property
+    def handles_agent_fields(self) -> bool:
+        return self.handles_tools or self.handles_structured_output
+
+
+def _profile_switches(profile: str) -> FieldOpeningPolicy:
+    if profile == "agent":
+        return FieldOpeningPolicy(ToolsOpeningPolicy(), StructuredOutputPolicy(), legacy_agent=True)
+    if profile == "multimodal":
+        return FieldOpeningPolicy(multimodal=MultimodalOpeningPolicy(enabled=True))
+    return FieldOpeningPolicy()
 
 
 @dataclass(frozen=True)
@@ -35,10 +89,37 @@ class Policy:
     profile: str = "default"
     extra_fields: tuple[ExtraFieldRule, ...] = ()
     max_n: int = 1
-    cache_isolation: str = "off"
+    cache_isolation: str = DEFAULT_CACHE_ISOLATION
+    # Non-dataclass optional field so dataclasses.asdict(Policy) keeps its
+    # 1.0-1.2 contract intact when field_opening is unused.
+    field_opening: ClassVar[FieldOpeningPolicy | None] = None
+
+    @property
+    def feature_switches(self) -> FieldOpeningPolicy:
+        return self.field_opening if self.field_opening is not None else _profile_switches(self.profile)
+
+    @property
+    def is_lab(self) -> bool:
+        return self.profile == "zeroday-lab"
 
     def extra_field_rule(self, name: str) -> ExtraFieldRule | None:
         return next((rule for rule in self.extra_fields if rule.name == name), None)
+
+
+def require_product_gateway_profile(policy: Policy) -> None:
+    if policy.is_lab:
+        raise ValueError("product Gateway bundles do not accept the zeroday-lab profile")
+
+
+def policy_feature_status(policy: Policy | None) -> dict[str, Any]:
+    switches = getattr(policy, "feature_switches", None)
+    if switches is None:
+        return {"feature_switches": None, "tested_combination": False}
+    enabled = switches.enabled_flags
+    tested = tuple(enabled.values()) in {
+        (False, False, False), (True, True, False), (False, False, True),
+    }
+    return {"feature_switches": enabled, "tested_combination": tested and not policy.is_lab}
 
 
 @dataclass(frozen=True)
@@ -79,12 +160,16 @@ _V12_FIELDS = _V11_FIELDS | {
     "max_n",
     "cache_isolation",
 }
+_V13_FIELDS = _V12_FIELDS | {
+    "field_opening",
+}
 _SCHEMA_FIELDS = {
     "runtime-mvp/1.0": _REQUIRED_FIELDS,
     "runtime-mvp/1.1": _V11_FIELDS,
     "runtime-mvp/1.2": _V12_FIELDS,
+    "runtime-mvp/1.3": _V13_FIELDS,
 }
-_PROFILES = {"default", "zeroday-lab"}
+_PROFILES = {"default", "zeroday-lab", "agent", "multimodal"}
 # Fields the Gateway always validates or normalizes itself; a policy may not
 # reopen them as extra fields.
 RESERVED_REQUEST_FIELDS = frozenset({"model", "messages", "max_tokens", "stream", "n", "max_completion_tokens"})
@@ -246,6 +331,221 @@ def _validate_default_extra_fields(rules: tuple[ExtraFieldRule, ...]) -> None:
                 raise ValueError(f"{item_where} requires max_length in profile default")
 
 
+def _parse_tool_call_marker_settings(
+    value: dict[str, Any],
+    defaults: ToolsOpeningPolicy,
+) -> tuple[str, tuple[str, ...] | None]:
+    parser = value.get("tool_call_parser", defaults.tool_call_parser)
+    if not isinstance(parser, str) or _AGENT_TOOL_NAME_PATTERN.fullmatch(parser) is None:
+        raise ValueError("field_opening.tools.tool_call_parser must be a valid parser name")
+    markers = defaults.tool_call_markers
+    if "tool_call_markers" in value and value["tool_call_markers"] is not None:
+        raw_markers = value["tool_call_markers"]
+        if (
+            not isinstance(raw_markers, list)
+            or any(not isinstance(item, str) or not item or len(item) > 128 for item in raw_markers)
+            or len(set(raw_markers)) != len(raw_markers)
+        ):
+            raise ValueError("field_opening.tools.tool_call_markers must be a list of unique non-empty strings")
+        markers = tuple(raw_markers)
+    return parser, markers
+
+
+def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
+    if not isinstance(value, dict):
+        raise ValueError("field_opening.tools must be an object")
+    allowed_keys = {
+        "enabled",
+        "required_role",
+        "allowed_tool_names",
+        "max_tools",
+        "max_tool_definition_bytes",
+        "max_total_definition_bytes",
+        "tool_choice",
+        "parallel_tool_calls",
+        "tool_call_parser",
+        "tool_call_markers",
+    }
+    unknown = sorted(value.keys() - allowed_keys)
+    if unknown:
+        raise ValueError(f"field_opening.tools has unknown key(s): {', '.join(unknown)}")
+    defaults = ToolsOpeningPolicy()
+    enabled = value.get("enabled", defaults.enabled)
+    if not isinstance(enabled, bool):
+        raise ValueError("field_opening.tools.enabled must be a boolean")
+    required_role = value.get("required_role", defaults.required_role)
+    if not isinstance(required_role, str) or _AGENT_ROLE_PATTERN.fullmatch(required_role) is None:
+        raise ValueError("field_opening.tools.required_role must be a valid role name")
+    allowed_tool_names: tuple[str, ...] | None = defaults.allowed_tool_names
+    if "allowed_tool_names" in value and value["allowed_tool_names"] is not None:
+        raw_names = value["allowed_tool_names"]
+        if (
+            not isinstance(raw_names, list)
+            or any(not isinstance(item, str) or _AGENT_TOOL_NAME_PATTERN.fullmatch(item) is None for item in raw_names)
+            or len(set(raw_names)) != len(raw_names)
+        ):
+            raise ValueError("field_opening.tools.allowed_tool_names must be a list of unique valid tool names")
+        allowed_tool_names = tuple(raw_names)
+    max_tools = value.get("max_tools", defaults.max_tools)
+    max_tool_def = value.get("max_tool_definition_bytes", defaults.max_tool_definition_bytes)
+    max_total_def = value.get("max_total_definition_bytes", defaults.max_total_definition_bytes)
+    for name, number in (
+        ("max_tools", max_tools),
+        ("max_tool_definition_bytes", max_tool_def),
+        ("max_total_definition_bytes", max_total_def),
+    ):
+        if not _is_positive_integer(number):
+            raise ValueError(f"field_opening.tools.{name} must be a positive integer")
+    if max_tool_def > max_total_def:
+        raise ValueError("field_opening.tools.max_tool_definition_bytes must not exceed max_total_definition_bytes")
+    raw_choice = value.get("tool_choice", list(defaults.tool_choice))
+    if (
+        not isinstance(raw_choice, list)
+        or not raw_choice
+        or any(not isinstance(item, str) or item not in DEFAULT_AGENT_TOOL_CHOICES for item in raw_choice)
+        or len(set(raw_choice)) != len(raw_choice)
+    ):
+        raise ValueError("field_opening.tools.tool_choice must be a non-empty list of unique supported modes")
+    parallel_tool_calls = value.get("parallel_tool_calls", defaults.parallel_tool_calls)
+    if not isinstance(parallel_tool_calls, bool):
+        raise ValueError("field_opening.tools.parallel_tool_calls must be a boolean")
+    tool_call_parser, tool_call_markers = _parse_tool_call_marker_settings(value, defaults)
+    return ToolsOpeningPolicy(
+        enabled=enabled,
+        required_role=required_role,
+        allowed_tool_names=allowed_tool_names,
+        max_tools=max_tools,
+        max_tool_definition_bytes=max_tool_def,
+        max_total_definition_bytes=max_total_def,
+        tool_choice=tuple(raw_choice),
+        parallel_tool_calls=parallel_tool_calls,
+        tool_call_parser=tool_call_parser,
+        tool_call_markers=tool_call_markers,
+    )
+
+
+def _parse_structured_limits(
+    limits: object,
+    defaults: StructuredOutputPolicy,
+) -> tuple[int, int, int, int, tuple[str, ...]]:
+    if not isinstance(limits, dict):
+        raise ValueError("field_opening.structured_output.limits must be an object")
+    limit_keys = {"max_schema_bytes", "max_depth", "max_properties", "max_enum_items", "allowed_keywords"}
+    unknown_limits = sorted(limits.keys() - limit_keys)
+    if unknown_limits:
+        raise ValueError(
+            f"field_opening.structured_output.limits has unknown key(s): {', '.join(unknown_limits)}"
+        )
+    max_schema_bytes = limits.get("max_schema_bytes", defaults.max_schema_bytes)
+    max_depth = limits.get("max_depth", defaults.max_depth)
+    max_properties = limits.get("max_properties", defaults.max_properties)
+    max_enum_items = limits.get("max_enum_items", defaults.max_enum_items)
+    for name, number in (
+        ("max_schema_bytes", max_schema_bytes),
+        ("max_depth", max_depth),
+        ("max_properties", max_properties),
+        ("max_enum_items", max_enum_items),
+    ):
+        if not _is_positive_integer(number):
+            raise ValueError(f"field_opening.structured_output.limits.{name} must be a positive integer")
+    allowed_keywords = defaults.allowed_keywords
+    if "allowed_keywords" in limits:
+        raw_kw = limits["allowed_keywords"]
+        if (
+            not isinstance(raw_kw, list)
+            or not raw_kw
+            or any(not _is_nonempty_string(item) for item in raw_kw)
+            or len(set(raw_kw)) != len(raw_kw)
+        ):
+            raise ValueError(
+                "field_opening.structured_output.limits.allowed_keywords must be a non-empty list of unique strings"
+            )
+        unsupported_kw = sorted(set(raw_kw) - set(DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS))
+        if unsupported_kw:
+            raise ValueError(
+                "field_opening.structured_output.limits.allowed_keywords contains unsupported keyword(s): "
+                + ", ".join(unsupported_kw)
+            )
+        allowed_keywords = tuple(raw_kw)
+    return max_schema_bytes, max_depth, max_properties, max_enum_items, allowed_keywords
+
+
+def _parse_structured_output(value: object) -> StructuredOutputPolicy:
+    if not isinstance(value, dict):
+        raise ValueError("field_opening.structured_output must be an object")
+    allowed_keys = {"enabled", "required_role", "mode", "limits", "registered_sha256"}
+    unknown = sorted(value.keys() - allowed_keys)
+    if unknown:
+        raise ValueError(f"field_opening.structured_output has unknown key(s): {', '.join(unknown)}")
+    defaults = StructuredOutputPolicy()
+    enabled = value.get("enabled", defaults.enabled)
+    if not isinstance(enabled, bool):
+        raise ValueError("field_opening.structured_output.enabled must be a boolean")
+    required_role = value.get("required_role", defaults.required_role)
+    if not isinstance(required_role, str) or _AGENT_ROLE_PATTERN.fullmatch(required_role) is None:
+        raise ValueError("field_opening.structured_output.required_role must be a valid role name")
+    mode = value.get("mode", defaults.mode)
+    if mode not in {"limits", "registered"}:
+        raise ValueError("field_opening.structured_output.mode must be limits or registered")
+
+    if "limits" in value:
+        max_schema_bytes, max_depth, max_properties, max_enum_items, allowed_keywords = _parse_structured_limits(
+            value["limits"], defaults
+        )
+    else:
+        max_schema_bytes = defaults.max_schema_bytes
+        max_depth = defaults.max_depth
+        max_properties = defaults.max_properties
+        max_enum_items = defaults.max_enum_items
+        allowed_keywords = defaults.allowed_keywords
+
+    registered_sha256: tuple[str, ...] = ()
+    if "registered_sha256" in value:
+        raw_hashes = value["registered_sha256"]
+        if (
+            not isinstance(raw_hashes, list)
+            or any(not isinstance(item, str) or _SHA256_HEX_PATTERN.fullmatch(item) is None for item in raw_hashes)
+            or len(set(raw_hashes)) != len(raw_hashes)
+        ):
+            raise ValueError(
+                "field_opening.structured_output.registered_sha256 must be a list of unique 64-char hex digests"
+            )
+        registered_sha256 = tuple(raw_hashes)
+
+    return StructuredOutputPolicy(
+        enabled=enabled,
+        required_role=required_role,
+        mode=mode,
+        max_schema_bytes=max_schema_bytes,
+        max_depth=max_depth,
+        max_properties=max_properties,
+        max_enum_items=max_enum_items,
+        allowed_keywords=allowed_keywords,
+        registered_sha256=registered_sha256,
+    )
+
+
+def _parse_field_opening(value: object, profile: str) -> FieldOpeningPolicy:
+    if not isinstance(value, dict):
+        raise ValueError("field_opening must be an object")
+    unknown = sorted(value.keys() - {"tools", "structured_output", "multimodal"})
+    if unknown:
+        raise ValueError(f"field_opening has unknown key(s): {', '.join(unknown)}")
+    if profile == "zeroday-lab":
+        raise ValueError("field_opening is unavailable in profile zeroday-lab")
+    if profile != "agent" and any(not isinstance(config, dict) or "enabled" not in config for config in value.values()):
+        raise ValueError("field_opening requires profile agent or explicit enabled flags")
+    defaults = _profile_switches(profile)
+    tools = _parse_tools_opening(value["tools"]) if "tools" in value else defaults.tools
+    structured = (
+        _parse_structured_output(value["structured_output"])
+        if "structured_output" in value
+        else defaults.structured_output
+    )
+    multimodal = parse_multimodal_opening(value["multimodal"]) if "multimodal" in value else defaults.multimodal
+    return FieldOpeningPolicy(tools, structured, multimodal, defaults.legacy_agent)
+
+
 def parse_policy_time(value: str) -> datetime:
     """Parse a policy timestamp, requiring an explicit UTC offset."""
 
@@ -271,6 +571,12 @@ def load_policy(path: str | Path) -> PolicyState:
     except (OSError, ValueError) as error:
         return _error(path_text, loaded_at, "POLICY_READ_ERROR", f"could not read policy: {error}")
 
+    return parse_policy_bytes(raw, path_text, loaded_at=loaded_at)
+
+
+def parse_policy_bytes(raw: bytes, path_text: str, *, loaded_at: str | None = None) -> PolicyState:
+    """Validate bytes from a policy file or a verified bundle snapshot."""
+    loaded_at = loaded_at or _utc_now()
     digest = hashlib.sha256(raw).hexdigest()
     try:
         text = raw.decode("utf-8")
@@ -347,7 +653,7 @@ def load_policy(path: str | Path) -> PolicyState:
             digest,
         )
 
-    if schema_version in {"runtime-mvp/1.1", "runtime-mvp/1.2"}:
+    if schema_version in {"runtime-mvp/1.1", "runtime-mvp/1.2", "runtime-mvp/1.3"}:
         for name in ("valid_from", "valid_until"):
             value = document.get(name)
             if value is None:
@@ -402,17 +708,18 @@ def load_policy(path: str | Path) -> PolicyState:
     extra_fields: tuple[ExtraFieldRule, ...] = ()
     max_n = 1
     cache_isolation = "off"
-    if schema_version == "runtime-mvp/1.2":
+    field_opening: FieldOpeningPolicy | None = None
+    if schema_version in {"runtime-mvp/1.2", "runtime-mvp/1.3"}:
         profile = document.get("profile", "default")
         if not isinstance(profile, str) or profile not in _PROFILES:
             return _error(
                 path_text,
                 loaded_at,
                 "INVALID_POLICY",
-                "profile must be default or zeroday-lab",
+                "profile must be default, zeroday-lab, agent, or multimodal",
                 digest,
             )
-        cache_isolation = document.get("cache_isolation", "off")
+        cache_isolation = document.get("cache_isolation", DEFAULT_CACHE_ISOLATION)
         if not isinstance(cache_isolation, str) or cache_isolation not in {"off", "per_principal"}:
             return _error(
                 path_text,
@@ -421,13 +728,24 @@ def load_policy(path: str | Path) -> PolicyState:
                 "cache_isolation must be off or per_principal",
                 digest,
             )
+        if "field_opening" in document or profile in {"agent", "multimodal"}:
+            try:
+                field_opening = _parse_field_opening(document.get("field_opening", {}), profile)
+            except ValueError as error:
+                return _error(path_text, loaded_at, "INVALID_POLICY", str(error), digest)
         if "extra_fields" in document:
             try:
                 extra_fields = _parse_extra_fields(document["extra_fields"])
                 if cache_isolation == "per_principal" and any(rule.name == "cache_salt" for rule in extra_fields):
                     raise ValueError("extra_fields.cache_salt conflicts with per_principal cache isolation")
-                if profile == "default":
+                if profile != "zeroday-lab":
                     _validate_default_extra_fields(extra_fields)
+                if field_opening is not None and field_opening.handles_agent_fields:
+                    conflict = sorted(rule.name for rule in extra_fields if rule.name in AGENT_MANAGED_REQUEST_FIELDS)
+                    if conflict:
+                        raise ValueError(
+                            f"extra_fields cannot override agent-managed field(s): {', '.join(conflict)}"
+                        )
             except ValueError as error:
                 return _error(path_text, loaded_at, "INVALID_POLICY", str(error), digest)
         if "max_n" in document:
@@ -441,7 +759,7 @@ def load_policy(path: str | Path) -> PolicyState:
                     digest,
                 )
             if max_n > 1 and profile != "zeroday-lab":
-                # The default profile keeps the D-09 LAB value n=1.
+                # The default and agent profiles keep the D-09 LAB value n=1.
                 return _error(
                     path_text,
                     loaded_at,
@@ -468,4 +786,6 @@ def load_policy(path: str | Path) -> PolicyState:
         max_n=max_n,
         cache_isolation=cache_isolation,
     )
+    if field_opening is not None:
+        object.__setattr__(policy, "field_opening", field_opening)
     return PolicyState(True, policy, path_text, digest, loaded_at, None, None, raw)

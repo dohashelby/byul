@@ -1,21 +1,23 @@
+import { EvidenceBadge } from "./ui/Panels";
+import runtimeUi from "./ui/runtime-ui.module.css";
 // runtime 화면 공용 부품. 삭제된 runtime 대시보드(static/app.js)의 같은 이름 함수들을 옮겼다.
 import { Link, useSearchParams } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { Collector } from "../../api/types";
 import { Badge } from "../../components/Badges";
-import { COLLECTOR_STATE, stateTone } from "../../lib/labels";
+import { COLLECTOR_STATE } from "../../lib/labels";
 import { formatLocal } from "../../lib/time";
 import { carry } from "../../lib/url";
+import { runtimeStateBadge } from "./presentation";
 import r from "./runtime.module.css";
 
-/** runtime stateCell: 상태 값을 그대로 보여주는 배지(색은 runtime 규칙). */
 export function StateBadge({ value }: { value: string | null | undefined }) {
-  if (value == null) return <span className="muted">–</span>;
-  return (
-    <Badge tone={stateTone(value)} title={value}>
-      {value}
-    </Badge>
-  );
+  const [text, tone] = runtimeStateBadge(value);
+  const known: Record<string, string> = { passed: "통과", failed: "실패", not_run: "실행 안 됨", not_configured: "설정 안 됨", never: "미수집", running: "수집 중", skipped: "생략" };
+  return <EvidenceBadge title={value ?? undefined} variant={value === "ok" || value === "passed" ? "healthy"
+    : tone === "error" || value === "failed" ? "error" : tone === "detected" ? "attention" : tone === "unknown" ? "unknown" : "allowed"}>
+    {value && known[value] || (text === value && /[a-z]+_[a-z_]+/i.test(text) ? "상태 확인" : text)}
+  </EvidenceBadge>;
 }
 
 /** runtime scopeBadges: 환경·실행 배지. 과거 기록에 없으면 미기록. */
@@ -34,9 +36,9 @@ export function ScopeBadges({ environment, runId }: { environment: string | null
 
 /** runtime observationBadge: 합성·실제·미확인. */
 export function ObservationOriginBadge({ origin }: { origin: string | null | undefined }) {
-  if (origin === "synthetic") return <Badge tone="warn">합성</Badge>;
-  if (origin === "real") return <Badge tone="neutral">실제</Badge>;
-  return <Badge tone="muted">{origin ?? "미확인"}</Badge>;
+  if (origin === "synthetic" || origin === "mock") return <EvidenceBadge variant="example">예시</EvidenceBadge>;
+  if (origin === "real") return <EvidenceBadge variant="allowed">실측</EvidenceBadge>;
+  return origin ? <EvidenceBadge variant="unknown">출처 확인 안 됨</EvidenceBadge> : null;
 }
 
 export function formatTime(iso: string | null | undefined): string {
@@ -60,8 +62,8 @@ export function Subtabs({ tabs }: { tabs: { to: string; label: string; count?: n
 
 export function TableCard({ title, extra, children, empty }: { title?: ReactNode; extra?: ReactNode; children: ReactNode; empty?: ReactNode }) {
   return (
-    <article className={`card ${r.tableCard}`}>
-      {title && <h3>{title}</h3>}
+    <article className={`${runtimeUi.panel} ${runtimeUi.legacyPanel} ${r.tableCard}`}>
+      {title && <header className={runtimeUi.panelHead}><h3>{title}</h3></header>}
       {extra && <div className={r.pad}>{extra}</div>}
       {children}
       {empty}

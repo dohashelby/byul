@@ -1,0 +1,12 @@
+# Add to the Environment A engine handoff, alongside the product audit patch.
+# The Gateway-only gpu-lab-split-full root does not own the engine Deployment.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: serving-engine
+      namespace: serving-lab
+    path: lab-wheel.patch.yaml

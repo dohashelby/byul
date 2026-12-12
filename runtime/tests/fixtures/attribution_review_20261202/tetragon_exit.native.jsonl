@@ -1,0 +1,3 @@
+{"process_exit":{"process":{"exec_id":"opaque-exec-id","pid":4310,"tid":4312,"binary":"/usr/bin/python3","arguments":"not-for-observations","pod":{"namespace":"serving","name":"engine-1","uid":"fixture-pod-uid"}},"status":42},"node_name":"worker-1","time":"2026-12-02T08:00:00.123456789Z"}
+{"process_exit":{"process":{"pid":4310,"binary":"/usr/bin/python3","pod":{"namespace":"serving","name":"engine-1"}},"signal":"SIGTERM"},"node_name":"worker-1","time":"2026-12-02T08:00:01Z"}
+{"process_exit":{"process":{"pid":4310}},"node_name":"worker-1","time":"2026-12-02T08:00:02Z"}

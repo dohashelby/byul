@@ -19,12 +19,12 @@ export type RuntimeProblems = {
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
 
-export function useRuntimeProblems(): RuntimeProblems | null {
+export function useRuntimeProblems(fetchEvents = true): RuntimeProblems | null {
   const status = useRuntimeStatus().data?.item;
   const summary = useRequestSummary().data;
   const reval = useRevalidation().data;
   const lab = useLabReport().data?.item;
-  const events = useRuntimeEvents().data?.items;
+  const events = useRuntimeEvents(fetchEvents).data?.items;
   if (!status || !summary) return null;
 
   const requests = summary.counts.error;
@@ -43,7 +43,7 @@ export function useRuntimeProblems(): RuntimeProblems | null {
   }).length;
   const cilium = status.collectors.find((c) => c.source === "cilium_policy");
   const ciliumProblem = cilium && cilium.state !== "ok" ? 1 : 0;
-  const ciliumCount = cilium?.detail?.kind === "cilium_policy" ? cilium.detail.policies.length : 0;
+  const ciliumCount = cilium?.detail?.kind === "cilium_policy" ? (cilium.detail.policies?.length ?? 0) : 0;
   const failedCases = lab?.report ? lab.report.cases.filter((c) => c.status === "failed").length : 0;
   const labProblem = failedCases + (lab && !["ok", "not_configured"].includes(lab.state) ? 1 : 0);
   return {

@@ -1,3 +1,5 @@
+import { beforeEach as roleBeforeEach, afterEach as roleAfterEach } from "vitest";
+import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
@@ -29,3 +31,10 @@ it("예약필드 유사 여러줄 문자열을 텍스트로 표시하고 서버I
   expect(view.container.textContent).toContain("client-label");
   expect(view.container.querySelector("[data-forged]")).toBeNull();
 });
+
+
+roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
+  id: "fixture-exporter", role: "evidence_exporter", default_password: false,
+  must_change: false, password_change_required: false,
+} }));
+roleAfterEach(() => setFixtureRole({ status: "loading" }));

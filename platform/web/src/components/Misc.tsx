@@ -99,12 +99,13 @@ export function Banner({ kind, children }: { kind: "example" | "unofficial"; chi
 }
 
 /** 빈 화면·연결 끊김·스키마 검증 실패·그 밖의 오류를 각각 다른 문구로 보여준다. */
-export function StateView({ kind, detail }: { kind: "empty" | "disconnected" | "unauthorized" | "invalid" | "not_found" | "error" | "loading"; detail?: ReactNode }) {
+export function StateView({ kind, detail }: { kind: "empty" | "disconnected" | "unauthorized" | "forbidden" | "invalid" | "not_found" | "error" | "loading"; detail?: ReactNode }) {
   const text: Record<typeof kind, [string, string]> = {
     loading: ["불러오는 중", ""],
     empty: ["데이터 없음", "선택 기간·필터에 해당하는 항목이 없습니다."],
     disconnected: ["런타임 연결 단절", "런타임 조회 API 연결 상태와 RUNTIME_BASE_URL을 확인하세요."],
     unauthorized: ["런타임 인증 거부", "조회 토큰이 거부됐습니다. RUNTIME_VIEWER_TOKEN을 확인하세요."],
+    forbidden: ["권한 없음", "현재 계정으로 이 자료에 접근할 수 없습니다."],
     invalid: ["형식 오류", "수신 자료의 계약 스키마 검증 실패. 원본을 확인하세요."],
     not_found: ["항목 미발견", "해당 항목의 조회 결과가 없습니다."],
     error: ["API 오류", "플랫폼 API 요청 실패. 연결 상태를 확인하세요."],

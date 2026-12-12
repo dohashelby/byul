@@ -39,6 +39,7 @@ def run(
     close_after_reads=32,
     interval_ms=1,
     close_mode="semantic",
+    exporter=None,
 ):
     if type(timeout) not in (int, float) or not 0 < timeout <= 30 or delay_ms not in (0, 250):
         raise ValueError("bounded timing required")
@@ -161,7 +162,7 @@ def run(
             "security_verdict": None,
         }
     a, b = rows_a[0], rows_b[0]
-    raw = [record_for(base, (row.get("response_headers") or {}).get("x-request-id"), viewer, timeout) for row in (a, b)]
+    raw = [record_for(base, (row.get("response_headers") or {}).get("x-request-id"), exporter, timeout) for row in (a, b)]
     result = assess_separation(a, b, marker_a, marker_b, *raw, expected_scope=expected)
     result["id"] = "REQ012-SSE-BOUNDED"
     result["facts"].update(
@@ -212,6 +213,7 @@ def main():
     out = Path(a.out).absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     try:
+        exporter = os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN")
         result = run(
             a.gateway,
             a.model,
@@ -223,8 +225,11 @@ def main():
             close_after_reads=a.close_after_reads,
             interval_ms=a.interval_ms,
             close_mode=a.close_mode,
+            exporter=exporter,
         )
         raw = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode()
+        if exporter and exporter.encode() in raw:
+            raise ValueError("exporter credential present in result")
         fd = os.open(out / "helper.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(raw)

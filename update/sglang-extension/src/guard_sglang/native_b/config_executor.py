@@ -22,9 +22,18 @@ class ConfigUseReplayExecutor:
     def __init__(self,**original_inputs):
         required={'receipt_raw','receipt_sha256','envelope_raw','envelope_sha256','approved_raw','approved_sha256',
             'reader_template','asset_inventory_template','environment_ref','target_sha256','binding_sha256','capture_attempt_sha256'}
-        if not required<=set(original_inputs) or set(original_inputs)-required-{'stage_bundle','decision_policy','decision_source_bundle'}:
+        optional={'stage_bundle','decision_policy','decision_source_bundle','changed_bundle',
+            'official_run_selection_raw','official_run_selection_sha256','approval_authentication_raw',
+            'approval_authentication_sha256','approval_authentication_key'}
+        if not required<=set(original_inputs) or set(original_inputs)-required-optional:
             raise ValueError('SGLANG_CONFIG_REPLAY_EXECUTOR_INPUT_UNVERIFIED')
         self.inputs=deepcopy(original_inputs)
+        for name in ('official_run_selection','approval_authentication'):
+            raw,hashed=self.inputs.get(name+'_raw'),self.inputs.get(name+'_sha256')
+            if (raw is None)!=(hashed is None):
+                raise ValueError('SGLANG_CONFIG_REPLAY_EXECUTOR_INPUT_UNVERIFIED')
+        if self.inputs.get('approval_authentication_raw') is not None and type(self.inputs.get('approval_authentication_key')) is not bytes:
+            raise ValueError('SGLANG_CONFIG_REPLAY_EXECUTOR_INPUT_UNVERIFIED')
 
     def prepare(self,check,env,values):
         if (check.id!='SUP-05' or check.executor!=self.name or check.policy_params or env.engine.name!='sglang'
@@ -40,6 +49,12 @@ class ConfigUseReplayExecutor:
         originals={name:self.inputs[name] for name in ('receipt_raw','envelope_raw','approved_raw','reader_template','asset_inventory_template')}
         if self.inputs.get('stage_bundle'):
             originals.update({'stage_'+key:self.inputs['stage_bundle'][key] for key in ('receipt_raw','envelope_raw')})
+        if self.inputs.get('changed_bundle'):
+            originals.update({'changed_'+key:self.inputs['changed_bundle'][key] for key in ('receipt_raw','envelope_raw')})
+        if self.inputs.get('official_run_selection_raw') is not None:
+            originals['official_run_selection_raw']=self.inputs['official_run_selection_raw']
+        if self.inputs.get('approval_authentication_raw') is not None:
+            originals['approval_authentication_raw']=self.inputs['approval_authentication_raw']
         if self.inputs.get('decision_policy') is not None:originals['decision_policy']=canonical_json(self.inputs['decision_policy'])
         if self.inputs.get('decision_source_bundle') is not None:
             from .config_approval_originals import config_approval_original_payloads

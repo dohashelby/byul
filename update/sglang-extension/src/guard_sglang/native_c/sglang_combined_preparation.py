@@ -258,11 +258,13 @@ def _receipt(version, assets, profiler_receipt, identities, log_receipt=None, in
         receipt['sup12_native_monitor_requested'] = True
     if include_reader_task_result_monitor:
         receipt['sup12_task_result_monitor_requested'] = True
+    if profiler_receipt.get('session_identity_requested') is True:
+        receipt['profiler_session_identity_integrated'] = True
     return receipt
 
 
-def candidate_session(version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
-    if any(type(v) is not bool for v in (include_log_integrity, include_initialization, include_usage_network, include_model_selection, include_input_path, include_request_flow, include_scheduler_flow, include_cuda_graph, include_stored_responses, include_audit_auth, include_supply, include_supply_consumption)):
+def candidate_session(version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_profiler_session_identity=False, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
+    if any(type(v) is not bool for v in (include_log_integrity, include_initialization, include_usage_network, include_model_selection, include_input_path, include_request_flow, include_scheduler_flow, include_cuda_graph, include_stored_responses, include_audit_auth, include_supply, include_supply_consumption, include_profiler_session_identity)):
         raise ValueError('SGLANG_COMBINED_LOG_SELECTION_INVALID')
     if type(include_reader_task_result_monitor) is not bool or (
             include_reader_task_result_monitor and include_reader_native_monitor is not True):
@@ -273,7 +275,8 @@ def candidate_session(version, *, include_log_integrity=False, include_initializ
         raise ValueError('SGLANG_COMBINED_SCHEDULER_REQUIRES_REQUEST_FLOW')
     if initialization_delay is not None and not include_initialization:
         raise ValueError('SGLANG_COMBINED_INITIALIZATION_DELAY_SCOPE_INVALID')
-    _, profiled = profiler.candidate_session(version)
+    _, profiled = profiler.candidate_session(version,
+        session_identity=include_profiler_session_identity)
     private, identities = {}, {}
     for slot in SLOTS:
         _, files, identities[slot] = identity.candidate_session(version, slot=slot, include_flow=include_request_flow, include_scheduler=include_scheduler_flow)
@@ -375,7 +378,7 @@ def asset_inventory_profile(receipt):
     return {'reader': {'inventory_script': reader, 'inventory_script_sha256': sha256_hex(reader.encode())}, 'assess': assess}
 
 
-def write_session(path, version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
+def write_session(path, version, *, include_log_integrity=False, include_initialization=False, initialization_delay=None, include_usage_network=False, include_model_selection=False, include_input_path=False, include_request_flow=False, include_scheduler_flow=False, include_cuda_graph=False, include_stored_responses=False, include_audit_auth=False, include_supply=False, include_supply_consumption=True, include_profiler_session_identity=False, include_reader_native_monitor=False, include_reader_task_result_monitor=False):
     """New owned Linux directory only; no existing file replacement or key echo."""
     if os.name != 'posix' or not hasattr(os, 'geteuid'):
         raise ValueError('SGLANG_COMBINED_PRIVATE_LINUX_OUTPUT_REQUIRED')
@@ -386,6 +389,7 @@ def write_session(path, version, *, include_log_integrity=False, include_initial
         include_initialization=include_initialization, initialization_delay=initialization_delay,
         include_usage_network=include_usage_network, include_model_selection=include_model_selection, include_input_path=include_input_path, include_request_flow=include_request_flow, include_scheduler_flow=include_scheduler_flow, include_cuda_graph=include_cuda_graph, include_stored_responses=include_stored_responses, include_audit_auth=include_audit_auth, include_supply=include_supply,
         include_supply_consumption=include_supply_consumption,
+        include_profiler_session_identity=include_profiler_session_identity,
         include_reader_native_monitor=include_reader_native_monitor,
         include_reader_task_result_monitor=include_reader_task_result_monitor)
     directory = parent = None

@@ -52,7 +52,7 @@ export function nativeTermination(requestId: string, receipts: unknown, backendK
       const rows = list(n.scope_status).map(obj).filter(r => r.scope === scope);
       const row = rows[0] ?? {}, elapsed = number(row.completion_elapsed_ns);
       const violated = valid && failures.some(v => v.scope === scope);
-      const confirmed = valid && rows.length === 1 && row.required === true && row.evidence_complete === true
+      const confirmed = valid && required.includes(scope) && rows.length === 1 && row.required === true && row.evidence_complete === true
         && row.termination_verified === true && elapsed !== null && elapsed / 1e6 <= deadline!;
       return { scope, label, verdict: (violated ? "위반" : confirmed ? "확인" : "미확인") as NativeVerdict, elapsedMs: !bound || elapsed === null ? null : elapsed / 1e6 };
     });
@@ -71,4 +71,11 @@ export function nativeTermination(requestId: string, receipts: unknown, backendK
     const values = parsed.flatMap(p => p.scopes.filter(s => s.scope === row.scope));
     return values.find(s => s.verdict === "위반") ?? values.find(s => s.verdict === "미확인") ?? row;
   }) };
+}
+
+
+export function measuredSchedulerTermination(requestId: string, receipts: unknown, backendKind?: string | null): NativeVerdict {
+  const measured = list(receipts).filter(entry => obj(obj(entry).projection).source_data_origin === "MEASURED");
+  const result = nativeTermination(requestId, measured, backendKind);
+  return result?.scopes.find(row => row.scope === "scheduler_state")?.verdict ?? "미확인";
 }

@@ -106,6 +106,10 @@ class CollectorTests(unittest.TestCase):
             def result(value):
                 return SimpleNamespace(returncode=0, stdout=json.dumps(value) if isinstance(value, dict) else value)
 
+            if "nodes" in command:
+                return result({"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
+            if "pods" in command and "app=serving-engine" in command:
+                return result({"items": [{"metadata": {"name": "engine"}, "spec": {"nodeName": "node"}, "status": {"phase": "Running"}}]})
             if "pods" in command:
                 return result(
                     {
@@ -144,7 +148,8 @@ class CollectorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "state.json"
-            collector = StatusCollector("kind-test", output, Path(directory) / "evidence", runner=run)
+            collector = StatusCollector("kind-test", output, Path(directory) / "evidence", runner=run,
+                                        engine_namespace="serving-lab")
             pending = collector.collect()
             self.assertEqual(pending["state"], "error")
             self.assertFalse(any("list" in command for command in calls))

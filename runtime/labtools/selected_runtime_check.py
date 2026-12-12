@@ -22,7 +22,7 @@ import socket
 import threading
 import time
 from urllib.parse import urlsplit
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPSConnection
 from uuid import uuid4
 
 from typing import NamedTuple, Mapping
@@ -34,10 +34,14 @@ class HTTPResponse(NamedTuple):
     body: bytes
 
 
-from guard.executors.stream_probe import collect
-
 MAX_RESPONSE = 8 * 1024 * 1024
 UUID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def collect(requests, timeout):
+    from guard.executors.stream_probe import collect as collect_streams
+
+    return collect_streams(requests, timeout)
 
 
 def now():
@@ -59,21 +63,25 @@ def origin(value):
     return value.rstrip("/")
 
 
-def request(method, url, *, token=None, body=None, timeout=15, extra_headers=None):
+def request(method, url, *, token=None, body=None, timeout=15, extra_headers=None, allow_https=False):
     """Bound connect, headers and body by one absolute runtime watchdog."""
     from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 
     if not math.isfinite(timeout) or timeout <= 0 or timeout > 60:
         raise ValueError("selected HTTP timeout must be finite and within (0,60]")
     parts = urlsplit(url)
-    if parts.scheme != "http" or not parts.hostname or parts.username or parts.password or parts.fragment:
+    allowed_schemes = {"http", "https"} if allow_https else {"http"}
+    if parts.scheme not in allowed_schemes or not parts.hostname or parts.username or parts.password or parts.fragment:
         raise ValueError("plain HTTP URL without credentials required")
     headers = {"Content-Type": "application/json", "Connection": "close"}
     if token:
         headers["Authorization"] = "Bearer " + token
     if extra_headers:
         headers.update(extra_headers)
-    connection = HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    if parts.scheme == "https":
+        connection = HTTPSConnection(parts.hostname, parts.port or 443, timeout=timeout)
+    else:
+        connection = HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
     deadline = time.monotonic() + timeout
     watch = DeadlineWatchdog(connection, deadline)
     response = None
@@ -280,14 +288,14 @@ def live(
     if rid and viewer_token:
         detail = request("GET", gateway_url + "/api/requests/" + rid, token=viewer_token, timeout=timeout)
         raw = document(detail) if detail.status == 200 else {}
-        finals = [r for r in raw.get("gateway_records", []) if r.get("phase") == "final"]
+        final = raw.get("final_state") or {}
         cases.append(
             fact(
                 "A1-UTF8-RECORD",
-                bool(finals) and finals[-1].get("delivery", {}).get("attempted") is False
+                final.get("result") not in (None, "INCOMPLETE") and final.get("delivery", {}).get("attempted") is False
                 if detail.status == 200
                 else None,
-                {"detail_status": detail.status, "final_count": len(finals)},
+                {"detail_status": detail.status, "final_count": int(final.get("result") not in (None, "INCOMPLETE"))},
                 scope="final journal / no engine delivery",
             )
         )
@@ -472,7 +480,7 @@ def platform_server(runtime_url, viewer):
             raise RuntimeError("isolated platform did not stop")
 
 
-def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
+def retained_fixture_evidence(before, after, deleted, held_requests, held_run, held_request_run=None):
     """Independently compare real rows with the known fixture's exact hold set."""
     from collections import Counter
 
@@ -483,6 +491,7 @@ def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
             for row in rows
             if row.get("request_id") in held_requests
             or row.get("run_id") == held_run
+            or held_request_run is not None and name == "observations.jsonl" and row.get("run_id") == held_request_run
             or name == "gateway_route_rejections.jsonl"
             and (row.get("scope") or {}).get("run_id") == held_run
         ]
@@ -499,7 +508,7 @@ def retained_fixture_evidence(before, after, deleted, held_requests, held_run):
         and all(matched.values())
         and all(deltas.values())
         and all(not corrupt for rows, corrupt in [*before.values(), *after.values()])
-        and observation_holds == {"hubble": 1, "tetragon": 1}
+        and observation_holds["hubble"] == observation_holds["tetragon"] == 1
         and gateway_phases == {"started": 1, "final": 1}
     )
     return valid, {
@@ -545,15 +554,19 @@ def isolated(
     directory = Path(data_dir).expanduser().absolute()
     directory.mkdir(mode=0o700, parents=False, exist_ok=False)
     (directory / "OWNED-SELECTED-RUNTIME-TEST").write_text("synthetic fixture / isolated test stack only\n")
-    inference, viewer = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    inference, viewer, exporter = (secrets.token_urlsafe(32) for _ in range(3))
     auth = {
         "schema_version": "runtime-auth/1.0",
         "auth_ref": "ISOLATED-SYNTHETIC-AUTH",
         "principals": [
             {"principal_id": "isolated-inference", "roles": ["inference"], "token_sha256": token_digest(inference)},
             {"principal_id": "isolated-viewer", "roles": ["viewer"], "token_sha256": token_digest(viewer)},
+            {"principal_id": "isolated-exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter)},
         ],
-        "route_roles": {"POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"]},
+        "route_roles": {
+            "POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"],
+            "GET /api/requests/*/evidence": ["evidence_exporter"],
+        },
     }
     policy = {
         "schema_version": "runtime-mvp/1.0",
@@ -586,6 +599,7 @@ def isolated(
         retention_max_bytes=retention_max_bytes,
         retention_hold_path=str(hold),
         retention_interval_s=0.1,
+        retention_enforce=False,
     )
     engine = MockEngine(port=0).start() if backend == "mock" else None
 
@@ -624,6 +638,7 @@ def isolated(
             record.update(request_id=uuid4().hex, data_origin="synthetic")
             store.append(record)
         held_run = "synthetic-retention-held-" + uuid4().hex
+        unheld_observation_run = "synthetic-observation-unheld-" + uuid4().hex
         route_ids = [uuid4().hex, uuid4().hex]
         route_store = JsonlStore(Path(config.data_dir) / "gateway_route_rejections.jsonl")
         receipt_store = JsonlStore(Path(config.data_dir) / "engine_receipts.jsonl")
@@ -657,16 +672,21 @@ def isolated(
                         "kind": "network_flow" if source == "hubble" else "process_exec",
                         "observed_at": now(),
                         "data_origin": "synthetic",
-                        "run_id": held_run if index == 0 else config.run_id,
+                        "run_id": held_run if index == 0 else unheld_observation_run,
                         "environment": "isolated-acceptance",
                         "event_key": hashlib.sha256(f"{source}/{index}".encode()).hexdigest(),
                     }
                 )
-        from byul_platform.sources.runtime import gateway_event
+        from byul_platform.sources.runtime import record_from_request_summary, gateway_event
+        from byul_platform.viewer_projection import viewer_event
+        from serving_runtime.observation.incident_summary import request_view_summary
+        from serving_runtime.observation.query import QueryService
 
         final_records, final_corrupt = store.read_all()
         expected_events = {
-            "req:" + row["request_id"]: gateway_event(row) for row in final_records if row.get("phase") == "final"
+            "req:" + row["request_id"]: viewer_event(gateway_event(record_from_request_summary(
+                request_view_summary(QueryService._request_view(row["request_id"], [row]))
+            ))) for row in final_records if row.get("phase") == "final"
         }
         if final_corrupt or len(expected_events) != fixture_count:
             raise ValueError("isolated final request fixture is incomplete")
@@ -730,7 +750,15 @@ def isolated(
                 )
             )
             public = platform_url + "/api/runtime/requests/" + ids[0]
-            pre = [request("GET", public + suffix, timeout=timeout).status for suffix in ("", "/evidence")]
+            evidence_url = gateway_url + "/api/requests/" + ids[0] + "/evidence"
+
+            def retention_readback():
+                return [
+                    request("GET", public, timeout=timeout).status,
+                    request("GET", evidence_url, token=exporter, timeout=timeout).status,
+                ]
+
+            pre = retention_readback()
             hold.write_text(json.dumps({"schema": HOLD_SCHEMA, "request_ids": [ids[1]], "run_ids": [held_run]}))
             managed = [Path(config.data_dir) / item.name for item in MANAGED_FILES]
             before_report = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in managed}
@@ -747,7 +775,7 @@ def isolated(
             report = RecordRetention(config.data_dir, **options).run(now=future)
             report_unchanged = before_report == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in managed}
             deleted = RecordRetention(config.data_dir, enforce=True, **options).run(now=future)
-            post = [request("GET", public + suffix, timeout=timeout).status for suffix in ("", "/evidence")]
+            post = retention_readback()
             events = document(request("GET", platform_url + "/api/runtime/events", timeout=timeout))
             held = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             cases.append(
@@ -775,7 +803,7 @@ def isolated(
             )
             remaining = {p.name: JsonlStore(p).read_all() for p in managed}
             actual_holds, hold_facts = retained_fixture_evidence(
-                before_rows, remaining, deleted, {ids[1], route_ids[1]}, held_run
+                before_rows, remaining, deleted, {ids[1], route_ids[1]}, held_run, config.run_id
             )
             all_four = (
                 set(deleted["files"]) == {p.name for p in managed}
@@ -879,29 +907,28 @@ def isolated(
                     "platform_errors": api_ret.get("errors"),
                     "platform_contract_valid": platform_doc.get("invalid") is None,
                 }
-                if (
-                    counts
-                    and counts == api_counts
-                    and raw_last.get("ran_at") == api_last.get("ran_at") == deleted["ran_at"]
-                ):
+                if counts and raw_last.get("ran_at") == deleted["ran_at"] and api_ret.get("mode") == "report_only":
                     break
                 time.sleep(min(0.01, max(0, projection_deadline - time.monotonic())))
             cases.append(
                 fact(
                     "A4-RETENTION-PROJECTION",
                     bool(projection)
-                    and projection["runtime_removed_lines"] == projection["platform_removed_lines"]
-                    and projection["runtime_last_deletion_at"]
-                    == projection["platform_last_deletion_at"]
-                    == deleted["ran_at"]
+                    and projection["runtime_removed_lines"]
+                    == {name: item["removed_lines"] for name, item in deleted["files"].items()}
+                    and projection["runtime_last_deletion_at"] == deleted["ran_at"]
+                    and projection["platform_removed_lines"] == {}
+                    and projection["platform_last_deletion_at"] is None
                     and projection["platform_max_bytes"] == retention_max_bytes
                     and projection["platform_max_age_days"] == retention_age_seconds / 86400
                     and projection["runtime_mode"] == projection["platform_mode"] == "report_only"
-                    and projection["runtime_holds_state"] == projection["platform_holds_state"] == "ok"
-                    and projection["runtime_errors"] == projection["platform_errors"] == []
+                    and projection["runtime_holds_state"] == "ok"
+                    and projection["platform_holds_state"] is None
+                    and projection["runtime_errors"] == []
+                    and projection["platform_errors"] is None
                     and projection["platform_contract_valid"],
                     projection or {},
-                    scope="owned runtime collector to Platform API deletion history and selected limits",
+                    scope="owned runtime deletion history; Platform viewer summary redaction and selected limits",
                 )
             )
             # Reconfigure by restarting only the owned Gateway. Production auth
@@ -909,25 +936,27 @@ def isolated(
             port = gateway.address[1]
             gateway.stop()
             gateway = None
-            auth["principals"][1]["disabled"] = True
+            for principal in auth["principals"][1:]:
+                principal["disabled"] = True
             auth_path.write_text(json.dumps(auth))
             config = replace(config, gateway_port=port)
             gateway = start(config)
             denied_detail = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             denied_list = request("GET", platform_url + "/api/runtime/events", timeout=timeout).status
             denied_evidence = request(
-                "GET", platform_url + "/api/runtime/requests/" + ids[1] + "/evidence", timeout=timeout
+                "GET", gateway_url + "/api/requests/" + ids[1] + "/evidence", token=exporter, timeout=timeout
             ).status
             gateway.stop()
             gateway = None
-            auth["principals"][1]["disabled"] = False
+            for principal in auth["principals"][1:]:
+                principal["disabled"] = False
             auth_path.write_text(json.dumps(auth))
             gateway = start(config)
             recovered = request("GET", platform_url + "/api/runtime/requests/" + ids[1], timeout=timeout).status
             cases.append(
                 fact(
                     "A4-AUTH-FRESH",
-                    [denied_detail, denied_list, denied_evidence, recovered] == [502, 502, 502, 200],
+                    [denied_detail, denied_list, denied_evidence, recovered] == [502, 502, 401, 200],
                     {
                         "disabled_detail": denied_detail,
                         "disabled_list": denied_list,
@@ -1052,6 +1081,7 @@ def main(argv=None):
             if not token:
                 parser.error("inference token environment value is missing")
             if args.mode in ("requests", "separation", "lifecycle"):
+                exporter = os.environ.get("RUNTIME_EVIDENCE_EXPORT_TOKEN")
                 if args.mode == "requests":
                     from labtools.selected_request_checks import request_matrix
 
@@ -1062,12 +1092,14 @@ def main(argv=None):
                         token,
                         os.environ.get(args.viewer_token_env),
                         timeout=args.timeout,
+                        exporter=exporter,
                     )
                 elif args.mode == "separation":
                     from labtools.selected_response_checks import separation
 
                     result = separation(
-                        args.gateway_url, args.model, token, os.environ.get(args.viewer_token_env), timeout=args.timeout
+                        args.gateway_url, args.model, token, os.environ.get(args.viewer_token_env),
+                        timeout=args.timeout, exporter=exporter
                     )
                 else:
                     from labtools.selected_model_checks import model_phase
@@ -1083,9 +1115,10 @@ def main(argv=None):
                         timeout=args.timeout,
                         before_report=args.before_report,
                         backend_config=args.backend_config,
+                        exporter=exporter,
                     )
                 encoded = json.dumps(result)
-                if any(value and value in encoded for value in (token, os.environ.get(args.viewer_token_env))):
+                if any(value and value in encoded for value in (token, os.environ.get(args.viewer_token_env), exporter)):
                     raise ValueError("SELECTED_CREDENTIAL_EXPORT_BLOCKED")
                 result["gpu_execution_verified"] = False
             else:

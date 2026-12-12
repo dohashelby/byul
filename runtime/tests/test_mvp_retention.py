@@ -624,3 +624,16 @@ def test_pr_future_started_request_survives_size_pressure(tmp_path):
     result = RecordRetention(tmp_path, max_bytes=1, enforce=True).run(now=NOW)
     assert store.read_all()[0] == [row]
     assert result["deleted"] is False
+
+
+def test_held_and_in_progress_requests_keep_same_run_observations(tmp_path):
+    gateway = JsonlStore(tmp_path / "gateway_records.jsonl")
+    events = JsonlStore(tmp_path / "observations.jsonl")
+    gateway.append({"phase": "final", "request_id": "held", "recorded_at": iso(10), "run_id": "held-run"})
+    gateway.append({"phase": "started", "request_id": "active", "recorded_at": iso(0), "run_id": "active-run"})
+    for run in ("held-run", "active-run", "other"):
+        events.append({"source": "tetragon", "observed_at": iso(10), "run_id": run})
+    hold = tmp_path / "hold.json"
+    hold.write_text(json.dumps({"schema": HOLD_SCHEMA, "request_ids": ["held"]}))
+    RecordRetention(tmp_path, enforce=True, hold_path=hold).run(now=NOW)
+    assert [row["run_id"] for row in events.read_all()[0]] == ["held-run", "active-run"]

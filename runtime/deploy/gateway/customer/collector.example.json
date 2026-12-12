@@ -1,0 +1,15 @@
+{
+  "python": "/opt/byul/runtime/.venv/bin/python",
+  "runtime_root": "/opt/byul/runtime",
+  "kubeconfig": "/etc/byul/customer-collector.kubeconfig",
+  "context": "customer-context",
+  "namespace": "byul-serving",
+  "engine_selector": "app=serving-engine",
+  "engine_kind": "vllm",
+  "engine_container": "engine",
+  "output_dir": "/srv/serving/observation",
+  "reader_gid": 10010,
+  "identity_poll_seconds": 2,
+  "policies": ["approved-tracing-policy"],
+  "gateway_selector": "app=serving-gateway"
+}

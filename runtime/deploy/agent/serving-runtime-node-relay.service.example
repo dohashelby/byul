@@ -1,0 +1,42 @@
+# Optional, full path only (not installed by install-runtime-node.sh). Control
+# node. Copy to /etc/systemd/system/serving-runtime-node-relay.service after
+# replacing lab-context and ENGINE_NODE_NAME.
+#
+# It pulls the engine-node agent's allow-listed files with `kubectl exec` and
+# writes them where the Gateway reads them, as the Gateway's own user (10000),
+# so the Gateway's file owner check stays as it is. Prepare the five writable
+# folders owned by 10000 (mode 0750) first. The approved asset manifest
+# (verification/approved/asset-manifest.json, the same file the Gateway mounts) is placed
+# by a person, read-only for the relay;
+# the relay sends it to the engine node, which hashes /models against it and
+# returns a report the Gateway checks (--asset-report). Without those two
+# options the model-file check stays off and results must say so. --gpu-state
+# copies the engine node's GPU snapshot as it is; if pulls stop it ages into
+# "stale" at the Gateway, never into zeros. The kubeconfig user needs only get/list on
+# pods and create on pods/exec in the serving namespace. The relay never blocks
+# requests: when a pull fails it stops refreshing the heartbeat and opens a gap.
+# Received data is an untrusted observation; see relay-provenance.jsonl.
+[Unit]
+Description=Serving Runtime engine-node observation relay (optional)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=10000
+Group=10000
+UMask=0027
+Environment=KUBECONFIG=/etc/serving-runtime/kubeconfig
+WorkingDirectory=/opt/byul/runtime
+ExecStart=/opt/byul/runtime/.venv/bin/python -B -m tools.node_observation_relay run --context lab-context --namespace serving-lab --node ENGINE_NODE_NAME --management-dir /srv/serving/runtime/management-access --audit-dir /srv/serving/observation/engine-audit --state-dir /srv/serving/runtime/relay-state --interval 2 --asset-manifest /srv/serving/verification/approved/asset-manifest.json --asset-report /srv/serving/runtime/asset-report/asset-report.json --asset-interval 60 --gpu-state /srv/serving/observation/gpu-status/gpu-state.json --gpu-interval 5
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/serving/runtime/management-access /srv/serving/observation/engine-audit /srv/serving/runtime/relay-state /srv/serving/runtime/asset-report /srv/serving/observation/gpu-status
+ReadOnlyPaths=/srv/serving/verification/approved
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

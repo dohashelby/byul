@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..auth import is_evidence_exporter, reject_server_owned_identity, require_policy_writer
 from ..contracts import canonical_sha256
+from ..bundle_inputs import bundle_input_warnings
 from ..diff import json_diff
 from ..models import (
     EnvironmentRevision,
@@ -20,11 +22,13 @@ from ..models import (
     RevisionList,
     SaveRejected,
 )
-from ..models import EnvironmentDoc, PolicyDoc
+from ..models import EnvironmentDoc, PolicyDraftDoc
 from ..input_models import InputCatalog, PolicyInputRequest, PolicyInputPreview
 from ..inputs import MVP_PACK, environment_input_errors, input_catalog, resolve_policy
 from ..store import DocumentStore, InvalidDocId, RevisionExists, StoredRevision, now_utc
 from ..state import AppState, get_state
+from ..viewer_projection import viewer_source
+from .verification import engine_identity, latest_result
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -34,7 +38,8 @@ def get_input_catalog(state: AppState = Depends(get_state)):
     return input_catalog(state)
 
 
-@router.post("/inputs/policy-preview", response_model=PolicyInputPreview)
+@router.post("/inputs/policy-preview", response_model=PolicyInputPreview,
+             dependencies=[Depends(require_policy_writer)])
 def preview_policy_inputs(body: PolicyInputRequest, state: AppState = Depends(get_state)):
     document = copy.deepcopy(body.document)
     if isinstance(document.get("verification"), dict) and document["verification"].get("pack") == {"id": "", "revision": 0}:
@@ -129,13 +134,17 @@ def _diff(store: DocumentStore, doc_id: str, from_rev: int, to_rev: int) -> dict
 
 
 @router.get("/environments", response_model=RevisionList, tags=["environments"])
-def list_environments(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in state.environments.list_latest()], "source": state.source("store")}
+def list_environments(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in state.environments.list_latest()],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/environments/{doc_id}/revisions", response_model=RevisionList, tags=["environments"])
-def environment_revisions(doc_id: str, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in _revisions(state.environments, doc_id)], "source": state.source("store")}
+def environment_revisions(doc_id: str, state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in _revisions(state.environments, doc_id)],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/environments/{doc_id}/revisions/{revision}", response_model=EnvironmentRevision, tags=["environments"])
@@ -150,6 +159,7 @@ def environment_diff(doc_id: str, from_revision: int, to_revision: int, state: A
 
 @router.post(
     "/environments",
+    dependencies=[Depends(require_policy_writer)],
     status_code=201,
     response_model=EnvironmentSaved,
     responses={422: {"model": SaveRejected}},
@@ -175,20 +185,24 @@ def save_environment(document: EnvironmentDoc = Body(...), state: AppState = Dep
         saved = state.environments.append(doc_id, doc["revision"], doc, status="DRAFT", label=None)
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/revision", "message": "같은 판본이 이미 있습니다. 다시 저장하세요"}], 409)
-    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": fact_warnings(doc)})
+    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": [*fact_warnings(doc), *bundle_input_warnings(doc)]})
 
 
 # --- 정책 --------------------------------------------------------------------
 
 
 @router.get("/policies", response_model=RevisionList, tags=["policies"])
-def list_policies(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in state.policies.list_latest()], "source": state.source("store")}
+def list_policies(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in state.policies.list_latest()],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/policies/{doc_id}/revisions", response_model=RevisionList, tags=["policies"])
-def policy_revisions(doc_id: str, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {"items": [r.meta() for r in _revisions(state.policies, doc_id)], "source": state.source("store")}
+def policy_revisions(doc_id: str, state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
+    source = state.source("store")
+    return {"items": [r.meta() for r in _revisions(state.policies, doc_id)],
+            "source": source if request is None or is_evidence_exporter(request) else viewer_source(source)}
 
 
 @router.get("/policies/{doc_id}/revisions/{revision}", response_model=PolicyRevision, tags=["policies"])
@@ -201,20 +215,36 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
     return _diff(state.policies, doc_id, from_revision, to_revision)
 
 
+def _customer_profile_rejection(document):
+    runtime = document.get("runtime")
+    gateway = runtime.get("gateway") if isinstance(runtime, dict) else None
+    if isinstance(gateway, dict) and gateway.get("profile") == "zeroday-lab":
+        return _reject("PROFILE_NOT_AVAILABLE", [{
+            "path": "/runtime/gateway/profile", "message": "고객 정책에서 사용할 수 있는 집행 프로필을 선택하세요.",
+        }])
+    return None
+
+
 @router.post(
     "/policies",
     status_code=201,
     response_model=PolicySaved,
-    responses={422: {"model": SaveRejected}},
+    responses={400: {"description": "Session-owned identity supplied"}, 422: {"model": SaveRejected}},
     tags=["policies"],
 )
-def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_state)) -> Any:
+def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(require_policy_writer),
+                state: AppState = Depends(get_state)) -> Any:
+    reject_server_owned_identity(document, frozenset({"approval"}))
     doc = copy.deepcopy(document)
+    if rejected := _customer_profile_rejection(doc):
+        return rejected
     if isinstance(doc.get("verification"), dict) and doc["verification"].get("pack") == {"id": "", "revision": 0}:
         doc["verification"]["pack"] = dict(MVP_PACK)
     if doc.get("status", "DRAFT") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "DRAFT로만 저장합니다. 확정은 판본 승인으로 합니다"}])
     doc["status"] = "DRAFT"
+    doc["approval"] = None
+    doc.pop("update_verification", None)
     doc["created_at"] = now_utc()
     doc_id = doc.get("policy_id")
     if not isinstance(doc_id, str):
@@ -222,6 +252,7 @@ def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_s
 
     # 기준 환경 판본이 저장소에 있으면 해시를 저장소 값으로 채우고, 다르면 거부한다.
     env_ref = doc.get("environment_ref")
+    stored_env = None
     if isinstance(env_ref, dict) and isinstance(env_ref.get("id"), str) and isinstance(env_ref.get("revision"), int):
         try:
             stored_env = state.environments.get(env_ref["id"], env_ref["revision"])
@@ -244,23 +275,32 @@ def save_policy(document: PolicyDoc = Body(...), state: AppState = Depends(get_s
         return _reject("SCHEMA_INVALID", resolved_errors)
     try:
         revision = state.policies.next_revision(doc_id)
-        saved = state.policies.append(doc_id, revision, doc, status="DRAFT", label=str(doc.get("policy_version")))
+        saved = state.policies.append(doc_id, revision, doc, status="DRAFT", label=str(doc.get("policy_version")),
+                                     author_id=actor["id"] if state.settings.login_enabled else None)
     except InvalidDocId:
         return _reject("SCHEMA_INVALID", [{"path": "/policy_id", "message": "ID 형식이 맞지 않습니다"}])
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/", "message": "같은 판본이 이미 있습니다. 다시 저장하세요"}], 409)
-    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": [w.model_dump() for w in [*prepared.warnings, *prepared.gaps]]})
+    warnings = [w.model_dump() for w in [*prepared.warnings, *prepared.gaps]]
+    warnings.extend(bundle_input_warnings(stored_env.document, doc) if stored_env is not None else [{
+        "path": "/environment_ref", "message": "묶음 발급에 사용할 환경 판본을 지정하세요.",
+    }])
+    return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": warnings})
 
 
 @router.post(
     "/policies/{doc_id}/confirm",
     status_code=201,
     response_model=PolicySaved,
-    responses={409: {"model": SaveRejected}, 422: {"model": SaveRejected}},
+    responses={400: {"description": "Session-owned identity supplied"}, 403: {"description": "Role forbidden"},
+               409: {"model": SaveRejected}, 422: {"model": SaveRejected},
+               503: {"model": SaveRejected}},
     tags=["policies"],
 )
-def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(get_state)) -> Any:
-    """저장된 최신 DRAFT 판본을 내용 그대로 CONFIRMED 새 판본으로 남긴다. 승인 기록은 자기 신고다."""
+def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
+                   actor: dict[str, str] = Depends(require_policy_writer),
+                   state: AppState = Depends(get_state)) -> Any:
+    """저장된 최신 DRAFT를 승인 세션 계정에 연결한 CONFIRMED 판본으로 남긴다."""
     revisions = _revisions(state.policies, doc_id)
     if not revisions:
         raise _not_found()
@@ -269,17 +309,79 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, state: AppState = Depends(g
         return _reject("BAD_REQUEST", [{"path": "/revision", "message": "최신 판본만 승인할 수 있습니다"}], 409)
     if latest.document.get("status") != "DRAFT":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "이미 승인된 판본입니다"}])
+    if state.settings.login_enabled:
+        if not isinstance(latest.author_id, str) or not latest.author_id:
+            return _reject("AUTHOR_UNVERIFIED", [{
+                "path": "/revision", "message": "작성자 기록이 없는 초안입니다. 로그인한 작성자가 새 판본으로 저장하세요",
+            }], 409)
+        if latest.author_id == actor["id"]:
+            return _reject("SELF_APPROVAL_FORBIDDEN", [{
+                "path": "/revision", "message": "이 초안을 작성한 계정은 승인할 수 없습니다",
+            }], 403)
     doc = copy.deepcopy(latest.document)
+    if rejected := _customer_profile_rejection(doc):
+        return rejected
+    env_ref = doc.get("environment_ref")
+    engine = engine_identity({})
+    if env_ref is not None:
+        environment = state.environments.get(env_ref["id"], env_ref["revision"])
+        if environment is not None:
+            target = environment.document["target"]
+            if (environment.sha256 != env_ref["sha256"] or
+                    canonical_sha256(environment.document) != environment.sha256 or
+                    target["target_ref"] != doc["target_ref"]):
+                return _reject("BAD_REQUEST", [{"path": "/environment_ref",
+                               "message": "저장된 승인 대상과 환경이 다릅니다"}], 409)
+            engine = engine_identity(target["engine"])
+    try:
+        report = latest_result(state, engine)
+    except (OSError, ValueError, RecursionError):
+        return _reject("VERIFICATION_SOURCE_UNAVAILABLE", [{
+            "path": "/update_verification",
+            "message": "검증 결과 자료원을 읽을 수 없습니다. 설치 파일과 보고서 설정을 확인하세요.",
+        }], 503)
+    if report is not None:
+        side = "candidate" if report["mode"] == "update" else "single"
+        failed = sorted(
+            check["check_id"] for check in report["checks"]
+            if any(check["sides"].get(side, {}).get(axis) == "FAIL"
+                   for axis in ("security", "functional", "performance"))
+        )
+        summary_failed = any(
+            item["security"] == "FAIL"
+            for group in ("by_area", "by_purpose") for item in report["summary"][group].values()
+        )
+        if failed or summary_failed:
+            auth = getattr(request.app.state, "auth", None)
+            if auth is not None:
+                auth.audit("policy_confirmation_denied", username=actor["id"], role=actor["role"], ok=False,
+                           code="UPDATE_VERIFICATION_FAIL", policy_id=doc_id, revision=latest.revision,
+                           report_ref=report["report_ref"], failed_checks=failed)
+            return _reject("UPDATE_VERIFICATION_FAIL", [{
+                "path": "/update_verification", "message": "대상 판본과 일치하는 검증 결과에 FAIL이 있어 확정할 수 없습니다",
+            }], 409)
+    if report is None and not body.allow_unverified_update:
+        return _reject("STATUS_NOT_ALLOWED", [{"path": "/allow_unverified_update",
+                       "message": "대상 판본과 digest에 일치하는 RPT가 없습니다. 미검증 판본 허용을 확인하세요."}], 409)
+    doc["update_verification"] = {
+        "state": "report_found" if report is not None else "unverified_allowed",
+        "engine": engine,
+        "report_ref": report["report_ref"] if report is not None else None,
+    }
     doc["status"] = "CONFIRMED"
     revision = latest.revision + 1
     # 승인 번호는 사람이 정하지 않는다. 정책 ID와 승인 판본으로 만들고 local_id 길이(128자)에 맞춘다.
     suffix = f"-v{revision}"
-    doc["approval"] = {"approved_by": body.approved_by, "approved_at": now_utc(), "approval_ref": f"{doc_id[:128 - len(suffix)]}{suffix}"}
+    doc["approval"] = {"approved_by": actor["id"], "approved_at": now_utc(), "approval_ref": f"{doc_id[:128 - len(suffix)]}{suffix}"}
     errors = _schema_errors(state, "policy", doc)
     if errors:
         return _reject("SCHEMA_INVALID", errors)
     try:
-        saved = state.policies.append(doc_id, revision, doc, status="CONFIRMED", label=str(doc.get("policy_version")))
+        saved = state.policies.append(doc_id, revision, doc, status="CONFIRMED", label=str(doc.get("policy_version")),
+                                     author_id=latest.author_id)
     except RevisionExists:
         return _reject("BAD_REQUEST", [{"path": "/", "message": "같은 판본이 이미 있습니다. 다시 승인하세요"}], 409)
+    auth = getattr(request.app.state, "auth", None)
+    if auth is not None:
+        auth.audit("policy_confirmed", username=actor["id"], role=actor["role"], policy_id=doc_id, revision=revision)
     return JSONResponse(status_code=201, content={"saved": _revision_out(saved), "warnings": []})

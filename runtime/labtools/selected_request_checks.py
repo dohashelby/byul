@@ -1,6 +1,6 @@
 """Selected request-boundary acceptance using the existing bounded HTTP client.
 
-Only synthetic requests and viewer reads are sent. No policy/deployment changes,
+Only synthetic requests, viewer reads and authorized evidence reads are sent. No policy/deployment changes,
 native inference, whole-CHK security verdicts or arbitrary response bodies.
 """
 
@@ -23,14 +23,14 @@ from labtools.selected_runtime_check import (
 )
 
 
-def record_for(base, rid, viewer, timeout, *, marker=None):
+def record_for(base, rid, exporter, timeout, *, marker=None):
     """Bind all raw rows to the queried ID before using any trusted context."""
-    if not isinstance(rid, str) or not UUID.fullmatch(rid) or not viewer:
-        return {"state": "unknown", "reason": "viewer_or_server_uuid_missing"}
+    if not isinstance(rid, str) or not UUID.fullmatch(rid) or not exporter:
+        return {"state": "unknown", "reason": "exporter_or_server_uuid_missing"}
     deadline = time.monotonic() + min(timeout, 5)
     while time.monotonic() < deadline:
         reply = request(
-            "GET", base + "/api/requests/" + rid, token=viewer, timeout=max(0.001, deadline - time.monotonic())
+            "GET", base + "/api/requests/" + rid + "/evidence", token=exporter, timeout=max(0.001, deadline - time.monotonic())
         )
         if reply.status != 200:
             return {"state": "unknown", "http_status": reply.status}
@@ -134,8 +134,6 @@ def platform_comparison(platform, rid, raw, timeout, *, marker=None):
     detail = data.get("detail") or {}
     pairs = {
         "request_id": detail.get("request_id"),
-        "principal_id": (detail.get("auth") or {}).get("principal_id"),
-        "policy_sha256": (detail.get("policy") or {}).get("sha256"),
         "run_id": detail.get("run_id"),
         "decision_result": (detail.get("decision") or {}).get("result"),
         "delivery_attempted": (detail.get("delivery") or {}).get("attempted"),
@@ -146,11 +144,12 @@ def platform_comparison(platform, rid, raw, timeout, *, marker=None):
         "http_status": reply.status,
         "synthetic_marker_present": (marker.encode() in reply.body or marker in json.dumps(data)) if marker else None,
         "same_trusted_fields": bool(detail) and all(raw.get(k) == v for k, v in pairs.items()),
+        "compared_summary_fields": sorted(pairs),
         "invalid": bool(data.get("detail_invalid") or data.get("event_invalid")),
     }
 
 
-def request_matrix(gateway_url, platform_url, model, inference, viewer, *, timeout=15):
+def request_matrix(gateway_url, platform_url, model, inference, viewer, *, timeout=15, exporter=None):
     base = origin(gateway_url)
     cases = []
     status_reply = request("GET", base + "/api/status", token=viewer, timeout=timeout)
@@ -224,7 +223,7 @@ def request_matrix(gateway_url, platform_url, model, inference, viewer, *, timeo
         raw = (
             route_record_for(base, rid, viewer, timeout, marker=marker)
             if route
-            else record_for(base, rid, viewer, timeout, marker=marker)
+            else record_for(base, rid, exporter, timeout, marker=marker)
         )
         comparison = (
             platform_comparison(platform_url, rid, raw, timeout, marker=marker)

@@ -1,0 +1,144 @@
+import importlib.util
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tomllib
+from unittest.mock import patch
+
+import pytest
+
+
+CUSTOMER = Path(__file__).resolve().parents[1] / "deploy/gateway/customer"
+SPEC = importlib.util.spec_from_file_location("customer_collectors", CUSTOMER / "install_collectors.py")
+installer = importlib.util.module_from_spec(SPEC)
+with patch.object(sys, "path", [str(CUSTOMER), *sys.path]):
+    SPEC.loader.exec_module(installer)
+
+
+def test_missing_clock_binding_is_an_install_configuration_error(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.pop("gateway_selector", None)
+    config.pop("gateway_pod", None)
+    config.pop("gateway_session", None)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="clock collection"):
+        installer.settings(path)
+
+
+def test_standard_install_automatically_discovers_current_gateway(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[2]]
+    assert "--clock-gateway-selector app=serving-gateway" in unit
+    assert "--interval 2" in unit
+
+
+def test_standard_install_renders_identity_collector_with_clock_enabled(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.pop("gateway_selector")
+    config.update(gateway_pod="serving-gateway-example", gateway_session="a" * 32)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    units = installer.render(installer.settings(path))
+    assert set(units) == set(installer.UNITS)
+    identities = units[installer.UNITS[2]]
+    assert "--clock-gateway-pod serving-gateway-example" in identities
+    assert "--clock-gateway-session-id " + "a" * 32 in identities
+    assert "--watch" in identities
+    assert "[Install]" in identities
+
+
+@pytest.mark.parametrize(("kind", "expected"), [(None, "vllm"), ("vllm", "vllm"), ("sglang", "sglang")])
+def test_collector_uses_the_selected_phase_parser(tmp_path, kind, expected):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.pop("engine_kind", None)
+    if kind is not None:
+        config["engine_kind"] = kind
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[0]]
+    assert f"--phase-timeline --phase-engine {expected} " in unit
+
+
+def test_receipt_collector_reads_the_approved_engine_container(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.update(engine_container="engine-server")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    unit = installer.render(installer.settings(path))[installer.UNITS[3]]
+    assert "--container engine-server " in unit
+
+
+def test_installer_verifies_approved_active_policies(monkeypatch):
+    from types import SimpleNamespace
+
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    result = SimpleNamespace(returncode=0, stdout='{"items":[{"metadata":{"name":"approved-tracing-policy"}}]}')
+    monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: result)
+    installer.verify_policies(cfg)
+    cfg["policies"] = ["absent-policy"]
+    with pytest.raises(ValueError, match="approved tracing policy is absent"):
+        installer.verify_policies(cfg)
+
+
+def test_collector_heartbeat_paths_match_gateway_with_a_different_host_mount(tmp_path):
+    host = "/srv/byul/observation"
+    values = json.loads((CUSTOMER / "customer.example.json").read_text())
+    values["observation_host_path"] = host
+    path = tmp_path / "gateway.json"
+    path.write_text(json.dumps(values))
+    manifest = subprocess.check_output(
+        [sys.executable, str(CUSTOMER / "render.py"), str(path)], text=True,
+    )
+    _, config_map, deployment, _ = [
+        json.loads(document) for document in manifest.split("---\n")[1:]
+    ]
+    pod = deployment["spec"]["template"]["spec"]
+    host_mount = next(volume for volume in pod["volumes"] if volume["name"] == "observation")
+    assert host_mount["hostPath"]["path"] == host
+    node = tomllib.loads(config_map["data"]["node.toml"])
+
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    units = installer.render({**config, "output_dir": host})
+    for name, collector, output_option, path_option in (
+        (installer.UNITS[0], "hubble", "--output-dir", "--hubble-heartbeat-feed-path"),
+        (installer.UNITS[1], "tetragon", "--output", "--heartbeat-feed-path"),
+    ):
+        command = shlex.split(units[name].split("ExecStart=", 1)[1].splitlines()[0])
+        assert command[command.index(output_option) + 1] == host
+        assert command[command.index(path_option) + 1] == node["observation_feeds"][collector]
+
+
+def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkeypatch):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    credential = tmp_path / "kubeconfig"
+    credential.touch(mode=0o600)
+    config.pop("gateway_selector")
+    config.update(kubeconfig=str(credential), gateway_pod="gateway-old", gateway_session="a" * 32)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(installer.os, "getgroups", lambda: [config["reader_gid"]])
+    monkeypatch.setattr(installer, "verify_policies", lambda cfg: None)
+    monkeypatch.setattr(sys, "argv", ["install_collectors.py", "install", "--config", str(path)])
+    commands = []
+    monkeypatch.setattr(installer, "command", lambda *args: commands.append(args))
+
+    installer.main()
+    config.update(gateway_pod="gateway-new", gateway_session="b" * 32)
+    path.write_text(json.dumps(config))
+    commands.clear()
+    installer.main()
+
+    identity = tmp_path / ".config/systemd/user" / installer.UNITS[2]
+    assert "--clock-gateway-pod gateway-new" in identity.read_text()
+    assert "--clock-gateway-session-id " + "b" * 32 in identity.read_text()
+    assert commands == [
+        ("systemctl", "--user", "daemon-reload"),
+        ("systemctl", "--user", "enable", *installer.UNITS),
+        ("systemctl", "--user", "restart", *installer.UNITS),
+    ]

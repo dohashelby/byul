@@ -1,0 +1,16 @@
+# LAB switch for scenarios 17-2 and 17-3. Install the verified supplemental wheel
+# with deploy/gpu-lab-split-full-lab, and check 17-4 with the switch off first.
+# Enabling the switch records drift against the approved false startup value.
+# Remove BYUL_AUDIT_LAB_INJECT to return the switch to the baseline.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  template:
+    spec:
+      containers:
+        - name: engine
+          env:
+            - name: BYUL_AUDIT_LAB_INJECT
+              value: "1"

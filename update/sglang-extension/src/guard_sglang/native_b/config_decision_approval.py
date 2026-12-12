@@ -13,7 +13,7 @@ MODULES=(source.HF,source.AUTO,probe.RESOLVER_MODULE)
 
 
 def prepare_approved_config_decision(probe_envelope,*,probe_config,approved_raw,approved_sha256,
-        modules_raw,modules_sha256,batch_total_file_bytes,total_file_bytes):
+        modules_raw,modules_sha256,batch_total_file_bytes,total_file_bytes,supply_session_receipt=None):
     """Approval fields come from the independently selected document bytes.
 
     A planning actor cannot establish the identity at a later engine call.
@@ -49,6 +49,8 @@ def prepare_approved_config_decision(probe_envelope,*,probe_config,approved_raw,
         'source_selections':rows,'missing':sorted(missing),'required_source_selection_inputs_present':not missing,
         'policy':policy,'policy_sha256':sha256_hex(canonical_json(policy)),
         'bootstrap':config_decision.config_decision_bootstrap_contract(policy),
+        'installation':(None if supply_session_receipt is None else
+            config_decision.bind_config_decision_bootstrap(policy,supply_session_receipt)),
         'dependency_preparation':planned,'planning_actor_identity_discarded':True,
         'approval_origin_authenticated':False,'actual_selected_sources_verified':False,
         'actual_import_or_policy_effect_verified':False,'whole_check_verified':False}

@@ -32,6 +32,8 @@ class SglangReuseABufferTrialCollector:
         self.gateway_context=None;self.target_identity=None
         self.membership_capture=None;self.membership_originals={};self.membership_review=None
         self._private_key_original=None;self._gateway_originals={}
+        self.lease_return_receipts=None;self.scenario_receipts=None
+        self.lease_return_receipts_sha256=None;self.scenario_receipts_sha256=None
         self.configuration_sha256=self._configuration()
 
     def _configuration(self):
@@ -39,6 +41,8 @@ class SglangReuseABufferTrialCollector:
             prepared=self.prepared,actual_prepared=self.plan.prepared,receipt=self.receipt,gateway_context=self.gateway_context,
             target_identity=None if self.target_identity is None else self.target_identity.descriptor(),
             membership_capture_bound=self.membership_capture is not None,
+            lease_return_receipts_sha256=self.lease_return_receipts_sha256,
+            scenario_receipts_sha256=self.scenario_receipts_sha256,
             private_key_original_sha256=None if self._private_key_original is None else sha256_hex(self._private_key_original))))
 
     def bind_request_membership(self,capture,*,private_session_original=None):
@@ -53,6 +57,29 @@ class SglangReuseABufferTrialCollector:
             if self.gateway_context is not None and private_session_original is None:
                 raise ValueError('SGLANG_BUFFER_TRIAL_MEMBERSHIP_PRIVATE_SESSION_REQUIRED')
             self.membership_capture=capture;self._private_key_original=private_session_original
+            self.configuration_sha256=self._configuration()
+
+    def bind_return_receipts(self,*,lease_return=None,scenarios=None):
+        """Bind Main-owned lease/return and scenario receipts before execution."""
+        from .sglang_reuse_a_buffer_scenarios import LEASE_RETURN_SCHEMA, SCENARIO_RECEIPT_SCHEMA
+        with self.lock:
+            if (self.attempted or lease_return is None and scenarios is None
+                    or self.lease_return_receipts is not None or self.scenario_receipts is not None
+                    or not self._current()):
+                raise ValueError('SGLANG_BUFFER_TRIAL_RETURN_BIND_INVALID')
+            try:
+                if lease_return is not None:
+                    if type(lease_return) is not dict or lease_return.get('schema') != LEASE_RETURN_SCHEMA:
+                        raise ValueError
+                    self.lease_return_receipts=deepcopy(lease_return)
+                    self.lease_return_receipts_sha256=sha256_hex(canonical_json(lease_return))
+                if scenarios is not None:
+                    if type(scenarios) is not dict or scenarios.get('schema') != SCENARIO_RECEIPT_SCHEMA:
+                        raise ValueError
+                    self.scenario_receipts=deepcopy(scenarios)
+                    self.scenario_receipts_sha256=sha256_hex(canonical_json(scenarios))
+            except (TypeError, ValueError):
+                raise ValueError('SGLANG_BUFFER_TRIAL_RETURN_BIND_INVALID') from None
             self.configuration_sha256=self._configuration()
 
     def bind_gateway_context(self,expected,*,target_identity=None):
@@ -177,4 +204,9 @@ class SglangReuseABufferTrialCollector:
             actual_buffer_cost_inventory_or_release_verified=False,debug_applicability_verified=False,
             Gateway_context_bound=self.gateway_context is not None,membership_capture_bound=self.membership_capture is not None,
             membership_original_sha256={n:sha256_hex(w) for n,w in self.membership_originals.items()},
-            membership_original_review=deepcopy(self.membership_review),whole_scope_complete=False)
+            membership_original_review=deepcopy(self.membership_review),
+            lease_return_receipts_bound=self.lease_return_receipts is not None,
+            scenario_receipts_bound=self.scenario_receipts is not None,
+            lease_return_receipts_sha256=self.lease_return_receipts_sha256,
+            scenario_receipts_sha256=self.scenario_receipts_sha256,
+            whole_scope_complete=False)

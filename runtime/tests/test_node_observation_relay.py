@@ -605,11 +605,12 @@ def test_a_replaced_file_with_no_rotated_copy_of_the_same_file_is_a_gap(origin, 
     put(origin, "audit.jsonl", [1, 2])
     relay = make(origin, dirs, audit=True)
     relay.run_once()
-    os.unlink(audit_path(origin))
-    put(origin, "audit.jsonl", [9])
+    put(origin, "replacement.jsonl", [9])
+    os.replace(audit_path(origin, "replacement.jsonl"), audit_path(origin))
     put(origin, "audit.jsonl.1", [7, 8])  # a different file under the backup name
     result = relay.run_once()
     assert result["gaps_open"] == 0 and len(gap_lines(dirs)) == 1 and copied(dirs) == [9]
+    assert gap_lines(dirs)[0]["cause"]["name"] == "source_replaced"
 
 
 def test_a_large_rotated_remainder_is_copied_over_several_cycles_without_duplicates(origin, dirs, monkeypatch):
@@ -1648,8 +1649,10 @@ def test_a_new_segment_gap_line_names_the_segment_before_and_after(origin, dirs)
     relay.run_once()
     good = clock().isoformat()
     clock.advance(30)
-    os.unlink(audit_path(origin))
-    put(origin, "audit.jsonl", [9])
+    # Truncate in place. Unlinking may replace the inode instead.
+    inode = os.stat(audit_path(origin)).st_ino
+    put(origin, "audit.jsonl", [9], mode="wb")
+    assert os.stat(audit_path(origin)).st_ino == inode
     relay.run_once()
     (line,) = gap_lines(dirs)
     assert line["cause"] == {"name": "source_truncated", "error": "SourceChanged"}
@@ -1745,8 +1748,10 @@ def test_a_gap_line_that_cannot_be_written_is_reported_and_written_on_a_later_cy
     relay.run_once()
     target = dirs["audit"] / "relay-gaps.jsonl"
     os.symlink(dirs["audit"] / "elsewhere", target)  # the writer refuses to follow it
-    os.unlink(audit_path(origin))
-    put(origin, "audit.jsonl", [9])
+    # Truncate in place. Unlinking may replace the inode instead.
+    inode = os.stat(audit_path(origin)).st_ino
+    put(origin, "audit.jsonl", [9], mode="wb")
+    assert os.stat(audit_path(origin)).st_ino == inode
     result = relay.run_once()
     assert "GAP_LOG_FAILED" in result["failures"] and result["ok"] is False
     os.unlink(target)

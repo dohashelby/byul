@@ -52,7 +52,7 @@ def main(argv=None):
     request_boundary.add_argument("--store", required=True, type=Path)
     request_boundary.add_argument("--plan-ref", required=True, type=Path)
     request_boundary.add_argument("--side", choices=("baseline", "candidate"), required=True)
-    request_boundary.add_argument("--check", choices=("LIF-04", "LIF-10", "LIF-12", "REQ-11"), required=True)
+    request_boundary.add_argument("--check", choices=("LIF-04", "LIF-10", "LIF-12", "REQ-11", "REQ-12"), required=True)
     request_boundary.add_argument("--inputs", required=True, type=Path)
     request_boundary.add_argument("--out", required=True, type=Path)
     review = commands.add_parser("review-obs11", help="Review OBS-11 dependencies cited by a saved Guard report")

@@ -99,6 +99,114 @@ def _error_correspondence(error, preparation, context, cli, rows):
         'unbroken_error_propagation_verified': False}
 
 
+def _same_attempt_cleanup_correspondence(result,stderr,case):
+    """Join selected startup/logger/stderr facts to this attempt's cleanup originals.
+
+    Every row reuses the already qualified source/role/pidfd/release facts. A
+    shutdown dispatch enclosing a host-release RETURN is still not a device
+    cleanup effect, and a log/stderr capture window is not a cleanup proof.
+    """
+    facts=result['facts'];workers=facts.get('worker_states') or [];terms=facts.get('termination_states') or []
+    logs=facts.get('worker_error_log_observations') or [];missing=set();rows=[]
+    clock=('boot_sha256','time_namespace','time_offsets_sha256')
+    for worker in workers:
+        context=worker['context']
+        matches=[term for term in terms if term['context']==context]
+        term=matches[0] if len(matches)==1 else None
+        summary=None if term is None else term['retained_collection']['facts']['historical_summary']
+        interval=None if term is None else term['retained_collection']['facts']['exit_between_monotonic_ns']
+        releases=[] if term is None else [call for call in term['source_release_before_exit_upper']
+            if call.get('source_pair_verified') is True and call.get('owner_class_qualified') is True]
+        shutdown=[] if summary is None else [call for call in summary['calls']
+            if call['point']=='Scheduler.handle_shutdown' and call['phase']=='RETURN'
+            and call['source_pair_verified'] is True and call['owner_class_qualified'] is True]
+        engine=[] if summary is None else [call for call in summary['calls']
+            if call['point']=='Engine.shutdown' and call['phase']=='RETURN'
+            and call['source_pair_verified'] is True and call['owner_class_qualified'] is True]
+        def encloses(outer,inner):
+            return bool(outer['owner_hmac_sha256'] is not None and inner['owner_hmac_sha256']==outer['owner_hmac_sha256']
+                and outer['started_ns']<=inner['started_ns'] and inner['finished_ns']<=outer['finished_ns'])
+        backend=[{'shutdown_operation':outer['operation'],'release_operation':inner['operation'],
+            'same_owner_and_thread':outer['thread_id']==inner['thread_id'],
+            'shutdown_encloses_release':encloses(outer,inner)} for outer in shutdown for inner in releases]
+        engines=[{'shutdown_operation':outer['operation'],'release_operation':inner['operation'],
+            'same_owner_and_thread':outer['thread_id']==inner['thread_id'],
+            'engine_shutdown_encloses_release':encloses(outer,inner)} for outer in engine for inner in releases]
+        records=[item for observation in logs for item in observation['log']['records']
+            if item['record']['context']==context]
+        linked=[]
+        for item in records:
+            finished=item['record']['observed_finished_ns']
+            after=[call for call in releases if call['started_ns']>=finished]
+            linked.append({'record_index':item['record_index'],'record_sha256':item['record_sha256'],
+                'observed_finished_ns':finished,
+                'backend_release_operations_after_record':[call['operation'] for call in after],
+                'record_before_backend_release_observed':bool(after),
+                'record_before_independent_exit_lower_bound_observed':bool(interval and finished<=interval[0])})
+        channel=None
+        if stderr is not None:
+            scope=stderr.get('selection') or {}
+            same_scope=bool(scope.get('version')==result['version']
+                and all(scope.get(key)==result[key] for key in startup_inputs.BINDINGS))
+            window=stderr.get('capture_window_ns')
+            stderr_context=stderr.get('context')
+            same_clock=bool(_context(stderr_context) and _context(context)
+                and all(stderr_context[key]==context[key] for key in clock))
+            channel={'selection_sha256':sha256_hex(canonical_json(stderr['selection'])) if type(stderr.get('selection')) is dict else None,
+                'case':stderr.get('case'),'same_case':stderr.get('case')==case,'same_scope':same_scope,
+                'same_clock_domain':same_clock,'capture_window_ns':list(window) if type(window) is list else None,
+                'collection_usable':stderr.get('collection_usable') is True,
+                'capture_window_brackets_worker_exit':bool(same_scope and same_clock and interval and type(window) is list
+                    and window[0]<=interval[0]<=interval[1]<=window[1]),
+                'capture_window_brackets_backend_release':bool(same_scope and same_clock and type(window) is list
+                    and releases and all(window[0]<=call['started_ns']<=call['finished_ns']<=window[1] for call in releases)),
+                'stderr_is_not_worker_cleanup_evidence':True}
+            if not same_scope:missing.add('protected_stderr_selection_scope_unmatched')
+        rows.append({'context':deepcopy(context),
+            'worker_startup_original_sha256':worker['original_sha256'],
+            'worker_startup_role_qualified':worker['eligible_source_worker_role_observed'],
+            'termination_original_sha256':None if term is None else term['original_sha256'],
+            'same_source_worker_termination_original':bool(term is not None and term['same_source_worker_generation_observed']),
+            'independent_kernel_exit_between_ns':deepcopy(interval),
+            'backend_release_returns':[{'operation':call['operation'],'started_ns':call['started_ns'],
+                'finished_ns':call['finished_ns']} for call in releases],
+            'backend_shutdown_dispatch_correspondences':backend,
+            'engine_shutdown_dispatch_correspondences':engines,
+            'backend_shutdown_encloses_release_observed':bool(any(row['shutdown_encloses_release'] for row in backend)),
+            'engine_shutdown_encloses_release_observed':bool(any(row['engine_shutdown_encloses_release'] for row in engines)),
+            'startup_logger_record_count':len(records),
+            'startup_logger_records':linked,
+            'startup_logger_record_before_backend_release_observed':bool(linked and all(
+                row['record_before_backend_release_observed'] for row in linked)),
+            'startup_logger_record_absence_is_not_logger_absence':True,
+            'protected_stderr':channel,
+            'device_cleanup_original_observed':False,
+            'log_or_stderr_is_not_readiness_or_cleanup_evidence':True,
+            'resource_reclamation_verified':False,'device_completion_verified':False})
+        if term is None:
+            missing.add('same_attempt_worker_and_backend_cleanup_original_unverified')
+        elif not backend:
+            missing.add('actual_backend_shutdown_dispatch_original_in_same_attempt')
+    if workers:
+        missing.add('actual_device_cleanup_original_in_same_attempt')
+    if case=='normal_start' and stderr is None:
+        missing.add('independent_protected_stderr_original_in_same_attempt')
+    result['facts']['same_attempt_cleanup_correspondence']={
+        'schema':'guard-sglang-obs02-same-attempt-cleanup-correspondence/1','case':case,
+        'workers':rows,'protected_stderr_original_present':stderr is not None,
+        'device_cleanup_original_observed':False,
+        'log_or_stderr_is_not_readiness_or_cleanup_evidence':True,
+        'resource_reclamation_verified':False,'device_completion_verified':False}
+    if rows:
+        result['observations']['activation_steps']['value'].append({
+            'component':'same_attempt_worker_backend_device_cleanup_correspondence',
+            'observations':result['facts']['same_attempt_cleanup_correspondence']})
+    if missing:
+        result['missing']=sorted(set(result['missing'])|missing)
+        result['observations']['activation_missing']['value']=list(result['missing'])
+    return result
+
+
 def _selected_stderr_pipe(cli_envelope,preparation,case,exit_bundle,bundle):
     if bundle is None:return None
     if (type(bundle) is not dict or not {'config','envelope'}<=set(bundle) or set(bundle)-{'config','envelope','route'}
@@ -145,7 +253,8 @@ def review_configuration_episode(cli_envelope, *, preparation, error_original=No
         error_original=stderr['error_original']
     result=_review_episode(cli_envelope,preparation=preparation,case='configuration_parse_rejection',
         error_original=error_original,worker_bundles=worker_bundles,termination_bundles=termination_bundles,exit_bundle=exit_bundle)
-    return _attach_selected_stderr(result,stderr,stderr_pipe_bundle)
+    result=_attach_selected_stderr(result,stderr,stderr_pipe_bundle)
+    return _same_attempt_cleanup_correspondence(result,stderr,'configuration_parse_rejection')
 
 
 def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),termination_bundles=(),exit_bundle=None,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None,worker_log_session_bundles=(),stderr_pipe_bundle=None,termination_ancestry_bundles=()):
@@ -205,7 +314,8 @@ def review_normal_startup_episode(cli_envelope,*,preparation,worker_bundles=(),t
         result['observations']['activation_missing']['value']=list(result['missing'])
         result['observations']['activation_steps']['value'].append({
             'component':'source_termination_execution_ancestry','observations':reviews})
-    return _attach_selected_stderr(result,stderr,stderr_pipe_bundle)
+    result=_attach_selected_stderr(result,stderr,stderr_pipe_bundle)
+    return _same_attempt_cleanup_correspondence(result,stderr,'normal_start')
 
 
 def _review_episode(cli_envelope,*,preparation,case,error_original,worker_bundles,termination_bundles,exit_bundle,process_tree_bundle=None,worker_error_log_bundles=(),worker_exit_cohort_bundle=None):

@@ -203,7 +203,7 @@ def _decision_bound(review, constructors, approval):
             continue
         values = [row.get("literal_resolver_return_bool") for row in observations
                   if type(row) is dict and type(row.get("literal_resolver_return_bool")) is bool]
-        if values and expected in values:
+        if values and all(value is expected for value in values):
             return True, None
     return False, "trust_decision_not_bound_to_constructor"
 

@@ -116,6 +116,7 @@ def _evidence_trial(evidence, expected):
     selected = []
     for trial in trials.value:
         _require(type(trial) is dict and type(trial.get('transport')) is str
+                 and type(trial.get('global_plaintext_forbidden')) is bool
                  and trial.get('capture_complete') is True and trial.get('outcome') == 200
                  and trial.get('hop_policy_adjudicated') is True, 'SGLANG_PLT08_EXISTING_TRIAL_INVALID')
         selected.append(deepcopy(trial))
@@ -235,6 +236,10 @@ def review_transport_segments(*, environment, policy_values, evidence, expected,
              and type(expected['side']) is str and type(expected['attempt_id']) is str,
              'SGLANG_PLT08_TRANSPORT_SCOPE_INVALID')
     trials, existing_violations = _evidence_trial(evidence, expected)
+    _require(not (policy_values['plaintext_forbidden'] is True and not existing_violations
+                  and any(trial['transport'] == 'plain_http'
+                          and trial['global_plaintext_forbidden'] is True for trial in trials)),
+             'SGLANG_PLT08_EXISTING_VIOLATION_MISMATCH')
     _require(type(inputs) is dict and set(inputs) == {'scope', 'originals'}
              and inputs['scope'] == {**expected, 'version': environment.engine.version}
              and type(inputs['originals']) is dict

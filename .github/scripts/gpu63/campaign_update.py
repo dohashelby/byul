@@ -286,7 +286,7 @@ def _owned_directory(path, mode, *, engine=False):
     return path
 
 
-def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False):
+def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False, profile=None):
     """Lifecycle and callback sensors, the sensor chain and the sensor-carrying engine Pod of one version.
 
     The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
@@ -301,12 +301,15 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     carries the re-qualification settings (`requal_run.CALLBACK_FLAGS` and the fixed graph case
     prompts), the native-input part joins the chain with its two mounts, and the chain is built
     with the resulting ownership table. Target, `lab: false` and the middleware stay the same.
+
+    `profile` (release boot check only) replaces the version's campaign lifecycle profile, e.g. by its
+    stream variant; the campaign and pre-boot never pass it.
     """
     import shutil
     from guard.collectors import lifecycle
     folder = _owned_directory(root / side, 0o755)
     assets = folder / "lifecycle-prepared"
-    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=campaign_profile(release["version"]))
+    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=profile or campaign_profile(release["version"]))
     if lifecycle.load_prepared(assets / "manifest.json") != prepared:
         raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
     pod_assets = folder / "lifecycle-assets"

@@ -52,3 +52,20 @@ def normal_projection(normal_control):
     return {'functional_probes_planned':{'value':['normal_function'],'collected':True},
         'functional_probe_results':{'value':{'normal_function':'pass' if normal_control['succeeded'] else 'fail'}
             if observed else None,'collected':observed}}
+
+
+def transport_normal_projection(review):
+    """PLT-08 API/streaming/TP normal results from the saved segment review, never a probe."""
+    if (type(review) is not dict or review.get('schema') !=
+            'guard-sglang-plt08-transport-segment-review/1'):
+        raise ValueError('SGLANG_TRANSPORT_REVIEW_INVALID')
+    results = review.get('normal_results')
+    keys = [key for key in ('api', 'streaming', 'tp')
+            if type(results) is dict and type(results.get(key)) is dict
+            and results[key].get('applicable') is True]
+    observed = bool(keys) and all(
+        results[key].get('attempted') is True and results[key].get('succeeded') is True
+        and type(results[key].get('source_sha256')) is str for key in keys)
+    return {'functional_probes_planned': {'value': keys, 'collected': True},
+            'functional_probe_results': {'value': {key: 'pass' for key in keys} if observed else None,
+                                         'collected': observed}}

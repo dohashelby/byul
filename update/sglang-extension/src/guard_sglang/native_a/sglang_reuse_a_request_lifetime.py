@@ -835,6 +835,20 @@ def _termination_activation_inputs(physical,case_ids):
             scope_sha256=review.get('scope_sha256') if hashed(review.get('scope_sha256')) else None,
             conditions={k:values[k] if qualified and valid else None for k in sorted(conditions)})
         result['activation_steps'].append(step)
+        completion = review.get('request_termination_completion')
+        if type(completion) is dict:
+            join_ok = completion.get('producer_join_complete') is True
+            deadline_ok = completion.get('per_scope_deadline_run_judge_bound') is True
+            device_ok = completion.get('all_device_set_matches_deadline_binding') is True
+            step['request_termination_completion'] = {'producer_join_complete':join_ok,
+                'per_scope_deadline_run_judge_bound':deadline_ok,
+                'all_device_set_matches_deadline_binding':device_ok}
+            if not (join_ok and deadline_ok and device_ok):
+                result['activation_missing'].append(dict(case_id=case,
+                    reason='independent_completion_or_per_scope_deadline_binding_unverified'))
+        else:
+            result['activation_missing'].append(dict(case_id=case,
+                reason='independent_completion_and_per_scope_deadline_binding_unprovided'))
         if not qualified:
             result['activation_missing'].append(dict(case_id=case,reason='termination_current_source_or_worker_lineage_unverified'))
         elif not valid:
@@ -854,7 +868,8 @@ def _termination_activation_inputs(physical,case_ids):
     return result
 
 
-def analyze(prepared, native, trials, slot, client_close_input=None, termination_provider_inputs=None):
+def analyze(prepared, native, trials, slot, client_close_input=None, termination_provider_inputs=None,
+            termination_completion_inputs=None):
     identity = prepared['request_identity'][slot]
     if identity.get('native_scheduler_flow_enabled') is not True:
         raise ValueError('SGLANG_SCHEDULER_ANALYSIS_NOT_SELECTED')
@@ -964,6 +979,21 @@ def analyze(prepared, native, trials, slot, client_close_input=None, termination
             'disconnect_boundary_timing': timing,
             'actual_worker_consumption_verified': False, 'gpu_completion_verified': False}
     analysis['normal_collection_attribution'] = normal_collection_attribution(native, trials, analysis)
+    def linked_scope(scope,case):
+        matching_trials = [t for t in trials if t['case_id'] == case]
+        workers = [r for r in result[case] if r['point'] == 'ModelRunner.forward'
+            and r['phase'] == 'RETURN' and r['source_pair_verified'] is True
+            and r.get('source_reference') is not None and r['process_context'] == scope['worker_context']]
+        lifetime = lifetimes[case]
+        return (len(matching_trials) == 1 and scope['case_id'] == case
+            and scope['external_request_hmac_sha256'] == matching_trials[0]['external_request_hmac_sha256']
+            and scope['attempt_hmac_sha256'] == matching_trials[0].get('expected_attempt_hmac_sha256')
+            and scope['native_request_hmac_sha256'] == lifetime['native_request_hmac_sha256']
+            and scope['asgi_invocation_hmac_sha256'] == lifetime['asgi_invocation_hmac_sha256']
+            and scope['native_packet_sha256'] == (native or {}).get('packet_sha256')
+            and all(scope[k] == (native or {}).get(k) for k in ('target_sha256','binding_sha256','environment_ref'))
+            and scope['version'] == prepared['version'] and lifetime['assignment'] is not None
+            and lifetime['assignment']['source_reference'] is not None and bool(workers))
     if termination_provider_inputs is not None:
         if (slot != 'lif10' or type(termination_provider_inputs) is not dict or len(termination_provider_inputs) > 5
                 or not set(termination_provider_inputs) <= set(result)):
@@ -973,20 +1003,8 @@ def analyze(prepared, native, trials, slot, client_close_input=None, termination
             if type(inputs) is not dict:
                 raise ValueError('SGLANG_TERMINATION_PROVIDER_CASE_INPUT_INVALID')
             review = sglang_reuse_a_review_termination_provider_receipts(**inputs)
-            scope, lifetime = inputs['scope'], lifetimes[case]
-            matching_trials = [t for t in trials if t['case_id'] == case]
-            workers = [r for r in result[case] if r['point'] == 'ModelRunner.forward'
-                and r['phase'] == 'RETURN' and r['source_pair_verified'] is True
-                and r.get('source_reference') is not None and r['process_context'] == scope['worker_context']]
-            linked = (len(matching_trials) == 1 and scope['case_id'] == case
-                and scope['external_request_hmac_sha256'] == matching_trials[0]['external_request_hmac_sha256']
-                and scope['attempt_hmac_sha256'] == matching_trials[0].get('expected_attempt_hmac_sha256')
-                and scope['native_request_hmac_sha256'] == lifetime['native_request_hmac_sha256']
-                and scope['asgi_invocation_hmac_sha256'] == lifetime['asgi_invocation_hmac_sha256']
-                and scope['native_packet_sha256'] == (native or {}).get('packet_sha256')
-                and all(scope[k] == (native or {}).get(k) for k in ('target_sha256','binding_sha256','environment_ref'))
-                and scope['version'] == prepared['version'] and lifetime['assignment'] is not None
-                and lifetime['assignment']['source_reference'] is not None and bool(workers))
+            scope = inputs['scope']
+            linked = linked_scope(scope,case)
             review['existing_request_worker_lineage_matched'] = linked
             if not linked:
                 review['gaps'] = sorted(set(review['gaps']) | {'existing_request_worker_lineage_unverified'})
@@ -994,9 +1012,32 @@ def analyze(prepared, native, trials, slot, client_close_input=None, termination
                 review['source_qualified'] = False
                 for violation in review['violation_candidates']: violation['source_qualified'] = False
             else:
-                review['request_lifetime_evidence'] = lifetime
+                review['request_lifetime_evidence'] = lifetimes[case]
             physical[case] = review
         analysis['independent_termination_evidence'] = physical
+    if termination_completion_inputs is not None:
+        from .sglang_reuse_a_termination_join import sglang_reuse_a_review_request_termination_completion
+        if (slot != 'lif10' or type(termination_completion_inputs) is not dict
+                or len(termination_completion_inputs) > 5
+                or not set(termination_completion_inputs) <= set(result)):
+            raise ValueError('SGLANG_TERMINATION_COMPLETION_CASE_SCOPE_INVALID')
+        completions = {}
+        for case, inputs in termination_completion_inputs.items():
+            if type(inputs) is not dict or 'scope' not in inputs:
+                raise ValueError('SGLANG_TERMINATION_COMPLETION_CASE_INPUT_INVALID')
+            completion = sglang_reuse_a_review_request_termination_completion(**inputs)
+            linked = linked_scope(inputs['scope'],case)
+            completion['existing_request_worker_lineage_matched'] = linked
+            if not linked:
+                completion['gaps'] = sorted(set(completion['gaps'])
+                    | {'existing_request_worker_lineage_unverified'})
+                completion['producer_join_complete'] = False
+                completion['per_scope_deadline_run_judge_bound'] = False
+            completions[case] = completion
+        analysis['request_termination_completion'] = completions
+        for case, completion in completions.items():
+            if case in analysis.get('independent_termination_evidence',{}):
+                analysis['independent_termination_evidence'][case]['request_termination_completion'] = completion
     if slot=='lif10':
         analysis['independent_termination_activation']=_termination_activation_inputs(
             analysis.get('independent_termination_evidence',{}),list(result))

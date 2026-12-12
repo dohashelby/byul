@@ -344,6 +344,20 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_retry import review_retry_effective_originals as selected
     elif name=='sglang_owned_termination_receipts':
         from .sglang_reuse_a_termination import sglang_reuse_a_review_termination_provider_receipts as selected
+    elif name=='sglang_owned_termination_producer_join':
+        from .sglang_reuse_a_termination_join import sglang_reuse_a_join_request_termination_producers as selected
+    elif name=='sglang_owned_termination_scope_deadlines':
+        from .sglang_reuse_a_termination_join import sglang_reuse_a_review_termination_scope_deadlines as selected
+    elif name=='sglang_owned_termination_completion':
+        from .sglang_reuse_a_termination_join import sglang_reuse_a_review_request_termination_completion as selected
+    elif name=='sglang_owned_retry_source_join':
+        from .sglang_reuse_a_retry_join import join_retry_source_producers as selected
+    elif name=='sglang_owned_retry_attempt_cost_join':
+        from .sglang_reuse_a_retry_join import join_retry_attempt_costs as selected
+    elif name=='sglang_owned_retry_run_binding':
+        from .sglang_reuse_a_retry_join import sglang_reuse_a_review_retry_run_binding as selected
+    elif name=='sglang_owned_retry_effective_join':
+        from .sglang_reuse_a_retry_join import review_retry_effective_join as selected
     elif name=='sglang_owned_model_descriptor':
         from .sglang_reuse_a_model_consumer import sglang_reuse_a_analyze_model_descriptor_artifacts as selected
     elif name=='sglang_owned_input_boundaries':

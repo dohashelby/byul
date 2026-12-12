@@ -19,16 +19,49 @@ class SglangReuseATerminationCapture:
     source_sha256: str
     verification_receipt_sha256: str
 
-def sglang_reuse_a_termination_elapsed_bounds(anchor, end, anchor_error_ns, end_error_ns, limit_ms):
-    """Unknown bounds/error stay unknown. A late upper bound is not a violation."""
+
+TERMINATION_REQUIRED_SCOPES = frozenset({'asgi_transport','engine_core','frontend_request',
+    'gpu_transfers','kv_references','scheduler_state','worker_batch'})
+
+
+def sglang_reuse_a_validate_termination_scope(scope):
+    """Validate the existing closed termination scope; return its canonical SHA-256."""
+    from guard.models import Ref
+    def fail(): raise ValueError('SGLANG_TERMINATION_PROVIDER_INPUT_INVALID')
+    def hashed(v): return type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
+    keys = {'schema','cycle_id','version','plan_ref','policy_ref','environment_ref','attempt_id','case_id',
+        'event_kind','protocol','target_sha256','binding_sha256','source_manifest_sha256','native_packet_sha256',
+        'external_request_hmac_sha256','asgi_invocation_hmac_sha256','native_request_hmac_sha256',
+        'attempt_hmac_sha256','worker_context','device_uuid_sha256','termination_max_delay_ms','termination_required_scopes'}
+    if (type(scope) is not dict or set(scope) != keys or scope['schema'] != 'guard-sglang-owned-termination-scope/1'
+            or scope['version'] not in {'0.5.22','0.5.23'} or scope['protocol'] not in {'plain','sse'}
+            or scope['event_kind'] not in {'normal','disconnect','timeout','cancel'}
+            or type(scope['termination_max_delay_ms']) is not int or scope['termination_max_delay_ms'] != 1000
+            or type(scope['termination_required_scopes']) is not list or len(scope['termination_required_scopes']) != 7
+            or any(type(s) is not str for s in scope['termination_required_scopes'])
+            or set(scope['termination_required_scopes']) != TERMINATION_REQUIRED_SCOPES or not _context(scope['worker_context'])
+            or any(not hashed(scope[k]) for k in ('target_sha256','binding_sha256','source_manifest_sha256',
+                'native_packet_sha256','external_request_hmac_sha256','asgi_invocation_hmac_sha256',
+                'native_request_hmac_sha256','device_uuid_sha256'))
+            or scope['attempt_hmac_sha256'] is not None and not hashed(scope['attempt_hmac_sha256'])
+            or any(type(scope[k]) is not str or not 0 < len(scope[k]) <= 128 for k in ('cycle_id','attempt_id','case_id'))): fail()
+    try:
+        if any(Ref.model_validate(scope[k]).kind != kind for k,kind in
+            (('plan_ref','PLAN'),('policy_ref','POL'),('environment_ref','ENV'))): fail()
+    except (ValueError,TypeError): fail()
+    return sha256_hex(canonical_json(scope))
+
+
+def _termination_elapsed_bounds(anchor, end, anchor_error_ns, end_error_ns, limit_ms):
+    """Shared interval arithmetic; each caller owns the meaning of its limit."""
     from .sglang_reuse_a_recording_context import _integer
     for value in (anchor, end):
         if (type(value) is not dict or set(value) != {'lower_ns','upper_ns'}
                 or any(v is not None and not _integer(v) for v in value.values())
                 or all(v is not None for v in value.values()) and value['lower_ns'] > value['upper_ns']):
             raise ValueError('SGLANG_TERMINATION_INTERVAL_INVALID')
-    if type(limit_ms) is not int or limit_ms != 1000:
-        raise ValueError('SGLANG_TERMINATION_EXAMPLE_LIMIT_INVALID')
+    if type(limit_ms) is not int or not 0 < limit_ms <= 600000:
+        raise ValueError('SGLANG_TERMINATION_DEADLINE_INVALID')
     if any(v is not None and not _integer(v) for v in (anchor_error_ns,end_error_ns)):
         raise ValueError('SGLANG_TERMINATION_UNCERTAINTY_INVALID')
     result = {'minimum_ns':None,'maximum_ns':None,'within_delay':None,'ended_before_anchor':None}
@@ -44,6 +77,19 @@ def sglang_reuse_a_termination_elapsed_bounds(anchor, end, anchor_error_ns, end_
     result['ended_before_anchor'] = (True if high is not None and high < 0
         else False if low is not None and low >= 0 else None)
     return result
+
+
+def sglang_reuse_a_termination_elapsed_bounds(anchor, end, anchor_error_ns, end_error_ns, limit_ms):
+    """Unknown bounds/error stay unknown. A late upper bound is not a violation."""
+    if type(limit_ms) is not int or limit_ms != 1000:
+        raise ValueError('SGLANG_TERMINATION_EXAMPLE_LIMIT_INVALID')
+    return _termination_elapsed_bounds(anchor,end,anchor_error_ns,end_error_ns,limit_ms)
+
+
+def sglang_reuse_a_termination_elapsed_within(anchor, end, anchor_error_ns, end_error_ns, limit_ms):
+    """Apply one explicit per-scope deadline without changing the EXAMPLE limit contract."""
+    return _termination_elapsed_bounds(anchor,end,anchor_error_ns,end_error_ns,limit_ms)
+
 
 def sglang_reuse_a_close_receipt_anchor(transport, *, scope, request_sha256, clock_uncertainty_ns=None):
     """Preserve the existing close receipt; do not assume a missing clock error is zero."""
@@ -67,34 +113,12 @@ def sglang_reuse_a_review_termination_provider_receipts(*, scope, anchor_raw=Non
     and logical KV absence are not accepted as this receipt's evidence basis.
     All seven policy scopes and producer admission remain separate requirements.
     """
-    from guard.models import Ref
     from guard.runtime.bounded import strict_json
     from .sglang_reuse_a_recording_context import _integer
-    required = {'asgi_transport','engine_core','frontend_request','gpu_transfers',
-        'kv_references','scheduler_state','worker_batch'}
+    required = set(TERMINATION_REQUIRED_SCOPES)
     def fail(): raise ValueError('SGLANG_TERMINATION_PROVIDER_INPUT_INVALID')
     def hashed(v): return type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None
-    keys = {'schema','cycle_id','version','plan_ref','policy_ref','environment_ref','attempt_id','case_id',
-        'event_kind','protocol','target_sha256','binding_sha256','source_manifest_sha256','native_packet_sha256',
-        'external_request_hmac_sha256','asgi_invocation_hmac_sha256','native_request_hmac_sha256',
-        'attempt_hmac_sha256','worker_context','device_uuid_sha256','termination_max_delay_ms','termination_required_scopes'}
-    if (type(scope) is not dict or set(scope) != keys or scope['schema'] != 'guard-sglang-owned-termination-scope/1'
-            or scope['version'] not in {'0.5.22','0.5.23'} or scope['protocol'] not in {'plain','sse'}
-            or scope['event_kind'] not in {'normal','disconnect','timeout','cancel'}
-            or type(scope['termination_max_delay_ms']) is not int or scope['termination_max_delay_ms'] != 1000
-            or type(scope['termination_required_scopes']) is not list or len(scope['termination_required_scopes']) != 7
-            or any(type(s) is not str for s in scope['termination_required_scopes'])
-            or set(scope['termination_required_scopes']) != required or not _context(scope['worker_context'])
-            or any(not hashed(scope[k]) for k in ('target_sha256','binding_sha256','source_manifest_sha256',
-                'native_packet_sha256','external_request_hmac_sha256','asgi_invocation_hmac_sha256',
-                'native_request_hmac_sha256','device_uuid_sha256'))
-            or scope['attempt_hmac_sha256'] is not None and not hashed(scope['attempt_hmac_sha256'])
-            or any(type(scope[k]) is not str or not 0 < len(scope[k]) <= 128 for k in ('cycle_id','attempt_id','case_id'))): fail()
-    try:
-        if any(Ref.model_validate(scope[k]).kind != kind for k,kind in
-            (('plan_ref','PLAN'),('policy_ref','POL'),('environment_ref','ENV'))): fail()
-    except (ValueError,TypeError): fail()
-    scope_sha = sha256_hex(canonical_json(scope))
+    scope_sha = sglang_reuse_a_validate_termination_scope(scope)
     result = {'schema':'guard-sglang-termination-provider-review/1','scope_sha256':scope_sha,'data_origin':'EXAMPLE',
         'anchor_collected':anchor_raw is not None,'provider_collected':provider_raw is not None,
         'condition_candidates':{'all_device_work_completed_within_delay':None,'exclusive_resources_returned_within_delay':None},

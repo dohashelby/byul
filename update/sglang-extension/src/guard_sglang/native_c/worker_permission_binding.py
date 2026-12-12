@@ -51,7 +51,8 @@ def prepare_worker_permission(*, env, context, session, rank, sentinel_paths, pe
         'worker-permission-agent.py': Path(agent.__file__).read_bytes(),
         'worker-permission-inputs.json': canonical_json(parameters)}
     return assets, {'schema': 'guard-sglang-worker-permission-preparation/1',
-        'environment_ref': env.ref().model_dump(mode='json'), 'input': parameters,
+        'environment_ref': env.ref().model_dump(mode='json'), 'process_context': dict(context),
+        'input': parameters,
         'assets': {name: {'sha256': sha256_hex(body), 'bytes': len(body)} for name, body in assets.items()},
         'entrypoint': 'private agent.collect(inputs, helper_path) inside the already approved selected worker process',
         'creates_target_or_credentials': False, 'producer_authenticated': False,
@@ -73,6 +74,7 @@ def review_worker_permission(raw, prepared, *, env):
     value = _record(strict_json(raw, limit=262144))
     if (value['session'] != parameters['session'] or value['rank'] != parameters['rank']
             or value['expected_ranks'] != parameters['expected_ranks']
+            or value['context'] != prepared.get('process_context')
             or value['sentinel_paths'] != sorted(parameters['sentinel_paths'])
             or value['permission_paths'] != sorted(parameters['permission_paths'])
             or [row['path'] for row in value['device_scan']['reviewed']] != list(parameters['reviewed_device_paths'])

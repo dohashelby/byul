@@ -1795,9 +1795,17 @@ class LiveRuntimeSource:
             target=target,
             summary=self._get("/api/summary"),
             revalidation=self._get("/api/revalidation"),
-            observations=self._get("/api/observations"),
+            observations=self._observation_counts(),
             baseline=self._get("/api/baseline"),
         )
+
+    def _observation_counts(self) -> Any:
+        try:
+            return self._get("/api/observations", {"counts_only": "1"})
+        except RuntimeUnavailable as error:
+            if str(error) != "HTTP 400":
+                raise
+            return self._get("/api/observations")  # older Gateway
 
     def phase_timeline(self) -> dict[str, Any]:
         return self._get("/api/phase-timeline")

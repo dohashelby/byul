@@ -471,8 +471,19 @@ class Handler(BaseHTTPRequestHandler):
         if any(not value for value in filters.values()):
             self._send_query_error(400, "INVALID_QUERY", "observation filters must not be empty")
             return
+        counts_only = filters.pop("counts_only", None)
+        if counts_only is not None and (evidence or counts_only != "1"):
+            self._send_query_error(400, "INVALID_QUERY", "counts_only requires a summary query with value 1")
+            return
         try:
             payload = self.dependencies.observations.query(filters)
+            if counts_only:
+                # Aggregate status uses the same journal window, but needs no
+                # per-event request and audit joins.
+                payload.pop("observations", None)
+                payload.pop("hubble_observations", None)
+                self._send_json(200, observations_summary(payload))
+                return
             payload["observations"] = self.dependencies.queries.attribute_observations(
                 payload["observations"],
                 coverage={**(payload.get("window") or {}), "corrupt_lines": payload.get("corrupt_lines", 0)},

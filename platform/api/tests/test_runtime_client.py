@@ -20,6 +20,26 @@ from conftest import FIXTURES, load_json
 RT = FIXTURES / "runtime"
 TOKEN = "viewer-secret-token-value"
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_observation_counts_preserve_legacy_gateway_support(legacy):
+    calls = []
+    payload = {"counts": {"source": {"tetragon": 2}}, "window": {"truncated": True}}
+
+    def respond(request):
+        assert request.url.path == "/api/observations"
+        calls.append(dict(request.url.params))
+        if legacy and request.url.params:
+            return httpx.Response(400)
+        return httpx.Response(200, json=payload)
+
+    client = RuntimeClient("http://runtime.test", None, transport=httpx.MockTransport(respond))
+    try:
+        source = LiveRuntimeSource(client, "http://runtime.test")
+        assert source._observation_counts() == payload
+        assert calls == ([{"counts_only": "1"}, {}] if legacy else [{"counts_only": "1"}])
+    finally:
+        client.close()
+
 
 CAPTURE = load_json(RT / "capture.json")  # 현재 runtime에서 받은 실제 GET 응답(합성 관측 ingest + mvp-demo)
 DENIED_ID = next(v["request_id"] for v in CAPTURE["endpoints"]["requests"]["requests"] if v["result"] == "DENIED")

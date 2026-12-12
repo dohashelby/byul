@@ -219,6 +219,24 @@ class RequestAttributionTests(TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["observations"][0]["attribution_state"], "candidate")
 
+    def test_observation_counts_skip_attribution_and_keep_window(self):
+        self.query.store.append(self.observe())
+        handler = object.__new__(Handler)
+        attribute = Mock(side_effect=AssertionError("counts do not need attribution"))
+        handler.dependencies = SimpleNamespace(
+            observations=self.query,
+            queries=SimpleNamespace(attribute_observations=attribute),
+        )
+        handler._send_json = Mock()
+        handler._observation_list("counts_only=1")
+        status, payload = handler._send_json.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["counts"]["total"], 1)
+        self.assertEqual(payload["window"], self.query.query()["window"])
+        self.assertNotIn("observations", payload)
+        self.assertNotIn("hubble_observations", payload)
+        attribute.assert_not_called()
+
     def test_authorized_request_detail_and_download_preserve_exact_pod_and_only_event_candidates(self):
         request_id = "a" * 32
         other_request = "b" * 32

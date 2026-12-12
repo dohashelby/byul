@@ -18,11 +18,13 @@ def _source_reference(record, **positions):
     return {'recording_name':record['name'],'recording_sha256':record['sha256'],
         'recording_bytes':record['bytes'],**positions}
 
-def sglang_reuse_a_budget_analysis(records,scope):
+def sglang_reuse_a_budget_analysis(records,scope,*,admission=None):
     """Consume sealed cohort counters, preserving absent costs and enforcement.
 
     Aggregate values are the latest observed scalar samples in this source
-    window, not final request costs or proof that a budget was enforced.
+    window, not final request costs or proof that a budget was enforced. A
+    sealed admission packet adds current membership/effective-limit and
+    fairness/boundary evaluation metadata; it never completes the scope.
     """
     from guard.models import Ref
     from .sglang_reuse_a_scheduler_sensor import sglang_reuse_a_budget_scope, BUDGET_POINTS
@@ -38,7 +40,9 @@ def sglang_reuse_a_budget_analysis(records,scope):
         'latest_observed_member_metric_sums':{},'limit_exceedance_candidates':[],
         'actual_enforcement_decisions':None,'actual_cumulative_cpu_cost_ns':None,'actual_cumulative_gpu_cost_ns':None,
         'fairness_comparison':None,'membership_receipts_independently_verified':False,
-        'activation_steps':[],'activation_violations':[],'activation_missing':[],
+        'effective_limits_independently_verified':False,'admission':None,
+        'boundary_scenario_evaluation':None,
+        'activation_steps':[],'activation_violations':[],'activation_violation_candidates':[],'activation_missing':[],
         'activation_scope_complete':False,'producer_authenticated':False,'whole_scope_complete':False}
     missing=set();observed=set();latest={};counter_contexts=defaultdict(set)
     if not records:missing.add('budget_source_original_uncollected')
@@ -150,6 +154,26 @@ def sglang_reuse_a_budget_analysis(records,scope):
         'budget_fairness_and_normal_boundary_comparison_unprovided'})
     missing.add('budget_policy_enforcement_effect_unverified')
     if result['actual_enforcement_decisions'] is None:missing.add('budget_actual_enforcement_decisions_unobserved')
+    if admission is not None:
+        from .sglang_reuse_a_cohort_admission import sglang_reuse_a_cohort_admission
+        evaluated=sglang_reuse_a_cohort_admission(scope,admission)
+        result['admission']=evaluated
+        result['membership_receipts_independently_verified']=evaluated['membership_receipts_independently_verified']
+        result['effective_limits_independently_verified']=evaluated['effective_limits_independently_verified']
+        result['actual_cumulative_cpu_cost_ns']=evaluated['cumulative_cost']['totals']['cumulative_cpu_cost_ns']
+        result['actual_cumulative_gpu_cost_ns']=evaluated['cumulative_cost']['totals']['cumulative_gpu_cost_ns']
+        result['fairness_comparison']=evaluated['fairness']['comparison']
+        result['boundary_scenario_evaluation']=evaluated['boundary']['scenarios']
+        result['activation_violation_candidates']=list(evaluated['activation_violation_candidates'])
+        missing.discard('budget_effective_policy_and_membership_receipt_admission_unverified')
+        missing.update(evaluated['gaps'])
+        missing.add('budget_field_admission_or_enforcement_unverified')
+        if evaluated['boundary']['scenarios_complete'] and evaluated['fairness']['comparison'] is not None:
+            missing.discard('budget_fairness_and_normal_boundary_comparison_unprovided')
+        if evaluated['cumulative_cost']['receipt_complete']:
+            # Totals remain input claims until an independent cost verifier is
+            # supplied; an aggregate sum cannot be promoted to actual cost.
+            missing.add('budget_actual_cumulative_cost_unobserved')
     result['activation_steps']=list(result['series'])
     result['activation_missing']=sorted(missing)
     return result
@@ -249,8 +273,9 @@ class SglangReuseACohortBudgetExecutor:
         if type(raw) is not bytes or not 0<len(raw)<=32*1024**2:
             raise ValueError('SGLANG_BUDGET_CAPTURE_INVALID')
         capture=strict_json(raw,limit=32*1024**2)
-        if (type(capture) is not dict or set(capture)!={'schema','scope_sha256','policy_values_sha256',
-                'data_origin','records','producer_authenticated','whole_scope_complete'}
+        base_keys={'schema','scope_sha256','policy_values_sha256','data_origin','records',
+            'producer_authenticated','whole_scope_complete'}
+        if (type(capture) is not dict or set(capture) not in (base_keys,base_keys|{'admission'})
                 or capture['schema']!='guard-sglang-cohort-budget-capture/1'
                 or capture['scope_sha256']!=prepared['scope_sha256']
                 or capture['policy_values_sha256']!=self.policy_values_sha256
@@ -259,7 +284,13 @@ class SglangReuseACohortBudgetExecutor:
                 or type(capture['records']) is not list):
             raise ValueError('SGLANG_BUDGET_CAPTURE_SCOPE_INVALID')
         validate_budget_records(capture['records'])
-        analysis=sglang_reuse_a_budget_analysis(capture['records'],self.scope)
+        admission=capture.get('admission')
+        if 'admission' in capture:
+            if type(admission) is not dict:
+                raise ValueError('SGLANG_BUDGET_CAPTURE_SCOPE_INVALID')
+            from .sglang_reuse_a_cohort_admission import validate_budget_admission
+            validate_budget_admission(self.scope,admission)
+        analysis=sglang_reuse_a_budget_analysis(capture['records'],self.scope,admission=admission)
         path=Path(workdir);path.mkdir(parents=True,exist_ok=True)
         original=path/'sglang_cohort_budget.capture.json';derived=path/'sglang_cohort_budget.analysis.json'
         with original.open('xb') as stream:stream.write(raw)
@@ -272,5 +303,6 @@ class SglangReuseACohortBudgetExecutor:
             observations=observations,
             artifacts=[DraftArtifact(name=p.name,path=p,collector=self.version) for p in (original,derived)],
             config={'cohort_scope_sha256':prepared['scope_sha256'],'policy_values_sha256':self.policy_values_sha256,
+                'cohort_admission_sha256':None if admission is None else sha256_hex(canonical_json(admission)),
                 'source_capture_sha256':sha256_hex(raw),'source_manifest_sha256':self.scope['source_manifest_sha256'],
                 'request_execution_by_this_source_sink':False},started_at=started,finished_at=utcnow())

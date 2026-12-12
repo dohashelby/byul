@@ -121,6 +121,12 @@ class SglangReuseABufferInputPlan:
             actual_buffer_cost_or_release_verified=False,all_device_completion_required_for_this_buffer_check=False,
             input_cohort_instrumentation_slot='req08',requests_sent=False,producer_authenticated=False,whole_scope_complete=False)
 
+    def scenarios(self):
+        """Normal/slow/close/parallel control preparation; no request is sent."""
+        from .sglang_reuse_a_buffer_scenarios import prepare_buffer_scenarios
+        return prepare_buffer_scenarios(self)
+
     def bootstrap(self):
         return dict(prepared=deepcopy(self.prepared),observer=cohort_bootstrap(self.prepared),
-            manifest=self.manifest(),installed=False,independent_reader_installed=False,whole_scope_complete=False)
+            manifest=self.manifest(),scenarios=self.scenarios(),installed=False,
+            independent_reader_installed=False,whole_scope_complete=False)

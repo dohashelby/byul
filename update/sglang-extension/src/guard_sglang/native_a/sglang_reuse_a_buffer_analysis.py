@@ -84,16 +84,36 @@ class SglangReuseABufferRecordingExecutor:
                     recording_sha256=record['sha256']))
         if not records:missing.add('source_recordings_uncollected')
         if set(self.prepared['cohort_selection_scopes'])!=set(ROLES.values()):missing.add('complete_finite_buffer_cohort_unprovided')
+        source_samples=[sample for record in records
+            if record['summary']['recording_closed'] and record['summary']['physical_process_binding_verified']
+            for sample in record['summary'].get('source_samples',[])]
         from .sglang_reuse_a_buffer_trials import SglangReuseABufferTrialCollector
         trial=self.collector.snapshot() if type(self.collector) is SglangReuseABufferTrialCollector else None
+        scenario_preparation=lease_return_review=scenario_judge=None
         if trial is not None:
+            from .sglang_reuse_a_buffer_scenarios import (judge_buffer_scenarios,prepare_buffer_scenarios,
+                review_buffer_lease_and_return)
             steps.append(dict(kind='finite_buffer_trial_control',control=trial))
             missing.add('finite_trial_Gateway_receiver_source_qualification_incomplete')
             if trial['missing_original_case_ids']:missing.add('finite_buffer_group_originals_uncollected')
             if trial['membership_original_review'] is None:missing.add('buffer_request_connection_correspondence_unprovided')
+            scenario_preparation=prepare_buffer_scenarios(self.collector.plan)
+            lease_return_review=review_buffer_lease_and_return(self.collector.plan,
+                self.collector.lease_return_receipts,source_samples=source_samples)
+            scenario_judge=judge_buffer_scenarios(self.collector.plan,receipts=self.collector.scenario_receipts,
+                lease_return_review=lease_return_review,trial_snapshot=trial)
+            missing.add('buffer_normal_slow_close_parallel_scenario_judge_unverified')
+            if not lease_return_review['all_selected_cases_lease_return_metadata_joined']:
+                missing.add('buffer_lease_return_join_incomplete')
+            if not scenario_judge['all_scenarios_metadata_consistent']:
+                missing.add('buffer_scenario_receipts_unobserved_or_incomplete')
         analysis=dict(schema='guard-sglang-buffer-recording-analysis/1',**selected,source_capture_sha256=sha256_hex(raw),
             activation_steps=steps,activation_violations=[],activation_missing=sorted(missing),activation_scope_complete=False,
-            unqualified_violation_candidates=candidates,actual_normal_control_or_challenge_verified=False,
+            unqualified_violation_candidates=candidates,
+            scenario_preparation=scenario_preparation,lease_return_review=lease_return_review,
+            scenario_judge=scenario_judge,
+            scenario_violation_candidates=[] if scenario_judge is None else scenario_judge['violation_candidates'],
+            actual_normal_control_or_challenge_verified=False,
             source_sample_maximum_is_complete_budget=False,source_return_is_buffer_release=False,
             current_source_target_actor_qualified=False,whole_scope_complete=False)
         if trial is not None:analysis['finite_trial_control']=trial

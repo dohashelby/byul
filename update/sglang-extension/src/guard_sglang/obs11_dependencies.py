@@ -10,7 +10,7 @@ from .obs11_originals import (
 from .obs11_originals import (
     ARTIFACT as WITNESS_ARTIFACT, CAPTURE_RECEIPT_LIMIT, CAPTURE_ROLES, dependent_event_matches, receipt_artifact,
 )
-from guard.models import DataOrigin, ExecStatus, SecurityFailureTag, Verdict, canonical_json, sha256_hex, weakest_origin
+from guard.models import DataOrigin, ExecStatus, SecurityFailureTag, Side, Verdict, canonical_json, sha256_hex, weakest_origin
 from guard.runtime.bounded import strict_json
 
 
@@ -226,22 +226,35 @@ def review_report(store, ref):
     pack = get_pack(store, plan.inputs.pack)
     policy = store.resolve(plan.inputs.policy)
     evds, results = {}, {}
-    for item in report.inputs_manifest:
-        if item.kind == Kind.EVD:
-            evidence = store.resolve(item)
-            if (evidence.plan == plan_ref and evidence.environment in plan.inputs.environments
-                    and evidence.execution.attempt_id == report.execution_attempt_id):
-                slot = evidence.check_id, evidence.side
-                if slot in evds:
-                    raise ValueError("SGLANG_OBS11_REPORT_EVIDENCE_AMBIGUOUS")
-                evds[slot] = evidence
-        elif item.kind == Kind.RES:
-            result = store.resolve(item)
-            if result.as_of == report.as_of:
-                slot = result.check_id, result.side
-                if slot in results:
-                    raise ValueError("SGLANG_OBS11_REPORT_RESULT_AMBIGUOUS")
-                results[slot] = result
+    manifest = report.inputs_manifest
+    for row in report.by_check:
+        if not row.selected or row.carried_over is not None:
+            continue
+        for side in Side:
+            selected = getattr(row, side.value)
+            if selected is None or selected.evidence_ref is None:
+                continue
+            evidence_ref, result_ref = selected.evidence_ref, selected.result
+            if evidence_ref.kind != Kind.EVD or evidence_ref not in manifest:
+                raise ValueError("SGLANG_OBS11_REPORT_EVIDENCE_UNCITED")
+            evidence = store.resolve(evidence_ref)
+            slot = row.check_id, side
+            if (slot != (evidence.check_id, evidence.side) or evidence.plan != plan_ref
+                    or evidence.environment not in plan.inputs.environments
+                    or evidence.execution.attempt_id != report.execution_attempt_id):
+                raise ValueError("SGLANG_OBS11_REPORT_EVIDENCE_SCOPE_INVALID")
+            if slot in evds:
+                raise ValueError("SGLANG_OBS11_REPORT_EVIDENCE_AMBIGUOUS")
+            evds[slot] = evidence
+            if result_ref is None:
+                continue
+            if result_ref.kind != Kind.RES or result_ref not in manifest:
+                raise ValueError("SGLANG_OBS11_REPORT_RESULT_UNCITED")
+            result = store.resolve(result_ref)
+            if ((result.check_id, result.side) != slot or result.evidence != evidence_ref
+                    or result.as_of != report.as_of):
+                raise ValueError("SGLANG_OBS11_REPORT_RESULT_SCOPE_INVALID")
+            results[slot] = result
     return {
         "schema": "guard-sglang-obs11-report-supplement/1",
         "source_report": ref.model_dump(mode="json"),

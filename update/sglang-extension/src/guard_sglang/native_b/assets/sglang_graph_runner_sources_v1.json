@@ -1,0 +1,135 @@
+{
+  "schema": "guard-sglang-normal-graph-runner-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "size": 76355,
+          "sha256": "fc3816702ccb5b3dc94bfcf2c597ee6e88351cd646d55ddf8033c936ab19974e",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/baa9befa381511cd4d56f83980951e5a45fffc6d/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py"
+        },
+        "sglang/srt/model_executor/runner/base_cuda_graph_runner.py": {
+          "size": 7133,
+          "sha256": "0ab7e462ca33274e40ceb26d8a13799e7d2bf997fec6276f6e5623bc9aee6aa7",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/baa9befa381511cd4d56f83980951e5a45fffc6d/python/sglang/srt/model_executor/runner/base_cuda_graph_runner.py"
+        },
+        "sglang/srt/model_executor/runner_utils/buffers.py": {
+          "size": 14158,
+          "sha256": "3c12f4b8f148ce32d5533a63fc178b56439d6b2ddba5694af0cbcd9d1115e0e1",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/baa9befa381511cd4d56f83980951e5a45fffc6d/python/sglang/srt/model_executor/runner_utils/buffers.py"
+        },
+        "sglang/srt/model_executor/cuda_graph_buffer_registry.py": {
+          "size": 42933,
+          "sha256": "b33966823abf1f720dee2629495e9bd257b8aa598589d981b9771f3f0bb2fc8d",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/baa9befa381511cd4d56f83980951e5a45fffc6d/python/sglang/srt/model_executor/cuda_graph_buffer_registry.py"
+        }
+      },
+      "points": {
+        "DecodeCudaGraphRunner.load_batch": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "a5bee3dbfe9eb01d61780951b23c60b9b32089e2fe4e15895f4fd80df76d7ac4",
+          "line": 1377,
+          "end_line": 1591
+        },
+        "DecodeCudaGraphRunner.execute": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "e3583925bfa6ed282104ac89ef6cc3367609e384781d8e0a7bbd54ecd9819d52",
+          "line": 1598,
+          "end_line": 1675
+        },
+        "DecodeCudaGraphRunner._process_output_after_replay": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "f9fd6aee44ad722c44da2aed42616906a8ab4d2aec2b39619d008677f2703346",
+          "line": 1677,
+          "end_line": 1679
+        },
+        "GraphSlot.reset_padding": {
+          "path": "sglang/srt/model_executor/cuda_graph_buffer_registry.py",
+          "ast_sha256": "039f7d789fc242a6692f64d976fafb29443b28acdd85e563956c993093ad3a9f",
+          "line": 236,
+          "end_line": 268
+        },
+        "CudaGraphBufferRegistry.fill_from": {
+          "path": "sglang/srt/model_executor/cuda_graph_buffer_registry.py",
+          "ast_sha256": "bfd1cfed60bc4aaf3e32f574727be2b8afda00dd4376bf17f20d630f5a9b24e3",
+          "line": 388,
+          "end_line": 478
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py": {
+          "size": 93405,
+          "sha256": "3cd9da4d67263b2cbb1541a80768988b82428768a9e91cec942f14e3e2880e4a",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/297e54fd105e974cdf401e5b4d20253a22c16f90/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py"
+        },
+        "sglang/srt/model_executor/runner/base_cuda_graph_runner.py": {
+          "size": 7417,
+          "sha256": "e0deafbfe804b82c69e28636831c5aacc7a37d33e56860e19663e737708901df",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/297e54fd105e974cdf401e5b4d20253a22c16f90/python/sglang/srt/model_executor/runner/base_cuda_graph_runner.py"
+        },
+        "sglang/srt/model_executor/runner_utils/buffers.py": {
+          "size": 14158,
+          "sha256": "3c12f4b8f148ce32d5533a63fc178b56439d6b2ddba5694af0cbcd9d1115e0e1",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/297e54fd105e974cdf401e5b4d20253a22c16f90/python/sglang/srt/model_executor/runner_utils/buffers.py"
+        },
+        "sglang/srt/model_executor/cuda_graph_buffer_registry.py": {
+          "size": 45444,
+          "sha256": "285cc199d1ae8641f9205747ce00410c2661c454de1f27dc040c5d1c649ddb66",
+          "origin_url": "https://raw.githubusercontent.com/sgl-project/sglang/297e54fd105e974cdf401e5b4d20253a22c16f90/python/sglang/srt/model_executor/cuda_graph_buffer_registry.py"
+        }
+      },
+      "points": {
+        "DecodeCudaGraphRunner.load_batch": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "891eeaa8f34225d86d90807b24e02975c4e1cb04687d02a8ab7a1c986f874f1c",
+          "line": 1521,
+          "end_line": 1711
+        },
+        "DecodeCudaGraphRunner._copy_replay_inputs": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "d155201d83dc98e80ba4c357020a9d2ba1314e685d3b8cf109006f0b20d60a6a",
+          "line": 1908,
+          "end_line": 1918
+        },
+        "DecodeCudaGraphRunner.execute": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "3643b1ab753c2c985b3953dc781be4ab97d0d8835bbb1b66ad5f3fa32cd76aa0",
+          "line": 1981,
+          "end_line": 2063
+        },
+        "DecodeCudaGraphRunner._process_output_after_replay": {
+          "path": "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+          "ast_sha256": "f9fd6aee44ad722c44da2aed42616906a8ab4d2aec2b39619d008677f2703346",
+          "line": 2065,
+          "end_line": 2067
+        },
+        "GraphSlot.reset_padding": {
+          "path": "sglang/srt/model_executor/cuda_graph_buffer_registry.py",
+          "ast_sha256": "039f7d789fc242a6692f64d976fafb29443b28acdd85e563956c993093ad3a9f",
+          "line": 265,
+          "end_line": 297
+        },
+        "CudaGraphBufferRegistry.fill_from": {
+          "path": "sglang/srt/model_executor/cuda_graph_buffer_registry.py",
+          "ast_sha256": "459b202e6b8d2cfbfdb17e4276ff50131107393045b9fb1dec72ea4a4e6a7a9d",
+          "line": 417,
+          "end_line": 525
+        },
+        "CudaGraphBufferRegistry.copy_slots": {
+          "path": "sglang/srt/model_executor/cuda_graph_buffer_registry.py",
+          "ast_sha256": "24c1019d9334c1b9e5bd1fc719bf1928dcca7e1f4db0c83b8c98b71a722e5d50",
+          "line": 527,
+          "end_line": 538
+        }
+      }
+    }
+  ]
+}

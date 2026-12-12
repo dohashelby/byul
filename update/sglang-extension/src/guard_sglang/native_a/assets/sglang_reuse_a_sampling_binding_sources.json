@@ -1,0 +1,69 @@
+{
+  "schema": "guard-sglang-sampling-binding-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "modules": {
+        "sglang.srt.managers.schedule_batch": {
+          "path": "sglang/srt/managers/schedule_batch.py",
+          "bytes": 169255,
+          "sha256": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96"
+        },
+        "sglang.srt.sampling.sampling_params": {
+          "path": "sglang/srt/sampling/sampling_params.py",
+          "bytes": 17531,
+          "sha256": "0929211a3fb57315e38a98489185f95e6926c7a23f7d6b946ec103f1a956ffdb"
+        },
+        "sglang.srt.sampling.sampling_batch_info": {
+          "path": "sglang/srt/sampling/sampling_batch_info.py",
+          "bytes": 28869,
+          "sha256": "5ddd691c5a3bd5e7f78fb4700012e00da75baecfa5c2dde2adf3766ca3fdfb90"
+        },
+        "sglang.srt.sampling.penaltylib.orchestrator": {
+          "path": "sglang/srt/sampling/penaltylib/orchestrator.py",
+          "bytes": 9555,
+          "sha256": "829be20bdfad1d6f92c9eb830f320602a92203ebbf692c7d92a325bfdc0dd2a9"
+        },
+        "sglang.srt.sampling.penaltylib.min_new_tokens": {
+          "path": "sglang/srt/sampling/penaltylib/min_new_tokens.py",
+          "bytes": 4370,
+          "sha256": "e27e0827a8c87cfed52abccb618546acce31a8db28dcd35ddafd7719094e3020"
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "modules": {
+        "sglang.srt.managers.schedule_batch": {
+          "path": "sglang/srt/managers/schedule_batch.py",
+          "bytes": 178701,
+          "sha256": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7"
+        },
+        "sglang.srt.sampling.sampling_params": {
+          "path": "sglang/srt/sampling/sampling_params.py",
+          "bytes": 18366,
+          "sha256": "e633de54fa79d5c0f2e83b85e79d9a5c37cacf659d54026f712632c6c1b49a84"
+        },
+        "sglang.srt.sampling.sampling_batch_info": {
+          "path": "sglang/srt/sampling/sampling_batch_info.py",
+          "bytes": 28869,
+          "sha256": "5ddd691c5a3bd5e7f78fb4700012e00da75baecfa5c2dde2adf3766ca3fdfb90"
+        },
+        "sglang.srt.sampling.penaltylib.orchestrator": {
+          "path": "sglang/srt/sampling/penaltylib/orchestrator.py",
+          "bytes": 9555,
+          "sha256": "829be20bdfad1d6f92c9eb830f320602a92203ebbf692c7d92a325bfdc0dd2a9"
+        },
+        "sglang.srt.sampling.penaltylib.min_new_tokens": {
+          "path": "sglang/srt/sampling/penaltylib/min_new_tokens.py",
+          "bytes": 4370,
+          "sha256": "e27e0827a8c87cfed52abccb618546acce31a8db28dcd35ddafd7719094e3020"
+        }
+      }
+    }
+  ]
+}

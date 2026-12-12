@@ -1,0 +1,43 @@
+{
+  "schema": "guard-sglang-sampling-worker-call-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "points": {
+        "SamplingBatchInfo.from_schedule_batch": {
+          "module": "sglang.srt.sampling.sampling_batch_info",
+          "path": "sglang/srt/sampling/sampling_batch_info.py",
+          "bytes": 28869,
+          "sha256": "5ddd691c5a3bd5e7f78fb4700012e00da75baecfa5c2dde2adf3766ca3fdfb90"
+        },
+        "BatchedMinNewTokensPenalizer._prepare": {
+          "module": "sglang.srt.sampling.penaltylib.min_new_tokens",
+          "path": "sglang/srt/sampling/penaltylib/min_new_tokens.py",
+          "bytes": 4370,
+          "sha256": "e27e0827a8c87cfed52abccb618546acce31a8db28dcd35ddafd7719094e3020"
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "points": {
+        "SamplingBatchInfo.from_schedule_batch": {
+          "module": "sglang.srt.sampling.sampling_batch_info",
+          "path": "sglang/srt/sampling/sampling_batch_info.py",
+          "bytes": 28869,
+          "sha256": "5ddd691c5a3bd5e7f78fb4700012e00da75baecfa5c2dde2adf3766ca3fdfb90"
+        },
+        "BatchedMinNewTokensPenalizer._prepare": {
+          "module": "sglang.srt.sampling.penaltylib.min_new_tokens",
+          "path": "sglang/srt/sampling/penaltylib/min_new_tokens.py",
+          "bytes": 4370,
+          "sha256": "e27e0827a8c87cfed52abccb618546acce31a8db28dcd35ddafd7719094e3020"
+        }
+      }
+    }
+  ]
+}

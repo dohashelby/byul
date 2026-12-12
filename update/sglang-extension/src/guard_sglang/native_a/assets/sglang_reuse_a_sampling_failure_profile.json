@@ -1,0 +1,16 @@
+{
+  "schema": "guard-sglang-owned-sampling-failure-profile/1",
+  "profile_id": "sglang-owned-sampling-policy-boundary-failure",
+  "check_id": "REQ-10",
+  "engine": "sglang",
+  "versions": ["0.5.22", "0.5.23"],
+  "observation": "sglang_sampling_policy_boundary_failure",
+  "fail_when_any": [
+    {"obs": "sglang_sampling_policy_boundary_failure", "op": "eq", "value": true}
+  ],
+  "explicit_selection_required": true,
+  "original_pass_conditions_preserved": true,
+  "original_required_observations_preserved": true,
+  "runtime_policy_changed": false,
+  "scope": "Original required Gateway refusal contradicted by the independently source-qualified same-case approved and completed response; downstream effects remain separate."
+}

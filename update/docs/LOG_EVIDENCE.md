@@ -100,6 +100,12 @@ python -m guard.log_evidence --store C:\guard-data\original-store --report RPT-.
 6. 저장된 동일 버전 rule_table·원래 params·PASS 관문·CPU 성능 제한으로 판정 축 대조.
 7. OBS-09의 과거 캡처 또는 새 판정 표식 transcript→구조화 event→별도 HTML의 정확한 대응. 새 표식 재생으로 원문 native 파싱을 재검증했다고 하지 않는다.
 
+## OBS-03 선택 실행기 입력과 실제 runtime 원본
+
+선택 실행기 입력은 설치 원본의 이전 검증(`sglang-selected-installed-log-originals/1`)과, 현재 배포의 runtime 원본 결속을 선언하는 `/1` 확장을 구분한다. 후자는 `sglang-log-runtime-original-obligations.json`에 emitter·receive path·clock의 필수 artifact 목록을 고정하고, 같은 attempt가 만든 `log_samples.json`·Kubernetes binding/read receipt와 대조한다. 결속 검토는 `guard-sglang-obs03-runtime-original-join/1`이며, 원본이 없거나 불일치하면 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그와 `state: FAIL`로 남긴다.
+
+설치 source file의 hash 일치는 실제로 로드된 emitter의 증거가 아니므로 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`을 유지하고, 단일 reader clock은 독립 시계가 아니므로 `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. 두 원본과 현재 승인 exact-leaf 정책의 실제 필드 원본이 없으면 PASS/whole_check로 승격하지 않는다.
+
 출력 `summary.json`의 `accepted: true`는 **저장된 로그 재검증이 일치**한다는 뜻이다. 보안 PASS·실제 엔진 신규 실행·기업 collector 검증·공식 승인이라는 뜻이 아니다. 원래 UNKNOWN이나 독립 FAIL의 재구성이 일치할 수도 있으며 `coverage_complete`와 원래 `verdicts`를 함께 읽어야 한다. `evidence_contract_valid`와 한계도 별도 표시한다. `summary.txt`는 같은 범위의 한국어 요약이다.
 
 종료 코드: 0=재검증 일치, 1=미확인·의미 불일치·대상 로그 없음, 2=입력/무결성/출력 경로 오류. 기존 출력은 덮어쓰지 않고 source 안이나 source를 포함하는 상위 출력 경로·symlink/junction을 거부한다.

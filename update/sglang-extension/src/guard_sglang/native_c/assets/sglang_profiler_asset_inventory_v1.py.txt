@@ -1,0 +1,83 @@
+"""Fixed metadata-only owned bootstrap reader; no settings or event contents."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+ROOT = Path('/guard-lifecycle')
+FILES = __GUARD_FILES__
+PRIVATE_FILES = __GUARD_PRIVATE_FILES__
+INVENTORY_SCHEMA = __GUARD_INVENTORY_SCHEMA__
+
+
+def stamp(value):
+    return (value.st_dev, value.st_ino, value.st_uid, value.st_mode, value.st_size,
+            value.st_mtime_ns, value.st_ctime_ns)
+
+
+def mount_view():
+    with open('/proc/self/mountinfo', 'rb') as stream:
+        raw = stream.read(2097153)
+    if len(raw) > 2097152:
+        raise ValueError('PROFILER_ASSET_MOUNTS_UNVERIFIED')
+    mounts = []
+    for line in raw.splitlines():
+        fields = line.split(b' ')
+        if len(fields) < 10 or b'-' not in fields or b'\\' in fields[4]:
+            raise ValueError('PROFILER_ASSET_MOUNTS_UNVERIFIED')
+        mountpoint = Path(os.fsdecode(fields[4]))
+        mounts.append((mountpoint, b'ro' in fields[5].split(b',')))
+    return raw, mounts
+
+
+def run():
+    if any(path.is_symlink() for path in (ROOT, *ROOT.parents)):
+        raise ValueError('PROFILER_ASSET_ROOT_UNVERIFIED')
+    mount_raw, mounts = mount_view()
+    directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    rows = {}
+    try:
+        owner = os.fstat(directory)
+        for name in FILES:
+            path = ROOT / name
+            covers = [(point, readonly) for point, readonly in mounts if path.is_relative_to(point)]
+            if not covers:
+                raise ValueError('PROFILER_ASSET_MOUNT_UNVERIFIED')
+            depth = max(len(point.parts) for point, _ in covers)
+            chosen = [readonly for point, readonly in covers if len(point.parts) == depth]
+            if chosen != [True]:
+                raise ValueError('PROFILER_ASSET_MOUNT_UNVERIFIED')
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                before = os.fstat(fd)
+                if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 262144:
+                    raise ValueError('PROFILER_ASSET_FILE_UNVERIFIED')
+                if name in PRIVATE_FILES and (before.st_uid != os.geteuid()
+                        or stat.S_IMODE(before.st_mode) != 0o600 or before.st_size > 256):
+                    raise ValueError('PROFILER_ASSET_PRIVATE_FILE_UNVERIFIED')
+                with os.fdopen(fd, 'rb', closefd=False) as stream:
+                    raw = stream.read(262145)
+                after = os.fstat(fd)
+                current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if len(raw) != before.st_size or len({stamp(s) for s in (before, after, current)}) != 1:
+                    raise ValueError('PROFILER_ASSET_FILE_UNVERIFIED')
+                rows[name] = {'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw), 'mount_readonly': True}
+            finally:
+                os.close(fd)
+        if stamp(owner) != stamp(os.fstat(directory)) or stamp(owner) != stamp(ROOT.stat()):
+            raise ValueError('PROFILER_ASSET_ROOT_CHANGED')
+        if mount_view()[0] != mount_raw:
+            raise ValueError('PROFILER_ASSET_MOUNTS_CHANGED')
+    finally:
+        os.close(directory)
+    return {'schema': INVENTORY_SCHEMA, 'assets': rows,
+            'mountinfo_sha256': hashlib.sha256(mount_raw).hexdigest(), 'producer_authenticated': False}
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True))
+    except Exception:
+        print(json.dumps({'schema': INVENTORY_SCHEMA,
+                          'error': 'PROFILER_ASSETS_UNVERIFIED'}))

@@ -1,0 +1,1128 @@
+"""Bounded cache calls and native safe_open constructor metadata.
+
+No tensor, prompt or output values are inspected or emitted. Approved source
+and config bytes are hashed without emitting their contents.
+Original results and exceptions are returned unchanged.
+"""
+import contextvars
+import functools
+import hashlib
+import hmac
+import importlib.metadata
+import inspect
+import io
+import json
+import os
+from pathlib import Path, PosixPath
+import sys
+import stat
+import threading
+import time
+import types
+import weakref
+
+ROOT = Path('/guard-lifecycle')
+CATALOG_SHA256 = '39892374f10292081b67012889e8b2de9aab23d0b5feb64760a7ff686cdbe7d3'
+PROFILE = 'sglang-source-bound-supply-candidate-v1'
+DISPATCH_HELPER_SHA256 = '3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
+SCHEMA = 'guard-sglang-supply-candidate-recording/1'
+SLOTS = ('sup07', 'sup12', 'supconsumption')
+CACHE = 'sglang.kernels.jit.utils.compile.cache'
+LOADER = 'sglang.kernels.jit.utils.compile.loader'
+COMPILER = 'sglang.srt.compilation.compiler_interface'
+WEIGHTS = 'sglang.srt.model_loader.weight_utils'
+MODEL_RUNNER = 'sglang.srt.model_executor.model_runner'
+HF_CONFIG = 'sglang.srt.utils.hf_transformers.config'
+FIELD_MODEL = 'sglang.srt.models.qwen2'
+FIELD_EMBEDDING = 'sglang.srt.layers.vocab_parallel_embedding'
+FIELD_SELECTOR = 'sglang.srt.model_loader.loader'
+FUNCTIONS = {CACHE: ('find_prebuilt', 'commit_build'), LOADER: ('_load',)}
+POINTS = {COMPILER: {'InductorAdaptor': ('compile', 'load')}}
+CONSUMPTION_POINTS = {
+    HF_CONFIG: {},
+    FIELD_MODEL: {}, FIELD_EMBEDDING: {}, FIELD_SELECTOR: {},
+    MODEL_RUNNER: {'ModelRunner': ('load_model',)},
+    'sglang.srt.configs.model_config': {'ModelConfig': ('__init__',)},
+    'sglang.srt.models.qwen2_5_vl': {'Qwen2_5_VLForConditionalGeneration': ('forward',)},
+    'sglang.srt.entrypoints.openai.serving_chat': {'OpenAIServingChat': ('_render_and_encode_chat_template',)},
+}
+_CALL = contextvars.ContextVar('guard_supply_call', default=None)
+_BASE = None
+
+
+class _SupplyProfileRegistry:
+    """Explicit process/thread-local callback identities, only while active."""
+    def __init__(self):
+        self.pid=os.getpid();self.records={}
+
+    def lookup(self,callback):
+        if self.pid!=os.getpid():self.pid=os.getpid();self.records.clear()
+        item=self.records.get(id(callback))
+        return item if (type(item) is dict and set(item)=={'callback','thread','reference','kind','depth'}
+            and item['callback'] is callback and item['thread']==threading.get_ident()) else None
+
+    def register(self,callback,reference,kind,depth):
+        self.lookup(callback)
+        if (type(callback) not in (types.FunctionType,types.MethodType)
+                or type(reference) is not str or len(reference)!=64 or any(c not in '0123456789abcdef' for c in reference)
+                or kind not in {'supply_reader','supply_consumption'} or type(depth) is not int
+                or sys.getprofile() is not callback or len(self.records)>=16 or not 1<=depth<=16):return False
+        self.records[id(callback)]={'callback':callback,'thread':threading.get_ident(),
+            'reference':reference,'kind':kind,'depth':depth}
+        return True
+
+    def release(self,callback):
+        if self.lookup(callback):self.records.pop(id(callback),None)
+
+
+def sglang_reuse_b_profile_registry():
+    """Main may share this verified-source capability across supply copies."""
+    return _SupplyProfileRegistry()
+
+
+def sglang_reuse_b_check_profile_registry(registry,code_digest):
+    klass=type(registry);namespace=type.__dict__['__dict__'].__get__(klass,type(klass))
+    for name in ('__init__','lookup','register','release'):
+        method=namespace.get(name);expected=vars(_SupplyProfileRegistry)[name]
+        if (type(method) is not types.FunctionType or code_digest(method.__code__)!=code_digest(expected.__code__)
+                or method.__globals__.get('_SupplyProfileRegistry') is not klass
+                or any(method.__globals__.get(k) is not v for k,v in (('os',os),('sys',sys),('threading',threading),('types',types)))
+                or method.__globals__.get('__file__')!=__file__):
+            raise ValueError('SGLANG_SUPPLY_PROFILE_REGISTRY_UNVERIFIED')
+    fields=object.__getattribute__(registry,'__dict__')
+    if set(fields)!={'pid','records'} or type(fields['pid']) is not int or type(fields['records']) is not dict:
+        raise ValueError('SGLANG_SUPPLY_PROFILE_REGISTRY_UNVERIFIED')
+    return registry
+
+CONFIG_SCALARS = ('context_len','max_position_embeddings','hidden_size','vocab_size','num_hidden_layers','num_attention_heads')
+
+
+def sglang_reuse_b_config_scalars(helper, config):
+    fields = helper._fields(config)
+    hf = helper._fields(fields.get('hf_config'))
+    return {name:(value if type(value) is int and 0 <= value < 2**63 else None)
+        for name in CONFIG_SCALARS for value in [fields.get(name) if name == 'context_len' else hf.get(name)]}
+
+
+def sglang_reuse_b_class_identity(value):
+    if value is None:return None
+    klass=type(value)
+    namespace=type.__dict__['__dict__'].__get__(klass,type(klass))
+    module=namespace.get('__module__')
+    qualname=type.__dict__['__qualname__'].__get__(klass,type(klass))
+    if any(type(s) is not str or not 0 < len(s) <= 512 for s in (module,qualname)):return None
+    return {'module_sha256':hashlib.sha256(module.encode()).hexdigest(),
+        'qualname_sha256':hashlib.sha256(qualname.encode()).hexdigest()}
+
+
+def sglang_reuse_b_derivation_bodies(body, release, code_digest):
+    """Qualify original dependencies; do not wrap/cache/replace either one."""
+    getter = body.__globals__.get('get_config')
+    for _ in range(8):
+        if type(getter) not in (types.FunctionType, functools._lru_cache_wrapper):
+            raise ValueError('SGLANG_CONFIG_GETTER_UNVERIFIED')
+        wrapped = vars(getter).get('__wrapped__')
+        if wrapped is None: break
+        getter = wrapped
+    else: raise ValueError('SGLANG_CONFIG_GETTER_WRAPPER_BOUND')
+    expected = release['sources'][HF_CONFIG.replace('.','/')+'.py']['sha256']
+    getter = sglang_reuse_b_body(getter, expected, code_digest)
+    module = body.__globals__.get('copy')
+    if type(module) is not types.ModuleType or vars(module).get('__name__') != 'copy':
+        raise ValueError('SGLANG_CONFIG_COPY_UNVERIFIED')
+    copier = sglang_reuse_b_body(vars(module).get('deepcopy'), release['config_derivation']['copy_source_sha256'], code_digest)
+    if getter.__globals__.get('__name__') != HF_CONFIG or copier.__globals__.get('__name__') != 'copy':
+        raise ValueError('SGLANG_CONFIG_DEPENDENCY_GLOBALS_UNVERIFIED')
+    return getter, copier
+
+
+def sglang_reuse_b_model_field_bodies(body, release, code_digest):
+    """Qualify original SGLang constructor callees, without replacing them."""
+    functions=[]
+    for namespace, name, module in ((body.__globals__,'Qwen2Model',FIELD_MODEL),):
+        klass=namespace.get(name)
+        function=type.__dict__['__dict__'].__get__(klass,type(klass)).get('__init__') if isinstance(klass,type) else None
+        function=sglang_reuse_b_body(function,release['sources'][module.replace('.','/')+'.py']['sha256'],code_digest)
+        if function.__globals__.get('__name__')!=module:raise ValueError('SGLANG_FIELD_DEPENDENCY_GLOBALS_UNVERIFIED')
+        functions.append(function)
+    klass=functions[0].__globals__.get('VocabParallelEmbedding')
+    function=type.__dict__['__dict__'].__get__(klass,type(klass)).get('__init__') if isinstance(klass,type) else None
+    function=sglang_reuse_b_body(function,release['sources'][FIELD_EMBEDDING.replace('.','/')+'.py']['sha256'],code_digest)
+    if function.__globals__.get('__name__')!=FIELD_EMBEDDING:raise ValueError('SGLANG_FIELD_DEPENDENCY_GLOBALS_UNVERIFIED')
+    return functions[0],function
+
+
+def sglang_reuse_b_module_child(helper, owner, name):
+    fields=helper._fields(owner);children=fields.get('_modules')
+    return children.get(name) if type(children) is dict else fields.get(name)
+
+
+def sglang_reuse_b_selection_callsite(frame,owner,observer,helper,release,code_digest):
+    """Actual selected class/config at the pinned normal constructor callsite."""
+    try:
+        if FIELD_SELECTOR not in observer.modules or frame.f_globals.get('__name__')!=FIELD_SELECTOR:return None
+        expected=release['sources'][FIELD_SELECTOR.replace('.','/')+'.py']['sha256']
+        body=sglang_reuse_b_body(frame.f_globals.get('_initialize_model'),expected,code_digest)
+        if frame.f_code is not body.__code__ or frame.f_globals is not body.__globals__:return None
+        config=frame.f_locals.get('model_config');fields=helper._fields(config);trust=fields.get('trust_remote_code')
+        return {'source_sha256':expected,'body_code_sha256':code_digest(body.__code__),
+            'model_config_reference':observer.sglang_reuse_b_config_reference(config),
+            'hf_config_reference':observer.sglang_reuse_b_config_reference(fields.get('hf_config')),
+            'selected_class_matches_constructed_type':frame.f_locals.get('model_class') is type(owner),
+            'configured_trust_remote_code':trust if type(trust) is bool else None,
+            'class_selection_policy_enforcement_verified':False,'device_completion_verified':False}
+    except (OSError,ValueError,TypeError,KeyError):return None
+
+
+def paths(slot):
+    if type(slot) is not str or slot not in SLOTS:
+        raise ValueError('SGLANG_SUPPLY_SLOT_INVALID')
+    return slot+'-supply-settings.json', slot+'-supply-key.json'
+
+
+def modules(slot):
+    paths(slot)
+    return tuple(CONSUMPTION_POINTS) if slot == 'supconsumption' else (CACHE, LOADER, COMPILER) if slot == 'sup07' else (WEIGHTS,MODEL_RUNNER)
+
+
+def sglang_reuse_b_config_file():
+    """Read only the approved config leaf; return identity and digest, no values."""
+    root = fd = None
+    try:
+        root = os.open('/models', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open('config.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+        before = os.fstat(fd)
+        stamp = lambda s: [s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 65536:
+            return None
+        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            raw = stream.read(65537)
+        if (len(raw) != before.st_size or stamp(before) != stamp(os.fstat(fd))
+                or stamp(before) != stamp(os.stat('config.json', dir_fd=root, follow_symlinks=False))):
+            return None
+        return {'identity': stamp(before), 'sha256': hashlib.sha256(raw).hexdigest()}
+    except (OSError, ValueError):
+        return None
+    finally:
+        for opened in (fd, root):
+            if opened is not None: os.close(opened)
+
+
+def sglang_reuse_b_path_metadata(value):
+    """No-follow metadata under fixed owned mounts, without reading file data."""
+    if type(value) in (Path,PosixPath): value=str(value)
+    if type(value) is not str or len(value)>1024 or '\0' in value or os.name!='posix':return None
+    parts=value.split('/')
+    if len(parts)>64 or len(parts)<2 or parts[0]!='' or parts[1] not in {'models','cache'}:
+        return None
+    if any(part in {'.','..'} for part in parts):return None
+    components=[part for part in parts[2:] if part]
+    fd=None
+    try:
+        fd=os.open('/'+parts[1],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        for component in components[:-1]:
+            child=os.open(component,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            os.close(fd);fd=child
+        info=os.stat(components[-1],dir_fd=fd,follow_symlinks=False) if components else os.fstat(fd)
+        kind='file' if stat.S_ISREG(info.st_mode) else 'directory' if stat.S_ISDIR(info.st_mode) else None
+        if kind is None:return None
+        return {'root':parts[1],'kind':kind,'identity':[info.st_dev,info.st_ino,info.st_mode,
+            info.st_uid,info.st_gid,info.st_size,info.st_mtime_ns,info.st_ctime_ns]}
+    except (OSError,ValueError):return None
+    finally:
+        if fd is not None:os.close(fd)
+
+
+def sglang_reuse_b_body(original, expected_source, code_digest):
+    """Qualify the exact underlying function, without running a descriptor."""
+    body = original
+    for _ in range(8):
+        if type(body) is not types.FunctionType:
+            raise ValueError('SGLANG_CONSUMPTION_BODY_UNVERIFIED')
+        wrapped = vars(body).get('__wrapped__')
+        if wrapped is None: break
+        body = wrapped
+    else:
+        raise ValueError('SGLANG_CONSUMPTION_WRAPPER_BOUND')
+    filename = body.__code__.co_filename
+    path = Path(filename)
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError('SGLANG_CONSUMPTION_SOURCE_UNVERIFIED')
+    fd = os.open(path, os.O_RDONLY | getattr(os,'O_NOFOLLOW',0) | getattr(os,'O_NONBLOCK',0))
+    with os.fdopen(fd, 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 1048576:
+            raise ValueError('SGLANG_CONSUMPTION_SOURCE_UNVERIFIED')
+        raw = stream.read(1048577)
+        stamp = lambda s: (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns)
+        if stamp(before) != stamp(os.fstat(stream.fileno())) or stamp(before) != stamp(path.stat()):
+            raise ValueError('SGLANG_CONSUMPTION_SOURCE_UNVERIFIED')
+    if len(raw) != before.st_size or hashlib.sha256(raw).hexdigest() != expected_source:
+        raise ValueError('SGLANG_CONSUMPTION_SOURCE_UNVERIFIED')
+    matches = []
+    def walk(code):
+        if code.co_qualname == body.__code__.co_qualname:
+            matches.append(code)
+        for item in code.co_consts:
+            if type(item) is types.CodeType: walk(item)
+    walk(compile(raw, filename, 'exec', dont_inherit=True, optimize=0))
+    if len(matches) != 1 or code_digest(matches[0]) != code_digest(body.__code__):
+        raise ValueError('SGLANG_CONSUMPTION_CODE_UNVERIFIED')
+    return body
+
+
+def sglang_reuse_b_load_probe(module,expected_sha256,helper,code_digest):
+    """Bind the reviewed A function, including its nested callback code.
+
+    The expected module digest comes from main's fixed private asset inventory,
+    never from a runtime-discovered hash. No A observer or key is installed.
+    """
+    if module is None and expected_sha256 is None:return None
+    if (type(module) is not types.ModuleType or type(expected_sha256) is not str or len(expected_sha256)!=64
+            or any(c not in '0123456789abcdef' for c in expected_sha256)):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_UNVERIFIED')
+    namespace=vars(module);filename=namespace.get('__file__');name='sglang_reuse_a_load_body_interface'
+    function=namespace.get(name)
+    if (type(filename) is not str or not Path(filename).is_absolute()
+            or type(function) is not types.FunctionType or function.__globals__ is not namespace
+            or function.__code__.co_filename!=filename or namespace.get('RUNNER')!=MODEL_RUNNER
+            or any(namespace.get(k) is not v for k,v in (('sys',sys),('os',os),('types',types),('inspect',inspect),
+                ('threading',threading),('time',time),('hashlib',hashlib),('Path',Path)))):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_UNVERIFIED')
+    raw=helper._dependency(filename,expected_sha256)
+    codes=[c for c in compile(raw,filename,'exec',dont_inherit=True,optimize=0).co_consts
+        if type(c) is types.CodeType and c.co_name==name and c.co_qualname==name]
+    if len(codes)!=1 or code_digest(codes[0])!=code_digest(function.__code__):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_UNVERIFIED')
+    interface=function(module,expected_sha256,helper,code_digest)
+    if (type(interface) is not dict or set(interface)!={'schema','asset_sha256','probe','runtime_support'}
+            or interface['schema']!='guard-sglang-model-load-probe-interface/1'
+            or interface['asset_sha256']!=expected_sha256
+            or any(type(interface[k]) is not types.FunctionType or interface[k].__globals__ is not namespace for k in ('probe','runtime_support'))):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_UNVERIFIED')
+    return interface
+
+
+def sglang_reuse_b_load_runtime_support(value,pid,*,thread_id=None,started_ns=None,finished_ns=None):
+    if value is None:return None
+    keys={'schema','runtime','optimize','pid','thread_id','observed_ns','scope','monitor_api_available','tool_id',
+        'tool_slot_available','protected_source_read_available','supported_at_observation','gaps','tool_reserved',
+        'callbacks_installed','installed_engine_source_verified','device_execution_verified','whole_check_complete'}
+    allowed={'runtime_monitor_unavailable','monitor_api_unavailable','protected_source_read_unavailable',
+        'monitor_slot_unavailable','monitor_slot_query_unavailable'}
+    if (type(value) is not dict or set(value)!=keys or value['schema']!='guard-sglang-model-load-runtime-support/1'
+            or type(value['runtime']) is not str or not 1<=len(value['runtime'])<=48
+            or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789_-. ' for c in value['runtime'])
+            or ' ' in value['runtime'] or type(value['optimize']) is not int or value['optimize'] not in (0,1,2)
+            or type(value['pid']) is not int or value['pid']!=pid or value['pid']<=0
+            or type(value['thread_id']) is not int or value['thread_id']<=0
+            or thread_id is not None and value['thread_id']!=thread_id
+            or type(value['observed_ns']) is not int or value['observed_ns']<0
+            or started_ns is not None and value['observed_ns']<started_ns
+            or finished_ns is not None and value['observed_ns']>finished_ns
+            or value['scope']!='calling_process_only' or type(value['tool_id']) is not int or value['tool_id']!=4
+            or value['tool_slot_available'] is not None and type(value['tool_slot_available']) is not bool
+            or any(type(value[k]) is not bool for k in ('monitor_api_available','protected_source_read_available','supported_at_observation'))
+            or any(value[k] is not False for k in ('tool_reserved','callbacks_installed','installed_engine_source_verified','device_execution_verified','whole_check_complete'))
+            or type(value['gaps']) is not list or len(value['gaps'])>len(allowed)
+            or any(type(g) is not str or g not in allowed for g in value['gaps'])
+            or value['gaps']!=sorted(set(value['gaps'])) or value['supported_at_observation']!=(not value['gaps'])
+            or value['supported_at_observation'] and not (value['runtime'].startswith('cpython-3.12.') and value['optimize']==0
+                and value['monitor_api_available'] and value['protected_source_read_available'] and value['tool_slot_available'] is True)):
+        raise ValueError('SGLANG_SUPPLY_LOAD_RUNTIME_SUPPORT_INVALID')
+    return {**value,'gaps':list(value['gaps'])}
+
+
+def sglang_reuse_b_load_body_receipt(value,source_sha256,body_code_sha256,pid,*,thread_id=None,started_ns=None,finished_ns=None):
+    """Closed positive Python-only receipt; no tensor/device/policy proof."""
+    if value is None:return None
+    keys={'schema','status','source_sha256','body_code_sha256','source_code_match','runtime','pid','thread_id',
+        'entered_ns','returned_ns','entry_count','return_count','monitor_installed','monitor_released',
+        'existing_profile_preserved','python_body_return_observed','actual_weight_bytes_consumed_verified',
+        'approved_revision_verified','device_execution_verified','whole_check_complete'}
+    integer=lambda v:type(v) is int and v>=0
+    if (type(value) is not dict or set(value)!=keys or value['schema']!='guard-sglang-model-load-body-boundary/1'
+            or value['status']!='python_body_return_observed' or value['source_sha256']!=source_sha256
+            or value['body_code_sha256']!=body_code_sha256 or type(value['runtime']) is not str
+            or not value['runtime'].startswith('cpython-3.12.') or not 1<=len(value['runtime'][13:])<=3
+            or any(c not in '0123456789' for c in value['runtime'][13:])
+            or any(type(value[k]) is not str or len(value[k])!=64 or any(c not in '0123456789abcdef' for c in value[k])
+                for k in ('source_sha256','body_code_sha256'))
+            or type(value['pid']) is not int or value['pid']!=pid or value['pid']<=0
+            or type(value['thread_id']) is not int or value['thread_id']<=0
+            or thread_id is not None and value['thread_id']!=thread_id
+            or type(value['entry_count']) is not int or value['entry_count']!=1
+            or type(value['return_count']) is not int or value['return_count']!=1
+            or any(value[k] is not True for k in ('source_code_match','monitor_installed','monitor_released','existing_profile_preserved','python_body_return_observed'))
+            or any(value[k] is not False for k in ('actual_weight_bytes_consumed_verified','approved_revision_verified','device_execution_verified','whole_check_complete'))
+            or not integer(value['entered_ns']) or not integer(value['returned_ns']) or value['entered_ns']>value['returned_ns']
+            or started_ns is not None and value['entered_ns']<started_ns
+            or finished_ns is not None and value['returned_ns']>finished_ns):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_BOUNDARY_INVALID')
+    return dict(value)
+
+
+def sglang_reuse_b_reader_native_probe(observer, source_sha256, code_digest, operation, *,
+                                      methods=('get_tensor','__exit__')):
+    """Code-local C call pairs in a returned load window, including pool threads.
+
+    No backend method is invoked and no receiver, argument, result or frame is
+    retained. A native return is not a file-consumption/device/close witness.
+    """
+    class Probe:
+        def __init__(self):
+            self.pid=os.getpid(); self.codes=(); self.reader_type=None
+            self.fingerprints={}
+            self.installed=False; self.released=False; self.gaps=set()
+            self.pending={}; self.count=0; self.bound=False
+            self.method_counts={name:0 for name in methods}
+            self.code_count=0
+            self.monitor=getattr(sys,'monitoring',None)
+            self.token=observer.digest('reader-monitor',f'{self.pid}:{operation}'.encode())
+            self.previous_profile=sys.getprofile()
+            self.profile_preserved=False
+
+        def callback(self, phase, code, offset, function, arg0):
+            try:
+                if (not self.installed or os.getpid()!=self.pid or not observer.active()
+                        or not any(code is c for c in self.codes)
+                        or self.monitor.get_tool(3)!=self.token): return
+                kind=type(function)
+                if kind in (types.BuiltinFunctionType,types.BuiltinMethodType):
+                    owner=function.__self__; operand='bound_method'
+                elif kind in (types.MethodDescriptorType,types.WrapperDescriptorType):
+                    owner=arg0; operand='unbound_descriptor'
+                else:return
+                if self.reader_type is None or type(owner) is not self.reader_type:return
+                method=function.__name__
+                if method not in methods:return
+                thread=threading.get_ident()
+                key=(thread,id(code),offset,id(function),id(owner))
+                if phase=='CALL':
+                    # A long ordinary shard must not exhaust the separate
+                    # budget for original context-exit observations.
+                    limit=16 if method=='__exit__' else 128
+                    if self.method_counts[method]>=limit:self.bound=True;return
+                    self.method_counts[method]+=1
+                    self.count+=1
+                    payload={'scope_operation':operation,'operation':observer.serial(),
+                        'source_module':WEIGHTS,'source_sha256':source_sha256,
+                        'caller_code_sha256':self.fingerprints[id(code)][0],
+                        'caller_qualname_sha256':self.fingerprints[id(code)][1],
+                        'thread_id':thread,'instruction_offset':offset,'method':method,'operand':operand,
+                        'reader_object_hmac_sha256':observer.digest('reader-object',f'{self.pid}:{id(owner)}'.encode()),
+                        'native_dependency_source_verified':False,'file_content_consumed_verified':False,
+                        'gpu_completion_verified':False}
+                    self.pending.setdefault(key,[]).append(payload)
+                else:
+                    stack=self.pending.get(key,[]);payload=stack.pop() if stack else None
+                    if not stack:self.pending.pop(key,None)
+                    if payload is None:return
+                observer.emit('SG_SUPPLY_READER_NATIVE',{**payload,'phase':phase})
+            except Exception:
+                self.gaps.add('callback_unavailable')
+
+        def attach(self, codes, reader_type):
+            if not self.installed:return
+            try:
+                if os.getpid()!=self.pid or self.monitor.get_tool(3)!=self.token:
+                    self.gaps.add('monitor_owner_changed');return
+                if type(reader_type) is not type or len(codes)>256:
+                    self.gaps.add('source_codes_unavailable');return
+                for code in codes:
+                    if type(code) is not types.CodeType:raise ValueError
+                    if not any(code is c for c in self.codes):
+                        self.fingerprints[id(code)]=(code_digest(code),hashlib.sha256(code.co_qualname.encode()).hexdigest())
+                        self.codes+= (code,)
+                        self.monitor.set_local_events(3,code,self.mask)
+                self.reader_type=reader_type
+            except Exception:
+                self.gaps.add('setup_unavailable')
+
+        def start(self, codes, reader_type):
+            if sys.implementation.name!='cpython' or sys.version_info[:2]!=(3,12) or sys.flags.optimize!=0:
+                self.gaps.add('unsupported_runtime');return
+            m=self.monitor
+            try:
+                if m is None or any(not hasattr(m,n) for n in ('get_tool','use_tool_id','register_callback','set_local_events','free_tool_id')):
+                    self.gaps.add('monitor_unavailable');return
+                if m.get_tool(3) is not None:self.gaps.add('tool_occupied');return
+                self.mask=m.events.CALL|m.events.C_RETURN|m.events.C_RAISE
+                m.use_tool_id(3,self.token);self.installed=True
+                m.register_callback(3,m.events.CALL,lambda *a:self.callback('CALL',*a))
+                m.register_callback(3,m.events.C_RETURN,lambda *a:self.callback('RETURN',*a))
+                m.register_callback(3,m.events.C_RAISE,lambda *a:self.callback('RAISE',*a))
+                if reader_type is not None:self.attach(codes,reader_type)
+            except Exception:self.gaps.add('setup_unavailable')
+
+        def close(self):
+            self.profile_preserved=sys.getprofile() is self.previous_profile
+            self.code_count=len(self.codes)
+            if self.installed and not self.codes:self.gaps.add('source_codes_unavailable')
+            try:
+                if self.installed:
+                    if os.getpid()!=self.pid or self.monitor.get_tool(3)!=self.token:
+                        self.gaps.add('monitor_owner_changed');return
+                    for code in self.codes:self.monitor.set_local_events(3,code,0)
+                    for event in (self.monitor.events.CALL,self.monitor.events.C_RETURN,self.monitor.events.C_RAISE):
+                        self.monitor.register_callback(3,event,None)
+                    self.monitor.free_tool_id(3);self.released=True
+            except Exception:self.gaps.add('release_unavailable')
+            finally:
+                self.codes=();self.reader_type=None;self.fingerprints={}
+
+        def summary(self):
+            return {'tool_id':3,'installed':self.installed,'released':self.released,
+                'runtime':sys.implementation.name+'-'+'.'.join(map(str,sys.version_info[:3])),
+                'profile_callback_preserved':self.profile_preserved,
+                'code_count':self.code_count,'call_count':self.count,'unfinished_calls':sum(map(len,self.pending.values())),
+                'bound_reached':self.bound,'gaps':sorted(self.gaps),
+                'native_dependency_source_verified':False,'file_content_consumed_verified':False,
+                'gpu_completion_verified':False}
+    return Probe()
+
+
+def configure(base, release, private, helper, slot, *, dispatch_probe=None, profile_registry=None,
+              model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False):
+    if type(reader_native_monitor) is not bool or reader_native_monitor and slot!='sup12':
+        raise ValueError('SGLANG_SUPPLY_READER_MONITOR_SLOT_INVALID')
+    if slot!='supconsumption' and (model_load_probe_module is not None or expected_model_load_probe_sha256 is not None):
+        raise ValueError('SGLANG_SUPPLY_LOAD_BODY_PROBE_SLOT_INVALID')
+    load_interface=sglang_reuse_b_load_probe(model_load_probe_module,expected_model_load_probe_sha256,helper,base.code_digest)
+    load_probe=load_interface['probe'] if load_interface is not None else None
+    registry=sglang_reuse_b_check_profile_registry(profile_registry,base.code_digest) if profile_registry is not None else sglang_reuse_b_profile_registry()
+    session, key, key_sha = helper.decode_key(private)
+    settings, _ = paths(slot)
+    source = {p.removesuffix('.py').replace('/', '.'): value['sha256']
+              for p, value in release['sources'].items() if p.removesuffix('.py').replace('/', '.') in modules(slot)}
+    if set(source) != set(modules(slot)):
+        raise ValueError('SGLANG_SUPPLY_SOURCE_SCOPE_INVALID')
+    base.PROFILE, base.SCHEMA, base.COMMIT = PROFILE, SCHEMA, release['source_commit']
+    base.CONFIG_PATH, base.SOURCE_SHA = str(ROOT/settings), source
+    base.POINTS = (CONSUMPTION_POINTS if slot == 'supconsumption' else POINTS if slot == 'sup07'
+                   else {MODEL_RUNNER:{'ModelRunner':('load_model',)}})
+    base.FUNCTION_POINTS = FUNCTIONS if slot == 'sup07' else {}
+    base.HANDLER_POINTS, base.MAX_ROWS, base.MAX_BYTES = {}, 2048, 2*1024**2
+    base.__file__ = __file__
+    parent, writer = base.Observer, base.Writer
+
+    class Writer(writer):
+        def write(self, event, payload):
+            if event == 'START':
+                payload = {**payload, 'supply_slot': slot, 'key_sha256': key_sha,
+                           'catalog_sha256': CATALOG_SHA256}
+            return super().write(event, payload)
+
+    class Observer(parent):
+        def __init__(self, config, config_sha):
+            if config['session'] != session:
+                raise ValueError('SGLANG_SUPPLY_KEY_SESSION_INVALID')
+            super().__init__(config, config_sha)
+            self._pid, self._serial, self._lock = os.getpid(), 0, threading.Lock()
+            self._reader_codes=()
+            self._reader_type=None; self._reader_native_monitor=None
+            self._config_refs, self._config_serial = {}, 0
+
+        def emit(self, event, payload):
+            if event == 'MODULE' and payload.get('verified') is False:
+                self.modules.pop(payload.get('module'), None)
+            return super().emit(event, payload)
+
+        def serial(self):
+            if self._pid != os.getpid():
+                self._pid, self._serial, self._lock = os.getpid(), 0, threading.Lock()
+                self._config_refs, self._config_serial = {}, 0
+            with self._lock:
+                self._serial += 1
+                return self._serial
+
+        def sglang_reuse_b_config_reference(self, value, *, create=False):
+            # Identity is valid only while this exact weakly held object lives.
+            # No descriptors, user hashes, config values or strong owners.
+            with self._lock:
+                entry = self._config_refs.get(id(value))
+                if entry is not None and entry[0]() is value:
+                    return entry[1]
+                if not create or self._config_serial >= 128:
+                    return None
+                try:
+                    reference = weakref.ref(value)
+                except TypeError:
+                    return None
+                self._config_serial += 1
+                token = self.digest('config-reference', f'{self._pid}:{self._config_serial}'.encode())
+                self._config_refs[id(value)] = (reference, token)
+                return token
+
+        def digest(self, domain, value):
+            if type(value) is not bytes or not 0 < len(value) <= 2048:
+                return None
+            return hmac.new(key, b'guard-sglang-supply/1\0'+domain.encode()+b'\0'+value,
+                            hashlib.sha256).hexdigest()
+
+        def path(self, value):
+            if type(value) in (Path, PosixPath):
+                value = str(value)
+            if type(value) is not str or not value.startswith('/') or '\0' in value or len(value) > 1024:
+                return None
+            return self.digest('path', value.encode())
+
+        def wrapper(self, module, point, original, *, reader=False):
+            observer = self
+            @functools.wraps(original)
+            def observed(*args, **kwargs):
+                operation, token, metadata = None, None, None
+                try:
+                    operation = observer.serial()
+                    previous = _CALL.get()
+                    parent_id = previous[1] if previous is not None and previous[0] == os.getpid() else None
+                    value = (args[0] if args else kwargs.get('filename')) if reader else (
+                        kwargs.get('scope') if module == CACHE else args[0] if args else None)
+                    metadata = {'point': point, 'source_module': module, 'operation': operation,
+                        'parent_operation': parent_id, 'source_verified': module in observer.modules,
+                        'input_path_hmac_sha256': observer.path(value), 'supply_slot': slot,
+                        'reader_constructor': reader, 'gpu_completion_verified': False,
+                        'whole_scope_complete': False,
+                        'input_file_before':sglang_reuse_b_path_metadata(value)}
+                    if reader:
+                        # The approved iterator can call safe_open in its pool
+                        # thread. Record that actual code/thread, without
+                        # inventing a parent load operation across threads.
+                        metadata['reader_callsite'] = None
+                        frame = None
+                        try:
+                            frame = sys._getframe(2)
+                            qualified = (frame.f_globals is observer._reader_namespace
+                                and any(frame.f_code is code for code in observer._reader_codes))
+                            metadata['reader_callsite'] = ({
+                                'source_sha256': source[WEIGHTS],
+                                'caller_code_sha256': base.code_digest(frame.f_code),
+                                'caller_qualname_sha256': hashlib.sha256(frame.f_code.co_qualname.encode()).hexdigest(),
+                                'thread_id': threading.get_ident()} if qualified else None)
+                        except Exception:
+                            pass
+                        finally:
+                            del frame
+                    token = _CALL.set((os.getpid(), operation))
+                    observer.emit('SG_SUPPLY_CALL', {**metadata, 'phase': 'CALL',
+                        'returned_none': None, 'result_path_hmac_sha256': None, 'expected_reader_type': None,
+                        'input_file_after':None,'result_file_after':None,'reader_object_hmac_sha256':None})
+                except Exception:
+                    pass
+                try:
+                    result = original(*args, **kwargs)
+                except BaseException:
+                    if metadata is not None:
+                        try: observer.emit('SG_SUPPLY_CALL', {**metadata, 'phase': 'RAISE',
+                            'returned_none': None, 'result_path_hmac_sha256': None, 'expected_reader_type': None,
+                            'input_file_after':None,'result_file_after':None,'reader_object_hmac_sha256':None})
+                        except Exception: pass
+                    raise
+                else:
+                    if metadata is not None:
+                        try: observer.emit('SG_SUPPLY_CALL', {**metadata, 'phase': 'RETURN',
+                            'returned_none': result is None, 'result_path_hmac_sha256': observer.path(result),
+                            'expected_reader_type': type(result) is original if reader else None,
+                            'input_file_after':sglang_reuse_b_path_metadata(value),
+                            'result_file_after':sglang_reuse_b_path_metadata(result),
+                            'reader_object_hmac_sha256':observer.digest('reader-object',f'{os.getpid()}:{id(result)}'.encode())
+                                if reader and type(result) is original else None})
+                        except Exception: pass
+                    return result
+                finally:
+                    if token is not None: _CALL.reset(token)
+            return observed
+
+        def wrap(self, module, point, original):
+            if slot == 'supconsumption':
+                if module == MODEL_RUNNER and point == 'ModelRunner.load_model':
+                    return self.sglang_reuse_b_worker_config_wrapper(module, point, original)
+                return self.sglang_reuse_b_consumption_wrapper(module, point, original)
+            if slot == 'sup12' and module == MODEL_RUNNER and point == 'ModelRunner.load_model':
+                body=sglang_reuse_b_body(original,source[module],base.code_digest)
+                observer=self
+                @functools.wraps(original)
+                def scope(*args,**kwargs):
+                    if not observer.active():return original(*args,**kwargs)
+                    probe=metadata=native=None
+                    registered_callback=None
+                    context_token=None
+                    try:
+                        owner=args[0] if args else kwargs.get('self')
+                        dependency=sys.modules.get('safetensors')
+                        reader=vars(dependency).get('safe_open') if type(dependency) is types.ModuleType else None
+                        if dispatch_probe is not None and type(reader) is type:
+                            probe=dispatch_probe((),('__enter__','keys','get_tensor','__exit__'),
+                                owner_types=(reader,),caller_codes=observer._reader_codes,
+                                identity=lambda value:observer.digest('reader-object',f'{os.getpid()}:{id(value)}'.encode()))
+                            probe.__enter__()
+                        metadata={'point':point,'source_module':module,'source_verified':module in observer.modules
+                            and WEIGHTS in observer.modules,'operation':observer.serial(),
+                            'owner_hmac_sha256':observer.digest('owner',f'{os.getpid()}:{id(owner)}'.encode()),
+                            'body_code_sha256':base.code_digest(body.__code__),'phase':'CALL','dispatch':None,
+                            'gpu_completion_verified':False,'reader_values_collected':False}
+                        reference=observer.digest('profile-scope',f'{os.getpid()}:{threading.get_ident()}:{metadata["operation"]}'.encode())
+                        metadata.update(profile_owner_scope_hmac_sha256=None,profile_callback_registered=False)
+                        if (probe is not None and probe.installed and sys.getprofile() is probe.callback
+                                and registry.register(probe.callback,reference,'supply_reader',1)):
+                            registered_callback=probe.callback
+                            metadata.update(profile_owner_scope_hmac_sha256=reference,profile_callback_registered=True)
+                        if reader_native_monitor:
+                            metadata['native_reader_monitor']=None
+                            native=sglang_reuse_b_reader_native_probe(observer,source[WEIGHTS],base.code_digest,metadata['operation'])
+                            native.start(observer._reader_codes,observer._reader_type)
+                            if native.installed and observer._reader_native_monitor is None:
+                                observer._reader_native_monitor=native
+                        context_token=_CALL.set((os.getpid(),metadata['operation']))
+                        observer.emit('SG_SUPPLY_READER_SCOPE',metadata)
+                    except Exception:pass
+                    phase='RAISE'
+                    try:
+                        result=original(*args,**kwargs);phase='RETURN';return result
+                    finally:
+                        if native is not None:
+                            native.close()
+                            if observer._reader_native_monitor is native:observer._reader_native_monitor=None
+                        if registered_callback is not None:registry.release(registered_callback)
+                        if probe is not None:probe.__exit__()
+                        if metadata is not None:
+                            try:observer.emit('SG_SUPPLY_READER_SCOPE',{**metadata,'phase':phase,
+                                'dispatch':probe.summary() if probe is not None else None,
+                                **({'native_reader_monitor':native.summary()} if native is not None else {})})
+                            except Exception:pass
+                        if context_token is not None:_CALL.reset(context_token)
+                return scope
+            if (slot != 'sup07' or module not in source or not inspect.isfunction(original)
+                    or inspect.iscoroutinefunction(original) or inspect.isgeneratorfunction(original)):
+                raise ValueError('SGLANG_SUPPLY_POINT_UNSUPPORTED')
+            return self.wrapper(module, point, original)
+
+        def sglang_reuse_b_worker_config_wrapper(self, module, point, original):
+            body = sglang_reuse_b_body(original, source[module], base.code_digest)
+            if body.__globals__.get('__name__') != module:
+                raise ValueError('SGLANG_CONSUMPTION_GLOBALS_UNVERIFIED')
+            observer = self
+            @functools.wraps(original)
+            def observed(*args, **kwargs):
+                if not observer.active(): return original(*args, **kwargs)
+                metadata = None
+                finish_body=None
+                runtime_support=None
+                try:
+                    owner = args[0] if args else kwargs.get('self')
+                    operation = observer.serial()
+                    reference = observer.sglang_reuse_b_config_reference(helper._fields(owner).get('model_config'))
+                    metadata = {'point': point, 'source_module': module, 'source_verified': module in observer.modules,
+                        'source_sha256': source[module], 'body_code_sha256': base.code_digest(body.__code__),
+                        'operation': operation, 'owner_hmac_sha256': observer.digest('owner', f'{os.getpid()}:{id(owner)}'.encode()),
+                        'config_reference_before': reference, 'config_reference_after': None, 'phase': 'CALL',
+                        'gpu_completion_verified': False, 'config_values_collected': True,
+                        'actual_worker_body_execution_verified': False}
+                    config = helper._fields(owner).get('model_config')
+                    metadata.update(hf_config_reference_before=observer.sglang_reuse_b_config_reference(
+                        helper._fields(config).get('hf_config')), hf_config_reference_after=None,
+                        config_fields_before=sglang_reuse_b_config_scalars(helper,config), config_fields_after=None)
+                    model=helper._fields(owner).get('model')
+                    metadata.update(model_reference_before=observer.sglang_reuse_b_config_reference(model,create=True),
+                        model_reference_after=None,model_class_before=sglang_reuse_b_class_identity(model),model_class_after=None)
+                    if load_probe is not None:metadata.update(python_load_body_boundary=None,python_load_body_runtime_support=None)
+                    observer.emit('SG_SUPPLY_WORKER_CONFIG', metadata)
+                    if load_probe is not None:
+                        runtime_support=sglang_reuse_b_load_runtime_support(load_interface['runtime_support'](),os.getpid(),thread_id=threading.get_ident())
+                        if runtime_support['supported_at_observation']:
+                            _,finish_body=load_probe(body,owner,expected_source_sha256=source[module],code_digest=base.code_digest)
+                except Exception:
+                    pass
+                phase = 'RAISE'
+                try:
+                    result = original(*args, **kwargs)
+                    phase = 'RETURN'
+                    return result
+                finally:
+                    body_receipt=None
+                    if finish_body is not None:
+                        try:body_receipt=sglang_reuse_b_load_body_receipt(finish_body(),source[module],
+                            base.code_digest(body.__code__),os.getpid(),thread_id=threading.get_ident())
+                        except Exception:pass
+                    if metadata is not None:
+                        try:
+                            reference = observer.sglang_reuse_b_config_reference(helper._fields(owner).get('model_config'))
+                            config = helper._fields(owner).get('model_config')
+                            model = helper._fields(owner).get('model')
+                            observer.emit('SG_SUPPLY_WORKER_CONFIG', {**metadata, 'phase': phase,
+                                'config_reference_after': reference,
+                                'hf_config_reference_after':observer.sglang_reuse_b_config_reference(helper._fields(config).get('hf_config')),
+                                'config_fields_after':sglang_reuse_b_config_scalars(helper,config),
+                                'model_reference_after':observer.sglang_reuse_b_config_reference(model,create=True),
+                                'model_class_after':sglang_reuse_b_class_identity(model),
+                                **({'python_load_body_boundary':body_receipt,'python_load_body_runtime_support':runtime_support} if load_probe is not None else {})})
+                        except Exception:
+                            pass
+            return observed
+
+        def sglang_reuse_b_consumption_wrapper(self, module, point, original):
+            if (module not in CONSUMPTION_POINTS or not inspect.isfunction(original)
+                    or inspect.iscoroutinefunction(original) or inspect.isgeneratorfunction(original)):
+                raise ValueError('SGLANG_CONSUMPTION_POINT_UNSUPPORTED')
+            body = sglang_reuse_b_body(original, source[module], base.code_digest)
+            if body.__globals__.get('__name__') != module:
+                raise ValueError('SGLANG_CONSUMPTION_GLOBALS_UNVERIFIED')
+            observer = self
+            getter = copier = None
+            field_model = field_embedding = None
+            if point == 'ModelConfig.__init__':
+                try: getter, copier = sglang_reuse_b_derivation_bodies(body,release,base.code_digest)
+                except (OSError,ValueError,KeyError,TypeError): pass
+            constructor = point == 'Qwen2_5_VLForConditionalGeneration.__init__'
+            if constructor:
+                try: field_model,field_embedding=sglang_reuse_b_model_field_bodies(body,release,base.code_digest)
+                except (OSError,ValueError,KeyError,TypeError): pass
+            @functools.wraps(original)
+            def observed(*args, **kwargs):
+                if not observer.active(): return original(*args, **kwargs)
+                operation, token, metadata, before = None, None, None, None
+                counts = {'body_calls': 0, 'body_exits': 0, 'json_file_parses': 0,
+                          'renderer_calls': 0, 'renderer_returns': 0}
+                renderer, tokenizer_owner = None, None
+                json_frames = set()
+                read_active, read_frames, text_frames = {}, set(), set()
+                previous = sys.getprofile()
+                parent=registry.lookup(previous)
+                depth=parent['depth']+1 if parent else 1
+                enabled=previous is None or parent is not None and depth<=16
+                hook_active = False
+                active_callback=None
+                profile_context={'mode':'standalone' if previous is None else 'owned_nested' if parent else 'foreign_unmodified',
+                    'owner_kind':parent['kind'] if parent else None,'owner_scope_reference':parent['reference'] if parent else None,
+                    'scope_reference':None,'depth':min(depth,17),'previous_callback_preserved':True}
+                get_active, copy_active = {}, set()
+                model_active,embedding_active=set(),{}
+                field_data={'dependencies_verified':False,'config_reference':None,'stored_config_reference':None,
+                    'config_fields':{'vocab_size':None,'hidden_size':None},'model_calls':0,'model_returns':0,
+                    'model_reference':None,'model_config_reference':None,'model_stored_config_reference':None,
+                    'stored_model_reference':None,'stored_embedding_reference':None,'embedding_inputs':[],
+                    'truncated':False,'device_allocation_verified':False,'field_enforcement_verified':False,'selection':None}
+                derivation = {'dependencies_verified':False,'get_config_calls':0,'get_config_returns':0,
+                    'file_parses_in_get_config':0,'get_config_result_reference':None,
+                    'deepcopy_calls':0,'deepcopy_returns':0,'deepcopy_input_reference':None,
+                    'deepcopy_output_reference':None,'assigned_hf_config_reference':None,'get_config_policy':None}
+                def profile(frame, event, result):
+                    try:
+                        if field_model is not None and frame.f_code is field_model.__code__ and frame.f_globals is field_model.__globals__:
+                            if (event=='call' and frame.f_back is not None and frame.f_back.f_code is body.__code__
+                                    and frame.f_back.f_locals.get('self') is owner):
+                                model_active.add(id(frame));field_data['model_calls']+=1
+                                field_data['model_reference']=observer.sglang_reuse_b_config_reference(frame.f_locals.get('self'),create=True)
+                                field_data['model_config_reference']=observer.sglang_reuse_b_config_reference(frame.f_locals.get('config'),create=True)
+                            elif event=='return' and id(frame) in model_active:
+                                model_active.discard(id(frame));field_data['model_returns']+=1
+                                field_data['model_stored_config_reference']=observer.sglang_reuse_b_config_reference(
+                                    helper._fields(frame.f_locals.get('self')).get('config'))
+                        if field_embedding is not None and frame.f_code is field_embedding.__code__ and frame.f_globals is field_embedding.__globals__:
+                            if event=='call' and frame.f_back is not None and id(frame.f_back) in model_active:
+                                if len(field_data['embedding_inputs'])>=8:field_data['truncated']=True
+                                else:
+                                    index=len(field_data['embedding_inputs']);embedding_active[id(frame)]=index
+                                    values={name:frame.f_locals.get(name) for name in ('num_embeddings','embedding_dim')}
+                                    field_data['embedding_inputs'].append({
+                                        **{name:(v if type(v) is int and 0<=v<2**63 else None) for name,v in values.items()},
+                                        'embedding_reference':observer.sglang_reuse_b_config_reference(frame.f_locals.get('self'),create=True),
+                                        'return_observed':False,'stored_num_embeddings':None,'stored_embedding_dim':None})
+                            elif event=='return' and id(frame) in embedding_active:
+                                item=field_data['embedding_inputs'][embedding_active.pop(id(frame))]
+                                fields=helper._fields(frame.f_locals.get('self'));item['return_observed']=True
+                                for name in ('num_embeddings','embedding_dim'):
+                                    value=fields.get(name);item['stored_'+name]=value if type(value) is int and 0<=value<2**63 else None
+                        if getter is not None and frame.f_code is getter.__code__ and frame.f_globals is getter.__globals__:
+                            ancestor = frame.f_back
+                            for _ in range(16):
+                                if ancestor is None:break
+                                if ancestor.f_code is body.__code__ and ancestor.f_locals.get('self') is owner:
+                                    if event == 'call':
+                                        derivation['get_config_calls'] += 1
+                                        model_input=frame.f_locals.get('model',frame.f_locals.get('model_path'))
+                                        trust=frame.f_locals.get('trust_remote_code')
+                                        parser_kind=frame.f_locals.get('model_config_parser')
+                                        derivation['get_config_policy']={'owned_model_path':type(model_input) is str and model_input=='/models',
+                                            'trust_remote_code':trust if type(trust) is bool else None,
+                                            'model_config_parser':parser_kind if type(parser_kind) is str and parser_kind in {'auto','hf','mistral'} else None}
+                                        get_active[id(frame)] = counts['json_file_parses']
+                                    elif event == 'return' and id(frame) in get_active and result is not None:
+                                        baseline = get_active.pop(id(frame))
+                                        derivation['get_config_returns'] += 1
+                                        derivation['file_parses_in_get_config'] += counts['json_file_parses']-baseline
+                                        derivation['get_config_result_reference'] = observer.sglang_reuse_b_config_reference(result,create=True)
+                                    break
+                                ancestor = ancestor.f_back
+                            del ancestor
+                        if (copier is not None and frame.f_code is copier.__code__ and frame.f_globals is copier.__globals__
+                                and frame.f_back is not None and frame.f_back.f_code is body.__code__
+                                and frame.f_back.f_locals.get('self') is owner):
+                            if event == 'call':
+                                derivation['deepcopy_calls'] += 1; copy_active.add(id(frame))
+                                derivation['deepcopy_input_reference'] = observer.sglang_reuse_b_config_reference(frame.f_locals.get('x'),create=True)
+                            elif event == 'return' and id(frame) in copy_active:
+                                copy_active.discard(id(frame)); derivation['deepcopy_returns'] += 1
+                                derivation['deepcopy_output_reference'] = observer.sglang_reuse_b_config_reference(result,create=True)
+                        if (frame.f_code is body.__code__ and frame.f_globals is body.__globals__
+                                and frame.f_locals.get('self') is owner):
+                            if event == 'call': counts['body_calls'] += 1
+                            elif event == 'return': counts['body_exits'] += 1
+                        if (renderer is not None and frame.f_code is renderer.__code__
+                                and frame.f_globals is renderer.__globals__
+                                and frame.f_locals.get('self') is tokenizer_owner):
+                            if event == 'call': counts['renderer_calls'] += 1
+                            elif event == 'return' and type(result) in (str,list,dict,tuple):
+                                counts['renderer_returns'] += 1
+                        if before and frame.f_code is json.load.__code__ and frame.f_globals is vars(json):
+                            stream = frame.f_locals.get('fp')
+                            if type(stream) is io.TextIOWrapper:
+                                info = os.fstat(io.TextIOWrapper.fileno(stream))
+                                identity = [info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+                                            info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+                                if identity == before['identity']:
+                                    if event == 'call': json_frames.add(id(frame))
+                                    elif event == 'return' and id(frame) in json_frames:
+                                        json_frames.discard(id(frame))
+                                        if type(result) is dict: counts['json_file_parses'] += 1
+                        if before and event in {'c_call','c_return','c_exception'} and type(result) is types.BuiltinMethodType:
+                            stream=result.__self__
+                            if result.__name__=='read' and type(stream) is io.TextIOWrapper:
+                                info=os.fstat(io.TextIOWrapper.fileno(stream))
+                                identity=[info.st_dev,info.st_ino,info.st_mode,info.st_uid,
+                                    info.st_size,info.st_mtime_ns,info.st_ctime_ns]
+                                pair=(id(frame),id(result))
+                                if identity==before['identity']:
+                                    if event=='c_call':read_active[pair]=True
+                                    elif read_active.pop(pair,None) and event=='c_return':read_frames.add(id(frame))
+                        if before and frame.f_code is json.loads.__code__ and frame.f_globals is vars(json):
+                            if event=='call' and frame.f_back is not None and id(frame.f_back) in read_frames:
+                                text=frame.f_locals.get('s')
+                                # A normal same-frame file read followed by parsing
+                                # its matching text, not merely an equal config object.
+                                if (frame.f_back.f_code is not json.load.__code__ and type(text) is str
+                                        and len(text)<=65536 and len(text.encode('utf-8'))<=65536
+                                        and hashlib.sha256(text.encode('utf-8')).hexdigest()==before['sha256']):
+                                    text_frames.add(id(frame))
+                            elif event=='return' and id(frame) in text_frames:
+                                text_frames.discard(id(frame))
+                                if type(result) is dict:counts['json_file_parses']+=1
+                        if event=='return':read_frames.discard(id(frame))
+                    except Exception:
+                        pass
+                def cooperative_profile(frame,event,result):
+                    # Only an exact callback registered by this capability is
+                    # delegated. Unknown callbacks are never called/replaced.
+                    previous(frame,event,result)
+                    profile(frame,event,result)
+                try:
+                    owner = args[0] if args else kwargs.get('self')
+                    model_path = args[1] if len(args) > 1 else kwargs.get('model_path')
+                    owned = point == 'ModelConfig.__init__' and type(model_path) is str and model_path == '/models'
+                    before = sglang_reuse_b_config_file() if owned else None
+                    operation = observer.serial()
+                    profile_context['scope_reference']=observer.digest('profile-scope',f'{os.getpid()}:{threading.get_ident()}:{operation}'.encode())
+                    fields = helper._fields(owner)
+                    manager = helper._fields(fields.get('tokenizer_manager'))
+                    tokenizer_owner = manager.get('tokenizer')
+                    tokenizer = helper._fields(manager.get('tokenizer'))
+                    if point == 'OpenAIServingChat._render_and_encode_chat_template':
+                        for cls in type.__dict__['__mro__'].__get__(type(tokenizer_owner), type(type(tokenizer_owner))):
+                            namespace = type.__dict__['__dict__'].__get__(cls, type(cls))
+                            if 'apply_chat_template' in namespace:
+                                value = namespace['apply_chat_template']
+                                for _ in range(8):
+                                    if type(value) is not types.FunctionType: break
+                                    wrapped = vars(value).get('__wrapped__')
+                                    if wrapped is None:
+                                        renderer = value; break
+                                    value = wrapped
+                                break
+                    template = tokenizer.get('chat_template')
+                    template_sha = hashlib.sha256(template.encode('utf-8','surrogatepass')).hexdigest() if (
+                        type(template) is str and 0 < len(template) <= 65536
+                        and len(template.encode('utf-8','surrogatepass')) <= 65536) else None
+                    metadata = {'point': point, 'source_module': module, 'source_verified': module in observer.modules,
+                        'source_sha256': source[module], 'body_code_sha256': base.code_digest(body.__code__),
+                        'operation': operation, 'owner_hmac_sha256': observer.digest('owner', f'{os.getpid()}:{id(owner)}'.encode()),
+                        'python_flags': {name: getattr(sys.flags, name) for name in
+                            ('optimize','isolated','ignore_environment','no_site','no_user_site','safe_path')},
+                        'owned_model_input': owned, 'file_before': before, 'file_after': None,
+                        'selected_template_sha256': template_sha, 'profile_hook_installed': False,
+                        'profile_hook_restored': None, 'body_calls': 0, 'body_exits': 0, 'json_file_parses': 0,
+                        'renderer_calls': 0, 'renderer_returns': 0,
+                        'renderer_body_code_sha256': base.code_digest(renderer.__code__) if renderer is not None else None,
+                        'renderer_dependency_source_verified': False,
+                        'phase': 'CALL', 'file_bytes_consumed_verified': False, 'gpu_completion_verified': False}
+                    metadata['profile_hook_context']=dict(profile_context)
+                    metadata['config_reference_hmac_sha256'] = observer.sglang_reuse_b_config_reference(
+                        owner, create=True) if point == 'ModelConfig.__init__' else None
+                    metadata['config_derivation'] = None
+                    if point == 'Qwen2_5_VLForConditionalGeneration.forward' or constructor:
+                        metadata.update(receiver_reference=observer.sglang_reuse_b_config_reference(owner,create=True),
+                            receiver_class=sglang_reuse_b_class_identity(owner))
+                    if constructor:
+                        metadata['model_field_consumption']=None
+                        caller=sys._getframe(1)
+                        try:field_data['selection']=sglang_reuse_b_selection_callsite(caller,owner,observer,helper,release,base.code_digest)
+                        finally:del caller
+                        config=args[1] if len(args)>1 else kwargs.get('config')
+                        field_data['config_reference']=observer.sglang_reuse_b_config_reference(config,create=True)
+                        fields=helper._fields(config)
+                        field_data['config_fields']={name:(v if type(v) is int and 0<=v<2**63 else None)
+                            for name in ('vocab_size','hidden_size') for v in [fields.get(name)]}
+                        field_data['dependencies_verified']=bool(field_model is not None and field_embedding is not None
+                            and FIELD_MODEL in observer.modules and FIELD_EMBEDDING in observer.modules)
+                    derivation['dependencies_verified'] = bool(getter is not None and copier is not None and HF_CONFIG in observer.modules)
+                    if enabled:
+                        active_callback=profile if previous is None else cooperative_profile
+                        sys.setprofile(active_callback)
+                        hook_active = sys.getprofile() is active_callback
+                        reference=profile_context['scope_reference']
+                        if hook_active and not registry.register(active_callback,reference,'supply_consumption',depth):
+                            if sys.getprofile() is active_callback:sys.setprofile(previous)
+                            hook_active=False
+                    metadata['profile_hook_installed'] = hook_active
+                    observer.emit('SG_SUPPLY_CONSUMPTION', metadata)
+                except Exception:
+                    pass
+                phase = 'RAISE'
+                try:
+                    result = original(*args, **kwargs)
+                    phase = 'RETURN'
+                    return result
+                finally:
+                    restored = not hook_active
+                    if hook_active and sys.getprofile() is active_callback:
+                        sys.setprofile(previous); restored = True
+                    if active_callback is not None:registry.release(active_callback)
+                    profile_context['previous_callback_preserved']=sys.getprofile() is previous
+                    if metadata is not None:
+                        try:
+                            after = sglang_reuse_b_config_file() if metadata['owned_model_input'] else None
+                            derivation['assigned_hf_config_reference'] = observer.sglang_reuse_b_config_reference(
+                                helper._fields(owner).get('hf_config'))
+                            if constructor:
+                                field_data['stored_config_reference']=observer.sglang_reuse_b_config_reference(helper._fields(owner).get('config'))
+                                model=sglang_reuse_b_module_child(helper,owner,'model')
+                                field_data['stored_model_reference']=observer.sglang_reuse_b_config_reference(model)
+                                field_data['stored_embedding_reference']=observer.sglang_reuse_b_config_reference(
+                                    sglang_reuse_b_module_child(helper,model,'embed_tokens'))
+                            observer.emit('SG_SUPPLY_CONSUMPTION', {**metadata, **counts,
+                                'config_derivation':dict(derivation) if point == 'ModelConfig.__init__' else None,
+                                **({'model_field_consumption':field_data} if constructor else {}),
+                                'profile_hook_context':dict(profile_context),
+                                'phase': phase, 'file_after': after, 'profile_hook_restored': restored,
+                                'file_bytes_consumed_verified': bool(phase == 'RETURN' and before and before == after
+                                    and counts['json_file_parses'] > 0 and counts['body_calls'] > 0 and restored)})
+                        except Exception:
+                            pass
+            return observed
+
+        def instrument(self, module):
+            try:
+                result = self.sglang_reuse_b_instrument(module)
+            except Exception:
+                self.emit('SG_SUPPLY_INSTALL', {'module': module.__name__, 'installed': False})
+                raise
+            self.emit('SG_SUPPLY_INSTALL', {'module': module.__name__, 'installed': True})
+            return result
+
+        def sglang_reuse_b_instrument(self, module):
+            if slot != 'sup12':
+                result=super().instrument(module)
+                if slot=='supconsumption' and module.__name__=='sglang.srt.models.qwen2_5_vl':
+                    klass=vars(module).get('Qwen2_5_VLForConditionalGeneration')
+                    original=vars(klass).get('__init__') if isinstance(klass,type) else None
+                    # Legacy/unsupported classes can still expose forward;
+                    # no construction or field-use fact is then produced.
+                    if inspect.isfunction(original):
+                        klass.__init__=self.sglang_reuse_b_consumption_wrapper(module.__name__,
+                            'Qwen2_5_VLForConditionalGeneration.__init__',original)
+                return result
+            if module.__name__==MODEL_RUNNER:
+                return super().instrument(module)
+            if module.__name__ != WEIGHTS or type(module) is not types.ModuleType:
+                raise ValueError('SGLANG_SUPPLY_READER_MODULE_UNSUPPORTED')
+            if getattr(base, 'SESSION_SEALED', False) is True:
+                return
+            dependency = sys.modules.get('safetensors')
+            if type(dependency) is not types.ModuleType:
+                raise ValueError('SGLANG_SUPPLY_READER_ALIAS_UNVERIFIED')
+            namespace = vars(module)
+            original = vars(dependency).get('safe_open')
+            direct_alias = namespace.get('safe_open') is original
+            module_alias = namespace.get('safetensors') is dependency
+            if type(original) is not type or not (direct_alias or module_alias):
+                raise ValueError('SGLANG_SUPPLY_READER_ALIAS_UNVERIFIED')
+            allowed = []
+            def codes(code):
+                allowed.append(code)
+                for item in code.co_consts:
+                    if type(item) is types.CodeType: codes(item)
+            for value in vars(module).values():
+                if inspect.isfunction(value) and value.__module__ == WEIGHTS:
+                    codes(value.__code__)
+            self._reader_codes=tuple(allowed)
+            self._reader_namespace=namespace
+            self._reader_type=original
+            if self._reader_native_monitor is not None:self._reader_native_monitor.attach(allowed,original)
+            wrapped = self.wrapper(WEIGHTS, 'weight_utils.safe_open', original, reader=True)
+            @functools.wraps(original)
+            def safe_open(*args, **kwargs):
+                frame = sys._getframe(1)
+                qualified = frame.f_globals is vars(module) and any(frame.f_code is c for c in allowed)
+                del frame
+                return wrapped(*args, **kwargs) if qualified else original(*args, **kwargs)
+            if direct_alias:
+                module.safe_open = safe_open
+            if module_alias:
+                # Observe qualified calls from this module without replacing the
+                # shared package's constructor for any other caller.
+                local_dependency = types.ModuleType(dependency.__name__)
+                vars(local_dependency).update(vars(dependency))
+                local_dependency.safe_open = safe_open
+                module.safetensors = local_dependency
+
+    base.Writer, base.Observer = Writer, Observer
+    return base
+
+
+def install(*, slot, expected_key_sha256, helper, expected_base_sha256,
+            expected_helper_sha256, expected_sealed_sha256, allow_sealed=False, profile_registry=None,
+            model_load_probe_module=None,expected_model_load_probe_sha256=None,reader_native_monitor=False):
+    global _BASE
+    if _BASE is not None or type(allow_sealed) is not bool:
+        return False
+    try:
+        settings, keyfile = paths(slot)
+        helper._dependency(helper.__file__, expected_helper_sha256)
+        catalog = json.loads(helper._dependency(ROOT/'sglang_supply_sources.json', CATALOG_SHA256))
+        release, = [r for r in catalog['releases'] if r['version'] == importlib.metadata.version('sglang')]
+        filename = ROOT/'guard_lifecycle_base.py'
+        base = types.ModuleType('_guard_sglang_supply_base_'+slot); base.__file__ = str(filename)
+        exec(compile(helper._dependency(filename, expected_base_sha256), str(filename), 'exec',
+                     dont_inherit=True, optimize=0), vars(base))
+        private = helper._read_key(base, keyfile)
+        if hashlib.sha256(private).hexdigest() != expected_key_sha256:
+            return False
+        monitor=types.ModuleType('_guard_sglang_supply_dispatch_'+slot)
+        monitor_path=ROOT/'guard_reuse_b_dispatch.py'
+        exec(compile(helper._dependency(monitor_path,DISPATCH_HELPER_SHA256),str(monitor_path),'exec',
+                     dont_inherit=True,optimize=0),vars(monitor))
+        configure(base, release, private, helper, slot,dispatch_probe=monitor.sglang_reuse_b_dispatch_probe,profile_registry=profile_registry,
+            model_load_probe_module=model_load_probe_module,expected_model_load_probe_sha256=expected_model_load_probe_sha256,
+            reader_native_monitor=reader_native_monitor)
+        if allow_sealed:
+            filename = ROOT/'guard_sealed_session.py'
+            sealed = types.ModuleType('_guard_sglang_supply_sealed_'+slot)
+            exec(compile(helper._dependency(filename, expected_sealed_sha256), str(filename),
+                         'exec', dont_inherit=True, optimize=0), vars(sealed))
+            installed = sealed.install_observer(base, str(ROOT/settings))
+        else:
+            installed = base.install(str(ROOT/settings), open_sink=True); base.SESSION_SEALED = False
+        if not installed: return False
+        _BASE = base
+        return True
+    except Exception:
+        return False

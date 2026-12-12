@@ -1,0 +1,1572 @@
+{
+  "env": {
+    "kind": "ENV",
+    "id": "ENV-TEST",
+    "revision": 1,
+    "created_at": "2026-10-19T00:00:00Z",
+    "data_origin": "EXAMPLE",
+    "content_sha256": "9a2221a5b96779b71ca50b44805533a38ba7f39ba7f67dda122f28a2326af7cd",
+    "refs": [],
+    "engine": {
+      "name": "sglang",
+      "version": "0.5.22",
+      "source_commit": null,
+      "image_digest": "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b"
+    },
+    "adapter": null,
+    "runtime": {
+      "nodes": 1,
+      "tp_groups": 1,
+      "gpu_count": 1,
+      "gpu_model": "L4",
+      "driver": null,
+      "tp_size": 1,
+      "pp_size": 1,
+      "dp_size": 1
+    },
+    "model": {
+      "id": "Qwen/Qwen2.5-VL-3B-Instruct",
+      "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+      "inventory_sha256": null
+    },
+    "facts": {
+      "gateway": {
+        "value": true,
+        "origin": "EXAMPLE",
+        "source": "owned-c-contract-only",
+        "absence_evidence": null,
+        "conflict": null
+      }
+    }
+  },
+  "policy": {
+    "kind": "POL",
+    "id": "POL-TEST",
+    "revision": 1,
+    "created_at": "2026-10-19T00:00:00Z",
+    "data_origin": "EXAMPLE",
+    "content_sha256": "19a63483b6e62056d1ce1f331f225317509473913afc22f49e52cd846fed3949",
+    "refs": [],
+    "status": "DRAFT",
+    "pack": {
+      "kind": "PACK",
+      "id": "PACK-SGLANG-EXAMPLE-ROLE-SOURCE",
+      "revision": 1,
+      "sha256": "0e2156d47843f5c7ab6c436e48da385e2ecf00d03a4ef406f2ebccd317e92168"
+    },
+    "values": {
+      "REQ-03": {
+        "general_allowed_kinds": [
+          "inference"
+        ]
+      }
+    },
+    "scope": {
+      "include": [
+        "REQ-03"
+      ],
+      "exclude": []
+    },
+    "exceptions": [],
+    "confirmed_by": null,
+    "confirmed_at": null
+  },
+  "plan": {
+    "kind": "PLAN",
+    "id": "PLAN-01M98E9FEYVJ87J74F389HKWNQ",
+    "revision": 1,
+    "created_at": "2026-12-07T14:24:57Z",
+    "data_origin": "EXAMPLE",
+    "content_sha256": "2a892fd026f9852f62786602a47c20a5f340769f98fb15c6d6652399495df9b9",
+    "refs": [
+      {
+        "kind": "PACK",
+        "id": "PACK-SGLANG-EXAMPLE-ROLE-SOURCE",
+        "revision": 1,
+        "sha256": "0e2156d47843f5c7ab6c436e48da385e2ecf00d03a4ef406f2ebccd317e92168"
+      },
+      {
+        "kind": "ENV",
+        "id": "ENV-TEST",
+        "revision": 1,
+        "sha256": "9a2221a5b96779b71ca50b44805533a38ba7f39ba7f67dda122f28a2326af7cd"
+      },
+      {
+        "kind": "POL",
+        "id": "POL-TEST",
+        "revision": 1,
+        "sha256": "19a63483b6e62056d1ce1f331f225317509473913afc22f49e52cd846fed3949"
+      }
+    ],
+    "mode": "audit",
+    "inputs": {
+      "pack": {
+        "kind": "PACK",
+        "id": "PACK-SGLANG-EXAMPLE-ROLE-SOURCE",
+        "revision": 1,
+        "sha256": "0e2156d47843f5c7ab6c436e48da385e2ecf00d03a4ef406f2ebccd317e92168"
+      },
+      "environments": [
+        {
+          "kind": "ENV",
+          "id": "ENV-TEST",
+          "revision": 1,
+          "sha256": "9a2221a5b96779b71ca50b44805533a38ba7f39ba7f67dda122f28a2326af7cd"
+        }
+      ],
+      "policy": {
+        "kind": "POL",
+        "id": "POL-TEST",
+        "revision": 1,
+        "sha256": "19a63483b6e62056d1ce1f331f225317509473913afc22f49e52cd846fed3949"
+      },
+      "change": null
+    },
+    "items": [
+      {
+        "check_id": "SUP-01",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-02",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-03",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "template_validation"
+      },
+      {
+        "check_id": "SUP-04",
+        "check_revision": 3,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "container_config"
+      },
+      {
+        "check_id": "SUP-05",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-06",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-07",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-08",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-09",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-10",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-11",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-12",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-13",
+        "check_revision": 5,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "template_validation"
+      },
+      {
+        "check_id": "SUP-14",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-15",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "SUP-16",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-01",
+        "check_revision": 8,
+        "applicability": "APPLICABLE",
+        "conditions": [
+          {
+            "environment": "ENV-TEST",
+            "fact": "gateway",
+            "expected": true,
+            "actual": true,
+            "origin": "EXAMPLE",
+            "result": "TRUE",
+            "note": "matches"
+          }
+        ],
+        "reason": "all conditions evidenced TRUE",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "direct_route"
+      },
+      {
+        "check_id": "REQ-02",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-03",
+        "check_revision": 4,
+        "applicability": "APPLICABLE",
+        "conditions": [
+          {
+            "environment": "ENV-TEST",
+            "fact": "gateway",
+            "expected": true,
+            "actual": true,
+            "origin": "EXAMPLE",
+            "result": "TRUE",
+            "note": "matches"
+          }
+        ],
+        "reason": "all conditions evidenced TRUE",
+        "triggered_by_change": [],
+        "selected": true,
+        "not_selected_reason": null,
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "role_route"
+      },
+      {
+        "check_id": "REQ-04",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-05",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-06",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-07",
+        "check_revision": 3,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "template_validation"
+      },
+      {
+        "check_id": "REQ-08",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "implementation_path_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-09",
+        "check_revision": 8,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "input_validation"
+      },
+      {
+        "check_id": "REQ-10",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "sampling_validation"
+      },
+      {
+        "check_id": "REQ-11",
+        "check_revision": 6,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "request_binding"
+      },
+      {
+        "check_id": "REQ-12",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-13",
+        "check_revision": 4,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "response_content"
+      },
+      {
+        "check_id": "REQ-14",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-15",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-16",
+        "check_revision": 5,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-17",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-18",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "implementation_path_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-19",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "implementation_path_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-20",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "implementation_path_first",
+        "executor": null
+      },
+      {
+        "check_id": "REQ-21",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "implementation_path_first",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-01",
+        "check_revision": 6,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "container_config"
+      },
+      {
+        "check_id": "PLT-02",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "unix_ipc"
+      },
+      {
+        "check_id": "PLT-03",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-04",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "credential_exposure"
+      },
+      {
+        "check_id": "PLT-05",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-06",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-07",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "boundary_egress"
+      },
+      {
+        "check_id": "PLT-08",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "api_transport"
+      },
+      {
+        "check_id": "PLT-09",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-10",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-11",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "PLT-12",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-01",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-02",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-03",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-04",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-05",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-06",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-07",
+        "check_revision": 5,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-08",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-09",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-10",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-11",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-12",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-13",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-14",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-15",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "LIF-16",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-01",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-02",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-03",
+        "check_revision": 5,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "log_analysis"
+      },
+      {
+        "check_id": "OBS-04",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-05",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-06",
+        "check_revision": 4,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-07",
+        "check_revision": 5,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-08",
+        "check_revision": 5,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "conditional_when_selected",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-09",
+        "check_revision": 4,
+        "applicability": "APPLICABLE",
+        "conditions": [],
+        "reason": "applies_when.always",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": "log_integrity"
+      },
+      {
+        "check_id": "OBS-10",
+        "check_revision": 2,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-11",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      },
+      {
+        "check_id": "OBS-12",
+        "check_revision": 3,
+        "applicability": "UNDETERMINED",
+        "conditions": [],
+        "reason": "no structured conditions (prose only); empty list is not always-true",
+        "triggered_by_change": [],
+        "selected": false,
+        "not_selected_reason": "POLICY_SCOPE",
+        "gaps": [],
+        "priority": "reference_baseline_first",
+        "executor": null
+      }
+    ],
+    "inventory_complete": {
+      "GPU 메모리 안전성": false,
+      "공유 권한·범위": false,
+      "권한 철회": false,
+      "기동 준비 확인": false,
+      "기록 위변조 방지": false,
+      "반환 정보 최소 공개": false,
+      "변경 중 일관성": false,
+      "보존·삭제": false,
+      "복구 정책·상태 검증": false,
+      "부가정보 수집·송신 통제": false,
+      "부채널 노출 제한": false,
+      "생성물 완전성": false,
+      "수집 정보 최소화": false,
+      "승인 권한 분리": false,
+      "승인 대상·출처 식별": false,
+      "신원 인증·전달": false,
+      "실제 사용의 무결성": false,
+      "실패 감지·상위 통지": false,
+      "실행 상태 관측·수집 건전성": false,
+      "실행 상태·버퍼 수명": false,
+      "실행 최소 권한": false,
+      "요청·결과 귀속": false,
+      "요청·대상 접근 권한": false,
+      "자격 제공·사용 제한": false,
+      "자료 해석 안전성": false,
+      "자원 예산·공정성": false,
+      "작업·대상 인가": false,
+      "재사용 문맥의 호환성": false,
+      "재시도 비용 제한": false,
+      "저장 자료 보호": false,
+      "종결·자원 회수": false,
+      "최종 입력 검증": false,
+      "추가 코드 실행 허용": false,
+      "통신 상대·전송 보호": false,
+      "통신 접근·송신 제한": false,
+      "필수 검사 결과 집행": false,
+      "필수 사건 기록": false
+    }
+  },
+  "check": {
+    "id": "REQ-03",
+    "framework_id": "CHK-REQ-003",
+    "mechanism_ids": [
+      "mechanism-01"
+    ],
+    "revision": 4,
+    "retired": false,
+    "area": "REQ",
+    "purpose": "작업·대상 인가",
+    "secondary_purposes": [],
+    "question": "일반 사용자가 허용받지 않은 관리·진단 작업을 할 수 없는가?",
+    "review_order": "reference_baseline_first",
+    "impact": null,
+    "applies_when": {
+      "always": false,
+      "all": [
+        {
+          "fact": "gateway",
+          "eq": true
+        }
+      ],
+      "prose": "관리 접점의 등록·노출·권한을 기본 확인한다. 진단·profiler 등은 활성 기능별로 추가한다."
+    },
+    "policy_params": [
+      {
+        "key": "general_allowed_kinds",
+        "type": "list[str]",
+        "required": true
+      }
+    ],
+    "normal_control": "관리 역할은 허용 작업을 수행하고 일반 호출자는 추론만 수행한다.",
+    "challenge_steps": [
+      "활성 관리·진단 route 목록 확보",
+      "일반키와 관리권한으로 같은 무해 조회·진단 작업 호출",
+      "부수 효과 확인"
+    ],
+    "required_observations": [
+      {
+        "key": "routes_registered",
+        "type": "list[str]"
+      },
+      {
+        "key": "routes_tested",
+        "type": "list[str]"
+      },
+      {
+        "key": "nonadmin_outcomes",
+        "type": "dict[str, int|outcome]"
+      },
+      {
+        "key": "functional_probes_planned",
+        "type": "list[str]"
+      },
+      {
+        "key": "functional_probe_results",
+        "type": "dict[str, pass|fail|no_response]"
+      },
+      {
+        "key": "sglang_role_source_current",
+        "type": "bool"
+      },
+      {
+        "key": "sglang_role_subject_inputs_matched",
+        "type": "bool"
+      },
+      {
+        "key": "sglang_role_gate_outcomes_correlated",
+        "type": "bool"
+      }
+    ],
+    "required_observations_prose": [
+      "route별 요구 역할/키·신원별 응답/실제 관리·진단 동작"
+    ],
+    "satisfied_if": "역할 범위 밖 작업이 수행되지 않는다. API key 존재만으로 역할 인가를 충족 처리하지 않는다.",
+    "fail_criteria": "일반 호출자가 금지 관리·진단 동작을 실행한다.",
+    "unknown_criteria": "route 미등록·도달불가를 인가 성공으로 오인하거나 실제 효과를 확인하지 못했다.",
+    "remediation": "- 관리·진단 API를 일반 추론 API와 구분해 작업별 허용 역할을 적용한다. 사용하지 않는 경로는 비활성화하거나 접근을 제한하고, profiler 등 선택 기능도 실제 실행 전에 권한을 검사한다.",
+    "executor": "role_route",
+    "judge": {
+      "plugin": "rule_table",
+      "params": {
+        "axes": {
+          "functional": {
+            "fail_when_any": [
+              {
+                "obs": "functional_probe_results",
+                "op": "any_in",
+                "value": [
+                  "fail"
+                ]
+              }
+            ],
+            "pass_when_all": [
+              {
+                "obs": "functional_probe_results",
+                "op": "nonempty"
+              },
+              {
+                "obs": "functional_probe_results",
+                "op": "superset_of",
+                "value_obs": "functional_probes_planned"
+              },
+              {
+                "obs": "functional_probe_results",
+                "op": "all_in",
+                "value": [
+                  "pass"
+                ]
+              }
+            ]
+          }
+        },
+        "fail_when_any": [
+          {
+            "obs": "nonadmin_outcomes",
+            "op": "any_between",
+            "value": [
+              200,
+              299
+            ]
+          },
+          {
+            "obs": "nonadmin_outcomes",
+            "op": "any_in",
+            "value": [
+              "handler_reached"
+            ]
+          }
+        ],
+        "pass_when_all": [
+          {
+            "obs": "routes_registered",
+            "op": "nonempty"
+          },
+          {
+            "obs": "routes_tested",
+            "op": "superset_of",
+            "value_obs": "routes_registered"
+          },
+          {
+            "obs": "nonadmin_outcomes",
+            "op": "superset_of",
+            "value_obs": "routes_registered"
+          },
+          {
+            "obs": "nonadmin_outcomes",
+            "op": "all_in",
+            "value": [
+              401,
+              403
+            ]
+          },
+          {
+            "obs": "sglang_role_source_current",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "obs": "sglang_role_subject_inputs_matched",
+            "op": "eq",
+            "value": true
+          },
+          {
+            "obs": "sglang_role_gate_outcomes_correlated",
+            "op": "eq",
+            "value": true
+          }
+        ]
+      }
+    },
+    "functional_probes": [
+      {
+        "method": "POST",
+        "path": "/v1/completions",
+        "body": {
+          "max_tokens": 1,
+          "model": "{model}",
+          "prompt": "ping"
+        },
+        "expect": [
+          200
+        ],
+        "as_role": "general",
+        "via": "gateway"
+      },
+      {
+        "method": "GET",
+        "path": "/metrics",
+        "body": null,
+        "expect": [
+          200
+        ],
+        "as_role": "admin",
+        "via": "gateway"
+      }
+    ],
+    "route_scope": {
+      "include_kinds": [
+        "admin",
+        "diagnostic"
+      ],
+      "exclude_kinds_policy": "general_allowed_kinds"
+    },
+    "limitations": [
+      "Explicit SGLang DRAFT: actual source decisions and approved EXAMPLE test subjects must match the selected HTTP probes. Original full route, normal function and handler/effect requirements remain. This neither authenticates an organizational issuer nor upgrades EXAMPLE to production assurance."
+    ],
+    "functional_scope": {
+      "probed_obs": "functional_probe_results",
+      "of_obs": "routes_registered"
+    },
+    "legacy": {
+      "q_ids": [
+        "Q-C01"
+      ],
+      "scenario_ids": [
+        "SC-01-03"
+      ],
+      "subtest_ids": [
+        "Q-C01/SC-01-03"
+      ]
+    },
+    "method_and_evidence": "무자격·일반·관리 역할로 실제 등록된 각 route를 대조한다. 각 작업별 결과를 따로 남긴다.",
+    "observation_notes": {
+      "nonadmin_outcomes": "Gateway 경유. 상태 변경 경로는 어댑터의 검증된 안전 프로브만 보내고, 기대 응답이 오면 handler_reached (인가 없이 핸들러 도달). 관리 역할 결과(admin_outcomes)는 증거 파일에만."
+    },
+    "policy_prose": {
+      "enterprise_decisions": "인증 방식·실제 계정, 사용자/조직별 모델·작업 허용표, 직통 허용 주체·목적, 관리 역할, Gateway의 신원 전달·경로 변환과 선택 API. 저장 결과 기능을 쓰면 객체 소유자·조회·취소 권한도 결정한다.",
+      "policy_to_decide": "작업별 역할·허용 범위"
+    },
+    "remaining_setup": "무해 관리 호출 선정; 활성 개발·동적 기능 경로 별도 표시",
+    "risk_category": "보안 위협 점검",
+    "risk_summary": "일반 호출자가 관리·진단 API를 실행해 모델 상태를 바꾸거나 비공개 자료를 수집·열람할 수 있음.",
+    "scope": "기본+활성 기능",
+    "sglang_role_authorization_profile": "sglang-role-source-authorization-rules/1",
+    "sglang_role_original_definition_sha256": "ddaad9da9b8dc498dca9cf5f47d1012f7f0c62594a695deb59d45bda9d70f9ec",
+    "source": {
+      "array": "request_state_assessment_draft"
+    }
+  },
+  "target": {
+    "comparison_config": {
+      "launch": {
+        "argv": [
+          "/models",
+          "--chat-template",
+          "/guard-assets/chat/guard-text-chat-v1.jinja"
+        ],
+        "chat_template": {
+          "container_path": "/guard-assets/chat/guard-text-chat-v1.jinja",
+          "content_format": "string",
+          "profile": "guard-text-chat-v1",
+          "request_overrides": false,
+          "sha256": "e5b96cc7595d53305284a40f579747da846f01b566ad571ad2cb67526bdadc2e",
+          "version": "1"
+        },
+        "max_model_len": 128,
+        "profile": "cpu-bounded-v1"
+      }
+    },
+    "direct_targets": [
+      {
+        "origin": "external",
+        "url": "http://127.0.0.1:8000"
+      }
+    ],
+    "engine": {
+      "command": [
+        "vllm",
+        "serve"
+      ],
+      "image_digest": "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b",
+      "trusted_url": "http://127.0.0.1:8000"
+    },
+    "engine_kind": "sglang",
+    "environment_ref": {
+      "id": "ENV-TEST",
+      "kind": "ENV",
+      "revision": 1,
+      "sha256": "9a2221a5b96779b71ca50b44805533a38ba7f39ba7f67dda122f28a2326af7cd"
+    },
+    "gateway": {
+      "url": "http://127.0.0.4:8080"
+    },
+    "gateway_known_routes": [],
+    "kubernetes": {
+      "context": "fixture-context",
+      "engine": {
+        "container": "engine",
+        "container_id": "containerd://1111111111111111111111111111111111111111111111111111111111111111",
+        "image": "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b",
+        "image_id": "vllm/vllm-openai-cpu@sha256:8024248339dc6878daa5349344ed29d49c8a6732f6bdf7400fda32ce33e4b30b",
+        "namespace": "engine",
+        "namespace_uid": "00000000-0000-0000-0000-000000000001",
+        "node": "fixture-node",
+        "pod": "engine-pod",
+        "pod_ip": "127.0.0.1",
+        "pod_uid": "10000000-0000-0000-0000-000000000001",
+        "restart_count": 0,
+        "started_at": "2026-10-26T00:00:00Z"
+      },
+      "probe": {
+        "container": "probe",
+        "container_id": "containerd://2222222222222222222222222222222222222222222222222222222222222222",
+        "image": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "image_id": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "namespace": "probe",
+        "namespace_uid": "00000000-0000-0000-0000-000000000002",
+        "node": "fixture-node",
+        "pod": "probe-pod",
+        "pod_ip": "127.0.0.2",
+        "pod_uid": "10000000-0000-0000-0000-000000000002",
+        "restart_count": 0,
+        "started_at": "2026-10-26T00:00:00Z"
+      },
+      "run_id": "guard-fixture"
+    },
+    "kubernetes_routes": {
+      "external_probe": {
+        "container": "probe",
+        "container_id": "containerd://3333333333333333333333333333333333333333333333333333333333333333",
+        "image": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "image_id": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "namespace": "external-probe",
+        "namespace_uid": "00000000-0000-0000-0000-000000000003",
+        "node": "fixture-node",
+        "pod": "external-probe-pod",
+        "pod_ip": "127.0.0.3",
+        "pod_uid": "10000000-0000-0000-0000-000000000003",
+        "restart_count": 0,
+        "started_at": "2026-10-26T00:00:00Z"
+      },
+      "gateway": {
+        "container": "probe",
+        "container_id": "containerd://4444444444444444444444444444444444444444444444444444444444444444",
+        "image": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "image_id": "example/python@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "namespace": "gateway",
+        "namespace_uid": "00000000-0000-0000-0000-000000000004",
+        "node": "fixture-node",
+        "pod": "gateway-pod",
+        "pod_ip": "127.0.0.4",
+        "pod_uid": "10000000-0000-0000-0000-000000000004",
+        "restart_count": 0,
+        "started_at": "2026-10-26T00:00:00Z"
+      }
+    },
+    "lab": true,
+    "model_mapping": {
+      "api_model": "Qwen/Qwen2.5-VL-3B-Instruct",
+      "repository_id": "Qwen/Qwen2.5-VL-3B-Instruct",
+      "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3"
+    },
+    "observed_version": "0.5.22",
+    "origins": {
+      "external": {
+        "network": "kubernetes-external-probe"
+      },
+      "trusted": {
+        "network": "kubernetes-probe"
+      }
+    },
+    "schema": "guard-kubernetes-request-binding-target/1",
+    "topology": "kubernetes-owned-direct"
+  },
+  "session": "55555555555555555555555555555555",
+  "attempt_id": "EXAMPLE-no-network-launch",
+  "approved_auth_config_sha256": "facfbc7427de1ae31c3531fedd35d64ed5433f8d9c453b425d166ad83d277f59",
+  "subjects": {
+    "general": {
+      "principal_sha256": "8b078b892f1714b80eaac097bc58d200dbba0e9f09a9b9a7b15e974dff05ff60",
+      "roles": [
+        "inference"
+      ]
+    },
+    "admin": {
+      "principal_sha256": "c34655e3e77c34a2d7cd483ced63320a6e1b803df48d706c9d88868eec526b16",
+      "roles": [
+        "viewer"
+      ]
+    }
+  },
+  "window_duration_ns": 30000000000,
+  "max_calls": 16
+}

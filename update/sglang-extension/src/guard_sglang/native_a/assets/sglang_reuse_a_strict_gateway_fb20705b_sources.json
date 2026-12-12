@@ -1,0 +1,95 @@
+{
+  "normal_flow_id_barrier_present": false,
+  "qualified_installed_source": false,
+  "schema": "guard-sglang-owned-strict-gateway-source-candidates/1",
+  "source_status": "FIXED_IMAGE_RAW_SOURCE_CANDIDATE",
+  "sources": [
+    {
+      "bytes": 27310,
+      "path": "serving_runtime/gateway/http_handler.py",
+      "reviewed_functions": [
+        "Handler.handle_one_request",
+        "Handler.do_POST"
+      ],
+      "sha256": "c13f499e009fd4fc60f4635c167a32062bab91fc6cf692621e375b11296aa588"
+    },
+    {
+      "bytes": 37171,
+      "path": "serving_runtime/gateway/request_flow.py",
+      "reviewed_functions": [
+        "RequestFlow._read_validated_request",
+        "RequestFlow.finish_without_relay",
+        "RequestFlow.chat"
+      ],
+      "sha256": "2a708a5e88e9a6f61966694336fb4bb81c80c6aa82a52599348b9cb1cbe6a0d0"
+    },
+    {
+      "bytes": 8950,
+      "path": "serving_runtime/gateway/request_records.py",
+      "reviewed_functions": [
+        "RequestRecords.bind_context",
+        "RequestRecords.build",
+        "RequestRecords.append"
+      ],
+      "sha256": "2c2d35af9154f0f9a9763d38c40f3373df9e88a02025521d1961967b1374e99c"
+    },
+    {
+      "bytes": 14184,
+      "path": "serving_runtime/gateway/validator.py",
+      "reviewed_functions": [
+        "validate_request",
+        "_code_selection_field"
+      ],
+      "sha256": "2cd1951f78df9995f6757d91a28192adfe39423c6ad2731af447ce24062872c6"
+    },
+    {
+      "bytes": 23199,
+      "path": "serving_runtime/gateway/backend.py",
+      "reviewed_functions": [
+        "upstream_request_id"
+      ],
+      "sha256": "c643707634eb009e07ebbe753d9abd507c65d5214eeca15429ea6839d1b1dec4"
+    },
+    {
+      "bytes": 20612,
+      "path": "serving_runtime/gateway/engine_client.py",
+      "reviewed_functions": [
+        "EngineClient.receipt_not_queried"
+      ],
+      "sha256": "1a334b3abaed5a63168dda1226e490c499921c035c2b4d96db1c2bcdbf4c4b10"
+    },
+    {
+      "bytes": 4962,
+      "path": "serving_runtime/policy/selected_profile.py",
+      "reviewed_functions": [
+        "UNSUPPORTED_ENTRY_GROUPS"
+      ],
+      "sha256": "cc7b5f90117731fed2e32ffd0fd83022072e9397acbeb1820d64ced8911561d2"
+    },
+    {
+      "bytes": 18486,
+      "path": "serving_runtime/policy/policy.py",
+      "reviewed_functions": [
+        "PolicyState"
+      ],
+      "sha256": "dac623f1df81b6828673c034db6705507fa972f049867981591ed0e83c4d170b"
+    },
+    {
+      "bytes": 45269,
+      "path": "serving_runtime/gateway/app.py",
+      "reviewed_functions": [
+        "GatewayApp._init_request_flow_and_retention",
+        "GatewayApp._init_records"
+      ],
+      "sha256": "25e50727da6a96c062bce5c4ddc3a8eedb6e7bb4515acc23468c917d2a161700"
+    }
+  ],
+  "image": "docker.io/library/serving-gateway@sha256:fb20705b05ec83218682d1256f6d126435a90992d8fe53ca50458dfee2bfa33f",
+  "engine": "sglang",
+  "engine_versions": [
+    "0.5.22",
+    "0.5.23"
+  ],
+  "byte_comparison": "raw_bytes_only",
+  "line_ending": "CRLF"
+}

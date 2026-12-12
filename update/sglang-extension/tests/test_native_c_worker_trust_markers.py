@@ -1,0 +1,36 @@
+"""Worker process marks are collected without exercising a command path."""
+import pytest
+
+from guard.models import canonical_json, sha256_hex
+from guard_sglang.native_c.worker_trust_markers import SCHEMA
+from guard_sglang.provider import SGLangProvider
+from test_native_c_worker_permission_binding import context, env_for, record, roster
+
+
+@pytest.mark.parametrize("version", ["0.5.22", "0.5.23"])
+@pytest.mark.parametrize("case", ["exact", "reused_pid", "roster_changed", "overlap", "wrong_hash"])
+def test_worker_markers_are_bound_but_never_command_evidence(version, case):
+    ctx = context()
+    source = {
+        "schema": SCHEMA, "session": "d" * 32, "boot_sha256": ctx["boot_sha256"],
+        "processes": [{"rank": 0, "pid": ctx["pid"], "start_ticks": ctx["start_ticks"], "comm": "worker0"}],
+    }
+    if case == "reused_pid":
+        source["processes"][0]["start_ticks"] += 1
+    observed_roster = roster([context(uid_effective=1001) if case == "roster_changed" else ctx])
+    values = {"worker_isolation_requirement": "shared-trust-group",
+              "worker_trust_group_markers": ["worker", "worker0"] if case == "overlap" else ["worker"]}
+    raw = canonical_json(source)
+    args = dict(env=env_for(version), records=[record()], roster=observed_roster, policy_values=values,
+                marker_raw=raw, marker_sha256=("0" * 64) if case == "wrong_hash" else sha256_hex(raw))
+    review = SGLangProvider().evidence_contract
+    contract = "sglang_owned_worker_trust_markers"
+    if case == "wrong_hash":
+        with pytest.raises(ValueError, match="ORIGINAL_CHANGED"):
+            review(contract, **args)
+        return
+    result = review(contract, **args)
+    assert bool(result["worker_group_candidates"]) == (case == "exact")
+    assert not result["worker_role_authenticated"] and not result["worker_trust_map_complete"]
+    assert not result["worker_command_impact_verified"] and not result["whole_check_verified"]
+    assert "worker_command_effect_and_independent_receipt_unverified" in result["gaps"]

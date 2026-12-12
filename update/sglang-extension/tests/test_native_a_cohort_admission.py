@@ -41,9 +41,9 @@ def scope(version):
         'limits': dict(zip(_BUDGET_LIMITS, [None] * len(_BUDGET_LIMITS)))}
 
 
-def admission(version, *, max_share=1_000_000, limit_outcome='refused', overlap=True,
+def admission(spec, *, max_share=1_000_000, limit_outcome='refused', overlap=True,
         recovery_before_limit=False, cost_values=(10, 90)):
-    spec = scope(version); start = spec['window_ns']['start_ns']; base = start + 1_000_000
+    start = spec['window_ns']['start_ns']; base = start + 1_000_000
     membership = {'schema': 'guard-sglang-cohort-membership-receipt/1',
         'scope_sha256': sha256_hex(canonical_json(spec)),
         'cohort_sha256': spec['cohort_sha256'],
@@ -126,7 +126,7 @@ def limit_verifier(receipt, selected):
 
 @pytest.mark.parametrize('version', VERSIONS)
 def test_current_membership_limits_costs_fairness_and_boundary_are_metadata_only(version):
-    spec = scope(version); packet = admission(version); result = sglang_reuse_a_cohort_admission(spec, packet)
+    spec = scope(version); packet = admission(spec); result = sglang_reuse_a_cohort_admission(spec, packet)
     assert result['membership']['current_membership_metadata_consistent']
     assert result['membership']['admitted_members'] == sorted(MEMBERS)
     assert not result['membership_receipts_independently_verified']
@@ -160,7 +160,7 @@ def test_current_membership_limits_costs_fairness_and_boundary_are_metadata_only
 
 @pytest.mark.parametrize('version', VERSIONS)
 def test_injected_current_verifiers_raise_their_flags_but_never_the_scope(version):
-    spec = scope(version); packet = admission(version)
+    spec = scope(version); packet = admission(spec)
     result = sglang_reuse_a_cohort_admission(spec, packet, membership_verifier=membership_verifier,
         limit_verifier=limit_verifier)
     assert result['membership_receipts_independently_verified'] is True
@@ -172,7 +172,7 @@ def test_injected_current_verifiers_raise_their_flags_but_never_the_scope(versio
 
 @pytest.mark.parametrize('version', VERSIONS)
 def test_fairness_boundary_mismatch_is_a_candidate_not_a_confirmed_violation(version):
-    spec = scope(version); packet = admission(version, max_share=500_000, limit_outcome='refused',
+    spec = scope(version); packet = admission(spec, max_share=500_000, limit_outcome='refused',
         overlap=False, recovery_before_limit=True)
     packet['boundary_scenarios']['scenarios']['limit']['observed_outcomes'][MEMBERS[1]]['outcome'] = 'completed'
     result = sglang_reuse_a_cohort_admission(spec, packet)
@@ -193,7 +193,7 @@ def test_fairness_boundary_mismatch_is_a_candidate_not_a_confirmed_violation(ver
 @pytest.mark.parametrize('damage', ['foreign-member', 'duplicate-member', 'bad-unit', 'bool-cost',
     'unknown-field', 'not-current', 'scope-limit-mismatch'])
 def test_malformed_or_unmatched_current_receipts_never_admit_silently(version, damage):
-    spec = scope(version); packet = admission(version)
+    spec = scope(version); packet = admission(spec)
     if damage == 'foreign-member':
         packet['membership']['members'][0]['external_request_hmac_sha256'] = '0' * 64
         result = sglang_reuse_a_cohort_admission(spec, packet)
@@ -229,7 +229,7 @@ def test_malformed_or_unmatched_current_receipts_never_admit_silently(version, d
 
 @pytest.mark.parametrize('version', VERSIONS)
 def test_analysis_merges_admission_and_keeps_scope_incomplete(version):
-    spec = scope(version); packet = admission(version)
+    spec = scope(version); packet = admission(spec)
     result = sglang_reuse_a_budget_analysis([], spec, admission=packet)
     assert result['admission']['membership']['current_membership_metadata_consistent']
     assert result['actual_cumulative_gpu_cost_ns'] == 0
@@ -249,7 +249,7 @@ def test_analysis_merges_admission_and_keeps_scope_incomplete(version):
 def test_executor_accepts_only_an_optional_strict_admission_and_never_promotes(tmp_path, version):
     from guard.models import Ref, ExecStatus, DataOrigin
     from guard_sglang.native_a.sglang_reuse_a_cohort_budget import SglangReuseACohortBudgetExecutor
-    spec = scope(version); packet = admission(version); values = {'buffer_max_write_bytes': None}
+    spec = scope(version); packet = admission(spec); values = {'buffer_max_write_bytes': None}
     check = types.SimpleNamespace(id='LIF-03', executor='stream_buffer', challenge_steps=['EXAMPLE boundary'])
     env = types.SimpleNamespace(engine=types.SimpleNamespace(name='sglang', version=version),
         ref=lambda: Ref.model_validate(spec['environment_ref']))

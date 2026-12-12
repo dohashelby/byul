@@ -521,8 +521,17 @@ def _prepare(call, plan, terminal, process='w'):
 
 
 def _forward(call, **fields):
-    return [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call, 'phase': 'CALL',
-             'entry_qualified_before': True, 'fields': {'tagged': True, **fields}}]
+    step = fields.get('step_sequence')
+    rows = [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
+             'phase': 'CALL', 'entry_qualified_before': True,
+             'fields': {'tagged': True, 'pending_output_unconsumed': False, **fields}}]
+    if fields.get('cudagraph_mode') in ('FULL', 'PIECEWISE') and fields.get('gpu_completion') is True:
+        rows.append({'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
+                     'phase': 'RETURN', 'entry_qualified_after': True,
+                     'fields': {'tagged': True, 'cudagraph_mode': fields['cudagraph_mode'],
+                                'gpu_completion': True, 'capturing': False, 'step_sequence': step,
+                                'output_object_sha256': 'c' * 64, 'output_sha256': 'd' * 64}})
+    return rows
 
 
 TAGS = {'a': 'd' * 64, 'b': 'e' * 64}
@@ -579,10 +588,10 @@ def test_v1_kernel_projection_mismatch_capture_and_mrope_are_missing_not_violati
         projection.project_v1_kernel_bounds(CASES_V1, rows, TAGS, declared_mode=None)
 
 
-def test_v1_graph_projection_never_full_scope_and_stale_input_is_a_violation():
+def test_v1_graph_projection_never_full_scope_without_consumption_and_stale_input_is_a_violation():
     result = projection.project_v1_graph_lifetime(CASES_V1, _good_run(), TAGS, declared_mode='FULL_AND_PIECEWISE')
     assert result['full_scope'] is False and 'graph_output_consumption_unobserved' in result['missing']
-    assert result['violation'] is None and result['covered_cases'] == ['a']
+    assert result['violation'] is None and result['covered_cases'] == []
     stale = _good_run() + _forward('f3', cudagraph_mode='FULL', gpu_completion=True, input_refresh=False,
                                    step_sequence=1)
     result = projection.project_v1_graph_lifetime(CASES_V1, stale, TAGS, declared_mode='FULL')

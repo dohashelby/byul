@@ -1,7 +1,7 @@
-"""Finite REQ09 normal-route collection into unchanged Guard evidence.
+"""Finite REQ09 normal and optional boundary-refusal collection.
 
-This is explicitly a partial diagnostic execution. Boundary/refusal and
-model/value/consumer scope stay incomplete; no HTTP/RETURN -> PASS shortcut.
+This is explicitly a partial diagnostic execution. Boundary cause, model/value
+and worker-consumer scope stay incomplete; no HTTP/RETURN -> PASS shortcut.
 Only Main can inject the approved sender and protected original capture.
 """
 from copy import deepcopy
@@ -16,6 +16,7 @@ from .sglang_reuse_a_live_target import checked_target_identity
 from .sglang_reuse_a_identity_sensor import decode_key
 from .sglang_reuse_a_input_matrix_preparation import SglangReuseAInputMatrixPlan
 from .sglang_reuse_a_input_matrix_native import review_normal_input_original
+from .sglang_reuse_a_input_matrix_rejection import review_refusal_original
 from .sglang_reuse_a_reused_collection import SglangReuseAFieldCaseOriginal,SglangReuseACohortNativeOriginal
 
 
@@ -27,9 +28,13 @@ def _policy_matches(plan,digest):
 class SglangReuseAInputMatrixNormalCollector:
     def __init__(self,plan,prepared,private_session_original,*,expected,send_case,capture_native,target_identity=None,
             sampling_receipt=None,validation_source_receipt_sha256=None,
-            validation_source_original=None,validation_source_filename=None):
+            validation_source_original=None,validation_source_filename=None,
+            boundary_send_case=None,boundary_refusal_capture=None):
         if type(plan) is not SglangReuseAInputMatrixPlan or not callable(send_case) or not callable(capture_native):
             raise ValueError('SGLANG_INPUT_MATRIX_COLLECTOR_DEPENDENCY_INVALID')
+        if (boundary_send_case is None)!=(boundary_refusal_capture is None) or (
+                boundary_send_case is not None and (not callable(boundary_send_case) or not callable(boundary_refusal_capture))):
+            raise ValueError('SGLANG_INPUT_MATRIX_BOUNDARY_DEPENDENCY_INVALID')
         if not _policy_matches(plan,plan.policy_sha):
             raise ValueError('SGLANG_INPUT_MATRIX_COLLECTOR_POLICY_CHANGED')
         cohort=plan.prepare_native_cohort(prepared);session,_,digest=decode_key(private_session_original)
@@ -58,6 +63,17 @@ class SglangReuseAInputMatrixNormalCollector:
         self.native_original=None
         self.sampling_receipt=deepcopy(sampling_receipt)
         self.validation_source_receipt_sha256=validation_source_receipt_sha256
+        self.boundary_send_case=boundary_send_case;self.boundary_refusal_capture=boundary_refusal_capture
+        self.boundary_cases=tuple(name for name in plan.boundary_cases if self._boundary_ready(name))
+        self.boundary_originals={};self.boundary_reviews={}
+
+    def _boundary_ready(self,name):
+        try:
+            endpoint,_=self.plan.boundary_cases[name]
+            if endpoint!='POST '+self.plan.scope['path']:return False
+            self.plan.build_boundary_body(name)
+        except (ValueError,TypeError,KeyError):return False
+        return True
 
     def __call__(self,plan):
         if not _policy_matches(self.plan,self.policy_sha):
@@ -80,6 +96,18 @@ class SglangReuseAInputMatrixNormalCollector:
                 self.originals[name]=original
                 self.events.append(dict(case_id=name,code='normal_original_retained',journal_sha256=sha256_hex(original.journal)))
             except Exception:self.events.append(dict(case_id=name,code='normal_original_unavailable'))
+        if self.boundary_send_case is not None:
+            for name in self.boundary_cases:
+                if not _policy_matches(plan,self.policy_sha):
+                    self.events.append(dict(code='selected_policy_changed_before_boundary_send'));break
+                try:
+                    original=self.boundary_send_case(plan.boundary_request(name))
+                    if (type(original) is not SglangReuseAFieldCaseOriginal or type(original.journal) is not bytes
+                            or not 0<len(original.journal)<=65536):raise ValueError()
+                    self.boundary_originals[name]=original
+                    self.events.append(dict(case_id=name,code='boundary_original_retained',
+                        journal_sha256=sha256_hex(original.journal)))
+                except Exception:self.events.append(dict(case_id=name,code='boundary_original_unavailable'))
         try:
             original=self.capture_native(plan,names)
             validation_mode=self.sampling_receipt is not None
@@ -116,6 +144,14 @@ class SglangReuseAInputMatrixNormalCollector:
                             expected=self.expected,target_identity=self.target_identity)
                 except Exception:self.events.append(dict(case_id=name,code='normal_source_or_identity_unqualified'))
         except Exception:self.events.append(dict(code='native_seal_original_unavailable'))
+        if self.boundary_refusal_capture is not None:
+            for name,original in self.boundary_originals.items():
+                if not _policy_matches(plan,self.policy_sha):
+                    self.events.append(dict(code='selected_policy_changed_before_boundary_review'));break
+                try:
+                    capture,response=self.boundary_refusal_capture(plan.boundary_request(name),original)
+                    self.boundary_reviews[name]=review_refusal_original(plan,name,capture,response)
+                except Exception:self.events.append(dict(case_id=name,code='boundary_refusal_unqualified'))
         return deepcopy(self.reviews)
 
     def snapshot(self):
@@ -130,7 +166,11 @@ class SglangReuseAInputMatrixNormalCollector:
             validation_source_receipt_sha256=self.validation_source_receipt_sha256,
             validation_rule_sites_sha256=sha256_hex(canonical_json(self.validation_rule_sites)) if self.validation_rule_sites is not None else None,
             sampling_packet_sha256=sha256_hex(self.native_original.sampling_packet) if self.sampling_receipt is not None and self.native_original is not None else None,
-            requests_retried=False,boundary_trials_attempted=False,actual_worker_consumption_verified=False,
+            boundary_cases=list(self.boundary_cases),boundary_original_case_ids=sorted(self.boundary_originals),
+            boundary_reviewed_case_ids=sorted(self.boundary_reviews),
+            boundary_reviews=deepcopy(self.boundary_reviews),
+            boundary_trials_attempted=bool(self.boundary_originals),
+            requests_retried=False,actual_worker_consumption_verified=False,
             producer_authenticated=False,whole_scope_complete=False)
 
 
@@ -163,13 +203,25 @@ class SglangReuseAInputMatrixNormalExecutor:
         collection=self.collector.snapshot()
         observations={o.key:dict(value=None,collected=False) for o in check.required_observations}
         # Complete original policy plan retained, never relabel a route subset.
+        boundary_rows=[dict(case_id=name,boundary_kind=row['boundary_kind'],endpoint=row['endpoint'],
+            response_status=row['response_status'],policy_code_matched=row['policy_code_matched'],
+            downstream_nonarrival_observed=row['downstream_nonarrival_observed'],
+            refusal_cause_verified=False,actual_limit_enforcement_verified=False,
+            review_sha256=row['review_sha256']) for name,row in sorted(self.collector.boundary_reviews.items())]
         observations.update(input_matrix_planned=dict(value=list(self.plan.required_challenges),collected=True),
             input_matrix_complete=dict(value=False,collected=True),
+            input_matrix_boundary_cases=(dict(value=boundary_rows,collected=True) if boundary_rows
+                else dict(value=None,collected=False)),
             challenges_planned=dict(value=['token_id','length'],collected=True))
         review=dict(schema='guard-sglang-normal-input-trial-execution/1',plan=manifest,
-            normal_reviews=reviews,collection=collection,whole_scope_complete=False,
+            normal_reviews=reviews,boundary_reviews=deepcopy(self.collector.boundary_reviews),collection=collection,
+            whole_scope_complete=False,
             gaps=['normal_only_original_input_matrix_scope_incomplete','boundary_refusal_trials_not_executed',
                 'actual_value_range_shape_and_worker_consumption_unverified','normal_response_qualification_unverified'])
+        if boundary_rows:
+            review['gaps'].remove('boundary_refusal_trials_not_executed')
+            review['gaps'].extend(['boundary_refusal_cause_and_limit_enforcement_unverified',
+                'boundary_downstream_worker_nonarrival_unverified'])
         path=Path(workdir);path.mkdir(parents=True,exist_ok=True);artifact=path/'input-matrix-normal-review.json'
         artifact.write_bytes(canonical_json(review))
         return EvidenceDraft(status=ExecStatus.ABORTED,

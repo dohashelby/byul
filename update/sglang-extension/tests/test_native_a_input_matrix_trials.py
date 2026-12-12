@@ -11,18 +11,21 @@ from guard.store import Store
 from guard_sglang.native_a.sglang_reuse_a_input_matrix_trials import (
     SglangReuseAInputMatrixNormalCollector,SglangReuseAInputMatrixNormalExecutor,factory)
 from guard_sglang.native_a.sglang_reuse_a_input_matrix_preparation import SglangReuseAInputMatrixPlan
+from guard_sglang.native_a.sglang_reuse_a_input_matrix_rejection import (
+    SglangReuseAInputRefusalCapture,review_refusal_original)
+from guard_sglang.native_a.sglang_reuse_a_field_inputs import vocab_boundary_original
 from guard_sglang.native_a.sglang_reuse_a_input_path_sensor import SglangReuseANativeMembership
 from guard_sglang.native_a.sglang_reuse_a_identity_sensor import decode_key,fingerprint
 from guard_sglang.native_a.sglang_reuse_a_factory import executor_factory
-from guard_sglang.native_a.sglang_reuse_a_reused_collection import SglangReuseACohortNativeOriginal
+from guard_sglang.native_a.sglang_reuse_a_reused_collection import SglangReuseACohortNativeOriginal,SglangReuseAFieldCaseOriginal
 from test_native_a_input_matrix_identity import specimen
-from test_native_a_input_matrix_preparation import check,values,source
+from test_native_a_input_matrix_preparation import check,values,source,boundary_plan
 from test_native_a_field_inputs import token_fixture
 from test_native_a_sampling_trial_native import packet
 from test_native_a_input_path import recording
 
 
-def setup(tmp_path,version,*,failed=False):
+def setup(tmp_path,version,*,failed=False,boundary=False):
     definition=check();pack=Pack(manifest=dict(pack_id='PACK-OWN-INPUT-MATRIX',revision=1,engines=['sglang'],
         checks=['REQ-09'],files_sha256=[],review={'status':'DRAFT'}),checks={'REQ-09':definition})
     env=Environment(id='ENV-OWN-INPUT',data_origin='EXAMPLE',engine=dict(name='sglang',version=version)).seal()
@@ -34,8 +37,12 @@ def setup(tmp_path,version,*,failed=False):
     args,expected=specimen(tmp_path,version);old,cohort,_,original,memberwire,keyraw=args
     scope=deepcopy(old.scope);scope.update(environment_ref=env.ref().model_dump(mode='json'),
         plan_ref=selected.ref().model_dump(mode='json'),policy_ref=pol.ref().model_dump(mode='json'))
+    fixture_token=token_fixture(scope)
+    if boundary:
+        size,digest=vocab_boundary_original(canonical_json(dict(model_type='owned-model',vocab_size=16)))
+        fixture_token=replace(fixture_token,vocab_size=size,vocab_original_sha256=digest)
     plan=SglangReuseAInputMatrixPlan(definition,values(),scope,model_alias='owned-model',
-        protocol_original=source(version),token_fixture=token_fixture(scope))
+        protocol_original=source(version),token_fixture=fixture_token)
     current=plan.prepare_native_cohort(cohort['prepared']);ctx=json.loads(memberwire)['reader_context'];sent=[];cuts=[]
     def send(request):
         sent.append(request.case_id)
@@ -62,7 +69,17 @@ def setup(tmp_path,version,*,failed=False):
         raw=canonical_json(packet('guard-sglang-owned-a-input-recording-capture/1',prepared['session'],
             prepared['assets']['input-path-req08-settings.json']['sha256'],wire,ctx))
         return SglangReuseACohortNativeOriginal(raw,members)
-    collector=SglangReuseAInputMatrixNormalCollector(plan,cohort['prepared'],keyraw,expected=expected,send_case=send,capture_native=capture)
+    options={}
+    if boundary:
+        def send_boundary(request):
+            sent.append(request.case_id)
+            return SglangReuseAFieldCaseOriginal(b'{"phase":"boundary"}\n')
+        def capture_refusal(request,original):
+            body=canonical_json(dict(object='error',message='owned refusal',code=400))
+            return SglangReuseAInputRefusalCapture(request.body_sha256,400,sha256_hex(body),len(body),True,'e'*64),body
+        options=dict(boundary_send_case=send_boundary,boundary_refusal_capture=capture_refusal)
+    collector=SglangReuseAInputMatrixNormalCollector(plan,cohort['prepared'],keyraw,expected=expected,
+        send_case=send,capture_native=capture,**options)
     return definition,pack,env,pol,selected,collector,sent,cuts
 
 
@@ -215,3 +232,68 @@ def test_optional_rule_source_is_checked_before_sender_and_never_fills_a_missing
         SglangReuseAInputMatrixNormalCollector(legacy.plan,legacy.cohort['prepared'],legacy.private,
             **options,validation_source_original=original(version)+b'\n')
     assert sent==cuts==[]
+
+
+def refusal_specimen(version,*,case='1-over-limit',status=400,native='a'*64,workers=()):
+    plan=boundary_plan(version);request=plan.boundary_request(case)
+    body=canonical_json(dict(object='error',message='owned boundary refusal',code=status))
+    capture=SglangReuseAInputRefusalCapture(request.body_sha256,status,sha256_hex(body),len(body),True,
+        'e'*64,native_request_hmac_sha256=native,worker_native_request_hashes=tuple(workers))
+    return plan,case,capture,body
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+@pytest.mark.parametrize('status',[400,413,422])
+def test_observed_boundary_status_links_to_policy_code_but_not_cause_or_worker_nonarrival(version,status):
+    plan,case,capture,body=refusal_specimen(version,status=status)
+    result=review_refusal_original(plan,case,capture,body)
+    assert result['policy_code_matched'] is True and result['supported_status'] is True
+    assert result['response_body_sha256']==sha256_hex(body)
+    assert result['same_worker_matching_request_count']==0
+    assert result['downstream_nonarrival_observed'] is True
+    assert not result['refusal_cause_verified'] and not result['actual_limit_enforcement_verified']
+    assert not result['downstream_nonarrival_verified'] and not result['worker_consumption_verified']
+    assert not result['producer_authenticated'] and not result['whole_scope_complete']
+    assert {'refusal_cause_original_required','same_request_validation_limit_enforcement_original_required',
+        'downstream_nonarrival_authority_required'}<=set(result['gaps'])
+
+
+@pytest.mark.parametrize('damage',['not-rejection','unsupported','request','response','json'])
+def test_changed_or_nonrefusal_original_never_mints_a_boundary_verdict(damage):
+    plan,case,capture,body=refusal_specimen('0.5.23',status=200 if damage=='not-rejection'
+        else 418 if damage=='unsupported' else 400)
+    if damage=='request':capture=replace(capture,request_body_sha256='f'*64)
+    elif damage=='response':body=body+b' '
+    elif damage=='json':
+        body=b'not-json'
+        capture=replace(capture,response_body_sha256=sha256_hex(body),response_body_bytes=len(body))
+    match={'not-rejection':'NOT_A_REJECTION','unsupported':'STATUS_UNSUPPORTED','request':'REQUEST_ORIGINAL_MISMATCH',
+        'response':'RESPONSE_ORIGINAL_MISMATCH','json':'RESPONSE_INVALID'}[damage]
+    with pytest.raises(ValueError,match=match):review_refusal_original(plan,case,capture,body)
+
+
+def test_worker_observed_for_the_same_native_id_is_not_reported_as_nonarrival():
+    plan,case,capture,body=refusal_specimen('0.5.23',workers=('a'*64,))
+    result=review_refusal_original(plan,case,capture,body)
+    assert result['same_worker_matching_request_count']==1
+    assert result['downstream_nonarrival_observed'] is False
+    assert 'boundary_worker_consumption_observed_or_ambiguous' in result['gaps']
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_collector_retains_and_reviews_boundary_originals_without_completing_the_matrix(version,tmp_path):
+    definition,_,env,_,_,collector,sent,cuts=setup(tmp_path,version,boundary=True)
+    ex=SglangReuseAInputMatrixNormalExecutor(collector,local_example=True)
+    draft=ex.run(definition,env,values(),None,tmp_path/'draft')
+    assert sent==['0-before','0-after','1-before','1-after','1-over-limit','1-over-vocab'] and len(cuts)==1
+    snap=collector.snapshot()
+    assert snap['boundary_trials_attempted'] and snap['boundary_original_case_ids']==['1-over-limit','1-over-vocab']
+    assert snap['boundary_reviewed_case_ids']==['1-over-limit','1-over-vocab']
+    assert all(row['policy_code_matched'] and not row['refusal_cause_verified']
+        for row in snap['boundary_reviews'].values())
+    rows=draft.observations['input_matrix_boundary_cases']
+    assert rows.collected and len(rows.value)==2 and all(not row['refusal_cause_verified'] for row in rows.value)
+    assert draft.observations['input_matrix_complete'].value is False and draft.status=='ABORTED'
+    raw=draft.artifacts[0].path.read_bytes()
+    assert b'1234567' not in raw and b'2345678' not in raw and b'owned boundary refusal' not in raw
+    assert b'1-over-vocab' in raw and b'boundary_downstream_worker_nonarrival_unverified' in raw

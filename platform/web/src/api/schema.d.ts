@@ -3622,11 +3622,54 @@ export interface components {
         RuntimeRequestDetail_plugin_attribution_evidence: {
             /** @enum {unknown} */
             tier: "plugin_matched" | "plugin_candidates" | "time_window_only" | "insufficient_coverage";
-            reason?: string;
+            /** @enum {unknown} */
+            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record";
             plugin_match: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"] | null;
             plugin_matches: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"][];
-            /** @description Runtime audit-window metadata, shared with the native incident projection. */
-            coverage?: Record<string, never>;
+            coverage?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_coverage"];
+        };
+        /** @description Runtime audit-window and relay coverage metadata. */
+        RuntimeRequestDetail_plugin_attribution_coverage: {
+            /** @constant */
+            state?: "degraded";
+            bytes_read?: number;
+            page_bytes?: number;
+            max_read_bytes?: number;
+            byte_limit_hit?: boolean;
+            truncated?: boolean;
+            corrupt_lines?: number;
+            stop_at_lower_bound?: boolean;
+            nonmonotonic_timestamps?: boolean;
+            read_errors?: number;
+            files_read?: number;
+            oldest_record_wall?: components["schemas"]["Common_nullable_timestamp"];
+            record_count?: number;
+            rows_read?: number;
+            max_read_rows?: number;
+            row_limit_hit?: boolean;
+            read_pages?: number;
+            truncation_reasons?: ("audit_byte_limit" | "audit_row_limit")[];
+            /** @enum {unknown} */
+            relay_gap_status?: "absent" | "present" | "read_error";
+            relay_gap_overlap?: boolean;
+            relay_gap_global?: boolean;
+            relay_gap_pids?: number[];
+            relay_gaps?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_relay_gap"][];
+            relay_gap_corrupt_lines?: number;
+            dropped_span_reports?: number;
+            observation_window_incomplete?: boolean;
+            gateway_window_incomplete?: boolean;
+        };
+        RuntimeRequestDetail_plugin_attribution_relay_gap: {
+            gap_id: string;
+            stream: string | null;
+            cause: string | null;
+            /** @enum {unknown} */
+            scope: "all" | "pid";
+            pid: number | null;
+            /** Format: date-time */
+            opened_at?: string;
+            closed_at?: components["schemas"]["Common_nullable_timestamp"];
         };
         RuntimeRequestDetail_plugin_attribution_match: {
             request_id: string;

@@ -805,7 +805,7 @@ def test_vllm_core_batch_ids_from_aws_request_resource():
     event = _tetragon_event(at, event_key="a" * 64, at_s=0, pid=101, tid=101)
     event.update(event_type="process_exec")
     event["process"]["parent"] = {"pid": 100}
-    for internal_ids in rounds:
+    for index, internal_ids in enumerate(rounds):
         legacy = [native.removeprefix("chatcmpl-") for native in internal_ids]
         upstream = [native.rsplit("-", 1)[0] for native in legacy]
         sentinel = "byul-cb-" + "f" * 32
@@ -815,7 +815,20 @@ def test_vllm_core_batch_ids_from_aws_request_resource():
         with active_batch_context(internal_ids):
             normalized = get_active_batch_request_ids()
         assert set(normalized) == set(upstream)
-        for member_ids in (list(normalized), legacy, list(internal_ids), [legacy[0]], [sentinel + "-bad"]):
+        other_round = rounds[1 - index]
+        unrelated = f"chatcmpl-byul-cb-{'0' * 32}-decafbad"
+        first = candidates[0]["request_id"]
+        cases = (
+            (list(normalized), expected),
+            (legacy, expected),
+            (list(internal_ids), expected),
+            ([legacy[0]], {first}),
+            ([sentinel + "-bad"], set()),
+            ([unrelated], set()),
+            ([*other_round, unrelated], set()),
+            ([legacy[0], *other_round, unrelated], {first}),
+        )
+        for member_ids, linked in cases:
             record = {"record_kind": "sys_audit", "scope": "batch", "engine": "vllm", "pid": 100,
                       "tid": 100, "pod_uid": "pod-uid-a", "wall": at.isoformat(),
                       "audit_event": "subprocess.Popen", "detail": {"executable": "id"},
@@ -823,8 +836,5 @@ def test_vllm_core_batch_ids_from_aws_request_resource():
             result = build_plugin_attribution_evidence(event, candidates, [record], at, at)
             assert result["plugin_match"] is None
             matched = {row["request_id"] for row in result["plugin_matches"]}
-            if member_ids == [sentinel + "-bad"]:
-                assert result["tier"] == "time_window_only" and not matched
-            else:
-                assert result["tier"] == "plugin_candidates"
-                assert matched == ({candidates[0]["request_id"]} if member_ids == [legacy[0]] else expected)
+            assert matched == linked
+            assert result["tier"] == ("plugin_candidates" if linked else "time_window_only")

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from byul_platform.accounts import AccountStore
@@ -227,3 +228,40 @@ def test_runtime_dashboard_web_fixture(tmp_path, monkeypatch):
     # The web tests replay these validated responses. Equality prevents a hand-edited
     # response from masking a runtime or API drift.
     assert {"api": api, "viewer_metrics": metrics} == json.loads(WEB_FIXTURE.read_text())
+
+@pytest.mark.parametrize(("location", "field", "invalid", "rule"), [
+    ("evidence", "unexpected", True, "Additional properties"),
+    ("evidence", "tier", "sole", "is not one of"),
+    ("evidence", "reason", "unknown_reason", "is not one of"),
+    ("match", "unexpected", True, "Additional properties"),
+    ("match", "source", "guess", "is not one of"),
+    ("match", "request_id", "not-a-gateway-id", "does not match"),
+    ("coverage", "unexpected", True, "Additional properties"),
+    ("coverage", "record_count", -1, "less than the minimum"),
+    ("coverage", "truncated", "false", "is not of type"),
+    ("gap", "unexpected", True, "Additional properties"),
+    ("gap", "scope", "unknown", "is not one of"),
+    ("entry", "clock_derivation", "estimated", "is not one of"),
+])
+def test_request_detail_rejects_invalid_attribution_fields(contracts, location, field, invalid, rule):
+    detail = json.loads(WEB_FIXTURE.read_text())["api"][f"/api/runtime/requests/{REQUEST_A}"]["detail"]
+    entry = next(row for row in detail["tetragon_attribution"]["entries"]
+                 if row["attribution_evidence"]["tier"] == "plugin_matched")
+    evidence = entry["attribution_evidence"]
+    coverage = evidence["coverage"]
+    gap = {"gap_id": "fixture-gap", "stream": "engine_audit.pid100.jsonl", "cause": "reconnect",
+           "scope": "pid", "pid": 100, "opened_at": _time(2), "closed_at": _time(3)}
+    coverage["relay_gaps"] = [gap]
+    assert not contracts.errors("runtime-request-detail", detail)
+    target, suffix = {
+        "entry": (entry, ""), "evidence": (evidence, "/attribution_evidence"),
+        "match": (evidence["plugin_matches"][0], "/attribution_evidence/plugin_matches/0"),
+        "coverage": (coverage, "/attribution_evidence/coverage"),
+        "gap": (gap, "/attribution_evidence/coverage/relay_gaps/0"),
+    }[location]
+    target[field] = invalid
+    path = f"/tetragon_attribution/entries/{detail['tetragon_attribution']['entries'].index(entry)}{suffix}"
+    errors = contracts.errors("runtime-request-detail", detail)
+    assert len(errors) == 1, errors
+    assert errors[0].path == (path if rule == "Additional properties" else f"{path}/{field}")
+    assert rule in errors[0].message

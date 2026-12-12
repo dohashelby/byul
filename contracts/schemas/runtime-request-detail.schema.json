@@ -12,15 +12,63 @@
       "required": ["tier", "plugin_match", "plugin_matches"],
       "properties": {
         "tier": { "enum": ["plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"] },
-        "reason": { "type": "string" },
+        "reason": {
+          "enum": ["batch_scope", "degraded_coverage", "slot_overflow", "slot_copy_predates_event",
+                   "relay_gap_overlap", "event_before_oldest_audit_record"]
+        },
         "plugin_match": {
           "anyOf": [{ "$ref": "#/$defs/plugin_attribution_match" }, { "type": "null" }]
         },
         "plugin_matches": { "type": "array", "items": { "$ref": "#/$defs/plugin_attribution_match" } },
-        "coverage": {
-          "description": "Runtime audit-window metadata, shared with the native incident projection.",
-          "type": "object"
-        }
+        "coverage": { "$ref": "#/$defs/plugin_attribution_coverage" }
+      }
+    },
+    "plugin_attribution_coverage": {
+      "description": "Runtime audit-window and relay coverage metadata.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": { "const": "degraded" },
+        "bytes_read": { "type": "integer", "minimum": 0 },
+        "page_bytes": { "type": "integer", "minimum": 0 },
+        "max_read_bytes": { "type": "integer", "minimum": 0 },
+        "byte_limit_hit": { "type": "boolean" },
+        "truncated": { "type": "boolean" },
+        "corrupt_lines": { "type": "integer", "minimum": 0 },
+        "stop_at_lower_bound": { "type": "boolean" },
+        "nonmonotonic_timestamps": { "type": "boolean" },
+        "read_errors": { "type": "integer", "minimum": 0 },
+        "files_read": { "type": "integer", "minimum": 0 },
+        "oldest_record_wall": { "$ref": "common.schema.json#/$defs/nullable_timestamp" },
+        "record_count": { "type": "integer", "minimum": 0 },
+        "rows_read": { "type": "integer", "minimum": 0 },
+        "max_read_rows": { "type": "integer", "minimum": 0 },
+        "row_limit_hit": { "type": "boolean" },
+        "read_pages": { "type": "integer", "minimum": 0 },
+        "truncation_reasons": { "type": "array", "items": { "enum": ["audit_byte_limit", "audit_row_limit"] } },
+        "relay_gap_status": { "enum": ["absent", "present", "read_error"] },
+        "relay_gap_overlap": { "type": "boolean" },
+        "relay_gap_global": { "type": "boolean" },
+        "relay_gap_pids": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "relay_gaps": { "type": "array", "items": { "$ref": "#/$defs/plugin_attribution_relay_gap" } },
+        "relay_gap_corrupt_lines": { "type": "integer", "minimum": 0 },
+        "dropped_span_reports": { "type": "integer", "minimum": 0 },
+        "observation_window_incomplete": { "type": "boolean" },
+        "gateway_window_incomplete": { "type": "boolean" }
+      }
+    },
+    "plugin_attribution_relay_gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gap_id", "stream", "cause", "scope", "pid"],
+      "properties": {
+        "gap_id": { "type": "string" },
+        "stream": { "type": ["string", "null"] },
+        "cause": { "type": ["string", "null"] },
+        "scope": { "enum": ["all", "pid"] },
+        "pid": { "type": ["integer", "null"], "minimum": 0 },
+        "opened_at": { "type": "string", "format": "date-time" },
+        "closed_at": { "$ref": "common.schema.json#/$defs/nullable_timestamp" }
       }
     },
     "plugin_attribution_match": {

@@ -65,7 +65,8 @@ def documents(root):
 
 
 @pytest.mark.parametrize("fault,error", [(None, None), ("mode", "UNSAFE_SOURCE"),
-                                         ("missing", "NOT_PUBLISHED"), ("scope", "NOTICE_RELATION_UNVERIFIED")])
+                                         ("missing", "NOT_PUBLISHED"), ("scope", "NOTICE_RELATION_UNVERIFIED"),
+                                         ("duplicate_typed_key", "NOTICE_RELATION_UNVERIFIED")])
 def test_cli_retains_only_bound_metadata_and_never_issues_an_event(tmp_path, fault, error):
     value = documents(tmp_path)
     second_marker = Path(value["notice_refs"][1]["marker"]["path"])
@@ -75,6 +76,8 @@ def test_cli_retains_only_bound_metadata_and_never_issues_an_event(tmp_path, fau
         second_marker.unlink()
     elif fault == "scope":
         value["record_bindings"] = {"policy": value["record_bindings"]["access"]}
+    elif fault == "duplicate_typed_key":
+        value["record_bindings"]["result"] = value["record_bindings"]["access"][:1]
     inputs = tmp_path / "input.json"
     write(inputs, value)
     evidence = tmp_path / "saved"

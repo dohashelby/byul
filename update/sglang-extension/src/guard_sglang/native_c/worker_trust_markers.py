@@ -1,12 +1,65 @@
 """SGLang PLT-06 read-only worker group metadata, scoped to an exact process."""
+import os
+import sys
+
 from guard.executors.ipc_trust_scope import matching_markers, validate_policy
-from guard.models import sha256_hex
+from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 
+from ..native_b.process_observation import _identity, _read
 from .worker_permission_binding import review_records, review_roster
 
 SCHEMA = "guard-sglang-worker-trust-markers/1"
 MARKER_LIMIT = 16 * 1024
+
+
+def collect_current_worker_trust_marker(*, env, records, roster):
+    """Read one selected TP=1 worker's own kernel process name."""
+    workers = review_records(records, env=env)
+    if len(workers["rows"]) != 1 or not review_roster(roster, workers["rows"], env=env)["roster_bound"]:
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_ROSTER_UNVERIFIED")
+    worker, = workers["rows"]
+    pid = os.getpid()
+    if sys.platform != "linux" or worker["context"]["pid"] != pid:
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_LOCAL_PROCESS_REQUIRED")
+    if os.readlink("/proc/self") != str(pid):
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_PROCFS_VIEW_UNVERIFIED")
+
+    # Open the process directory once and bracket two bounded comm reads with
+    # the same existing process-identity parser.
+    fd = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        before, _ = _identity(fd, pid)
+        mount_before = os.stat("ns/mnt", dir_fd=fd).st_ino
+        raw = _read(fd, "comm", 65)
+        if raw != _read(fd, "comm", 65):
+            raise ValueError("SGLANG_WORKER_TRUST_MARKER_PROCESS_CHANGED")
+        after, _ = _identity(fd, pid)
+        mount_after = os.stat("ns/mnt", dir_fd=fd).st_ino
+    finally:
+        os.close(fd)
+
+    original = worker["context"]
+    observed = after["context"]
+    if (before["context"] != observed or mount_before != mount_after
+            or mount_after != original["mount_namespace_inode"]
+            or observed["pid_namespace"] != original["pid_namespace_inode"]
+            or observed["start_ticks"] != original["start_ticks"]
+            or observed["uid"] != original["uid_effective"]
+            or observed["boot_sha256"] != workers["boot_sha256"]):
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_PROCESS_CHANGED")
+    try:
+        comm = raw.removesuffix(b"\n").decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_COMM_INVALID") from None
+    if not 0 < len(comm) <= 64 or not comm.isprintable():
+        raise ValueError("SGLANG_WORKER_TRUST_MARKER_COMM_INVALID")
+    marker = canonical_json({
+        "schema": SCHEMA, "session": workers["session"], "boot_sha256": workers["boot_sha256"],
+        "processes": [{"rank": worker["rank"], "pid": pid,
+                       "start_ticks": observed["start_ticks"], "comm": comm}],
+    })
+    return {"marker_raw": marker, "marker_sha256": sha256_hex(marker)}
 
 
 def review_worker_trust_markers(*, env, policy_values, records, roster, marker_raw, marker_sha256):

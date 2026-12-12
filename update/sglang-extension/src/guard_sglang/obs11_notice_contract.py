@@ -55,6 +55,9 @@ def review_bound_notice_set(*, scope, selections, notice_originals, reference_cl
             or not set(record_bindings) <= {'access', 'request', 'policy', 'execution', 'result'}
             or any(type(keys) is not list or not keys or len(keys) > 64 or not all(_hash(k) for k in keys)
                    or len(set(keys)) != len(keys) for keys in record_bindings.values())): _fail()
+    all_keys = [key for keys in record_bindings.values() for key in keys]
+    if len(all_keys) != len(set(all_keys)):
+        _fail()
     if (type(selections) is not list or not 1 <= len(selections) <= 64
             or type(notice_originals) is not list or len(notice_originals) != len(selections)
             or type(reference_clocks) is not list or not reference_clocks or not _int(base_error_ms)):

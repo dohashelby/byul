@@ -106,6 +106,9 @@ def validate_approval(value, *, version, scope):
     approved_sources = {(item["module_sha256"], item["source_sha256"]) for item in modules}
     if any((item["module_sha256"], item["source_sha256"]) in approved_sources for item in forbidden):
         raise ValueError("SGLANG_PYTHON_MODE_POLICY_APPROVAL_AMBIGUOUS")
+    module_shas = {item["module_sha256"] for item in modules}
+    if any(item["module_sha256"] not in module_shas for item in entrypoints):
+        raise ValueError("SGLANG_PYTHON_MODE_POLICY_ENTRYPOINT_MODULE_UNVERIFIED")
     return {**deepcopy(value), "scope": scope, "modes": modes,
             "approved_modules": modules, "approved_entrypoints": entrypoints,
             "forbidden_modules": forbidden}
@@ -241,6 +244,8 @@ def review_python_mode_policy(*, version, scope, normal_review, supported_review
     normal_facts = _mode_facts(normal, approval, "normal")
     supported_facts = _mode_facts(supported, approval, "supported_optimization")
     missing = set(FIXED_MISSING)
+    if not approval["approved_entrypoints"]:
+        missing.add("approved_entrypoint_policy_original")
     missing.update(normal_facts["missing"])
     missing.update(supported_facts["missing"])
     violations = []
@@ -302,6 +307,7 @@ def review_python_mode_policy(*, version, scope, normal_review, supported_review
             "same_observed_policy_set": same_policy_set,
             "worker_enforcement_verified": False,
             "pid1_flags_not_worker_enforcement": True,
+            "entrypoint_policy_available": bool(approval["approved_entrypoints"]),
             "entrypoint_verified": False, "import_authorization_verified": False,
             "forward_count_scope": "receiver_forward_calls",
             "request_count_verified": False, "gpu_completion_verified": False,

@@ -1,4 +1,4 @@
-"""SUP03 consumes existing Kubernetes HTTP/template reads; no new transport."""
+"""SUP-03/REQ-07/SUP-13 consume existing Kubernetes HTTP/template reads; no new transport."""
 from copy import deepcopy
 
 from guard.collectors.file import load_bounded_json
@@ -7,6 +7,7 @@ from guard.models import DataOrigin, canonical_json, sha256_hex, utcnow
 from guard.runtime.kubernetes_http import KubernetesHTTP, REQUEST_BINDING_PROFILE
 from .content_common import append_artifact
 from .http_common import Ctx, HttpCheckExecutor
+from . import template_sandbox
 from . import template_supply_approval as supply
 
 
@@ -16,6 +17,8 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
     requires_roles = False
     requires_route_scope = False
     functional_via = "engine"
+    _SANDBOX_KEYS = frozenset({*template_sandbox.DEFAULTS, "target", "request_timeout", "roles",
+                               "wrong_key_env", "denied_key_env", "allow_mutating_routes", "kubectl_binary"})
 
     def __init__(self, cfg, *, runner=None, environ=None, expected_target_sha256=None,
                  supply_window_role_digests=None):
@@ -39,6 +42,10 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
         return KubernetesTemplateValidationExecutor(self.cfg, runner=self._kubectl_runner, environ=self._environ,
                                                     expected_target_sha256=self._expected_target_sha256)
 
+    def _template_sandbox(self, check):
+        return (check.id == "SUP-13"
+                and getattr(check, "collection_profile", None) == template_sandbox.PROFILE)
+
     def preview_reuse_inputs(self, check, env, values, adapter):
         # Static declarations never prove the current selected file/Pod state.
         return None
@@ -46,6 +53,11 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
     def validate_policy(self, check, values):
         if self._full_req07(check):
             self._full_req07(check).validate_policy(check, values)
+            return
+        if self._template_sandbox(check):
+            if self.b_cpu_support_input is not None:
+                raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID")
+            template_sandbox.validate_policy(check, values, self.cfg, extra_keys={"kubectl_binary"})
             return
         if check.id == "REQ-07" and self.cfg.get("req07_normal_only") is True:
             if (getattr(check, "collection_profile", None) is not None or self.b_cpu_support_input is not None
@@ -75,6 +87,8 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
             self.version = full.version
             return draft
         self.validate_policy(check, policy_values)
+        if self._template_sandbox(check):
+            return self._run_template_sandbox(check, env, policy_values, adapter, workdir)
         self.version = "0.1.0+k8s-normal" if check.id == "REQ-07" else "0.1.0"
         try:
             allowed = {"target", "kubectl_binary", "request_timeout", "endpoint", "tokenize_endpoint",
@@ -103,6 +117,30 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
                 draft.data_origin = DataOrigin.DECLARED
         return draft
 
+    def _run_template_sandbox(self, check, env, policy_values, adapter, workdir):
+        """SUP-13 keeps its Docker policy; only the transport is KubernetesHTTP."""
+        self.version = "0.2.0+k8s-template-boundary"
+        try:
+            if type(self.cfg) is not dict or set(self.cfg) - self._SANDBOX_KEYS or adapter is None:
+                raise ValueError
+            target = load_bounded_json(self.cfg["target"])
+            if self._expected_target_sha256 is not None and sha256_hex(canonical_json(target)) != self._expected_target_sha256:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OSError):
+            raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID") from None
+        transport = KubernetesHTTP(target, env, duration=template_sandbox.settings(self.cfg)["max_duration_seconds"],
+            binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner, profile=REQUEST_BINDING_PROFILE)
+        ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
+            timeout=float(self.cfg.get("request_timeout", 3.0)), allow_mutating=False, keys={}, secrets=[],
+            cprobe=transport, workdir=workdir, started=utcnow())
+        draft = self._finish(ctx)
+        draft.cleanup_errors.extend(transport.report()["cleanup_errors"])
+        if transport.injected:
+            draft.data_origin = DataOrigin.EXAMPLE
+        elif not getattr(ctx, "_type_live_owner_verified", False) and draft.data_origin == DataOrigin.MEASURED:
+            draft.data_origin = DataOrigin.DECLARED
+        return draft
+
     def _finish(self, ctx):
         draft = super()._finish(ctx)
         if getattr(ctx, "_template_fixture_sha256", None) is not None:
@@ -114,6 +152,9 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
                                   ctx.check, self.b_cpu_support_input, ctx.workdir)
 
     def collect(self, ctx):
+        if self._template_sandbox(ctx.check):
+            from . import kubernetes_template_sandbox
+            return kubernetes_template_sandbox.collect(self, ctx)
         if ctx.check.id != "REQ-07":
             from . import kubernetes_supply_scope as scope
             if ctx.check.id != "SUP-03" or not scope.scope_mode(ctx.check):

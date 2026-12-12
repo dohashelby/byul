@@ -115,6 +115,8 @@ from .kubernetes_binding import (NAME as _NAME, UID as _UID, PIN as _PIN, FIELDS
 
 BINDING_PROBE_SHA256 = "b37e17fe543cb352887f8ac214091b6f4899e63a972c63e3eb6ded819ae6656f"
 TEMPLATE_READER_SHA256 = "badf4bc4b01fc5bacbba103a606cac994e0921be28ef054116bd34dfd4b1c74b"
+TEMPLATE_PATHS = frozenset({"/guard-assets/chat/guard-text-chat-v1.jinja",
+                            "/guard-assets/chat/guard-type-boundary-v1.jinja"})
 
 
 ENGINE_CALLBACK_READER = r'''
@@ -665,7 +667,7 @@ class KubernetesHTTP:
 
     def _binding_requests(self, network, requests, timeout):
         ids=[]
-        label=re.compile(r"(?:tokenize-[AB]|before|after|(?:json|sse)-(?:generated|distinct_body|collision_body|collision_header)-[AB])\Z")
+        label=re.compile(r"(?:tokenize-[AB]|before|after|type-(?:reference-normal|reference-result|normal-render|before|boundary-render|after)|(?:json|sse)-(?:generated|distinct_body|collision_body|collision_header)-[AB])\Z")
         try:
             with self.lock:
                 if self.failed:raise KubernetesBindingError()
@@ -1635,11 +1637,14 @@ class KubernetesHTTP:
                 self._attempt_token=token[1];self._attempt_cases.append(case)
         except (KeyError,TypeError,ValueError,AttributeError):raise KubernetesBindingError() from None
 
-    def template_snapshot(self, identity, argv, command, reader):
+    def template_snapshot(self, identity, argv, command, reader, *, expected_path=None):
         """Fixed bounded reader in the exact owned engine generation; no raw spec retained."""
+        selected_path = ("/guard-assets/chat/guard-text-chat-v1.jinja"
+                         if expected_path is None else expected_path)
         try:
             if (self.profile!=REQUEST_BINDING_PROFILE or sha256_hex(reader.encode())!=TEMPLATE_READER_SHA256
-                    or identity.get("container_path")!="/guard-assets/chat/guard-text-chat-v1.jinja"
+                    or selected_path not in TEMPLATE_PATHS
+                    or identity.get("container_path")!=selected_path
                     or type(command) is not list or not command or any(type(v) is not str or not v or len(v)>256 for v in command)):
                 raise KubernetesBindingError()
             pods=self._verify();engine=self.binding["engine"]

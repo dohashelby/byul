@@ -1,7 +1,5 @@
 """Existing closed metadata fixtures; no server/outage/capability issuer."""
-import ast
 from copy import deepcopy
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -17,22 +15,7 @@ from guard.store.packs import put_pack
 from tests.builders import ROOT, T0, environment, policy
 from guard_sglang.native_c.trial_scope import MODEL_ID, MODEL_REVISION
 from guard_sglang.native_c import collection_event as event, collection_event_reader as reader
-
-
-def inputs(version):
-    # Reuse only the old C data builders, without importing its legacy product
-    # module or API-capability stub. These are EXAMPLE metadata, never real logs.
-    namespace = dict(datetime=datetime, timezone=timezone, json=json, wire=wire, digest=digest, event=event)
-    path = ROOT / 'tests/test_sglang_reuse_c_obs11_witness.py'
-    tree = ast.parse(path.read_text(encoding='utf-8'))
-    names = {'E', 'BOOT', 'PINS', 'PROCESSES'}
-    nodes = [n for n in tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets)
-        or isinstance(n, ast.FunctionDef) and n.name in {'epoch', 'mono', 'stamp', 'clock', 'example'}]
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
-    path = ROOT / 'tests/test_sglang_reuse_c_collection_event.py'
-    fn = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef) and n.name == 'inputs')
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), 'exec'), namespace)
-    return namespace['inputs'](version)
+from obs11_collection_examples import inputs
 
 
 def replace_read(args, name, *, raw=None, state=None):

@@ -26,6 +26,7 @@ PACK = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
     ('missing', 'PASS_WITHHELD'), ('confirmed', 'CONFIRMED_FAILURE_RETAINED'),
     ('other-attempt', 'DEPENDENT_RESULT_UNAVAILABLE'), ('after-recovery', 'DEPENDENT_OUTAGE_WINDOW_UNVERIFIED'),
     ('collected', 'REQUIRED_OBSERVATION_COLLECTED'),
+    ('extra-result-in-manifest', 'PASS_WITHHELD'),
     ('original-matched', 'PASS_WITHHELD'),
     ('original-other-timeline', 'COLLECTION_DEPENDENCY_ARTIFACT_UNVERIFIED'),
     ('witness-matched', 'collection_live_witness_receipts=VERIFIED'),
@@ -137,10 +138,22 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
     report = build_report(store, PACK, plan, judged_at, evidence=cited_evidence,
                           judged=cited_results, attempt_id=attempt)
     assert not any(item.startswith('OBS-11/baseline ') for item in report.limitations)
+    if case == 'extra-result-in-manifest':
+        alternative = result.model_copy(update={
+            'revision': result.revision + 1, 'reasons': [*result.reasons, 'EXAMPLE alternate review'],
+        }).seal()
+        store.put(alternative)
+        report = report.model_copy(update={
+            'inputs_manifest': [*report.inputs_manifest, alternative.ref()],
+            'refs': [*report.refs, alternative.ref()],
+        }).seal()
     store.put(report)
     notes = review_report(store, report.ref())['dependency_notes']
     note = notes[-1]
     assert any(expected in item for item in notes)
+    if case == 'extra-result-in-manifest':
+        assert f"result={alternative.id}@{alternative.revision}" not in note
+        assert f"result={result.id}@{result.revision}" in note
     if witness_case:
         assert any('collection_live_witness_receipts=VERIFIED' in item for item in notes) == (
             case in {'witness-matched', 'witness-access-only', 'witness-other-record-clock'})

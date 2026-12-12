@@ -661,7 +661,7 @@ def test_binary_v3_report_view_reads_pass_reasons_from_the_contract(contracts, w
 
     rpt = _binary_v3_rpt()
     vr = rpt_to_verification_result(rpt)
-    # 계약 2026-12-09(update/docs/dev-1/contract-proposal-binary-v3.md): 판정 판본과 PASS·FAIL 사유 태그를
+    # 2026-12-09 보고서 계약의 판정 판본과 PASS·FAIL 사유 태그를
     # 계약으로 옮긴다. 화면은 원본 RPT 행이 없어도(예시 모드) 계약 필드만으로 같은 binary-v3 화면을 만든다.
     assert contracts.errors("verification-result", vr) == []
     assert vr["verdict_version"] == "binary-v3"
@@ -688,3 +688,29 @@ def test_binary_v3_report_view_reads_pass_reasons_from_the_contract(contracts, w
     assert by_id[ids[1]]["candidate"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]
     assert by_id[ids[1]]["candidate"]["functional"] is None
     assert by_id[ids[0]]["functional_comparison"] is None
+
+
+
+def test_platform_reads_sealed_binary_v3_report_from_external_producer(tmp_path):
+    rpt = _binary_v3_rpt()
+    raw = json.dumps(rpt, ensure_ascii=False).encode("utf-8")
+    path = tmp_path / "report.json"
+    path.write_bytes(raw)
+    confirmed, unverified, below_high, _ = (row["check_id"] for row in rpt["by_check"])
+    app = create_app(Settings(update_reports_dir=tmp_path, web_dist=tmp_path / "absent-web"))
+    with TestClient(app) as client:
+        listing = client.get("/api/update/results")
+        assert listing.status_code == 200
+        assert listing.json()["invalid"] == []
+        item, = listing.json()["items"]
+        assert item["report_ref"]["sha256"] == rpt["content_sha256"]
+        assert item["verdict_version"] == "binary-v3"
+        response = client.get(f"/api/update/results/{rpt['id']}")
+        assert response.status_code == 200
+        report = response.json()["report"]
+        assert report["failures"]["confirmed"] == [confirmed]
+        assert report["failures"]["pass_with_reasons"] == {
+            "CONFIRMED_VIOLATION": [below_high], "INSUFFICIENT_EVIDENCE": [unverified],
+        }
+        assert report["failures"]["violations_below_high"] == [below_high]
+    assert path.read_bytes() == raw

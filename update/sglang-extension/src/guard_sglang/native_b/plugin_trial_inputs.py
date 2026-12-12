@@ -39,7 +39,8 @@ def prepare_plugin_trial_inputs(env,*,approval_raw,approval_sha256,metadata_raw,
         raise ValueError('SGLANG_PLUGIN_TRIAL_SELECTED_SCOPE_UNVERIFIED')
     approval=_original(approval_raw,approval_sha256);metadata=_original(metadata_raw,metadata_sha256)
     required={'schema','version','data_origin','scope','approved_entry_points'}
-    if (type(approval) is not dict or not required<=set(approval) or set(approval)-required-{'empty_set_representation'}
+    if (type(approval) is not dict or not required<=set(approval)
+            or set(approval)-required-{'empty_set_representation','approved_supply_files'}
             or approval['schema']!='guard-sglang-plugin-trial-approval/1' or approval['version']!=env.engine.version
             or approval['data_origin']!='EXAMPLE' or approval['scope']!=scope
             or type(approval['approved_entry_points']) is not list or len(approval['approved_entry_points'])>64):
@@ -58,6 +59,12 @@ def prepare_plugin_trial_inputs(env,*,approval_raw,approval_sha256,metadata_raw,
     key=lambda ep:tuple(ep[k] for k in IDENTITY)
     approved_keys=[key(ep) for ep in approved]
     if len(approved_keys)!=len(set(approved_keys)):raise ValueError('SGLANG_PLUGIN_TRIAL_APPROVAL_AMBIGUOUS')
+    from .plugin_policy import validate_supply_files
+    supplies=validate_supply_files(approval.get('approved_supply_files',[]))
+    approved_values={(entry['value_sha256'],entry['distribution_version_sha256']) for entry in approved}
+    if any((item['entrypoint_value_sha256'],item['distribution_version_sha256'])
+            not in approved_values for item in supplies):
+        raise ValueError('SGLANG_PLUGIN_TRIAL_SUPPLY_OR_ENTRY_MISMATCH')
     recipe=inventory.plugin_inventory_contract(env);review=recipe['analyze'](metadata)
     installed=review['entry_points'];installed_keys=[key(ep) for ep in installed];blockers=[]
     explicit_empty=approval.get('empty_set_representation')
@@ -84,7 +91,9 @@ def prepare_plugin_trial_inputs(env,*,approval_raw,approval_sha256,metadata_raw,
         'installed_loader_source_sha256':{p:m['sha256'] for p,m in recipe['source_profile']['sources'].items()},
         'metadata_reader_sha256':recipe['reader_sha256'],'launch_environment_sha256':launch_sha,
         'planned_environment_sha256':planned_environment_sha256,
-        'approved_entry_points':approved,'expected_preimport_name_filtered_entries':deepcopy(refused),
+        'approved_entry_points':approved,'approved_supply_files':supplies,
+        'actual_entrypoint_module_bytes_verified':False,
+        'expected_preimport_name_filtered_entries':deepcopy(refused),
         'native_name_collision_entries':deepcopy(collisions),'input_blockers':sorted(set(blockers)),
         'trial_case':'approved_name_selection' if names else 'explicit_empty_set_refusal' if explicit_empty is not None else 'unrepresented_empty_set',
         'normal_positive_plugin_control_available':bool(approved and not blockers),

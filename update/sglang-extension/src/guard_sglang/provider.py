@@ -464,6 +464,10 @@ class SGLangProvider(EngineProvider):
             from .native_b.inventory import plugin_inventory_contract
 
             return plugin_inventory_contract(*args, **kwargs)
+        if name == "sglang_owned_plugin_supply_preflight":
+            from .native_b.plugin_policy import plugin_supply_preflight
+
+            return plugin_supply_preflight(*args, **kwargs)
         if name == "sglang_owned_recording_capture":
             from .native_b.collection import recording_capture_contract
             from .native_c.asset_sources import asset_bytes

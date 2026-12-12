@@ -109,13 +109,16 @@ def _outputs(record):
         raise ValueError('SGLANG_REQ12_TERMINAL_FLOW_INVALID')
     rows = []
     for flow in flows:
-        if (type(flow) is not dict or flow.get('point') != 'TokenizerManager._handle_batch_output'
-                or flow.get('phase') != 'RETURN' or type(flow.get('source_pair_verified')) is not bool
+        if type(flow) is not dict:
+            raise ValueError('SGLANG_REQ12_TERMINAL_FLOW_INVALID')
+        if flow.get('point') != 'TokenizerManager._handle_batch_output':
+            continue
+        if (flow.get('phase') != 'RETURN' or type(flow.get('source_pair_verified')) is not bool
                 or type(flow.get('selection_complete')) is not bool
                 or not _integer(flow.get('started_ns')) or not _integer(flow.get('finished_ns'))
                 or flow['started_ns'] > flow['finished_ns']
                 or type(flow.get('requests')) is not list):
-            continue
+            raise ValueError('SGLANG_REQ12_TERMINAL_FLOW_INVALID')
         requests = []
         for value in flow['requests']:
             if (type(value) is not dict or not _hash(value.get('native_request_hmac_sha256'))
@@ -417,6 +420,10 @@ def review_terminal_lineage(projection, *, retry=None):
         missing.add('current_process_context_unverified')
     if not any(record['qualified'] for record in recordings):
         missing.add('qualified_selected_request_recording_original')
+    if any(case['external_request_hmac_sha256'] is None for case in cases):
+        missing.add('actual_external_request_identity_original')
+    if any(case['attempt_hmac_sha256'] is None for case in cases):
+        missing.add('actual_asgi_attempt_marker_original')
     if truncated:
         missing.add('selected_request_case_bound_reached')
     file_local = []

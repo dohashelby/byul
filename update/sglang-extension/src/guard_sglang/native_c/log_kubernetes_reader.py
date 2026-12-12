@@ -37,7 +37,7 @@ class KubernetesLogSourceReader:
                 or source not in prepared.get('source_inventory',[]) or source.get('kind')!='kubernetes_pod_logs'
                 or source.get('role')!='engine' or type(target.get('kubernetes')) is not dict
                 or source.get('container')!=target['kubernetes']['engine']['container']
-                or runner is not None):
+                or runner is not None and env.data_origin is not DataOrigin.EXAMPLE):
             raise ValueError('C_LOG_KUBERNETES_SELECTED_SOURCE_REQUIRED')
         # Original constructor validates exact topology/profile/ENV; no calls.
         kube.KubernetesHTTP(target,env,profile=kube.LOG_INTEGRITY_PROFILE,runner=runner,binary=binary,duration=30)

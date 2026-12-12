@@ -37,7 +37,7 @@ def _file_fact(file,approved):
 
 
 def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sha256,
-        approved_raw,approved_sha256,stages_capture=None):
+        approved_raw,approved_sha256,stages_capture=None,decision_policy=None):
     projection=analysis._bound(capture,'supconsumption',environment_ref,target_sha256)
     approval,approved=_approval(capture,approved_raw,approved_sha256,environment_ref,target_sha256,capture_attempt_sha256)
     original=analysis.analyze_supply_inputs(capture,environment_ref=environment_ref,target_sha256=target_sha256,
@@ -110,10 +110,23 @@ def review_config_use(capture,*,environment_ref,target_sha256,capture_attempt_sh
     # independent worker/model/GPU invocations.
     keys={(row['recording_sha256'],row['origin_operation'],row['constructor_operation'],row['worker_operation']) for row in uses}
     deviations=[row for row in uses if not row['complete_consumed_file_bytes_match_selection']]
+    decision_review=None
+    if decision_policy is not None or any(c.get('config_decision') is not None for r in projection['recordings'] for c in r['summary'].get('consumption_calls',[])):
+        from .config_decision import review_config_decisions
+        decision_review=review_config_decisions(capture,policy=decision_policy,environment_ref=environment_ref,
+            target_sha256=target_sha256,capture_attempt_sha256=capture_attempt_sha256)
+        gaps.update(decision_review['missing'])
+        for decision in decision_review['source_decisions']:
+            decision['worker_reference_correspondence']=[{'origin_operation':u['origin_operation'],
+                'constructor_operation':u['constructor_operation'],'worker_operation':u['worker_operation'],'path':u['path']}
+                for u in uses if u['recording_sha256']==decision['recording_sha256']
+                and decision['constructor_operation'] in (u['origin_operation'],u['constructor_operation'])]
+            decision['same_pid_or_value_is_not_object_correspondence']=True
     return {'schema':'guard-sglang-config-byte-use-review/1','version':approval['version'],
         'environment_ref':deepcopy(environment_ref),'target_sha256':target_sha256,'binding_sha256':capture['binding_sha256'],
         'capture_attempt_sha256':capture_attempt_sha256,'approved_selection_sha256':approved_sha256,'data_origin':capture['data_origin'],
         'original_approved_normal_analysis':original,'file_parses':parses,'worker_uses':uses,'constructor_exception_exits':exceptions,
+        'config_decision_review':decision_review,
         'distinct_origin_constructor_worker_pairs':len(keys),'worker_use_byte_deviations':deviations,'missing':sorted(gaps),
         'approval_origin_authenticated':False,'actual_after_approval_replacement_verified':False,
         'policy_enforcement_verified':False,'actual_policy_violation_verified':False,'whole_scope_complete':False}
@@ -125,11 +138,12 @@ def config_use_evidence_inputs(capture,**kwargs):
         'constructor_exception_exits':review['constructor_exception_exits'],
         'distinct_origin_constructor_worker_pairs':review['distinct_origin_constructor_worker_pairs'],
         'worker_use_byte_deviations':review['worker_use_byte_deviations'],'approved_selection_sha256':review['approved_selection_sha256']}
+    if review['config_decision_review'] is not None:facts['config_import_decisions']=review['config_decision_review']
     missing=sorted(set(review['missing'])|{'independent_config_approval_provenance',
         'actual_after_approval_change_or_prevention_and_original_policy_effect','whole_supply_scope'})
     return {'schema':'guard-sglang-config-use-evidence-inputs/1','review':review,'observations':{
-        'supply_boot_sessions':{'value':[facts] if facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'] else None,
-            'collected':bool(facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'])},
+        'supply_boot_sessions':{'value':[facts] if facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'] or review['config_decision_review'] is not None else None,
+            'collected':bool(facts['file_parses'] or facts['worker_uses'] or facts['constructor_exception_exits'] or review['config_decision_review'] is not None)},
         'supply_boot_native_consumption':{'value':deepcopy(review['worker_uses']) if review['worker_uses'] else None,
             'collected':bool(review['worker_uses'])},
         'supply_boot_normal_verified':{'value':None,'collected':False},

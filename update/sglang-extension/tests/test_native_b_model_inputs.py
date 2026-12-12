@@ -131,3 +131,39 @@ def test_source_subset_refactor_preserves_previous_exact_session_reader_bytes(ve
         if kind=='graph' else profiler.prepare_profiler_session(version)[2] if kind=='profiler' else supply.prepare_supply_session(version,kind)[2])
     source = inventory.session_source_inventory_contract(receipt)['reader_source']
     assert sha256_hex(source.encode()) == reader_sha256
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_sup03_only_correlates_matching_config_and_template_observations(version, monkeypatch):
+    recipe, envelope = world('SUP-03', version)
+    independent = recipe['project'](envelope)
+    observed_config = independent['observations']['config']
+    observed_templates = independent['observations']['templates']['files']
+    matching_template = next(iter(observed_templates.values()))['template_text_sha256']
+
+    def analyze(capture, *, check_id, environment_ref, target_sha256, stages_capture):
+        assert environment_ref == independent['environment_ref']
+        assert target_sha256 == independent['target_sha256']
+        if check_id == 'SUP-05':
+            file = {'sha256': observed_config['sha256'], 'identity': [1, 2, 3, 4, observed_config['bytes']]}
+            return {'observations': [
+                {'config_file_identity': file},
+                {'config_file_identity': {**file, 'sha256': '0' * 64}},
+            ], 'gaps': []}
+        assert check_id == 'SUP-13'
+        return {'observations': [
+            {'selected_template_sha256': matching_template},
+            {'selected_template_sha256': '0' * 64},
+        ], 'gaps': []}
+
+    monkeypatch.setattr(inputs, 'analyze_supply_inputs', analyze)
+    result = inputs.correlate_model_consumption(independent, {
+        'binding_sha256': independent['binding_sha256'],
+        'source_assessments': [{'engine_version': version}] * 2,
+    })
+    facts = result['source_consumption']
+    assert [row['config_bytes_match_independent_snapshot'] for row in facts['config_observations']] == [True, False]
+    assert facts['template_observations'][0]['template_text_matches_independent_files']
+    assert facts['template_observations'][1]['template_text_matches_independent_files'] == []
+    assert 'actual_tokenizer_file_consumption_unverified' in facts['gaps']
+    assert not result['whole_scope_complete'] and not facts['whole_scope_complete']

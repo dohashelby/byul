@@ -276,6 +276,7 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_permission_effects_review": (".native_c.permission_effects", "review_permission_effects"),
     "sglang_owned_worker_permission_preparation": (".native_c.worker_permission_binding", "prepare_worker_permission"),
     "sglang_owned_worker_permission_review": (".native_c.worker_permission_binding", "review_worker_permission"),
+    "sglang_owned_worker_trust_markers": (".native_c.worker_trust_markers", "review_worker_trust_markers"),
     "sglang_owned_channel_policy_binding": (".native_c.channel_peers", "bind_channel_policy"),
     "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
     "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),

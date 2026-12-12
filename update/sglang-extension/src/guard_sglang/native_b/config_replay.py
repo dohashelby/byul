@@ -23,7 +23,7 @@ def _original(raw,expected,limit):
 
 def replay_config_use_evidence(*,receipt_raw,receipt_sha256,envelope_raw,envelope_sha256,
         approved_raw,approved_sha256,reader_template,asset_inventory_template,
-        environment_ref,target_sha256,binding_sha256,capture_attempt_sha256,stage_bundle=None):
+        environment_ref,target_sha256,binding_sha256,capture_attempt_sha256,stage_bundle=None,decision_policy=None,decision_source_bundle=None):
     receipt=_original(receipt_raw,receipt_sha256,262144)
     envelope=_original(envelope_raw,envelope_sha256,MAX_ENVELOPE)
     if type(approved_raw) is not bytes or not 0<len(approved_raw)<=65536 or sha256_hex(approved_raw)!=approved_sha256:
@@ -32,6 +32,13 @@ def replay_config_use_evidence(*,receipt_raw,receipt_sha256,envelope_raw,envelop
     scope={'environment_ref':environment_ref,'target_sha256':target_sha256,'binding_sha256':binding_sha256,'data_origin':'EXAMPLE'}
     recipe=live.live_capture_contract(receipt,reader_template=reader_template,asset_inventory_template=asset_inventory_template,**scope)
     if recipe['frame']['component']!='supconsumption':raise ValueError('SGLANG_CONFIG_REPLAY_SLOT_UNVERIFIED')
+    selected_source=None
+    if decision_source_bundle is not None:
+        from .config_approval_originals import select_config_approval_originals
+        selected_source=select_config_approval_originals(decision_source_bundle,environment_ref=environment_ref,
+            target_sha256=target_sha256,binding_sha256=binding_sha256,capture_attempt_sha256=capture_attempt_sha256,
+            version=receipt['version'],decision_policy=decision_policy)
+        decision_policy=selected_source['policy']
     capture=recipe['project'](envelope);stage_capture=None;stage_result=None
     if stage_bundle is not None:
         if type(stage_bundle) is not dict or set(stage_bundle)!={'receipt_raw','receipt_sha256','envelope_raw','envelope_sha256'}:
@@ -48,7 +55,8 @@ def replay_config_use_evidence(*,receipt_raw,receipt_sha256,envelope_raw,envelop
         gaps.update('startup_'+gap for gap in stage_result['collection_gaps'])
     if capture['collection_usable']:
         evidence=config_use.config_use_evidence_inputs(capture,environment_ref=environment_ref,target_sha256=target_sha256,
-            capture_attempt_sha256=capture_attempt_sha256,approved_raw=approved_raw,approved_sha256=approved_sha256,stages_capture=stage_capture)
+            capture_attempt_sha256=capture_attempt_sha256,approved_raw=approved_raw,approved_sha256=approved_sha256,
+            stages_capture=stage_capture,decision_policy=decision_policy)
         evidence=deepcopy(evidence)
         evidence['observations']['supply_boot_missing']['value']=sorted(set(evidence['observations']['supply_boot_missing']['value'])|gaps)
     else:
@@ -57,7 +65,7 @@ def replay_config_use_evidence(*,receipt_raw,receipt_sha256,envelope_raw,envelop
         observations.update(supply_boot_missing={'value':sorted(gaps|{'original_native_capture_not_eligible_for_config_analysis'}),'collected':True},
             supply_boot_complete={'value':False,'collected':True},supply_boot_record_authenticated={'value':False,'collected':True})
         evidence={'review':None,'observations':observations,'whole_scope_complete':False}
-    return {'schema':'guard-sglang-config-use-original-replay/1','version':receipt['version'],'data_origin':'EXAMPLE',
+    result={'schema':'guard-sglang-config-use-original-replay/1','version':receipt['version'],'data_origin':'EXAMPLE',
         'environment_ref':deepcopy(environment_ref),'target_sha256':target_sha256,'binding_sha256':binding_sha256,
         'capture_attempt_sha256':capture_attempt_sha256,'original_sha256':{'receipt':receipt_sha256,'envelope':envelope_sha256,'selection':approved_sha256},
         'native_capture':capture,'startup_capture':stage_result,'analysis':evidence['review'],
@@ -65,4 +73,8 @@ def replay_config_use_evidence(*,receipt_raw,receipt_sha256,envelope_raw,envelop
         'approval_original_bytes_retained':False,'approval_original_bytes_received_and_hash_matched':True,
         'approval_scope_usable':evidence['review'] is not None,
         'capture_attempt_association_authenticated':False,'attempt_source':'Main selected original-capture argument; not a native journal field',
-        'approval_origin_authenticated':False,'whole_check_verified':False}
+        'approval_origin_authenticated':False,'whole_check_verified':False,
+        **({'decision_policy_sha256':sha256_hex(canonical_json(decision_policy))} if decision_policy is not None else {})}
+
+    from .config_approval_originals import attach_config_approval_originals
+    return attach_config_approval_originals(result,selected_source)

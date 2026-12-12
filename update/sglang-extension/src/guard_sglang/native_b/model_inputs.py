@@ -166,7 +166,8 @@ def correlate_model_consumption(independent,consumption,*,stages_capture=None,re
     if (type(consumption) is not dict or consumption.get('binding_sha256')!=independent['binding_sha256']
             or _version(consumption)!=independent['version']):
         raise ValueError('SGLANG_MODEL_INPUT_CONSUMPTION_BINDING_UNVERIFIED')
-    if independent['check_id']=='SUP-03':raise ValueError('SGLANG_MODEL_FULL_INVENTORY_CONSUMER_NOT_PREPARED')
+    if independent['check_id']=='SUP-03':
+        return _correlate_supply_inventory(independent, consumption, stages_capture=stages_capture)
     result=analyze_supply_inputs(consumption,environment_ref=independent['environment_ref'],target_sha256=independent['target_sha256'],
         check_id=independent['check_id'],stages_capture=stages_capture,reader_capture=reader_capture)
     if independent['check_id']=='SUP-13' and 'templates' in independent['observations']:
@@ -175,3 +176,51 @@ def correlate_model_consumption(independent,consumption,*,stages_capture=None,re
             row['selected_template_matches_observed_text']=row['selected_template_sha256'] in observed
             row['selected_template_matches_declared_text']=bool(template['approved_file_bytes_match'] and row['selected_template_sha256'] in observed)
     return {'independent_input':deepcopy(independent),'source_consumption':result,'whole_scope_complete':False}
+
+
+def _correlate_supply_inventory(independent, consumption, *, stages_capture):
+    """Keep exact config and renderer observations separate from full loader coverage."""
+    scope = {key: independent[key] for key in ('environment_ref', 'target_sha256')}
+    configs = analyze_supply_inputs(consumption, **scope, check_id='SUP-05', stages_capture=stages_capture)
+    renderer = analyze_supply_inputs(consumption, **scope, check_id='SUP-13', stages_capture=stages_capture)
+    independent_config = independent['observations'].get('config')
+    independent_templates = independent['observations'].get('templates')
+    config_rows = []
+    for observation in configs['observations']:
+        source = observation['config_file_identity']
+        matching_bytes = bool(
+            source and independent_config and source['sha256'] == independent_config['sha256']
+            and source['identity'][4] == independent_config['bytes']
+        )
+        config_rows.append({
+            **observation,
+            'config_bytes_match_independent_snapshot': matching_bytes,
+            'config_snapshot_matches_approved_bytes': bool(
+                matching_bytes and independent_config['approved_config_bytes_match']
+            ),
+        })
+    template_rows = []
+    for observation in renderer['observations']:
+        matched_files = [
+            name for name, fact in independent_templates['files'].items()
+            if fact['template_text_sha256'] == observation['selected_template_sha256']
+        ] if independent_templates else []
+        template_rows.append({**observation, 'template_text_matches_independent_files': sorted(matched_files)})
+    gaps = set(configs['gaps']) | set(renderer['gaps']) | {
+        'full_loader_and_secondary_dependency_consumption_unverified',
+        'actual_tokenizer_file_consumption_unverified',
+        'approved_supply_policy_effects_unverified',
+    }
+    if not any(row['config_bytes_match_independent_snapshot'] for row in config_rows):
+        gaps.add('independent_config_bytes_not_correlated')
+    if not any(row['template_text_matches_independent_files'] for row in template_rows):
+        gaps.add('independent_template_text_not_correlated')
+    return {
+        'independent_input': deepcopy(independent),
+        'source_consumption': {
+            'schema': 'guard-sglang-supply-inventory-correspondence/1', 'check_id': 'SUP-03',
+            'config_observations': config_rows, 'template_observations': template_rows,
+            'gaps': sorted(gaps), 'whole_scope_complete': False,
+        },
+        'whole_scope_complete': False,
+    }

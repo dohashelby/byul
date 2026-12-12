@@ -11,7 +11,16 @@ _ROLE = "guard.sglang.example/req03-role"
 
 def prepare_private_probe(store, plan_ref, side, *, inputs, holds):
     """Render the existing held programs and a scoped NetworkPolicy without applying them."""
-    plan, policy, env = prepared_scope(store, plan_ref, side, ("REQ-03",), supported=("REQ-03",))
+    if store.resolve(plan_ref).inputs.pack.id == "PACK-SGLANG-ROLE-ENV-S":
+        from .catalog import RELEASES
+        from .req03_campaign import _selection
+
+        plan, _, policy, _, environments, _ = _selection(store, plan_ref)
+        if side not in RELEASES or plan.inputs.execution_recipe_sha256 is None:
+            raise ValueError("SGLANG_REQ03_OWNED_PRIVATE_PLAN_NOT_SEALED")
+        env = environments[tuple(RELEASES).index(side)]
+    else:
+        plan, policy, env = prepared_scope(store, plan_ref, side, ("REQ-03",), supported=("REQ-03",))
     if type(inputs) is not dict or set(inputs) != {"engine", "gateway", "route", "probe", "gateway_policies"}:
         raise ValueError("SGLANG_REQ03_PRIVATE_INPUTS_REQUIRED")
     manifests, preview = prepare_req03_deployment({key: inputs[key] for key in ("engine", "gateway", "route")}, holds, env)

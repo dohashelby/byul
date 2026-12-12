@@ -94,12 +94,14 @@ def test_private_preflight_checks_exact_probe_and_additive_kubernetes_policy(mon
     elif mode == "foreign-probe":
         raw["probe"]["metadata"]["name"] = "foreign"
     collect = get_provider("sglang").evidence_contract
+    store = SimpleNamespace(resolve=lambda _: SimpleNamespace(inputs=SimpleNamespace(
+        pack=SimpleNamespace(id="PACK-BASELINE"))))
     options = {"inputs": {key: _pin(body) for key, body in raw.items()}, "holds": holds}
     if mode in ("broad", "host-port", "foreign-probe"):
         with pytest.raises(ValueError, match="SGLANG_REQ03"):
-            collect("sglang_owned_req03_private_probe_preparation", None, None, "candidate", **options)
+            collect("sglang_owned_req03_private_probe_preparation", store, None, "candidate", **options)
     else:
-        rendered, receipt = collect("sglang_owned_req03_private_probe_preparation", None, None, "candidate", **options)
+        rendered, receipt = collect("sglang_owned_req03_private_probe_preparation", store, None, "candidate", **options)
         selector = rendered["gateway_network_policy"]["spec"]["ingress"][0]["from"][0]
         assert selector["namespaceSelector"]["matchLabels"] == {"kubernetes.io/metadata.name": "owned-probe"}
         assert selector["podSelector"]["matchLabels"][subject._ROLE] == "probe"

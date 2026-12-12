@@ -10,7 +10,7 @@ import re
 from guard.models import DataOrigin, Policy, canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from guard.executors.base import DraftArtifact
-from .permission_effects import SavedPermissionEffectsExecutor, prepare_permission_effects, review_permission_effects
+from .permission_effects import SavedPermissionEffectsExecutor, prepare_permission_effects, review_permission_effects, project_observations
 from .log_collection import prepare_log_outputs, publish_log_original
 from .field_originals import _original, _report_graph, _reader_for_report, _result_for_report
 
@@ -77,8 +77,8 @@ def review_bound_permission_report(store, report_ref, evidence_ref):
     result = _result_for_report(report, results, evd)
     if evd.check_id != 'PLT-01':
         raise ValueError('C_PERMISSION_SELECTED_REPORT_CHECK_CHANGED')
-    raw = {name: _original(store, evd, name, LIMIT)[0] for name in
-        (ARTIFACT, 'permission-preparation.json', 'permission-policy.json', 'permission-effects.json', 'permission-review.json')}
+    names = [ARTIFACT, 'permission-preparation.json', 'permission-policy.json', 'permission-effects.json', 'permission-review.json']
+    raw = {name: _original(store, evd, name, LIMIT)[0] for name in names}
     scope = strict_json(raw[ARTIFACT], limit=LIMIT)
     prepared = strict_json(raw['permission-preparation.json'], limit=LIMIT)
     policy = Policy.model_validate(strict_json(raw['permission-policy.json'], limit=LIMIT))
@@ -88,10 +88,16 @@ def review_bound_permission_report(store, report_ref, evidence_ref):
     pack = get_pack(store, plan.inputs.pack)
     check = pack.checks['PLT-01']
     _, expected_prepared = prepare_permission_effects(env=env, policy=policy, inputs=prepared['input'],
-        target_sha256=prepared['target_sha256'], plan_sha256=prepared['plan_sha256'], attempt_sha256=prepared['attempt_sha256'])
+        target_sha256=prepared['target_sha256'], plan_sha256=prepared['plan_sha256'], attempt_sha256=prepared['attempt_sha256'],
+        worker=prepared.get('worker'))
     if prepared != expected_prepared:
         raise ValueError('C_PERMISSION_SELECTED_PREPARATION_CHANGED')
-    reviewed = review_permission_effects(raw['permission-effects.json'], prepared, env=env)
+    worker = None
+    if prepared.get('worker') is not None:
+        pins = [*prepared['worker']['records'], *[prepared['worker'][key] for key in
+            ('roster', 'launch', 'host_namespaces') if prepared['worker'][key] is not None]]
+        worker = {pin['name']: _original(store, evd, pin['name'], 262144)[0] for pin in pins}
+    reviewed = review_permission_effects(raw['permission-effects.json'], prepared, env=env, worker=worker)
     expected = _selection(plan, check, env, policy.ref(), evd.execution.attempt_id, prepared['target_sha256'], prepared)
     expected.update(preparation_sha256=sha256_hex(canonical_json(prepared)), original_sha256=sha256_hex(raw['permission-effects.json']),
         review_sha256=sha256_hex(canonical_json(reviewed)))
@@ -101,16 +107,15 @@ def review_bound_permission_report(store, report_ref, evidence_ref):
         raise ValueError('C_PERMISSION_SELECTED_REPORT_ORIGINAL_CHANGED')
     if set(evd.observations) != {o.key for o in check.required_observations}:
         raise ValueError('C_PERMISSION_SELECTED_SCOPE_UPGRADED')
-    for key, obs in evd.observations.items():
-        if key in {'permission_scan_complete', 'process_scan_complete'}:
-            if not obs.collected or obs.value is not False:
-                raise ValueError('C_PERMISSION_SELECTED_SCOPE_UPGRADED')
-        elif obs.collected:
+    expected_observations, binding = project_observations(check, prepared, worker, env=env)
+    for key, observation in evd.observations.items():
+        if {'value': observation.value, 'collected': observation.collected} != expected_observations[key]:
             raise ValueError('C_PERMISSION_SELECTED_SCOPE_UPGRADED')
     return {'schema': 'guard-sglang-bound-permission-report/1', 'source_report_ref': report.ref().model_dump(mode='json'),
         'evidence_ref': evd.ref().model_dump(mode='json'), 'original_result_ref': result.ref().model_dump(mode='json'),
         'original_security_verdict': result.verdicts.security.value, 'same_selected_plan_attempt_originals_correlated': True,
-        'permission_effect_review': reviewed, 'worker_or_capture_authority_verified': False,
+        'permission_effect_review': reviewed, 'permission_observation_projection': expected_observations,
+        'worker_permission_binding': binding, 'worker_or_capture_authority_verified': False,
         'official_report': False, 'whole_check_verified': False}
 
 

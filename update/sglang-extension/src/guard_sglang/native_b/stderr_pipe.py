@@ -143,6 +143,10 @@ def project_stderr_pipe(envelope, *, config, preparation, case, exit_bundle):
         'retained_original_sha256': sha256_hex(original), 'total_bytes': packet['total_bytes'],
         'retained_bytes': packet['retained_bytes'], 'omitted_bytes': packet['omitted_bytes'],
         'details_complete': usable and not packet['omitted_bytes'], 'independent_exit': exit_result,
+        'capture_window_ns': [packet['started_ns'], packet['finished_ns']], 'case': case,
+        'context': deepcopy(config['context']),
+        'selection': {'case': case, 'version': config['version'],
+                      **{key: config[key] for key in startup_inputs.BINDINGS}},
         'writer_and_selected_child_routing_authenticated': False, 'EOF_is_not_exit_or_cleanup': True,
         'resource_cleanup_verified': False, 'whole_check_verified': False}
 

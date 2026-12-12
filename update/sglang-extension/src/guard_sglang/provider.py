@@ -30,6 +30,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_identity_session", "sglang_owned_identity_parse",
     "sglang_owned_exact_selection_bind", "sglang_owned_identity_capture",
     "sglang_owned_request_lifetime", "sglang_owned_request_options_bind",
+    "sglang_owned_request_terminal_lineage", "sglang_owned_active_retry_branch",
     "sglang_owned_sampling_inputs", "sglang_owned_template_inputs",
     "sglang_owned_input_session", "sglang_owned_input_parse",
     "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",

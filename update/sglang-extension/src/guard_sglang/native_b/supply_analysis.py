@@ -56,6 +56,49 @@ def analyze_supply_inputs(capture,*,environment_ref,target_sha256,check_id,stage
         check_id=check_id,reader_capture=reader_capture)
 
 
+def sglang_reuse_b_refusal_projection(capture,target_sha256,*,environment_ref):
+    """Refusal boot facts from the same source-qualified ModelConfig journal.
+
+    A raised initial config body is a denial candidate, not a verified denial:
+    the original exception/trust decision is a separate input. Any constructor
+    or forward in the same capture is reported so it cannot be counted as a
+    refused boot.
+    """
+    projection=_bound(capture,'supconsumption',environment_ref,target_sha256)
+    rows=[];constructors=0;forwards=0;gaps=set()
+    for record in projection['recordings']:
+        summary=record['summary']
+        if summary.get('physical_process_binding_verified') is not True:continue
+        if summary.get('recording_closed') is not True:gaps.add('refusal_recording_not_closed')
+        for call in summary.get('consumption_calls',[]):
+            if (call.get('point') in {'Qwen2_5_VLForConditionalGeneration.__init__',
+                    'Qwen2_5_VLForConditionalGeneration.forward'}
+                    and call.get('source_pair_verified') is True
+                    and call.get('actual_body_execution_observed') is True):
+                if call['point'].endswith('.__init__'):constructors+=1
+                else:forwards+=1
+            if (call.get('point')!='ModelConfig.__init__' or call.get('phase')!='RAISE'
+                    or call.get('source_pair_verified') is not True
+                    or call.get('actual_body_execution_observed') is not False
+                    or call.get('profile_hook_installed') is not True
+                    or call.get('profile_hook_restored') is not True):continue
+            policy=(call.get('config_derivation') or {}).get('get_config_policy')
+            if type(policy) is not dict or type(policy.get('trust_remote_code')) is not bool:
+                gaps.add('refusal_configured_trust_unobserved');continue
+            rows.append({'context':deepcopy(summary['context']),'recording_sha256':record['sha256'],
+                'operation':call['operation'],'started_ns':call['started_ns'],'finished_ns':call['finished_ns'],
+                'phase':'RAISE','configured_trust_remote_code':policy['trust_remote_code'],
+                'source_sha256':call['source_sha256'],'body_code_sha256':call['body_code_sha256'],
+                'config_file_identity':call.get('file_after'),
+                'actual_body_execution_observed':False,'import_or_error_original_observed':False})
+    if not rows:gaps.add('refusal_initial_config_raise_unobserved')
+    if constructors:gaps.add('refusal_model_constructor_observed')
+    if forwards:gaps.add('refusal_model_forward_observed')
+    return {'schema':'guard-sglang-model-code-refusal-projection/1','observations':rows,
+        'constructor_count':constructors,'forward_count':forwards,'gaps':sorted(gaps),
+        'original_denial_or_error_verified':False,'whole_scope_complete':False}
+
+
 def normal_supply_evidence_inputs(capture,*,environment_ref,target_sha256,check_id,stages_capture=None):
     slots={'SUP-07':'sup07','SUP-12':'sup12'}
     if type(check_id) is not str or check_id not in slots:raise ValueError('SGLANG_NORMAL_SUPPLY_CHECK_UNSUPPORTED')
@@ -560,12 +603,17 @@ def sglang_reuse_b_analyze_consumption(capture, target_sha256, *, environment_re
                 expected_class={'module_sha256':sha256_hex(b'sglang.srt.models.qwen2_5_vl'),
                     'qualname_sha256':sha256_hex(b'Qwen2_5_VLForConditionalGeneration')}
                 receiver=call.get('receiver_reference')
+                policy=(call.get('config_derivation') or {}).get('get_config_policy')
                 loaded=[w for w in summary.get('worker_config_references',[])
                     if receiver is not None and call.get('receiver_class')==expected_class
                     and w['source_pair_verified'] and w['phase']=='RETURN' and w['return_seq']<call['call_seq']
                     and w.get('model_reference_after')==receiver and w.get('model_class_after')==expected_class]
                 item.update(receiver_reference=receiver,receiver_class=call.get('receiver_class'),
                     receiver_class_matches_fixed_source=call.get('receiver_class')==expected_class,
+                    configured_trust_remote_code=(policy.get('trust_remote_code')
+                        if type(policy) is dict and type(policy.get('trust_remote_code')) is bool else None),
+                    config_file_identity=call.get('file_after'),
+                    config_file_bytes_consumed_verified=call.get('file_bytes_consumed_verified') is True,
                     loaded_model_forward_receiver_correspondence_observed=bool(loaded),
                     loaded_model_operations=[w['operation'] for w in loaded],
                     class_selection_policy_enforcement_verified=False)
@@ -640,8 +688,13 @@ def sglang_reuse_b_analyze_consumption(capture, target_sha256, *, environment_re
             gaps.add('approved_model_class_selection_callsite_unobserved')
         gaps.add('class_selection_import_policy_and_native_qualification_unverified')
     return {'schema': 'guard-sglang-source-consumption-correspondence/1','check_id': check_id,
+        'source_binding': {'environment_ref': deepcopy(capture['environment_ref']),
+            'target_sha256': capture['target_sha256'], 'binding_sha256': capture['binding_sha256'],
+            'data_origin': capture['data_origin']},
         'observations': rows, 'source_body_observed': bool(rows),
         **({'normal_correspondence':correspondence} if correspondence else {}),
+        **({'refusal_projection':sglang_reuse_b_refusal_projection(
+            capture,target_sha256,environment_ref=environment_ref)} if check_id=='SUP-09' else {}),
         **({'profile_parent_correspondence':sglang_reuse_b_profile_parent_correspondence(
             capture,reader_capture,target_sha256,environment_ref=environment_ref)} if reader_capture is not None else {}),
         'gaps': sorted(gaps),

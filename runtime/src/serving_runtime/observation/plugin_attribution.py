@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from serving_runtime.common.request_ids import sglang_rid_from_gateway_final, validated_sglang_response_rid
+from serving_runtime.common.request_ids import sglang_rid_from_gateway_final, tagged_vllm_batch_id, validated_sglang_response_rid
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.enforcement.process_events import tetragon_event_category
 from serving_runtime.observation.audit_health import audit_drop_coverage
@@ -322,10 +322,16 @@ def _match_sys_audit(
             if not isinstance(member_ids, list) or not member_ids:
                 continue
             batch_scope = True
-            matches = [
-                candidate for member in member_ids if isinstance(member, str)
-                for candidate in _resolve_candidates({"request_id": member, "engine": rec.get("engine")}, index)
-            ]
+            matches = []
+            engine = rec.get("engine")
+            for member in member_ids:
+                if not isinstance(member, str):
+                    continue
+                resolved = _resolve_candidates({"request_id": member, "engine": engine}, index)
+                if not resolved and engine == "vllm":
+                    # Older collectors stripped the completion prefix before writing the batch.
+                    resolved = _resolve_candidates({"request_id": tagged_vllm_batch_id(member), "engine": engine}, index)
+                matches.extend(resolved)
         else:
             matches = _resolve_candidates(rec, index)
         for cand in matches:

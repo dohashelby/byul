@@ -3570,7 +3570,8 @@ export interface components {
                     };
                     partial_overlap_count?: number;
                     /** @enum {unknown} */
-                    clock_derivation?: "intersection" | "bridged";
+                    clock_derivation?: "direct" | "intersection" | "bridged";
+                    attribution_evidence?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_evidence"];
                     /** @constant */
                     clock_late_bound?: true;
                 }[];
@@ -3617,6 +3618,30 @@ export interface components {
                 gateway_records: Record<string, never>[];
                 engine_receipts: Record<string, never>[];
             };
+        };
+        RuntimeRequestDetail_plugin_attribution_evidence: {
+            /** @enum {unknown} */
+            tier: "plugin_matched" | "plugin_candidates" | "time_window_only" | "insufficient_coverage";
+            reason?: string;
+            plugin_match: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"] | null;
+            plugin_matches: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"][];
+            /** @description Runtime audit-window metadata, shared with the native incident projection. */
+            coverage?: Record<string, never>;
+        };
+        RuntimeRequestDetail_plugin_attribution_match: {
+            request_id: string;
+            upstream_request_id: string | null;
+            /** @enum {unknown} */
+            source: "sys_audit" | "sync_stage_slot";
+            audit_event?: string | null;
+            stage?: string | null;
+            /** @constant */
+            slot_state?: "entered";
+            pid?: number | null;
+            tid?: number | null;
+            wall?: components["schemas"]["Common_nullable_timestamp"];
+            entered_wall?: components["schemas"]["Common_nullable_timestamp"];
+            plugin_sha256?: string | null;
         };
         RuntimeRequestDetail_attribution_counts: {
             gateway_interval_count: number;
@@ -3997,6 +4022,8 @@ export interface components {
             /** @constant */
             kind: "metrics";
             kv_cache_usage_percent?: number;
+            /** @enum {unknown} */
+            kv_cache_usage_unavailable?: "type_not_declared" | "multiple_samples";
             fields: {
                 name: string;
                 state: string;

@@ -22,6 +22,15 @@ def vllm_gateway_id(upstream_id: str | None) -> str | None:
     return request_id if _HEX_REQUEST_ID.fullmatch(request_id) else None
 
 
+def tagged_vllm_batch_id(request_id: str) -> str | None:
+    """Recover the upstream ID from vLLM core IDs, including prefixless batch records."""
+    if request_id.startswith(("chatcmpl-", "cmpl-")):
+        request_id = request_id.split("-", 1)[1]
+    core = re.fullmatch(r"(.+)-[0-9a-fA-F]{8}", request_id)
+    upstream = core[1] if core else request_id
+    return upstream if vllm_gateway_id(upstream) else None
+
+
 def validated_sglang_response_rid(value: object) -> str | None:
     """Return an opaque SGLang response correlation ID."""
     return value if isinstance(value, str) and _HEX_REQUEST_ID.fullmatch(value) else None

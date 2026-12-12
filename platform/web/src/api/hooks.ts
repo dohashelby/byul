@@ -46,8 +46,8 @@ export const useOverview = (environment?: string | null) => useQuery({ queryKey:
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };
 
-export const useRuntimeEvents = () =>
-  useQuery({ queryKey: ["runtime", "events"], queryFn: () => getJson<RuntimeEventList>("/api/runtime/events"), ...live });
+export const useRuntimeEvents = (enabled = true) =>
+  useQuery({ queryKey: ["runtime", "events"], queryFn: () => getJson<RuntimeEventList>("/api/runtime/events"), ...live, enabled });
 export const useRuntimeChecks = () =>
   useQuery({ queryKey: ["runtime", "checks"], queryFn: () => getJson<RuntimeCheckCoverage>("/api/runtime/checks"), ...live });
 export const useRequests = () =>

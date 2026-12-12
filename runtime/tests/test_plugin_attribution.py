@@ -788,3 +788,43 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             self.assertEqual(ctrl["verdict"], "time_window_only")
             self.assertIsNone(ctrl["sole_request"])
             self.assertEqual(len(ctrl["candidates"]), 3)
+
+
+def test_vllm_core_batch_ids_from_aws_request_resource():
+    from serving_runtime.audit_plugin.sys_audit import active_batch_context, get_active_batch_request_ids
+    from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+    # 12/11 AWS GPU audit archive, first/pid87 and retry/pid84 request_resource rows.
+    rounds = (
+        ("chatcmpl-byul-cb-3a9662932e8c4aa893202751c9028f9c-b2a434b3",
+         "chatcmpl-byul-cb-3b00cb2afedd4198bcb0a7184da349d1-8d5ef890"),
+        ("chatcmpl-byul-cb-09e120b368dd45bd8b8984e2e3eaa0f9-bb94b8a2",
+         "chatcmpl-byul-cb-a39c86f45c3c4e28b92160e911c32963-a64ed26b"),
+    )
+    at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    event = _tetragon_event(at, event_key="a" * 64, at_s=0, pid=101, tid=101)
+    event.update(event_type="process_exec")
+    event["process"]["parent"] = {"pid": 100}
+    for internal_ids in rounds:
+        legacy = [native.removeprefix("chatcmpl-") for native in internal_ids]
+        upstream = [native.rsplit("-", 1)[0] for native in legacy]
+        sentinel = "byul-cb-" + "f" * 32
+        candidates = [{"request_id": tag.removeprefix("byul-cb-"), "upstream_request_id": tag}
+                      for tag in [*upstream, sentinel]]
+        expected = {candidate["request_id"] for candidate in candidates[:2]}
+        with active_batch_context(internal_ids):
+            normalized = get_active_batch_request_ids()
+        assert set(normalized) == set(upstream)
+        for member_ids in (list(normalized), legacy, list(internal_ids), [legacy[0]], [sentinel + "-bad"]):
+            record = {"record_kind": "sys_audit", "scope": "batch", "engine": "vllm", "pid": 100,
+                      "tid": 100, "pod_uid": "pod-uid-a", "wall": at.isoformat(),
+                      "audit_event": "subprocess.Popen", "detail": {"executable": "id"},
+                      "batch_request_ids": member_ids}
+            result = build_plugin_attribution_evidence(event, candidates, [record], at, at)
+            assert result["plugin_match"] is None
+            matched = {row["request_id"] for row in result["plugin_matches"]}
+            if member_ids == [sentinel + "-bad"]:
+                assert result["tier"] == "time_window_only" and not matched
+            else:
+                assert result["tier"] == "plugin_candidates"
+                assert matched == ({candidates[0]["request_id"]} if member_ids == [legacy[0]] else expected)

@@ -85,6 +85,8 @@ def _viewer_collector_detail(detail):
                "writer_last_write_error_class", "writer_last_write_error_at"}
     result = {key: value for key, value in detail.items()
               if key in visible or type(value) in (int, float, bool) or value is None}
+    if detail.get("kind") == "metrics" and detail.get("kv_cache_usage_unavailable") in ("type_not_declared", "multiple_samples"):
+        result["kv_cache_usage_unavailable"] = detail["kv_cache_usage_unavailable"]
     if detail.get("kind") == "record_retention" and detail.get("mode") in ("enforce", "report_only"):
         result["mode"] = detail["mode"]
     if detail.get("kind") == "engine_audit_health" and isinstance(detail.get("rotation_profiles"), list):

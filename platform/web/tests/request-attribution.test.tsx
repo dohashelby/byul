@@ -50,7 +50,7 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     expect(screen.getByText("76dbac79-be86-4a60-9739-066be9dd4cdc")).toBeTruthy();
     expect(screen.getByText("worker-2")).toBeTruthy();
     const section = within(screen.getByRole("region", { name: "Tetragon 요청 귀속" }));
-    expect(section.getByText("후보 사건 1건")).toBeTruthy();
+    expect(section.getByText("시간창이 겹친 사건 1건")).toBeTruthy();
     expect(section.getByText(/읽은 범위에서 후보 2건/)).toBeTruthy();
     expect(section.getByText(/같은 Pod·노드 3건/)).toBeTruthy();
     expect(section.getByRole("link", { name: "사건 기록" }).getAttribute("href")).toBe(

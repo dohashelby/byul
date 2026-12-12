@@ -18,6 +18,7 @@ from serving_runtime.audit_plugin.context import (
     current_request_id,
     gateway_request_id,
 )
+from serving_runtime.common.request_ids import tagged_vllm_batch_id
 
 
 AUDIT_EVENT_SCHEMA_VERSION = "engine-audit-event/1.0"
@@ -110,7 +111,8 @@ def _strip_request_prefix(request_id: str | None) -> str | None:
 
 
 def _normalized_batch_ids(request_ids: Iterable[str]) -> tuple[str, ...]:
-    return tuple(sorted({rid for raw in request_ids if (rid := _strip_request_prefix(str(raw)))}))
+    normalized = (tagged_vllm_batch_id(raw) or _strip_request_prefix(raw) for raw in map(str, request_ids))
+    return tuple(sorted({rid for rid in normalized if rid}))
 
 
 def set_active_batch_request_ids(request_ids: Iterable[str]) -> None:

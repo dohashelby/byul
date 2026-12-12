@@ -106,7 +106,9 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const reval = useRevalidation();
   const keep = carry(params);
   const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
-  const problems = useRuntimeProblems();
+  const path = useLocation().pathname.replace(/\/$/, "");
+  const routeOwnsEvents = path === "/dashboard" || path === "/runtime/overview" || path === "/runtime/events";
+  const problems = useRuntimeProblems(!routeOwnsEvents);
   const showLabMenu = hasLabReportSource(useLabReport().data);
   const badgeOf = (key: string | undefined): number => {
     if (!key || !Object.hasOwn(runtimeBadgeMeaning, key)) return 0;

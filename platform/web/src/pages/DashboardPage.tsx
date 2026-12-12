@@ -72,17 +72,25 @@ export function DashboardPage() {
   const collectorIssues = collectors.filter((c) => !["ok", "disconnected"].includes(c.state) || c.state === "disconnected" && c.source.startsWith("observation_feed")).length;
   const pending = o?.open_revalidation;
   const gpuIssue = gpu.isError || ["stale", "error", "missing"].includes(gpu.data?.item?.state ?? "");
-  const attention = [
-    ...(status?.overall === "degraded" ? [["보호 상태 확인", "/runtime/target"]] : []),
+  const control = [
     ...(status?.policy.gateway_active === false ? [["요청 통제 꺼짐", "/runtime/policy"]] : []),
+    ...(status?.auth.state === "error" ? [["요청 인증 설정 오류", "/runtime/policy"]] : []),
+    ...(status?.policy.cache_isolation.mode === "per_principal" && status.policy.cache_isolation.ready === false
+      ? [["사용자별 캐시 분리 준비 안 됨", "/runtime/policy"]] : []),
+  ];
+  const attention = [
+    ...(status?.target.gateway_hold ? [["신규 추론 요청 보류(503)", "/runtime/target"]] : []),
+    ...(status?.overall === "degraded" ? [["보호 상태 확인", "/runtime/target"]] : []),
     ...(status && !["not_configured", "verified"].includes(status.policy.approval_state) ? [["정책 승인 확인", "/runtime/policy"]] : []),
     ...(collectorIssues ? [[`수집기 ${collectorIssues}개 확인`, "/runtime/observe/collectors"]] : []),
+    ...(o?.status_error || o?.status?.invalid ? [["보호 상태 조회 확인", "/runtime/target"]] : []),
     ...(requests.isError || events.isError || overview.isError ? [["조회 연결 확인", "/runtime/observe/collectors"]] : []),
     ...(gpuIssue ? [["GPU 수집 확인", "/runtime/observe/collectors"]] : []),
-    ...(truncated || limitedEvents ? [["조회 범위 확인", "/runtime/events"]] : []),
-    ...(unknown ? [[`대상 미확인 ${unknown}건`, "/runtime/events"]] : []),
     ...(pending ? [["재검증 대기 확인", "/runtime/revalidation"]] : []),
   ];
+  const scopeNotice = truncated || limitedEvents || unknown > 0;
+  const eventBasis = "조회된 사건 · 선택 기간·대상·사건 필터";
+  const requestBasis = "조회된 요청 · 선택 기간·대상";
   const profile = ({ strict: "strict", agent: "agent", multimodal: "multimodal" } as Record<string, string>)[status?.policy.profile ?? ""];
 
 
@@ -95,8 +103,8 @@ export function DashboardPage() {
     </Toolbar>
     <div className={s.grid}>
       <section className={s.status} aria-label="통제·관측 현황">
-        <div>보호 상태 <EvidenceBadge variant={attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"}>
-          {attention.length ? "확인 필요" : status?.overall === "ok" ? "정상" : "미수집"}
+        <div>보호 상태 <EvidenceBadge variant={control.length ? "error" : attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"}>
+          {control.length ? "통제 장애" : attention.length ? "확인 필요" : status?.overall === "ok" ? "정상" : "미수집"}
         </EvidenceBadge></div>
         <div>대상 <Link to={link("/runtime/target")}>{engineText(status)}</Link><span>{healthText(status)}</span></div>
         <div>정책 <Link to={link("/runtime/policy")}>{profile ?? (status?.policy.loaded ? "적용됨" : "미수집")}
@@ -104,35 +112,42 @@ export function DashboardPage() {
         <div>수집기 <Link to={link("/runtime/observe/collectors")} aria-label="수집 상태 보기">{collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}</Link></div>
         <div>재검증 대기 <Link to={link("/runtime/revalidation")}>{pending ?? "미수집"}</Link></div>
         <div>최신 검증 <Link to={link("/update/results")}>{o?.update_verification_label ?? (o?.latest_verification ? "결과 있음" : "미수집")}</Link></div>
+        {control.length > 0 && <details className={s.statusDetails}>
+          <summary>통제 장애 {control.length} →</summary>
+          <ul>{control.map(([message, path]) => <li key={message}><Link to={link(path)}>{message}</Link></li>)}</ul>
+        </details>}
         {attention.length > 0 && <details className={s.statusDetails}>
           <summary>확인 필요 {attention.length} →</summary>
           <ul>{attention.map(([message, path]) => <li key={message}><Link to={link(path)}>{message}</Link></li>)}</ul>
           {(requests.isError || events.isError) && <p>실시간 관측에 문제가 있어 일부 집계가 빠졌을 수 있습니다. 수집 상태를 확인해 주세요.</p>}
-          {unknown > 0 && <p>대상 미확인 {unknown}건 · 선택한 환경의 집계와 별도로 표시합니다.</p>}
           {gpu.data?.item?.state === "stale" && <p>수집기가 멈춰 마지막 값이 오래됐습니다(현재 값 아님)</p>}
+        </details>}
+        {scopeNotice && <details className={s.statusDetails}>
+          <summary>조회 범위 안내 →</summary>
+          {unknown > 0 && <p>대상 미확인 {unknown}건 · 선택한 환경의 집계와 별도로 표시합니다.</p>}
           {truncated && <p aria-label="대시보드 집계 범위" data-technical>선택한 기간·환경·대상의 요청 이력 중 일부만 조회했습니다. 표시된 건수는 확인된 최소 건수입니다.</p>}
           {limitedEvents && <div data-technical><EventWindowNote data={events.data} /></div>}
         </details>}
       </section>
 
       {(requests.isPending && events.isPending) ? <RuntimeState state="loading" /> : <>
-        <Stat title="요청" info="요청 원장의 전체 행입니다. 사건 추이는 사건 원장에서 집계합니다." valueLabel="전체"
+        <Stat title="요청" info="선택 기간과 대상에 해당하는 조회 결과의 요청 행을 셉니다." valueLabel="합계" basis={requestBasis}
           value={requests.data ? qrows.length : null} detail={requests.data && `허용 ${count("allowed")} · 오류 ${count("error")}`}
           samples={requestChart.buckets.map((bucket) => bucket.total)} to={link("/runtime/requests")} />
-        <Stat title="막음" valueLabel="합계" secondary={<Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>}
+        <Stat title="막음" basis={eventBasis} valueLabel="합계" secondary={<Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>}
           info="사건 원장의 정책 거부, 엔진 거부와 네트워크 정책 차단을 합산합니다."
           value={events.data ? blocks : null} tone={blocks ? "policy" : undefined}
           samples={chart.buckets.map((bucket) => bucket.denied + bucket.engine_rejected + bucket.network)}
           detail={events.data && `정책 거부 ${denied} · 엔진 거부 ${engineRejected} · 네트워크 차단 ${network}`}
           label="차단 내역의 엔진 미전달 요청 보기" to={link("/runtime/blocked", { section: "requests" })} />
-        <Stat title="입력 오류" span={4} valueLabel="사건" info="사건 원장의 입력 오류입니다." value={events.data ? inputErrors : null}
+        <Stat title="입력 오류" basis={eventBasis} span={4} valueLabel="사건" info="사건 원장의 입력 오류입니다." value={events.data ? inputErrors : null}
           samples={chart.buckets.map((bucket) => bucket.invalid)} to={link("/runtime/events", { result: "invalid" })} />
-        <Stat title="탐지" valueLabel="합계" info="사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다."
+        <Stat title="탐지" basis={eventBasis} valueLabel="합계" info="사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다."
           value={events.data ? detections.length : null}
           detail={events.data && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`}
           samples={chart.buckets.map((bucket) => bucket.detected)} tone={detections.length ? "detected" : undefined}
           to={link("/runtime/events", { result: "detected" })} />
-        <Stat title="요청 귀속" valueLabel="단독" info="탐지 사건 중 요청 귀속 판정이 기록된 건을 셉니다."
+        <Stat title="요청 귀속" basis={eventBasis} valueLabel="단독" info="탐지 사건 중 요청 귀속 판정이 기록된 건을 셉니다."
           value={attribution.length ? countAttribution("sole") : null}
           detail={events.data && `탐지 ${detections.length}건 중 · ${attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}`}
           samples={attributionChart.buckets.map((bucket) => bucket.sole)} to={link("/runtime/events", { source: "tetragon", result: "detected" })} />

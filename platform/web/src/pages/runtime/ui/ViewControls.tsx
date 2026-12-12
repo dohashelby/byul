@@ -7,13 +7,17 @@ import { useGlobalFilters, useParams } from "../../../lib/url";
 import { formatLocal } from "../../../lib/time";
 import s from "./runtime-ui.module.css";
 
-const refreshOptions = { "0": "끔", "10000": "10초", "30000": "30초", "60000": "1분" };
+const refreshOptions = [
+  ["10000", "10초 (기본)"], ["30000", "30초"], ["60000", "1분"], ["0", "끔"],
+] as const;
+const defaultRefresh = refreshOptions[0][0];
 
 export function useRuntimeView() {
   const [params, patch] = useParams();
   const global = useGlobalFilters();
-  const interval = params.get("refresh") ?? "30000";
-  const refresh: Refresh = Object.hasOwn(refreshOptions, interval) ? Number(interval) || false : 30000;
+  const requestedInterval = params.get("refresh");
+  const interval = refreshOptions.find(([value]) => value === requestedInterval)?.[0] ?? defaultRefresh;
+  const refresh: Refresh = Number(interval) || false;
   const environments = useDocList("environments").data?.items ?? [];
   const environmentTarget = global.env ? environments.find((entry) => entry.doc_id === global.env)?.target_ref : null;
   const selectedTarget = global.env ? environmentTarget : params.get("target");
@@ -38,8 +42,8 @@ export function Toolbar({ view, updated, targets, retry, children }: {
       {choices.map((target) => <option key={target} value={target}>{target}</option>)}
     </select></label>
     {children}
-    <label className={s.toolbarEnd}>새로고침<select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>
-      {Object.entries(refreshOptions).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+    <label className={s.toolbarEnd}>자동 갱신<select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>
+      {refreshOptions.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
     </select></label>
     <button type="button" onClick={retry}>지금 갱신</button>
     {updated > 0 && <time dateTime={new Date(updated).toISOString()}>마지막 갱신 {formatLocal(new Date(updated).toISOString())}</time>}

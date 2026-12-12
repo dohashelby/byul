@@ -628,11 +628,16 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
         detail = {"kind": "metrics", "fields": fields}
         cache = _d(value.get("kv_cache_usage"))
         samples = _l(cache.get("samples"))
-        if (item.get("state") == "ok" and cache.get("state") == "ok" and cache.get("declared_type") == "gauge"
-                and cache.get("unit") == "ratio" and len(samples) == 1):
-            ratio = _num(_d(samples[0]).get("value"))
-            if ratio is not None and 0 <= ratio <= 1:
-                detail["kv_cache_usage_percent"] = round(100 * ratio, 2)
+        if item.get("state") == "ok" and cache.get("state") == "ok" and cache.get("unit") == "ratio" and samples:
+            declared = cache.get("declared_type")
+            if declared is None:
+                detail["kv_cache_usage_unavailable"] = "type_not_declared"
+            elif declared == "gauge" and len(samples) > 1:
+                detail["kv_cache_usage_unavailable"] = "multiple_samples"
+            elif declared == "gauge":
+                ratio = _num(_d(samples[0]).get("value"))
+                if ratio is not None and 0 <= ratio <= 1:
+                    detail["kv_cache_usage_percent"] = round(100 * ratio, 2)
         return detail
     if source in {"asset_integrity","cache_integrity"}:
         counts = _d(value.get("counts"))
@@ -1129,6 +1134,8 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     priority_summary = _priority_summary(request.get("priority"))
     response_tool_calls = _response_tool_calls_summary(delivery.get("response_tool_calls"))
     termination = _termination_observation(detail.get("termination_observation"))
+    # Preserve the evidence tier and its candidate set from the runtime.
+    # The API validates the projection and removes it from viewer responses.
     tetragon_attribution = detail.get("tetragon_attribution")
     receipts = [r for r in _l(detail.get("engine_receipts")) if isinstance(r, dict)]
     live = _d(detail.get("engine_live"))

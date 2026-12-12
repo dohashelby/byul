@@ -19,12 +19,12 @@ export type RuntimeProblems = {
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
 
-export function useRuntimeProblems(): RuntimeProblems | null {
+export function useRuntimeProblems(fetchEvents = true): RuntimeProblems | null {
   const status = useRuntimeStatus().data?.item;
   const summary = useRequestSummary().data;
   const reval = useRevalidation().data;
   const lab = useLabReport().data?.item;
-  const events = useRuntimeEvents().data?.items;
+  const events = useRuntimeEvents(fetchEvents).data?.items;
   if (!status || !summary) return null;
 
   const requests = summary.counts.error;

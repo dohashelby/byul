@@ -6,6 +6,41 @@
   "type": "object",
   "additionalProperties": false,
   "$defs": {
+    "plugin_attribution_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "plugin_match", "plugin_matches"],
+      "properties": {
+        "tier": { "enum": ["plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"] },
+        "reason": { "type": "string" },
+        "plugin_match": {
+          "anyOf": [{ "$ref": "#/$defs/plugin_attribution_match" }, { "type": "null" }]
+        },
+        "plugin_matches": { "type": "array", "items": { "$ref": "#/$defs/plugin_attribution_match" } },
+        "coverage": {
+          "description": "Runtime audit-window metadata, shared with the native incident projection.",
+          "type": "object"
+        }
+      }
+    },
+    "plugin_attribution_match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "upstream_request_id", "source"],
+      "properties": {
+        "request_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "upstream_request_id": { "type": ["string", "null"] },
+        "source": { "enum": ["sys_audit", "sync_stage_slot"] },
+        "audit_event": { "type": ["string", "null"] },
+        "stage": { "type": ["string", "null"] },
+        "slot_state": { "const": "entered" },
+        "pid": { "type": ["integer", "null"] },
+        "tid": { "type": ["integer", "null"] },
+        "wall": { "$ref": "common.schema.json#/$defs/nullable_timestamp" },
+        "entered_wall": { "$ref": "common.schema.json#/$defs/nullable_timestamp" },
+        "plugin_sha256": { "type": ["string", "null"] }
+      }
+    },
     "attribution_counts": {
       "type": "object",
       "additionalProperties": false,
@@ -341,7 +376,8 @@
                 }
               },
               "partial_overlap_count": { "type": "integer", "minimum": 0 },
-              "clock_derivation": { "enum": ["intersection", "bridged"] },
+              "clock_derivation": { "enum": ["direct", "intersection", "bridged"] },
+              "attribution_evidence": { "$ref": "#/$defs/plugin_attribution_evidence" },
               "clock_late_bound": { "const": true }
             }
           }

@@ -1,7 +1,7 @@
 import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { Technical } from "./ui/RuntimeChrome";
-import { ResultBadge, ruleText } from "./ui/eventDisplay";
+import { AttributionBadge, ResultBadge, ruleText } from "./ui/eventDisplay";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 import { useAuth } from "../../api/auth";
 import { Link } from "react-router-dom";
@@ -17,7 +17,7 @@ import { Short, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
-import { attributionCountsText, attributionReason, candidateLabel } from "../../lib/tetragonAttribution";
+import { attributionCountsText, attributionReason, attributionVerdict, candidateLabel } from "../../lib/tetragonAttribution";
 
 type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
 
@@ -65,7 +65,7 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
   const termination = d.termination_observation;
   const attribution = d.tetragon_attribution;
   const attributionRows: Row[] = attribution
-    ? [["요청 귀속", attribution.state === "candidate" ? `후보 사건 ${attribution.entries.length}건` : "모름"]]
+    ? [["요청 귀속", attribution.state === "candidate" ? `시간창이 겹친 사건 ${attribution.entries.length}건` : "모름"]]
     : [];
   if (attribution && (attribution.truncated || attribution.gateway_window !== "read" || attribution.observation_window !== "read")) {
     attributionRows.push(["조회 범위", "일부 범위만 확인"]);
@@ -105,14 +105,23 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
     {attribution && <section aria-label="Tetragon 요청 귀속">
       <h4 className={rt.h4}>Tetragon 요청 귀속</h4>
       <Kv rows={attributionRows} />
-      {attribution.entries.length > 0 && <ul>{attribution.entries.map((event) => (
-        <li key={event.event_id}>
-          {formatTime(event.observed_at)} · 실행 주체 확인 · {candidateLabel(
-            event.candidate_count, event.counts?.limited_to_read_window ?? attribution.gateway_window !== "read",
-          )} · <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+      {attribution.entries.length > 0 && <ul>{attribution.entries.map((event) => {
+        const evidence = event.attribution_evidence;
+        const verdict = attributionVerdict(evidence?.tier, event.request_state);
+        const matches = evidence?.plugin_matches ?? [];
+        const count = evidence?.tier === "plugin_candidates" ? matches.length : event.candidate_count;
+        const limited = event.counts?.limited_to_read_window ?? attribution.gateway_window !== "read";
+        const matchedElsewhere = matches.length > 0 && !matches.some((match) => match.request_id === d.request_id);
+        return <li key={event.event_id}>
+          <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+          {" · "}{formatTime(event.observed_at)} · 실행 주체 확인{" "}
+          {verdict && <span>{matchedElsewhere && "다른 요청 귀속 "}<AttributionBadge state={verdict.state} /></span>}
+          {verdict?.timeWindowOnly && " · 시간창만 비교"}
+          {verdict?.state === "candidate" && ` · ${candidateLabel(count, limited)}`}
+          {evidence?.reason && <p className="small muted">{attributionReason(evidence.reason)}</p>}
           {event.counts && <p className="small muted">{attributionCountsText(event.counts)}</p>}
-        </li>
-      ))}</ul>}
+        </li>;
+      })}</ul>}
     </section>}
   </>;
 }

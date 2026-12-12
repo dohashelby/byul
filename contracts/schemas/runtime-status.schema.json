@@ -1550,6 +1550,9 @@
           "minimum": 0,
           "maximum": 100
         },
+        "kv_cache_usage_unavailable": {
+          "enum": ["type_not_declared", "multiple_samples"]
+        },
         "fields": {
           "type": "array",
           "items": {

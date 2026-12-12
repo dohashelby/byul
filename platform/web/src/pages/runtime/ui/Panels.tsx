@@ -26,13 +26,14 @@ function Sparkline({ samples }: { samples: number[] }) {
   return samples.length > 1 ? <svg className={s.spark} viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true"><path d={path} /></svg> : null;
 }
 
-export function Stat({ title, info = title, value, valueLabel, detail, samples = [], to, label, tone, secondary, span = 5 }: {
-  title: string; info?: string; value: number | null; valueLabel?: string; detail?: ReactNode; samples?: number[]; to: string; label?: string; tone?: BadgeVariant; secondary?: ReactNode; span?: number;
+export function Stat({ title, info = title, value, valueLabel, detail, basis, samples = [], to, label, tone, secondary, span = 5 }: {
+  title: string; info?: string; value: number | null; valueLabel?: string; detail?: ReactNode; basis?: string; samples?: number[]; to: string; label?: string; tone?: BadgeVariant; secondary?: ReactNode; span?: number;
 }) {
   return <Panel title={title} info={info} span={span} action={secondary}>
     <Link className={s.statLink} to={to} aria-label={label ?? `${title} 목록 보기`}>
       <span className={s.statValue} data-variant={tone}>{valueLabel && <small>{valueLabel} </small>}{value ?? "미수집"}</span>
       {detail != null && <span className={s.statDetail}>{detail}</span>}
+      {basis && <span className={s.statDetail}>{basis}</span>}
       <Sparkline samples={samples} />
     </Link>
   </Panel>;

@@ -12410,9 +12410,13 @@
                     },
                     "clock_derivation": {
                       "enum": [
+                        "direct",
                         "intersection",
                         "bridged"
                       ]
+                    },
+                    "attribution_evidence": {
+                      "$ref": "#/components/schemas/RuntimeRequestDetail_plugin_attribution_evidence"
                     },
                     "clock_late_bound": {
                       "const": true
@@ -12613,6 +12617,114 @@
                 }
               }
             }
+          }
+        }
+      },
+      "RuntimeRequestDetail_plugin_attribution_evidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tier",
+          "plugin_match",
+          "plugin_matches"
+        ],
+        "properties": {
+          "tier": {
+            "enum": [
+              "plugin_matched",
+              "plugin_candidates",
+              "time_window_only",
+              "insufficient_coverage"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "plugin_match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuntimeRequestDetail_plugin_attribution_match"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugin_matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeRequestDetail_plugin_attribution_match"
+            }
+          },
+          "coverage": {
+            "description": "Runtime audit-window metadata, shared with the native incident projection.",
+            "type": "object"
+          }
+        }
+      },
+      "RuntimeRequestDetail_plugin_attribution_match": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "upstream_request_id",
+          "source"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "upstream_request_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "enum": [
+              "sys_audit",
+              "sync_stage_slot"
+            ]
+          },
+          "audit_event": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slot_state": {
+            "const": "entered"
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wall": {
+            "$ref": "#/components/schemas/Common_nullable_timestamp"
+          },
+          "entered_wall": {
+            "$ref": "#/components/schemas/Common_nullable_timestamp"
+          },
+          "plugin_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -14446,6 +14558,12 @@
             "type": "number",
             "minimum": 0,
             "maximum": 100
+          },
+          "kv_cache_usage_unavailable": {
+            "enum": [
+              "type_not_declared",
+              "multiple_samples"
+            ]
           },
           "fields": {
             "type": "array",

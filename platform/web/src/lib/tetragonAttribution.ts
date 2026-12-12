@@ -34,6 +34,12 @@ const REASONS: Record<string, string> = {
   journal_read_failed: "기록 파일을 읽지 못함",
   unpaired_gateway_records: "서로 대응하는 Gateway 시작·종료 기록 누락",
   gateway_journal_continuity_unverified: "Gateway 기록 연속성 미확인",
+  batch_scope: "배치 구성원 후보",
+  degraded_coverage: "감사 기록 일부만 확인",
+  event_before_oldest_audit_record: "감사 기록 보관 시작 전 사건",
+  slot_overflow: "감사 슬롯 용량 초과",
+  slot_copy_predates_event: "사건 발생 전 복사된 감사 슬롯",
+  relay_gap_overlap: "감사 기록 전달 공백과 겹침",
   sensor_continuity_unverified: "센서 수집 연속성 미확인",
 };
 
@@ -66,18 +72,24 @@ function attributionState(value: unknown): "sole" | "candidate" | "unknown" | un
   }
 }
 
+export function attributionVerdict(evidenceTier: unknown, gatewayState: unknown) {
+  const timeWindowOnly = evidenceTier === "time_window_only";
+  const requestState = attributionState(gatewayState);
+  const state = timeWindowOnly
+    ? (requestState === "candidate" ? "candidate" : "unknown")
+    : attributionState(evidenceTier) ?? requestState;
+  return state ? { state, timeWindowOnly } : undefined;
+}
+
 export function eventRequestAttribution(record: unknown, allowDetails = true) {
   const row = object(record);
   const attribution = object(row?.request_attribution);
   const request = object(attribution?.request);
   const plugin = object(request?.attribution_evidence);
   const evidenceTier = row?.attribution_state ?? plugin?.tier;
-  const timeWindowOnly = evidenceTier === "time_window_only";
-  const requestState = attributionState(row?.request_attribution_state ?? request?.state);
-  const state = timeWindowOnly
-    ? (requestState === "candidate" ? "candidate" : "unknown")
-    : attributionState(evidenceTier) ?? requestState;
-  if (!state) return undefined;
+  const verdict = attributionVerdict(evidenceTier, row?.request_attribution_state ?? request?.state);
+  if (!verdict) return undefined;
+  const { state, timeWindowOnly } = verdict;
   const coverageData = object(row?.coverage ?? plugin?.coverage ?? request?.gateway_coverage);
   const rawCoverage = coverageData?.state;
   const coverage = typeof rawCoverage === "string" ? rawCoverage
@@ -93,7 +105,8 @@ export function eventRequestAttribution(record: unknown, allowDetails = true) {
     ? { gateway_interval_count: intervals, same_pod_node_count: samePod, same_session_count: sameSession,
         time_overlap_count: overlap, limited_to_read_window: limited }
     : undefined;
-  const matches = plugin?.plugin_matches ?? request?.candidates;
+  const matches = evidenceTier === "plugin_matched" || evidenceTier === "plugin_candidates"
+    ? plugin?.plugin_matches : request?.candidates;
   const ids = allowDetails && state !== "unknown" && Array.isArray(matches)
     ? [...new Set(matches.flatMap((entry) => {
         const rid = object(entry)?.request_id;
@@ -101,6 +114,10 @@ export function eventRequestAttribution(record: unknown, allowDetails = true) {
       }))]
     : [];
   return { actorConfirmed: allowDetails && attribution?.actor_state === "confirmed", state, coverage, timeWindowOnly,
-           reason: allowDetails && typeof request?.reason === "string" ? request.reason : undefined,
-           candidateCount: allowDetails ? count(request?.candidate_count) : undefined, limited, ids, counts };
+           reason: allowDetails && typeof (plugin?.reason ?? request?.reason) === "string"
+             ? String(plugin?.reason ?? request?.reason) : undefined,
+           candidateCount: allowDetails
+             ? evidenceTier === "plugin_candidates" && Array.isArray(matches) ? matches.length : count(request?.candidate_count)
+             : undefined,
+           limited, ids, counts };
 }

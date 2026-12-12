@@ -227,6 +227,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_profiler_trace_correspondence": (".native_b.profiler_trace", "correlate_profiler_trace"),
     "sglang_owned_profiler_session": (".native_b.profiler_session", "profiler_session_evidence_inputs"),
     "sglang_owned_profiler_session_trace": (".native_b.profiler_session", "correlate_session_trace"),
+    "sglang_owned_profiler_session_bootstrap": (".native_b.profiler", "profiler_session_bootstrap_inputs"),
+    "sglang_owned_profiler_control_join": (".native_b.profiler_control_join", "profiler_control_join_evidence_inputs"),
+    "sglang_owned_req01_direct_route_join": (".native_c.req01_originals", "req01_join_evidence_inputs"),
     "sglang_owned_graph_runner_source_inventory": (".native_b.graph_runner_inventory", "graph_runner_source_inventory_contract"),
     "sglang_owned_native_collection": (".native_b.collector", "collect_native_session"),
     "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
@@ -374,6 +377,11 @@ class SGLangProvider(EngineProvider):
             from .native_b.profiler_originals import profiler_trace_original_factory
 
             return profiler_trace_original_factory
+        if (implementation == "sglang-owned-req01-direct-route-originals-v1"
+                and executor == "direct_route" and version in RELEASES.values()):
+            from .req01_originals_executor import req01_originals_factory
+
+            return req01_originals_factory
         if (implementation == "sglang-owned-plugin-actor-originals-v1" and executor == "supply_boot"
                 and version in RELEASES.values()):
             from .native_b.plugin_originals import plugin_actor_original_factory

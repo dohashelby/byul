@@ -51,6 +51,7 @@ const collectorNames: Record<string, string> = {
   record_retention: "기록 보존", asset_integrity: "모델 파일 검사", engine_audit_health: "엔진 감사 상태",
   native_receipt_observer: "엔진 수신증", observation_feed_hubble: "Hubble 통신 관측",
   observation_feed_tetragon: "Tetragon 행위 관측", cache_integrity: "캐시 검사",
+  observation_feed_management_listener: "관리 관측 피드",
   cilium_policy: "Cilium 정책", target_pods: "대상 Pod",
 };
 
@@ -61,9 +62,14 @@ const collectorError: Record<string, string> = {
 };
 
 function CollectorError({ collector, exporter }: { collector: Collector; exporter: boolean }) {
-  const summary = collectorError[collector.state];
+  const managementError = collector.source === "observation_feed_management_listener" && collector.state !== "ok";
+  const summary = managementError
+    ? collector.last_error?.includes("OBSERVATION_FEED_PATH_MISMATCH")
+      ? "관리 관측 피드 경로가 수집기 생존 신호와 일치하지 않습니다."
+      : "관리 관측 피드를 읽지 못했습니다. 오류 원인을 확인하세요."
+    : collectorError[collector.state];
   if (!summary && !collector.last_error) return null;
-  return <div className={["stale", "missing", "error"].includes(collector.state) ? rt.problem : undefined}>
+  return <div className={["stale", "missing", "error", "degraded", "partial"].includes(collector.state) ? rt.problem : undefined}>
     <span>{summary ?? "수집기가 최근 오류를 보고했습니다."}</span>
     {exporter && collector.last_error && <details className="small"><summary>오류 원문</summary><code>{collector.last_error}</code></details>}
   </div>;

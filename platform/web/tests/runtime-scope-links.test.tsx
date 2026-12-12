@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
 import { RuntimeObservePage } from "../src/pages/runtime/RuntimeObservePage";
+import { RuntimeTargetPage } from "../src/pages/runtime/RuntimeTargetPage";
 import { RuntimeCheckScope } from "../src/pages/runtime/RuntimeCheckScope";
 import { RuntimeEnforcePage } from "../src/pages/runtime/RuntimeEnforcePage";
 import { EvidencePage } from "../src/pages/EvidencePage";
@@ -49,6 +50,34 @@ describe("관측 범위와 증거 연결", () => {
     expect(row.textContent).toContain("접근 기록 쓰기 실패 누적 1");
     expect(row.textContent).toContain("OSError");
     expect(row.textContent).toContain("최근 오류");
+  });
+
+  it("관리 관측 피드의 실제 경로 오류를 이름과 원인으로 표시한다", async () => {
+    const status = structuredClone(STATUS);
+    const collector = status.collectors.find((c) => c.detail?.kind === "observation_feed")!;
+    collector.source = "observation_feed_management_listener";
+    collector.state = "error";
+    collector.last_error = "OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path";
+    status.collectors = [collector];
+    mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE }, "/api/runtime/events": { items: [], invalid: [], source: SOURCE } });
+    renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+    const row = (await screen.findByText("관리 관측 피드")).closest("tr")!;
+    expect(row.textContent).toContain("경로가 수집기 생존 신호와 일치하지 않습니다");
+    expect(row.textContent).toContain("오류");
+  });
+
+  it("묶음 검증과 실행 설정 승인 범위를 구분하고 누락 경고를 유지한다", async () => {
+    const status = structuredClone(STATUS);
+    status.comparisons.baseline.rows = [{
+      field: "launch_settings.byul_audit_resource_usage", expected: null, observed: true,
+      source: "kubernetes_spec", state: "unapproved", observed_at: "2026-12-12T10:00:00Z", note: "승인값 없음",
+    }];
+    mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE } });
+    renderAt("/runtime/target", "/runtime/target", <RuntimeTargetPage />);
+    const warning = await screen.findByText(/Pod 실행 설정 1개가 승인 묶음의 launch_settings에 없습니다/);
+    expect(warning.textContent).toContain("묶음 ID·해시 일치와 별개");
+    const row = screen.getByText("묶음 설정에 없음").closest("tr")!;
+    expect(row.textContent).toContain("launch_settings.byul_audit_resource_usage");
   });
 
   it("선정 점검의 미관측·지원 조건과 원증거 링크를 표시한다", async () => {

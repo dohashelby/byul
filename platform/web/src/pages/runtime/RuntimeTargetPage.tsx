@@ -48,7 +48,9 @@ function CompareRows({ table, withTime, pagination }: { table: CompareTable; wit
           </td>
           <td>{row.source ? sourceNames[row.source] ?? "관측 자료" : null}</td>
           {withTime && <td>{formatTime(row.observed_at)}</td>}
-          <td><StateBadge value={row.state} /></td>
+          <td>{row.state === "unapproved" && row.field.startsWith("launch_settings.")
+            ? <Badge tone="warn">묶음 설정에 없음</Badge>
+            : <StateBadge value={row.state} />}</td>
         </tr>
       ))}
     </tbody>
@@ -82,6 +84,9 @@ export function RuntimeTargetPage() {
           if (t.last_history) instance += ` · 최근 이력 ${t.last_history.event}${t.last_history.reason ? `(${t.last_history.reason})` : ""} ${formatTime(t.last_history.recorded_at)}`;
           const rv = s.revalidation;
           const items = reval.data?.items ?? [];
+          const unapprovedLaunchCount = s.comparisons.baseline.rows.filter(
+            (row) => row.field.startsWith("launch_settings.") && row.state === "unapproved",
+          ).length;
           return (
             <>
               {s.comparisons.baseline.notes.length > 0 && <Technical title="비교 범위">{s.comparisons.baseline.notes.map((n) => <p key={n}>{n}</p>)}</Technical>}
@@ -107,6 +112,11 @@ export function RuntimeTargetPage() {
                 <Technical title="인스턴스 참고">{instance}</Technical>
               </TableCard>
               <TableCard title="기준·엔진 실행 설정 비교">
+                {unapprovedLaunchCount > 0 && (
+                  <WarningBox>
+                    Pod 실행 설정 {unapprovedLaunchCount}개가 승인 묶음의 launch_settings에 없습니다. 묶음 ID·해시 일치와 별개인 설정 범위 경고입니다. 승인 범위를 확인하세요.
+                  </WarningBox>
+                )}
                 {s.comparisons.baseline.rows.some((row) => row.source === "kubernetes_spec") && (
                   <Technical title="설정 비교 기준">엔진 실행 설정은 Pod 선언값입니다. 관측할 수 없거나 차이가 나면 대조 상태를 확인합니다.</Technical>
                 )}

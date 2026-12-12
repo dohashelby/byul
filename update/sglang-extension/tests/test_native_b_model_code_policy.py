@@ -217,4 +217,3 @@ def test_refusal_projection_accepts_only_a_raised_non_executing_config_body():
         "b" * 64, environment_ref=ENV)
     assert not returned["observations"]
     assert "refusal_initial_config_raise_unobserved" in returned["gaps"]
-

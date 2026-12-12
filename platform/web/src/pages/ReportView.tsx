@@ -15,6 +15,7 @@ import {
   APPLICABILITY,
   AREA,
   COMPARISON,
+  COMPARISON_INFO_CODE,
   EVIDENCE_SOURCE,
   EXCEPTION_STATUS,
   FAILURE_REASON,
@@ -80,9 +81,31 @@ export function markText(m: ReportMark): string {
 
 const CONFIRMED = "CONFIRMED_VIOLATION";
 
-/** binary-v2 보고서인지. 원본 RPT의 판정 판본이며 이전 보고서는 null이다. */
+/** 보안 축만 보이는 보고서인지(binary-v2·binary-v3). 원본 RPT의 판정 판본이며 이전 보고서는 null이다. */
 export function isBinaryV2(report: Report) {
-  return report.verdict_version === "binary-v2";
+  return report.verdict_version === "binary-v2" || report.verdict_version === "binary-v3";
+}
+
+/** binary-v3 보고서인지(2026-12-09 결정: 영향도 HIGH 위반 확인만 FAIL, PASS에도 사유 태그). */
+export function isBinaryV3(report: Report) {
+  return report.verdict_version === "binary-v3";
+}
+
+/** binary-v3 PASS의 대표 사유. 사유 태그가 없는 PASS(검증된 PASS)는 null이다. */
+export function primaryPassReason(side: ReportSide | null | undefined): string | null {
+  if (side?.security !== "PASS") return null;
+  const tags: readonly string[] = side.security_reason_tags ?? [];
+  if (tags.length === 0) return null;
+  return FAILURE_REASON_ORDER.find((tag) => tags.includes(tag)) ?? "UNRECORDED";
+}
+
+/** binary-v3 PASS 사유 배지: HIGH 아래 위반 확인은 "위반 확인(FAIL 아님)", 그 밖은 위반 미관측 사유. */
+function PassReasonBadge({ side }: { side: ReportSide | null | undefined }) {
+  const reason = primaryPassReason(side);
+  if (!reason) return null;
+  return reason === CONFIRMED
+    ? <Badge tone="warn" title={reason}>위반 확인(FAIL 아님)</Badge>
+    : <Badge tone="muted" title={reason}>PASS 사유 · {entry(FAILURE_REASON, reason).label}</Badge>;
 }
 
 /** 보안 FAIL의 대표 사유(판정을 다시 하지 않고 태그만 읽는다). 태그 없는 FAIL은 태그 이전 기록이라 위반 확인이다. */
@@ -111,6 +134,7 @@ function SecurityCell({ side, v2 = false }: { side: ReportSide | null | undefine
     <span className="row wrap" style={{ gap: 4 }}>
       <VerdictBadge verdict={side?.security} />
       {v2 && <FailureBasisBadge side={side} />}
+      <PassReasonBadge side={side} />
       <SecurityFailureBadges side={side} v2={v2} />
     </span>
   );
@@ -219,6 +243,12 @@ function comparisonText(check: ReportCheck) {
   if (check.comparison === "NOT_COMPARABLE" && unverified.length) {
     return `${unverified.join("·")} 판본의 보안 FAIL이 PASS 미입증(위반 확인 아님)이라 비교 결론을 내지 않았습니다.`;
   }
+  const info = check.comparison_reasons.filter((code) => code in COMPARISON_INFO_CODE).map((code) => COMPARISON_INFO_CODE[code]);
+  const base = comparisonBaseText(check);
+  return info.length ? `${base} (${info.join(" · ")})` : base;
+}
+
+function comparisonBaseText(check: ReportCheck) {
   switch (check.comparison) {
     case "REGRESSED": return "보안 비교에서 기준 충족과 후보 미충족이 확인됐습니다.";
     case "FIXED": return "보안 비교에서 기준 미충족과 후보 충족이 확인됐습니다.";
@@ -531,7 +561,17 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
     return ids.length ? [[reason, ids]] : [];
   });
 
-  const verdictBars: ReadonlyArray<readonly [string, string, number]> = v2
+  const v3 = isBinaryV3(report);
+  const passWithReasons = Object.values(report.failures.pass_with_reasons ?? {}).reduce((acc, ids) => acc + ids.length, 0);
+  const belowHigh = report.failures.violations_below_high?.length ?? 0;
+
+  const verdictBars: ReadonlyArray<readonly [string, string, number]> = v3
+    ? [
+        ["FAIL", "위반 확인(HIGH)", report.failures.confirmed.length],
+        ["PASS", "충족", n.pass],
+        ["NOT_APPLICABLE", "해당 없음", n.not_applicable],
+      ]
+    : v2
     ? [
         ["FAIL", "위반 확인", report.failures.confirmed.length],
         ["UNVERIFIED", "PASS 미입증", report.failures.unverified.length],
@@ -649,6 +689,9 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
                 <span className={ui.barCount}>{v}</span>
               </div>
             ))}
+            {v3 && (passWithReasons > 0 || belowHigh > 0) && (
+              <span className="small muted">PASS 중 사유 있음 {passWithReasons}건 · 위반 확인(FAIL 아님) {belowHigh}건</span>
+            )}
             {v2 && unverifiedByReason.length > 0 && (
               <span className="small muted">PASS 미입증 대표 사유 · {unverifiedByReason.map(([reason, ids]) => `${entry(FAILURE_REASON, reason).label} ${ids.length}건`).join(" · ")}</span>
             )}

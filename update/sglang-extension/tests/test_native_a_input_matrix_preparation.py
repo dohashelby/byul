@@ -1,9 +1,11 @@
 """OWN EXAMPLE normal inputs; exact two-version public source read only."""
 from pathlib import Path
 from copy import deepcopy
+from dataclasses import replace
 import json,os
 import pytest,yaml
-from guard.models import CheckDef
+from guard.models import CheckDef,canonical_json
+from guard_sglang.native_a.sglang_reuse_a_field_inputs import vocab_boundary_original
 from guard_sglang.native_a.sglang_reuse_a_input_matrix_preparation import probe_input_format_source,SglangReuseAInputMatrixPlan,PROTOCOL
 from test_native_a_exact_asgi import fixture
 from test_native_a_field_inputs import token_fixture
@@ -71,6 +73,54 @@ def test_selected_but_not_directly_declared_format_is_preserved_without_fake_non
     assert len(manifest['challenges_planned'])==6 and not manifest['all_selected_normal_inputs_prepared']
     assert manifest['normal_cases'][-1]['preparation_gap']=='selected_class_format_not_declared'
     with pytest.raises(ValueError,match='FORMAT_SOURCE_UNRESOLVED'):selected.build_normal_body('3-before')
+
+
+def boundary_plan(version,vocab_size=16):
+    scope=deepcopy(fixture(version)[0].scope);scope['path']='/v1/completions'
+    fixture_token=token_fixture(scope)
+    size,digest=vocab_boundary_original(canonical_json(dict(model_type='owned-model',vocab_size=vocab_size)))
+    return SglangReuseAInputMatrixPlan(check(),values(),scope,model_alias='owned-model',
+        protocol_original=source(version),token_fixture=replace(fixture_token,vocab_size=size,
+            vocab_original_sha256=digest))
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_explicit_vocab_original_builds_over_limit_and_over_vocab_inputs_without_exporting_values(version):
+    selected=boundary_plan(version);manifest=selected.manifest()
+    assert set(selected.boundary_cases)=={'1-over-limit','1-over-vocab'}
+    assert manifest['boundary_inputs_prepared'] is True and manifest['challenge_inputs_prepared'] is False
+    assert manifest['requests_sent'] is False and manifest['token_values_exported'] is False
+    rows={row['case_id']:row for row in manifest['boundary_cases']}
+    assert rows['1-over-limit']['observed_input_tokens']==9
+    assert rows['1-over-limit']['policy_rejection_codes']==['400','413','422']
+    assert rows['1-over-vocab']['vocab_size']==16 and rows['1-over-vocab']['observed_input_tokens']==1
+    assert all(row['input_prepared'] for row in rows.values())
+    over=selected.build_boundary_body('1-over-limit')
+    assert len(over['prompt'])==9 and set(over['prompt'])=={1234567,2345678}
+    assert selected.build_boundary_body('1-over-vocab')['prompt']==[16]
+    assert '1234567' not in json.dumps(manifest) and '2345678' not in json.dumps(manifest)
+    request=selected.boundary_request('1-over-limit')
+    assert request.case_binding_sha256==selected.boundary_request('1-over-limit').case_binding_sha256
+    assert request.body_sha256==rows['1-over-limit']['request_body_sha256']
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_missing_vocab_original_preserves_only_the_length_boundary_without_filling_vocab(version):
+    selected=plan(version);manifest=selected.manifest()
+    assert set(selected.boundary_cases)=={'1-over-limit'}
+    assert [row['case_id'] for row in manifest['boundary_cases']]==['1-over-limit']
+    assert manifest['boundary_inputs_prepared'] is True
+    with pytest.raises(ValueError,match='BOUNDARY_CASE_INVALID'):selected.build_boundary_body('1-over-vocab')
+    fixture_token=token_fixture(deepcopy(fixture(version)[0].scope))
+    with pytest.raises(ValueError,match='TOKEN_FIXTURE_UNMATCHED'):
+        SglangReuseAInputMatrixPlan(check(),values(),deepcopy(fixture(version)[0].scope),model_alias='owned-model',
+            protocol_original=source(version),token_fixture=replace(fixture_token,vocab_size=16))
+
+
+@pytest.mark.parametrize('raw',[b'',b'{}',b'{"model_type":"x","vocab_size":true}',
+    b'{"model_type":"x","vocab_size":0}',b'{"vocab_size":16}',b'[]',b'not-json'])
+def test_vocab_boundary_original_rejects_missing_zero_bool_or_non_config_documents(raw):
+    with pytest.raises(ValueError,match='VOCAB_ORIGINAL_INVALID'):vocab_boundary_original(raw)
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])

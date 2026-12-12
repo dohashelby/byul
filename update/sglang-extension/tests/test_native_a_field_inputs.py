@@ -24,7 +24,7 @@ def values(identifier):
                 approved_code_revisions=['66285546d2b821cf421d4f5eb2576359d3770cd3'])
 
 
-def token_fixture(scope,*,damage=None):
+def token_fixture(scope,*,damage=None,vocab=None):
     request=evidence_contract('sglang_owned_tokenizer_control_request',scope,model_alias='owned-model')
     doc=dict(tokens=[1234567,2345678],count=2,max_model_len=4096)
     if damage=='bool-token':doc['tokens'][0]=True
@@ -41,8 +41,9 @@ def token_fixture(scope,*,damage=None):
     if damage=='partial':receipt['response_complete']=False
     if damage=='hash':receipt['response_body_sha256']='0'*64
     if damage=='request':receipt['request_body_sha256']='0'*64
+    options={} if vocab is None else dict(vocab_original=vocab)
     return evidence_contract('sglang_owned_token_fixture',raw,scope,model_alias='owned-model',receipt=receipt,
-                             expected_engine_window=512)
+                             expected_engine_window=512,**options)
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
@@ -77,6 +78,16 @@ def test_missing_actual_tokenizer_original_does_not_get_default_token_ids():
 @pytest.mark.parametrize('damage',['bool-token','count','extra','window','status','partial','hash','request'])
 def test_missing_invalid_or_unrelated_own_tokenizer_response_is_rejected(damage):
     with pytest.raises(ValueError):token_fixture(fixture('0.5.23')[0].scope,damage=damage)
+
+
+def test_explicit_vocab_config_original_is_carried_without_inference_or_value_export():
+    scope=fixture('0.5.23')[0].scope
+    vocab=canonical_json(dict(model_type='owned-model',vocab_size=16))
+    control=token_fixture(scope,vocab=vocab)
+    assert control.vocab_size==16 and control.vocab_original_sha256==sha256_hex(vocab)
+    assert '1234567' not in repr(control) and '2345678' not in repr(control)
+    with pytest.raises(ValueError,match='VOCAB_ORIGINAL_INVALID'):
+        token_fixture(scope,vocab=b'{"model_type":"owned-model","vocab_size":true}')
 
 
 def test_owned_input_fixture_can_serve_fresh_attempts_but_not_other_target_source_or_model():

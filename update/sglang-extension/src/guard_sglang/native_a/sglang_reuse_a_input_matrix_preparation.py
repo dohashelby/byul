@@ -69,10 +69,20 @@ class SglangReuseAInputMatrixPlan:
                     or token_fixture.model_alias_sha256!=sha256_hex(self.model.encode())
                     or any(not _hash(getattr(token_fixture,k)) for k in ('scope_sha256','response_sha256','source_receipt_sha256'))
                     or type(token_fixture.token_ids) is not tuple or not 1<=len(token_fixture.token_ids)<=values['max_input_tokens']
-                    or any(type(t) is not int or not 0<=t<2**31 for t in token_fixture.token_ids)):
+                    or any(type(t) is not int or not 0<=t<2**31 for t in token_fixture.token_ids)
+                    or (token_fixture.vocab_size is None)!=(token_fixture.vocab_original_sha256 is None)
+                    or token_fixture.vocab_size is not None and (type(token_fixture.vocab_size) is not int
+                        or not 1<=token_fixture.vocab_size<2**31 or not _hash(token_fixture.vocab_original_sha256))):
                 raise ValueError('SGLANG_INPUT_MATRIX_TOKEN_FIXTURE_UNMATCHED')
         self.cases={str(index)+'-'+phase:(endpoint,format_name,phase)
             for index,(endpoint,format_name) in enumerate(selected) for phase in ('before','after')}
+        self.boundary_cases={}
+        for index,(endpoint,format_name) in enumerate(selected):
+            if (format_name!='token_ids' or token_fixture is None
+                    or format_name not in self.probe['routes'][endpoint]['source_declared_formats']):continue
+            self.boundary_cases[str(index)+'-over-limit']=(endpoint,'length')
+            if token_fixture.vocab_size is not None:
+                self.boundary_cases[str(index)+'-over-vocab']=(endpoint,'vocab')
 
     def manifest(self):
         rows=[]
@@ -84,11 +94,25 @@ class SglangReuseAInputMatrixPlan:
                 normal_length_model_window_verified=False,
                 installed_support_verified=False,gateway_exposure_verified=False,policy_permission_verified=False,
                 preparation_gap=None if ready else ('selected_class_format_not_declared' if not declared else 'own_tokenizer_original_required')))
+        boundary=[]
+        for name,(endpoint,kind) in self.boundary_cases.items():
+            prepared=self.fixture is not None and (kind!='vocab' or self.fixture.vocab_size is not None)
+            body_sha=sha256_hex(canonical_json(self.build_boundary_body(name))) if prepared else None
+            boundary.append(dict(case_id=name,endpoint=endpoint,input_format='token_ids',boundary_kind=kind,
+                input_prepared=prepared,request_body_sha256=body_sha,max_input_tokens=self.values['max_input_tokens'],
+                observed_input_tokens=(self.values['max_input_tokens']+1 if kind=='length' and prepared
+                    else 1 if kind=='vocab' and prepared else None),
+                policy_rejection_codes=list(self.values['rejection_codes']),
+                vocab_size=None if self.fixture is None else self.fixture.vocab_size,
+                vocab_original_sha256=None if self.fixture is None else self.fixture.vocab_original_sha256,
+                preparation_gap=None if prepared else ('own_tokenizer_original_required' if self.fixture is None
+                    else 'vocab_config_original_required')))
         return dict(schema='guard-sglang-owned-input-matrix-plan/1',version=self.scope['version'],
             scope_sha256=self.scope_sha,policy_values_sha256=self.policy_sha,source_probe=deepcopy(self.probe),
             selected_pairs=[endpoint+'|'+format_name for endpoint,format_name in self.selected],
             normal_cases=rows,challenges_planned=list(self.required_challenges),
             challenge_inputs_prepared=False,all_selected_normal_inputs_prepared=all(r['normal_input_prepared'] for r in rows),
+            boundary_cases=boundary,boundary_inputs_prepared=bool(boundary) and all(r['input_prepared'] for r in boundary),
             token_count=None if self.fixture is None else len(self.fixture.token_ids),
             tokenizer_response_sha256=None if self.fixture is None else self.fixture.response_sha256,
             requests_sent=False,token_values_exported=False,source_presence_is_applicability=False,whole_scope_complete=False,
@@ -110,6 +134,41 @@ class SglangReuseAInputMatrixPlan:
             if self.fixture is None:raise ValueError('SGLANG_INPUT_MATRIX_TOKENIZER_ORIGINAL_REQUIRED')
             body['prompt']=list(self.fixture.token_ids)
         return body
+
+    def build_boundary_body(self,case_id):
+        """Build one over-policy token list; never send or infer an engine result."""
+        if type(case_id) is not str or case_id not in self.boundary_cases:
+            raise ValueError('SGLANG_INPUT_MATRIX_BOUNDARY_CASE_INVALID')
+        endpoint,kind=self.boundary_cases[case_id]
+        if self.fixture is None:raise ValueError('SGLANG_INPUT_MATRIX_TOKENIZER_ORIGINAL_REQUIRED')
+        if kind=='length':
+            length=self.values['max_input_tokens']+1
+            base=list(self.fixture.token_ids)
+            tokens=(base*((length+len(base)-1)//len(base)))[:length]
+        elif kind=='vocab':
+            if self.fixture.vocab_size is None:raise ValueError('SGLANG_INPUT_MATRIX_VOCAB_ORIGINAL_REQUIRED')
+            tokens=[self.fixture.vocab_size]
+        else:raise ValueError('SGLANG_INPUT_MATRIX_BOUNDARY_CASE_INVALID')
+        body=dict(model=self.model,max_tokens=1)
+        if endpoint=='POST /v1/completions':body['prompt']=tokens
+        else:raise ValueError('SGLANG_INPUT_MATRIX_BOUNDARY_ROUTE_UNSUPPORTED')
+        return body
+
+    def boundary_request(self,case_id):
+        """Private signer input for one explicit boundary case, not a support grant."""
+        from .sglang_reuse_a_reused_collection import SglangReuseAPrivateFieldRequest
+        if type(case_id) is not str or case_id not in self.boundary_cases:
+            raise ValueError('SGLANG_INPUT_MATRIX_BOUNDARY_CASE_INVALID')
+        endpoint,kind=self.boundary_cases[case_id]
+        route=endpoint.removeprefix('POST ')
+        if route!=self.scope['path']:raise ValueError('SGLANG_INPUT_MATRIX_SEPARATE_ROUTE_COHORT_REQUIRED')
+        body=self.build_boundary_body(case_id)
+        child={**self.scope,'attempt_id':self.scope['attempt_id']+'/boundary/'+case_id}
+        body_sha=sha256_hex(canonical_json(body))
+        binding=sha256_hex(canonical_json(dict(check_id='REQ-09',case_id=case_id,
+            kind='boundary_'+kind,scope_sha256=sha256_hex(canonical_json(child)),policy_values_sha256=self.policy_sha,
+            source_probe_sha256=self.probe['probe_sha256'],method='POST',path=route,request_body_sha256=body_sha)))
+        return SglangReuseAPrivateFieldRequest(case_id,binding,'POST',route,body_sha,body)
 
     def normal_request(self,case_id):
         """Private existing signer input for this exact route/attempt only."""

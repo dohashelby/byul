@@ -12,6 +12,7 @@ from .sglang_reuse_a_options_preparation import _scope
 from .sglang_reuse_a_field_inputs import _alias
 from .sglang_reuse_a_model_preparation import candidate_session,bind_exact_selection
 from .sglang_reuse_a_model_selection_sensor import KEY_FILE
+from .sglang_reuse_a_model_grant_originals import receiving_path_pins
 
 POLICY_TYPES={'allowed_principal_sha256':'str','denied_principal_sha256':'str',
     'selected_model_grants':'list[str]','retired_model_revisions':'list[str]'}
@@ -131,9 +132,14 @@ class SglangReuseAModelInputPlan:
             process_singleton_install_preserved=True,followup_normal_observer_bootstrap_prepared=False,
             configured_retired_revision_count=len(self.retired),retirement_inputs_prepared=False,
             active_other_model_or_alias_remap_prepared=False,source_qualified_registration_before_relay_required=True,
+            receiving_path_source_hashes=receiving_path_pins(self.scope['version']),
+            grant_original_inputs=['environment_original','target_original','gateway_model_inventory_row',
+                'gateway_auth_review_original','receiving_path_source_originals'],
+            grant_original_binding_prepared=False,receiving_path_originals_verified=False,
             actual_principal_verified=False,actual_final_model_verified=False,actual_revision_verified=False,
             requests_sent=False,whole_scope_complete=False,
             gaps=['actual_owned_role_credentials_and_current_issuer_required',
                 'actual_alias_final_worker_model_revision_and_grant_originals_required',
+                'receiving_path_source_originals_and_gateway_auth_review_original_required',
                 'same_process_multicase_model_context_bootstrap_required_for_followup_normal',
                 'retirement_fixture_alias_mapping_and_owned_active_contrast_required'])

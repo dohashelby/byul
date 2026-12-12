@@ -13,8 +13,10 @@ import pytest
 from guard.models import sha256_hex
 from guard_sglang.native_a.sglang_reuse_a_factory import evidence_contract
 from guard_sglang.native_a import sglang_reuse_a_model_selection_sensor as sensor
-from guard_sglang.native_a.sglang_reuse_a_model_collection import SCHEMA
+from guard_sglang.native_a.sglang_reuse_a_model_collection import SCHEMA,project_model_capture
+from guard_sglang.native_a.sglang_reuse_a_model_grant_originals import bind_grant_originals
 from test_native_a_model_selection import fixture,recording
+from test_native_a_model_inputs import grant_args
 from test_native_a_identity_collection import template
 
 
@@ -72,6 +74,31 @@ def test_current_model_wire_reaches_existing_reader_and_factory_parse(version,tm
     capture['files'][0]['context_after']=None
     result=contract['project'](capture)
     assert result['all_current_process_contexts_verified'] is False
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_grant_binding_is_merged_into_capture_projection_without_promoting_identity(version,tmp_path,monkeypatch):
+    _,_,prepared,_,_,_,writer,modules=fixture(tmp_path,monkeypatch,version)
+    modules[sensor.AUTH].decide_request_auth()
+    raw=recording(prepared,writer.events,writer.context)
+    ctx=writer.context;now=time.monotonic_ns()
+    capture=dict(schema=SCHEMA,session=prepared['session'],
+        settings_sha256=prepared['assets']['model-selection-settings.json']['sha256'],action='seal',
+        sealed_marker_verified=True,directory_identity=[1,2,ctx['uid'],stat.S_IFDIR|0o700,0,1,1],
+        reader_context={**ctx,'pid':ctx['pid']+100},started_ns=now,finished_ns=now+1,producer_authenticated=False,
+        files=[dict(name=f"pid-{ctx['pid']}-{ctx['start_ticks']}.jsonl",sha256=sha256_hex(raw),bytes=len(raw),
+            identity=[1,3,ctx['uid'],stat.S_IFREG|0o600,len(raw),1,1],wire_b64=base64.b64encode(raw).decode(),
+            context_before=ctx,context_after=ctx,same_executable_before=True,same_executable_after=True)])
+    binding=bind_grant_originals(**grant_args(version))
+    bound=project_model_capture(capture,prepared=prepared,action='seal',grant_binding=binding)
+    assert bound['grant_binding_sha256']==binding['binding_sha256']
+    assert bound['grant_exact_target_verified'] and bound['grant_fixed_model_revision_alias_mapping_verified']
+    assert bound['grant_approved_gateway_principal_verified'] and not bound['grant_receiving_paths_verified']
+    assert bound['principal_identity_verified'] is bound['final_model_identity_verified'] is False
+    assert 'receiving_path_original_required:sglang.srt.model_executor.model_runner' in bound['gaps']
+    tampered={**binding,'gaps':binding['gaps']+['tampered']}
+    with pytest.raises(ValueError,match='GRANT_BINDING_INVALID'):
+        project_model_capture(capture,prepared=prepared,action='seal',grant_binding=tampered)
 
 
 def test_revision_absent_none_opaque_and_commit_are_not_filled_from_expected_policy():

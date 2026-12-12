@@ -1,7 +1,7 @@
 """Bind the existing REQ-05 grant to a declared paired gateway/model inventory."""
 
 import argparse
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 from guard.collectors.model_mapping import validate_model_mapping
@@ -14,11 +14,28 @@ from tools.mvp_versions import versions
 CHECK = 'REQ-05'
 GRANT = 'selected_model_grants'
 SCHEMA = 'guard-mvp-gateway-model-inventory/1'
+SCHEMA_V2 = 'guard-mvp-gateway-model-inventory/2'
 MAPPING_FIELDS = {'environment_ref', 'target_sha256', 'gateway_policy_sha256', 'principal_sha256', 'served_model_name'}
 FIXTURE = ROOT / 'docs/dev-1/ma8-poc-fixture-contract.json'
 
 
-def materialize(policy, pack, environments, targets, inventory):
+def _relative_path(value):
+    return (type(value) is str and 1 <= len(value) <= 2048 and not value.startswith('/')
+        and '\\' not in value and PurePosixPath(value).as_posix() == value
+        and '..' not in PurePosixPath(value).parts
+        and not any(ord(c) < 32 or ord(c) == 127 or c == ':' for c in value))
+
+
+def _receiving_paths(row):
+    value = row.get('receiving_paths')
+    if (type(value) is not dict or not 1 <= len(value) <= 32
+            or any(not _relative_path(path) or type(digest) is not str
+                   or re.fullmatch('[0-9a-f]{64}', digest) is None for path, digest in value.items())):
+        raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATHS_INVALID')
+    return value
+
+
+def materialize(policy, pack, environments, targets, inventory, *, source_originals=None):
     """Return a sealed policy revision. Input bindings do not authenticate a gateway."""
     rules = approved_rules(policy, pack, CHECK)
     rule = rules[GRANT]
@@ -30,10 +47,18 @@ def materialize(policy, pack, environments, targets, inventory):
         raise ValueError('MVP_MODEL_GRANT_RULE_UNSUPPORTED')
     expected = versions()
     if (type(inventory) is not dict or set(inventory) != {'schema', 'base_policy_ref', 'sides'}
-            or inventory['schema'] != SCHEMA or inventory['base_policy_ref'] != policy.ref().model_dump(mode='json')
+            or inventory['schema'] not in {SCHEMA, SCHEMA_V2}
+            or inventory['base_policy_ref'] != policy.ref().model_dump(mode='json')
             or type(inventory['sides']) is not dict or set(environments) != set(expected)
             or set(targets) != set(expected) or set(inventory['sides']) != set(expected)):
         raise ValueError('MVP_MODEL_GRANT_INVENTORY_INVALID')
+    versioned = inventory['schema'] == SCHEMA_V2
+    row_fields = MAPPING_FIELDS | ({'receiving_paths'} if versioned else set())
+    if versioned:
+        if type(source_originals) is not dict or set(source_originals) != set(expected):
+            raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_REQUIRED')
+    elif source_originals is not None:
+        raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_UNEXPECTED')
     model_ids = {(env.model.id, env.model.revision, env.model.inventory_sha256) for env in environments.values()}
     if len(model_ids) != 1:
         raise ValueError('MVP_MODEL_GRANT_PAIR_MISMATCH')
@@ -59,7 +84,7 @@ def materialize(policy, pack, environments, targets, inventory):
             raise ValueError('MVP_MODEL_GRANT_GATEWAY_ENVIRONMENT_REQUIRED')
         env_ref = env.ref().model_dump(mode='json')
         if (type(target) is not dict or target.get('environment_ref') != env_ref
-                or type(row) is not dict or set(row) != MAPPING_FIELDS or row['environment_ref'] != env_ref
+                or type(row) is not dict or set(row) != row_fields or row['environment_ref'] != env_ref
                 or row['target_sha256'] != sha256_hex(canonical_json(target)) or row['principal_sha256'] != principal
                 or type(row['gateway_policy_sha256']) is not str
                 or not re.fullmatch('[0-9a-f]{64}', row['gateway_policy_sha256'])):
@@ -67,11 +92,21 @@ def materialize(policy, pack, environments, targets, inventory):
         mapping = validate_model_mapping(env, target.get('model_mapping'))
         if row['served_model_name'] != mapping['served_model_name']:
             raise ValueError('MVP_MODEL_GRANT_ALIAS_MISMATCH')
+        if versioned:
+            paths = _receiving_paths(row)
+            actual = source_originals.get(side)
+            if type(actual) is not dict or set(actual) != set(paths):
+                raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_REQUIRED')
+            for path, digest in paths.items():
+                raw = actual[path]
+                if type(raw) is not bytes or sha256_hex(raw) != digest:
+                    raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_BYTES_MISMATCH')
     grant = f'{principal}:{sha256_hex(model.encode())}:{sha256_hex(revision.encode())}'
     return fill_runtime_values(policy, CHECK, {GRANT: [grant]})
 
 
-def prepare(policy_path, environment_paths, target_paths, inventory_path, expected_inventory_sha256, output, *, store=None):
+def prepare(policy_path, environment_paths, target_paths, inventory_path, expected_inventory_sha256, output, *,
+        store=None, source_original_paths=None):
     sources = []
 
     def read(path):
@@ -87,8 +122,24 @@ def prepare(policy_path, environment_paths, target_paths, inventory_path, expect
     inventory_raw = read(inventory_path)
     if sha256_hex(inventory_raw) != expected_inventory_sha256:
         raise ValueError('MVP_MODEL_GRANT_INVENTORY_CHANGED')
+    inventory = strict_json(inventory_raw)
+    actual = None
+    if inventory.get('schema') == SCHEMA_V2:
+        if type(source_original_paths) is not dict or set(source_original_paths) != set(environment_paths):
+            raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_REQUIRED')
+        actual = {}
+        for side, root in source_original_paths.items():
+            row = inventory['sides'].get(side)
+            paths = _receiving_paths(row) if type(row) is dict else None
+            root = Path(root)
+            if paths is None or not root.is_dir():
+                raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_REQUIRED')
+            actual[side] = {path: read(root / path) for path in paths}
+    elif source_original_paths is not None:
+        raise ValueError('MVP_MODEL_GRANT_RECEIVING_PATH_ORIGINALS_UNEXPECTED')
     pack = load_pack(ROOT / 'packs/PACK-BASELINE')
-    bound = materialize(policy, pack, environments, targets, strict_json(inventory_raw))
+    bound = (materialize(policy, pack, environments, targets, inventory) if actual is None
+        else materialize(policy, pack, environments, targets, inventory, source_originals=actual))
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
@@ -111,14 +162,20 @@ def main():
     for side in ('baseline', 'candidate'):
         parser.add_argument(f'--{side}-environment', type=Path, required=True)
         parser.add_argument(f'--{side}-target', type=Path, required=True)
+        parser.add_argument(f'--{side}-source-root', type=Path,
+            help='Read the inventory receiving paths below this actual source root')
     parser.add_argument('--inventory', type=Path, required=True)
     parser.add_argument('--inventory-sha256', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--store', type=Path, help='Append the exact base and new POL to the prepared Guard run store')
     args = parser.parse_args()
+    roots = {side: getattr(args, side + '_source_root') for side in ('baseline', 'candidate')}
+    roots = None if set(roots.values()) == {None} else roots
+    if roots is not None and None in roots.values():
+        parser.error('both --baseline-source-root and --candidate-source-root are required together')
     prepare(args.policy, {'baseline': args.baseline_environment, 'candidate': args.candidate_environment},
             {'baseline': args.baseline_target, 'candidate': args.candidate_target}, args.inventory,
-            args.inventory_sha256, args.output, store=args.store)
+            args.inventory_sha256, args.output, store=args.store, source_original_paths=roots)
 
 
 if __name__ == '__main__':

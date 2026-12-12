@@ -58,6 +58,23 @@ class OwnedTokenFixture:
     response_sha256: str
     source_receipt_sha256: str
     token_ids: tuple = field(repr=False)
+    vocab_size: int | None = None
+    vocab_original_sha256: str | None = None
+
+
+def vocab_boundary_original(raw):
+    """Read only a bounded model-config original; never infer vocab from absence."""
+    if type(raw) is not bytes or not 0 < len(raw) <= 1024**2:
+        raise ValueError('SGLANG_FIELD_VOCAB_ORIGINAL_INVALID')
+    try:
+        doc = strict_json(raw, limit=1024**2)
+    except (ValueError, TypeError):
+        raise ValueError('SGLANG_FIELD_VOCAB_ORIGINAL_INVALID') from None
+    if (type(doc) is not dict or type(doc.get('vocab_size')) is not int
+            or not 1 <= doc['vocab_size'] < 2**31
+            or not ({'model_type', 'architectures'} & set(doc))):
+        raise ValueError('SGLANG_FIELD_VOCAB_ORIGINAL_INVALID')
+    return doc['vocab_size'], sha256_hex(raw)
 
 
 def _fixture_context(scope):
@@ -69,12 +86,14 @@ def _fixture_context(scope):
         if k not in {'attempt_id', 'path', 'window_ns', 'max_selections'}}))
 
 
-def token_fixture_from_original(raw, scope, *, model_alias, receipt, expected_engine_window):
+def token_fixture_from_original(raw, scope, *, model_alias, receipt, expected_engine_window,
+        vocab_original=None):
     """Validate bounded private IDs from that exact own control and receipt.
 
     The original HTTP/source receipt is supplied by Main's protected approved
     transport. This consistency check never authenticates its issuer/channel.
-    No inferred vocab limit or expected model revision is inserted.
+    No inferred vocab limit or expected model revision is inserted; a vocab
+    boundary is available only from the explicit supplied config original.
     """
     request = tokenizer_control_request(scope, model_alias=model_alias)
     keys = {'schema', 'version', 'scope_sha256', 'method', 'path', 'request_body_sha256',
@@ -98,9 +117,13 @@ def token_fixture_from_original(raw, scope, *, model_alias, receipt, expected_en
             or doc['count'] + 1 > expected_engine_window
             or type(doc['max_model_len']) is not int or not expected_engine_window <= doc['max_model_len'] < 2**64):
         raise ValueError('SGLANG_FIELD_TOKENIZER_RESPONSE_INVALID')
+    vocab_size = vocab_sha256 = None
+    if vocab_original is not None:
+        vocab_size, vocab_sha256 = vocab_boundary_original(vocab_original)
     return OwnedTokenFixture(scope['version'], request['scope_sha256'], _fixture_context(scope),
                              sha256_hex(model_alias.encode()), sha256_hex(raw),
-                             receipt['source_receipt_sha256'], tuple(doc['tokens']))
+                             receipt['source_receipt_sha256'], tuple(doc['tokens']),
+                             vocab_size=vocab_size, vocab_original_sha256=vocab_sha256)
 
 
 class FieldInputPlan:

@@ -35,16 +35,33 @@ def _assets(version, session):
     return assets
 
 
+RECEIVING_MODULES = (sensor.AUTH, sensor.SELECTOR, sensor.TOKENIZER, sensor.RUNNER,
+    'sglang.srt.entrypoints.http_server')
+
+
+def receiving_path_pins(version):
+    row = release(version)
+    return {module: {'path': module.replace('.', '/') + '.py',
+        'sha256': row['sources'][module.replace('.', '/') + '.py']['sha256'],
+        'bytes': row['sources'][module.replace('.', '/') + '.py']['size']} for module in RECEIVING_MODULES}
+
+
 def _receipt(version, session, assets, private):
     return {'schema': 'guard-sglang-model-selection-candidate-session/1', 'version': version,
         'profile': sensor.PROFILE, 'session': session, 'source_commit_claim': release(version)['source_commit'],
         'assets': {name: {'bytes': len(raw), 'sha256': sha256_hex(raw)} for name, raw in assets.items()},
         'private_files': private, 'private_file_mode': '0600', 'data_directory_mode': '0700',
         'data_directory': '/guard-lifecycle/data/' + session, 'request_id_prefix': 'byul-req05-',
+        'receiving_path_source_hashes': receiving_path_pins(version),
+        'grant_original_inputs': ['environment_original', 'target_original', 'gateway_model_inventory_row',
+            'gateway_auth_review_original', 'receiving_path_source_originals'],
+        'grant_original_binding_prepared': False, 'receiving_path_originals_verified': False,
         'bootstrap_integrated': False, 'native_producer_registered': False, 'runtime_qualified': False,
         'gpu_execution': False, 'whole_check_complete': False,
         'required_before_execution': ['pre-engine combined installation and owned readonly private key',
             'exact installed auth/selector/assignment/forward source and owned process metadata',
+            'actual environment/target/gateway inventory and Gateway decision originals',
+            'each receiving path original bytes matched to the pinned source hash',
             'explicit principal/model grants and independent credential-bound trials',
             'actual worker request/model lineage and retirement/alias challenge', 'Linux/image/GPU qualification']}
 

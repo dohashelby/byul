@@ -155,13 +155,15 @@ tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo sh -ec "
 WHEEL_NAME=serving_runtime-0.0.0.dev0-py3-none-any.whl
 BYUL_INSTALL_STAGE=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-install.XXXXXXXX')
 scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
-  "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$RELEASE/check_install.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
+  "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$RELEASE/collector_token_mirror.py" \
+  "$RELEASE/check_install.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
 ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
   sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/check_install.py' /opt/byul/ && \
-  sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' /opt/byul/ && \
+  sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/collector_token_mirror.py' /opt/byul/ && \
   rm '$BYUL_INSTALL_STAGE/$WHEEL_NAME' '$BYUL_INSTALL_STAGE/install_collectors.py' \
-     '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/check_install.py' && \
+     '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' \
+     '$BYUL_INSTALL_STAGE/collector_token_mirror.py' '$BYUL_INSTALL_STAGE/check_install.py' && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
@@ -332,7 +334,7 @@ ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
 
 ## 7. 센서 피드와 신원 수집
 
-먼저 현재 센서 Pod 이름을 고정해 최소 RBAC를 렌더·검토·적용하고 4시간짜리 CA 고정 kubeconfig를 발급한다. 수집할 Tetragon 정책 이름은 앞에서 검증한 승인 묶음에서 생성해 적용된 정책과 대조한다. 센서 Pod가 교체되면 새 Pod 이름으로 RBAC를 다시 렌더·적용한다. 고객 namespace의 서비스 계정과 역할만 생성하며 Cilium·Tetragon 설치 자체는 건드리지 않는다.
+먼저 현재 센서 Pod 이름을 고정해 최소 RBAC를 렌더·검토·적용하고 초기 접속용 단기 CA 고정 kubeconfig를 발급한다. 수집할 Tetragon 정책 이름은 앞에서 검증한 승인 묶음에서 생성해 적용된 정책과 대조한다. 센서 Pod가 교체되면 새 Pod 이름으로 RBAC를 다시 렌더·적용한다. 고객 namespace의 서비스 계정과 역할만 생성하며 Cilium·Tetragon 설치 자체는 건드리지 않는다. 수집기 호스트의 인증 파일은 아래 회전 Pod가 갱신한다. kubelet은 Pod에 투영한 ServiceAccount 토큰을 만료 전에 교체하고 회전 Pod는 매 15초마다 새 토큰을 읽어 0600 kubeconfig에 원자적으로 반영한다.
 
 ```sh
 export COLLECTOR_RBAC=/secure/byul-collector-rbac.json
@@ -359,7 +361,7 @@ chmod 0600 "$COLLECTOR_KUBECONFIG"
 KUBECONFIG="$COLLECTOR_KUBECONFIG" kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" auth can-i list pods
 ```
 
-수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12를 수집기 계정이 실제로 실행할 수 있는 권한으로 설치한다. 공용 CLI 실행 파일에는 예를 들어 0755를 사용하고, 부모 디렉터리의 탐색 권한과 수집기 계정의 실행 경로에서 버전 명령이 성공하는지도 확인한다. 수집기 kubeconfig와 토큰 파일은 해당 계정 소유의 0600으로 유지한다. 제품 Gateway UID 10000과 수집기 UID는 분리하고, 수집기만 GID 10010에 쓰기, Gateway는 GID 10010 읽기만 준다. 작업 시간이 토큰 수명에 가까우면 같은 범위로 새 토큰을 발급·재설치하고 예전 파일을 폐기한다.
+수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12를 수집기 계정이 실제로 실행할 수 있는 권한으로 설치한다. 공용 CLI 실행 파일에는 예를 들어 0755를 사용하고, 부모 디렉터리의 탐색 권한과 수집기 계정의 실행 경로에서 버전 명령이 성공하는지도 확인한다. 수집기 kubeconfig와 토큰 파일은 해당 계정 소유의 0600으로 유지한다. 제품 Gateway UID 10000과 수집기 UID는 분리하고, 수집기만 GID 10010에 쓰기, Gateway는 GID 10010 읽기만 준다. 회전 Pod는 이미 승인된 고객 Gateway Python 이미지를 사용하며 전용 호스트 자격 디렉터리만 마운트한다. 읽기 전용 ConfigMap 스크립트와 투영 토큰 외 Kubernetes 자격은 Pod에 주지 않는다.
 
 ```sh
 export COLLECTOR_USER=byul-collector
@@ -379,7 +381,15 @@ test -n "$TRACING_POLICIES"
 export TRACING_POLICIES
 ssh "$GW_NODE_SSH" "getent group 10010 >/dev/null || sudo groupadd -g 10010 byul-observe; id '$COLLECTOR_USER' >/dev/null 2>&1 || sudo useradd -u '$COLLECTOR_UID' -g 10010 -m -s /bin/bash '$COLLECTOR_USER'; sudo usermod -aG 10010 '$COLLECTOR_USER'; sudo chown '$COLLECTOR_USER':10010 '$OBS_ROOT'; sudo chmod 2750 '$OBS_ROOT'"
 ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-collector.kubeconfig' < "$COLLECTOR_KUBECONFIG"
-ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/customer-collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
+ssh "$GW_NODE_SSH" "sudo install -d -o '$COLLECTOR_USER' -g 10010 -m 0700 /etc/byul/collector-credentials && sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/collector-credentials/collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
+export COLLECTOR_ROTATOR=/secure/byul-collector-token-rotator.json
+python3 "$RELEASE/collector_rbac.py" render-rotator --namespace "$BYUL_NAMESPACE" \
+  --node "$GW_NODE" --image "$GW_IMAGE" --uid "$COLLECTOR_UID" --gid 10010 \
+  --host-directory /etc/byul/collector-credentials > "$COLLECTOR_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$COLLECTOR_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" apply -f "$COLLECTOR_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/byul-collector-token-rotator --timeout=180s
+KUBECONFIG="$COLLECTOR_KUBECONFIG" kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" auth can-i list pods
 python3 - "$RELEASE/collector.example.json" /secure/customer-collector.json <<'PY'
 import json, os, sys
 from pathlib import Path
@@ -463,7 +473,8 @@ sudo /opt/byul/runtime/.venv/bin/python /opt/byul/check_install.py --gateway-url
 
 ```sh
 ssh "$GW_NODE_SSH" "sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py remove --config /etc/byul/customer-collector.json"
-ssh "$GW_NODE_SSH" 'sudo rm /etc/byul/customer-collector.kubeconfig /etc/byul/customer-collector.json'
+kubectl --context "$BYUL_CONTEXT" delete -f "$COLLECTOR_ROTATOR"
+ssh "$GW_NODE_SSH" 'sudo rm /etc/byul/collector-credentials/collector.kubeconfig /etc/byul/customer-collector.json && sudo rmdir /etc/byul/collector-credentials'
 kubectl --context "$BYUL_CONTEXT" delete -f "$COLLECTOR_RBAC"
 rm "$COLLECTOR_KUBECONFIG"
 ```

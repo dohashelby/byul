@@ -1,7 +1,7 @@
 {
   "python": "/opt/byul/runtime/.venv/bin/python",
   "runtime_root": "/opt/byul/runtime",
-  "kubeconfig": "/etc/byul/customer-collector.kubeconfig",
+  "kubeconfig": "/etc/byul/collector-credentials/collector.kubeconfig",
   "context": "customer-context",
   "namespace": "byul-serving",
   "engine_selector": "app=serving-engine",

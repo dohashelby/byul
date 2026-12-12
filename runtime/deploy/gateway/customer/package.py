@@ -32,7 +32,7 @@ NONCUSTOMER_TOOLS = {
 }
 ROOT_SOURCES = (
     "INSTALL.md", "render_engine_audit_patch.py",
-    "check_install.py", "collector.example.json", "collector_rbac.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
+    "check_install.py", "collector.example.json", "collector_rbac.py", "collector_token_mirror.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 
 

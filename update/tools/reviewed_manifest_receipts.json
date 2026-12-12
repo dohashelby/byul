@@ -1705,6 +1705,11 @@
       "manifest_sha256": "f140e066935e886b7e4a0768152fa2cf7988d7e50dabead6e8e32d9eec225e2a",
       "reviewed_by": "Codex / main candidate source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-12T19:48:53+09:00"
+    },
+    {
+      "manifest_sha256": "b5fb53d9d3c9954269daab5e14c29f1f33a4efe98f94d72bf47c1e90933ef31b",
+      "reviewed_by": "Codex / PLT-08 and REQ-20 source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-12T22:18:29+09:00"
     }
   ]
 }

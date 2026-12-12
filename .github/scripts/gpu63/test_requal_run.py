@@ -221,8 +221,24 @@ def _step(events, sequence, tag, mode):
     events += [{**common, "phase": "CALL", "entry_qualified_before": True, "fields": {"plan": plan}},
                {**common, "phase": "RETURN", "entry_qualified_after": True,
                 "fields": {**GOOD, "tagged": True, "step_sequence": sequence}}]
-    events.append(_forward(f"f{sequence}", tagged=True, cudagraph_mode=mode, gpu_completion=True, input_refresh=True,
-                           step_sequence=sequence, capturing=False))
+    call = f"f{sequence}"
+    events.append(_forward(call, tagged=True, cudagraph_mode=mode, gpu_completion=True, input_refresh=True,
+                           step_sequence=sequence, capturing=False, pending_output_unconsumed=False))
+    if mode in ("FULL", "PIECEWISE"):
+        # The existing V1 runner returns the replay output and the post-sample bookkeeping
+        # consumes that same object before the next replay.
+        output = f"{sequence:064x}"
+        events += [{"schema": v1.SCHEMA, "point": v1.FORWARD, "process_sha256": "w", "call_sha256": call,
+                    "phase": "RETURN", "entry_qualified_after": True,
+                    "fields": {"tagged": True, "cudagraph_mode": mode, "gpu_completion": True,
+                               "capturing": False, "step_sequence": sequence,
+                               "output_object_sha256": output, "output_sha256": f"{sequence + 1000:064x}"}},
+                   {"schema": v1.SCHEMA, "point": v1.CONSUME, "process_sha256": "w",
+                    "call_sha256": f"c{sequence}", "phase": "CALL", "entry_qualified_before": True,
+                    "fields": {"tagged": True, "step_sequence": sequence,
+                               "output_object_sha256": output, "consumer_object_sha256": output,
+                               "output_object_match": True, "replay_before_output_consumed": False,
+                               "consumed_step_sequence": sequence, "output_intact": True}}]
 
 
 def _graph_events(fixed):
@@ -255,11 +271,31 @@ def test_positive_cases_of_one_good_window():
     events = _graph_events(fixed)
     kernel, graph = rq.v1_projections(fixed, events, SECRET, "FULL_AND_PIECEWISE")
     cases = rq.v1_cases(fixed, kernel, graph, events, "FULL_AND_PIECEWISE")
-    # The graph projection never reaches full scope (replay output consumption is outside its points),
-    # but every declared case of the qualification is observed.
+    # The good window observes every declared graph point, including replay output consumption.
     assert all(cases.values()), (cases, kernel, graph)
     # Without the configured mode nothing is projected.
     assert not any(rq.v1_cases(fixed, *rq.v1_projections(fixed, events, SECRET, None), events, None).values())
+
+
+def test_positive_cases_reject_an_unconsumed_replay_or_a_different_consumer_object():
+    fixed = rq.cases()
+    events = _graph_events(fixed)
+    long_sequence = max(row["fields"]["step_sequence"] for row in events
+                        if row.get("point") == v1.CONSUME)
+    unconsumed = [row for row in events
+                  if not (row.get("schema") == v1.SCHEMA and row.get("point") == v1.CONSUME
+                          and row["fields"].get("step_sequence") == long_sequence)]
+    kernel, graph = rq.v1_projections(fixed, unconsumed, SECRET, "FULL_AND_PIECEWISE")
+    assert "graph_output_consumption_unobserved" in graph["missing"]
+    assert rq.v1_cases(fixed, kernel, graph, unconsumed, "FULL_AND_PIECEWISE")["graph_replay_observed"] is False
+
+    changed = deepcopy(events)
+    consume = next(row for row in changed if row.get("point") == v1.CONSUME)
+    consume["fields"]["output_object_sha256"] = "f" * 64
+    kernel, graph = rq.v1_projections(fixed, changed, SECRET, "FULL_AND_PIECEWISE")
+    assert "graph_output_consumption_object_changed" in graph["missing"]
+    assert graph["violations"] == []
+    assert rq.v1_cases(fixed, kernel, graph, changed, "FULL_AND_PIECEWISE")["graph_replay_observed"] is False
 
 
 def test_positive_cases_fail_on_a_missing_join_or_an_accepted_challenge():

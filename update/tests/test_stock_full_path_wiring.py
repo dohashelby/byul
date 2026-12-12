@@ -131,10 +131,18 @@ def _v1_rows(digests):
                  'fields': {**GOOD, 'tagged': True, 'step_sequence': sequence}}]
 
     def forward(call, mode, sequence):
-        return [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
+        rows = [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
                  'phase': 'CALL', 'entry_qualified_before': True,
-                 'fields': {'tagged': True, 'cudagraph_mode': mode, 'gpu_completion': True, 'input_refresh': True,
-                            'step_sequence': sequence}}]
+                 'fields': {'tagged': True, 'cudagraph_mode': mode, 'gpu_completion': True,
+                            'input_refresh': True, 'step_sequence': sequence,
+                            'pending_output_unconsumed': False}}]
+        if mode != 'NONE':
+            rows.append({'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
+                         'phase': 'RETURN', 'entry_qualified_after': True,
+                         'fields': {'tagged': True, 'cudagraph_mode': mode, 'gpu_completion': True,
+                                    'capturing': False, 'step_sequence': sequence,
+                                    'output_object_sha256': 'c' * 64, 'output_sha256': 'd' * 64}})
+        return rows
     return (prepare('p1', digests['a'], 1) + forward('f1', 'PIECEWISE', 1)
             + prepare('p2', digests['b'], 2) + forward('f2', 'NONE', 2))
 

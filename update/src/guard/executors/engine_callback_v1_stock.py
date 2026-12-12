@@ -29,7 +29,8 @@ REQ-19 kernel/shape fixing needs observed tagged steps, the length-boundary step
 case sent and both sides of the capture boundary observed, the reference-output comparison
 needs the recomputation read; REQ-20 capture baseline needs a checked replay, the "other
 input, same buffer" step needs two cases on checked replays, and the consecutive replay /
-output-consumption order is outside the declared V1 points, so it is never attempted here.
+output-consumption order step needs the post-sample consumer to receive each replay output
+before the next replay.
 """
 from __future__ import annotations
 
@@ -103,7 +104,8 @@ def attempted_steps(check, result, trials, cases):
                  observed and 'kernel_output_unread' not in missing and 'kernel_terminal_unobserved' not in missing]
     else:
         replayed = sent and result.get('replays_checked', 0) > 0
-        flags = [replayed, replayed and len(result.get('covered_cases') or ()) >= 2, False]
+        consumed = replayed and result.get('output_consumption_verified') is True
+        flags = [replayed, replayed and len(result.get('covered_cases') or ()) >= 2, consumed]
     steps = list(check.challenge_steps)
     flags = (flags + [False] * len(steps))[:len(steps)]
     return [{'step': step, 'attempted': flag} for step, flag in zip(steps, flags)]

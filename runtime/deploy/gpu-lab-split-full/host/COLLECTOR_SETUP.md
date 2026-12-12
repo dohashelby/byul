@@ -45,34 +45,36 @@
 
 3. **(가) 설치 전 — RBAC·제한 토큰:** 기존 **제어 노드에서만** 관리자 kubeconfig로 현재 Ready 노드의 Tetragon Pod 이름과 `hubble-relay` Service selector의 Pod 이름을 조회한다. 설치기는 `deploy/gpu-lab-split-full/host/collector_install.py`의 디렉터리 깊이를 유지한 제어 노드의 보호된 임시 경로에 두며, 관리자 kubeconfig 자체는 옮기지 않는다. 같은 노드에서 `render-rbac --tetragon-pod <현재 이름> --relay-pod <현재 이름>`을 반복 옵션으로 렌더해 7개 객체와 `resourceNames`를 검토·적용한다. `ClusterRole` 한 개의 `tracingpoliciesnamespaced list`·`nodes list`를 별도 대조한다. 이어 `issue --issuer-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin --output <보호경로/collector.kubeconfig>`로 제한 토큰을 발급한다. 발급에는 기존 관리자 컨텍스트를 사용하며 제한 kubeconfig에는 수집기 컨텍스트를 만든다. 실제 만료가 3시간 이상 남아야 한다. `--duration=4h`는 요청값이다. [TokenRequest 설명](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
 
-4. **(가) 설치 — 제한 kubeconfig만 전달:** 통제 워커의 root 전용 staging 경로에 위 제한 kubeconfig만 전송한다. 토큰 값은 인자·표준 출력·원장에 넣지 않는다. 관리자/발급 계정 kubeconfig는 전송하지 않는다. 두 수집 계정 소유 0600 사본은 설치 스크립트가 `/etc/byul` 아래에 만든다.
+4. **(가) 설치 — 제한 kubeconfig만 전달:** 통제 워커의 root 전용 staging 경로에 위 제한 kubeconfig만 전송한다. 토큰 값은 인자·표준 출력·원장에 넣지 않는다. 관리자 kubeconfig는 전송하지 않는다. 회전 Pod 적용에 필요한 별도 단기 설치 자격은 이 namespace의 ConfigMap·Deployment 생성·변경·조회와 Deployment 대기 권한에만 한정해 root 전용 경로에 둔다. 설치 뒤 폐기한다. 두 수집 계정 소유 0600 사본은 `/etc/byul`의 각각 전용 디렉터리 아래에 만든다. 회전 Pod는 고정 digest 고객 Gateway Python 이미지를 사용한다.
 
    ```bash
    ssh <통제_워커_SSH> 'sudo install -d -o root -g root -m 0700 /run/byul-collector'
    ssh <통제_워커_SSH> 'sudo sh -c "umask 077; cat > /run/byul-collector/collector.kubeconfig"' < /보호경로/collector.kubeconfig
    ssh <통제_워커_SSH> 'sudo stat -c "%U:%G %a" /run/byul-collector/collector.kubeconfig'
-   ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install --source-kubeconfig /run/byul-collector/collector.kubeconfig --setup-only'
+   ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install --source-kubeconfig /run/byul-collector/collector.kubeconfig --rotator-operator-kubeconfig /run/byul-collector/scoped-installer.kubeconfig --rotator-node <통제_노드_이름> --rotator-image <고정_고객_Gateway_이미지_digest> --setup-only'
    ssh <통제_워커_SSH> 'sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py check-host'
    ```
 
-   `check-host`는 설치된 두 제한 토큰의 실제 만료까지 **각 3시간 이상** 남았는지, 네 서비스 active, 설치된 Tetragon 유닛의 `--engine-process-events`, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 한 화면에 출력한다. 토큰 값은 출력하지 않는다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·제한 자격을 유지하고 제어 노드·통제 워커만 stop한다.
+   `check-host`는 두 토큰의 실제 만료까지 **각 120초 이상** 남았는지, 두 회전 Deployment Ready, 네 서비스 active, 설치된 Tetragon 유닛의 `--engine-process-events`, heartbeat·JSONL 경로와 권한, 에이전트의 읽기 성공·쓰기 거부, 상태·대상·식별 파일 신선도를 확인한다. kubelet은 Pod별 투영 토큰을 만료 전에 교체하고 두 Pod가 각각 소유 UID의 0600 kubeconfig에 반영한다. 토큰 값은 출력하지 않는다. 설치 직후 사건이 아직 없으면 정상 관측 뒤 반복한다. (가) 종료에는 유닛·RBAC·회전 Pod를 유지한다.
 
-5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커만 기동해 `check-host`에서 두 설치 토큰의 실제 남은 수명을 확인한다. 이번 116분 창에는 최소 3시간을 요구해 약 64분 여유를 둔다. 부족하면 제어 노드의 기존 발급 절차로 새 제한 토큰을 발급하고 `install --setup-only`를 다시 실행한 뒤 `check-host`를 재검증한다. 오래된 제한 자격은 보호 경로에서 지운다. 4시간 요청값은 API 서버가 줄일 수 있으므로 발급·설치·중간 게이트에서 실제 `exp`를 읽는다. 3시간을 넘는 장기 회차는 만료 전에 같은 범위의 토큰을 재발급·재설치하고 그때 생긴 관측 공백을 원장에 남긴다. 그다음 W1을 기동한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
+5. **(나) 주입 전 — Gateway 세션 결합:** 별도 승인을 받은 뒤 제어 노드·통제 워커만 기동해 `check-host`에서 두 설치 토큰의 실제 남은 수명이 각각 120초 이상이고 두 회전 Pod가 Ready인지 확인한다. 부족하면 kubelet 투영 토큰·회전 Pod 경고와 재시도를 조사하고, 복구된 새 토큰으로 수집 신선도를 확인한다. 회전이 되지 않은 상태로 장시간 시험을 진행하지 않는다. 그다음 W1을 기동한다. Gateway의 `--environment`·`--observation-environment`와 `--run-id`·`--observation-run-id` 일치를 확인하고 인증된 `/api/status`의 세션 ID와 실제 Gateway Pod를 기록한다. 정상 요청 200의 직접 전달 Pod UID·generation을 대조한다. 다음 `install` 재실행은 식별 유닛을 현재 세션에 묶고 전체 주입 전 게이트를 실행한다.
 
    ```bash
    sudo python3 /opt/byul/runtime/deploy/gpu-lab-split-full/host/collector_install.py install \
      --source-kubeconfig /run/byul-collector/collector.kubeconfig \
+     --rotator-operator-kubeconfig /run/byul-collector/scoped-installer.kubeconfig \
+     --rotator-node <통제_노드_이름> --rotator-image <고정_고객_Gateway_이미지_digest> \
      --gateway-pod <현재_Gateway_Pod> --gateway-session <현재_세션_ID> \
      --gateway-url http://localhost:8080 --token-file /보호경로/operator.token \
      --environment aws-lab --run-id <현재_run_id> --started-at <회차_시작_RFC3339>
    ```
 
-Tetragon 유닛 하나가 두 구독을 같은 피드에 기록한다. 기존 정책 이름 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod에서 나온 `process_exec`·`process_exit`를 수집한다. Hubble feed는 `--hubble-only`·`--include-forwarded`를 사용한다. `/etc/byul/observation.kubeconfig`는 `ubuntu`, `/etc/byul/status.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
+Tetragon 유닛 하나가 두 구독을 같은 피드에 기록한다. 기존 정책 이름 구독과 별도로 `serving-lab`의 `app=serving-engine` Pod에서 나온 `process_exec`·`process_exit`를 수집한다. Hubble feed는 `--hubble-only`·`--include-forwarded`를 사용한다. `/etc/byul/observation-credential/collector.kubeconfig`는 `ubuntu`, `/etc/byul/status-credential/collector.kubeconfig`는 `runtime-agent`가 각각 0600으로 소유한다. 각 디렉터리는 해당 계정 소유 0700이며 `/etc/byul`은 traverse 전용 0711이다. 원래 유닛 파일은 첫 설치 때만 `/etc/byul/unit-backup`에 저장한다. 주입 회차의 재실행은 그 원본을 덮어쓰지 않는다.
 실제 설치는 대상 이름공간의 승인된 health 정책 이름 계열을 조회한다. `runtime-tg-health-01` 또는 해당 `-sentinel-vN` 중 활성 이름 한 개를 식별해 stream에 넣는다. 정책 교체를 마친 뒤 설치를 다시 실행하면 새 참조로 갱신한다. 이름이 없거나 두 개 이상이면 유닛 교체 전 중지한다.
 
 Gateway를 재시작하거나 재배포했을 때 수동 Pod·세션 인자 대신 `--discover-gateway-kubeconfig`에 현재 Gateway Pod 포워딩 권한이 있는 기존 운영 kubeconfig를 지정할 수 있다. Ready Gateway 단일 Pod로 직접 루프백 포워딩을 열어 세션을 읽고, 수집 전후 Pod UID와 재시작 횟수를 대조한다. 읽다가 Gateway가 재시작되면 다시 실행한다. 기존 수집기 RBAC는 그대로 사용한다.
 
-`COLLECTOR_CREDENTIAL_EXPIRED`는 제한 수집 자격 만료를 뜻한다. 기존 발급 범위에서 새 제한 토큰을 발급하고 설치한 뒤, 두 설치 자격의 유효 기간과 수집 상태를 다시 대조한다.
+`COLLECTOR_CREDENTIAL_EXPIRED`는 제한 수집 자격 만료를 뜻한다. 회전 Pod·kubelet의 갱신 실패를 먼저 고치고 두 설치 자격의 유효 기간과 수집 상태를 다시 대조한다. 발급 단계의 4시간 토큰은 초기 접속용이며 장시간 운영 자격으로 사용하지 않는다.
 
 ## (나) 주입 전 한 화면 게이트
 

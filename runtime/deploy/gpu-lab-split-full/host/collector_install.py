@@ -42,8 +42,8 @@ HEALTH_POLICY = re.compile(r"runtime-tg-health-01(?:-sentinel-v[1-9][0-9]*)?")
 DEFAULT_HEALTH_POLICY = "runtime-tg-health-01-sentinel-v2"
 OBS = Path("/srv/serving/observation")
 ETC = Path("/etc/byul")
-OBS_CONFIG = ETC / "observation.kubeconfig"
-STATUS_CONFIG = ETC / "status.kubeconfig"
+OBS_CONFIG = ETC / "observation-credential/collector.kubeconfig"
+STATUS_CONFIG = ETC / "status-credential/collector.kubeconfig"
 STATE = ETC / "collector-install-state.json"
 USER_UNITS = {
     "byul-observation-feed.service": RUNTIME / "deploy/gpu-lab/host/byul-observation-feed.service",
@@ -244,6 +244,8 @@ def rbac(tetragon_pods: list[str], relay_pods: list[str]) -> dict:
             resource("Role", SA, NAMESPACE, rules=[
                 rule("", ["pods"], ["get", "list"]),
                 rule("", ["pods/log"], ["get"]),
+                rule("apps", ["deployments"], ["get"],
+                     ["byul-observation-token-rotator", "byul-status-token-rotator"]),
             ]),
             binding(SA, NAMESPACE, "Role"),
             resource("Role", SA, "kube-system", rules=[
@@ -264,6 +266,44 @@ def rbac(tetragon_pods: list[str], relay_pods: list[str]) -> dict:
     }
 
 
+def host_rotator_manifest(node: str, image: str, observation_uid: int,
+                          observation_gid: int, status_uid: int, status_gid: int) -> dict:
+    tool = RUNTIME / 'deploy/gateway/customer/collector_rbac.py'
+    items = []
+    for name, directory, uid, gid in (
+        ('byul-observation-token-rotator', OBS_CONFIG.parent, observation_uid, observation_gid),
+        ('byul-status-token-rotator', STATUS_CONFIG.parent, status_uid, status_gid),
+    ):
+        raw = subprocess.check_output([
+            sys.executable, str(tool), 'render-rotator', '--name', name,
+            '--namespace', NAMESPACE, '--service-account', SA,
+            '--node', node, '--image', image, '--uid', str(uid), '--gid', str(gid),
+            '--host-directory', str(directory),
+        ], text=True, timeout=30)
+        items.extend(json.loads(raw)['items'])
+    return {'apiVersion': 'v1', 'kind': 'List', 'items': items}
+
+
+def apply_rotators(operator: Path, source: Path, manifest: dict) -> None:
+    info = operator.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise PermissionError('rotator installer credential must be a root-owned 0600 regular file')
+    no_admin(operator)
+    def cluster(path: Path, *, source_context: bool) -> tuple[str, str]:
+        options = ['--context', CONTEXT] if source_context else []
+        raw = json.loads(run('kubectl', '--kubeconfig', str(path), *options,
+                             'config', 'view', '--raw', '--flatten', '--minify', '-o', 'json'))
+        row = raw['clusters'][0]['cluster']
+        return row['server'], row['certificate-authority-data']
+    if cluster(operator, source_context=False) != cluster(source, source_context=True):
+        raise ValueError('rotator operator and scoped collector kubeconfigs target different clusters')
+    run('kubectl', '--kubeconfig', str(operator), 'apply', '-f', '-',
+        input_text=json.dumps(manifest))
+    for name in ('byul-observation-token-rotator', 'byul-status-token-rotator'):
+        run('kubectl', '--kubeconfig', str(operator), '-n', NAMESPACE,
+            'rollout', 'status', 'deployment/' + name, '--timeout=180s')
+
+
 def token_expiry(token: str) -> datetime:
     try:
         body = token.split(".")[1]
@@ -273,7 +313,7 @@ def token_expiry(token: str) -> datetime:
         raise ValueError("issued token has no verifiable expiration") from error
 
 
-def installed_token_lifetime(path: Path, *, minimum_seconds: int = 3 * 3600) -> tuple[bool, str]:
+def installed_token_lifetime(path: Path, *, minimum_seconds: int = 120) -> tuple[bool, str]:
     """Check the installed collector token without disclosing its contents."""
     try:
         users = json.loads(read_checked_file(path, max_bytes=256 * 1024, private=True))["users"]
@@ -301,6 +341,19 @@ def write_private(path: Path, content: bytes, uid: int, gid: int) -> None:
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def credential_directory(path: Path, uid: int, gid: int) -> None:
+    parent = path.parent
+    if parent.is_symlink():
+        raise PermissionError('credential directory must not be a symlink')
+    if not parent.exists():
+        parent.mkdir(mode=0o700)
+        os.chown(parent, uid, gid)
+    info = parent.stat()
+    if not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid) != (uid, gid):
+        raise PermissionError('credential directory owner mismatch')
+    parent.chmod(0o700)
 
 
 def issue(args: argparse.Namespace) -> None:
@@ -439,6 +492,8 @@ def check_permissions(path: Path) -> None:
         allowed("get", "pods", namespace)
         allowed("list", "pods", namespace)
     allowed("get", "pods/log", NAMESPACE)
+    for name in ('byul-observation-token-rotator', 'byul-status-token-rotator'):
+        allowed('get', 'deployments.apps', NAMESPACE, name)
     allowed("list", "tracingpoliciesnamespaced.cilium.io")
     allowed("list", "nodes")
     allowed("get", "services", "kube-system", "hubble-relay")
@@ -566,8 +621,13 @@ def install(args: argparse.Namespace) -> None:
     os.chmod(ETC, 0o711)  # traverse only; each collector file remains 0600
     STATE.write_text(json.dumps({"schema": "byul-host-collector-install/1", "gateway_pod": args.gateway_pod, "gateway_session": args.gateway_session, "prior_linger": prior_linger}) + "\n")
     os.chmod(STATE, 0o600)
+    credential_directory(OBS_CONFIG, ubuntu.pw_uid, ubuntu.pw_gid)
+    credential_directory(STATUS_CONFIG, agent.pw_uid, agent.pw_gid)
     write_private(OBS_CONFIG, args.source_kubeconfig.read_bytes(), ubuntu.pw_uid, ubuntu.pw_gid)
     write_private(STATUS_CONFIG, args.source_kubeconfig.read_bytes(), agent.pw_uid, agent.pw_gid)
+    manifest = host_rotator_manifest(args.rotator_node, args.rotator_image,
+                                     ubuntu.pw_uid, ubuntu.pw_gid, agent.pw_uid, agent.pw_gid)
+    apply_rotators(args.rotator_operator_kubeconfig, args.source_kubeconfig, manifest)
     home = Path(ubuntu.pw_dir) / ".config/systemd/user"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chown(home, ubuntu.pw_uid, ubuntu.pw_gid)
@@ -758,6 +818,16 @@ def check(args: argparse.Namespace, *, host_only: bool = False) -> None:
     for path in (OBS_CONFIG, STATUS_CONFIG):
         okay, detail = installed_token_lifetime(path)
         rows.append((path.name + " token lifetime", okay, detail))
+    for name, path in (("byul-observation-token-rotator", OBS_CONFIG),
+                       ("byul-status-token-rotator", STATUS_CONFIG)):
+        try:
+            deployment = json.loads(kubectl(path, '-n', NAMESPACE, 'get', 'deployment', name, '-o', 'json'))
+            desired = deployment['spec'].get('replicas', 1)
+            ready = deployment.get('status', {}).get('readyReplicas', 0)
+            okay = desired == ready == 1
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            okay, ready = False, 0
+        rows.append((name + ' ready', okay, f'ready={ready}/1'))
     namespace = getattr(args, "engine_process_namespace", NAMESPACE)
     label = getattr(args, "engine_process_label", ENGINE_LABEL)
     label_key, _, label_value = label.partition("=")
@@ -903,6 +973,10 @@ def main() -> None:
         item.add_argument("--operator-exec-evidence", type=Path, help="17-4 overlap.json with operator pod_uid and exec interval")
         if name == "install":
             item.add_argument("--source-kubeconfig", type=Path, required=True)
+            item.add_argument('--rotator-node', required=True, help='current Kubernetes name of this control node')
+            item.add_argument('--rotator-image', required=True, help='pinned customer Python image digest')
+            item.add_argument('--rotator-operator-kubeconfig', type=Path, required=True,
+                              help='operator credential used only to apply and wait for the two rotator Pods')
             item.add_argument("--discover-gateway-kubeconfig", type=Path,
                               help="existing operator kubeconfig with permission to forward the current Gateway Pod")
             item.add_argument("--discover-gateway-context", default=CONTEXT,

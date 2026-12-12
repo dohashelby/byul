@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import stat
 from pathlib import Path
 import tarfile
 import tempfile
@@ -22,6 +23,37 @@ spec.loader.exec_module(collector)
 
 
 class CollectorBootstrapTests(unittest.TestCase):
+    def test_host_rotators_keep_credentials_separate_and_projected(self):
+        image = 'customer/gateway@sha256:' + 'a' * 64
+        manifest = collector.host_rotator_manifest('control.example', image, 10011, 10010, 10012, 10010)
+        deployments = [item for item in manifest['items'] if item['kind'] == 'Deployment']
+        self.assertEqual(len(deployments), 2)
+        paths = set()
+        for deployment in deployments:
+            pod = deployment['spec']['template']['spec']
+            self.assertEqual(pod['serviceAccountName'], collector.SA)
+            self.assertFalse(pod['automountServiceAccountToken'])
+            paths.add(next(volume['hostPath']['path'] for volume in pod['volumes'] if 'hostPath' in volume))
+        self.assertEqual(paths, {'/etc/byul/observation-credential', '/etc/byul/status-credential'})
+
+    def test_rotator_apply_rejects_wrong_cluster_before_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            operator = Path(folder) / 'scoped.kubeconfig'
+            operator.write_text('{}')
+            operator.chmod(0o600)
+            writes = []
+            def view(*args, input_text=None):
+                if input_text is not None:
+                    writes.append(input_text)
+                endpoint = 'https://operator.invalid' if str(operator) in args else 'https://collector.invalid'
+                return json.dumps({'clusters': [{'cluster': {'server': endpoint,
+                                                              'certificate-authority-data': 'fixture'}}]})
+            with patch.object(Path, 'lstat', return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0)), \
+                 patch.object(collector, 'no_admin'), patch.object(collector, 'run', side_effect=view):
+                with self.assertRaisesRegex(ValueError, 'different clusters'):
+                    collector.apply_rotators(operator, Path(folder) / 'collector.kubeconfig', {'items': []})
+            self.assertEqual(writes, [])
+
     def test_install_checks_evidence_token_before_collector_changes(self):
         args = SimpleNamespace(
             setup_only=False, gateway_pod="gateway", gateway_session="a" * 32,
@@ -231,11 +263,11 @@ class CollectorBootstrapTests(unittest.TestCase):
     def test_setup_unit_has_no_gateway_session_binding(self):
         identity = collector.render_unit("byul-tetragon-identities.service", None, None)
         self.assertNotIn("--clock-gateway-pod", identity)
-        self.assertIn("KUBECONFIG=/etc/byul/observation.kubeconfig", identity)
+        self.assertIn("KUBECONFIG=/etc/byul/observation-credential/collector.kubeconfig", identity)
 
     def test_setup_gate_fails_without_heartbeats_before_gateway_access(self):
         with tempfile.TemporaryDirectory() as folder:
-            with patch.object(collector, "OBS", Path(folder)), patch.object(collector, "OBS_CONFIG", Path(folder) / "observation.kubeconfig"), patch.object(collector, "STATUS_CONFIG", Path(folder) / "status.kubeconfig"), patch.object(collector, "fresh", return_value=(False, "missing")), patch.object(collector.time, "monotonic", side_effect=[0, 31, 31]), patch.object(collector.subprocess, "run", return_value=SimpleNamespace(returncode=1)), patch.object(collector.os, "geteuid", return_value=1), patch.object(collector, "api", side_effect=AssertionError("Gateway was accessed")):
+            with patch.object(collector, "OBS", Path(folder)), patch.object(collector, "OBS_CONFIG", Path(folder) / "observation.kubeconfig"), patch.object(collector, "STATUS_CONFIG", Path(folder) / "status.kubeconfig"), patch.object(collector, "fresh", return_value=(False, "missing")), patch.object(collector.time, "monotonic", side_effect=[0, 31, 31]), patch.object(collector.subprocess, "run", return_value=SimpleNamespace(returncode=1)), patch.object(collector, "kubectl", side_effect=RuntimeError("unavailable")), patch.object(collector.os, "geteuid", return_value=1), patch.object(collector, "api", side_effect=AssertionError("Gateway was accessed")):
                 with self.assertRaisesRegex(RuntimeError, "collector setup gate failed"):
                     collector.check(SimpleNamespace(), host_only=True)
 
@@ -319,7 +351,7 @@ class CollectorBootstrapTests(unittest.TestCase):
         identity = collector.render_unit("byul-tetragon-identities.service", "gateway-a", session)
         stream = collector.render_unit("byul-tetragon-stream.service", "gateway-a", session)
         for unit in (feed, identity, stream):
-            self.assertIn("KUBECONFIG=/etc/byul/observation.kubeconfig", unit)
+            self.assertIn("KUBECONFIG=/etc/byul/observation-credential/collector.kubeconfig", unit)
         self.assertIn("--kube-context byul-runtime-e1", feed)
         self.assertIn("--context byul-runtime-e1", identity)
         self.assertIn("--context byul-runtime-e1", stream)

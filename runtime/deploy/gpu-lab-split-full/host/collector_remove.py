@@ -68,6 +68,10 @@ def host(dry_run: bool) -> None:
 
 def rbac(config: Path, dry_run: bool, allow_control_node_admin: bool = False) -> None:
     operations = [
+        ("deployment", "byul-observation-token-rotator", "serving-lab"),
+        ("deployment", "byul-status-token-rotator", "serving-lab"),
+        ("configmap", "byul-observation-token-rotator", "serving-lab"),
+        ("configmap", "byul-status-token-rotator", "serving-lab"),
         ("clusterrolebinding", SA + "-policy-scope", None),
         ("clusterrole", SA + "-policy-scope", None),
         ("rolebinding", SA, "kube-system"),
@@ -89,7 +93,7 @@ def rbac(config: Path, dry_run: bool, allow_control_node_admin: bool = False) ->
         if namespace:
             command += ["-n", namespace]
         run(*command, "delete", kind, name, "--ignore-not-found=true")
-    print("exact collector RBAC and ServiceAccount removed")
+    print("exact collector rotators, RBAC and ServiceAccount removed")
 
 
 def main() -> None:

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Render exact customer collector RBAC, or issue its short-lived kubeconfig.
+"""Render scoped collector RBAC/rotator, or issue a bootstrap kubeconfig.
 
 The renderer does not apply permissions. The operator reviews and applies the
-JSON List. The token command writes a private CA-pinned credential without
-printing the token.
+JSON List. The bootstrap token is replaced by kubelet-projected tokens before
+the host collectors start. No token is printed.
 """
 
 import argparse
@@ -15,6 +15,9 @@ from pathlib import Path
 import re
 import subprocess
 import time
+
+
+ROTATOR_NAME = 'byul-collector-token-rotator'
 
 
 NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\Z")
@@ -97,6 +100,69 @@ def relay_binding(args):
 
 def render_relay(args):
     print(json.dumps(relay_binding(args), indent=2))
+
+
+def render_rotator(args):
+    """A projected token rotates in the Pod; the mirror updates a scoped host file."""
+    namespace, sa, name = checked(args.namespace), checked(args.service_account), checked(args.name)
+    if not name.startswith('byul-'):
+        raise ValueError('rotator name must belong to BYUL')
+    node = args.node
+    if len(node) > 253 or any(not NAME.fullmatch(label) for label in node.split('.')):
+        raise ValueError('invalid Kubernetes node name')
+    if args.uid <= 0 or args.gid <= 0:
+        raise ValueError('rotator requires the existing non-root collector UID and GID')
+    if not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', args.image):
+        raise ValueError('rotator requires a pinned customer Python image')
+    directory = args.host_directory
+    if (not directory.is_absolute() or '..' in directory.parts or
+        str(directory) not in ('/etc/byul/collector-credentials',
+                               '/etc/byul/observation-credential',
+                               '/etc/byul/status-credential')):
+        raise ValueError('rotator host directory must be the dedicated credential directory')
+    source = Path(__file__).with_name('collector_token_mirror.py').read_text(encoding='utf-8')
+    config = {'apiVersion': 'v1', 'kind': 'ConfigMap',
+              'metadata': {'name': name, 'namespace': namespace},
+              'data': {'collector_token_mirror.py': source}}
+    deployment = {'apiVersion': 'apps/v1', 'kind': 'Deployment',
+                  'metadata': {'name': name, 'namespace': namespace},
+                  'spec': {'replicas': 1, 'strategy': {'type': 'Recreate'},
+                           'selector': {'matchLabels': {'app': name}},
+                           'template': {'metadata': {'labels': {'app': name}},
+                                        'spec': {'serviceAccountName': sa,
+                                                 'automountServiceAccountToken': False,
+                                                 'nodeSelector': {'kubernetes.io/hostname': node},
+                                                 'securityContext': {'runAsUser': args.uid,
+                                                                     'runAsGroup': args.gid,
+                                                                     'runAsNonRoot': True,
+                                                                     'seccompProfile': {'type': 'RuntimeDefault'}},
+                                                 'containers': [{
+                                                     'name': 'mirror', 'image': args.image,
+                                                     'imagePullPolicy': 'IfNotPresent',
+                                                     'command': ['python', '/opt/byul/token/collector_token_mirror.py', 'run',
+                                                                 '--projected', '/var/run/byul-token/token',
+                                                                 '--kubeconfig', '/credential/collector.kubeconfig'],
+                                                     'securityContext': {'allowPrivilegeEscalation': False,
+                                                                         'readOnlyRootFilesystem': True,
+                                                                         'capabilities': {'drop': ['ALL']}},
+                                                     'readinessProbe': {'exec': {'command': [
+                                                         'python', '/opt/byul/token/collector_token_mirror.py', 'check',
+                                                         '--projected', '/var/run/byul-token/token',
+                                                         '--kubeconfig', '/credential/collector.kubeconfig']},
+                                                         'periodSeconds': 15},
+                                                     'volumeMounts': [
+                                                         {'name': 'projected-token', 'mountPath': '/var/run/byul-token', 'readOnly': True},
+                                                         {'name': 'credential', 'mountPath': '/credential'},
+                                                         {'name': 'script', 'mountPath': '/opt/byul/token', 'readOnly': True}],
+                                                 }],
+                                                 'volumes': [
+                                                     {'name': 'projected-token', 'projected': {'defaultMode': 384, 'sources': [
+                                                         {'serviceAccountToken': {'path': 'token', 'expirationSeconds': args.expiration_seconds}}]}},
+                                                     {'name': 'credential', 'hostPath': {'path': str(directory), 'type': 'Directory'}},
+                                                     {'name': 'script', 'configMap': {'name': name, 'defaultMode': 292}}]}}}}
+    if not 600 <= args.expiration_seconds <= 3600:
+        raise ValueError('projected token expiration must be 600-3600 seconds')
+    print(json.dumps({'apiVersion': 'v1', 'kind': 'List', 'items': [config, deployment]}, indent=2))
 
 
 def read_kubernetes(parts, *, check=True, deadline=None):
@@ -183,13 +249,24 @@ def main():
     relay.add_argument("--namespace", required=True)
     relay.add_argument("--service-account", default="byul-relay")
     relay.add_argument("--agent-pod", action="append", required=True)
+    rotator = sub.add_parser('render-rotator')
+    rotator.add_argument('--name', default=ROTATOR_NAME)
+    rotator.add_argument('--namespace', required=True)
+    rotator.add_argument('--service-account', default='byul-collector')
+    rotator.add_argument('--node', required=True)
+    rotator.add_argument('--image', required=True)
+    rotator.add_argument('--uid', type=int, required=True)
+    rotator.add_argument('--gid', type=int, required=True)
+    rotator.add_argument('--host-directory', type=Path, required=True)
+    rotator.add_argument('--expiration-seconds', type=int, default=3600)
     credential = sub.add_parser("issue")
     credential.add_argument("--namespace", required=True)
     credential.add_argument("--service-account", default="byul-collector")
     credential.add_argument("--context", required=True)
     credential.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    {"render": render, "render-relay": render_relay, "issue": issue}[args.action](args)
+    {"render": render, "render-relay": render_relay,
+     "render-rotator": render_rotator, "issue": issue}[args.action](args)
 
 
 if __name__ == "__main__":

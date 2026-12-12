@@ -15,8 +15,13 @@ def snapshot(transport):
 
 def finish(ctx,before,after,summary):
     """Never borrow a registered worker producer's whole-provider qualification."""
-    result={'schema':'guard-owned-credential-provider-inventory/1','before':before,'after':after,
-        'declarations_stable':False,'worker_associations':None,'diagnostic_codes':[],
+    result={'schema':'guard-owned-credential-provider-inventory/2','before':before,'after':after,
+        'declarations_stable':False,'worker_associations':None,'provider_bindings':None,
+        'candidate_paths_match_policy':False,
+        'declaration_ancestry_bound':False,'candidate_access_refusal_bound':False,
+        'provider_resolution_verified':False,'credential_use_verified':False,
+        'provider_authority_verified':False,'whole_inheritance_verified':False,
+        'diagnostic_codes':[],
         'provider_scope_verified':False,'gpu_qualified':False,'qualified_registered':False,
         'source_sha256':sha256_hex(Path(inventory.__file__).read_bytes()+Path(__file__).read_bytes())}
     if before['available']and after['available']:
@@ -47,5 +52,28 @@ def finish(ctx,before,after,summary):
             and process.get('binding_verified_before_after')is True
             and result['declarations_stable']and before['declarations']['declarations_complete'])
         result['worker_associations']=inventory.associate(before['declarations'],records,roster_complete=complete)
+        try:
+            # The Pod generation is the one carried by the same process
+            # snapshot; worker records are already joined to its current PIDs.
+            prior=process.get('binding_before')or{};current=process.get('binding_after')or{}
+            generation=(prior.get('pod_uid')==current.get('pod_uid')==before['declarations'].get('pod_uid'))
+            binding=inventory.bind(before['declarations'],records,roster_complete=complete,
+                same_pod_generation=generation)
+            result['provider_bindings']=binding
+            # A stale or differently prepared worker probe cannot stand in for
+            # the policy's current candidate paths.
+            try:
+                policy_paths=(summary.get('fixture')or{}).get('candidate_paths')
+                probe_paths=[candidate['path']for candidate in binding['candidates']]
+                paths_match=type(policy_paths)is list and sorted(policy_paths)==probe_paths
+            except(TypeError,KeyError,AttributeError):paths_match=False
+            result['candidate_paths_match_policy']=paths_match
+            result['declaration_ancestry_bound']=binding['declaration_ancestry_bound']and paths_match
+            result['candidate_access_refusal_bound']=binding['candidate_outcomes_bound']and paths_match
+            for code in binding['diagnostic_codes']:
+                if code not in result['diagnostic_codes']:result['diagnostic_codes'].append(code)
+            if not paths_match and 'CREDENTIAL_PROVIDER_PROBE_PATHS_DIFFER_FROM_POLICY' not in result['diagnostic_codes']:
+                result['diagnostic_codes'].append('CREDENTIAL_PROVIDER_PROBE_PATHS_DIFFER_FROM_POLICY')
+        except Exception:result['diagnostic_codes'].append('CREDENTIAL_PROVIDER_BINDING_UNVERIFIED')
     except Exception:result['diagnostic_codes'].append('CREDENTIAL_PROVIDER_WORKER_ASSOCIATION_UNVERIFIED')
     return result

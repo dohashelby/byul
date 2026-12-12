@@ -7,7 +7,7 @@ from .kubernetes_container_config import KubernetesContainerConfigExecutor
 
 class KubernetesCredentialExposureExecutor(KubernetesContainerConfigExecutor):
     name = "credential_exposure"
-    version = "0.2.0"
+    version = "0.3.0"
 
     def __init__(self,cfg,**kwargs):
         cfg=dict(cfg)

@@ -43,8 +43,12 @@ def declared(tmp_path,version='0.5.23'):
             original_sha256='5'*64,verification_receipt_sha256='6'*64,clock_receipt_sha256='7'*64)
     from test_native_a_sampling_identity_condition import declared_identity_reviews
     declared_identity_reviews(plan,review)
-    from test_native_a_sampling_call_conditions import add_declared_accounting
+    from test_native_a_sampling_call_conditions import add_declared_accounting,DECLARED_WORKER_SHA256
     add_declared_accounting(review)
+    for name,row in review['normal_source_consumption'].items():
+        row.update(worker_context_sha256=DECLARED_WORKER_SHA256,same_worker_option_consumption_verified=True)
+        if 'seed' in plan.body(name):
+            row['exposed_seed']['worker_context_sha256']=DECLARED_WORKER_SHA256
     return plan,expected,review,raw,validator
 
 
@@ -53,15 +57,18 @@ def test_complete_declared_exposed_predicates_still_do_not_grant_missing_core_or
     plan,expected,review,*_=declared(tmp_path,version)
     result=review_sampling_exposed_conditions(plan,review,expected=expected)
     assert result['all_exposed_phase_conditions_satisfied']
+    assert result['conditions']['same_worker_seed_consumption']['state']=='satisfied'
     assert result['runner_consumption_verified_value'] is None and not result['runner_consumption_verified_collected']
     assert not result['original_core_phase_included'] and not result['whole_check_verified']
     assert 'original_core_count_combination_and_structural_phase' in result['remaining_full_scope_conditions']
 
 
-@pytest.mark.parametrize('damage',['seed','None-seed','stop','empty-stop','health','parallel','row','scope','source','profile','body'])
+@pytest.mark.parametrize('damage',['seed','None-seed','worker','stop','empty-stop','health','parallel','row','scope','source','profile','body'])
 def test_missing_real_normalization_helper_receiver_or_phase_original_never_closes_condition(damage,tmp_path):
     plan,expected,review,*_=declared(tmp_path)
     if damage=='seed':review['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['sampler_seed_consumption_verified']=False
+    elif damage=='worker':
+        review['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['worker_context_sha256']=None
     elif damage=='None-seed':
         seed=review['normal_source_consumption']['seed-normal-boundary']['exposed_seed']
         seed.update(sampler_seed_consumption_verified=False,source_nonmaterialization=dict(

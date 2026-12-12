@@ -290,6 +290,37 @@ def test_exposed_route_cannot_use_sequential_cohort_mapping_or_guess_parallel_ar
         evidence_contract('sglang_owned_sampling_trial_cohort',chat,prepared)
 
 
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_live_factory_binds_prepared_option_inputs_to_the_core_plan_without_dispatch(version,tmp_path):
+    from serving_runtime.policy.policy import load_policy
+    root=Path(__file__).resolve().parents[3]
+    pol=json.loads((root/'runtime/examples/mvp/policy-v1.2-default-sampling.json').read_bytes())
+    pol.update(allowed_models=['owned-model'],target_id='EXAMPLE-target')
+    raw=canonical_json(pol);path=tmp_path/'policy.json';path.write_bytes(raw);state=load_policy(path)
+    scope=deepcopy(fixture(version)[0].scope);scope['path']='/v1/completions'
+    prepared=evidence_contract('sglang_owned_sampling_inputs',scope,values('REQ-10'),model_alias='owned-model')
+    expected=dict(environment='S',run_id='EXAMPLE-run',observation_session_id='EXAMPLE-session',
+        target_id='EXAMPLE-target',target_sha256=sha256_hex(canonical_json({'instance_id':'EXAMPLE'})),
+        runtime_policy_sha256=state.sha256,principal_sha256=sha256_hex(b'EXAMPLE-owned-actor'))
+    collector=SglangReuseASamplingTrialCollector(expected=expected,send_case=lambda request:pytest.fail('no transport'))
+    create=executor_factory('sampling_validation','sglang-owned-sampling-trials',version)
+    ex=create({'sglang_owned_sampling_live_trials':dict(scope=scope,
+        policy_values_sha256=sha256_hex(canonical_json(values('REQ-10'))),model_alias='owned-model',
+        policy_original=raw,installed_gateway_files=source_files(version=version),expected=expected,
+        collector=collector,local_example=True,sampling_inputs=prepared)})
+    env=SimpleNamespace(engine=SimpleNamespace(name='sglang',version=version),data_origin=DataOrigin.EXAMPLE,
+        ref=lambda:SimpleNamespace(model_dump=lambda **kwargs:scope['environment_ref']))
+    plan=ex.prepare(definition(),env,values('REQ-10'))
+    assert plan.public()['sampling_inputs_sha256']==prepared['inputs_sha256']
+    assert plan.option_vectors_sha256==prepared['option_vectors_sha256']
+    assert not collector.snapshot()['attempted']
+    with pytest.raises(ValueError,match='EXECUTOR_CONFIGURATION_INVALID'):
+        create({'sglang_owned_sampling_live_trials':dict(scope=scope,
+            policy_values_sha256=sha256_hex(canonical_json(values('REQ-10'))),model_alias='owned-model',
+            policy_original=raw,installed_gateway_files=source_files(version=version),expected=expected,
+            collector=collector,local_example=True,exposed_field_phase=True,sampling_inputs=prepared)})
+
+
 def test_saved_original_selection_reads_pinned_bytes_but_cannot_supply_source_capture(tmp_path):
     plan,expected,pol,send,sent=setup(tmp_path)
     def saved(name,raw):

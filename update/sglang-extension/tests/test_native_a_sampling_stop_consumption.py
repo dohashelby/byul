@@ -37,7 +37,8 @@ def example(tmp_path,version):
     cap=original.capture
     capture=SglangReuseASamplingConsumptionCapture(cap.case_binding_sha256,cap.case_attempt_sha256,cap.journal_sha256,
         cap.request_id_sha256,cap.response_receipt_sha256,sha256_hex(canonical_json(native['original_pair'])),
-        sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64)
+        sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64,
+        sha256_hex(canonical_json(case['sampling_info_to_processor_candidates'][0]['context'])))
     _,private,prepared=evidence_contract('sglang_owned_input_session',version,slot='req08')
     keyraw=private['input-path-req08-key.json'];_,key,key_sha=decode_key(keyraw)
     plan.scope['identity_session_sha256']=key_sha;plan.scope_sha=sha256_hex(canonical_json(plan.scope))

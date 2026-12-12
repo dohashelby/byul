@@ -5,6 +5,8 @@ from guard.models import canonical_json,sha256_hex
 from guard_sglang.native_a.sglang_reuse_a_sampling_info_return import FIELDS
 from guard_sglang.native_a.sglang_reuse_a_sampling_conditions import review_sampling_required_conditions
 
+DECLARED_WORKER_SHA256=sha256_hex(b'DECLARED-SAME-WORKER')
+
 
 def add_declared_accounting(review):
     """Explicit missing fields for hypothetical positive reducer specimens.

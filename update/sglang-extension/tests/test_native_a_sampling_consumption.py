@@ -4,8 +4,21 @@ from dataclasses import replace
 import json,pytest
 from guard.models import canonical_json,sha256_hex
 from guard_sglang.native_a.sglang_reuse_a_sampling_consumption import (
-    SglangReuseASamplingConsumptionCapture,review_sampling_normal_consumption)
+    SglangReuseASamplingConsumptionCapture,review_sampling_normal_consumption,_same_worker)
 from test_native_a_sampling_trials import setup,exe,definition
+
+
+def test_worker_context_receipt_must_name_every_actual_original_on_the_same_worker():
+    context=dict(pid=101,start_ticks=7,uid=1000,boot_sha256='a'*64,pid_namespace=1,
+                 time_namespace=1,time_offsets_sha256='b'*64)
+    other={**context,'pid':102}
+    capture=SglangReuseASamplingConsumptionCapture('1'*64,'2'*64,'3'*64,'4'*64,'5'*64,
+        '6'*64,'7'*64,'8'*64,'9'*64,'a'*64,sha256_hex(canonical_json(context)))
+    assert _same_worker(capture,[context])
+    assert not _same_worker(capture,[context,other])
+    assert not _same_worker(capture,[])
+    assert not _same_worker(replace(capture,current_worker_context_sha256=None),[context])
+    assert not _same_worker(capture,[{'unit':'EXAMPLE-worker'}])
 
 
 def specimen(tmp_path,version='0.5.23'):
@@ -33,7 +46,7 @@ def specimen(tmp_path,version='0.5.23'):
     cap=original.capture
     capture=SglangReuseASamplingConsumptionCapture(cap.case_binding_sha256,cap.case_attempt_sha256,cap.journal_sha256,
         cap.request_id_sha256,cap.response_receipt_sha256,sha256_hex(canonical_json(review['original_pair'])),
-        sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64)
+        sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64,sha256_hex(canonical_json(context)))
     return plan,name,original,expected,review,capture
 
 
@@ -42,6 +55,7 @@ def test_normal_source_argument_path_does_not_claim_numeric_device_values_or_who
     plan,name,original,expected,review,capture=specimen(tmp_path,version)
     result=review_sampling_normal_consumption(plan,name,original,expected=expected,native_review=review,capture=capture)
     assert result['source_argument_path_verified'] and result['normalized_scalar_relations_verified']
+    assert result['same_worker_option_consumption_verified'] and result['worker_context_sha256']
     assert result['minimum_mode']=='observed_zero' and not result['gaps']
     assert not result['whole_scope_complete'] and not result['device_completion_verified'] and not result['materialized_device_values_verified']
     assert result['verified_boundary_violation_candidates']==[]
@@ -50,13 +64,14 @@ def test_normal_source_argument_path_does_not_claim_numeric_device_values_or_who
         assert not result['source_argument_path_verified']
 
 
-@pytest.mark.parametrize('damage',['receipt','pair','case','response','dto','dto-id','top-p','nonfinite','bool','relation','max',
+@pytest.mark.parametrize('damage',['receipt','worker','pair','case','response','dto','dto-id','top-p','nonfinite','bool','relation','max',
     'host-field','host-parent','host-value','dispatch','info-parent','program','refs','return','positive-min','duplicate-dto'])
 def test_same_parent_scalar_worker_program_and_original_response_require_all_independent_evidence(damage,tmp_path):
     plan,name,original,expected,review,capture=specimen(tmp_path);case=review['cases'][name]
     state=case['frontend_normalized_dto_candidates'][0]['dto']['state']
     scalars=state['snapshot']['scalars'];hosts=case['candidates'];info=case['sampling_info_to_processor_candidates'][0]
     if damage=='receipt':capture=replace(capture,current_worker_verification_receipt_sha256=None)
+    elif damage=='worker':capture=replace(capture,current_worker_context_sha256=None)
     elif damage=='pair':capture=replace(capture,original_pair_sha256='0'*64)
     elif damage=='case':capture=replace(capture,native_case_sha256='0'*64)
     elif damage=='response':original=replace(original,response=b'other')

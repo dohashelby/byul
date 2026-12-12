@@ -39,6 +39,8 @@ def test_fixed_sampling_inputs_keep_policy_order_finite_small_budget_and_no_disp
     assert len(invalid) == 3 and invalid[-1]['body']['min_tokens'] == 2
     assert invalid[-1]['native_field'] == 'min_new_tokens'
     assert result['source_commit'] == sensor.source_release(version)['source_commit']
+    from guard_sglang.native_a.sglang_reuse_a_options_preparation import sampling_option_vectors
+    assert result['option_vectors_sha256'] == sha256_hex(canonical_json(sampling_option_vectors(policy('REQ-10'))))
     assert result['whole_scope_complete'] is result['actual_template_or_runner_verified'] is False
 
 
@@ -48,6 +50,39 @@ def test_selected_unknown_option_is_preserved_and_never_silently_dropped():
                                values, model_alias='owned')
     assert result['selected_options'][-1] == 'stop'
     assert 'sampling_vector_not_implemented:stop' in result['preparation_gaps']
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_prepared_option_vectors_are_bound_to_the_actual_installed_trial_plan(version, tmp_path):
+    from pathlib import Path
+    from test_native_a_sampling_trials import source_files
+    from guard_sglang.native_a.sglang_reuse_a_sampling_trials import SglangReuseASamplingPlan
+    from guard_sglang.native_a.sglang_reuse_a_options_preparation import bind_sampling_inputs
+    scope = deepcopy(fixture(version)[0].scope); scope['path'] = '/v1/completions'
+    policy_raw = json.loads((Path(__file__).resolve().parents[3] /
+        'runtime/examples/mvp/policy-v1.2-default-sampling.json').read_bytes())
+    policy_raw.update(allowed_models=['owned-model'], target_id='EXAMPLE-target')
+    policy_raw = canonical_json(policy_raw)
+    prepared = evidence_contract('sglang_owned_sampling_inputs', scope, policy('REQ-10'),
+                                 model_alias='owned-model')
+    bound = SglangReuseASamplingPlan(scope, policy('REQ-10'), model_alias='owned-model',
+        policy_original=policy_raw, installed_gateway_files=source_files(version=version),
+        sampling_inputs=prepared)
+    assert bound.public()['sampling_inputs_sha256'] == prepared['inputs_sha256']
+    assert bound.option_vectors_sha256 == prepared['option_vectors_sha256']
+    assert bind_sampling_inputs(bound, prepared)['inputs_sha256'] == prepared['inputs_sha256']
+    for option in policy('REQ-10')['allowed_sampling_options']:
+        for role in ('boundary', 'single-invalid', 'parallel-normal', 'normal-after'):
+            case_id = option + '-' + role
+            prepared_body = next(c['body'] for c in prepared['cases'] if c['case_id'] == case_id)
+            assert canonical_json(prepared_body) == canonical_json(bound.body(case_id))
+    changed = deepcopy(prepared)
+    changed['cases'][0]['body']['max_tokens'] = 2
+    changed['inputs_sha256'] = sha256_hex(canonical_json({k: v for k, v in changed.items() if k != 'inputs_sha256'}))
+    with pytest.raises(ValueError, match='SGLANG_OPTIONS_PREPARED_INPUT_UNMATCHED'):
+        SglangReuseASamplingPlan(scope, policy('REQ-10'), model_alias='owned-model',
+            policy_original=policy_raw, installed_gateway_files=source_files(version=version),
+            sampling_inputs=changed)
 
 
 @pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])

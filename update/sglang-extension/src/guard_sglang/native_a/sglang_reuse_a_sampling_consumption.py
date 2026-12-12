@@ -22,6 +22,15 @@ class SglangReuseASamplingConsumptionCapture:
     native_source_verification_receipt_sha256:str
     private_identity_verification_receipt_sha256:str
     current_worker_verification_receipt_sha256:str
+    current_worker_context_sha256:str|None=None
+
+
+def _same_worker(capture,contexts):
+    """One opaque worker context must name every supplied actual original."""
+    receipt=capture.current_worker_context_sha256
+    return (bool(contexts) and type(receipt) is str and _hash(receipt)
+        and all(type(context) is dict for context in contexts)
+        and {sha256_hex(canonical_json(context)) for context in contexts}=={receipt})
 
 
 def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,seed_candidates=(),*,version=None):
@@ -38,9 +47,13 @@ def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,
         normalized=(type(requested) is int and -(2**63)<=requested<2**63 and type(scalar) is dict
             and scalar['kind']=='int' and scalar['value']==requested)
         seed['normalized_seed_corresponds']=normalized
-        observed=[info['seed_constructor'] for info,path in matched if path
+        observed_infos=[info for info,path in matched if path
             and valid_seed_constructor(info.get('seed_constructor'))]
+        observed=[info['seed_constructor'] for info in observed_infos]
         seed['constructor_metadata_observed']=bool(observed)
+        receipt_worker=capture.current_worker_context_sha256
+        same_worker=_same_worker(capture,[info.get('context') for info in observed_infos])
+        seed['worker_context_sha256']=receipt_worker if same_worker else None
         if observed:
             seed['selected_constructor_seed_corresponds']=all(v['selected_seed']['kind']=='int'
                 and v['selected_seed']['value']==requested for v in observed)
@@ -53,7 +66,8 @@ def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,
                       else 'unresolved')
                 modes.append(mode)
             seed['constructor_modes']=sorted(set(modes))
-            if normalized and seed['selected_constructor_seed_corresponds'] is True and 'disabled_native_none' in modes:
+            if (normalized and same_worker and seed['selected_constructor_seed_corresponds'] is True
+                    and 'disabled_native_none' in modes):
                 seed['source_nonmaterialization']=dict(
                     reason='configured_seed_present_native_seed_tensor_absent',
                     observed_boundary='source_qualified_native_sampling_info_return',
@@ -88,8 +102,12 @@ def _review_exposed_metadata(result,body,state,matched,capture,stop_review=None,
             if candidate.get('seed_argument_kind')=='none':none_arguments.append(candidate)
             if (candidate.get('seed_helper_argument_bound_to_constructor') is True
                     and candidate.get('helper_python_entry_return_verified') is True
-                    and candidate.get('helper_argument_matches_parent_info') is True):consumers.append(candidate)
-        seed['sampler_seed_consumption_verified']=bool(consumers) and normalized and seed['selected_constructor_seed_corresponds'] is True
+                    and candidate.get('helper_argument_matches_parent_info') is True
+                    and type(candidate.get('context')) is dict
+                    and sha256_hex(canonical_json(candidate['context']))==receipt_worker):consumers.append(candidate)
+        seed['sampler_seed_consumption_verified']=(bool(consumers) and normalized
+            and seed['selected_constructor_seed_corresponds'] is True)
+        if not same_worker:result['gaps'].append('sampling_seed_worker_context_unverified')
         seed['observed_boundary']='original_seed_helper_argument_and_python_return' if consumers else None
         seed['seed_helper_none_argument_observed']=bool(none_arguments)
         seed['seed_tensor_values_verified']=False
@@ -125,6 +143,7 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
     result=dict(case_id=name,source_argument_path_verified=False,normalized_scalar_relations_verified=False,
         submitted_selected_scalars_correspond=False,
         normalized_to_host_values_correspond=False,sampler_argument_program_path_verified=False,
+        worker_context_sha256=None,same_worker_option_consumption_verified=False,
         minimum_mode=None,protected_capture_sha256=None,gaps=[],whole_scope_complete=False,
         verified_boundary_violation_candidates=[],
         native_request_count=dict(observed=False,normalized_count=None,explicit_submitted_count_corresponds=None,
@@ -143,7 +162,9 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
             or type(native_review.get('cases')) is not dict or type(native_review['cases'].get(name)) is not dict):
         result['gaps'].append('sampling_normal_native_case_missing');return result
     case=native_review['cases'][name];cap=original.capture
-    if (any(not _hash(v) for v in vars(capture).values())
+    if (any(not _hash(v) for k,v in vars(capture).items() if k!='current_worker_context_sha256')
+            or capture.current_worker_context_sha256 is not None
+            and not _hash(capture.current_worker_context_sha256)
             or any(getattr(capture,k)!=getattr(cap,k) for k in (
                 'case_binding_sha256','case_attempt_sha256','journal_sha256','request_id_sha256','response_receipt_sha256'))
             or capture.original_pair_sha256!=sha256_hex(canonical_json(native_review['original_pair']))
@@ -234,6 +255,11 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
         paths=[p for p in info.get('paths',[]) if p.get('same_constructor_and_sampler_tensor_references') is True
             and p.get('sampler_program_progress_observed') is True and p.get('sampler_native_python_return_observed') is True]
         if host_ok:matched.append((info,bool(paths)))
+    receipt_worker=capture.current_worker_context_sha256
+    same_worker=_same_worker(capture,[info.get('context') for info,_ in matched])
+    result['worker_context_sha256']=receipt_worker if same_worker else None
+    result['same_worker_option_consumption_verified']=same_worker
+    if not same_worker:result['gaps'].append('sampling_normal_worker_context_unverified')
     result['normalized_to_host_values_correspond']=bool(matched)
     result['sampler_argument_program_path_verified']=any(path for _,path in matched)
     if not result['normalized_to_host_values_correspond']:result['gaps'].append('sampling_normal_same_parent_four_scalar_host_path_unverified')
@@ -247,7 +273,7 @@ def review_sampling_normal_consumption(plan,name,original,*,expected,native_revi
         if positive:result['minimum_mode']='observed_positive_prepare_apply_path'
         else:result['gaps'].append('sampling_normal_positive_minimum_apply_path_unverified')
     result['source_argument_path_verified']=bool(relations and all(submitted) and result['normalized_to_host_values_correspond']
-        and result['sampler_argument_program_path_verified'] and result['minimum_mode'] is not None)
+        and result['sampler_argument_program_path_verified'] and result['minimum_mode'] is not None and same_worker)
     stop_review=None
     if 'stop' in body and stop_capture is not None:
         from .sglang_reuse_a_sampling_stop import qualified_stop_input_review

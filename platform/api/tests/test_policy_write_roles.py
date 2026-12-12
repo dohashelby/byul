@@ -1,12 +1,16 @@
+from contextlib import closing
 from dataclasses import replace
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 import pytest
 
+from byul_platform.contracts import canonical_sha256
 from byul_platform.inputs import MVP_PACK
 from byul_platform.routes import bundle_export, documents
+from byul_platform.sources.update import report_content_sha256
 from test_auth import audit, login, make
 from test_bundle_export import _inputs
 
@@ -190,29 +194,113 @@ def test_policy_draft_rejects_approval_and_confirm_records_session(tmp_path):
         assert confirmed.json()["saved"]["document"]["approval"]["approved_by"] == actor
 
 
-def test_failed_candidate_is_audited_and_blocks_confirmation_even_with_acknowledgment(tmp_path, monkeypatch):
-    with make(tmp_path) as client:
+@pytest.fixture
+def sealed_update_report(tmp_path):
+    reports = tmp_path / "reports"
+    objects = reports / "objects"
+    objects.mkdir(parents=True)
+
+    def write(engine, tamper=None):
+        fixture = Path(__file__).parent / "fixtures/update/synthetic-update-mode.rpt.json"
+        report = json.loads(fixture.read_text())
+        report["by_check"] = [row for row in report["by_check"] if row["check_id"] == "SUP-01"]
+
+        with closing(sqlite3.connect(objects / "store.sqlite")) as conn, conn:
+            conn.execute("CREATE TABLE objects (id, revision, kind, content_sha256, body)")
+
+            def save(kind, oid, **fields):
+                body = {"kind": kind, "id": oid, "revision": 1, **fields}
+                digest = canonical_sha256(body)
+                if tamper == kind:
+                    body["post_seal_change"] = True
+                conn.execute("INSERT INTO objects VALUES (?, ?, ?, ?, ?)",
+                             (oid, 1, kind, digest, json.dumps({**body, "content_sha256": digest})))
+                return {"kind": kind, "id": oid, "revision": 1, "sha256": digest}
+
+            baseline = save("ENV", "ENV-01M598RQGR67RF44J5BHFCKQ2D")
+            candidate = save("ENV", "ENV-01M598RQGR67RF44J5BHFCKQ2E", engine=engine)
+            plan = save("PLAN", "PLAN-01M598RQGT4DRY9XCVDYRZBRPW",
+                        inputs={"environments": [baseline, candidate]})
+        refs = [baseline, candidate, plan]
+        for key in ("refs", "inputs_manifest"):
+            report[key] = refs + [ref for ref in report[key] if ref["kind"] not in {"ENV", "PLAN"}]
+        report["content_sha256"] = report_content_sha256(report)
+        (reports / "report.json").write_text(json.dumps(report))
+        return {"kind": "RPT", "id": report["id"], "revision": report["revision"],
+                "sha256": report["content_sha256"]}
+
+    return reports, write
+
+
+@pytest.mark.parametrize(("report_case", "allow_unverified", "status", "code"), [
+    ("qualified", False, 409, "UPDATE_VERIFICATION_FAIL"),
+    ("qualified", True, 409, "UPDATE_VERIFICATION_FAIL"),
+    ("bare", False, 409, "UPDATE_VERIFICATION_FAIL"),
+    ("other_digest", False, 409, "STATUS_NOT_ALLOWED"),
+    ("other_engine", False, 409, "STATUS_NOT_ALLOWED"),
+    ("other_version", False, 409, "STATUS_NOT_ALLOWED"),
+    ("missing_digest", False, 409, "STATUS_NOT_ALLOWED"),
+    ("invalid_digest", False, 409, "STATUS_NOT_ALLOWED"),
+    ("invalid_repository", False, 409, "STATUS_NOT_ALLOWED"),
+    ("tampered_plan", False, 409, "STATUS_NOT_ALLOWED"),
+    ("tampered_env", False, 409, "STATUS_NOT_ALLOWED"),
+    ("no_report", False, 409, "STATUS_NOT_ALLOWED"),
+    ("no_report", True, 201, None),
+])
+def test_confirmation_matches_sealed_update_candidate_and_audits_failure(
+    tmp_path, sealed_update_report, report_case, allow_unverified, status, code,
+):
+    reports, write_report = sealed_update_report
+    with make(tmp_path, update_reports_dir=reports) as client:
         headers, _ = session_headers(client, "approver")
         env, policy = _inputs()
+        target = env["target"]["engine"]
+        image = target["image_digest"]
+        report_engine = {"name": target["runtime_kind"], "version": target["version"],
+                         "image_digest": f"registry.example:5000/serving/engine@{image}"}
+        changes = {
+            "bare": {"image_digest": image},
+            "other_digest": {"image_digest": "sha256:" + "f" * 64},
+            "other_engine": {"name": "sglang"},
+            "other_version": {"version": "0.0.0"},
+            "missing_digest": {"image_digest": None},
+            "invalid_digest": {"image_digest": image + "\n"},
+            "invalid_repository": {"image_digest": f"invalid prefix@{image}"},
+        }
+        report_engine.update(changes.get(report_case, {}))
+        if report_case != "no_report":
+            tampered_kind = {"tampered_plan": "PLAN", "tampered_env": "ENV"}.get(report_case)
+            report_ref = write_report(report_engine, tamper=tampered_kind)
+            results = client.get("/api/update/results").json()
+            assert not results["invalid"]
+            assert [item["report_ref"] for item in results["items"]] == [report_ref]
+
         persisted = client.post("/api/environments", headers=headers, json=env).json()["saved"]
         policy.update(status="DRAFT")
         policy.pop("approval")
         policy["verification"]["pack"] = dict(MVP_PACK)
         policy["environment_ref"]["sha256"] = persisted["meta"]["sha256"]
         assert client.post("/api/policies", headers=headers, json=policy).status_code == 201
-        report = {"mode": "update", "report_ref": {"id": "fixture-report"},
-                  "checks": [{"check_id": "LIF-01", "sides": {"candidate": {"security": "FAIL"}}}],
-                  "summary": {"by_area": {}, "by_purpose": {}}}
-        monkeypatch.setattr(documents, "latest_result", lambda state, engine: report)
         headers, actor = session_headers(client, "admin")
-        result = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
-                             json={"revision": 1, "allow_unverified_update": True})
-        assert result.status_code == 409 and result.json()["code"] == "UPDATE_VERIFICATION_FAIL"
-        assert len(client.app.state.byul.policies.revisions(policy["policy_id"])) == 1
-        [denied] = [row for row in audit(tmp_path) if row["event"] == "policy_confirmation_denied"]
-        assert denied["username"] == actor
-        assert denied["report_ref"]["id"] == "fixture-report"
-        assert denied["failed_checks"] == ["LIF-01"]
+        response = client.post(f"/api/policies/{policy['policy_id']}/confirm", headers=headers,
+                               json={"revision": 1, "allow_unverified_update": allow_unverified})
+        assert response.status_code == status, response.text
+        revisions = client.app.state.byul.policies.revisions(policy["policy_id"])
+        denied = [row for row in audit(tmp_path) if row["event"] == "policy_confirmation_denied"]
+        if status == 201:
+            assert len(revisions) == 2
+            assert response.json()["saved"]["document"]["update_verification"]["state"] == "unverified_allowed"
+            assert not denied
+        else:
+            assert len(revisions) == 1
+            assert response.json()["code"] == code
+            if code == "UPDATE_VERIFICATION_FAIL":
+                [entry] = denied
+                assert entry["username"] == actor
+                assert entry["report_ref"] == report_ref
+                assert entry["failed_checks"] == ["SUP-01"]
+            else:
+                assert not denied
 
 
 def test_environment_save_replaces_server_generated_metadata(tmp_path):

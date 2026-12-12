@@ -91,9 +91,9 @@ def validate_approval(value, *, version, scope):
         raise ValueError("SGLANG_MODEL_CODE_POLICY_APPROVAL_UNVERIFIED")
     files = value["approved_code_files"]
     classes = value["approved_classes"]
-    if type(files) is not list or not 1 <= len(files) <= 256:
+    if type(files) is not list or len(files) > 256:
         raise ValueError("SGLANG_MODEL_CODE_POLICY_APPROVAL_UNVERIFIED")
-    if type(classes) is not list or not 1 <= len(classes) <= 64:
+    if type(classes) is not list or len(classes) > 64:
         raise ValueError("SGLANG_MODEL_CODE_POLICY_APPROVAL_UNVERIFIED")
     files = [_file(item) for item in files]
     classes = [_klass(item) for item in classes]

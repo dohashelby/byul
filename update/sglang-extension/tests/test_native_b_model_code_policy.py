@@ -173,6 +173,17 @@ def _call(point, phase, *, body, trust=False):
     return call
 
 
+def test_empty_allowlist_denies_all_model_code_execution():
+    normal = review([row("Qwen2_5_VLForConditionalGeneration.__init__", 1),
+                     row("Qwen2_5_VLForConditionalGeneration.forward", 2, forward=True)])
+    result = policy.review_model_code_policy(
+        version="0.5.23", scope=SCOPE, normal_review=normal,
+        approval=approval(approved_code_files=[], approved_classes=[]))
+    assert result["normal_verified"] is False
+    assert [item["reason"] for item in result["unapproved_model_code_violations"]] == [
+        "unapproved_model_code_executed", "unapproved_model_code_executed"]
+
+
 def test_refusal_projection_accepts_only_a_raised_non_executing_config_body():
     result = supply_analysis.sglang_reuse_b_refusal_projection(
         _capture([_call("ModelConfig.__init__", "RAISE", body=False)]),

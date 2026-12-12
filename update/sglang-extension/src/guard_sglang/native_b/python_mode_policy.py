@@ -92,7 +92,7 @@ def validate_approval(value, *, version, scope):
     modules = value["approved_modules"]
     entrypoints = value["approved_entrypoints"]
     forbidden = value["forbidden_modules"]
-    if (type(modules) is not list or not 1 <= len(modules) <= 256
+    if (type(modules) is not list or len(modules) > 256
             or type(entrypoints) is not list or len(entrypoints) > 64
             or type(forbidden) is not list or len(forbidden) > 64):
         raise ValueError("SGLANG_PYTHON_MODE_POLICY_APPROVAL_UNVERIFIED")

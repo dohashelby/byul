@@ -157,8 +157,27 @@ def parse_recording(raw, prepared):
         gaps.add('source_modules_incomplete')
     if not returned:
         gaps.add('json_log_return_unobserved')
+    requests = []
+    for entry in returned:
+        metadata = entry['handler_metadata']
+        trusted = bool(metadata) and all(item.get('process') == context['pid']
+            and item.get('level') == 'INFO' and item.get('native_source_matched') is True
+            and item.get('native_logger_matched') is True for item in metadata)
+        requests.append({'operation': entry['operation'], 'rid_hmac_sha256': entry['rid_hmac_sha256'],
+            'json_log_return_seq': entry['return_seq'], 'returned_handler_count': entry['returned_handler_count'],
+            'handler_trusted_fields_verified': trusted,
+            'same_request_json_log_and_handler_join_verified': trusted and entry['returned_handler_count'] == 1,
+            'stdout_delivery_verified': False, 'display_join_verified': False,
+            'gaps': ['stdout_delivery_unavailable', 'display_artifact_unlinked']})
+    request_join = {'schema': 'guard-sglang-log-integrity-request-join/1', 'requests': requests,
+        'join_count': len(requests), 'original_request_identity_verified': False,
+        'stdout_delivery_verified': False, 'display_join_verified': False,
+        'whole_check_complete': False,
+        'required_inputs': ['actual stdout bytes for the same logged request',
+            'actual display artifact for the same request',
+            'approved request-ID field and trusted-field policy authority']}
     return rows, {'schema': 'guard-sglang-log-integrity-candidate-summary/1', 'context': context,
-        'recording_closed': ended, 'returned_json_calls': returned, 'gaps': sorted(gaps),
-        'producer_authenticated': False, 'physical_process_binding_verified': False,
+        'recording_closed': ended, 'returned_json_calls': returned, 'same_request_join': request_join,
+        'gaps': sorted(gaps), 'producer_authenticated': False, 'physical_process_binding_verified': False,
         'stdout_delivery_verified': False, 'log_boundaries_preserved': None,
         'runtime_qualified': False, 'gpu_execution': False, 'whole_check_complete': False}

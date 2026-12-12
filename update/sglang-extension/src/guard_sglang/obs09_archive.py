@@ -83,6 +83,8 @@ def _review_native_original(store, plan_ref, side, attempt_id, target_sha256, ro
         "binding_sha256": original["binding_sha256"],
         "native_collection_usable": projection["native_collection_usable"],
         "gaps": projection["gaps"],
+        "obs09_policy": projection["obs09_policy"],
+        "same_request_join": projection["same_request_join"],
         "same_event_correlation_verified": False,
         "producer_authenticated": False,
     }

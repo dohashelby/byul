@@ -74,8 +74,26 @@ def graph(tmp_path, version, state):
         'observation_required_events': ['ACCESS_ALLOWED', 'ACCESS_DENIED'],
         'observation_required_fields': ['actor_sha256', 'target_sha256', 'policy_sha256'], 'observation_max_delay_ms': 2000}})
     plan = select(pack, [env], pol); prepared, packet, _ = originals(version, state)
+    required = ()
+    if state == 'with_original':
+        from guard_sglang.native_c.required_events import ORIGINAL_SCHEMA, required_event_set
+        event_key = required_event_set(pol.values['OBS-01'])['events'][0]['event_key']
+        witness_process = sha256_hex(canonical_json({'pid': 1234, 'uid': 1000, 'start_ticks': 11}))
+        required = ({'schema': ORIGINAL_SCHEMA, 'event': 'ACCESS_ALLOWED', 'event_key': event_key,
+            'record_id': 'a' * 32, 'occurred_at_ms': 1000, 'recorded_at_ms': 1010,
+            'environment_sha256': env.ref().sha256, 'target_sha256': 'f' * 64,
+            'policy_sha256': pol.ref().sha256,
+            'publisher': {'process_sha256': witness_process, 'source_sha256': 'c' * 64,
+                          'authority_sha256': 'd' * 64, 'verified': True},
+            'actor': {'principal_sha256': 'e' * 64, 'issuance_sha256': '1' * 64, 'verified': True},
+            'receiver_clock': {'boot_sha256': '2' * 64, 'epoch_ns': [1000, 1000],
+                               'monotonic_ns': [100, 100], 'capability_sha256': '3' * 64, 'verified': True},
+            'fields': {'actor_sha256': 'e' * 64, 'target_sha256': 'f' * 64,
+                       'policy_sha256': pol.ref().sha256},
+            'collection': {'collector_sha256': '4' * 64, 'delay_ms': 10}},)
     args = dict(check=pack.checks['OBS-01'], env=env, policy=pol, plan=plan, attempt_id='EXAMPLE-native-audit-snapshot',
-        target_sha256='f' * 64, prepared=prepared, packet_raw=packet, workdir=tmp_path / 'capture')
+        target_sha256='f' * 64, prepared=prepared, packet_raw=packet, workdir=tmp_path / 'capture',
+        required_event_originals=required)
     if state == 'companion':
         from guard.executors.base import EvidenceDraft
         from guard.models import DataOrigin, ExecStatus
@@ -106,7 +124,8 @@ def graph(tmp_path, version, state):
 
 
 @pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
-@pytest.mark.parametrize('state', ['complete', 'source_gap', 'process_gap', 'no_calls', 'missing_packet', 'claimed_auth', 'companion'])
+@pytest.mark.parametrize('state', ['complete', 'source_gap', 'process_gap', 'no_calls', 'missing_packet', 'claimed_auth',
+    'companion', 'with_original'])
 def test_original_native_auth_witness_is_preserved_without_fabricating_required_event_records(tmp_path, version, state):
     store, evd, result, report, env, args = graph(tmp_path, version, state)
     assert result.verdicts.security.value != 'PASS'
@@ -115,9 +134,21 @@ def test_original_native_auth_witness_is_preserved_without_fabricating_required_
     else:
         review = review_native_audit_report(store, report.ref(), evd.ref())
         assert review['original_security_verdict'] == result.verdicts.security.value
-        assert review['review']['source_bound_auth_call_metadata_collected'] is (state in {'complete', 'companion'})
-        assert review['required_event_record_coverage'] == []
+        assert review['review']['source_bound_auth_call_metadata_collected'] is (
+            state in {'complete', 'companion', 'with_original'})
+        coverage = {row['event']: row['state'] for row in review['required_event_record_coverage']}
+        if state == 'with_original':
+            assert coverage == {'ACCESS_ALLOWED': 'MATCH', 'ACCESS_DENIED': 'MISSING'}
+            assert review['required_event_join']['publisher']['verified_claim_count'] == 1
+            assert review['required_event_join']['publisher_process_matches_existing_witness'] is True
+            assert review['required_event_join']['existing_auth_witness_joined'] is True
+            assert review['required_event_join']['producer_authenticated'] is False
+        else:
+            assert coverage == {'ACCESS_ALLOWED': 'MISSING', 'ACCESS_DENIED': 'MISSING'}
+            assert [row['reason'] for row in review['review']['required_event_projection']['missing']] == [
+                'required_event_original_unavailable'] * 2
         assert not review['producer_authenticated'] and not review['whole_check_verified']
+        assert not review['required_event_join']['producer_authenticated']
         assert 'actual_required_event_records_unavailable' in review['review']['gaps']
     assert 'from guard' not in native_audit_reader(args['prepared'])
 

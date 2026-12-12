@@ -5,6 +5,55 @@
   "description": "runtime /api/requests/{id}를 화면용으로 옮긴 것. 판정·적용 정책·전달·Gateway 기록 흐름·엔진 수신 증거를 담는다. 프롬프트·응답 본문·자격정보·추가 필드 값은 원래 저장하지 않으므로 없다. 원본은 native에 그대로 둔다.",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "attribution_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gateway_interval_count", "same_pod_node_count", "same_session_count", "time_overlap_count", "limited_to_read_window"],
+      "properties": {
+        "gateway_interval_count": { "type": "integer", "minimum": 0 },
+        "same_pod_node_count": { "type": "integer", "minimum": 0 },
+        "same_session_count": { "type": "integer", "minimum": 0 },
+        "time_overlap_count": { "type": "integer", "minimum": 0 },
+        "limited_to_read_window": { "type": "boolean" }
+      }
+    },
+    "attribution_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "read", "retained_time_range", "journal_order", "continuity", "reasons"],
+      "properties": {
+        "state": { "enum": ["incomplete", "unavailable"] },
+        "read": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "file_state": { "enum": ["read", "missing"] },
+            "file_bytes": { "type": ["integer", "null"], "minimum": 0 },
+            "read_start_offset": { "type": ["integer", "null"], "minimum": 0 },
+            "read_end_offset": { "type": ["integer", "null"], "minimum": 0 },
+            "byte_limit_hit": { "type": "boolean" },
+            "record_limit_hit": { "type": "boolean" },
+            "incomplete_final_line": { "type": "boolean" },
+            "corrupt_record_count": { "type": "integer", "minimum": 0 },
+            "retained_record_count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "retained_time_range": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["earliest_at", "latest_at"],
+          "properties": {
+            "earliest_at": { "$ref": "common.schema.json#/$defs/nullable_timestamp" },
+            "latest_at": { "$ref": "common.schema.json#/$defs/nullable_timestamp" }
+          }
+        },
+        "journal_order": { "enum": ["nondecreasing", "nonmonotonic", "unknown"] },
+        "continuity": { "const": "unverified" },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
   "required": ["schema_version", "request_id", "event_id", "outcome", "environment", "run_id", "backend_kind", "decision", "request", "auth", "policy", "delivery", "stream", "http_start_status", "final_outcome", "backend_cancel", "timeline", "evidence_state", "evidence_summary", "engine_receipts", "engine_live", "same_observation_session", "corrupt_lines", "data_origin", "origin_detail", "native"],
   "properties": {
     "schema_version": { "const": "byul-runtime-request-detail/0.1" },
@@ -69,6 +118,79 @@
               }
             }
           ]
+        },
+        "tools": {
+          "description": "agent 프로필에서 허용된 도구 정의 요약(이름·개수·크기·tool_choice 모드만, 설명·파라미터 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["names", "count", "definition_bytes", "tool_choice"],
+          "properties": {
+            "names": { "type": "array", "items": { "type": "string" } },
+            "count": { "type": "integer", "minimum": 0 },
+            "definition_bytes": { "type": "integer", "minimum": 0 },
+            "tool_choice": { "enum": ["none", "named", "required", "auto", null] }
+          }
+        },
+        "tool_messages": {
+          "description": "요청 messages 중 role=tool 메시지 개수와 각 본문 크기·HMAC-SHA256(본문 제외, 키 없으면 해시 생략 및 digest_status 표시).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["count", "items"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "digest_status": { "enum": ["hmac_sha256", "key_missing", "key_too_short", "key_invalid"] },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bytes"],
+                "properties": {
+                  "bytes": { "type": "integer", "minimum": 0 },
+                  "hmac_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
+          }
+        },
+        "tool_call_markers": {
+          "description": "입력 메시지 내 도구 호출 표식 포함 여부(파서별 설정 표식 기준, 표시만 하고 거부하지 않음).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["detected", "parser", "matched_markers"],
+          "properties": {
+            "detected": { "type": "boolean" },
+            "parser": { "type": ["string", "null"] },
+            "matched_markers": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "structured_output": {
+          "description": "agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["sha256", "bytes", "depth", "properties", "mode"],
+          "properties": {
+            "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+            "bytes": { "type": "integer", "minimum": 0 },
+            "depth": { "type": "integer", "minimum": 0 },
+            "properties": { "type": "integer", "minimum": 0 },
+            "mode": { "enum": ["limits", "registered"] }
+          }
+        },
+        "priority": {
+          "description": "엔진 scheduling_policy=priority 기준선에서 Gateway가 계산해 주입한 요청 우선순위 요약.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["value", "service_class", "class_base", "usage_penalty", "aging_bonus", "waited_ms"],
+          "properties": {
+            "value": { "type": "integer", "minimum": 0 },
+            "service_class": { "enum": ["interactive", "standard", "batch"] },
+            "class_base": { "type": "integer", "minimum": 0 },
+            "usage_penalty": { "type": "integer", "minimum": 0 },
+            "aging_bonus": { "type": "integer", "minimum": 0 },
+            "waited_ms": { "type": "number", "minimum": 0 }
+          }
         }
       }
     },
@@ -101,7 +223,129 @@
         "attempted": { "type": ["boolean", "null"] },
         "backend_receipt": { "type": ["string", "null"] },
         "response": { "type": ["string", "null"] },
-        "error_code": { "type": ["string", "null"] }
+        "error_code": { "type": ["string", "null"] },
+        "backend_pod": {
+          "description": "직접 연결한 엔진 Pod에서 HTTP 응답을 확인한 전달 기록.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "namespace", "pod_name", "pod_uid", "node"],
+          "properties": {
+            "source": { "const": "direct_pod" },
+            "namespace": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "pod_name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "pod_uid": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" },
+            "node": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$" }
+          }
+        },
+        "response_tool_calls": {
+          "description": "엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 HMAC-SHA256(인자 본문 제외).",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["names", "unallowed_names", "unallowed_detected"],
+          "properties": {
+            "names": { "type": "array", "items": { "type": "string" } },
+            "unallowed_names": { "type": "array", "items": { "type": "string" } },
+            "unallowed_detected": { "type": "boolean" },
+            "digest_status": { "enum": ["hmac_sha256", "key_missing", "key_too_short", "key_invalid"] },
+            "truncated": { "type": "boolean" },
+            "calls": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "arguments_bytes"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "arguments_bytes": { "type": "integer", "minimum": 0 },
+                  "arguments_hmac_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "arguments_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "termination_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gateway_outcome", "client_disconnect", "engine_termination", "worker_gpu_release", "evidence_kind", "projection_sha256"],
+      "properties": {
+        "gateway_outcome": { "type": ["string", "null"] },
+        "client_disconnect": { "enum": ["observed", "not_observed", "unknown"] },
+        "engine_termination": { "enum": ["verified", "unconfirmed"] },
+        "worker_gpu_release": { "enum": ["verified", "unconfirmed"] },
+        "evidence_kind": { "enum": ["source_qualified_native_history", "source_qualified_native_checkpoint", null] },
+        "projection_sha256": {
+          "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }]
+        }
+      }
+    },
+    "tetragon_attribution": {
+      "description": "같은 Pod UID·노드 및 측정한 시각 범위와 일치한 사건 후보.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "entries", "gateway_window", "observation_window", "truncated"],
+      "properties": {
+        "state": { "enum": ["candidate", "unknown"] },
+        "gateway_window": { "enum": ["read", "incomplete", "unavailable"] },
+        "observation_window": { "enum": ["read", "incomplete", "unavailable"] },
+        "truncated": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gateway", "observation"],
+          "properties": {
+            "gateway": { "$ref": "#/$defs/attribution_coverage" },
+            "observation": { "$ref": "#/$defs/attribution_coverage" }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event_id", "observed_at", "actor_state", "request_state", "basis", "candidate_count", "clock"],
+            "properties": {
+              "event_id": { "type": "string", "pattern": "^feed:[0-9a-f]{64}$" },
+              "observed_at": { "type": "string", "format": "date-time" },
+              "actor_state": { "const": "confirmed" },
+              "request_state": { "const": "candidate" },
+              "basis": { "const": "same_pod_node_and_gateway_interval" },
+              "candidate_count": { "type": "integer", "minimum": 1 },
+              "reason": { "const": "time_overlap" },
+              "counts": { "$ref": "#/$defs/attribution_counts" },
+              "clock": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["state", "evidence_sha256", "gateway_earliest_at", "gateway_latest_at", "gateway_observation_session_id"],
+                "properties": {
+                  "state": { "const": "bounded" },
+                  "evidence_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "gateway_earliest_at": { "type": "string", "format": "date-time" },
+                  "gateway_latest_at": { "type": "string", "format": "date-time" },
+                  "gateway_observation_session_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" }
+                }
+              },
+              "exclusivity": {
+                "description": "단독 진행 판정. sole_in_flight는 같은 Pod·세션에서 그 시각에 진행 중이던 요청이 이 요청뿐이라는 배제 판정이며 인과 확정이 아니다.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["state", "reasons"],
+                "properties": {
+                  "state": { "enum": ["sole_in_flight", "not_sole", "unknown"] },
+                  "reasons": { "type": "array", "items": { "type": "string" } },
+                  "caveats": { "type": "array", "items": { "type": "string" } }
+                }
+              },
+              "partial_overlap_count": { "type": "integer", "minimum": 0 },
+              "clock_derivation": { "enum": ["intersection", "bridged"] },
+              "clock_late_bound": { "const": true }
+            }
+          }
+        }
       }
     },
     "stream": { "type": ["boolean", "null"] },

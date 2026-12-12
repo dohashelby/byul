@@ -61,11 +61,45 @@ class ValidatorTests(unittest.TestCase):
         )
         self.assertEqual((duplicate.http_status, duplicate.reason_code), (400, "DUPLICATE_KEY"))
 
+    def test_default_sampling_and_output_alias_on_both_routes(self) -> None:
+        for request_kind, body in (
+            ("chat", request_document()),
+            ("completions", {"model": "test-model", "prompt": "hello"}),
+        ):
+
+            def decide(**fields):
+                return validate_request(
+                    json.dumps(body | fields).encode(), "application/json", self.policy_state, request_kind=request_kind
+                )
+
+            with self.subTest(route=request_kind):
+                allowed = decide(temperature=2.0, top_p=0.7, stop="end", seed=12, max_completion_tokens=128)
+                self.assertEqual((allowed.result, allowed.max_tokens), ("ALLOWED", 128))
+                self.assertEqual(
+                    dict(allowed.extra_fields), dict.fromkeys(("temperature", "top_p", "stop", "seed"), "validate")
+                )
+                self.assertEqual(decide(max_completion_tokens=129).reason_code, "MAX_TOKENS_EXCEEDED")
+                self.assertEqual(decide(max_completion_tokens=True).reason_code, "INVALID_MAX_TOKENS")
+                self.assertEqual(
+                    decide(max_tokens=12, max_completion_tokens=12).reason_code, "CONFLICTING_OUTPUT_LIMIT"
+                )
+                for fields in (
+                    {"top_p": 0},
+                    {"stop": ""},
+                    {"stop": [""]},
+                    {"stop": "a" * 65},
+                    {"temperature": 2.01},
+                    {"stop": [1]},
+                    {"seed": 2**63},
+                ):
+                    self.assertEqual(decide(**fields).reason_code, "INVALID_EXTRA_FIELD")
+                self.assertEqual(decide(response_format={"type": "json_object"}).reason_code, "UNSUPPORTED_FIELD")
+
     def test_mvp_06_unsupported_inputs_and_transport_limits(self) -> None:
         cases = [
             (encoded(stream_options={}), "application/json", 400, "UNSUPPORTED_FIELD"),
             (encoded(tools=[]), "application/json", 400, "UNSUPPORTED_FIELD"),
-            (encoded(max_completion_tokens=10), "application/json", 400, "UNSUPPORTED_ALIAS"),
+            (encoded(max_tokens=10, max_completion_tokens=10), "application/json", 400, "CONFLICTING_OUTPUT_LIMIT"),
             (b" " * 65537, "application/json", 413, "BODY_TOO_LARGE"),
             (encoded(), "text/plain", 415, "UNSUPPORTED_MEDIA_TYPE"),
         ]
@@ -79,6 +113,17 @@ class ValidatorTests(unittest.TestCase):
         for value in (True, False):
             with self.subTest(stream=value):
                 self.assertEqual(self.decide(encoded(stream=value)).result, "ALLOWED")
+
+    def test_only_boolean_usage_option_is_allowed_for_chat_streaming(self) -> None:
+        for include_usage in (True, False):
+            with self.subTest(include_usage=include_usage):
+                decision = self.decide(encoded(stream=True, stream_options={"include_usage": include_usage}))
+                self.assertEqual(decision.result, "ALLOWED")
+                self.assertEqual(decision.extra_fields, (("stream_options", "validate"),))
+        for options in ({}, {"include_usage": 1}, {"include_usage": True, "extra": True}, []):
+            with self.subTest(options=options):
+                decision = self.decide(encoded(stream=True, stream_options=options))
+                self.assertEqual(decision.reason_code, "INVALID_STREAM_OPTIONS")
         denied = self.decide(encoded(stream=True, max_tokens=129))
         self.assertEqual((denied.http_status, denied.reason_code), (403, "MAX_TOKENS_EXCEEDED"))
 
@@ -103,7 +148,12 @@ class ValidatorTests(unittest.TestCase):
         cases = [
             (encoded(messages=[]), "INVALID_MESSAGES"),
             (encoded(messages=[{"role": "tool", "content": "x"}]), "INVALID_MESSAGES"),
-            (encoded(messages=[{"role": "user", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "tool", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "developer", "content": "x", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "content": "x", "name": "n", "extra": "x"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "name": "n"}]), "INVALID_MESSAGES"),
+            (encoded(messages=[{"role": "user", "content": [{"type": "text", "text": "x"}], "name": "n"}]),
+             "INVALID_MESSAGES"),
             (encoded(stream="false"), "INVALID_STREAM"),
             (encoded(n=True), "N_UNSUPPORTED"),
             (encoded(n=2), "N_UNSUPPORTED"),
@@ -112,6 +162,25 @@ class ValidatorTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 decision = self.decide(body)
                 self.assertEqual((decision.http_status, decision.reason_code), (400, reason))
+
+    def test_default_chat_accepts_optional_bounded_message_names(self) -> None:
+        for role, name in (("system", "s"), ("user", "client-01_A"), ("assistant", "a" * 64)):
+            with self.subTest(role=role, length=len(name)):
+                decision = self.decide(encoded(messages=[{"role": role, "content": "x", "name": name}]))
+                self.assertEqual(decision.result, "ALLOWED")
+                self.assertEqual(decision.extra_fields, ())
+
+        for name in ("", "a" * 65, "name.with.dot", "with space", "with\nnewline", "사용자", None, 1, True, ["x"]):
+            with self.subTest(name=name):
+                decision = self.decide(encoded(messages=[{"role": "user", "content": "x", "name": name}]))
+                self.assertEqual((decision.http_status, decision.reason_code), (400, "INVALID_MESSAGES"))
+                self.assertEqual(decision.message, "messages do not match the supported format")
+
+    def test_zeroday_lab_does_not_expand_its_message_allowlist(self) -> None:
+        state = load_policy(EXAMPLE_POLICY.parent / "policy-v1.2-zeroday-lab.json")
+        body = encoded(messages=[{"role": "user", "content": "x", "name": "test-name"}])
+        decision = validate_request(body, "application/json", state)
+        self.assertEqual((decision.http_status, decision.reason_code), (400, "INVALID_MESSAGES"))
 
     def test_unhashable_message_role_is_invalid(self) -> None:
         decision = self.decide(encoded(messages=[{"role": ["user"], "content": "x"}]))

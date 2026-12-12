@@ -78,7 +78,7 @@ def server(starve=False):
             elif self.path == "/api/policy":
                 value = {"current": {"sha256": "policy", "target_id": "target", "output_max_tokens": 256}}
             else:
-                value = {"gateway_records": state["records"].get(self.path.rsplit("/", 1)[1], [])}
+                value = {"gateway_records": state["records"].get(self.path.removesuffix("/evidence").rsplit("/", 1)[1], [])}
             self.send(200, value)
 
         def do_POST(self):
@@ -168,7 +168,7 @@ def results(doc):
 
 def test_actual_loopback_mixed_principals_saturation_and_recovery():
     with server() as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     cases = results(doc)
     assert cases["LIF003-BASELINE"] == "passed"
     assert cases["LIF003-NORMAL-OPPORTUNITY"] == "passed"
@@ -190,7 +190,7 @@ def test_actual_loopback_mixed_principals_saturation_and_recovery():
 
 def test_normal_principal_starvation_never_passes_opportunity():
     with server(starve=True) as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     assert results(doc)["LIF003-NORMAL-OPPORTUNITY"] == "failed"
     assert results(doc)["LIF003-SATURATION"] == "passed"
     assert results(doc)["LIF003-RECOVERY"] == "passed"
@@ -305,7 +305,7 @@ def test_unapproved_connection_cap_never_dispatches():
     cfg = config()
     cfg["expected_connection_limit"] = 65
     with server() as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", cfg)
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", cfg, exporter="EXAMPLE_EXPORTER")
     assert doc["execution"] == "not_run" and not state["posts"]
 
 
@@ -322,7 +322,7 @@ def test_scope_change_stops_group_and_preserves_prior_result(monkeypatch):
 
     monkeypatch.setattr(tool, "status_scope", changed)
     with server() as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     assert results(doc)["LIF003-BASELINE"] == "passed"
     assert results(doc)["LIF003-GROUP-INCOMPLETE"] == "unknown"
     assert len(state["posts"]) <= 2
@@ -360,7 +360,7 @@ def test_delayed_b_after_a_completion_is_unknown(monkeypatch):
 
     monkeypatch.setattr(tool, "request", delayed)
     with server() as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     assert state["posts"][2]["active_before"] == 0
     assert results(doc)["LIF003-NORMAL-OPPORTUNITY"] == "unknown"
     assert doc["mixed_observations"][0]["overlap"]["gateway_interval_overlap"]["verified"] is False
@@ -395,7 +395,7 @@ def test_unqualified_intervals_never_pass_opportunity(monkeypatch, kind):
 
     monkeypatch.setattr(tool, "request", altered)
     with server() as (url, state):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     assert results(doc).get("LIF003-NORMAL-OPPORTUNITY") != "passed"
 
 
@@ -438,7 +438,7 @@ def test_capture_limit_diagnostic_is_preserved_and_never_passes_load(monkeypatch
 
     monkeypatch.setattr(tool, "collect", capped)
     with server() as (url, _):
-        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config())
+        doc = tool.run(url, "test-model", "EXAMPLE_A", "EXAMPLE_B", "EXAMPLE_VIEWER", config(), exporter="EXAMPLE_EXPORTER")
     long = [c for c in doc["cases"] if c["id"].startswith("LIF003-LONG-")]
     assert all(c["result"] == "failed" for c in long)
     assert all(

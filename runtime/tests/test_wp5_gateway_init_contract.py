@@ -243,6 +243,8 @@ def prepare(root, options):
         path = root / "target.json"
         path.write_text("{}" if options.get("bad_target") else json.dumps(target))
         config["target_path"] = str(path)
+    if options.get("engine_audit"):
+        config["engine_audit_dir"] = str(root / "audit")
     config["cilium_policy_status"] = options.get("cilium", False)
     config["target_pod_status"] = options.get("target_status", False)
     if options.get("bundle"):
@@ -318,7 +320,7 @@ def observe(root, options):
             "Relay",
             "load_revocations",
             "HashListApprovalVerifier",
-            "load_auth",
+            "AuthConfigReader",
             "load_declaration",
             "PolicyHistory",
             "RevalidationRequests",
@@ -327,7 +329,7 @@ def observe(root, options):
             "RequestRecords",
             "RouteRejections",
             "JsonlStore",
-            "ObservationQuery",
+            "GapAwareObservationQuery",
             "EngineReceipts",
             "QueryService",
             "ConcurrencyLimiter",
@@ -422,4 +424,31 @@ GOLDEN = json.loads((Path(__file__).parent / "data/wp5-gateway-init-golden.json"
 
 @pytest.mark.parametrize("case", CASES)
 def test_wp5_gateway_init_contract(case, tmp_path):
-    assert observe(tmp_path / "case", CASES[case]) == GOLDEN[case]
+    expected = GOLDEN[case]
+    attributes = dict(expected["attributes"])
+    if "_relay" in attributes:
+        attributes["_audit_digest_key"] = {"type": "AuditDigestKey"}
+    if "_server" in attributes:
+        attributes.update(_inference_server=None, _inference_thread=None)
+    if "auth_state" in attributes:
+        attributes.pop("auth_state")
+        attributes["_auth_reader"] = {"type": "AuthConfigReader"}
+    calls = []
+    for name, args, kwargs in expected["calls"]:
+        if name == "load_auth":
+            name = "AuthConfigReader"
+        if name == "Relay":
+            kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}}
+        if name == "QueryService":
+            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}}
+        calls.append([name, args, kwargs])
+    assert observe(tmp_path / "case", CASES[case]) == {**expected, "attributes": attributes, "calls": calls}
+
+
+def test_the_relay_gap_log_directory_reaches_the_query_and_only_the_management_feed(tmp_path):
+    result = observe(tmp_path / "case", {"feeds": True, "engine_audit": True})
+    assert result["error"] is None
+    query = [kwargs for name, _args, kwargs in result["calls"] if name == "GapAwareObservationQuery"]
+    assert query == [{"gap_audit_path": "<CASE_ROOT>/audit"}]
+    feeds = {kwargs["kind"]: kwargs.get("relay_gap_log") for name, _args, kwargs in result["calls"] if name == "ObservationFeed"}
+    assert feeds == {"hubble": None, "tetragon": None, "management_listener": "<CASE_ROOT>/audit"}

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import sqlite3
 import re
 import stat
 from pathlib import Path
@@ -14,9 +15,11 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from serving_runtime.common.kube_context import validate_kube_context
-from serving_runtime.enforcement.events import transform_lines_with_loss
+from serving_runtime.enforcement.events import UNSUPPORTED_TETRAGON_EVENT, transform_lines_with_loss
 
 from serving_runtime.observation.collectors import CollectionFailure, NoCollectionUpdate
+from serving_runtime.observation.event_key_index import EventKeyIndex
+from serving_runtime.observation.relay_gap_log import recent_summary
 from serving_runtime.observation.store import JsonlStore
 
 from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
@@ -39,6 +42,7 @@ class ObservationFeed:
     _SEEN_LIMIT = 10_000
     _MAX_BATCH_BYTES = 4 * 1024 * 1024
     _MAX_LINE_BYTES = 1024 * 1024
+    _IDENTITY_WAIT_S = 12
 
     def __init__(
         self,
@@ -56,10 +60,12 @@ class ObservationFeed:
         identity_path: str | Path | None = None,
         kube_context: str | None = None,
         health_receipt_mode: int = 0o600,
+        relay_gap_log: str | Path | None = None,
     ) -> None:
         if type(health_receipt_mode) is not int or health_receipt_mode not in {0o600, 0o640}:
             raise ValueError("health_receipt_mode must be 0600 or 0640")
         self.health_receipt_mode = health_receipt_mode
+        self.relay_gap_log = relay_gap_log  # where the relay's gap log is; only a management feed reads it
         self.exec_policy = exec_policy
         self.identity_path = identity_path
         self.kube_context = kube_context
@@ -103,6 +109,13 @@ class ObservationFeed:
         self._seen: deque[str] = deque(maxlen=self._SEEN_LIMIT)
         self._seen_set: set[str] = set()
         self._load_existing_keys()
+        # A fresh Gateway has no historical keys. Delay creating the binary
+        # index until a journal exists or the first event must be appended.
+        try:
+            self._key_index = EventKeyIndex(self.store) if self.store.path.exists() else None
+        except (OSError, sqlite3.Error):
+            # Retry through collect(), which publishes a storage failure on error.
+            self._key_index = None
         self._load_checkpoint()
 
     def _remember(self, key: str) -> None:
@@ -115,10 +128,8 @@ class ObservationFeed:
         self._seen_set.add(key)
 
     def _load_existing_keys(self) -> None:
-        records, _corrupt = self.store.read_all()
-        for record in records[-self._SEEN_LIMIT :]:
-            key = record.get("event_key")
-            if isinstance(key, str) and key:
+        for key in self.store.recent_field_values("event_key", max_records=self._SEEN_LIMIT):
+            if key is not None:
                 self._remember(key)
 
     def _load_checkpoint(self) -> None:
@@ -541,6 +552,7 @@ class ObservationFeed:
             "run_id": self.run_id,
             "idle": idle,
             "writer": heartbeat,
+            **({"relay_gaps": recent_summary(self.relay_gap_log)} if self.kind == "management_listener" and self.relay_gap_log else {}),
             "storage_errors_total": self._storage_errors_total,
             "last_storage_error_class": self._last_storage_error_class,
             "last_storage_error_at": self._last_storage_error_at,
@@ -560,7 +572,7 @@ class ObservationFeed:
             "redaction_dropped_lines_total": self._redaction_dropped_lines_total if self.kind == "tetragon" else None,
         }
 
-    def _storage_failure(self, error: OSError, operation: str, heartbeat: dict[str, Any]) -> ObservationFeedFailure:
+    def _storage_failure(self, error: OSError | sqlite3.Error, operation: str, heartbeat: dict[str, Any]) -> ObservationFeedFailure:
         self._storage_errors_total += 1
         self._last_storage_error_class = type(error).__name__
         self._last_storage_error_at = datetime.now(timezone.utc).isoformat()
@@ -624,6 +636,13 @@ class ObservationFeed:
 
     def collect(self) -> tuple[dict[str, Any], str]:
         heartbeat, writer_started_at = self._read_heartbeat()
+        try:
+            if self._key_index is None and self.store.path.exists():
+                self._key_index = EventKeyIndex(self.store)
+            elif self._key_index is not None:
+                self._key_index.sync()
+        except (OSError, sqlite3.Error) as error:
+            raise self._storage_failure(error, "event_key_index", heartbeat) from error
         identity_index = None
         if self.kind == "tetragon" and self.identity_path is not None:
             from serving_runtime.enforcement.attribution import read_identities
@@ -684,7 +703,7 @@ class ObservationFeed:
                 data_origin=self.data_origin,
             )
 
-        raw_lines = payload[:complete_length].splitlines()
+        raw_lines = payload[:complete_length].splitlines(keepends=True)
         accepted_count = 0
         duplicate_count = 0
         out_of_window_count = 0
@@ -693,7 +712,11 @@ class ObservationFeed:
         skipped_count = 0
         rejected: list[dict[str, Any]] = []
         first_line_number = self._line_number + 1
-        for index, raw_line in enumerate(raw_lines, start=1):
+        processed = consumed = 0
+        for index, raw_record in enumerate(raw_lines, start=1):
+            processed = index
+            consumed += len(raw_record)
+            raw_line = raw_record.removesuffix(b"\n").removesuffix(b"\r")
             line_number = self._line_number + index
             if len(raw_line) > self._MAX_LINE_BYTES:
                 rejected.append(
@@ -721,11 +744,12 @@ class ObservationFeed:
                 identity_index=identity_index,
             )
             if line_rejected:
-                rejected.append({"line": line_number, "reason": line_rejected[0]["reason"]})
-                corrupt_count += 1
-                continue
-            if not accepted and not losses:
-                skipped_count += 1
+                failure = line_rejected[0]
+                rejected.append({**failure, "line": line_number})
+                if failure.get("code") == UNSUPPORTED_TETRAGON_EVENT:
+                    skipped_count += 1
+                else:
+                    corrupt_count += 1
                 continue
             item = accepted[0] if accepted else losses[0]
             if self.kind == "tetragon":
@@ -764,6 +788,12 @@ class ObservationFeed:
             if event_key in self._seen_set:
                 duplicate_count += 1
                 continue
+            if self._await_identity_sample(item, identity_index):
+                # Keep this row at the durable cursor. The next collection
+                # retries it with a fresh index before consuming newer rows.
+                processed -= 1
+                consumed -= len(raw_record)
+                break
             if losses:
                 loss = losses[0]
                 self._lost_events_total += loss["num_events_lost"]
@@ -773,17 +803,27 @@ class ObservationFeed:
                 continue
             item["event_key"] = event_key
             try:
-                if item.get("observation_purpose") == "health_check":
-                    self._save_health_receipt(item)
-                else:
-                    self.store.append(item)
-            except OSError as error:
+                with self.store.locked():
+                    if self._key_index is None and item.get("observation_purpose") != "health_check":
+                        self._key_index = EventKeyIndex(self.store)
+                    if self._key_index is not None:
+                        self._key_index.sync()
+                        if self._key_index.contains(event_key):
+                            duplicate_count += 1
+                            continue
+                    if item.get("observation_purpose") == "health_check":
+                        self._save_health_receipt(item)
+                    else:
+                        self.store.append(item)
+                        assert self._key_index is not None
+                        self._key_index.note_append(event_key)
+            except (OSError, sqlite3.Error) as error:
                 raise self._storage_failure(error, "event_record", heartbeat) from error
             self._remember(event_key)
             accepted_count += 1
 
-        self._offset += complete_length
-        self._line_number += len(raw_lines)
+        self._offset += consumed
+        self._line_number += processed
         self._corrupt_lines_total += corrupt_count
         self._skipped_unsupported_total += skipped_count
         self._out_of_window_total += out_of_window_count
@@ -792,7 +832,7 @@ class ObservationFeed:
         self._save_checkpoint(heartbeat)
         value = self._status(
             mode=mode,
-            processed=len(raw_lines),
+            processed=processed,
             accepted=accepted_count,
             duplicates=duplicate_count,
             rejected=rejected,
@@ -802,8 +842,26 @@ class ObservationFeed:
             idle=False,
         )
         value["checkpoint_reset_reason"] = checkpoint_error
+        if processed < len(raw_lines):
+            value["waiting_for_identity_sample"] = True
         self._checkpoint_error = None
         return (
             value,
             self.data_origin,
         )
+
+    def _await_identity_sample(self, item: dict, identity_index: dict | None) -> bool:
+        if item.get("kind") not in {"process_exec", "process_exit"}:
+            return False
+        identity = item.get("identity")
+        if (not isinstance(identity, dict) or identity.get("reason") != "event_outside_identity_window"
+                or not identity_index or identity_index.get("state") != "ok"):
+            return False
+        from serving_runtime.enforcement.attribution import timestamp
+
+        observed = timestamp(item.get("observed_at"))
+        sampled = timestamp(identity_index.get("generated_at"))
+        if observed is None or sampled is None or observed <= sampled:
+            return False
+        age = (datetime.now(timezone.utc) - observed).total_seconds()
+        return -1 <= age <= self._IDENTITY_WAIT_S

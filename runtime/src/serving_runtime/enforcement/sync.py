@@ -13,7 +13,7 @@ import time
 from uuid import uuid4
 
 from .cilium import render_manifests as render_cilium
-from .tetragon import comparable_spec, render_monitor_manifests
+from .tetragon import comparable_spec, has_only_observation_actions, render_observation_manifests
 
 RESOURCES = {"tetragon": "tracingpolicynamespaced", "cilium": "ciliumnetworkpolicies"}
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,252}")
@@ -32,17 +32,7 @@ def digest(spec, component):
 def restorable_in_monitor(spec):
     """A live set-mode is not persisted in the CR: reloading must stay safe."""
     modes = [o.get("value") for o in spec.get("options", []) if o.get("name") == "policy-mode"]
-    if modes:
-        return modes == ["monitor"]
-    if set(spec) - {"podSelector", "containerSelector", "kprobes", "lsmhooks", "tracepoints", "uprobes", "options"}:
-        return False
-    return all(
-        action.get("action") == "Post"
-        for kind in ("kprobes", "lsmhooks", "tracepoints", "uprobes")
-        for probe in spec.get(kind, [])
-        for selector in probe.get("selectors", [])
-        for action in selector.get("matchActions", [])
-    )
+    return (not modes or modes == ["monitor"]) and has_only_observation_actions(spec)
 
 
 def sync(
@@ -128,7 +118,7 @@ def sync(
                 raise SyncFailure("VALIDATION_FAILED")
             passed()
             stage = "render"
-            desired = {"tetragon": render_monitor_manifests(intent)}
+            desired = {"tetragon": render_observation_manifests(intent)}
             if "cilium" in components:
                 desired["cilium"] = render_cilium(intent)
             passed()
@@ -174,10 +164,8 @@ def sync(
                         if component == "tetragon"
                         else None
                     )
-                    if (
-                        action == "replaced"
-                        and component == "tetragon"
-                        and (mode == "enforce" or not restorable_in_monitor(old["spec"]))
+                    if component == "tetragon" and old and (
+                        mode == "enforce" or not restorable_in_monitor(old["spec"])
                     ):
                         raise SyncFailure("SAFETY_REJECTED")
                     candidate = copy.deepcopy(obj)

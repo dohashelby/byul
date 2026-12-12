@@ -1,0 +1,9 @@
+# Strategic merge patch. Set the label and value to the admitted storage node.
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      nodeSelector:
+        byul.example.com.node-restriction.kubernetes.io/gateway-journal: primary

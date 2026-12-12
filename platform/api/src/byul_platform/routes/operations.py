@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..operations import ID, SHA, OperationStore, authenticate, deny, utcnow
 from ..state import AppState, get_state
-from .bundle_export import BundleExportRequest, export_bundle
+from .bundle_export import BundleExportRequest, build_bundle_archive
 
 router = APIRouter(prefix="/api/runtime/operations", tags=["runtime operations (internal)"])
 Identifier = Annotated[str, Field(pattern=ID)]
@@ -71,7 +71,7 @@ class Step(Closed):
 
 
 ReasonCode = Literal["BUNDLE_ROLES_MISSING", "BUNDLE_INVALID", "CURRENT_LINK_INVALID",
-                     "STATUS_UNREACHABLE", "STATUS_MISMATCH"]
+                     "STATUS_UNREACHABLE", "STATUS_MISMATCH", "TETRAGON_OBSERVATION_ONLY"]
 
 
 class EnforcementPolicyResult(Closed):
@@ -188,26 +188,15 @@ def _public(op):
     return {k: v for k, v in op.items() if k != "lease_id"}
 
 
-def _check_ready(heartbeats, body):
-    beat = heartbeats.get(body.server)
-    if not beat or (datetime.now(timezone.utc) - datetime.fromisoformat(beat["at"])).total_seconds() > 30:
-        deny("SAFETY_REJECTED")
-    ready = next((p for p in beat["policies"] if p["name"] == body.policy_name), None)
-    required = {"policy", "evidence", "capability", "monitor_period", "collection", "allowed_mode"}
-    if not ready or set(ready["checks"]) != required or not all(ready["checks"].values()):
-        deny("SAFETY_REJECTED")
-    if ready["expected"] != body.expected.model_dump(mode="json"):
-        deny("STATE_CHANGED")
-    contains_sigkill = ready.get("contains_sigkill")
-    if contains_sigkill is None:
-        contains_sigkill = ready["method"] in {"sigkill_fd_install", "override_lsm", "override_syscall"}
-    if contains_sigkill and body.confirmation != "ENGINE_RESTART":
-        deny("CONFIRMATION_REQUIRED")
+def _require_observation_mode(kind: str, mode: str | None) -> None:
+    if kind == "tetragon.mode" and mode == "enforce":
+        deny("TETRAGON_OBSERVATION_ONLY")
 
 
 @router.post("", status_code=201)
 def request_operation(body: OperationRequest, state: AppState = Depends(get_state), who=Depends(actor)):
     _role(who, {"runtime_operator"})
+    _require_observation_mode(body.kind, body.mode)
     if body.kind == "bundle.apply" and not all((body.policy_id, body.policy_revision, body.environment_id, body.environment_revision)):
         deny("BUNDLE_INPUT_REQUIRED", 422)
     if body.kind == "bundle.switch" and not body.bundle_id:
@@ -224,19 +213,17 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
         deny("TARGET_MISMATCH", 422)
     store = _store(state)
     op_id = uuid4().hex
-    with store.transaction() as (records, heartbeats):
-        if body.kind == "tetragon.mode" and body.mode == "enforce":
-            _check_ready(heartbeats, body)
+    with store.transaction():
         payload = ({"bundle_id": body.bundle_id} if body.kind == "bundle.switch" else
                    {"policy_name": body.policy_name, "mode": body.mode, "confirmation": body.confirmation})
         if body.kind == "enforcement.apply":
             payload = {"bundle_id": body.bundle_id, "bundle_sha256": body.bundle_sha256,
                        "components": body.components, "cilium_apply": body.cilium_apply}
         if body.kind == "bundle.apply":
-            response = export_bundle(body.policy_id, body.policy_revision, BundleExportRequest(
+            response = build_bundle_archive(body.policy_id, body.policy_revision, BundleExportRequest(
                 environment_id=body.environment_id, environment_revision=body.environment_revision,
-                requested_by_role="runtime_operator", server_values_override=body.server_values_override,
-                bundle_id=body.bundle_id), state)
+                server_values_override=body.server_values_override,
+                bundle_id=body.bundle_id), state, requested_by_role=who["role"])
             if response.status_code != 200:
                 return response
             metadata = json.loads(base64.urlsafe_b64decode(response.headers["X-Byul-Bundle-Metadata"]))
@@ -247,7 +234,7 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
             payload = {"bundle_id": metadata["bundle_id"], "bundle_sha256": metadata["bundle_sha256"],
                        "archive_sha256": hashlib.sha256(response.body).hexdigest(),
                        "policy_id": body.policy_id, "policy_revision": body.policy_revision}
-        needs = body.kind in {"bundle.apply", "enforcement.apply"} or (body.kind == "tetragon.mode" and body.mode == "enforce")
+        needs = body.kind in {"bundle.apply", "enforcement.apply"}
         op = {"id": op_id, "server": body.server, "kind": body.kind, "payload": payload,
               "expected": body.expected.model_dump(mode="json"), "state": "requested" if needs else "approved",
               "approval_required": needs, "requested_by": who["id"], "requested_role": who["role"],
@@ -299,6 +286,7 @@ def approve(op_id: str, state: AppState = Depends(get_state), who=Depends(actor)
     with store.transaction() as (records, _):
         _expire(store, records)
         op = _find(records, op_id, who)
+        _require_observation_mode(op["kind"], op.get("payload", {}).get("mode"))
         if op["state"] != "requested" or not op["approval_required"]:
             deny("STATE_CONFLICT")
         self_approval = op["requested_by"] == who["id"]
@@ -319,6 +307,7 @@ def claim(op_id: str, body: Claim, state: AppState = Depends(get_state), who=Dep
     with store.transaction() as (records, _):
         _expire(store, records)
         op = _find(records, op_id, who)
+        _require_observation_mode(op["kind"], op.get("payload", {}).get("mode"))
         if op["state"] != "approved":
             deny("STATE_CONFLICT")
         op.update(state="claimed", claimed_by=who["id"], lease_id=uuid4().hex,

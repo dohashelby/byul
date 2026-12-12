@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.sync import sync, RESOURCES
-from serving_runtime.enforcement.tetragon import render_monitor_manifests
+from serving_runtime.enforcement.tetragon import render_observation_manifests
 from tests.test_operations_agent import intent_document, operation
 from serving_runtime.operations.agent import Agent, Config, Rejected
 
@@ -102,7 +102,7 @@ class SyncTests(unittest.TestCase):
         )
 
     def manifests(self):
-        return list(render_monitor_manifests(self.intent).values())
+        return list(render_observation_manifests(self.intent).values())
 
     def test_render_create_replace_unchanged_extra(self):
         desired = self.manifests()
@@ -135,14 +135,13 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(any("--server-side=true" in c and "--dry-run=server" in c for c in self.cluster.commands))
         self.gateway.assert_not_called()
 
-    def test_enforce_replacement_rejected_unchanged_preserved(self):
+    def test_enforce_is_rejected_even_if_spec_is_unchanged(self):
         for obj in self.manifests():
             self.cluster.put("tetragon", obj)
         name = self.manifests()[0]["metadata"]["name"]
         self.cluster.modes[name] = "enforce"
         result = self.sync(execute=True)
-        self.assertEqual(result["state"], "succeeded")
-        self.assertEqual(result["policies"][0]["mode"], "enforce")
+        self.assertEqual(result["code"], "SAFETY_REJECTED")
         self.cluster.live["tetragon"][name]["spec"]["podSelector"] = {}
         self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
         self.assertFalse(self.cluster.mutations)
@@ -292,7 +291,7 @@ class AgentSyncTests(unittest.TestCase):
         self.agent.run, self.agent.sync_mode = cluster.run, cluster.mode
         result = self.agent.process(self.op)
         self.assertEqual((result["state"], result["code"]), ("checked", "DRY_RUN"), result)
-        self.assertEqual(len(result["policies"]), len(render_monitor_manifests(self.intent)))
+        self.assertEqual(len(result["policies"]), len(render_observation_manifests(self.intent)))
         self.assertFalse(cluster.mutations)
         self.agent.client.request.assert_called_once()
 
@@ -308,7 +307,7 @@ class AgentSyncTests(unittest.TestCase):
         self.assertFalse(result["dry_run"])
         reports = [c.args[1] for c in self.agent.client.request.call_args_list]
         self.assertEqual([r["state"] for r in reports], ["running", "succeeded"])
-        self.assertEqual(len(cluster.mutations), len(render_monitor_manifests(self.intent)))
+        self.assertEqual(len(cluster.mutations), len(render_observation_manifests(self.intent)))
         self.assertNotIn("private", json.dumps(result))
 
     def test_self_approval_disallowed_even_in_lab(self):
@@ -439,6 +438,13 @@ class RestoreSafetyTests(unittest.TestCase):
     def test_live_monitor_with_enforce_reload_spec_is_rejected(self):
         obj = self.manifests()[-1]
         obj["spec"]["options"] = [{"name": "policy-mode", "value": "enforce"}]
+        self.cluster.put("tetragon", obj)
+        self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
+        self.assertFalse(self.cluster.mutations)
+
+    def test_latent_enforcement_is_not_a_product_rollback_target(self):
+        obj = self.manifests()[0]
+        obj["spec"]["kprobes"][0]["selectors"][0]["matchActions"].append({"action": "Sigkill"})
         self.cluster.put("tetragon", obj)
         self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
         self.assertFalse(self.cluster.mutations)

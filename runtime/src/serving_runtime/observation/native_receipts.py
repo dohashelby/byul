@@ -13,13 +13,16 @@ import re
 import stat
 import threading
 
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.observation.collectors import CollectionFailure
+from serving_runtime.observation.request_attribution import direct_backend_pod
 from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
 
 SCHEMA = "byul-runtime-native-receipt-feed/1"
 LIMIT = 4 * 1024 * 1024
 HEX = re.compile(r"[0-9a-f]{64}")
 UUID = re.compile(r"[0-9a-f]{32}")
+_FAILURE_SCORE = 4
 
 
 CONTEXT_KEYS = (
@@ -47,7 +50,7 @@ def _time(value: str) -> datetime:
 parse_request_time = _time
 
 
-def select_request(records: list[dict], request_id: str) -> dict:
+def select_request(records: list[dict], request_id: str, *, include_backend_observation: bool = False) -> dict:
     selected = [r for r in records if r.get("request_id") == request_id]
     starts = [r for r in selected if r.get("phase") == "started"]
     finals = [r for r in selected if r.get("phase") == "final"]
@@ -58,12 +61,77 @@ def select_request(records: list[dict], request_id: str) -> dict:
         raise ValueError("ENGINE_LINK_REQUEST_CONTEXT_CHANGED")
     if _time(first["recorded_at"]) > _time(last["recorded_at"]):
         raise ValueError("ENGINE_LINK_REQUEST_INTERVAL_INVALID")
+    delivery = last.get("delivery") if include_backend_observation else None
+    observed = {}
+    if isinstance(delivery, dict) and "backend_generation_sha256" in delivery:
+        pod = direct_backend_pod(delivery)
+        digest = delivery["backend_generation_sha256"]
+        if pod is None or not isinstance(digest, str) or HEX.fullmatch(digest) is None:
+            raise ValueError("ENGINE_LINK_DIRECT_GENERATION_UNQUALIFIED")
+        observed = {"backend_observation": {"pod": pod, "generation_sha256": digest}}
+        if first.get("backend_kind") == "sglang" and "sglang_response_rid" in delivery:
+            rid = validated_sglang_response_rid(delivery["sglang_response_rid"])
+            if rid is None:
+                raise ValueError("ENGINE_LINK_SGLANG_RESPONSE_RID_UNQUALIFIED")
+            observed["backend_observation"]["response_rid_sha256"] = hashlib.sha256(rid.encode("ascii")).hexdigest()
+    else:
+        pod = direct_backend_pod(delivery)
+        target = first.get("target") or {}
+        if pod is not None and pod["pod_uid"] != target.get("pod_uid"):
+            raise ValueError("ENGINE_LINK_LEGACY_POD_MISMATCH")
     return {
         "context": {key: deepcopy(first.get(key)) for key in CONTEXT_KEYS},
+        **observed,
         "started_at": first["recorded_at"],
         "finished_at": last["recorded_at"],
         "final_outcome": last.get("final_outcome"),
         "backend_cancel": last.get("backend_cancel"),
+    }
+
+
+def native_scheduler_exit_verified(native):
+    scopes = native.get("scope_status")
+    if not isinstance(scopes, list):
+        return False
+    scheduler = [row for row in scopes if isinstance(row, dict) and row.get("scope") == "scheduler_state"]
+    return len(scheduler) == 1 and scheduler[0].get("termination_verified") is True
+
+
+def termination_observation(final_state: dict | None, qualified_receipt: dict | None) -> dict:
+    """Project Gateway and verified engine termination evidence independently."""
+    outcome = (final_state or {}).get("final_outcome")
+    disconnect = "unknown" if outcome is None else "not_observed"
+    if outcome in ("client_disconnected", "CLIENT_DISCONNECTED"):
+        disconnect = "observed"
+
+    receipt = qualified_receipt or {}
+    proof = receipt.get("projection") or {}
+    checkpoint = proof.get("closure_basis") == "live_checkpoint" and proof.get("checkpoint_coverage_verified") is True
+    sealed = receipt.get("capture_state") == "closed" and receipt.get("session_sealed") is True
+    verified = (
+        outcome in ("client_disconnected", "deadline_exceeded", "ENGINE_DEADLINE")
+        and proof.get("source_data_origin") == "MEASURED"
+        and proof.get("gateway_terminated") is True
+        and proof.get("runtime_native_binding", {}).get("state") == "bound"
+        and proof.get("native_termination_verified") is True
+        and (sealed or checkpoint)
+    )
+    historical = sealed or receipt.get("historical_receipt") is True
+    return {
+        "gateway_outcome": outcome,
+        "client_disconnect": disconnect,
+        "engine_termination": "verified" if verified else "unconfirmed",
+        "worker_gpu_release": (
+            "verified" if verified and proof.get("worker_gpu_release_verified") is True else "unconfirmed"
+        ),
+        "evidence_kind": (
+            "source_qualified_native_history"
+            if verified and historical
+            else "source_qualified_native_checkpoint"
+            if verified
+            else None
+        ),
+        "projection_sha256": receipt.get("projection_sha256") if verified else None,
     }
 
 
@@ -314,19 +382,34 @@ class NativeReceiptFeed:
                 and not checkpoint
                 and (
                     proof.get("native_termination_verified") is True
+                    or proof.get("scheduler_exit_verified") is True
                     or proof.get("worker_gpu_release_verified") is True
                     or proof.get("native_projection", {}).get("whole_scope_complete") is True
                 )
             ):
                 raise ValueError("live native receipt lacks verified checkpoint coverage")
+            if "scheduler_exit_verified" in proof and (
+                type(proof["scheduler_exit_verified"]) is not bool
+                or proof["scheduler_exit_verified"] and (
+                    proof.get("source_data_origin") != "MEASURED"
+                    or proof.get("gateway_terminated") is not True
+                    or proof["runtime_native_binding"].get("state") != "bound"
+                    or proof["native_projection"].get("binding_observed") is not True
+                    or not native_scheduler_exit_verified(proof["native_projection"])
+                    or not (entry.get("capture_state") == "closed" and entry.get("session_sealed") is True or checkpoint)
+                )
+            ):
+                raise ValueError("native scheduler exit evidence is unqualified")
 
     @staticmethod
     def _score(entry):
         proof = entry.get("projection") or {}
         native = proof.get("native_projection") or {}
         if native.get("activation_violations"):
-            return 3
+            return _FAILURE_SCORE
         if proof.get("native_termination_verified") is True:
+            return 3
+        if proof.get("scheduler_exit_verified") is True:
             return 2
         return 1
 
@@ -342,7 +425,7 @@ class NativeReceiptFeed:
         if previous is None or self._score(entry) >= self._score(previous):
             if (
                 previous is not None
-                and self._score(entry) == self._score(previous) == 3
+                and self._score(entry) == self._score(previous) == _FAILURE_SCORE
                 and self._failure_key(entry) != self._failure_key(previous)
             ):
                 related = self._related_history.setdefault(key, {})
@@ -408,7 +491,7 @@ class NativeReceiptFeed:
                 self._remember(entry)
                 if key in self._historical:
                     self._saved_scores[key] = max(score, self._saved_scores.get(key, 0))
-                    if score == 3:
+                    if score == _FAILURE_SCORE:
                         self._saved_failures.setdefault(key, set()).add(self._failure_key(entry))
         return len(candidates)
 
@@ -430,10 +513,10 @@ class NativeReceiptFeed:
         if (
             score < previous_score
             or score == previous_score
-            and (score != 3 or self._failure_key(entry) in self._saved_failures.get(key, set()))
+            and (score != _FAILURE_SCORE or self._failure_key(entry) in self._saved_failures.get(key, set()))
         ):
             return
-        pending_key = (key, self._failure_key(entry) if score == 3 else str(score))
+        pending_key = (key, self._failure_key(entry) if score == _FAILURE_SCORE else str(score))
         saved = deepcopy(document)
         saved["entries"] = [deepcopy(entry)]
         self._pending_history[pending_key] = saved
@@ -459,7 +542,7 @@ class NativeReceiptFeed:
             if (
                 score < previous
                 or score == previous
-                and (score != 3 or self._failure_key(entry) in self._saved_failures.get(key, set()))
+                and (score != _FAILURE_SCORE or self._failure_key(entry) in self._saved_failures.get(key, set()))
             ):
                 self._pending_history.pop(pending_key, None)
                 continue
@@ -475,7 +558,7 @@ class NativeReceiptFeed:
                     }
                 )
                 self._saved_scores[key] = score
-                if score == 3:
+                if score == _FAILURE_SCORE:
                     self._saved_failures.setdefault(key, set()).add(self._failure_key(entry))
                 self._pending_history.pop(pending_key, None)
             except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
@@ -529,7 +612,7 @@ class NativeReceiptFeed:
             historical = deepcopy(self._historical.get(request_id))
             related = deepcopy(list(self._related_history.get(request_id, {}).values()))
         try:
-            selected = select_request(records, request_id)
+            selected = select_request(records, request_id, include_backend_observation=True)
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
         live = bool(document is not None and self._fresh(document) and self._capture_fresh(document))
@@ -582,6 +665,9 @@ class NativeReceiptFeed:
         ):
             return None
         backend = selected["context"].get("backend_kind")
+        response_rid = (selected.get("backend_observation") or {}).get("response_rid_sha256")
+        if response_rid is not None and anchor.get("native_request_sha256") != response_rid:
+            return None
         if backend == "vllm":
             if (
                 anchor.get("asgi_request_sha256") != expected

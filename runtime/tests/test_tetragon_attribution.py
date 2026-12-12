@@ -242,6 +242,42 @@ class AttributionTests(unittest.TestCase):
             self.assertEqual(stored["identity"]["state"], "confirmed")
             self.assertNotIn("arguments", json.dumps(stored))
 
+    def test_live_native_exec_and_exit_wait_for_the_next_identity_snapshot(self):
+        base, index = sample()
+        at = datetime.now(timezone.utc)
+        index["generated_at"] = (at - timedelta(seconds=7)).isoformat()
+        lines = []
+        for kind in ("process_exec", "process_exit"):
+            process = {"pid": 42, "exec_id": "native-exec", "binary": "/usr/bin/id", "docker": CID}
+            lines.append(json.dumps({"time": at.isoformat(), "node_name": base["node_name"],
+                                     kind: {"process": process}}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            metadata = root / "identities.json"
+            metadata.write_text(json.dumps(index))
+            path = root / "feed.jsonl"
+            prefix = b"\n"
+            raw = prefix + ("\r\n".join(lines) + "\r\n").encode()
+            path.write_bytes(raw)
+            feed = ObservationFeed(kind="tetragon", path=path, data_dir=root, data_origin="real",
+                                   environment="lab", run_id="run", identity_path=metadata,
+                                   kube_context="kind-test")
+            state, _ = feed.collect()
+            self.assertEqual(state["processed"], 1)
+            self.assertEqual(json.loads(feed.state_path.read_text())["offset"], len(prefix))
+            self.assertFalse(feed.store.path.exists())
+            index["generated_at"] = at.isoformat()
+            metadata.write_text(json.dumps(index))
+            feed = ObservationFeed(kind="tetragon", path=path, data_dir=root, data_origin="real",
+                                   environment="lab", run_id="run", identity_path=metadata,
+                                   kube_context="kind-test")
+            state, _ = feed.collect()
+            self.assertEqual(state["accepted"], 2)
+            self.assertEqual(json.loads(feed.state_path.read_text())["offset"], len(raw))
+            rows, rejected = feed.store.read_all()
+            self.assertEqual(rejected, [])
+            self.assertEqual([row["identity"]["state"] for row in rows], ["confirmed", "confirmed"])
+
     def test_verified_health_pulses_are_bounded_and_do_not_become_security_events(self):
         raw, index = sample()
         at = datetime.now(timezone.utc).isoformat()
@@ -314,7 +350,9 @@ class IdentityCollectorTests(unittest.TestCase):
 
         def runner(command):
             calls.append(command)
-            if "sh" in command:
+            if "nodes" in command:
+                value = {"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}
+            elif "sh" in command:
                 value = "\0".join(
                     [CID, "77", "pid:[123]", "1000", "12", "/usr/bin/python3", "100", "7:123", "/usr/bin/python", ""]
                 )

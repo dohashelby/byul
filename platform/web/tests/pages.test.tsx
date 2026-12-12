@@ -1,3 +1,5 @@
+import { beforeEach as roleBeforeEach, afterEach as roleAfterEach } from "vitest";
+import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
@@ -118,28 +120,31 @@ describe("사건 로그", () => {
     });
     const view = renderAt("/runtime/observe/tetragon", "/runtime/observe/:sub", <RuntimeObservePage />);
     const tableRow = (await screen.findByText("/run/byul-probe/secret.txt")).closest("tr")!;
-    expect(within(tableRow).getByText("합성")).toBeTruthy();
+    expect(within(tableRow).getByText("예시")).toBeTruthy();
     expect(within(tableRow).getByText("차단 시도")).toBeTruthy();
     expect(tableRow.textContent).toContain("Override · 오류 반환 규칙");
     expect(tableRow.textContent).toContain("TG-SECRET-01 · 차단 시도 기록(enforce)");
     view.unmount();
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    const eventRow = within(await screen.findByRole("table")).getByText("프로세스·파일 이벤트 (Tetragon)").closest("tr")!;
-    expect(within(eventRow).getByText("예시").title).toBe("EXAMPLE (synthetic)");
+    const eventRow = within((await screen.findByRole("heading", { name: "사건 목록" })).closest("article")!).getByText("Tetragon").closest("tr")!;
+    expect(within(eventRow).queryByText("예시")).toBeNull();
+    expect(screen.getAllByText("예시 데이터")).toHaveLength(1);
   });
 
-  it("Hubble 사건(DROPPED 포함)은 거부 확인으로 표시되지 않는다", async () => {
+  it("Hubble 정책 차단은 확인된 이유를 표시하고 단순 드롭은 관측으로 유지한다", async () => {
     mockApi({
-      "/api/runtime/events": { items: EVENTS, invalid: [], source: SOURCE, truncated: false },
+      "/api/runtime/events": { items: EVENTS.flatMap((e) => e.source === "hubble" && e.observation
+        ? [e, { ...e, event_id: "other-drop", observation: { ...e.observation, verdict: "DROPPED", reason: "OTHER" } }]
+        : [e]), invalid: [], source: SOURCE, truncated: false },
       "/api/environments": EMPTY_LIST,
       "/api/update/results": { items: [], invalid: [], source: SOURCE },
     });
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    const table = await screen.findByRole("table");
-    const hubbleRow = within(table).getByText("네트워크 이벤트 (Hubble)").closest("tr")!;
-    expect(hubbleRow.textContent).toContain("관측");
-    expect(hubbleRow.textContent).not.toContain("거부 확인");
-    const tetragonRow = within(table).getByText("프로세스·파일 이벤트 (Tetragon)").closest("tr")!;
+    const table = (await screen.findByRole("heading", { name: "사건 목록" })).closest("article")!;
+    const hubbleRows = within(table).getAllByText("Cilium").map((node) => node.closest("tr")!);
+    expect(hubbleRows.filter((row) => row.textContent.includes("정책 차단"))).toHaveLength(1);
+    expect(hubbleRows.filter((row) => row.textContent.includes("관측"))).toHaveLength(1);
+    const tetragonRow = within(table).getByText("Tetragon").closest("tr")!;
     expect(tetragonRow.textContent).toContain("탐지");
     expect(tetragonRow.textContent).not.toMatch(/거부 확인|차단/);
   });
@@ -153,8 +158,42 @@ describe("사건 로그", () => {
     const hubble = EVENTS.find((e) => e.source === "hubble")!;
     renderAt(`/runtime/events?sel=${hubble.event_id}`, "/runtime/events", <EventsPage />);
     const panel = await screen.findByRole("complementary", { name: "상세" });
-    expect(within(panel).getByText("synthetic")).toBeTruthy();
+    expect(screen.getByText("예시 데이터")).toBeTruthy();
+    expect(within(panel).queryByText("예시")).toBeNull();
+    expect(within(panel).queryByText("synthetic")).toBeNull();
     expect(within(panel).queryByText("거부 확인")).toBeNull();
+  });
+
+  it("Tetragon 사건은 후보 1건과 해당 요청 링크를 보여준다", async () => {
+    const sample = EVENTS.find((event) => event.source === "tetragon")!;
+    const rid = "a".repeat(32);
+    const event = {
+      ...sample,
+      native: {
+        ...sample.native,
+        record: {
+          ...sample.native.record,
+          request_attribution: {
+            actor_state: "confirmed",
+            request: {
+              state: "candidate", reason: "time_overlap", candidate_count: 1, gateway_window: "read",
+              counts: { gateway_interval_count: 2, same_pod_node_count: 2, same_session_count: 2,
+                time_overlap_count: 1, limited_to_read_window: false },
+              candidates: [{ request_id: rid }],
+            },
+          },
+        },
+      },
+    };
+    mockApi({
+      "/api/runtime/events": { items: [event], invalid: [], source: SOURCE, truncated: false },
+      "/api/environments": EMPTY_LIST,
+    });
+    renderAt(`/runtime/events?sel=${event.event_id}`, "/runtime/events", <EventsPage />);
+    const panel = within(await screen.findByRole("complementary", { name: "상세" }));
+    expect(panel.getByText("후보 1건")).toBeTruthy();
+    expect(panel.getByText(/시각 겹침 1건/)).toBeTruthy();
+    expect(panel.getByRole("link", { name: rid }).getAttribute("href")).toBe(`/runtime/requests?sel=${rid}`);
   });
 
   it("형식 오류 항목을 버리지 않고 따로 보여준다", async () => {
@@ -183,12 +222,12 @@ describe("사건 로그", () => {
       ),
     );
     renderAt("/runtime/events", "/runtime/events", <EventsPage />);
-    expect(await screen.findByText("런타임 연결 단절")).toBeTruthy();
+    expect(await screen.findByText("기록을 불러오지 못했습니다.")).toBeTruthy();
   });
 });
 
 describe("요청 내역", () => {
-  it("null 값은 –로 보이고 0이나 빈칸이 되지 않는다", async () => {
+  it("값이 없는 요청 열은 접고 실제 판정과 전달 상태를 표시한다", async () => {
     mockApi({
       "/api/runtime/requests": { items: [row({})], invalid: [], source: SOURCE, truncated: false },
       "/api/environments": EMPTY_LIST,
@@ -196,14 +235,14 @@ describe("요청 내역", () => {
     renderAt("/runtime/requests", "/runtime/requests", <RequestsPage />);
     const table = await screen.findByRole("table");
     fireEvent.click(screen.getByRole("button", { name: /^열 / }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "max_tokens" }));
+    expect(screen.queryByRole("checkbox", { name: "최대 출력 토큰" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "환경·실행" }));
     const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼ ]/g, ""));
     const cells = within(table).getAllByRole("row")[1].querySelectorAll("td");
     const cellOf = (name: string) => cells[headers.indexOf(name)].textContent;
-    expect(cellOf("max_tokens")).toBe("–");
-    expect(cellOf("모델")).toBe("–");
-    expect(cellOf("사유")).toBe("JSON 외 미디어 유형 (엔진 미전달)");
+    expect(headers).not.toContain("최대출력토큰");
+    expect(headers).not.toContain("모델");
+    expect(cellOf("사유")).toBe("JSON 외 미디어 유형");
     expect(cellOf("엔진전달")).toBe("미전달");
     expect(cellOf("결과")).toBe("입력 오류");
     expect(cellOf("환경·실행")).toBe("환경 미기록실행 미기록");
@@ -262,17 +301,37 @@ describe("차단 내역", () => {
     const requestSection = await screen.findByRole("region", { name: "엔진에 전달되지 않은 요청" });
     expect(requestSection.textContent).toContain("1건");
     expect(within(requestSection).getByRole("link", { name: "a".repeat(32) }).getAttribute("href")).toContain(`sel=${"a".repeat(32)}`);
-    const networkTab = screen.getByRole("tab", { name: "네트워크 차단 1건" });
+    const networkTab = screen.getByRole("tab", { name: "정책 차단 1건 / 기타 드롭 0건" });
     const filesTab = screen.getByRole("tab", { name: "파일 차단 시도 1건" });
     expect(screen.queryByRole("navigation", { name: "페이지 이동" })).toBeNull();
     expect(screen.queryByRole("region", { name: "네트워크 차단" })).toBeNull();
     fireEvent.click(networkTab);
     expect(networkTab.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("region", { name: "네트워크 차단" }).textContent).toContain("1건");
+    expect(screen.getByRole("region", { name: "네트워크 차단" }).textContent).toContain("네트워크 차단 기록");
     expect(screen.queryByRole("region", { name: "엔진에 전달되지 않은 요청" })).toBeNull();
     fireEvent.click(filesTab);
     expect(filesTab.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("region", { name: "파일 차단 시도" }).textContent).toContain("예시 자료");
+  });
+
+  it("정책 차단과 기타 드롭을 구분하고 작업 단위 이름이 없으면 열을 숨긴다", async () => {
+    const withoutWorkload = { ...dropped.observation!, src_pod: null, dst_pod: null, src_namespace: null, dst_namespace: null };
+    mockApi({
+      "/api/runtime/requests": { items: [], invalid: [], source: SOURCE },
+      "/api/runtime/events": { items: [
+        { ...dropped, observation: { ...withoutWorkload, reason: "POLICY_DENIED" } },
+        { ...dropped, event_id: "another-drop", observation: { ...withoutWorkload, reason: null } },
+      ], invalid: [], source: SOURCE },
+    });
+    renderAt("/runtime/blocked?section=network", "/runtime/blocked", <BlockedPage />);
+    expect(await screen.findByRole("tab", { name: "정책 차단 1건 / 기타 드롭 1건" })).toBeTruthy();
+    const summary = within(screen.getByRole("region", { name: "네트워크 차단 집계" }));
+    expect(summary.getByRole("link", { name: "정책 차단 목록 보기" }).textContent).toBe("1");
+    expect(summary.getByRole("link", { name: "기타 드롭 목록 보기" }).textContent).toBe("1");
+    const network = within(screen.getByRole("region", { name: "네트워크 차단" }));
+    expect(network.getByText("네트워크 정책 차단")).toBeTruthy();
+    expect(network.getByText("기타 드롭 · 사유 미기록")).toBeTruthy();
+    expect(network.queryByRole("columnheader", { name: "출발 → 도착" })).toBeNull();
   });
 
   it("빈 구역마다 이유를 표시한다", async () => {
@@ -283,7 +342,7 @@ describe("차단 내역", () => {
     });
     renderAt("/runtime/blocked", "/runtime/blocked", <BlockedPage />);
     expect(await screen.findByText(/엔진 미전달 거부·입력 오류·처리 오류 요청이 없습니다/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "네트워크 차단 0건" }));
+    fireEvent.click(screen.getByRole("tab", { name: "정책 차단 0건 / 기타 드롭 0건" }));
     expect(screen.getByText(/Hubble DROPPED 기록이 없습니다/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "파일 차단 시도 0건" }));
     expect(screen.getByText(/Tetragon 파일 차단 시도 기록이 없습니다/)).toBeTruthy();
@@ -299,7 +358,7 @@ describe("차단 내역", () => {
     const section = await screen.findByRole("region", { name: "엔진에 전달되지 않은 요청" });
     expect(within(section).getAllByRole("row")).toHaveLength(3);
     expect(within(section).getByText("26–27 / 27")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "네트워크 차단 1건" }));
+    fireEvent.click(screen.getByRole("tab", { name: "정책 차단 1건 / 기타 드롭 0건" }));
     expect(screen.getByRole("region", { name: "네트워크 차단" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "페이지 이동" })).toBeNull();
     view.unmount();
@@ -308,3 +367,10 @@ describe("차단 내역", () => {
     expect(screen.getByRole("region", { name: "파일 차단 시도" })).toBeTruthy();
   });
 });
+
+
+roleBeforeEach(() => setFixtureRole({ status: "signed_in", user: {
+  id: "fixture-exporter", role: "evidence_exporter", default_password: false,
+  must_change: false, password_change_required: false,
+} }));
+roleAfterEach(() => setFixtureRole({ status: "loading" }));

@@ -1,0 +1,117 @@
+# Strategic merge patch for the serving-engine Deployment (gpu-lab-split).
+# Keeps the official digest-pinned vLLM 0.34.0 image untouched so
+# launch_settings.REVIEWED_IMAGES["vllm"] stays unchanged.
+# An initContainer (using the approved Gateway image) installs the offline
+# serving_runtime wheel into a shared emptyDir volume with
+# `pip install --no-deps --no-index --target`, and verifies its SHA-256 against
+# BYUL_AUDIT_PLUGIN_SHA256. The engine container mounts that plugin volume
+# read-only and sets PYTHONPATH + VLLM_PLUGINS=byul_audit.
+# Existing engine image, securityContext (non-root UID, dropped capabilities,
+# readOnlyRootFilesystem), RuntimeClass, args and other volumes stay unchanged.
+# Namespace is intentionally omitted so the patch attaches to Deployment/serving-engine
+# in any namespace (e.g. serving-lab, serving-s).
+#
+# Apply directly:
+#   kubectl --context <context> -n <namespace> patch deployment serving-engine \
+#     --type strategic --patch-file deploy/gpu-lab-split/engine-audit.patch.yaml
+#
+# Or in kustomization.yaml:
+#   patches:
+#     - target: {kind: Deployment, name: serving-engine}
+#       path: engine-audit.patch.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-engine
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: install-byul-audit
+          image: serving-gateway:REPLACE_GATEWAY_TAG
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import glob, hashlib, os, subprocess, sys
+              wheels = sorted(glob.glob("/opt/serving-runtime/dist/serving_runtime-*.whl"))
+              if len(wheels) != 1:
+                  raise SystemExit(f"expected 1 serving_runtime wheel, found {wheels}")
+              expected = (os.environ.get("BYUL_AUDIT_PLUGIN_SHA256") or "").strip().lower()
+              if expected.startswith("sha256:"):
+                  expected = expected[7:]
+              if not expected or expected == "replace_plugin_sha256":
+                  raise SystemExit("BYUL_AUDIT_PLUGIN_SHA256 must be pinned to the approved wheel sha256")
+              actual = hashlib.sha256(open(wheels[0], "rb").read()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"plugin wheel sha256 mismatch: {actual} != {expected}")
+              subprocess.check_call([
+                  sys.executable, "-m", "pip", "install",
+                  "--no-deps", "--no-index", "--no-cache-dir", "--no-compile",
+                  "--target", "/opt/byul-audit-plugin",
+                  wheels[0],
+              ])
+          env:
+            - name: BYUL_AUDIT_PLUGIN_SHA256
+              value: REPLACE_PLUGIN_SHA256
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10000
+            runAsGroup: 10000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: byul-audit-plugin
+              mountPath: /opt/byul-audit-plugin
+              readOnly: false
+            - name: byul-audit-tmp
+              mountPath: /tmp
+              readOnly: false
+      containers:
+        - name: engine
+          env:
+            - name: PYTHONPATH
+              value: /opt/byul-audit-plugin
+            - name: VLLM_PLUGINS
+              value: byul_audit
+            - name: BYUL_AUDIT_PLUGIN_SHA256
+              value: REPLACE_PLUGIN_SHA256
+            - name: BYUL_AUDIT_LOG_PATH
+              value: /srv/serving/observation/engine-audit/engine_audit.jsonl
+            - name: BYUL_AUDIT_ENGINE
+              value: vllm
+            - name: BYUL_AUDIT_FAIL_CLOSED_STARTUP
+              value: "1"
+            - name: BYUL_AUDIT_RUNTIME_FAIL_CLOSED
+              value: "0"
+            - name: BYUL_AUDIT_ASYNC_WRITE
+              value: "1"
+            - name: BYUL_AUDIT_SYS_HOOK
+              value: "1"
+            - name: BYUL_AUDIT_CONTAINER_NAME
+              value: engine
+            - name: BYUL_AUDIT_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+          volumeMounts:
+            - name: byul-audit-plugin
+              mountPath: /opt/byul-audit-plugin
+              readOnly: true
+            - name: engine-audit
+              mountPath: /srv/serving/observation/engine-audit
+              readOnly: false
+      volumes:
+        - name: byul-audit-plugin
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: byul-audit-tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: engine-audit
+          hostPath:
+            path: /srv/serving/observation/engine-audit
+            type: Directory

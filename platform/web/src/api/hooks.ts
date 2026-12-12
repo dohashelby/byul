@@ -33,14 +33,15 @@ const enc = encodeURIComponent;
 
 export const useInputCatalog = () => useQuery({ queryKey: ["inputs", "catalog"], queryFn: () => getJson<InputCatalog>("/api/inputs/catalog") });
 
-export const usePolicyInputPreview = (document: PolicyDoc) => useQuery({
+export const usePolicyInputPreview = (document: PolicyDoc, enabled = true) => useQuery({
+  enabled,
   queryKey: ["inputs", "policy-preview", document],
   queryFn: () => postJson<PolicyInputPreview>("/api/inputs/policy-preview", { document }),
   placeholderData: undefined,
 });
 
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => getJson<Meta>("/api/meta"), refetchInterval: 30_000 });
-export const useOverview = () => useQuery({ queryKey: ["overview"], queryFn: () => getJson<Overview>("/api/overview") });
+export const useOverview = (environment?: string | null) => useQuery({ queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
 // runtime 화면은 원래 runtime 대시보드처럼 3초마다 갱신한다.
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };
@@ -127,7 +128,8 @@ export function useSaveEnvironment() {
 export function useSavePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (doc: PolicyDoc) => postJson<PolicySaved>("/api/policies", doc),
+    mutationFn: ({ approval: _approval, ...draft }: PolicyDoc) =>
+      postJson<PolicySaved>("/api/policies", draft),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }
@@ -135,7 +137,7 @@ export function useSavePolicy() {
 export function useConfirmPolicy(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { revision: number; approved_by: string }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
+    mutationFn: (body: { revision: number; allow_unverified_update: boolean }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }

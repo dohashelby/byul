@@ -1,0 +1,130 @@
+import json
+from pathlib import Path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from labtools.perf_compare import Mode, PerfPlan
+from labtools.perf_soak import SOAK_SECONDS, main, record_soak, sample_evidence, sample_sensor_resources
+
+
+class SoakTests(TestCase):
+    def test_cli_samples_protected_operations_url_separately_from_inference(self):
+        inference = "https://inference.example"
+        operations = "http://127.0.0.1:18080"
+        plan = PerfPlan(
+            "plan", {"B2": Mode(inference, "B2")}, "model",
+            ("sample",), "input", "file", 8, None, 1, 1, 1,
+        )
+        with TemporaryDirectory() as directory:
+            release = Path(directory) / "release.json"
+            release.write_text("{}")
+            arguments = [
+                "perf_soak", "plan.json", "--mode", "B2",
+                "--release-manifest", str(release), "--out", str(release.with_name("soak.jsonl")),
+                "--viewer-token-env-file", "viewer.env", "--operations-url", operations + "/",
+            ]
+            with (
+                patch("sys.argv", arguments),
+                patch("labtools.perf_soak.load_plan", return_value=plan),
+                patch("labtools.perf_soak._read_token", return_value="viewer-token"),
+                patch("labtools.perf_soak.record_soak") as workload,
+                patch("labtools.perf_soak.sample_evidence") as evidence,
+            ):
+                self.assertEqual(main(), 0)
+                self.assertEqual(workload.call_args.args[0].modes["B2"].gateway_url, inference)
+                workload.call_args.kwargs["evidence_probe"]()
+                evidence.assert_called_once_with(operations, "viewer-token", None)
+
+    def test_sensor_samples_use_selected_context_and_keep_missing_values_unknown(self):
+        with patch("labtools.perf_soak.subprocess.run", side_effect=[
+            CompletedProcess([], 0, "cilium-a  21m  143Mi\ncilium-b  0m  81Mi\n", ""),
+            CompletedProcess([], 1, "", "diagnostic with connection details"),
+        ]) as command:
+            metrics = sample_sensor_resources("pilot-1")
+        self.assertEqual(metrics["cilium"]["state"], "sampled")
+        self.assertEqual(metrics["cilium"]["pods"][0], {"name": "cilium-a", "cpu_millicores": 21, "memory_mib": 143})
+        self.assertEqual(metrics["tetragon"]["state"], "unavailable")
+        self.assertNotIn("connection details", json.dumps(metrics))
+        self.assertTrue(all(call.args[0][:5] == ["kubectl", "--context", "pilot-1", "-n", "kube-system"]
+                            for call in command.call_args_list))
+
+    def test_evidence_preserves_feed_writer_and_store_state_without_raw_paths(self):
+        status = {"observation_session_id": "session", "record_store": {"state": "ok", "data_dir": "/private"}}
+        collectors = {"collectors": [{
+            "source": "observation_feed_hubble", "state": "partial", "last_value": {
+                "last_line": 42, "lost_events_total": 1, "storage_errors_total": 0, "path": "/private",
+                "writer": {"configured": True, "state": "running", "open_gap": {"gap_id": "gap"}},
+            },
+        }]}
+        with patch("labtools.perf_soak._read_gateway_document", side_effect=[status, collectors]) as fetch:
+            report = sample_evidence("http://localhost:8080", "token")
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["/api/status", "/api/collectors"])
+        self.assertEqual(report["record_store"]["state"], "ok")
+        self.assertEqual(report["feeds"]["observation_feed_hubble"]["lost_events_total"], 1)
+        self.assertTrue(report["feeds"]["observation_feed_hubble"]["writer_gap_open"])
+        self.assertIsNone(report["feeds"]["observation_feed_tetragon"])
+        self.assertNotIn("/private", json.dumps(report))
+
+    def test_rotates_workload_and_marks_full_monotonic_duration(self):
+        plan = PerfPlan(
+            "plan", {"B2": Mode("http://localhost:8080", "B2")}, "model",
+            ("first", "second", "third"), "input", "file", 8, None, 1, 1, 1,
+        )
+        checkpoints = iter([0, 0, 0, 1, 1, 1, SOAK_SECONDS, SOAK_SECONDS, SOAK_SECONDS])
+        requests = []
+
+        def measure(url, payload, *, stream, timeout_s):
+            requests.append((payload["messages"][0]["content"], stream))
+            return {
+                "http_status": 200, "success": True, "error_code": None,
+                "output_tokens": 1, "e2e_ms": 1.0, "ttft_ms": None,
+            }
+
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "soak.jsonl"
+            record_soak(
+                plan, mode="B2", batch_size=2, release_sha256="release", output_path=out,
+                monotonic=lambda: next(checkpoints), request_function=measure,
+            )
+            entries = [json.loads(row) for row in out.read_text().splitlines()]
+            with self.assertRaises(FileExistsError):
+                record_soak(plan, mode="B2", batch_size=2, release_sha256="release", output_path=out)
+
+        self.assertEqual(
+            requests,
+            [("first", False), ("second", False), ("third", True), ("first", True)],
+        )
+        self.assertEqual([entry["type"] for entry in entries], ["start", "batch", "batch", "end"])
+        self.assertEqual(entries[-1]["elapsed_s"], 259200)
+        self.assertEqual(entries[1]["successful"], 2)
+        self.assertNotIn("first", json.dumps(entries))
+
+    def test_interruption_keeps_partial_evidence_without_completion(self):
+        plan = PerfPlan(
+            "plan", {"B2": Mode("http://localhost:8080", "B2")}, "model",
+            ("sample",), "input", "file", 8, None, 1, 1, 1,
+        )
+        calls = 0
+
+        def measure(url, payload, *, stream, timeout_s):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise RuntimeError("interrupted test")
+            return {
+                "http_status": 200, "success": True, "error_code": None,
+                "output_tokens": 1, "e2e_ms": 1.0, "ttft_ms": None,
+            }
+
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "partial.jsonl"
+            with self.assertRaisesRegex(RuntimeError, "interrupted test"):
+                record_soak(
+                    plan, mode="B2", batch_size=1, release_sha256="release", output_path=out,
+                    request_function=measure,
+                )
+            entries = [json.loads(row) for row in out.read_text().splitlines()]
+
+        self.assertEqual([entry["type"] for entry in entries], ["start", "batch"])

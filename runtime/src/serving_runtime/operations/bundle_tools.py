@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+import ctypes
 from datetime import datetime, timezone
+import errno
+import fcntl
 import hashlib
 import json
 import os
-import ctypes
 from pathlib import Path
 import re
 import selectors
@@ -20,9 +22,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from serving_runtime.policy.policy_bundle import _strict_json, verify_policy_bundle
-from serving_runtime.policy.policy import load_policy
-from serving_runtime.target.target import load_target
+from serving_runtime.common.checked_file import read_checked_file
+from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
+from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
+from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
 from serving_runtime.policy.approval import _parse_entries
 from serving_runtime.enforcement.intent import parse_intent
 
@@ -51,12 +54,18 @@ def _sha(raw: bytes) -> str:
 
 
 def _rename_new(source: Path, destination: Path) -> None:
-    """Linux renameat2: publish a complete directory without replacing an existing ID."""
+    """Publish a complete directory without replacing an existing ID."""
     libc = ctypes.CDLL(None, use_errno=True)
-    result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    old, new = os.fsencode(source), os.fsencode(destination)
+    if sys.platform == "darwin":
+        rename_exclusive = 0x00000004
+        result = libc.renamex_np(old, new, rename_exclusive)
+    else:
+        at_fd_current_working_directory, rename_noreplace = -100, 1
+        result = libc.renameat2(at_fd_current_working_directory, old, at_fd_current_working_directory, new, rename_noreplace)
     if result != 0:
         error = ctypes.get_errno()
-        if error == 17:
+        if error == errno.EEXIST:
             raise FileExistsError(f"묶음 ID가 이미 있습니다: {destination}")
         raise OSError(error, os.strerror(error), str(destination))
 
@@ -70,6 +79,34 @@ def _fields(value: object, required: set[str], optional: set[str], where: str) -
     if not isinstance(value, dict) or required - value.keys() or value.keys() - required - optional:
         raise ValueError(f"{where}: 필수/허용 필드가 맞지 않습니다")
     return value
+
+
+def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
+    doc = {
+        "schema_version": schema,
+        "policy_id": policy["policy_id"],
+        "policy_version": policy["policy_version"],
+        "target_id": policy["target_ref"],
+    }
+    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
+        doc[name] = gateway[name]
+    doc.update(
+        {
+            "valid_from": policy["validity"]["valid_from"],
+            "valid_until": policy["validity"]["valid_until"],
+            "approval_ref": approval_ref,
+        }
+    )
+    if "max_context_tokens" in gateway:
+        doc["max_context_tokens"] = gateway["max_context_tokens"]
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"}:
+        for name in ("profile", "max_n", "extra_fields"):
+            if name in gateway:
+                doc[name] = gateway[name]
+        doc["cache_isolation"] = server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION)
+    if schema == "runtime-mvp/1.3" and "field_opening" in gateway:
+        doc["field_opening"] = gateway["field_opening"]
+    return doc
 
 
 def build_bundle(
@@ -94,7 +131,7 @@ def build_bundle(
             "verification",
             "runtime",
         },
-        {"framework_values"},
+        {"framework_values", "update_verification"},
         "플랫폼 정책",
     )
     if policy["schema_version"] != "byul-policy/0.1" or policy["status"] != "CONFIRMED":
@@ -119,7 +156,7 @@ def build_bundle(
     gateway = _fields(
         runtime["gateway"],
         {"allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"},
-        {"max_context_tokens", "profile", "max_n", "extra_fields"},
+        {"max_context_tokens", "profile", "max_n", "extra_fields", "field_opening"},
         "runtime.gateway",
     )
     if runtime["exec_exceptions"]:
@@ -129,15 +166,20 @@ def build_bundle(
     if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
         "runtime-mvp/1.1",
         "runtime-mvp/1.2",
+        "runtime-mvp/1.3",
     }:
         raise ValueError("서버 값 schema_version 또는 gateway_schema_version 미지원")
     schema = server["gateway_schema_version"]
+    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
+        raise ValueError("field_opening은 Gateway 정책 1.3이 필요합니다")
     if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
         raise ValueError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
     if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
         raise ValueError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema == "runtime-mvp/1.2" and server.get("gateway_cache_isolation") not in {"off", "per_principal"}:
-        raise ValueError("1.2에는 서버 값 gateway_cache_isolation(off/per_principal)이 필요합니다")
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
+        "off", "per_principal",
+    }:
+        raise ValueError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
     target = _fields(
         server["target"],
         {"schema_version", "target_id", "engine", "model", "kubernetes"},
@@ -171,28 +213,7 @@ def build_bundle(
     _check_no_replace(policy, "플랫폼 정책")
     _check_no_replace(server, "서버 값")
     _check_no_replace(intent, "intent")
-    doc = {
-        "schema_version": schema,
-        "policy_id": policy["policy_id"],
-        "policy_version": policy["policy_version"],
-        "target_id": policy["target_ref"],
-    }
-    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
-        doc[name] = gateway[name]
-    doc.update(
-        {
-            "valid_from": validity["valid_from"],
-            "valid_until": validity["valid_until"],
-            "approval_ref": approval["approval_ref"],
-        }
-    )
-    if "max_context_tokens" in gateway:
-        doc["max_context_tokens"] = gateway["max_context_tokens"]
-    if schema == "runtime-mvp/1.2":
-        for name in ("profile", "max_n", "extra_fields"):
-            if name in gateway:
-                doc[name] = gateway[name]
-        doc["cache_isolation"] = server["gateway_cache_isolation"]
+    doc = _gateway_policy_document(policy, gateway, schema, server, approval["approval_ref"])
     policy_raw = _bytes(doc)
     entry = {
         "policy_id": policy["policy_id"],
@@ -237,6 +258,7 @@ def build_bundle(
                 "sha256": policy_sha256,
             },
             "target_ref": policy["target_ref"],
+            **({"update_verification": policy["update_verification"]} if "update_verification" in policy else {}),
             "approval": approval,
             "validity": validity,
             "files": files,
@@ -261,6 +283,10 @@ def _run(command: list[str]) -> None:
 
 class StatusUnavailable(RuntimeError):
     """No trustworthy status response was obtained after rollout."""
+
+
+class BundleStateChanged(RuntimeError):
+    """Another operation owns the bundle root or changed the expected link."""
 
 
 class StatusMismatch(RuntimeError):
@@ -346,7 +372,7 @@ def _status(url: str, token: str | None) -> dict:
 def _token(path: str | None, name: str = "RUNTIME_VIEWER_TOKEN") -> str | None:
     if path is None:
         return None
-    raw = Path(path).read_text(encoding="utf-8")
+    raw = read_checked_file(path, max_bytes=64 * 1024, private=True).decode("utf-8")
     matches = [line.partition("=")[2].strip().strip("\"'") for line in raw.splitlines() if line.startswith(name + "=")]
     if len(matches) > 1 or (matches and not matches[0]):
         raise ValueError(f"env 파일의 {name}이 중복되거나 비었습니다")
@@ -530,34 +556,20 @@ def _check_deployed_permissions(directory: Path, gid: int = 10000) -> None:
             raise ValueError(f"기존 묶음 소유권·권한 불일치(root:{gid}, 폴더 0750, 파일 0640): {path}")
 
 
-def apply_bundle(
-    bundle_dir: str | None,
-    bundle_root: str,
-    context: str,
-    namespace: str,
-    status_url: str,
-    token_env_file: str | None,
-    *,
-    kubeconfig: str | None = None,
-    dry_run: bool = False,
-    existing: str | None = None,
-    deployment_guard_path: str | None = None,
-) -> dict:
-    parsed_url = urlparse(status_url)
-    if (
-        parsed_url.scheme != "http"
-        or parsed_url.hostname not in {"127.0.0.1", "localhost"}
-        or not parsed_url.port
-        or parsed_url.path not in {"", "/"}
-        or parsed_url.query
-        or parsed_url.fragment
-    ):
-        raise ValueError("--status-url은 로컬 http://127.0.0.1:PORT 형식이어야 합니다")
-    if kubeconfig is not None and not Path(kubeconfig).is_file():
-        raise ValueError("--kubeconfig 파일이 없습니다")
-    if (bundle_dir is None) == (existing is None):
-        raise ValueError("--bundle-dir 또는 --existing 중 하나만 지정해야 합니다")
-    root = Path(bundle_root)
+def _guarded_target_scope(bundle: VerifiedPolicyBundle) -> tuple[str, KubernetesSelector]:
+    targets = [item for item in bundle.files if item.role == "target"]
+    if len(targets) != 1:
+        raise ValueError("guarded deployment requires one target registration")
+    target = _parse_target(_strict_json(targets[0].content, "target"))
+    selector = target["kubernetes"]
+    if target["target_id"] != bundle.target_ref or selector is None:
+        raise ValueError("guarded deployment requires the bundle target's Kubernetes registration")
+    return target["target_id"], selector
+
+
+def _bundle_apply_inputs(
+    root: Path, bundle_dir: str | None, existing: str | None,
+) -> tuple[VerifiedPolicyBundle, str, VerifiedPolicyBundle, int]:
     current = root / "current"
     if root.is_dir() and not os.access(root, os.R_OK | os.X_OK):
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다")
@@ -575,12 +587,14 @@ def apply_bundle(
             _check_deployed_permissions(destination, gid)
         else:
             source = verify_policy_bundle(bundle_dir)
+        source.require_product_gateway_profile()
         if not current.is_symlink():
             raise ValueError("current 상대 심볼릭 링크가 필요합니다")
         previous = os.readlink(current)
         if not _ID.fullmatch(previous) or not (root / previous).is_dir():
             raise ValueError("이전 current 대상이 안전한 묶음 폴더가 아닙니다")
-        verify_policy_bundle(root / previous)
+        previous_bundle = verify_policy_bundle(root / previous)
+        previous_bundle.require_product_gateway_profile()
         if existing is None and ((root / source.bundle_id).exists() or (root / source.bundle_id).is_symlink()):
             raise FileExistsError("적용 대상 bundle_id가 이미 존재합니다")
         if (root / "current.next").exists() or (root / "current.next").is_symlink():
@@ -589,50 +603,194 @@ def apply_bundle(
             raise FileExistsError("current.rollback이 이미 있습니다")
     except PermissionError as error:
         raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from error
+    return source, previous, previous_bundle, gid
+
+
+def _stage_bundle_for_apply(
+    root: Path, source: VerifiedPolicyBundle, bundle_dir: str, gid: int,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix=".bundle-apply-", dir=root) as temporary:
+        staging = Path(temporary)
+        try:
+            for item in source.files:
+                dest = staging / item.relative_path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(item.content)
+            manifest_raw = (Path(bundle_dir) / "bundle.json").read_bytes()
+            if _sha(manifest_raw) != source.sha256:
+                raise ValueError("원본 bundle.json이 검증 뒤 변경되었습니다")
+            (staging / "bundle.json").write_bytes(manifest_raw)
+            for folder in [staging, *(p for p in staging.rglob("*") if p.is_dir())]:
+                os.chown(folder, 0, gid)
+                folder.chmod(0o750)
+            for file in (p for p in staging.rglob("*") if p.is_file()):
+                os.chown(file, 0, gid)
+                file.chmod(0o640)
+        except PermissionError as error:
+            raise PermissionError(f"root:{gid} 소유권·권한 설정 실패: sudo로 실행해야 합니다") from error
+        _rename_new(staging, root / source.bundle_id)
+    verify_policy_bundle(root / source.bundle_id)
+
+
+@contextmanager
+def _deployment_lock(root: Path):
+    # Lock the directory inode shared by the CLI and the agent. There is no
+    # removable lock file that could split concurrent writers.
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (FileNotFoundError, NotADirectoryError):
+        raise ValueError(f"묶음 루트를 찾을 수 없습니다: {root}") from None
+    except PermissionError:
+        raise PermissionError("묶음 루트 조회 권한이 없습니다: sudo로 실행해야 합니다") from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BundleStateChanged("이 Gateway 묶음의 적용·확인이 이미 진행 중입니다") from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _link_identity(path: Path) -> tuple[str, int, int] | None:
+    try:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            return os.readlink(path), info.st_dev, info.st_ino
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
+def _switch_link(
+    current: Path, temporary: Path, target: str, expected: tuple[str, int, int],
+) -> tuple[str, int, int]:
+    os.symlink(target, temporary)
+    own_link = _link_identity(temporary)
+    try:
+        if own_link is None or own_link[0] != target or _link_identity(current) != expected:
+            raise BundleStateChanged("current 링크가 다른 작업에서 변경되었습니다")
+        os.replace(temporary, current)
+        if _link_identity(current) != own_link:
+            raise BundleStateChanged("current 링크의 적용 소유권을 확인할 수 없습니다")
+        return own_link
+    finally:
+        if own_link is not None and _link_identity(temporary) == own_link:
+            temporary.unlink(missing_ok=True)
+
+
+def deploy_bundle(
+    bundle_dir: str | None,
+    bundle_root: str,
+    context: str,
+    namespace: str,
+    status_url: str,
+    token_env_file: str,
+    *,
+    deployment_guard_path: str,
+    kubeconfig: str | None = None,
+    dry_run: bool = False,
+    existing: str | None = None,
+    expected_current: str | None = None,
+) -> dict:
+    """Deploy or switch to a currently authorized bundle and verify serving."""
+    if not deployment_guard_path or not token_env_file:
+        raise ValueError("배포 검증 파일과 조회·추론 토큰 파일이 필요합니다")
+    return apply_bundle(
+        bundle_dir, bundle_root, context, namespace, status_url, token_env_file,
+        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing,
+        deployment_guard_path=deployment_guard_path, expected_current=expected_current,
+    )
+
+
+def apply_bundle(
+    bundle_dir: str | None,
+    bundle_root: str,
+    context: str,
+    namespace: str,
+    status_url: str,
+    token_env_file: str | None,
+    *,
+    kubeconfig: str | None = None,
+    dry_run: bool = False,
+    existing: str | None = None,
+    deployment_guard_path: str | None = None,
+    expected_current: str | None = None,
+) -> dict:
+    parsed_url = urlparse(status_url)
+    if (
+        parsed_url.scheme != "http"
+        or parsed_url.hostname not in {"127.0.0.1", "localhost"}
+        or not parsed_url.port
+        or parsed_url.path not in {"", "/"}
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
+        raise ValueError("--status-url은 로컬 http://127.0.0.1:PORT 형식이어야 합니다")
+    if kubeconfig is not None and not Path(kubeconfig).is_file():
+        raise ValueError("--kubeconfig 파일이 없습니다")
+    if (bundle_dir is None) == (existing is None):
+        raise ValueError("--bundle-dir 또는 --existing 중 하나만 지정해야 합니다")
+    if expected_current is not None and not _ID.fullmatch(expected_current):
+        raise ValueError("expected current bundle ID 형식이 잘못되었습니다")
+    root = Path(bundle_root)
+    lock = nullcontext() if dry_run else _deployment_lock(root)
+    with lock:
+        return _apply_at_root(
+            root, bundle_dir, existing, context, namespace, kubeconfig, parsed_url.port,
+            token_env_file, deployment_guard_path, dry_run, expected_current,
+        )
+
+
+def _apply_at_root(
+    root, bundle_dir, existing, context, namespace, kubeconfig, port,
+    token_env_file, deployment_guard_path, dry_run, expected_current,
+):
+    current = root / "current"
+    try:
+        before_link = _link_identity(current)
+    except PermissionError:
+        raise PermissionError("묶음 루트 조회 권한이 없습니다: --dry-run도 sudo로 실행해야 합니다") from None
+    source, previous, installed_bundle, gid = _bundle_apply_inputs(root, bundle_dir, existing)
+    if before_link is None or previous != before_link[0] or _link_identity(current) != before_link:
+        raise BundleStateChanged("검증 도중 current 링크가 바뀌었습니다")
+    if expected_current is not None and previous != expected_current:
+        raise BundleStateChanged("current 링크가 요청 당시 묶음과 다릅니다")
+
+    installed_scope = None
+    if deployment_guard_path is not None:
+        if installed_bundle.bundle_id != previous or (root / previous).is_symlink():
+            raise ValueError("current 대상은 bundle_id와 일치하는 실제 묶음 폴더여야 합니다")
+        installed_scope = _guarded_target_scope(installed_bundle)
 
     def guarded(candidate):
-        if deployment_guard_path is not None:
-            from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
+        if installed_scope is None:
+            return None
+        from serving_runtime.bridge_update.deployment_guard import verify_deployment_guard
 
-            targets = [item for item in candidate.files if item.role == "target"]
-            if len(targets) != 1:
-                raise ValueError("guarded deployment requires one target registration")
-            target = _strict_json(targets[0].content, "target")
-            scope = target.get("kubernetes")
-            if not isinstance(scope, dict) or scope.get("context") != context or scope.get("namespace") != namespace:
-                raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
-            result = verify_deployment_guard(candidate, deployment_guard_path)
-            result["deployment_scope"] = {"context": context, "namespace": namespace}
-            return result
-        return None
+        scope = _guarded_target_scope(candidate)
+        _, selector = scope
+        if (selector.context, selector.namespace) != (context, namespace):
+            raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
+        if scope != installed_scope:
+            raise ValueError("적용 target_id, Pod selector 또는 container가 현재 Gateway 대상과 다릅니다")
+        result = verify_deployment_guard(candidate, deployment_guard_path)
+        result["deployment_scope"] = {"context": context, "namespace": namespace}
+        return result
 
     guard_result = guarded(source)
+    token = inference_token = None
+    if deployment_guard_path is not None:
+        token = _token(token_env_file)
+        inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN")
+        if token is None or inference_token is None:
+            raise ValueError("guarded deployment requires both viewer and inference tokens")
     if dry_run:
         return {"bundle_id": source.bundle_id, "previous": previous, "dry_run": True, "deployment_guard": guard_result}
-    token = _token(token_env_file)
-    inference_token = _token(token_env_file, "RUNTIME_INFERENCE_TOKEN") if deployment_guard_path else None
-    if existing is None:
-        with tempfile.TemporaryDirectory(prefix=".bundle-apply-", dir=root) as temporary:
-            staging = Path(temporary)
-            try:
-                for item in source.files:
-                    dest = staging / item.relative_path
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(item.content)
-                manifest_raw = (Path(bundle_dir) / "bundle.json").read_bytes()
-                if _sha(manifest_raw) != source.sha256:
-                    raise ValueError("원본 bundle.json이 검증 뒤 변경되었습니다")
-                (staging / "bundle.json").write_bytes(manifest_raw)
-                for folder in [staging, *(p for p in staging.rglob("*") if p.is_dir())]:
-                    os.chown(folder, 0, gid)
-                    folder.chmod(0o750)
-                for file in (p for p in staging.rglob("*") if p.is_file()):
-                    os.chown(file, 0, gid)
-                    file.chmod(0o640)
-            except PermissionError as error:
-                raise PermissionError(f"root:{gid} 소유권·권한 설정 실패: sudo로 실행해야 합니다") from error
-            _rename_new(staging, root / source.bundle_id)
-        verify_policy_bundle(root / source.bundle_id)
+    if deployment_guard_path is None:
+        token = _token(token_env_file)
+    if bundle_dir is not None:
+        _stage_bundle_for_apply(root, source, bundle_dir, gid)
 
     def guarded_status(candidate):
         target_file = next(item for item in candidate.files if item.role == "target")
@@ -643,7 +801,7 @@ def apply_bundle(
             context,
             namespace,
             kubeconfig,
-            parsed_url.port,
+            port,
             token,
             candidate.bundle_id,
             expected_target_id=candidate.target_ref,
@@ -653,27 +811,26 @@ def apply_bundle(
             canary_max_tokens=min(8, policy_document["output_max_tokens"]),
         )
 
-    switched = False
+    applied_link = None
     try:
         # Re-read current external authority after staging and immediately
         # before changing the serving link.
         staged = verify_policy_bundle(root / source.bundle_id)
+        staged.require_product_gateway_profile()
         if staged.sha256 != source.sha256:
             raise ValueError("배치된 묶음이 최초 검증 판본과 다릅니다")
         guard_result = guarded(staged)
-        os.symlink(source.bundle_id, root / "current.next")
-        os.replace(root / "current.next", current)
-        switched = True
-        if os.readlink(current) != source.bundle_id:
-            raise RuntimeError("current 링크 대상 재확인 실패")
+        applied_link = _switch_link(current, root / "current.next", source.bundle_id, before_link)
         base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
         _run(base + ["restart", "deployment/serving-gateway"])
         _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
         if deployment_guard_path is not None:
             final_verification = guarded_status(source)
         else:
-            _checked_status(context, namespace, kubeconfig, parsed_url.port, token, source.bundle_id)
+            _checked_status(context, namespace, kubeconfig, port, token, source.bundle_id)
             final_verification = None
+        if _link_identity(current) != applied_link:
+            raise BundleStateChanged("상태 확인 도중 current 링크가 변경되었습니다")
         return {
             "bundle_id": source.bundle_id,
             "previous": previous,
@@ -681,37 +838,46 @@ def apply_bundle(
             "deployment_guard": guard_result,
             "final_verification": final_verification,
         }
-    except StatusUnavailable:
+    except (StatusUnavailable, BundleStateChanged):
         raise
     except Exception as error:
-        if switched:
+        if applied_link is not None:
+            if _link_identity(current) != applied_link:
+                raise BundleStateChanged("다른 작업이 적용한 current 링크를 원복하지 않습니다") from error
             try:
                 # Rollback is a fresh use of the previous deployment. An old
                 # in-bundle approval cannot override today's revocation.
                 if (root / previous).is_symlink():
                     raise ValueError("previous bundle directory became a symbolic link")
                 previous_bundle = verify_policy_bundle(root / previous)
+                previous_bundle.require_product_gateway_profile()
+                if deployment_guard_path is not None:
+                    if previous_bundle.bundle_id != previous or previous_bundle.sha256 != installed_bundle.sha256:
+                        raise ValueError("이전 묶음의 ID 또는 SHA-256이 적용 전 판본과 다릅니다")
+                    _check_deployed_permissions(root / previous, gid)
                 previous_guard = guarded(previous_bundle)
-                os.symlink(previous, root / "current.rollback")
-                os.replace(root / "current.rollback", current)
-                if os.readlink(current) != previous:
-                    raise RuntimeError("되돌린 링크 대상 불일치")
+                restored_link = _switch_link(current, root / "current.rollback", previous, applied_link)
                 base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
                 _run(base + ["restart", "deployment/serving-gateway"])
                 _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
                 rollback_verification = guarded_status(previous_bundle) if deployment_guard_path is not None else None
+                if _link_identity(current) != restored_link:
+                    raise BundleStateChanged("원복 확인 도중 current 링크가 변경되었습니다")
+            except BundleStateChanged:
+                raise
             except Exception as rollback_error:
+                observed_link = _link_identity(current)
                 raise BundleApplyError(
                     f"적용 실패; 되돌리기도 실패: {rollback_error}",
                     {
                         "state": "rollback_failed",
                         "candidate_bundle_id": source.bundle_id,
                         "previous_bundle_id": previous,
-                        "current_link": os.readlink(current),
+                        "current_link": observed_link[0] if observed_link else None,
                         "rollback_verified": False,
                     },
                 ) from error
-        if switched:
+        if applied_link is not None:
             raise BundleApplyError(
                 f"적용 실패; 이전 링크 복원 및 재시작 완료: {error}",
                 {

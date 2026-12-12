@@ -17,14 +17,19 @@ def owned_stack(tmp_path, *, allowed_model="test-model"):
     from serving_runtime.policy.policy import load_policy
 
     inference, viewer = "synthetic-inference-for-local-test", "synthetic-viewer-for-local-test"
+    exporter = "synthetic-exporter-for-local-test"
     auth = {
         "schema_version": "runtime-auth/1.0",
         "auth_ref": "local-test-only",
         "principals": [
             {"principal_id": "client-a", "roles": ["inference"], "token_sha256": token_digest(inference)},
             {"principal_id": "viewer", "roles": ["viewer"], "token_sha256": token_digest(viewer)},
+            {"principal_id": "exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter)},
         ],
-        "route_roles": {"POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"]},
+        "route_roles": {
+            "POST /v1/chat/completions": ["inference"], "GET /api/*": ["viewer"],
+            "GET /api/requests/*/evidence": ["evidence_exporter"],
+        },
     }
     policy = {
         "schema_version": "runtime-mvp/1.0",
@@ -54,7 +59,7 @@ def owned_stack(tmp_path, *, allowed_model="test-model"):
             load_policy(policy_path),
             engine_address=engine.address,
         ).start()
-        yield "http://127.0.0.1:" + str(gateway.address[1]), inference, viewer
+        yield "http://127.0.0.1:" + str(gateway.address[1]), inference, viewer, exporter
     finally:
         if gateway:
             gateway.stop()
@@ -62,9 +67,9 @@ def owned_stack(tmp_path, *, allowed_model="test-model"):
 
 
 def test_request_matrix_uses_real_owned_gateway_journals_and_platform(tmp_path):
-    with owned_stack(tmp_path) as (url, inference, viewer):
+    with owned_stack(tmp_path) as (url, inference, viewer, exporter):
         with tool.platform_server(url, viewer) as (platform, _):
-            result = checks.request_matrix(url, platform, "test-model", inference, viewer, timeout=5)
+            result = checks.request_matrix(url, platform, "test-model", inference, viewer, timeout=5, exporter=exporter)
     unknown = [c for c in result["cases"] if c["result"] == "unknown"]
     assert {c["id"] for c in unknown} <= {"REQ-ROUTE-GET-/v1/chat/completions"}
     for row in unknown:
@@ -79,7 +84,7 @@ def test_request_matrix_uses_real_owned_gateway_journals_and_platform(tmp_path):
     assert forgery["facts"]["same_baseline_trusted_fields"] is True
     assert forgery["facts"]["platform"]["same_trusted_fields"] is True
     assert forgery["facts"]["journal"]["synthetic_marker_present"] is False
-    assert inference not in json.dumps(result) and viewer not in json.dumps(result)
+    assert all(secret not in json.dumps(result) for secret in (inference, viewer, exporter))
     assert result["gpu_release_claim"] is False and result["inference_posts_retried"] is False
 
 
@@ -91,7 +96,7 @@ def test_cross_record_id_never_binds_other_requests_context(monkeypatch):
     monkeypatch.setattr(
         checks, "request", lambda *a, **kw: tool.HTTPResponse(200, {}, json.dumps({"gateway_records": rows}).encode())
     )
-    result = checks.record_for("http://127.0.0.1:1", requested, "synthetic-viewer", 0.1)
+    result = checks.record_for("http://127.0.0.1:1", requested, "synthetic-exporter", 0.1)
     assert result["state"] == "mismatched_query_id"
     assert "principal_id" not in result and other not in json.dumps(result)
 
@@ -116,7 +121,7 @@ def test_raw_journal_marker_is_detected_without_exporting_its_value(monkeypatch)
     monkeypatch.setattr(
         checks, "request", lambda *a, **kw: tool.HTTPResponse(200, {}, json.dumps({"gateway_records": rows}).encode())
     )
-    result = checks.record_for("http://127.0.0.1:1", rid, "synthetic-viewer", 0.1, marker=marker)
+    result = checks.record_for("http://127.0.0.1:1", rid, "synthetic-exporter", 0.1, marker=marker)
     assert result["synthetic_marker_present"] is True and marker not in json.dumps(result)
 
 

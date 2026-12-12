@@ -25,6 +25,7 @@
     "comparisons"
   ],
   "properties": {
+    "update_verification": {"$ref": "policy.schema.json#/properties/update_verification"},
     "schema_version": {
       "const": "byul-runtime-status/0.2"
     },
@@ -650,6 +651,7 @@
               "never",
               "ok",
               "partial",
+              "degraded",
               "stale",
               "error"
             ]
@@ -699,6 +701,9 @@
               },
               {
                 "$ref": "#/$defs/native_receipt_detail"
+              },
+              {
+                "$ref": "#/$defs/engine_audit_health_detail"
               },
               {
                 "$ref": "#/$defs/feed_detail"
@@ -939,6 +944,23 @@
         "reason": {
           "type": "string"
         }
+      }
+    },
+    "engine_audit_health_detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "dropped_spans", "active_writers"],
+      "properties": {
+        "kind": { "const": "engine_audit_health" },
+        "dropped_spans": { "type": ["integer", "null"], "minimum": 0 },
+        "kv_prefix_omitted": { "type": "integer", "minimum": 0 },
+        "kv_resource_omitted": { "type": "integer", "minimum": 0 },
+        "kv_hook_errors": { "type": "integer", "minimum": 0 },
+        "kv_hook_install_errors": { "type": "integer", "minimum": 0 },
+        "vllm_hook_errors": { "type": "integer", "minimum": 0 },
+        "active_writers": { "type": "integer", "minimum": 0 },
+        "unapproved_import_count": { "type": ["integer", "null"], "minimum": 0 },
+        "import_coverage_complete": { "type": ["boolean", "null"] }
       }
     },
     "native_receipt_detail": {
@@ -1789,6 +1811,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "dependency_changes": {
+                "type": "array",
+                "items": {"type": "string"}
               }
             }
           }

@@ -1,0 +1,48 @@
+# JSON Patch for deploy/gpu-lab/gateway.yaml. Render locally before applying.
+- op: test
+  path: /spec/template/spec/containers/0/name
+  value: gateway
+- op: test
+  path: /spec/template/spec/containers/0/args/0
+  value: serve
+- op: add
+  path: /spec/template/spec/securityContext/fsGroup
+  value: 10000
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --inference-port
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: "9443"
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --inference-tls-cert
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: /etc/serving/inference-tls/tls.crt
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --inference-tls-key
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: /etc/serving/inference-tls/tls.key
+- op: add
+  path: /spec/template/spec/containers/0/ports
+  value:
+    - name: inference-https
+      containerPort: 9443
+      protocol: TCP
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: inference-tls
+    mountPath: /etc/serving/inference-tls
+    readOnly: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: inference-tls
+    secret:
+      secretName: serving-gateway-inference-tls
+      defaultMode: 288 # 0440
+      optional: false

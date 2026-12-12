@@ -1,0 +1,7 @@
+[Unit]
+Description=BYUL split-full observation on the Gateway control node
+Wants=byul-observation-feed.service byul-tetragon-identities.service
+After=byul-observation-feed.service byul-tetragon-identities.service
+
+[Install]
+WantedBy=default.target

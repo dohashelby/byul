@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -12,6 +13,22 @@ from uuid import uuid4
 
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
+
+
+def unique_event_keys(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Keep the first retained row per event key within one bounded query."""
+    seen: set[str] = set()
+    unique = []
+    duplicates = 0
+    for record in records:
+        key = record.get("event_key")
+        if isinstance(key, str) and key:
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+        unique.append(record)
+    return unique, duplicates
 
 
 def _lock_for(path: Path) -> threading.RLock:
@@ -67,7 +84,7 @@ class JsonlStore:
                 descriptor = os.open(
                     self.path.name,
                     flags | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_CREAT if create else 0),
-                    0o600,
+                    0o640 if self._allowed_reader_gids else 0o600,
                     dir_fd=directory,
                 )
             except PermissionError:
@@ -80,6 +97,11 @@ class JsonlStore:
                 raise PermissionError(f"{self.path.name}: record file owner differs from writer UID")
             if mode & 0o137 or (mode & 0o040 and info.st_gid not in self._allowed_reader_gids):
                 raise PermissionError(f"{self.path.name}: record file reader permissions are unsafe (mode {mode:04o})")
+            if create and self._allowed_reader_gids:
+                if info.st_gid not in self._allowed_reader_gids:
+                    raise PermissionError(f"{self.path.name}: record file group differs from reader group")
+                if mode != 0o640:
+                    os.fchmod(descriptor, 0o640)
             try:
                 current = os.stat(self.path.name, dir_fd=directory, follow_symlinks=False)
             except FileNotFoundError:
@@ -137,10 +159,67 @@ class JsonlStore:
                 return [], []
         return records, corrupt
 
+    def recent_field_values(
+        self,
+        field: str,
+        *,
+        max_records: int,
+        max_line_bytes: int = 1024 * 1024,
+        max_value_chars: int = 256,
+    ) -> list[str | None]:
+        """Scan a journal with bounded memory, retaining one small field per row.
+
+        This is for restart state such as observation deduplication. A journal
+        can grow far beyond the process memory limit; ``read_all`` cannot be
+        used to recover a small tail of keys from it.
+        """
+        if (
+            not isinstance(field, str) or not field
+            or type(max_records) is not int or max_records <= 0
+            or type(max_line_bytes) is not int or max_line_bytes <= 0
+            or type(max_value_chars) is not int or max_value_chars <= 0
+        ):
+            raise ValueError("bounded journal field limits required")
+        values: deque[str | None] = deque(maxlen=max_records)
+        with self._lock:
+            try:
+                with self._open(os.O_RDONLY) as source:
+                    while raw := source.readline(max_line_bytes + 1):
+                        if len(raw) > max_line_bytes:
+                            # A malformed oversized row must not become one
+                            # unbounded Python allocation. Discard to newline.
+                            while raw and not raw.endswith(b"\n"):
+                                raw = source.readline(max_line_bytes + 1)
+                            continue
+                        try:
+                            record = json.loads(raw.decode("utf-8"))
+                            if not isinstance(record, dict):
+                                continue
+                        except (UnicodeDecodeError, ValueError, RecursionError):
+                            continue
+                        value = record.get(field)
+                        values.append(
+                            value if isinstance(value, str) and 0 < len(value) <= max_value_chars else None
+                        )
+            except FileNotFoundError:
+                return []
+        return list(values)
+
     def read_recent(
         self, *, max_bytes: int = 4 * 1024 * 1024, max_records: int = 4096
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
         """Read only a protected stable tail; omitted history remains explicit."""
+        rows, corrupt, truncated, _ = self.read_recent_with_metadata(max_bytes=max_bytes, max_records=max_records)
+        return rows, corrupt, truncated
+
+    def read_recent_with_metadata(
+        self, *, max_bytes: int = 4 * 1024 * 1024, max_records: int = 4096
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, dict[str, Any]]:
+        """Describe one stable file read, independently of sensor collection coverage.
+
+        Offsets delimit the raw bytes read before partial lines or rows are
+        discarded. A clean read to offset zero describes only the current file.
+        """
         if (
             type(max_bytes) is not int
             or not 0 < max_bytes <= 4 * 1024 * 1024
@@ -179,23 +258,30 @@ class JsonlStore:
             except FileNotFoundError:
                 if opened:
                     raise OSError("record journal disappeared during bounded read") from None
-                return [], [], False
-        truncated = offset > 0
+                return [], [], False, {
+                    "file_state": "missing", "file_bytes": None,
+                    "read_start_offset": None, "read_end_offset": None,
+                    "byte_limit_hit": False, "record_limit_hit": False,
+                    "incomplete_final_line": False, "corrupt_record_count": 0,
+                    "retained_record_count": 0,
+                }
+        byte_limit_hit = offset > 0
+        incomplete_final_line = bool(raw and not raw.endswith(b"\n"))
         corrupt = []
         if offset:
             boundary = raw.find(b"\n")
             raw = raw[boundary + 1 :] if boundary >= 0 else b""
-        if raw and not raw.endswith(b"\n"):
+        if incomplete_final_line:
             boundary = raw.rfind(b"\n")
             raw = raw[: boundary + 1] if boundary >= 0 else b""
-            truncated = True
             corrupt.append({"line": None, "reason": "incomplete trailing JSONL record"})
         # Bound list allocation too: millions of tiny lines must not produce
         # millions of Python objects before the row ceiling is applied.
         parts = raw.rsplit(b"\n", max_records + 1)[:-1]
-        if len(parts) > max_records:
+        record_limit_hit = len(parts) > max_records
+        if record_limit_hit:
             parts = parts[-max_records:]
-            truncated = True
+        truncated = byte_limit_hit or record_limit_hit or incomplete_final_line
         lines = [part + b"\n" for part in parts]
         rows = []
         for index, line in enumerate(lines):
@@ -206,7 +292,14 @@ class JsonlStore:
                 rows.append(value)
             except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 corrupt.append({"line": None if truncated else index + 1, "reason": type(error).__name__})
-        return rows, corrupt, truncated
+        return rows, corrupt, truncated, {
+            "file_state": "read", "file_bytes": before.st_size,
+            "read_start_offset": offset, "read_end_offset": before.st_size,
+            "byte_limit_hit": byte_limit_hit, "record_limit_hit": record_limit_hit,
+            "incomplete_final_line": incomplete_final_line,
+            "corrupt_record_count": len(corrupt) - int(incomplete_final_line),
+            "retained_record_count": len(rows),
+        }
 
     def read_matching_request(self, request_id: str):
         """Bounded-memory reverse search of retained original request rows.

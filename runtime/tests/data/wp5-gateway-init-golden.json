@@ -71,7 +71,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -117,6 +117,7 @@
       "_cilium_policy_collector": {
         "type": "CiliumPolicyCollector"
       },
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -658,11 +659,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -1214,7 +1217,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -1442,11 +1445,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -1740,7 +1745,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -1773,6 +1778,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -2164,11 +2170,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -2510,7 +2518,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -2543,6 +2551,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -2943,11 +2952,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -3285,7 +3296,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -3318,6 +3329,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -3709,11 +3721,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -4051,7 +4065,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -4084,6 +4098,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -4475,11 +4490,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -4817,7 +4834,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -4850,6 +4867,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -5241,11 +5259,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -5583,7 +5603,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -5616,6 +5636,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -6007,11 +6028,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -6349,7 +6372,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -6382,6 +6405,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -6773,11 +6797,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -7101,7 +7127,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -7331,11 +7357,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -7606,7 +7634,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -7836,11 +7864,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -8107,7 +8137,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -8138,6 +8168,7 @@
       "_cilium_policy_collector": {
         "type": "CiliumPolicyCollector"
       },
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -8483,11 +8514,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -8794,7 +8827,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -8823,6 +8856,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -9145,11 +9179,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -9436,7 +9472,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -9664,11 +9700,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -9984,7 +10022,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -10013,6 +10051,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -10335,11 +10374,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -10622,7 +10663,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -10651,6 +10692,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -10980,11 +11022,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -11267,7 +11311,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -11296,6 +11340,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -11618,11 +11663,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -11905,7 +11952,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -11934,6 +11981,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -12258,11 +12306,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -12547,7 +12597,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -12586,6 +12636,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -13002,11 +13053,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -13390,7 +13443,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -13419,6 +13472,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -13750,11 +13804,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -14037,7 +14093,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -14066,6 +14122,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -14360,11 +14417,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -14770,7 +14829,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -14799,6 +14858,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -15121,11 +15181,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -15408,7 +15470,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -15442,6 +15504,7 @@
       },
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -15812,11 +15875,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -16166,7 +16231,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -16195,6 +16260,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -16517,11 +16583,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -17331,7 +17399,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -17559,11 +17627,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -17825,7 +17895,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -18053,11 +18123,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -18319,7 +18391,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -18547,11 +18619,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -18820,7 +18894,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -19048,11 +19122,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -19314,7 +19390,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -19542,11 +19618,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -19804,7 +19882,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -19833,6 +19911,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -20180,11 +20259,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -20504,7 +20585,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -20732,11 +20813,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -20994,7 +21077,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -21023,6 +21106,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -21345,11 +21429,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -21632,7 +21718,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -21661,6 +21747,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -22008,11 +22095,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -22326,7 +22415,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -22355,6 +22444,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -22677,11 +22767,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -22966,7 +23058,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -22995,6 +23087,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -23319,11 +23412,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -23608,7 +23703,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -23637,6 +23732,7 @@
       "_observation_feeds": [],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -23961,11 +24057,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -24248,7 +24346,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -24277,6 +24375,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -24599,11 +24698,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -24890,7 +24991,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -25118,11 +25219,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -25380,7 +25483,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -25409,6 +25512,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -25731,11 +25835,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -26018,7 +26124,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -26047,6 +26153,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -26369,11 +26476,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -26664,7 +26773,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -26693,6 +26802,7 @@
       "_observation_feeds": [],
       "_tetragon_context": "test-context",
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -27015,11 +27125,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -27313,7 +27425,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -27541,11 +27653,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -27835,7 +27949,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -27868,6 +27982,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -28231,11 +28346,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",
@@ -28555,7 +28672,7 @@
         "type": "JsonlStore"
       },
       "_observations": {
-        "type": "ObservationQuery"
+        "type": "GapAwareObservationQuery"
       },
       "_lab_report": {
         "type": "LabReportSource"
@@ -28588,6 +28705,7 @@
       ],
       "_tetragon_context": null,
       "_cilium_policy_collector": null,
+      "_image_check": null,
       "_collectors": {
         "type": "CollectorManager"
       }
@@ -28963,11 +29081,13 @@
         {}
       ],
       [
-        "ObservationQuery",
+        "GapAwareObservationQuery",
         [
           "<CASE_ROOT>/state/observations.jsonl"
         ],
-        {}
+        {
+          "gap_audit_path": null
+        }
       ],
       [
         "LabReportSource",

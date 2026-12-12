@@ -251,6 +251,34 @@ class PerfTokenFileTests(unittest.TestCase):
         self.assertEqual(_error_code(None, 401), "AUTH_HTTP_401")
         self.assertEqual(_error_code(None, 403), "ACCESS_HTTP_403")
 
+    def test_application_error_in_http_200_is_excluded_from_success(self) -> None:
+        class Response:
+            status = 200
+            will_close = False
+
+            def __init__(self, text):
+                self.fp = BytesIO(text)
+
+            def readline(self):
+                return self.fp.readline()
+
+            def getheader(self, name):
+                return None
+
+        for streaming, text, expected in (
+            (False, b'{"error":{}}', "INVALID_COMPLETION_RESPONSE"),
+            (True, b'data: {"error":{}}\n\ndata: [DONE]\n', "STREAM_ERROR_RESPONSE"),
+        ):
+            with self.subTest(streaming=streaming):
+                with patch("labtools.perf_compare.http.client.HTTPConnection") as connection:
+                    connection.return_value.getresponse.return_value = Response(text)
+                    row = _request_once(
+                        "http://localhost:8000", {"stream": streaming}, stream=streaming, timeout_s=1,
+                    )
+                self.assertFalse(row["success"])
+                self.assertEqual(row["http_status"], 200)
+                self.assertEqual(row["error_code"], expected)
+
     def test_request_adds_bearer_header_without_exposing_it_in_result(self) -> None:
         captured: dict[str, object] = {}
 
@@ -380,6 +408,57 @@ class PerfComparisonFormulaTests(unittest.TestCase):
             self.assertEqual(raw["rows"][0]["included_in_metrics"], False)
             with self.assertRaises(FileExistsError):
                 write_outputs(report, raw, root / "out")
+
+    def test_four_mode_comparison_keeps_credentials_and_rejections_separate(self) -> None:
+        modes = {
+            mode: {"gateway_url": f"http://localhost:8080/{mode}", "description": mode}
+            for mode in ("B0", "B1", "B2")
+        }
+        modes["DIRECT"] = {"engine_url": "http://localhost:8000", "description": "engine"}
+        errors = {
+            "B1": (429, "CONCURRENCY_LIMIT", "gateway"),
+            "B2": (400, "FIELD_NOT_ALLOWED", "gateway"),
+        }
+
+        def measure(url, payload, *, stream, timeout_s, bearer_token=None):
+            mode = url.rsplit("/", 1)[-1]
+            self.assertEqual(bearer_token, None if url == modes["DIRECT"]["engine_url"] else SECRET_TOKEN)
+            status, code, source = errors.get(mode, (200, None, None))
+            return {
+                "success": status == 200,
+                "http_status": status,
+                "request_id": "trial-request",
+                "error_code": code,
+                "error_source": source,
+                "e2e_ms": 2.0,
+                "ttft_ms": 1.0 if stream else None,
+                "output_tokens": 5,
+            }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "plan.json"
+            path.write_text(json.dumps({
+                "schema": "runtime-perf-plan/1.0",
+                "modes": modes,
+                "model": "test-model",
+                "prompts": [SECRET_PROMPT],
+                "max_tokens": 8,
+                "n": 1,
+            }))
+            report, raw = execute_plan(
+                load_plan(path), warmup_count=0, normal_count=1, stream_count=1,
+                request_function=measure, bearer_token=SECRET_TOKEN,
+            )
+
+        self.assertEqual(len(report["blocks"]), 4)
+        self.assertEqual(len(raw["rows"]), 32)
+        for block in report["blocks"]:
+            rows = {run["mode"]: run["phases"]["normal"] for run in block["runs"]}
+            self.assertEqual(rows["B1"]["gateway_concurrency_rejections"], 1)
+            self.assertEqual(rows["B2"]["other_gateway_client_rejections"], 1)
+            self.assertEqual(rows["B2"]["gateway_concurrency_rejections"], 0)
+            self.assertEqual(rows["DIRECT"]["e2e"]["p99_ms"], 2.0)
+            self.assertEqual(block["comparisons"]["B0_vs_DIRECT"]["normal"]["latency_increase_pct"]["mean_ms"], 0)
 
     def test_block_calculation_uses_each_blocks_b0_and_keeps_unavailable(self) -> None:
         baseline = _phase(

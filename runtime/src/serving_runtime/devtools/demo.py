@@ -145,7 +145,7 @@ def evaluate_case(
         )
     decision = final_record.get("decision") if isinstance(final_record, dict) else None
     decision = decision if isinstance(decision, dict) else {}
-    rule_id = decision.get("rule_id") if isinstance(decision.get("rule_id"), str) else None
+    rule_id = final.get("rule_id", decision.get("rule_id"))
     max_tokens = final.get("max_tokens")
     failures: list[str] = []
     if actual_http != case.expected_http:
@@ -235,8 +235,8 @@ def run_demo_cases(gateway: str, *, timeout: float = 5.0) -> list[DemoResult]:
             if remaining <= 0:
                 break
             detail = _get_detail(base, request_id, remaining)
-            records = detail.get("gateway_records", []) if isinstance(detail, dict) else []
-            if any(isinstance(row, dict) and row.get("phase") == "final" for row in records):
+            final = detail.get("final_state") if detail else None
+            if isinstance(final, dict) and final.get("result") not in {None, "INCOMPLETE"}:
                 break
             # The client can finish reading before the Gateway appends its
             # post-write final record. Preserve the deadline and verdict checks.

@@ -7,12 +7,16 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import ssl
 import threading
 import time
 from typing import Any, Callable, ClassVar
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from serving_runtime.gateway.incident_http import serve_incident_window
+from serving_runtime.observation.incident_summary import observations_summary, request_summary
+from serving_runtime.gateway.request_list_http import serve_requests_list
 from serving_runtime.enforcement.events import ObservationQuery
 
 from serving_runtime.common.clock import utc_now as _utc_now
@@ -22,6 +26,9 @@ from serving_runtime.gateway.validator import Decision
 
 
 _REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+_INFERENCE_PATHS = frozenset({"/v1/chat/completions", "/v1/completions"})
+_MODELS_PATH = "/v1/models"
+_CLIENT_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 429: "rate_limit_error"}
 
 
 class _DeadlineReader:
@@ -128,6 +135,11 @@ class HandlerDependencies:
         "gpus": [],
     }
     authorize_read: Callable[[str | None], tuple[int, str, str] | None] = lambda _header: None
+    models: Callable[[str | None], tuple[int, dict, dict[str, str] | None]] = lambda _header: (
+        404, {"error": {"code": "NOT_FOUND"}}, None
+    )
+    incident_query: Callable[..., dict[str, Any]] | None = None
+    authorize_evidence_export: Callable[[str | None], tuple[int, str, str] | None] | None = None
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
         "items": [],
@@ -140,6 +152,7 @@ class Handler(BaseHTTPRequestHandler):
     """Serve the dashboard, query APIs, and chat completion endpoint."""
 
     dependencies: ClassVar[HandlerDependencies]
+    inference_only: ClassVar[bool] = False
     server_version = "ServingRuntimeGateway/1.0"
     protocol_version = "HTTP/1.0"
 
@@ -226,6 +239,12 @@ class Handler(BaseHTTPRequestHandler):
                 "error": {
                     "code": decision.reason_code,
                     "message": decision.message,
+                    "type": (
+                        "server_error"
+                        if decision.http_status >= 500
+                        else _CLIENT_ERROR_TYPES.get(decision.http_status, "invalid_request_error")
+                    ),
+                    "param": None,
                     "result": decision.result,
                     "source": decision.source,
                     "request_id": request_id,
@@ -237,12 +256,13 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def request_header(self, name: str) -> str | None:
-        if name.casefold() == "authorization":
+        header = name.casefold()
+        if header in {"authorization", "content-length"}:
             values = self.headers.get_all(name, [])
             if len(values) > 1:
-                # Avoid accepting a credential according to one of several
-                # incompatible duplicate-header joining rules.
-                return "duplicate-authorization-header"
+                # A singleton credential or body length must be unambiguous.
+                # Feed an invalid value into the existing admission check.
+                return f"duplicate-{header}-header"
         return self.headers.get(name)
 
     def read_request_body(self, length: int) -> bytes:
@@ -291,6 +311,20 @@ class Handler(BaseHTTPRequestHandler):
             self._request_parsed = True
             self.rfile.clear_deadline()
             self.connection.settimeout(self.dependencies.request_header_timeout_s)
+            if self.inference_only and not (
+                (self.command == "POST" and self.requestline.split()[1] in _INFERENCE_PATHS)
+                or (self.command == "GET" and self.requestline.split()[1] == _MODELS_PATH)
+            ):
+                self.dependencies.record_rejected(
+                    self._transport_request_id, self.command, "/", 404, "INFERENCE_ROUTE_NOT_FOUND"
+                )
+                self._send_json(
+                    404,
+                    {"error": {"code": "INFERENCE_ROUTE_NOT_FOUND"}},
+                    request_id=self._transport_request_id,
+                    close_connection=True,
+                )
+                return
             method_name = "do_" + self.command
             if not hasattr(self, method_name):
                 self.send_error(
@@ -371,6 +405,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/collectors",
             "/api/revalidation",
             "/api/observations",
+            "/api/observations/evidence",
+            "/api/incidents/attribute", "/api/incidents/attribute/evidence",
+            "/api/incidents/stage-latency", "/api/incidents/stage-latency/evidence",
             "/api/lab-report",
             "/api/target",
             "/api/phase-timeline",
@@ -379,6 +416,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/route-rejections",
             "/v1/chat/completions",
             "/v1/completions",
+            _MODELS_PATH,
         } or path.startswith("/api/requests/")
 
     def _unsupported_method(self) -> None:
@@ -420,30 +458,11 @@ class Handler(BaseHTTPRequestHandler):
     def _send_query_error(self, status: int, code: str, message: str) -> None:
         self._send_json(status, {"error": {"code": code, "message": message}})
 
-    def _requests_list(self, query: str) -> None:
-        params = parse_qs(query)
-        result = params.get("result", [None])[0] or None
-        raw_limit = params.get("limit", ["200"])[0]
-        if not raw_limit.isdigit():
-            self._send_query_error(400, "INVALID_QUERY", "limit must be an integer")
-            return
-        raw_records = parse_qs(query, keep_blank_values=True).get("include_records", ["0"])
-        if len(raw_records) != 1 or raw_records[0] not in {"0", "1"}:
-            self._send_query_error(400, "INVALID_QUERY", "include_records must be 0 or 1")
-            return
-        try:
-            payload = self.dependencies.queries.request_page(
-                result=result, limit=int(raw_limit), include_records=raw_records[0] == "1"
-            )
-        except QueryError as error:
-            self._send_query_error(400, "INVALID_QUERY", str(error))
-            return
-        except OSError:
-            self._send_query_error(503, "QUERY_UNAVAILABLE", "request journal is unavailable")
-            return
-        self._send_json(200, payload)
+    def _can_export(self):
+        authorize = getattr(self.dependencies, "authorize_evidence_export", None)
+        return authorize is not None and authorize(self.request_header("Authorization")) is None
 
-    def _observation_list(self, query: str) -> None:
+    def _observation_list(self, query: str, *, evidence=False) -> None:
         params = parse_qs(query, keep_blank_values=True)
         if any(len(values) != 1 for values in params.values()):
             self._send_query_error(400, "INVALID_QUERY", "observation filters must not repeat")
@@ -454,10 +473,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.dependencies.observations.query(filters)
+            payload["observations"] = self.dependencies.queries.attribute_observations(payload["observations"])
         except ValueError as error:
             self._send_query_error(400, "INVALID_QUERY", str(error))
             return
-        self._send_json(200, payload)
+        self._send_json(200, payload if evidence else observations_summary(payload))
 
     def _request_detail(self, rest: str) -> None:
         evidence = rest.endswith("/evidence")
@@ -483,12 +503,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send_query_error(404, "REQUEST_NOT_FOUND", "request ID not found")
             return
         if not evidence:
-            self._send_json(200, detail)
+            self._send_json(200, request_summary(detail))
             return
         body = json.dumps(detail, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Disposition", f'attachment; filename="evidence-{request_id}.json"')
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -496,17 +517,34 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return
 
+    def _authorize_get(self, path):
+        authorize = self.dependencies.authorize_read
+        if path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/")):
+            authorize = getattr(self.dependencies, "authorize_evidence_export", None)
+            if authorize is None:
+                self._send_read_refusal(403, "EVIDENCE_EXPORT_ROLE_REQUIRED", "evidence export is unavailable")
+                return False
+        refusal = authorize(self.request_header("Authorization"))
+        if refusal is None:
+            return True
+        status, code, message = refusal
+        if not self._known_path():
+            self._record_route_rejection(status, code)
+        self._send_read_refusal(status, code, message)
+        return False
+
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         path = parsed.path
-        if path.startswith("/api/"):
-            refusal = self.dependencies.authorize_read(self.request_header("Authorization"))
-            if refusal is not None:
-                status, code, message = refusal
-                if not self._known_path():
-                    self._record_route_rejection(status, code)
-                self._send_read_refusal(status, code, message)
-                return
+        if path == _MODELS_PATH:
+            status, document, headers = self.dependencies.models(self.request_header("Authorization"))
+            if status != 200:
+                self._record_route_rejection(status, document["error"]["code"])
+            self._send_json(status, document, extra_headers=headers)
+            return
+        bulk_export = path == "/api/requests" and parse_qs(parsed.query).get("include_records") == ["1"]
+        if path.startswith("/api/") and not (bulk_export and self._can_export()) and not self._authorize_get(path):
+            return
         if path == "/api/route-rejections":
             params = parse_qs(parsed.query, keep_blank_values=True)
             if set(params) - {"limit"} or any(len(v) != 1 for v in params.values()):
@@ -537,8 +575,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/revalidation":
             self._send_json(200, self.dependencies.revalidation_status())
             return
-        if path == "/api/observations":
-            self._observation_list(parsed.query)
+        if path.startswith("/api/incidents/"):
+            serve_incident_window(self, path, parsed.query)
+            return
+        if path in {"/api/observations", "/api/observations/evidence"}:
+            self._observation_list(parsed.query, evidence=path.endswith("/evidence"))
             return
         if path == "/api/lab-report":
             self._send_json(200, self.dependencies.lab_report())
@@ -559,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, self.dependencies.queries.summary())
             return
         if path == "/api/requests":
-            self._requests_list(parsed.query)
+            serve_requests_list(self, parsed.query)
             return
         if path.startswith("/api/requests/"):
             self._request_detail(path[len("/api/requests/") :])
@@ -592,6 +633,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def create_handler(
     dependencies: HandlerDependencies,
+    *,
+    inference_only: bool = False,
 ) -> type[Handler]:
     """Bind one app's dependencies without sharing mutable handler state."""
 
@@ -599,11 +642,18 @@ def create_handler(
         pass
 
     ConfiguredHandler.dependencies = dependencies
+    ConfiguredHandler.inference_only = inference_only
     return ConfiguredHandler
 
 
 class LimitedThreadingHTTPServer(ThreadingHTTPServer):
     """Thread-per-connection server with a non-blocking hard connection cap."""
+
+    # Leave room for a burst of connects to wait for accept() and reach the
+    # Gateway's HTTP admission checks. Active connections still use the cap.
+    request_queue_size = 128
+    _connection_owner: LimitedThreadingHTTPServer | None = None
+    _tls_context: ssl.SSLContext | None = None
 
     def __init__(
         self,
@@ -612,7 +662,13 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         *,
         max_connections: int,
         on_connection_rejected: Callable[[str, Decision], None],
+        connection_owner: LimitedThreadingHTTPServer | None = None,
+        tls_context: ssl.SSLContext | None = None,
+        tls_handshake_timeout: float = 5.0,
     ) -> None:
+        self._connection_owner = connection_owner
+        self._tls_context = tls_context
+        self._tls_handshake_timeout = tls_handshake_timeout
         self._connection_slots = threading.BoundedSemaphore(max_connections)
         self._connection_lock = threading.Lock()
         self._active_connections = 0
@@ -621,8 +677,21 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         self._on_connection_rejected = on_connection_rejected
         super().__init__(server_address, handler)
 
+    def get_request(self) -> Any:
+        connection, address = super().get_request()
+        if self._tls_context is None:
+            return connection, address
+        try:
+            return self._tls_context.wrap_socket(
+                connection, server_side=True, do_handshake_on_connect=False
+            ), address
+        except OSError:
+            connection.close()
+            raise
+
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._connection_slots.acquire(blocking=False):
+        budget = self._connection_owner or self
+        if not budget._connection_slots.acquire(blocking=False):
             request_id = uuid4().hex
             decision = Decision(
                 result="ERROR",
@@ -633,8 +702,13 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
                 model=None,
                 max_tokens=None,
             )
-            with self._connection_lock:
-                self._rejected_connections += 1
+            with budget._connection_lock:
+                budget._rejected_connections += 1
+            if self._tls_context is not None:
+                # Refuse before TLS handshake when the shared admission cap is full.
+                self.shutdown_request(request)
+                self._on_connection_rejected(request_id, decision)
+                return
             body = json.dumps(
                 {
                     "error": {
@@ -663,8 +737,8 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
                 self.shutdown_request(request)
             self._on_connection_rejected(request_id, decision)
             return
-        with self._connection_lock:
-            self._active_connections += 1
+        with budget._connection_lock:
+            budget._active_connections += 1
         try:
             super().process_request(request, client_address)
         except BaseException:
@@ -674,17 +748,27 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
     def _release_connection_slot(self) -> None:
         # A status reader must not observe free capacity before the actual
         # permit is available to the accept loop.
-        with self._connection_lock:
-            self._connection_slots.release()
-            self._active_connections -= 1
+        budget = self._connection_owner or self
+        with budget._connection_lock:
+            budget._connection_slots.release()
+            budget._active_connections -= 1
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
+            if self._tls_context is not None:
+                try:
+                    request.settimeout(self._tls_handshake_timeout)
+                    request.do_handshake()
+                except OSError:
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, client_address)
         finally:
             self._release_connection_slot()
 
     def connection_status(self) -> dict[str, int]:
+        if self._connection_owner is not None:
+            return self._connection_owner.connection_status()
         with self._connection_lock:
             return {
                 "active": self._active_connections,

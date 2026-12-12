@@ -1,4 +1,4 @@
-"""Offline, bounded evidence import. Never extract with tarfile.extract/all.
+"""Offline evidence snapshot import and verification. Never extract with tarfile.extract/all.
 
 CLI diagnostics contain counts and fixed codes only. Originals are read only;
 output is an immutable snapshot (identical reruns succeed without rewriting).
@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
-import io
 import json
 import mimetypes
 import os
@@ -25,8 +24,11 @@ import tarfile
 import tempfile
 import zlib
 
+from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
+
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "1.1"
+_INDEX_LIMIT = 32 * 1024 * 1024
 PATTERNS = {
     "BEARER": rb"(?i)\bbearer\s+[^\s\"']+",
     "PRIVATE_KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
@@ -69,7 +71,7 @@ def timestamp(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def safe_name(name: str) -> str:
+def safe_name(name: str, *, export_prefixes: int = 0) -> str:
     # Permit tar's conventional ./ prefix but never normalize traversal away.
     while name.startswith("./"):
         name = name[2:]
@@ -79,8 +81,8 @@ def safe_name(name: str) -> str:
         or not re.fullmatch(r"[A-Za-z0-9._/-]+", name)
         or any(p in ("", ".", "..") for p in name.split("/"))
         or name.startswith("/")
-        or len(name) > 1024
-        or len(name.split("/")) > 40
+        or len(name) > 1024 + 65 * export_prefixes
+        or len(name.split("/")) > 40 + export_prefixes
     ):
         raise ImportFailure("UNSAFE_PATH")
     return name
@@ -149,8 +151,13 @@ class BoundedReader:
         return data
 
 
-def folder_files(path: Path, budget: Budget):
+def _file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def folder_files(path: Path, budget: Budget, *, dir_fd=None, reject_hard_links=False, export_prefixes=0):
     def walk(fd, prefix=""):
+        before = _file_version(os.fstat(fd))
         with os.scandir(fd) as entries:
             names = []
             for entry in entries:
@@ -158,35 +165,44 @@ def folder_files(path: Path, budget: Budget):
                     raise ImportFailure("SIZE_LIMIT")
                 names.append(entry.name)
         for name in sorted(names):
-            relative = safe_name(prefix + name)
+            relative = safe_name(prefix + name, export_prefixes=export_prefixes)
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             budget.add(info.st_size if stat.S_ISREG(info.st_mode) else 0)
             if stat.S_ISDIR(info.st_mode):
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                 try:
+                    if _file_version(os.fstat(child)) != _file_version(info):
+                        raise ImportFailure("INPUT_CHANGED")
                     yield from walk(child, relative + "/")
+                    if _file_version(os.stat(name, dir_fd=fd, follow_symlinks=False)) != _file_version(info):
+                        raise ImportFailure("INPUT_CHANGED")
                 finally:
                     os.close(child)
             elif stat.S_ISREG(info.st_mode):
+                if reject_hard_links and info.st_nlink != 1:
+                    raise ImportFailure("HARD_LINK")
                 with open_regular(name=name, dir_fd=fd) as stream:
                     current = os.fstat(stream.fileno())
-                    if current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns:
+                    version = _file_version(info)
+                    if _file_version(current) != version:
                         raise ImportFailure("INPUT_CHANGED")
                     data = stream.read(budget.limits.file_bytes + 1)
                     after = os.fstat(stream.fileno())
-                    if len(data) != info.st_size or (after.st_ino, after.st_size, after.st_mtime_ns) != (
-                        current.st_ino,
-                        current.st_size,
-                        current.st_mtime_ns,
-                    ):
+                    named = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if len(data) != info.st_size or _file_version(after) != version or _file_version(named) != version:
                         raise ImportFailure("INPUT_CHANGED")
                     yield relative, info.st_mtime, data
             else:
                 raise ImportFailure("SYMLINK" if stat.S_ISLNK(info.st_mode) else "SPECIAL_FILE")
+        if _file_version(os.fstat(fd)) != before:
+            raise ImportFailure("INPUT_CHANGED")
 
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
+        initial = _file_version(os.fstat(fd))
         yield from walk(fd)
+        if _file_version(os.stat(path, dir_fd=dir_fd, follow_symlinks=False)) != initial:
+            raise ImportFailure("INPUT_CHANGED")
     finally:
         os.close(fd)
 
@@ -337,7 +353,10 @@ def validate(document, schemas_dir: Path):
 
 
 def tree_manifest(root: Path, limits: Limits):
-    return [(name, hashlib.sha256(data).hexdigest()) for name, _, data in folder_files(root, Budget(limits))]
+    return [
+        (name, hashlib.sha256(data).hexdigest())
+        for name, _, data in folder_files(root, Budget(limits), export_prefixes=2)
+    ]
 
 
 def generate(inputs: list[Input], output: Path, *, limits=Limits(), schemas_dir=ROOT / "contracts/schemas"):
@@ -498,6 +517,113 @@ def generate(inputs: list[Input], output: Path, *, limits=Limits(), schemas_dir=
             shutil.rmtree(stage)
 
 
+def _read_index(directory, pinned_sha256, schemas_dir):
+    try:
+        indexed = os.stat("evidence-index.json", dir_fd=directory, follow_symlinks=False)
+        if stat.S_ISLNK(indexed.st_mode):
+            raise ImportFailure("SYMLINK")
+        if indexed.st_nlink != 1 and stat.S_ISREG(indexed.st_mode):
+            raise ImportFailure("HARD_LINK")
+        with open_regular(name="evidence-index.json", dir_fd=directory) as source:
+            before = os.fstat(source.fileno())
+            version = _file_version(indexed)
+            if _file_version(before) != version:
+                raise ImportFailure("INPUT_CHANGED")
+            if before.st_size > _INDEX_LIMIT:
+                raise ImportFailure("SIZE_LIMIT")
+            data = source.read(_INDEX_LIMIT + 1)
+            after = os.fstat(source.fileno())
+            current = os.stat("evidence-index.json", dir_fd=directory, follow_symlinks=False)
+            if len(data) != before.st_size or _file_version(after) != version or _file_version(current) != version:
+                raise ImportFailure("INPUT_CHANGED")
+    except FileNotFoundError:
+        raise ImportFailure("INDEX_MISSING") from None
+    sha256 = hashlib.sha256(data).hexdigest()
+    if pinned_sha256 is not None and pinned_sha256 != sha256:
+        raise ImportFailure("INDEX_HASH_MISMATCH")
+    try:
+        document = json.loads(
+            data.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant
+        )
+    except (ValueError, RecursionError):
+        raise ImportFailure("INDEX_INVALID_JSON") from None
+    validate(document, schemas_dir)
+    return sha256, version, document["items"]
+
+
+def _verify_payloads(directory, items, limits):
+    if len(items) > limits.members:
+        raise ImportFailure("SIZE_LIMIT")
+    expected, ids = {}, set()
+    for item in items:
+        path, evidence_id = item["path"], item["evidence_id"]
+        if safe_name(path, export_prefixes=1) != path:
+            raise ImportFailure("UNSAFE_PATH")
+        if path in expected:
+            raise ImportFailure("DUPLICATE_PATH")
+        if evidence_id in ids:
+            raise ImportFailure("DUPLICATE_EVIDENCE_ID")
+        expected[path] = (item["bytes"], item["sha256"])
+        ids.add(evidence_id)
+    # Publisher paths can create additional directories for each input member.
+    # Preserve the same worst-case bound as the existing exact-output comparison.
+    read_limits = Limits(limits.file_bytes, limits.total_bytes, limits.members * 41 + 10, limits.archive_bytes)
+    budget = Budget(read_limits)
+    try:
+        payload_root = os.stat("files", dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        payload_root = None
+    if payload_root is not None:
+        if not stat.S_ISDIR(payload_root.st_mode):
+            raise ImportFailure("SYMLINK" if stat.S_ISLNK(payload_root.st_mode) else "SPECIAL_FILE")
+        for path, _, data in folder_files(
+            Path("files"), budget, dir_fd=directory, reject_hard_links=True, export_prefixes=1
+        ):
+            if path not in expected:
+                raise ImportFailure("UNEXPECTED_PAYLOAD")
+            size, sha256 = expected.pop(path)
+            if len(data) != size:
+                raise ImportFailure("PAYLOAD_SIZE_MISMATCH")
+            if hashlib.sha256(data).hexdigest() != sha256:
+                raise ImportFailure("PAYLOAD_HASH_MISMATCH")
+    if expected:
+        raise ImportFailure("PAYLOAD_MISSING")
+    return len(items), budget.bytes
+
+
+def verify_output(
+    output: Path, *, index_sha256: str | None = None, limits=Limits(), schemas_dir=ROOT / "contracts/schemas"
+):
+    """Verify a received evidence index and files without publishing or rewriting."""
+    if min(limits.file_bytes, limits.total_bytes, limits.members, limits.archive_bytes) <= 0:
+        raise ImportFailure("INVALID_INPUT")
+    if index_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", index_sha256):
+        raise ImportFailure("INVALID_SHA256")
+    output = output.absolute()
+    no_links(output)
+    directory = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        root_version = _file_version(os.fstat(directory))
+        digest, index_version, items = _read_index(directory, index_sha256, schemas_dir)
+        files, size = _verify_payloads(directory, items, limits)
+        current_index = os.stat("evidence-index.json", dir_fd=directory, follow_symlinks=False)
+        if (
+            _file_version(os.fstat(directory)) != root_version
+            or _file_version(os.stat(output, follow_symlinks=False)) != root_version
+            or _file_version(current_index) != index_version
+        ):
+            raise ImportFailure("INPUT_CHANGED")
+    finally:
+        os.close(directory)
+    return {
+        "schema_valid": True,
+        "index_sha256": digest,
+        "index_hash_verified": index_sha256 is not None,
+        "files_verified": files,
+        "bytes_verified": size,
+    }
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ImportFailure("INVALID_ARGUMENTS")
@@ -515,8 +641,11 @@ def mapping(values):
 
 def main(argv=None):
     parser = Parser(description="Offline evidence snapshot; diagnostics never include rejected values or paths.")
-    parser.add_argument("--input", action="append", required=True, metavar="RUN=PATH")
-    parser.add_argument("--output", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path, help="destination for an imported evidence snapshot")
+    mode.add_argument("--verify-output", type=Path, help="verify an exported evidence snapshot in place")
+    parser.add_argument("--index-sha256", metavar="HEX", help="independently obtained evidence-index.json SHA-256")
+    parser.add_argument("--input", action="append", default=[], metavar="RUN=PATH")
     parser.add_argument("--sha256", action="append", default=[], metavar="RUN=HEX")
     parser.add_argument("--result-doc", action="append", default=[], metavar="RUN=PATH")
     parser.add_argument("--origin", action="append", default=[], metavar="RUN=MEASURED|DECLARED|EXAMPLE")
@@ -525,8 +654,19 @@ def main(argv=None):
     parser.add_argument("--max-total-bytes", type=int, default=Limits.total_bytes)
     parser.add_argument("--max-members", type=int, default=Limits.members)
     parser.add_argument("--max-archive-bytes", type=int, default=Limits.archive_bytes)
+    failure = "IMPORT_FAILED"
     try:
         args = parser.parse_args(argv)
+        limits = Limits(args.max_file_bytes, args.max_total_bytes, args.max_members, args.max_archive_bytes)
+        if args.verify_output is not None:
+            failure = "VERIFY_FAILED"
+            if any((args.input, args.sha256, args.result_doc, args.origin, args.window)):
+                raise ImportFailure("INVALID_ARGUMENTS")
+            result = verify_output(args.verify_output, index_sha256=args.index_sha256, limits=limits)
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        if not args.input or args.index_sha256 is not None:
+            raise ImportFailure("INVALID_ARGUMENTS")
         paths, hashes, docs, origins, windows = [
             mapping(v) for v in (args.input, args.sha256, args.result_doc, args.origin, args.window)
         ]
@@ -553,17 +693,13 @@ def main(argv=None):
             )
             for run, path in paths.items()
         ]
-        report = generate(
-            inputs,
-            args.output,
-            limits=Limits(args.max_file_bytes, args.max_total_bytes, args.max_members, args.max_archive_bytes),
-        )
+        report = generate(inputs, args.output, limits=limits)
         print(json.dumps(report, sort_keys=True))
         return 0
     except ImportFailure as error:
         print(str(error), file=sys.stderr)
     except (OSError, ValueError, TypeError, tarfile.TarError, EOFError, RecursionError, OverflowError, zlib.error):
-        print("IMPORT_FAILED", file=sys.stderr)
+        print(failure, file=sys.stderr)
     return 1
 
 

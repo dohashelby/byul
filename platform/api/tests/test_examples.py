@@ -67,7 +67,8 @@ def test_example_mode_serves_every_example_without_invalid_rows(example_client):
 def test_request_detail_links_evidence(example_client):
     detail = example_client.get("/api/runtime/requests/0123456789abcdef0123456789abcdef").json()
     assert detail["event"]["outcome"] == "allowed"
-    assert [e["evidence_id"] for e in detail["evidence"]] == ["ev-request-0123"]
+    assert detail["evidence"] == []
+    assert detail["detail_level"] == "summary"
     assert example_client.get("/api/runtime/requests/ffffffffffffffffffffffffffffffff").status_code == 404
 
 
@@ -76,7 +77,7 @@ def test_overview(example_client):
     assert o["requests"]["counts"]["allowed"] == 1
     assert o["requests"]["counts"]["denied"] == 1
     assert o["open_revalidation"] == 1
-    assert o["latest_verification"]["report_ref"]["id"] == "RPT-01M598RR3HPSJNHA1MENFA6P74"
+    assert o["latest_verification"] is None
     assert o["status"]["item"]["policy"]["approval_state"] == "verified"
 
 

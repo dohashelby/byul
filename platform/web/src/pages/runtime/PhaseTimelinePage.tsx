@@ -1,10 +1,14 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
+import { Panel } from "./ui/Panels";
+import { Technical } from "./ui/RuntimeChrome";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { usePhaseTimeline, useRuntimeEvents } from "../../api/hooks";
 import type { PhaseTimelineResponse, RuntimeEvent } from "../../api/types";
-import { OriginBadge, Badge } from "../../components/Badges";
-import { Legend, PageHead, Query, StateView } from "../../components/Misc";
-import { ChartCard } from "../../components/StackedBars";
+import { Badge } from "./ui/RuntimeIndicator";
+import { Legend, PageHead } from "../../components/Misc";
 import { alertSeverity, EXEC_VERDICT, PARENT_CHECK, PHASE, SEVERITY_ORDER } from "../../lib/labels";
 import { formatTime, Subtabs } from "./parts";
 import s from "./runtime.module.css";
@@ -81,14 +85,14 @@ function TimelinePlot({ data, events }: { data: PhaseTimelineResponse; events: R
     <div className={s.phaseAxis}><span>{formatTime(new Date(start).toISOString())}</span><span>{formatTime(new Date(end).toISOString())}</span></div>
     <Legend items={LEGEND} />
     {unbound > 0 && <p className="small muted">동일 실행 세대 확인 필요 {unbound}건 · <Link to="/runtime/observe/tetragon">별도 이벤트 보기</Link></p>}
-    {points.length === 0 && <p className="small muted">해당 구간 프로세스 이벤트 없음. <Link to="/runtime/observe/tetragon">프로세스·파일 이벤트 보기</Link></p>}
+    {inWindow.length === 0 && <p className="small muted">해당 구간 프로세스 이벤트 없음. <Link to="/runtime/observe/tetragon">프로세스·파일 이벤트 보기</Link></p>}
   </>;
 }
 
 export function PhaseTimelinePage() {
   const timeline = usePhaseTimeline();
   const events = useRuntimeEvents();
-  return <div className="page">
+  return <div className={runtimeUi.surface}>
     <PageHead title="엔진 실행 단계" />
     <Subtabs tabs={[
       { to: "/runtime/observe/collectors", label: "수집 상태", active: false },
@@ -97,7 +101,7 @@ export function PhaseTimelinePage() {
       { to: "/runtime/observe/phases", label: "엔진 실행 단계", active: true },
     ]} />
     <Query q={timeline}>{(data) => <>
-      <p className="small muted">엔진 실행 단계별 프로세스 판정 기준.{data.entries.some((entry) => entry.basis === "engine_signal") ? " 단계 근거 미검증 (엔진 로그)." : ""}</p>
+      <Technical title="단계 판정 기준">엔진 실행 단계별 프로세스 판정 기준.{data.entries.some((entry) => entry.basis === "engine_signal") ? " 단계 근거 미검증 (엔진 로그)." : ""}</Technical>
       <div className="row wrap">
         {data.data_origin === "synthetic" && <OriginBadge origin="EXAMPLE" detail="synthetic" />}
         <Badge tone={data.collector.state === "running" && data.collector.fresh ? "accent" : data.collector.state === "example" ? "warn" : "muted"}>
@@ -105,9 +109,9 @@ export function PhaseTimelinePage() {
         </Badge>
         <span className="small muted">마지막 기록 {formatTime(data.collector.written_at)}</span>
       </div>
-      {data.entries.length ? <ChartCard title="단계와 실행 기록">
+      {data.entries.length ? <Panel title="단계와 실행 기록" info="시간축에서 기록된 엔진 단계와 프로세스 사건을 확인합니다.">
         <TimelinePlot data={data} events={events.data?.items ?? []} />
-      </ChartCard> : <StateView kind="empty" detail={data.collector.state === "missing" ? "단계 시간표 미수집 상태입니다. 엔진 로그 수집 설정을 확인하세요." : "단계 구간 미수집 상태입니다. 수집 상태를 확인하세요."} />}
+      </Panel> : <StateView kind="empty" detail={data.collector.state === "missing" ? "단계 시간표 미수집 상태입니다. 엔진 로그 수집 설정을 확인하세요." : "단계 구간 미수집 상태입니다. 수집 상태를 확인하세요."} />}
       {data.extraction.limitations.length > 0 && <details><summary>자료의 한계</summary><ul>{data.extraction.limitations.map((value, index) => <li key={index}>{value}</li>)}</ul></details>}
     </>}</Query>
   </div>;

@@ -1,4 +1,4 @@
-export type NavItem = { path: string; label: string; badge?: string; match?: string; description?: string };
+export type NavItem = { path: string; label: string; match?: string; description?: string };
 export type NavGroup = { title: string; items: NavItem[] };
 export type AreaKey = "input" | "update" | "runtime";
 export type Area = { key: AreaKey; title: string; short: string; home: string; groups: NavGroup[] };
@@ -8,7 +8,6 @@ export type Area = { key: AreaKey; title: string; short: string; home: string; g
 const EVIDENCE: NavGroup = { title: "증거", items: [{ path: "/evidence", label: "증거 목록" }] };
 
 // Runtime 묶음은 삭제된 runtime 대시보드의 메뉴 구성(요청 통제·관측·통제 적용)을 그대로 따른다.
-// badge는 그 대시보드의 경고 수(renderNav) 키다.
 export const AREAS: Area[] = [
   {
     key: "input",
@@ -34,29 +33,29 @@ export const AREAS: Area[] = [
   },
   {
     key: "runtime",
-    title: "Runtime · 운영 통제",
+    title: "런타임 · 운영 통제",
     short: "Runtime",
     home: "/runtime/overview",
     groups: [
       {
         title: "요청 통제",
         items: [
-          { path: "/runtime/overview", label: "현황", badge: "overview", description: "요청 판정과 관측 사건을 통합 조회" },
-          { path: "/runtime/requests", label: "요청", badge: "requests" },
+          { path: "/runtime/overview", label: "현황", description: "요청 판정과 관측 사건을 통합 조회" },
+          { path: "/runtime/requests", label: "요청" },
           { path: "/runtime/blocked", label: "차단 내역", description: "엔진 미전달 요청·네트워크 차단·파일 차단 시도" },
-          { path: "/runtime/policy", label: "적용 정책", badge: "policy", description: "Gateway가 요청에 적용하는 정책" },
-          { path: "/runtime/target", label: "대상 엔진", badge: "target", description: "등록·검증된 추론 엔진" },
+          { path: "/runtime/policy", label: "적용 정책", description: "Gateway가 요청에 적용하는 정책" },
+          { path: "/runtime/target", label: "대상 엔진", description: "등록·검증된 추론 엔진" },
           // 재검증 요청은 runtime이 운영 중 변화(자산·구성 drift·정책 내용)를 보고 연다.
-          { path: "/runtime/revalidation", label: "재검증 요청", badge: "revalidation", description: "자산·구성 변경으로 다시 확인할 항목" },
+          { path: "/runtime/revalidation", label: "재검증 요청", description: "자산·구성 변경으로 다시 확인할 항목" },
         ],
       },
       {
         title: "관측",
         items: [
           { path: "/runtime/observe/checks", label: "점검 범위", description: "선정 점검의 적용 조건·관측원·증거와 미확인 범위" },
-          { path: "/runtime/observe/collectors", label: "수집 상태", badge: "observe", description: "관측 수집기의 연결·지연·오류 상태" },
+          { path: "/runtime/observe/collectors", label: "수집 상태", description: "관측 수집기의 연결·지연·오류 상태" },
           { path: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", description: "네트워크 통신 결과와 차단 기록" },
-          { path: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", badge: "tetragonFlagged", description: "엔진 내부 실행과 파일 접근 기록" },
+          { path: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", description: "엔진 내부 실행과 파일 접근 기록" },
           { path: "/runtime/observe/phases", label: "엔진 실행 단계", description: "모델 적재·컴파일·추론 시간 구간" },
           { path: "/runtime/alerts", label: "탐지 알림", description: "판정·대상·단계별 탐지 이벤트 집계" },
           { path: "/runtime/events", label: "사건 로그" },
@@ -66,9 +65,9 @@ export const AREAS: Area[] = [
         title: "통제 적용",
         items: [
           { path: "/runtime/operations", label: "운영 요청", description: "정책 묶음·모드 전환의 승인·실행 기록" },
-          { path: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", badge: "cilium", description: "통신 차단 정책과 적용 상태" },
+          { path: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", description: "통신 차단 정책과 적용 상태" },
           { path: "/runtime/enforce/tetragon", label: "파일·프로세스 정책 (Tetragon)", description: "실제 정책 모드·서버 점검·전환 결과·시험 근거" },
-          { path: "/runtime/enforce/lab", label: "검증 시험 (Lab)", badge: "lab", description: "실제 차단·허용 결과 확인" },
+          { path: "/runtime/enforce/lab", label: "검증 시험 (Lab)", description: "실제 차단·허용 결과 확인" },
         ],
       },
       { title: "설정", items: [{ path: "/runtime/settings", label: "설정·인증" }] },

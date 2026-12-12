@@ -1,6 +1,6 @@
 # 런타임 노드 설치
 
-새 서버의 토큰·첫 LAB 묶음·update 의존성·모델/digest·GID 연결은 [첫 설치 준비](첫_설치_준비.md)를 먼저 따른다.
+새 서버의 토큰·첫 LAB 묶음·update 의존성·모델/digest·GID 연결은 [첫 설치 준비](첫_설치_준비.md)를 먼저 따른다. 연결이 제한된 환경은 [오프라인 설치](오프라인_설치.md)의 자료 반입과 노드별 이미지 확인을 먼저 수행한다. 신규 고객 배치는 [고객 Gateway 배포](../gateway/customer/README.md)에서 시작한다. 고객 배치의 통신 경로와 기록 저장은 [고객 경로와 저장](고객_경로와_저장.md)을 따른다.
 
 AWS 5–8회차의 계정·권한·baseline·systemd 수동 절차를 묶은 **호스트 설치기**다. 클러스터, 엔진, Gateway, sentinel, CRI 도구를 배포하지 않는다. 플랫폼·에이전트는 같은 판을 사용한다. 실제 서버 설치·재부팅 검증은 별도다.
 
@@ -39,6 +39,23 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 수집 서비스(status → gpu-status → monitor-window)만 enable/start하고 에이전트는 disable·중지 상태로 둔다. 활성 여부와 최신 상태의 복구 상태·4조건 충족 수만 출력한다. `active`와 `recovering`을 준비 완료로 해석하지 않는다. 기존 실측 evidence, 관측 feed·식별 자료·sentinel·Gateway 관측 JSONL이 있어야 복구가 healthy가 되고 모니터 창이 쌓인다. 이들 파일이 없으면 기존 운영 안전 조건이 전환을 거부한다. 서비스 시작 실패는 종료 1, 서비스 활성·설치 완료는 종료 0이다. 복구 unknown/recovering은 운영자가 최신 상태를 다시 확인해야 한다.
 
+## 노드 역할(`--role`)
+
+Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split](../gpu-lab-split/README.md))에서는 노드마다 역할을 정한다. 기본값 `all`은 지금까지와 같다(한 노드에 전부).
+
+| 역할 | 설치하는 서비스 | 준비하는 폴더 | 하지 않는 것 |
+|---|---|---|---|
+| `all` | tetragon-status, gpu-status, monitor-window, agent | 전부 | — |
+| `control` | tetragon-status, monitor-window, agent | 기록(DATA), bundles, verification, 관측 폴더 전부(`gpu-status` 포함: 엔진 노드 GPU 상태를 받아 쓰는 자리) | gpu-status 서비스 |
+| `engine` | gpu-status | 관측 폴더와 `gpu-status`만 | sudoers·agent·kubeconfig·플랫폼 입력, baseline, BPF LSM 설정, 기록·bundles·verification 폴더 |
+
+`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다(`OBSERVE_GID` 등 기본값만 있어도 된다). `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
+
+```bash
+sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --role control --dry-run --capture-baseline
+sudo bash deploy/install/install-runtime-node.sh --config /secure/engine.env --role engine --dry-run
+```
+
 ## 별도 사용자 서비스
 
 공유 폴더 단계 `6–7/9`의 `VERIFICATION_PERMISSIONS`는 `/srv/serving/verification`을 root 소유·OBSERVE_GID·2750으로, `approved`를 root 소유·GATEWAY_DATA_GID·2750으로, `candidates`를 OBSERVATION_USER 소유·OBSERVE_GID·2750으로 멱등 준비한다. 계정 단계는 OBSERVATION_USER의 관측 그룹 가입도 확인·보완한다. 기존 사용자 서비스는 재시작 후 그룹을 확인한다. 승인 파일은 자동 생성/교체하지 않는다. [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)의 도구가 후보/승인 문서·검토 기록을 명시 0640으로 원자 저장한다. Gateway에는 approved만 읽기 전용으로 붙인다. 모델 파일의 UID 10000 읽기 권한과 엔진/Gateway의 snapshot 일치는 운영자가 확인한다. 모델/구성 기준선은 설치기의 Tetragon baseline과 별개다. 새 Gateway의 폐기 목록 인자를 적용하기 전에 빈 목록 여부까지 사람이 검토·게시해야 하며, 파일 없음/읽기 오류는 기존 규칙대로 추론을 비활성화한다.
@@ -51,6 +68,38 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절차](../gpu-lab/README.md#대시보드-상태와-lab-보고서-연결)에 따라 운영자가 유지보수 시 실행하고 `lab-reports`에 0640 최소 JSON을 게시한다. 새 설치·아직 시험하지 않은 환경은 Gateway API에서 `missing`이다. 코드·상태 서비스·Gateway 이미지를 같은 판으로 갱신하고 수집기 재시작 뒤 Gateway 경로와 그룹 읽기를 확인한다.
 
+## 설치 전 클러스터 점검
+
+Amazon EKS의 노드·CNI·수집기 전제는 [EKS 설치 점검](EKS_설치점검.md)을 함께 따른다. 설치할 Kubernetes에 Cilium·Tetragon을 준비한 뒤, 일반 사용자로 명령을 실행한다. 조회 대상 context와 신뢰하는 읽기용 kubeconfig를 직접 지정한다. 호스트 설치기의 `--dry-run`도 각 대상 노드에서 실행해 systemd·권한·BPF LSM·baseline 전제를 확인한다.
+
+```sh
+serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
+  --context customer-cluster --profile E1 --json
+```
+
+| 점검 | 확인 기준 | 실패 시 영향 |
+| --- | --- | --- |
+| 노드·GPU | E0는 스케줄링 가능 Ready 노드 1대와 GPU 1장, E1은 Ready 노드 2대와 한 노드의 GPU 1장 이상, E2는 Ready 노드 한 대에 GPU 2장 이상 | 해당 엔진 배치·추론 |
+| Cilium | 정책 CRD 등록, 최신 DaemonSet 준비·가용, 각 대상 노드에 준비된 Cilium Pod | 통신 차단 |
+| Tetragon | 이름공간 정책 CRD 등록, 최신 DaemonSet 준비·가용, 각 대상 노드에 준비된 Tetragon Pod | 엔진 내부 행위 관측 |
+
+`--node-selector`로 Gateway·엔진을 배치할 노드를 선택한다. 생략하면 조회한 노드 전체를 점검한다. GPU 용량 집계에는 스케줄링 가능한 Ready 노드를 쓰고, Cilium·Tetragon 상태는 선택된 노드 모두에 표시한다. 기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. 운영자 읽기용 kubeconfig에는 노드 `list`, 지정 CRD·DaemonSet `get`, 두 구성요소 이름공간의 Pod `list` 권한이 필요하다.
+
+노드별 `worker_coverage`는 해당 DaemonSet UID가 제어하는 할당 Pod를 확인한다. 종료 중이 아닌 Running·Ready Pod가 있으면 `ready`, 할당 Pod가 없으면 `absent`, 할당됐지만 준비된 Pod가 없으면 `unready`, Pod 목록을 확인할 수 없으면 `unknown`이다. 기본 출력은 노드 이름순으로 `worker-1`부터 표시한다. 운영자가 노드를 직접 식별하려면 `--show-node-names`를 명시한다. 클러스터 context, 리소스 원문, 자격 증명, kubectl 오류 원문은 출력하지 않는다.
+
+종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 적재·수집과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
+
+## 설치·변경 후 재확인
+
+| 확인 | 실행 절차 | 남길 근거 |
+| --- | --- | --- |
+| 지원 환경과 배치 | 위 설치 전 점검에서 E0·E1·E2와 실제 context를 지정한다. | 점검 시각, 노드·GPU 수, 엔진과 구성·이미지 판본, 미확인 항목 |
+| 정상 요청과 Gateway 기록 | [첫 설치 준비](첫_설치_준비.md)의 실제 요청과 조회 절차를 실행한다. 별도 추론·조회 자격으로 요청 ID와 최종 상태를 대조한다. | 응답 상태, 요청 ID, 정책 해시, Gateway 세션. E1은 최종 기록의 처리 Pod UID와 노드도 대조 |
+| 센서와 저장 | `/api/collectors`의 Hubble·Tetragon 상태와 `/api/status`의 기록 저장 상태를 운영 지표와 대조한다. | 최근 수집 성공 시각, 수집 중단과 기록 지연, 읽기·쓰기 오류 |
+| 변경 후 되돌리기 | 이 문서의 백업·복구와 [오프라인 설치](오프라인_설치.md)의 이미지 대조를 사용해 같은 요청과 조회를 반복한다. | 원본·복구판 판본, 복구 기준 시각, 복구 뒤 요청 ID와 이전 기록의 조회 결과 |
+
+사용한 환경과 실제로 실행한 항목을 결과마다 기록한다. 성능과 연속 부하는 별도 시험 창에서 [성능·72시간 실행 절차](../../docs/상세_안내.md)를 따른다.
+
 ## 되돌리기
 
 설치 전 `/etc/systemd/system/serving-runtime-{agent,tetragon-status,monitor-window}.service`, `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 세 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.
@@ -58,6 +107,96 @@ Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절
 서비스 세 개를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 세 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
 
 근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
+
+## 고객 Gateway 배포 뒤 실제 명세 점검
+
+고객 Gateway가 Ready이고 이전 작성자가 내려간 뒤, 배포에 쓴 JSON과 같은 namespace의 Kubernetes 조회 목록을 대조한다. 조회 목록에는 의도한 서비스 외에도 해당 Pod를 선택하는 Service와 ingress NetworkPolicy가 들어갈 수 있어 이름이나 앱 라벨로 미리 걸러내지 않는다.
+
+```sh
+umask 077
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" \
+  get deployment,replicaset,pod,service,networkpolicy,pvc -o json > "$REPORT_DIR/admitted-objects.json"
+python3 -B deploy/install/check_customer_admitted.py \
+  --settings "$CUSTOMER_SETTINGS" --inventory "$REPORT_DIR/admitted-objects.json" \
+  > "$REPORT_DIR/admitted-result.json"
+```
+
+결과 JSON은 Deployment→ReplicaSet→Ready Pod, 한 작성자·Recreate, 허용 컨테이너·권한·Secret 투영과 마운트, HTTPS 443 Service와 앱의 namespace·라벨, 선택한 PVC의 Bound·ReadWriteOncePod를 대조한다. 선택된 Pod를 추가로 노출하는 Service나 ingress 허용 규칙이 있으면 실패한다. 배포가 진행 중이면 끝난 뒤 목록을 새로 조회한다. 별도 보고서에는 실제 프로세스 권한과 파일·장치, Cilium 정책·흐름, 저장소 보호를 남긴다. `admitted-objects.json`은 운영자 보호 경로에 두고 공유 결과에는 `admitted-result.json`만 쓴다.
+
+## Gateway 저널 백업과 복구
+
+유지보수 창에서 정상 요청을 마친 뒤 Gateway의 모든 작성자를 중지한다. 배포의 `--data-dir`과 실제 노드의 마운트를 대조한 뒤 아래 명령을 실행한다. 예시의 `/secure/backup`은 실행 계정이 관리하는 기존 보호 디렉터리다. 백업과 스테이징 전체를 민감 기록으로 다룬다.
+
+```sh
+python3 -B deploy/install/gateway_journals.py backup \
+  --source /srv/serving/runtime/data --destination /secure/backup/gateway-20261125
+python3 -B deploy/install/gateway_journals.py verify \
+  --source /secure/backup/gateway-20261125
+python3 -B deploy/install/gateway_journals.py restore \
+  --source /secure/backup/gateway-20261125 --destination /secure/backup/restored-20261125
+```
+
+백업은 요청·거부·엔진 응답·관측·대상·정책·재검증·보존 이력의 존재하는 JSONL 파일과 크기·SHA-256 목록을 생성한다. 항목 이름은 고정 목록으로 확인한다. 기존 폴더를 덮어쓰는 동작은 거부한다. 전달 시 백업 목록의 출처를 서명 또는 별도 승인 경로로 확인한다. 읽기 전용 `verify`는 사본의 크기·해시, 백업 폴더 0700과 목록·저널 파일 0600, 실행 UID의 소유권을 확인한다. 승인된 별도 소유자를 확인할 때는 `--owner-uid`를 지정한다. 검증 출력에는 파일 내용이나 경로 대신 확인한 저널 수를 남긴다. 복구 명령은 사본의 해시와 크기를 대조한 뒤 제한된 권한의 스테이징을 만든다. 실제 사본에 적용한 저장소 암호화, 복호화 권한과 운영 역할은 해당 저장소의 설정 및 감사 자료로 확인한다.
+
+실제 교체를 진행하는 운영자는 기존 자료를 별도로 보존하고, 설치기의 Gateway UID 및 설정 GID에 맞게 스테이징 저널의 소유자·권한을 확인한다. 별도 시험 Gateway에 복구본을 연결해 이전 요청·증거 조회와 정상 추론을 확인한 뒤 실제 경로 교체 여부를 결정한다. 수집기 원본·커서, 인증과 승인 정책 파일, 호스트 상태는 각각의 운영 백업에 포함한다. 이전 Gateway 세션과 복구 후 수집 재개 구간은 증거에서 구분한다.
+
+### E1 단일 Gateway의 노드 복구
+
+Gateway를 한 복제본으로 유지하고 기록 볼륨이 준비된 노드로 배치를 제한한다. 현재 배포의 기록은 `hostPath`에 있으므로 동일 경로를 다른 노드에 만들어도 내용은 이전되지 않는다. 노드 장애 중에는 기존 작성자가 다시 살아나 동시에 실행하지 않도록 중지 상태를 확인한 뒤 교체한다. Deployment의 `Recreate`는 판본 교체의 규칙이며, 노드 장애나 직접 Pod 삭제 때 기존 작성자의 종료를 증명해야 한다. [Kubernetes hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) · [Deployment 교체 동작](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment)
+
+| 장애 | 기록의 복구 범위 | 운영 조치 |
+| --- | --- | --- |
+| 같은 노드에서 Pod·서비스 재시작 | 원래 호스트 볼륨의 정상 기록을 이어서 조회. 중단 당시 완료되지 않은 요청은 시작 기록만 남을 수 있음 | 실제 볼륨과 권한 확인 후 Gateway 한 개로 시작. 이전·새 세션의 기록과 정상 추론 대조 |
+| 엔진 워커 한 대 장애 | Gateway 노드가 보존되면 Gateway 저널은 그대로 남음. 장애 워커의 원본 관측과 귀속은 수집 재개 근거에 따름 | 살아 있는 엔진과 새 관측 자료를 재확인. 실패·중단된 요청과 수집 공백을 따로 기록 |
+| Gateway 노드 교체, 원래 디스크 접근 가능 | 정지 상태에서 보존한 원본 저널 또는 검증된 디스크 사본까지 | 원래 작성자를 중지하고 디스크를 보존. 이전 경로를 직접 덮어쓰기 전에 권한·해시를 확인하고 새 노드의 보호 경로에 복구 |
+| Gateway 노드와 디스크를 잃어버림 | 노드 외부에 보존한 최신 검증 사본의 기록까지. 이후 기록은 유실 여부·범위를 기록 | 현재 승인 정책과 함께 최신 사본을 새 경로로 복구. 사본 부재·해시 실패를 복구 실패 사유로 기록 |
+| Gateway 노드에 Kubernetes 제어 영역이 함께 있음 | Kubernetes API와 Gateway 저널 각각의 복구 지점에 따름 | 승인된 클러스터 복구 절차로 제어 영역을 먼저 복구하고, Gateway의 새 배치와 호스트 경로를 검증 |
+
+계획 교체에서는 마지막 정상 요청·정책 거부·관측 사건의 ID와 시각을 적고, 정지 후 백업을 원래 노드와 장애를 공유하지 않는 보호 저장소에 둔다. 복구본을 시험 Gateway에 연결해 인증된 조회에서 해당 ID와 원래 세션이 확인되는지 본다. 새 정상 추론과 새 기록이 새 세션으로 남는 시각도 적는다. 저널 복구는 Pod Ready와 이전 기록 조회를 함께 확인해 판정한다. 관측 원본·커서·신원 자료는 따로 되살려 새 Pod 스냅샷과 대조한다.
+
+실환경 인수에는 같은 노드 재시작, 원본 디스크를 보존한 노드 교체, 노드 외부 백업으로만 복구하는 재현을 각각 포함한다. 복구 지점, 누락 ID·구간, 장애 발생에서 최초 정상 요청·기존 기록 조회까지 걸린 시간, 이전 작성자 중지와 단일 Gateway 배치를 기록한다. 실패하거나 확인하지 못한 항목은 상태 그대로 남긴다.
+
+## Gateway 업그레이드와 원복 사전 점검
+
+실제 Gateway 이미지와 소스 판본을 고정하고, 현재 `current`가 가리키는 검증된 묶음 디렉터리와 같은 대상의 후보 묶음을 준비한다. 이미지만 교체하고 정책을 유지할 때는 두 입력에 같은 묶음을 지정한다. 최신 폐기 목록과 위 절의 검증된 저널 백업을 사용한다. 설치된 런타임 Python으로 실행한다.
+
+```sh
+/opt/byul/runtime/.venv/bin/python -B deploy/install/rehearse_gateway_release.py \
+  --rollback-bundle /srv/serving/bundles/retained-reviewed \
+  --candidate-bundle /secure/staged-bundles/candidate-reviewed \
+  --revocations /srv/serving/verification/approved/revocations.json \
+  --journal-backup /secure/backup/gateway-20261125 \
+  --staging /secure/backup/upgrade-rehearsal
+```
+
+이 점검은 묶음의 해시와 유효 기간, Gateway가 사용하는 정책 바이트·승인 목록·폐기 판정을 두 판에 적용한다. 두 정책이 활성화될 수 있을 때 저널 백업의 크기와 해시를 확인해 새 보호 폴더에 복구한다. 성공 출력에는 두 묶음과 폐기 목록의 해시, 복구된 저널 수를 남긴다. 시험 중 배포·운영 링크나 운영 저널을 변경하지 않는다.
+
+실제 작업 전 후보 묶음은 `bundle deploy --bundle-dir ... --dry-run`, 원복 묶음은 `bundle deploy --existing ... --dry-run`으로 확인한다. 두 명령에 `--deployment-guard`를 지정해 현재 승인과 필수 UPDATE 근거를 각각 대조하고, 이전 이미지 digest와 기동 옵션을 함께 보관한다. 후보판에 문제가 생기면 이전 이미지와 승인된 이전 묶음을 복원한다. 실제 재기동 후 정상 추론, 보호된 조회, 기존 요청·증거 보존을 확인한다. [고객용 묶음 적용과 원복](../../README.md#정책-묶음-운영)
+
+## Prometheus 운영 지표
+
+기존 Gateway 읽기 전용 자격으로 한 번 수집하고 node_exporter의 textfile 디렉터리에 게시한다. Gateway의 보호된 API를 사용하므로 Prometheus에서 Gateway의 관리 포트를 새로 공개할 필요가 없다.
+
+```sh
+cd /opt/byul/runtime
+.venv/bin/python -B -m tools.runtime_metrics \
+  --gateway-url http://127.0.0.1:18080 \
+  --viewer-env-file /secure/viewer.env \
+  --output /var/lib/node_exporter/textfile_collector/byul-runtime.prom
+```
+
+예시는 기존 로컬 Gateway 연결을 사용한다. 신뢰하는 HTTPS 주소도 지정할 수 있다. `viewer.env`에는 파일 소유자만 읽을 수 있는 `RUNTIME_VIEWER_TOKEN`을 둔다. 수집 계정에 출력 디렉터리 쓰기, node_exporter 계정에 읽기를 부여한다. node_exporter의 `--collector.textfile.directory`가 같은 디렉터리를 가리키도록 하고 운영 스케줄러가 단일 실행을 예를 들어 30초마다 호출하도록 설정한다. [node_exporter textfile 수집](https://github.com/prometheus/node_exporter#textfile-collector)
+
+| 지표 | 해석 |
+| --- | --- |
+| `byul_runtime_gateway_record_window_requests{result="DENIED"}` | 남아 있는 요청 저널 조회 범위의 정책 거부 건수. `INVALID`, `ENGINE_REJECTED`, `ERROR`도 별도로 집계 |
+| `byul_runtime_gateway_record_window_incomplete` | 조회 제한이나 손상으로 저널 건수가 일부만 포함될 수 있음 |
+| `byul_runtime_gateway_duration_window_p95_seconds` | 최근 요청에서 현재 Gateway 세션의 시작·완료 기록이 연결된 성공 요청의 내부 경과 시간. `--sample-limit` 기본 100, 최대 200. 성공 쌍이 없으면 지연 지표는 비워 두고 표본 수를 0으로 표시 |
+| `byul_runtime_collector_state` | 각 등록 수집기의 현재 상태. Tetragon·Hubble 등 소스와 상태의 고정 라벨만 사용 |
+| `byul_runtime_metrics_read_success` | 각 상태·요약·요청 API의 성공 여부. 일부 API 실패 때 실패한 API의 이전 값이 제거되고 실행은 종료 코드 1을 반환 |
+| `byul_runtime_metrics_collection_timestamp_seconds` | 최근 파일 갱신 시각. 스케줄러 또는 출력 실패 감시에는 현재 시각과 이 값을 대조 |
+
+요청 건수는 저널 보존에 따라 줄 수 있는 gauge다. 지연은 Gateway 내부 기록의 시각 차이이며, 클라이언트 종단 지연과 첫 토큰 지연은 별도 성능 시험에서 잰다. 텍스트 출력에 주소, 정책 내용, 요청 ID, 자격 정보는 포함하지 않는다.
 
 ## Scoped Tetragon stream으로 명시 전환
 
@@ -130,3 +269,16 @@ PYVERIFY
 `GATEWAY_DATA_GID=12000`처럼 그룹을 바꿔 설치하면 설치기가 번들 루트를 `root:12000`, 모드 `2750`으로 준비합니다. 번들 적용·기존 번들 검증은 이 루트의 그룹을 사용합니다. 기본값은 10000입니다. 루트가 root 소유가 아니거나 그룹이 0이면 적용을 거부합니다. 그룹을 바꿀 때는 Gateway와 서비스의 그룹 설정도 같은 설치 입력으로 준비하세요.
 
 보존 결과의 `over_size_limit_after`는 enforce 모드에서는 작업 뒤 관리 저널의 실제 크기로 계산합니다. report_only 모드에서는 삭제 계획을 반영한 예상값입니다. 삭제가 hold 오류로 막히거나 실패해도 enforce 결과에는 남은 실제 크기를 반영합니다.
+
+### 모델 기동 전 승인 목록 확인
+
+엔진 Deployment JSON과 `/models` 기준으로 검토한 승인 목록을 준비한다. 승인 목록 파일을 읽기 전용 ConfigMap의 `manifest.json`으로 공급하고, 별도로 검토한 SHA-256을 렌더러에 지정한다. 다음 명령은 로컬 JSON을 생성한다.
+
+```sh
+python3 deploy/install/model_asset_gate.py \
+  --deployment "$ENGINE_DEPLOYMENT_JSON" --image "$VERIFIER_OCI_DIGEST" \
+  --config-map "$APPROVED_MODEL_CONFIG_MAP" --manifest-sha256 "$APPROVED_MANIFEST_SHA256" \
+  > "$RENDERED_ENGINE_DEPLOYMENT_JSON"
+```
+
+추가한 init container는 엔진과 같은 읽기 전용 모델 볼륨을 검사한다. 승인 목록·경로·파일 대조가 실패하면 종료 코드 1을 반환한다. 렌더러는 모델 트리를 가리는 하위 마운트와 같은 볼륨의 상시 쓰기 마운트를 거부한다. 엔진을 시작하기 전에 이 init container가 성공해야 한다. 호스트와 저장소의 쓰기 권한도 운영 설정에서 제한한다. 실제 시험에서는 승인 사본의 정상 기동과 다른 격리 사본의 기동 보류 상태 및 검사 사유를 수집한다. 실행 중 파일 변경은 관측 및 재검증 요청으로 확인한다.

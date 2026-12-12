@@ -6,11 +6,10 @@ and zeroday-lab experimentation keep their existing behavior.
 
 from __future__ import annotations
 
-from serving_runtime.policy.policy import PolicyState
+from serving_runtime.policy.policy import Policy, PolicyState
 
 PROFILE = "selected-default-text/1.0"
-# These four bounded sampling rules already have a retained default-profile
-# example. Opening another engine option needs a separate selected-profile review.
+# The Gateway validates these sampling fields for the default profile on both routes.
 SAMPLING_FIELDS = frozenset({"temperature", "top_p", "seed", "stop"})
 UNSUPPORTED_ENTRY_GROUPS = {
     "token_reuse": ["prompt_token_ids", "input_ids", "kv_transfer_params", "prompt_embeds"],
@@ -44,6 +43,12 @@ UNSUPPORTED_ENTRY_GROUPS = {
         "private_debug",
     ],
 }
+
+
+def _unsupported_selected_entries(policy: Policy) -> list[str]:
+    extras = sorted(rule.name for rule in policy.extra_fields if rule.name not in SAMPLING_FIELDS)
+    switches = [f"field_opening.{name}" for name, enabled in policy.feature_switches.enabled_flags.items() if enabled]
+    return extras + switches
 
 
 def validate_selected_profile(state: PolicyState) -> dict:
@@ -81,13 +86,13 @@ def validate_selected_profile(state: PolicyState) -> dict:
                 "reason": "selected deployment requires runtime profile default",
             }
         )
-    unsupported = sorted(rule.name for rule in policy.extra_fields if rule.name not in SAMPLING_FIELDS)
+    unsupported = _unsupported_selected_entries(policy)
     if unsupported:
         report["violations"].append(
             {
                 "code": "UNSUPPORTED_SELECTED_ENTRY",
                 "fields": unsupported,
-                "reason": "extra_fields reopens options outside the selected text profile",
+                "reason": "extra fields or active switches open options outside the selected text profile",
             }
         )
     for rule in policy.extra_fields:
@@ -121,5 +126,7 @@ def validate_selected_profile(state: PolicyState) -> dict:
         else:
             report["opened_sampling_fields"].append(rule.name)
     report["supported"] = not report["violations"]
+    if report["supported"]:
+        report["opened_sampling_fields"] = sorted(SAMPLING_FIELDS)
     report["status"] = "ok" if report["supported"] else "unsupported"
     return report

@@ -17,7 +17,15 @@ def add_parser(subparsers):
     bundle_build_parser.add_argument("--intent", required=True, metavar="FILE")
     bundle_build_parser.add_argument("--output-parent", required=True, metavar="DIR")
     bundle_build_parser.add_argument("--bundle-id", required=True)
-    bundle_apply_parser = bundle_commands.add_parser("apply", help="서버 묶음 배치·재시작·상태 확인")
+    prepare = bundle_commands.add_parser("prepare-targets", help="공통·대상별 Gateway 정책에서 대상별 초안 생성")
+    prepare.add_argument("--selection", required=True, metavar="FILE")
+    prepare.add_argument("--output", required=True, metavar="DIR")
+    _add_apply_arguments(bundle_commands.add_parser("apply", help="서버 묶음 배치·재시작·상태 확인"), guarded=False)
+    _add_apply_arguments(bundle_commands.add_parser("deploy", help="승인·근거를 확인해 고객 묶음 적용·원복"), guarded=True)
+    return bundle_parser
+
+
+def _add_apply_arguments(bundle_apply_parser, *, guarded):
     bundle_apply_source = bundle_apply_parser.add_mutually_exclusive_group(required=True)
     bundle_apply_source.add_argument("--bundle-dir", metavar="DIR")
     bundle_apply_source.add_argument("--existing", metavar="ID", help="루트에 이미 배치된 묶음으로 전환")
@@ -29,14 +37,18 @@ def add_parser(subparsers):
         "--status-url", required=True, help="Gateway 내부 포트를 담은 로컬 URL; 새 임시 port-forward를 엽니다"
     )
     bundle_apply_parser.add_argument(
-        "--token-env-file", metavar="FILE", help="RUNTIME_VIEWER_TOKEN을 읽을 env 파일(조회가 비보호면 생략 가능)"
+        "--token-env-file", required=guarded, metavar="FILE",
+        help=("조회·추론 토큰을 읽을 env 파일" if guarded
+              else "RUNTIME_VIEWER_TOKEN을 읽을 env 파일(조회가 비보호면 생략 가능)"),
     )
     bundle_apply_parser.add_argument("--dry-run", action="store_true")
     bundle_apply_parser.add_argument("--operation-result", action="store_true", help="에이전트용 제한된 JSON 결과")
     bundle_apply_parser.add_argument(
-        "--deployment-guard", metavar="FILE", help="현재 외부 승인·필수 UPDATE 근거를 적용/복귀 전에 검증"
+        "--deployment-guard", required=guarded, metavar="FILE",
+        help="현재 외부 승인·필수 UPDATE 근거를 적용/복귀 전에 검증",
     )
-    return bundle_parser
+    if guarded:
+        bundle_apply_parser.add_argument("--expected-current", metavar="ID", help="요청 당시 current 묶음 ID")
 
 
 def _run_verify(args):
@@ -69,11 +81,25 @@ def _run_build(args):
     return 0
 
 
-def _run_apply(args):
-    from serving_runtime.operations.bundle_tools import apply_bundle
+def _run_prepare_targets(args):
+    from pathlib import Path
+    from serving_runtime.operations.target_policy_selection import prepare_target_policies
 
     try:
-        result = apply_bundle(
+        result = prepare_target_policies(Path(args.selection), Path(args.output))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"대상별 정책 초안 생성 실패: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _run_apply(args):
+    from serving_runtime.operations.bundle_tools import BundleStateChanged, apply_bundle, deploy_bundle
+
+    apply = deploy_bundle if args.bundle_command == "deploy" else apply_bundle
+    try:
+        result = apply(
             args.bundle_dir,
             args.bundle_root,
             args.context,
@@ -84,18 +110,20 @@ def _run_apply(args):
             dry_run=args.dry_run,
             existing=args.existing,
             deployment_guard_path=args.deployment_guard,
+            expected_current=getattr(args, "expected_current", None),
         )
     except (OSError, ValueError, RuntimeError) as error:
         if args.operation_result:
             restored = getattr(error, "outcome", {}).get("state") == "rolled_back"
-            print(
-                json.dumps(
-                    {
-                        "state": "rolled_back" if restored else "unknown",
-                        "code": "ROLLED_BACK" if restored else "STATUS_UNKNOWN",
-                    }
-                )
-            )
+            if isinstance(error, BundleStateChanged):
+                state, code = "unknown", "STATE_CHANGED"
+            elif restored:
+                state, code = "rolled_back", "ROLLED_BACK"
+            elif args.dry_run and args.bundle_command == "deploy":
+                state, code = "failed", "VALIDATION_FAILED"
+            else:
+                state, code = "unknown", "STATUS_UNKNOWN"
+            print(json.dumps({"state": state, "code": code}))
         else:
             print(f"정책 묶음 적용 실패: {error}", file=sys.stderr)
             if getattr(error, "outcome", None) is not None:
@@ -127,7 +155,9 @@ def run(args, parser) -> int:
         return _run_verify(args)
     if args.bundle_command == "build":
         return _run_build(args)
-    if args.bundle_command == "apply":
+    if args.bundle_command == "prepare-targets":
+        return _run_prepare_targets(args)
+    if args.bundle_command in {"apply", "deploy"}:
         return _run_apply(args)
     parser.print_help()
     return 0

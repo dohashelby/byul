@@ -12,7 +12,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
 from serving_runtime.operations.bundle_tools import (
@@ -22,6 +22,7 @@ from serving_runtime.operations.bundle_tools import (
     _checked_status,
     _check_deployed_permissions,
     _status,
+    _token,
     StatusMismatch,
     StatusUnavailable,
 )
@@ -52,6 +53,20 @@ def _a4_root_lstat(root):
 
 
 class BundleToolsTest(unittest.TestCase):
+    def test_token_env_file_requires_a_private_regular_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "token.env"
+            path.write_text("RUNTIME_VIEWER_TOKEN=fixture-viewer\n", encoding="utf-8")
+            path.chmod(0o600)
+            self.assertEqual(_token(str(path)), "fixture-viewer")
+            link = path.with_name("token-link.env")
+            link.symlink_to(path.name)
+            with self.assertRaises(OSError):
+                _token(str(link))
+            path.chmod(0o644)
+            with self.assertRaises(PermissionError):
+                _token(str(path))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -253,6 +268,7 @@ class BundleToolsTest(unittest.TestCase):
         (root / "current").symlink_to("previous")
         token_file = self.root / "secret.env"
         token_file.write_text("RUNTIME_INFERENCE_TOKEN=inference-secret\nRUNTIME_VIEWER_TOKEN=secret-token\n")
+        token_file.chmod(0o600)
         args = (str(self.out / "vllm"), str(root), "test-context", "test-ns", "http://127.0.0.1:9999", str(token_file))
         result = apply_bundle(*args, dry_run=True)
         self.assertTrue(result["dry_run"])
@@ -598,7 +614,7 @@ class BundleToolsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "소유권·권한"):
                 _check_deployed_permissions(directory)
 
-    def test_gateway_12_requires_explicit_server_cache_value(self):
+    def test_gateway_12_defaults_to_per_principal_and_preserves_explicit_off(self):
         self._build("vllm")
         self.policy["runtime"]["gateway"]["profile"] = "default"
         self.policy_path.write_text(json.dumps(self.policy))
@@ -607,14 +623,61 @@ class BundleToolsTest(unittest.TestCase):
         server["gateway_schema_version"] = "runtime-mvp/1.2"
         self.server_path.write_text(json.dumps(server))
         intent_path = self.root / "vllm-intent.json"
-        with self.assertRaisesRegex(ValueError, "gateway_cache_isolation"):
-            build_bundle(str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12")
+        build_bundle(str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12-default")
+        default = json.loads((self.out / "v12-default/runtime-policy.json").read_text())
+        self.assertEqual(default["cache_isolation"], "per_principal")
         server["gateway_cache_isolation"] = "off"
         self.server_path.write_text(json.dumps(server))
         bundle = build_bundle(
             str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out), "v12"
         )
         self.assertEqual(bundle.files[0].schema_version, "runtime-mvp/1.2")
+        explicit_off = json.loads((self.out / "v12/runtime-policy.json").read_text())
+        self.assertEqual(explicit_off["cache_isolation"], "off")
+
+    def test_multimodal_policy_13_builds_and_starts_through_product_serve(self):
+        self._build("vllm")
+        gateway = self.policy["runtime"]["gateway"]
+        gateway["field_opening"] = {"multimodal": {"enabled": True, "max_images": 2}}
+        self.policy_path.write_text(json.dumps(self.policy))
+        digest = hashlib.sha256(_canonical(self.policy)).hexdigest()
+        server = json.loads(self.server_path.read_text())
+        intent_path = self.root / "vllm-intent.json"
+        build_args = (str(self.policy_path), digest, str(self.server_path), str(intent_path), str(self.out))
+        server.update(gateway_schema_version="runtime-mvp/1.2", gateway_cache_isolation="off")
+        self.server_path.write_text(json.dumps(server))
+        with self.assertRaisesRegex(ValueError, "field_opening.*1.3"):
+            build_bundle(*build_args, "bad-schema")
+        server["gateway_schema_version"] = "runtime-mvp/1.3"
+        self.server_path.write_text(json.dumps(server))
+        bundle = build_bundle(*build_args, "image")
+
+        def start(app):
+            snapshot = Path(app.config.policy_path)
+            self.assertNotEqual(snapshot, self.out / "image/runtime-policy.json")
+            self.assertEqual(snapshot.read_bytes(), (self.out / "image/runtime-policy.json").read_bytes())
+            self.assertTrue(app.policy_state.policy.feature_switches.multimodal.enabled)
+            self.assertEqual(app.policy_state.policy.feature_switches.multimodal.max_images, 2)
+            self.assertEqual(app.policy_status()["approval"]["state"], "verified")
+            self.assertTrue(app.policy_status()["gateway_active"])
+            app._server = MagicMock(server_address=("127.0.0.1", 18080))
+            return app
+
+        backend = self.root / "backend.json"
+        backend.write_text(json.dumps({
+            "schema_version": "runtime-backend/1.0", "kind": "vllm",
+            "base_url": "http://127.0.0.1:1", "model_map": {gateway["allowed_models"][0]: "vision-model"},
+        }))
+        with (
+            patch.object(GatewayApp, "start", autospec=True, side_effect=start) as startup,
+            patch("threading.Event.wait", return_value=None),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main([
+                "serve", "--backend", "vllm", "--backend-config", str(backend),
+                "--policy-bundle", str(self.out / bundle.bundle_id), "--data-dir", str(self.root / "image-data"),
+            ]), 0)
+        startup.assert_called_once()
 
 
 if __name__ == "__main__":

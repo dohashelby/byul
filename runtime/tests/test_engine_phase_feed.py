@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from tools.k8s_observation_feed import EnginePhaseTimelineWriter
 from serving_runtime.target.target import KubernetesSelector
+from serving_runtime.observation.identity_scope import identity_scope_ref
 from serving_runtime.enforcement.execpolicy import ExecPolicy, parse_timeline
 from serving_runtime.enforcement.events import parse_tetragon
 from serving_runtime.enforcement.intent import load_intent
@@ -24,6 +25,8 @@ LOG = (
     b"2026-11-02T10:00:04Z INFO 11-02 19:00:04 Application startup complete.\n"
 )
 SELECTOR = KubernetesSelector("byul-aws-lab", "serving-lab", (("app", "serving-engine"),), "engine")
+CURRENT = "a" * 64
+RESTARTED = "b" * 64
 
 
 class Runner:
@@ -33,7 +36,7 @@ class Runner:
         self.fail_logs = False
         self.count = 1
         self.uid_after_logs = None
-        self.container_id = "containerd://one"
+        self.container_id = "containerd://" + CURRENT
         self.restart_count = 0
         self.started_at = "2026-11-02T09:59:00Z"
         self.container_after_logs = None
@@ -101,7 +104,7 @@ class EnginePhaseFeedTests(unittest.TestCase):
             source = writer(Path(directory) / "timeline.json", runner)
             self.assertTrue(source.collect_once()["entries"])
             for field, value in (
-                ("container_id", "containerd://two"),
+                ("container_id", "containerd://" + RESTARTED),
                 ("restart_count", 1),
                 ("started_at", "2026-11-02T10:01:00Z"),
             ):
@@ -114,7 +117,7 @@ class EnginePhaseFeedTests(unittest.TestCase):
     def test_container_restart_during_log_fetch_rejects_captured_old_logs(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = Runner()
-            runner.container_after_logs = "containerd://two"
+            runner.container_after_logs = "containerd://" + RESTARTED
             doc = writer(Path(directory) / "timeline.json", runner).collect_once()
             self.assertEqual(doc["entries"], [])
             self.assertEqual(doc["collector"]["state"], "log_error")
@@ -143,18 +146,22 @@ class EnginePhaseFeedTests(unittest.TestCase):
             self.assertEqual([entry["phase"] for entry in timeline["entries"]], ["loading", "compiling", "inferring"])
             self.assertEqual(timeline["entries"][0]["from"], "2026-11-02T22:31:50+00:00")
 
-    def test_collected_phase_requires_same_event_pod_uid(self) -> None:
+    def test_collected_phase_requires_the_same_confirmed_container_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "timeline.json"
             document = writer(path, Runner()).collect_once()
             policy = ExecPolicy(load_intent(ROOT / "deploy/gpu-lab/intent.aws-lab.json"), timeline_path=path)
-            for uid, legacy_id, expected in (
-                ("pod-a", None, "inferring"),
-                ("pod-old", None, "unknown"),
-                (None, None, "unknown"),
-                (None, "pod-a", "unknown"),
+            identity = {"state": "confirmed", "context": SELECTOR.context, "pod_uid": "pod-a", "container_id": CURRENT}
+            for uid, actor, error in (
+                ("pod-a", identity, None),
+                ("pod-a", identity | {"container_id": RESTARTED}, "container_scope_mismatch"),
+                ("pod-a", identity | {"context": "wrong-context"}, "container_scope_mismatch"),
+                ("pod-a", identity | {"state": "unavailable"}, "container_scope_unavailable"),
+                ("pod-a", None, "container_scope_unavailable"),
+                ("pod-old", identity | {"pod_uid": "pod-old"}, "pod_uid_mismatch"),
+                (None, None, "pod_uid_unavailable"),
             ):
-                with self.subTest(uid=uid, legacy_id=legacy_id):
+                with self.subTest(uid=uid, actor=actor):
                     pod = {
                         "namespace": "serving-lab",
                         "name": "engine-1",
@@ -163,8 +170,8 @@ class EnginePhaseFeedTests(unittest.TestCase):
                     }
                     if uid is not None:
                         pod["uid"] = uid
-                    if legacy_id is not None:
-                        pod["pod_id"] = legacy_id
+                    else:
+                        pod["pod_id"] = "pod-a"
                     event = {
                         "time": "2026-11-02T10:00:05Z",
                         "process_exec": {
@@ -172,15 +179,22 @@ class EnginePhaseFeedTests(unittest.TestCase):
                             "parent": {"binary": "/usr/bin/python3"},
                         },
                     }
-                    result = parse_tetragon(event, data_origin="synthetic", exec_policy=policy)
-                    self.assertEqual(result["phase"], [expected])
-                    self.assertEqual(
-                        result["exec_verdict"], "phase_unknown" if expected == "unknown" else "outside_allowlist"
-                    )
-                    self.assertEqual(
-                        result["phase_source_error"],
-                        "pod_uid_mismatch" if uid == "pod-old" else "pod_uid_unavailable" if uid is None else None,
-                    )
+                    if actor is None:
+                        result = parse_tetragon(event, data_origin="synthetic", exec_policy=policy)
+                    else:
+                        with patch("serving_runtime.enforcement.attribution.bind_event", return_value=(event, actor)):
+                            result = parse_tetragon(event, data_origin="synthetic", exec_policy=policy, identity_index={})
+                    self.assertEqual(result["phase"], ["unknown"] if error else ["inferring"])
+                    self.assertEqual(result["exec_verdict"], "phase_unknown" if error else "outside_allowlist")
+                    self.assertEqual(result["phase_source_error"], error)
+                    self.assertEqual(result["phase_evidence_trust"], "unknown" if error else "unverified")
+            document["collector"].pop("container_id")
+            path.write_text(json.dumps(document), encoding="utf-8")
+            unbound = policy.classify_exec(
+                binary="/usr/bin/uname", parent="/usr/bin/python3", image=None, observed_at="2026-11-02T10:00:05Z",
+                pod_uid="pod-a", scope_ref=identity_scope_ref(SELECTOR.context, SELECTOR.namespace, "pod-a", CURRENT),
+            )
+            self.assertEqual(unbound["phase_source_error"], "container_scope_unavailable")
             event["process_exec"]["process"]["pod"] = ["invalid"]
             result = parse_tetragon(event, data_origin="synthetic", exec_policy=policy)
             self.assertEqual(result["phase"], ["unknown"])
@@ -422,6 +436,7 @@ class EnginePhaseFeedTests(unittest.TestCase):
                 image=None,
                 observed_at="2026-11-02T10:00:05Z",
                 pod_uid="pod-a",
+                scope_ref=identity_scope_ref(SELECTOR.context, SELECTOR.namespace, "pod-a", CURRENT),
             )
             self.assertEqual((fresh["phase"], fresh["exec_verdict"]), (["inferring"], "outside_allowlist"))
             document["collector"]["written_at"] = (datetime.now(timezone.utc) - timedelta(seconds=16)).isoformat()

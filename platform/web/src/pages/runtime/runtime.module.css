@@ -43,25 +43,6 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.chip {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--surface);
-}
-.chipOff {
-  border-style: dashed;
-}
-.chipSynthetic {
-  color: var(--warn);
-  border-color: var(--warn);
-}
-.chipReal {
-  color: var(--accent-ink);
-  border-color: var(--accent-2);
-}
 .subtabs {
   display: flex;
   flex-wrap: wrap;
@@ -89,16 +70,6 @@
   color: var(--muted);
   font-size: 12px;
 }
-.subtabBadge {
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 11px;
-  line-height: 16px;
-  text-align: center;
-}
 .problem {
   color: var(--error);
   font-size: 12px;
@@ -109,7 +80,7 @@
   white-space: normal;
 }
 .rowFlagged td {
-  background: var(--error-soft);
+  background: var(--surface-2);
 }
 .rowFlagged td:first-child {
   box-shadow: inset 2px 0 0 var(--error);
@@ -118,7 +89,7 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .rowChanged td {
-  background: var(--warn-soft);
+  background: var(--surface-2);
 }
 .evidenceBox {
   padding: 10px 12px;
@@ -263,3 +234,19 @@
   font-size: 12px;
   margin: 0 8px 12px;
 }
+
+.verdictCard {
+  margin-bottom: .8rem;
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+}
+.verdictCard h3 { margin: 0 0 .5rem; }
+.verdictCard p { margin: .4rem 0 0; }
+.policyDeniedRow td { background: var(--surface-2); }
+.metricCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: .7rem;
+}
+.soleVerdict { color: #245dba; }

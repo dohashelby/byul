@@ -1,0 +1,60 @@
+[
+  {
+    "setting": "original",
+    "heavy_success_rate": 0.0958,
+    "light_success_rate": 0.0,
+    "light_refused": {
+      "429:CONCURRENCY_LIMIT": 13
+    },
+    "light_ttft_p95_ms": null,
+    "light_e2e_p95_ms": null,
+    "heavy_refused": {
+      "429:CONCURRENCY_LIMIT": 302
+    }
+  },
+  {
+    "setting": "principal-cap",
+    "heavy_success_rate": 0.0332,
+    "light_success_rate": 1.0,
+    "light_refused": {},
+    "light_ttft_p95_ms": 6.75,
+    "light_e2e_p95_ms": 1016.12,
+    "heavy_refused": {
+      "429:CONCURRENCY_LIMIT": 466
+    }
+  },
+  {
+    "setting": "token-budget",
+    "heavy_success_rate": 0.0307,
+    "light_success_rate": 0.5385,
+    "light_refused": {
+      "429:CONCURRENCY_LIMIT": 6
+    },
+    "light_ttft_p95_ms": 5.01,
+    "light_e2e_p95_ms": 1015.09,
+    "heavy_refused": {
+      "429:CONCURRENCY_LIMIT": 120,
+      "429:RATE_LIMIT": 353
+    }
+  },
+  {
+    "setting": "fair-queue",
+    "heavy_success_rate": 1.0,
+    "light_success_rate": 1.0,
+    "light_refused": {},
+    "light_ttft_p95_ms": 906.88,
+    "light_e2e_p95_ms": 1917.13,
+    "heavy_refused": {}
+  },
+  {
+    "setting": "cap+fair-queue",
+    "heavy_success_rate": 0.0332,
+    "light_success_rate": 1.0,
+    "light_refused": {},
+    "light_ttft_p95_ms": 5.81,
+    "light_e2e_p95_ms": 1014.73,
+    "heavy_refused": {
+      "429:CONCURRENCY_LIMIT": 466
+    }
+  }
+]

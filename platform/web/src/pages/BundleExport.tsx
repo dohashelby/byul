@@ -17,7 +17,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-export function BundleExport({ policyId, revisions }: { policyId: string; revisions: RevisionMeta[] }) {
+export function BundleExport({ policyId, revisions, canIssue }: { policyId: string; revisions: RevisionMeta[]; canIssue: boolean }) {
   const [policyRevision, setPolicyRevision] = useState<number | null>(revisions.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? revisions.at(-1)?.revision ?? null);
   const policy = usePolicyRevision(policyId, policyRevision);
   const envs = useDocList("environments");
@@ -27,7 +27,6 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
   const environment = useEnvironmentRevision(envId || null, envRevision);
   const [override, setOverride] = useState("");
   const [bundleId, setBundleId] = useState("");
-  const [role, setRole] = useState<"runtime_operator" | "policy_operator">("runtime_operator");
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
   const [result, setResult] = useState<Metadata | null>(null);
@@ -54,7 +53,7 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
   const confirmed = policy.data?.meta.status === "CONFIRMED";
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
   const namespace = environment.data?.document.deployment?.namespace ?? "<ns>";
-  const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle apply \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<토큰파일>' --dry-run` : "";
+  const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<조회·추론 토큰 파일>' \\\n  --deployment-guard '<운영 승인·검증 근거 설정 파일>' --dry-run` : "";
 
   async function generate() {
     setErrors([]);
@@ -74,7 +73,7 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
       const response = await fetch(`/api/policies/${encodeURIComponent(policyId)}/revisions/${policyRevision}/bundle`, {
         method: "POST", headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({ environment_id: envId, environment_revision: envRevision,
-          requested_by_role: role, server_values_override: serverValuesOverride, bundle_id: bundleId.trim() || undefined }),
+          server_values_override: serverValuesOverride, bundle_id: bundleId.trim() || undefined }),
       });
       if (!response.ok) {
         const body = await response.json();
@@ -100,9 +99,9 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
   }
 
   return <section className="card card-pad stack">
-    <h2>정책 묶음 내보내기</h2>
+    <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
     <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} override={override} />
-    <span className="small muted">CONFIRMED 판본과 환경 판본을 선택합니다. 받은 파일은 서버에서 직접 적용합니다.</span>
+    {canIssue && <span className="small muted">CONFIRMED 판본과 환경 판본을 선택합니다. 받은 파일은 서버에서 직접 적용합니다.</span>}
     <div className="row wrap">
       <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setPolicyRevision(Number(e.target.value))}>
         {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {r.status}</option>)}
@@ -113,24 +112,21 @@ export function BundleExport({ policyId, revisions }: { policyId: string; revisi
       <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} onChange={(e) => setEnvRevision(Number(e.target.value))}>
         {(envRevisions.data?.items ?? []).map((r) => <option key={r.revision} value={r.revision}>{r.revision}</option>)}
       </select></label>
-      <label className="small">생성 역할 <select className="select" aria-label="생성 역할" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
-        <option value="runtime_operator">운영자</option><option value="policy_operator">정책 운영자</option>
-      </select></label>
     </div>
     <div className="row wrap">
-      <label className="small">묶음 ID (선택) <input className="input" value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>
+      {canIssue && <label className="small">묶음 ID (선택) <input className="input" value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>}
       <label className="small">서버 값 덮어쓰기 JSON (선택) <textarea className="input" rows={3} value={override} onChange={(e) => setOverride(e.target.value)} /></label>
     </div>
-    <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
-    {!confirmed && <span className="small muted">DRAFT 판본은 승인 후 내보낼 수 있습니다.</span>}
-    {errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}
-    {result && <div className="stack small" role="status">
+    {canIssue && <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>}
+    {canIssue && !confirmed && <span className="small muted">DRAFT 판본은 승인 후 내보낼 수 있습니다.</span>}
+    {canIssue && errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}
+    {canIssue && result && <div className="stack small" role="status">
       <strong>묶음 다운로드 완료: {result.bundle_id}</strong>
       <div className="mono">bundle.json SHA-256: {result.bundle_sha256}</div>
       <div className="mono">정책 정규 SHA-256: {result.policy_sha256}</div>
       <div>서버 값 출처: {result.server_values_source === "human_input" ? `사람 입력 (${result.human_input_paths.join(", ")})` : "환경 판본"}</div>
       {result.files.map((f) => <div key={f.role} className="mono">{f.role}: {f.sha256} ({f.bytes} bytes)</div>)}
-      <span>압축을 푼 뒤 아래 dry-run 명령을 서버에서 실행하세요.</span>
+      <span>압축을 푼 뒤 운영 승인·검증 근거와 조회·추론 토큰을 준비하고 서버에서 아래 명령으로 검증하세요.</span>
       <pre style={{ whiteSpace: "pre-wrap" }}>{command}</pre>
       <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(command)}>적용 명령 복사</button>
     </div>}

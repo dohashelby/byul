@@ -1,8 +1,11 @@
+import { RuntimeIndicator } from "./runtime/ui/RuntimeIndicator";
+import { Technical } from "./runtime/ui/RuntimeChrome";
+import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import ui from "../components/ui.module.css";
 import styles from "./RuntimeOperations.module.css";
-import { CHECK_LABELS, SESSION_CREDENTIAL, enforceReady, operationApi, type Actor, type Operation, type AgentState, type Operations, type Readiness } from "../api/operations";
+import { CHECK_LABELS, SESSION_CREDENTIAL, operationApi, type Actor, type Operation, type AgentState, type Operations, type Readiness } from "../api/operations";
 
 import { useOperationToken } from "../api/operationSession";
 import { formatLocal } from "../lib/time";
@@ -16,9 +19,9 @@ const CAPABILITY_REASONS = {
 
 function LabSettingsBadge({ data }: { data: Operations | null }) {
   if (!data || (data.monitor_seconds >= 86400 && !data.lab_self_approval)) return null;
-  return <div><span className={`${ui.badge} ${ui.warn}`}>
+  return <div><RuntimeIndicator tone="attention">
     LAB 설정: 모니터 기간 {data.monitor_seconds}초 · 자기 승인 {data.lab_self_approval ? "허용" : "비허용"}
-  </span></div>;
+  </RuntimeIndicator></div>;
 }
 
 export function OperationCredentials({ token, setToken, actor, unknownRoleLabel = "현재 역할: 조회 후 확인" }: { token: string; setToken: (v: string) => void; actor?: Actor; unknownRoleLabel?: string }) {
@@ -89,7 +92,7 @@ function EnforcementApplyRequest({ data, token, refresh }: { data: Operations; t
       <option value="">서버 선택</option>{data.agents.map(a => <option key={a.server} value={a.server}>{a.server}</option>)}
     </select></label>
     <p>현재 묶음: {bundle?.bundle_id ?? "미확인"} · SHA-256: {bundle?.sha256 ?? "미확인"}</p>
-    <p>Tetragon은 항상 monitor로 생성·교체합니다. enforce 정책 변경은 먼저 기존 경로로 monitor 복귀가 필요합니다.</p>
+    <p>Tetragon 관측 규칙을 생성하거나 갱신합니다. 기존 차단 정책은 Tetragon 화면에서 관측 모드로 복귀할 수 있습니다.</p>
     <label><input type="checkbox" checked disabled /> Tetragon</label>
     <label><input type="checkbox" checked={cilium} onChange={e => { setCilium(e.target.checked); setApplyCilium(false); }} /> Cilium 포함</label>
     {cilium && <><p className="notice">Cilium은 monitor 모드가 없어 즉시 트래픽이 차단될 수 있습니다. 기본은 dry-run·diff이며, CRD가 없으면 건너뜁니다.</p>
@@ -121,53 +124,34 @@ function PolicyChecks({ row, reportedAt }: { row: Readiness; reportedAt?: string
 export function ModeRequests() {
   const [token, setToken] = useOperationToken();
   const [data, setData] = useState<Operations | null>(null);
-  const [confirmation, setConfirmation] = useState("");
-  const [selection, setSelection] = useState<{ server: string; name: string; mode: string } | null>(null);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
-  useEffect(() => { setData(null); setSelection(null); setConfirmation(""); setMessage(""); }, [token]);
+  useEffect(() => { setData(null); setMessage(""); }, [token]);
   async function load() {
-    setSelection(null); setConfirmation("");
     try { setData(await operationApi<Operations>(token)); setMessage(""); }
     catch (e) { setMessage(e instanceof Error ? e.message : "조회 실패"); }
   }
-  async function request(agent: AgentState, name: string, mode: string) {
-    const row = agent.policies.find(p => p.name === name);
-    if (!row) return;
+  async function restoreMonitor(agent: AgentState, row: Readiness) {
     setPending(true);
     try {
-      const item = await operationApi<{id: string}>(token, "", { kind: "tetragon.mode", server: agent.server,
-        expected: row.expected, policy_name: name, mode, confirmation: mode === "enforce" ? "ENGINE_RESTART" : undefined });
-      setMessage(`전환 요청 등록: ${item.id}`);
-      setSelection(null);
-      setConfirmation("");
+      const item = await operationApi<{ id: string }>(token, "", {
+        kind: "tetragon.mode", server: agent.server, expected: row.expected, policy_name: row.name, mode: "monitor",
+      });
+      setMessage(`관측 모드 복귀 요청 등록: ${item.id}`);
     } catch (e) { setMessage(e instanceof Error ? e.message : "요청 실패"); }
     finally { setPending(false); }
   }
-  return <section className="card card-pad stack"><h2>정책 모드 전환 요청</h2>
+  return <section className="card card-pad stack"><h2>Tetragon 관측 상태</h2>
     <LabSettingsBadge data={data} />
-    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="역할 미확인(전환 조건 조회 시 확인)" /><button className="btn" disabled={!token} onClick={load}>전환 조건 조회</button></div>
+    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="역할 미확인(상태 조회 시 확인)" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
     {data?.agents.map(agent => <div key={agent.server} className="stack"><strong>{agent.server} · 마지막 조회 {timeLabel(agent.last_poll_at)}</strong>
-      {agent.policies.map(row => {
-        const mode = selection?.server === agent.server && selection.name === row.name ? selection.mode : "";
-        const containsSigkill = row.contains_sigkill ?? ["sigkill_fd_install", "override_lsm", "override_syscall"].includes(row.method ?? "");
-        const needsConfirmation = mode === "enforce" && containsSigkill;
-        return <div key={row.name} className="notice"><strong>{row.name} · {row.expected.mode}</strong>
+      {agent.policies.map(row => <div key={row.name} className="notice"><strong>{row.name} · {row.expected.mode}</strong>
         <PolicyChecks row={row} reportedAt={agent.at} />
         {row.checks.capability && row.capability_basis && <p>확인: {row.capability_basis === "live_trial" ? "실측 시험으로 확인" : "사전 점검으로 확인"}</p>}
         {!row.checks.capability && row.capability_reason && <p>{CAPABILITY_REASONS[row.capability_reason]}</p>}
-        {!enforceReady(agent, row) && <p>차단 전환 조건 미충족 또는 상태 갱신 필요</p>}
-        <label>전환 모드 <select className="input" aria-label={`${agent.server} · ${row.name} 전환 모드`} value={mode} disabled={pending} onChange={e => {
-          setSelection({ server: agent.server, name: row.name, mode: e.target.value }); setConfirmation("");
-        }}><option value="">전환 요청 선택</option><option value="enforce">enforce (차단)</option><option value="monitor">monitor (탐지)</option></select></label>
-        {["lsm_file_open", "override_syscall"].includes(row.method ?? "") && !containsSigkill && <p>파일 열기만 거부, 프로세스 유지</p>}
-        {needsConfirmation && <>
-          <p>Sigkill 계열: 엔진 종료 → Gateway 503 → 재시작</p>
-          <label>확인 입력: ENGINE_RESTART <input aria-label="Sigkill 확인 입력" className="input" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-        </>}
-        <button className="btn" disabled={pending || !token || !mode || (mode === "enforce" && !enforceReady(agent, row)) || (needsConfirmation && confirmation !== "ENGINE_RESTART")}
-          onClick={() => request(agent, row.name, mode)}>{mode === "enforce" ? "차단으로 전환" : mode === "monitor" ? "탐지로 전환" : "전환 요청"}</button>
-      </div>; })}
+        {row.expected.mode === "enforce" && data?.actor?.role === "runtime_operator" &&
+          <button className="btn" disabled={pending || !token} onClick={() => restoreMonitor(agent, row)}>관측 모드로 복귀</button>}
+      </div>)}
     </div>)}
     {message && <p role="status">{message}</p>}<Link to="/runtime/operations">운영 요청 목록</Link>
   </section>;
@@ -183,6 +167,7 @@ const STEP_STATES: Record<string, string> = { passed: "통과", failed: "실패"
 const REASON_LABELS: Record<string, string> = {
   BUNDLE_ROLES_MISSING: "필수 4역할이 없는 묶음", BUNDLE_INVALID: "묶음 검증 실패", CURRENT_LINK_INVALID: "현재 적용 묶음 링크 오류",
   STATUS_UNREACHABLE: "Gateway 상태 조회 불가", STATUS_MISMATCH: "Gateway와 현재 적용 묶음 불일치",
+  TETRAGON_OBSERVATION_ONLY: "Tetragon 관측 전용",
 };
 function timeLabel(value?: string) {
   if (!value) return "미확인";
@@ -295,7 +280,7 @@ export function RuntimeOperationsPage() {
   const canSwitch = advanced || (fresh && chosenAgent?.current?.bundle_id === current && chosenAgent?.bundles?.some(b => b.bundle_id === bundle));
   const detail = data?.items.find(op => op.id === selected);
   const rows = (data?.items ?? []).filter(op => !filter || op.state === filter).slice().sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
-  return <div className="page stack"><h1>운영 요청</h1>
+  return <div className={`${runtimeUi.surface} stack`}><h1>운영 요청</h1>
     <LabSettingsBadge data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} />
       <button className="btn" disabled={!token || pending} onClick={load}>운영 요청 조회</button></div>
@@ -314,7 +299,8 @@ export function RuntimeOperationsPage() {
           <td>요청: {timeLabel(op.created_at)}<div>결과: {timeLabel(op.result?.finished_at)}</div></td>
           <td><ResultSummary op={op} /></td>
           <td><EvidenceSummary hashes={op.result?.evidence_sha256} /></td>
-          <td>{op.state === "requested" && (data.actor?.role === "approver" || (data.lab_self_approval && data.actor?.id === op.requested_by)) &&
+          <td>{op.state === "requested" && !(op.kind === "tetragon.mode" && op.payload?.mode === "enforce") &&
+            (data.actor?.role === "approver" || (data.lab_self_approval && data.actor?.id === op.requested_by)) &&
             <button className="btn" disabled={pending || !approvalAllowed(op, data)} title={!approvalAllowed(op, data) ? "자기 요청은 승인할 수 없습니다" : undefined}
               onClick={e => { e.stopPropagation(); void approve(op.id); }}>승인</button>}</td>
         </tr>)}</tbody></table></div>}
@@ -329,7 +315,7 @@ export function RuntimeOperationsPage() {
       <p>실행 전 현재 적용 묶음: {detail.result?.before?.bundle_id ?? "미확인"} · 실행 후 현재 적용 묶음: {detail.result?.after?.bundle_id ?? "미확인"}</p>
       <div>결과: <ResultSummary op={detail} /></div>
       {detail.result?.steps.map((s, i) => <div key={i}>{STEP_LABELS[s.stage] ?? s.stage}: {STEP_STATES[s.state] ?? s.state}</div>)}
-      {detail.result?.components?.map(c => <p key={c.component}>{c.component}: {c.state === "not_installed" ? "not_installed · 미설치 건너뜀" : c.state}</p>)}
+      {detail.result?.components?.map(c => <p key={c.component}>{c.component}: {c.state === "not_installed" ? "미설치로 생략" : STEP_STATES[c.state] ?? "상태 확인"}</p>)}
       {!!detail.result?.policies?.length && <div className={ui.tableWrap}><table className={ui.table} aria-label="정책별 적용 결과"><thead><tr>
         <th>정책</th><th>구성요소</th><th>동작</th><th>모드</th><th>spec SHA-256</th>
       </tr></thead><tbody>{detail.result.policies.map(p => <tr key={`${p.component}-${p.name}`}>
@@ -337,7 +323,7 @@ export function RuntimeOperationsPage() {
       </tr>)}</tbody></table></div>}
       {evidenceHashes(detail.result?.evidence_sha256).map(hash => <div className="mono" key={hash} style={{ overflowWrap: "anywhere" }}>증거 SHA-256: {hash}</div>)}
       {!evidenceHashes(detail.result?.evidence_sha256).length && <p>증거 SHA-256: 없음</p>}
-      {detail.state === "unknown" && <p className="notice">서버 상태를 수동 확인하세요. 자동으로 다시 실행하지 않습니다.</p>}
+      {detail.state === "unknown" && <Technical title="상태 확인">서버 상태를 수동 확인하세요. 자동으로 다시 실행하지 않습니다.</Technical>}
     </section>}
     <section className="card card-pad stack"><h2>에이전트 서버 상태</h2>
       {data?.agents.map(a => <div key={a.server}><strong>{a.server}</strong> · 에이전트 마지막 조회 {timeLabel(a.last_poll_at)} · 상태 보고 {timeLabel(a.at)} · 현재 적용 묶음 {a.current?.bundle_id ?? "미확인"}
@@ -366,6 +352,6 @@ export function RuntimeOperationsPage() {
         <button className="btn" disabled={pending} onClick={() => setShowSwitch(false)}>취소</button></div>
     </section>}
     {data?.actor?.role === "runtime_operator" && <EnforcementApplyRequest data={data} token={token} refresh={load} />}
-    <p>새 묶음 적용·차단 전환·외부 규칙 적용은 별도 승인이 필요합니다. 기본 에이전트는 실행 없이 확인만 수행합니다.</p>
+    <p>새 묶음 적용과 외부 규칙 적용은 별도 승인이 필요합니다. 기본 에이전트는 실행 없이 확인만 수행합니다.</p>
   </div>;
 }

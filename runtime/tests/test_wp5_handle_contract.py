@@ -164,6 +164,9 @@ class Records(EventSource):
     def mark_cache_isolation_applied(self):
         self.event("mark_cache")
 
+    def mark_target_admitted(self):
+        pass
+
     def build(self, event, request_id, decision, **kwargs):
         self.event("build:" + event, request_id, decision, **kwargs)
         return {"event": event, "request_id": request_id, "decision": asdict(decision), **kwargs}
@@ -238,6 +241,9 @@ class Relay(EventSource):
     def response_id_receipt(self, request_id):
         self.event("response_receipt", request_id)
         return "external_receipt"
+
+    def response_id_evidence(self, request_id):
+        return self.response_id_receipt(request_id), None
 
     def relay(self, request_id, document, decision, **kwargs):
         self.event("relay", request_id, document, decision, **kwargs)
@@ -414,14 +420,14 @@ def observe(options):
             return Decision("ALLOWED", 200, "ALLOWED", None, "ok", "contract-model", 16)
         return real_validate(*args, **kwargs)
 
-    def isolation(*args):
+    def isolation(*args, **kwargs):
         events.append(["isolation_status"])
         # State-transition probes deliberately make this gate ready, then fail the later principal/key gate.
         if "cache-unready" in errors:
             return {"ready": False, "unavailable_reason_code": "CACHE_ISOLATION_KEY_MISSING"}
         if errors & {"salt-no-principal", "salt-failure"}:
             return {"ready": True}
-        return module_isolation(*args)
+        return module_isolation(*args, **kwargs)
 
     module_isolation = module.isolation_status
 

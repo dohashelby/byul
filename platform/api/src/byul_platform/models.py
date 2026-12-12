@@ -10,6 +10,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, WithJsonSchema, model_serializer
 
+from .auth import SessionAttributedBody
+
 
 def _contract(name: str) -> Any:
     # OpenAPI를 만들 때 main.custom_openapi가 이 표식을 계약 스키마 $ref로 바꾼다.
@@ -18,6 +20,7 @@ def _contract(name: str) -> Any:
 
 EnvironmentDoc = _contract("Environment")
 PolicyDoc = _contract("Policy")
+PolicyDraftDoc = _contract("PolicyDraft")
 VerificationResultDoc = _contract("VerificationResult")
 RuntimeEventDoc = _contract("RuntimeEvent")
 RuntimeStatusDoc = _contract("RuntimeStatus")
@@ -119,6 +122,8 @@ class RequestDetail(BaseModel):
     detail: RuntimeRequestDetailDoc | None = Field(default=None, description="runtime 요청 상세(계약 runtime-request-detail)")
     detail_invalid: InvalidItem | None = None
     evidence: list[EvidenceItemDoc] = Field(default_factory=list)
+    detail_level: Literal["summary", "evidence"] = "summary"
+    can_export_evidence: bool = True
     source: SourceInfo
 
 
@@ -452,9 +457,9 @@ class EnvironmentSaved(BaseModel):
     warnings: list[FieldIssue]
 
 
-class PolicyConfirm(BaseModel):
+class PolicyConfirm(SessionAttributedBody):
     revision: int
-    approved_by: str
+    allow_unverified_update: bool = Field(default=False, strict=True)
 
 
 class PolicySaved(BaseModel):
@@ -492,5 +497,6 @@ class Overview(BaseModel):
     status: RuntimeStatusResponse | None
     status_error: ErrorBody | None = None
     latest_verification: VerificationResultDoc | None
+    update_verification_label: str | None = None
     open_revalidation: int | None
     revalidation_error: ErrorBody | None = None

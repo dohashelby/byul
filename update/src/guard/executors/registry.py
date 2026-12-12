@@ -106,6 +106,7 @@ from .engine_sensor import EngineSensorExecutor
 from .lab_activation import activated
 from .record_attestation import attested
 from .lifecycle_transition import LifecycleTransitionExecutor
+from .gateway_body_boundary import GatewayBodyBoundaryExecutor
 
 
 def _with_kubernetes_config(cfg, section, constructor, **pins):
@@ -119,6 +120,9 @@ def _with_kubernetes_config(cfg, section, constructor, **pins):
 
 # 키: "<CheckDef.executor>:<구현>" (특정 실행기 전용) 또는 "<구현>" (공용). guard.toml [executors]의 값이 <구현>.
 EXECUTORS: dict[str, Callable[[dict[str, Any]], Executor]] = {
+    "gateway_body_boundary:real": lambda cfg: GatewayBodyBoundaryExecutor(
+        cfg.get("gateway_body_boundary", {}), environ=cfg.get("_runtime_environ")),
+
     "rank_failure:common-input": lambda cfg: _rank_record_input(cfg),
     "engine_sensor:kubernetes": lambda cfg: EngineSensorExecutor(cfg.get("engine_sensor", {}), implementation="kubernetes", expected_target_sha256=cfg.get("_kubernetes_target_sha256")),
     "engine_sensor:source-cpu": lambda cfg: EngineSensorExecutor(cfg.get("engine_sensor", {}), implementation="source-cpu"),

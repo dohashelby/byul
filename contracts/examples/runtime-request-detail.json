@@ -23,7 +23,10 @@
       "applied": null
     },
     "extra_fields": [],
-    "context": null
+    "context": null,
+    "tools": null,
+    "structured_output": null,
+    "priority": null
   },
   "auth": {
     "state": null,
@@ -40,7 +43,8 @@
     "attempted": true,
     "backend_receipt": "received",
     "response": "completed",
-    "error_code": null
+    "error_code": null,
+    "response_tool_calls": null
   },
   "stream": null,
   "http_start_status": null,

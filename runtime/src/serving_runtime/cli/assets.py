@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -13,6 +14,10 @@ def add_parser(subparsers):
     snapshot_parser = assets_commands.add_parser("snapshot", help="현재 파일로 목록 초안 생성(관측값, 승인은 사람이)")
     snapshot_parser.add_argument("--root", required=True, metavar="DIR")
     snapshot_parser.add_argument("--out", required=True, metavar="PATH")
+    verify_parser = assets_commands.add_parser("verify", help="승인 목록과 실제 모델 마운트 검증")
+    verify_parser.add_argument("--manifest", required=True, metavar="PATH")
+    verify_parser.add_argument("--manifest-sha256", required=True, metavar="HEX")
+    verify_parser.add_argument("--root", required=True, metavar="DIR")
     return assets_parser
 
 
@@ -43,6 +48,27 @@ def run(args, parser) -> int:
         print(f"{len(document['files'])}개 파일 목록을 {out}에 썼습니다.")
         print("이 목록은 현재 파일의 관측값입니다. 승인 목록으로 쓰기 전에 사람이 검토해야 합니다.")
         return 0
+    if args.command == "assets" and args.assets_command == "verify":
+        from serving_runtime.target.assets import check, load_manifest
+
+        reason = "ASSET_CHECK_UNAVAILABLE"
+        try:
+            manifest = load_manifest(args.manifest)
+            if (
+                not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256)
+                or manifest["manifest_sha256"] != args.manifest_sha256
+            ):
+                reason = "ASSET_APPROVAL_MISMATCH"
+            elif not Path(args.root).is_absolute() or Path(manifest["root"]) != Path(args.root):
+                reason = "ASSET_ROOT_MISMATCH"
+            else:
+                result = check(manifest)
+                reason = "ASSET_VERIFIED" if result["intact"] else "ASSET_CONTENT_MISMATCH"
+        except (OSError, ValueError):
+            pass
+        intact = reason == "ASSET_VERIFIED"
+        print(json.dumps({"intact": intact, "reason_code": reason}))
+        return 0 if intact else 1
     if args.command == "assets":
         assets_parser.print_help()
         return 0

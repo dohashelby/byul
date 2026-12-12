@@ -6,6 +6,7 @@ from pathlib import Path
 import http.client
 import io
 import json
+import os
 import platform
 import socket
 import struct
@@ -14,7 +15,7 @@ import tempfile
 import threading
 import time
 from typing import Any
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -23,8 +24,9 @@ from serving_runtime.devtools.demo_names import DEMO_MODEL_NAME, DEMO_BACKEND_MO
 
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.target.assets import snapshot as snapshot_assets
-from serving_runtime.gateway.auth import CHAT_ROUTE, token_digest
+from serving_runtime.gateway.auth import CHAT_ROUTE, EVIDENCE_EXPORT_ROUTE, token_digest
 from serving_runtime.gateway.backend import load_backend_config
+from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.demo import DemoConnectionError, DemoResult, run_demo_cases
 from serving_runtime.devtools.mock_engine import MockEngine
@@ -536,12 +538,21 @@ def _run_10(runner: _Runner) -> AcceptanceResult:
 
 
 def _run_11(runner: _Runner) -> AcceptanceResult:
-    runner.start()
+    auth_path = runner.data_dir / "mvp-11-auth.json"
+    _write_s4_auth(auth_path, protect_reads=True, allow_export=True)
+    runner.start(auth_config_path=auth_path)
+    viewer = {"Authorization": f"Bearer {_S4_VIEWER_TOKEN}"}
+    exporter = {"Authorization": f"Bearer {_LOCAL_EXPORT_TOKEN}"}
     prompt = '<script>alert("mvp")</script>'
-    post_status, request_id, _ = runner.post_chat(prompt=prompt)
-    list_status, listed = runner.get_json("/api/requests?result=ALLOWED")
-    detail_status, detail = runner.get_json(f"/api/requests/{request_id}")
-    evidence_status, _, evidence_body = runner.request("GET", f"/api/requests/{request_id}/evidence")
+    post_status, request_id, _ = runner.post_chat(
+        prompt=prompt, headers={"Authorization": f"Bearer {_S4_INFERENCE_TOKEN}"}
+    )
+    final_record = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
+    list_status, _, listed = runner.json_request("GET", "/api/requests?result=ALLOWED", headers=viewer)
+    detail_status, _, detail = runner.json_request("GET", f"/api/requests/{request_id}", headers=viewer)
+    evidence_status, _, evidence_body = runner.request(
+        "GET", f"/api/requests/{request_id}/evidence", headers=exporter
+    )
     try:
         evidence = json.loads(evidence_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
@@ -550,16 +561,12 @@ def _run_11(runner: _Runner) -> AcceptanceResult:
         (entry for entry in listed.get("requests", []) if entry.get("request_id") == request_id),
         {},
     )
-    final_record = next(
-        (record for record in reversed(detail.get("gateway_records", [])) if record.get("phase") == "final"),
-        {},
-    )
     raw_records = b""
     for name in ("gateway_records.jsonl", "engine_receipts.jsonl"):
         path = runner.data_dir / name
         if path.exists():
             raw_records += path.read_bytes()
-    policy_id = final_record.get("policy", {}).get("policy_id")
+    policy_id = (final_record or {}).get("policy", {}).get("policy_id")
     evidence_records = evidence.get("gateway_records", [])
     evidence_policy_id = (
         evidence_records[-1].get("policy", {}).get("policy_id")
@@ -575,6 +582,7 @@ def _run_11(runner: _Runner) -> AcceptanceResult:
         and item.get("result") == "ALLOWED"
         and detail.get("request_id") == request_id
         and detail.get("final_state", {}).get("result") == "ALLOWED"
+        and policy_id is not None
         and evidence.get("request_id") == request_id
         and evidence.get("final_state", {}).get("result") == "ALLOWED"
         and evidence_policy_id == policy_id
@@ -620,20 +628,6 @@ def _wait_for(get_value: Any, *, timeout: float = 3.0) -> Any:
             return value
         wake.wait(0.02)
     return None
-
-
-def _final_record(runner: _Runner, request_id: str) -> dict[str, Any] | None:
-    status, detail = runner.get_json(f"/api/requests/{request_id}")
-    if status != 200:
-        return None
-    return next(
-        (
-            item
-            for item in reversed(detail.get("gateway_records", []))
-            if isinstance(item, dict) and item.get("phase") == "final"
-        ),
-        None,
-    )
 
 
 def _run_s1_01(runner: _Runner) -> AcceptanceResult:
@@ -1001,11 +995,11 @@ def _run_s2_01(runner: _Runner) -> AcceptanceResult:
     _write_s2_policy(policy_b, "policy-b", "2")
     runner.start(policy_path=policy_a)
     a_status, a_id, _ = runner.post_chat()
+    a_record = _wait_for(lambda: _final_record(runner, a_id)) if a_id else None
     _, a_detail = runner.get_json(f"/api/requests/{a_id}")
-    a_record = _final_record(runner, a_id) if a_id else None
     runner.start_gateway(policy_b)
     b_status, b_id, _ = runner.post_chat()
-    b_record = _final_record(runner, b_id) if b_id else None
+    b_record = _wait_for(lambda: _final_record(runner, b_id)) if b_id else None
     _, policy = runner.get_json("/api/policy")
     history = policy.get("history", [])
     newest = history[0] if history else {}
@@ -1247,7 +1241,9 @@ def _run_s2_05(runner: _Runner) -> AcceptanceResult:
 
 
 def _run_s2_06(runner: _Runner) -> AcceptanceResult:
-    runner.start()
+    auth_path = runner.data_dir / "legacy-read-auth.json"
+    _write_s4_auth(auth_path, protect_reads=True, allow_export=True)
+    runner.start(auth_config_path=auth_path)
     old_id = "e" * 32
     JsonlStore(runner.data_dir / "gateway_records.jsonl").append(
         {
@@ -1260,8 +1256,11 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
             "delivery": {},
         }
     )
-    _, old_detail = runner.get_json(f"/api/requests/{old_id}")
-    old_schema = old_detail.get("gateway_records", [{}])[0].get("policy", {}).get("schema_version")
+    old_status, _, old_detail = runner.json_request(
+        "GET", f"/api/requests/{old_id}/evidence", headers={"Authorization": f"Bearer {_LOCAL_EXPORT_TOKEN}"}
+    )
+    old_records = old_detail.get("gateway_records", [])
+    old_policy = old_records[0].get("policy", {}) if old_records else {}
     blocker = runner.data_dir / "s2-history-blocker"
     blocker.write_text("x", encoding="utf-8")
     runner.start_gateway(_EXAMPLE_POLICY, data_dir=blocker / "sub")
@@ -1269,13 +1268,18 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
     history_state = failed_policy.get("history_storage", {}).get("state")
     runner.start_gateway(_EXAMPLE_POLICY, data_dir=runner.data_dir)
     regular_status, regular_id, _ = runner.post_chat()
-    passed = old_schema is None and history_state == "error" and regular_status == 200
+    passed = (
+        old_status == 200 and old_detail.get("request_id") == old_id
+        and "schema_version" in old_policy and old_policy["schema_version"] is None
+        and history_state == "error" and regular_status == 200
+    )
     return AcceptanceResult(
         "S2-06",
         "schema_version 없는 과거 기록 조회·이력 저장 실패·정상 data_dir 재시작",
         "과거 필드 None, 저장 상태 error, 기존 일반 요청 200",
         {
-            "old_schema_version": old_schema,
+            "legacy_request_http": old_status,
+            "old_schema_version": old_policy.get("schema_version"),
             "history_storage_state": history_state,
             "regular_http": regular_status,
         },
@@ -1284,10 +1288,11 @@ def _run_s2_06(runner: _Runner) -> AcceptanceResult:
     )
 
 
-def _s3a_final(runner: _Runner, request_id: str | None) -> dict[str, Any] | None:
+def _final_record(runner: _Runner, request_id: str | None) -> dict[str, Any] | None:
     if request_id is None:
         return None
-    records, _ = JsonlStore(runner.data_dir / "gateway_records.jsonl").read_all()
+    data_dir = Path(runner.gateway.config.data_dir) if runner.gateway else runner.data_dir
+    records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
     return next(
         (
             record
@@ -1317,7 +1322,7 @@ def _run_s3a_01(runner: _Runner) -> AcceptanceResult:
     status, request_id, body = runner.post_chat()
     _, detail = runner.get_json(f"/api/requests/{request_id}")
     receipt = runner.fake_backend.requests[-1] if runner.fake_backend.requests else {}
-    final = _s3a_final(runner, request_id) or {}
+    final = _final_record(runner, request_id) or {}
     passed = (
         status == 200
         and body.get("model") == DEMO_BACKEND_MODEL_NAME
@@ -1376,7 +1381,7 @@ def _run_s3a_02(runner: _Runner) -> AcceptanceResult:
         http_status = response.status
     finally:
         connection.close()
-    final = _wait_for(lambda: _s3a_final(runner, request_id))
+    final = _wait_for(lambda: _final_record(runner, request_id))
     passed = (
         http_status == 200
         and bool(first)
@@ -1481,7 +1486,7 @@ def _run_s3a_04(runner: _Runner) -> AcceptanceResult:
     truncated_status, truncated_id, _ = runner.post_chat(stream=True)
     if truncated_id:
         request_ids.append(truncated_id)
-    truncated_final = _wait_for(lambda: _s3a_final(runner, truncated_id))
+    truncated_final = _wait_for(lambda: _final_record(runner, truncated_id))
     passed = (
         all(item["http"] == item["expected"][0] and item["code"] == item["expected"][1] for item in observed.values())
         and observed["http_400"]["result"] == "ENGINE_REJECTED"
@@ -1884,10 +1889,11 @@ def _run_sgl_02(runner: _Runner) -> AcceptanceResult:
 
 _S4_INFERENCE_TOKEN = "s4-inference-token-acceptance-0001"
 _S4_VIEWER_TOKEN = "s4-viewer-token-acceptance-000001"
+_LOCAL_EXPORT_TOKEN = "local-mvp-11-export-token"
 _S4_WRONG_TOKEN = "s4-wrong-token-acceptance-0000001"
 
 
-def _write_s4_auth(path: Path, *, protect_reads: bool = False) -> None:
+def _write_s4_auth(path: Path, *, protect_reads: bool = False, allow_export: bool = False) -> None:
     route_roles: dict[str, list[str]] = {CHAT_ROUTE: ["inference"]}
     if protect_reads:
         route_roles["GET /api/*"] = ["viewer"]
@@ -1909,6 +1915,13 @@ def _write_s4_auth(path: Path, *, protect_reads: bool = False) -> None:
         ],
         "route_roles": route_roles,
     }
+    if allow_export:
+        route_roles[EVIDENCE_EXPORT_ROUTE] = ["evidence_exporter"]
+        document["principals"].append({
+            "principal_id": "mvp-11-exporter",
+            "roles": ["evidence_exporter"],
+            "token_sha256": token_digest(_LOCAL_EXPORT_TOKEN),
+        })
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
@@ -2409,6 +2422,132 @@ def _run_s4_05(runner: _Runner) -> AcceptanceResult:
     )
 
 
+class _RelayClock:
+    """Relay clock that runs behind real time by `lag_s`, so a short cut ages the relayed heartbeat past the Gateway's limit."""
+
+    def __init__(self, lag_s: float) -> None:
+        self.lag_s = lag_s
+
+    def __call__(self) -> datetime:
+        return datetime.now(timezone.utc) - timedelta(seconds=self.lag_s)
+
+
+class _FakeEngineNode:
+    """Engine-node files plus an in-process stand-in for `kubectl exec <reader>`; `cut` makes every pull time out."""
+
+    def __init__(self, directory: Path) -> None:
+        from tools import node_agent_reader as reader
+        from tools import node_observation_relay as relay_module
+
+        self._reader, self._failure = reader, relay_module.PullFailure
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.directory, self.cut = directory, False
+        scope = {"target_ref": "engine-a", "policy_ref": "policy-a", "environment": "lab", "run_id": "s4-07"}
+        self.recorder = AccessRecorder(
+            directory / "access.jsonl", heartbeat_path=directory / "heartbeat.json", scope=scope
+        )
+        self.recorder.start_heartbeat()
+        self.record()
+
+    def record(self) -> None:
+        self.recorder.record(allowed=True, path="/v1/models", status_code=200, method="GET")
+
+    def __call__(self, args: list[str], stdin: bytes | None = None) -> dict[str, Any]:
+        if self.cut:
+            raise self._failure("TIMEOUT")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self._reader.main(list(args), roots={"management_access": str(self.directory)})
+        return json.loads(out.getvalue())
+
+
+def _wait_feed(runner: _Runner, state: str, timeout: float) -> dict[str, Any] | None:
+    """S4-07 leaves collector_stale_after_s at its 15 s default: the Gateway's heartbeat limit follows it, so the
+    cut is judged by the production rule."""
+    return _wait_for(lambda: _collector_source(runner, "observation_feed_management_listener", state), timeout=timeout)
+
+
+def _run_s4_07(runner: _Runner) -> AcceptanceResult:
+    from tools import node_observation_relay as relay_module
+
+    data_dir = runner.data_dir / "s4-07"
+    live, state_dir = data_dir / "live", data_dir / "relay-state"
+    for directory in (live, state_dir):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    node = _FakeEngineNode(data_dir / "engine-node")
+    try:
+        clock = _RelayClock(lag_s=10.0)
+        relay = relay_module.Relay(
+            node, node="engine-node-1", management_dir=live, state_dir=state_dir, expect_uid=os.geteuid(), clock=clock
+        )
+        first = relay.run_once()
+        runner.start(
+            data_dir=data_dir,
+            collector_interval_s=0.04,
+            observation_feeds=(("management_listener", str(live / "access.jsonl")),),
+            observation_heartbeats=(("management_listener", str(live / "heartbeat.json")),),
+            observation_origin="synthetic",
+        )
+        running = _wait_feed(runner, "ok", 4.0)
+        node.cut = True
+        during = relay.run_once()
+        open_gaps = json.loads(json.dumps(relay.state["gaps"]))
+        # The relayed heartbeat is no longer refreshed; the Gateway's own 15 s rule marks it stale.
+        interrupted = _wait_feed(runner, "error", 15.0)
+        status_http, status_body = runner.get_json("/api/status")
+        request_status, request_id, _ = runner.post_chat()
+        node.cut = False
+        clock.lag_s = 0.0
+        node.record()
+        after = relay.run_once()
+        recovered = _wait_feed(runner, "ok", 10.0)
+    finally:
+        node.recorder.close()
+    closed_gap = relay.state["last_gap"] or {}
+    recovered_age = ((recovered or {}).get("last_value", {}).get("writer", {}) or {}).get("age_s")
+    gateway_state = status_body.get("collectors", {}).get("observation_feed_management_listener")
+    passed = (
+        first["ok"]
+        and first["heartbeat_refreshed"]
+        and running is not None
+        and (during["ok"], during["transport_failed"], during["heartbeat_refreshed"], during["gaps_open"])
+        == (False, True, False, 1)
+        and interrupted is not None
+        and (status_http, gateway_state, request_status) == (200, "error", 200)
+        and after["ok"] is True
+        and after["gaps_open"] == 0
+        and recovered is not None
+        and isinstance(recovered_age, (int, float))
+        and recovered_age < 5.0
+        and [(item["cause"][0]["name"], item["cause"][0]["error"]) for item in open_gaps] == [("transport", "TIMEOUT")]
+        and closed_gap.get("closed_at") is not None
+        and closed_gap.get("backfill") == "resumed_from_saved_offset"
+        and relay.state["reconnect_count"] == 1
+    )
+    return AcceptanceResult(
+        "S4-07",
+        "가짜 엔진 노드 전달 끊김 후 relay gap·heartbeat 중단, Gateway 수집원 error에도 요청 통과, 복구",
+        "끊김 중 gap 열림·heartbeat 갱신 없음·Gateway 수집원 error·일반 요청 200, 복구 후 gap 닫힘·수집원 ok",
+        {
+            "initial_collector": (running or {}).get("state"),
+            "interrupted_collector": (interrupted or {}).get("state"),
+            "gateway_observation_state": gateway_state,
+            "request_during_cut_http": request_status,
+            "relay_failures_during_cut": during["failures"],
+            "heartbeat_refreshed_during_cut": during["heartbeat_refreshed"],
+            "gaps_open_during_cut": during["gaps_open"],
+            "gap_causes": [[[c.get("name"), c.get("error")] for c in item.get("cause", [])] for item in open_gaps],
+            "gap_closed": closed_gap.get("closed_at") is not None,
+            "gap_backfill": closed_gap.get("backfill"),
+            "recovered_collector": (recovered or {}).get("state"),
+            "recovered_heartbeat_age_s": recovered_age,
+            "real_kubectl_executed": False,
+        },
+        passed,
+        [request_id] if request_id else [],
+    )
+
+
 def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     data_dir = runner.data_dir / "s4-06"
     policy_path = runner.data_dir / "s4-06-policy.json"
@@ -2549,6 +2688,7 @@ def execute_acceptance(data_dir: Path) -> list[AcceptanceResult]:
         results.append(_run_s4_04(runner))
         results.append(_run_s4_05(runner))
         results.append(_run_s4_06(runner))
+        results.append(_run_s4_07(runner))
         return results
     finally:
         runner.stop()

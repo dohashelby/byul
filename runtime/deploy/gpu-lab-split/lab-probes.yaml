@@ -1,0 +1,64 @@
+# Scenario 2 on the split layout: one harmless probe on each kind of node. Both
+# must be refused when they try to reach the engine directly (Cilium), with a drop
+# in Hubble; only the Gateway reaches the engine. Same identity as other-client in
+# ../gpu-lab/test-pods.yaml (SA probe, UID 10003) but never labeled like the
+# Gateway, observer or engine, so no engine policy allows them.
+# The single-node test pods (test-receiver, other-client) are not changed: they
+# have no toleration, so in this layout they land on the engine node.
+# Opt in with `kubectl apply -f` of the rendered Pods, or keep them in the render
+# and delete them after the check.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lab-probe-engine-node
+  labels: {app: lab-probe, purpose: split-check, byul.io/probe-node: engine}
+spec:
+  serviceAccountName: probe
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 2
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: byul.io/role, operator: DoesNotExist}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10003
+    runAsGroup: 10003
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: client
+      image: serving-tools
+      command: ["python", "-c", "import time; time.sleep(10**9)"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lab-probe-control-node
+  labels: {app: lab-probe, purpose: split-check, byul.io/probe-node: control}
+spec:
+  serviceAccountName: probe
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 2
+  nodeSelector:
+    byul.io/role: control
+  tolerations:
+    - {key: byul.io/role, operator: Equal, value: control, effect: NoSchedule}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10003
+    runAsGroup: 10003
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: client
+      image: serving-tools
+      command: ["python", "-c", "import time; time.sleep(10**9)"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}

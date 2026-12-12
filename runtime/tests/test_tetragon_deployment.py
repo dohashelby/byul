@@ -70,13 +70,23 @@ class DeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             document = json.loads((ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text())
+            document["namespace"] = "serving-s"
             document["engine"]["labels"]["lab-profile"] = "dev"
             path = root / "intent.json"
             path.write_text(json.dumps(document))
             output = root / "out"
             prepare(path, "python@sha256:" + "a" * 64, output, context="byul-aws-lab")
             engine = json.loads((output / "tetragon-tg-secret-01.json").read_text())
+            self.assertEqual(engine["metadata"]["namespace"], "serving-s")
             self.assertEqual(engine["spec"]["podSelector"]["matchLabels"], document["engine"]["labels"])
+            export_values = (ROOT / "deploy/lab/tetragon-values.yaml").read_text(encoding="utf-8")
+            rows = (json.loads(line.strip()) for line in export_values.splitlines() if line.strip().startswith("{"))
+            lifecycle = {"PROCESS_EXEC", "PROCESS_EXIT"}
+            lifecycle_filters = [row for row in rows if lifecycle.intersection(row.get("event_set", ()))]
+            self.assertEqual(lifecycle_filters, [{
+                "event_set": ["PROCESS_EXEC", "PROCESS_EXIT"],
+                "labels": [f"app={engine['spec']['podSelector']['matchLabels']['app']}"],
+            }])
             document["engine"]["labels"]["app"] = "unrelated"
             path.write_text(json.dumps(document))
             with self.assertRaises(ValueError):

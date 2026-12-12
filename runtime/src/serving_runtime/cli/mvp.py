@@ -13,30 +13,44 @@ def _observation_feed(value: str) -> tuple[str, str]:
     return kind, path
 
 
-def add_parser(subparsers):
+def add_parser(subparsers, *, name="mvp"):
     commands = subparsers
-    mvp_parser = commands.add_parser("mvp", help="로컬 Gateway와 선택한 backend 실행")
-    _add_arguments_1(mvp_parser)
+    help_text = "인증된 Gateway와 검증된 정책 묶음 실행" if name == "serve" else "로컬 Gateway와 선택한 backend 실행"
+    mvp_parser = commands.add_parser(name, help=help_text)
+    _add_arguments_1(mvp_parser, production=name == "serve")
+    _add_fair_queue_arguments(mvp_parser)
     _add_arguments_2(mvp_parser)
     mvp_parser.add_argument("--config", metavar="FILE.toml", help="MVPConfig TOML 설정(명시한 CLI 인자가 우선)")
     return mvp_parser
 
 
-def _add_arguments_1(mvp_parser):
+def _add_arguments_1(mvp_parser, *, production):
     mvp_parser.add_argument("--policy", metavar="PATH")
     mvp_parser.add_argument(
         "--policy-bundle",
         metavar="DIR",
-        help="시작할 때 한 번 검증해 적용할 LAB 정책 묶음 디렉터리",
+        help=("시작할 때 검증해 적용할 정책 묶음 디렉터리" if production
+              else "시작할 때 한 번 검증해 적용할 LAB 정책 묶음 디렉터리"),
     )
     mvp_parser.add_argument("--gateway-port", type=int, default=8080, metavar="N")
     mvp_parser.add_argument("--engine-port", type=int, default=8088, metavar="N")
+    if production:
+        mvp_parser.add_argument("--inference-port", type=int, metavar="PORT", help="별도 HTTPS 추론 포트")
+        mvp_parser.add_argument("--inference-tls-cert", metavar="PATH", help="추론 수신부 TLS 인증서·체인")
+        mvp_parser.add_argument("--inference-tls-key", metavar="PATH", help="추론 수신부 TLS 개인 키")
     mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
     mvp_parser.add_argument("--backend-config", metavar="PATH")
     mvp_parser.add_argument("--data-dir", metavar="PATH")
     mvp_parser.add_argument("--relay-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--stream-idle-timeout", type=float, default=30.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-deadline", type=float, default=300.0, metavar="SECONDS")
+    mvp_parser.add_argument(
+        "--stream-liveness-interval",
+        dest="stream_liveness_interval_s",
+        type=float,
+        metavar="SECONDS",
+        help="chat 스트림 응답 헤더 뒤 유휴 시 연결 확인 SSE 주석 간격(기본 꺼짐)",
+    )
     mvp_parser.add_argument("--max-concurrency", type=int, default=2, metavar="N")
     mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
     mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
@@ -76,6 +90,12 @@ def _add_arguments_1(mvp_parser):
         help=("호스트가 쓴 runtime-target-pods-snapshot/1.0 파일로 대상 Pod를 관측"),
     )
     mvp_parser.add_argument(
+        "--target-pod-route-port",
+        type=int,
+        metavar="PORT",
+        help="승인 대상의 준비된 Pod로 직접 전달할 포트(E1). Pod 상태 또는 호스트 snapshot 필요",
+    )
+    mvp_parser.add_argument(
         "--kube-context",
         metavar="NAME",
         help=(
@@ -85,17 +105,42 @@ def _add_arguments_1(mvp_parser):
     )
 
 
+def _add_fair_queue_arguments(mvp_parser):
+    for flag, kwargs in (
+        ("--fair-queue-wait", {"type": float, "default": 0.0, "metavar": "SECONDS"}),
+        ("--fair-queue-max-waiting", {"type": int, "default": 16, "metavar": "N"}),
+        ("--engine-audit-dir", {"metavar": "PATH", "help": "엔진 감사 플러그인 JSONL 디렉터리 또는 파일(기본 꺼짐)"}),
+    ):
+        mvp_parser.add_argument(flag, **kwargs)
+
+
 def _add_arguments_2(mvp_parser):
+    mvp_parser.add_argument(
+        "--target-stale-grace-s",
+        type=float,
+        default=600.0,
+        metavar="SECONDS",
+        help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 유예 시간(기본 600초)",
+    )
     mvp_parser.add_argument(
         "--auth-config",
         metavar="PATH",
         help="시험용 인증 설정(runtime-auth/1.0). 없으면 인증 미적용",
     )
+    mvp_parser.add_argument(
+        "--require-client-auth",
+        action="store_true",
+        help="운영 설치에서 추론 인증 필수. 기본 인증 파일: /etc/serving/auth/auth.json",
+    )
     mvp_parser.add_argument("--baseline", metavar="PATH")
     mvp_parser.add_argument("--manifest", metavar="PATH")
     mvp_parser.add_argument("--collector-interval", type=float, default=5.0, metavar="SECONDS")
-    mvp_parser.add_argument("--asset-manifest", metavar="PATH")
-    mvp_parser.add_argument("--asset-interval", type=float, default=60.0, metavar="SECONDS")
+    for flag, asset_option in (
+        ("--asset-manifest", {"metavar": "PATH"}),
+        ("--asset-report", {"metavar": "PATH", "help": "엔진 노드가 점검해 전송한 결과 파일(분리 배치). --asset-manifest 필요"}),
+        ("--asset-interval", {"type": float, "default": 60.0, "metavar": "SECONDS"}),
+    ):
+        mvp_parser.add_argument(flag, **asset_option)
     mvp_parser.add_argument("--retention-max-age-days", type=float, default=7.0, metavar="DAYS")
     mvp_parser.add_argument("--retention-max-bytes", type=int, default=5 * 1024**3, metavar="BYTES")
     mvp_parser.add_argument("--retention-interval", type=float, default=3600.0, metavar="SECONDS")
@@ -148,6 +193,8 @@ def _add_arguments_2(mvp_parser):
 
 
 def _check_conflicts(args, parser):
+    if args.command == "serve" and (args.policy_bundle is None or args.backend == "mock"):
+        parser.error("serve requires a policy bundle and a vLLM or SGLang backend")
     if args.policy_bundle is not None:
         conflicts = [
             option
@@ -168,13 +215,19 @@ def _options_from_args(args):
     options = {
         "policy_path": args.policy or "examples/mvp/policy.json",
         "gateway_port": args.gateway_port,
+        "inference_port": getattr(args, "inference_port", None),
+        "inference_tls_cert": getattr(args, "inference_tls_cert", None),
+        "inference_tls_key": getattr(args, "inference_tls_key", None),
         "engine_port": args.engine_port,
         "backend": args.backend,
         "backend_config_path": args.backend_config,
         "relay_timeout_s": args.relay_timeout,
         "stream_idle_timeout_s": args.stream_idle_timeout,
+        "stream_liveness_interval_s": args.stream_liveness_interval_s,
         "request_deadline_s": args.request_deadline,
         "max_concurrent_requests": args.max_concurrency,
+        "fair_queue_wait_s": args.fair_queue_wait,
+        "fair_queue_max_waiting": args.fair_queue_max_waiting,
         "max_connections": args.max_connections,
         "request_header_timeout_s": args.request_header_timeout,
         "request_body_timeout_s": args.request_body_timeout,
@@ -184,7 +237,9 @@ def _options_from_args(args):
         "manifest_path": args.manifest,
         "collector_interval_s": args.collector_interval,
         "collector_stale_after_s": args.collector_stale_after,
+        "target_stale_grace_s": args.target_stale_grace_s,
         "asset_manifest_path": args.asset_manifest,
+        "asset_report_path": args.asset_report,
         "asset_interval_s": args.asset_interval,
         "retention_max_age_days": args.retention_max_age_days,
         "retention_max_bytes": args.retention_max_bytes,
@@ -213,12 +268,15 @@ def _options_from_args(args):
         "observation_intent_path": args.observation_intent,
         "cilium_policy_status": args.cilium_policy_status,
         "auth_config_path": args.auth_config,
+        "require_client_auth": args.require_client_auth or args.command == "serve",
         "target_path": args.target,
         "observation_exceptions_path": args.observation_exceptions,
         "observation_timeline_path": args.observation_timeline,
         "target_pod_status": args.target_pod_status,
         "target_pod_snapshot": args.target_pod_snapshot,
+        "target_pod_route_port": args.target_pod_route_port,
         "kube_context": args.kube_context,
+        "engine_audit_dir": args.engine_audit_dir,
     }
     if hasattr(args, "cilium_timeout_s"):
         options["cilium_timeout_s"] = args.cilium_timeout_s

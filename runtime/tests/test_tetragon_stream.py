@@ -13,6 +13,20 @@ from tools.k8s_observation_feed import _FeedGroup, _Child, _Supervisor
 
 
 class StreamTests(unittest.TestCase):
+    def test_custom_engine_subscription_keeps_the_named_policy_subscription(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stream = TetragonStream("context", "serving-lab", ["rule"], directory,
+                                    engine_process_events=True, engine_process_namespace="preview-lab",
+                                    engine_process_label="byul.io/component=preview")
+            stream.guard.agents = lambda: {"w1": {"name": "agent"}}
+            policy = stream.command("w1")
+            lifecycle = stream.command("w1", engine_process=True)
+            self.assertIn("--policy-names", policy)
+            self.assertNotIn("--policy-names", lifecycle)
+            self.assertEqual(lifecycle[lifecycle.index("--namespace") + 1], "preview-lab")
+            expression = lifecycle[lifecycle.index("--cel-expression") + 1]
+            self.assertIn("pod_labels['byul.io/component'] == 'preview'", expression)
+
     def test_duplicate_termination_signals_do_not_acquire_event_locks_in_handler(self):
         handlers = {}
         event_calls = []
@@ -28,7 +42,7 @@ class StreamTests(unittest.TestCase):
                 return False
 
         class Stream:
-            def __init__(self, *args):
+            def __init__(self, *args, **kwargs):
                 pass
 
             def start(self):
@@ -82,7 +96,7 @@ class StreamTests(unittest.TestCase):
         attempts = []
 
         class Stream:
-            def __init__(self, *args):
+            def __init__(self, *args, **kwargs):
                 attempts.append(self)
 
             def start(self):
@@ -104,6 +118,8 @@ class StreamTests(unittest.TestCase):
                 "runtime-tg-secret-01",
                 "--output",
                 directory,
+                "--heartbeat-feed-path",
+                "/var/lib/byul/observation/tetragon.jsonl",
             ]
             with (
                 patch.object(stream_module, "TetragonStream", Stream),
@@ -115,6 +131,47 @@ class StreamTests(unittest.TestCase):
             heartbeat = json.loads((Path(directory) / "tetragon.heartbeat.json").read_text())
             self.assertEqual(heartbeat["state"], "reconnecting")
             self.assertFalse(heartbeat["processes"][0]["running"])
+            self.assertEqual(heartbeat["feed_path"], "/var/lib/byul/observation/tetragon.jsonl")
+            self.assertTrue((Path(directory) / "tetragon.jsonl").is_file())
+
+    def test_scoped_stream_uses_reader_path_before_and_after_reconnect_and_stop(self):
+        scope = {"items": [{"metadata": {"name": "rule", "namespace": "serving"}}]}
+
+        def run(_command):
+            return SimpleNamespace(returncode=0, stdout=json.dumps(scope))
+
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            destination = spool / "gateway-mount" / "tetragon.jsonl"
+            stream = TetragonStream("kind-test", "serving", ["rule"], spool,
+                                    heartbeat_feed_path=destination, runner=run)
+            stream.guard.agents = lambda: {"worker": {"name": "agent", "uid": "uid", "restarts": 0}}
+            stream.cleanup_remote = lambda _tag: None
+            heartbeat_path = spool / "tetragon.heartbeat.json"
+
+            def start_group(_supervisor, group, *, since):
+                group.state = "running"
+                group.children[0].process = SimpleNamespace(poll=lambda: None, terminate=lambda: None,
+                                                           wait=lambda **kwargs: None)
+
+            def read():
+                value = json.loads(heartbeat_path.read_text())
+                self.assertEqual(value["feed_path"], str(destination))
+                return value["state"]
+
+            with patch.object(_Supervisor, "start_group", autospec=True, side_effect=start_group):
+                stream.start()
+                self.assertEqual(read(), "running")
+                stream.supervisor._open_gap(stream.group, [{"name": "worker", "error": "AgentUnavailable"}])
+                stream.supervisor.write()
+                self.assertEqual(read(), "reconnecting")
+                stream.group.next_attempt = 0
+                stream.tick()
+                self.assertEqual(read(), "running")
+                stream.close()
+                self.assertEqual(read(), "stopped")
+            self.assertTrue((spool / "tetragon.jsonl").is_file())
+            self.assertFalse(destination.parent.exists())
 
     def test_remote_cleanup_only_signals_the_exact_owned_uuid(self):
         calls = []
@@ -177,6 +234,10 @@ class StreamTests(unittest.TestCase):
         current = {"uid": "first", "ready": True, "restarts": 0}
 
         def run(command):
+            if "nodes" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}))
+            if "app=serving-engine" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{"metadata": {"name": "engine"}, "spec": {"nodeName": "node"}, "status": {"phase": "Running"}}]}))
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(
@@ -200,7 +261,7 @@ class StreamTests(unittest.TestCase):
                 ),
             )
 
-        guard = AgentEpochGuard("kind-test", runner=run)
+        guard = AgentEpochGuard("kind-test", namespace="serving", runner=run)
         self.assertEqual(guard.check(), [])
         current["restarts"] = 1
         self.assertEqual(guard.check()[0]["error"], "AgentEpochChanged")

@@ -76,7 +76,7 @@ def _save(client, env, policy):
 def _request(client, policy, **extra):
     return client.post(f"/api/policies/{policy['policy_id']}/revisions/1/bundle", json={
         "environment_id": "bundle-test-env", "environment_revision": 1,
-        "requested_by_role": "runtime_operator", "bundle_id": "bundle-test", **extra})
+        "bundle_id": "bundle-test", **extra})
 
 
 def test_export_real_runtime_golden_and_audit(store_client, tmp_path):
@@ -102,6 +102,19 @@ def test_export_real_runtime_golden_and_audit(store_client, tmp_path):
     assert len(list((tmp_path / "data/bundle_exports").glob("*.json"))) == 1
 
 
+@pytest.mark.parametrize("schema_version", ["runtime-mvp/1.2", "runtime-mvp/1.3"])
+def test_export_defaults_cache_isolation_without_an_environment_override(store_client, schema_version):
+    env, policy = _inputs()
+    env["deployment"]["gateway_schema_version"] = schema_version
+    policy["environment_ref"]["sha256"] = canonical_sha256(env)
+    _save(store_client, env, policy)
+    response = _request(store_client, policy)
+    assert response.status_code == 200, response.text
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
+        published = json.load(archive.extractfile("bundle-test/runtime-policy.json"))
+    assert published["cache_isolation"] == "per_principal"
+
+
 def test_export_rejects_draft_hash_and_missing_fields(store_client):
     env, policy = _inputs()
     draft = copy.deepcopy(policy)
@@ -111,14 +124,14 @@ def test_export_rejects_draft_hash_and_missing_fields(store_client):
     state = store_client.app.state.byul
     state.policies.append(policy["policy_id"], 2, policy, status="CONFIRMED", label=policy["policy_version"])
     response = store_client.post(f"/api/policies/{policy['policy_id']}/revisions/2/bundle", json={
-        "environment_id": env["environment_id"], "environment_revision": 1, "requested_by_role": "runtime_operator"})
+        "environment_id": env["environment_id"], "environment_revision": 1})
     assert response.status_code == 200, response.text
     stored_path = state.policies.dir / policy["policy_id"] / "000002.json"
     stored = json.loads(stored_path.read_text())
     stored["document"]["runtime"]["gateway"]["output_max_tokens"] = 1
     stored_path.write_text(json.dumps(stored))
     assert store_client.post(f"/api/policies/{policy['policy_id']}/revisions/2/bundle", json={
-        "environment_id": env["environment_id"], "environment_revision": 1, "requested_by_role": "runtime_operator"}).status_code == 409
+        "environment_id": env["environment_id"], "environment_revision": 1}).status_code == 409
 
     env2, policy2 = _inputs()
     del env2["deployment"]["engine_container"]
@@ -127,7 +140,7 @@ def test_export_rejects_draft_hash_and_missing_fields(store_client):
     state.environments.append(env2["environment_id"], 3, env2, status="DRAFT", label=None)
     state.policies.append(policy2["policy_id"], 1, policy2, status="CONFIRMED", label=policy2["policy_version"])
     missing = store_client.post(f"/api/policies/{policy2['policy_id']}/revisions/1/bundle", json={
-        "environment_id": env2["environment_id"], "environment_revision": 3, "requested_by_role": "runtime_operator"})
+        "environment_id": env2["environment_id"], "environment_revision": 3})
     assert missing.status_code == 422
     assert "/deployment/engine_container" in [error["path"] for error in missing.json()["errors"]]
 
@@ -138,16 +151,16 @@ def test_saved_confirmed_export_starts_temporary_gateway(store_client, tmp_path)
     saved_env = store_client.post("/api/environments", json=env)
     assert saved_env.status_code == 201, saved_env.text
     policy["status"] = "DRAFT"
-    policy["approval"] = None
+    policy.pop("approval")
     policy["environment_ref"]["sha256"] = saved_env.json()["saved"]["meta"]["sha256"]
     draft = store_client.post("/api/policies", json=policy)
     assert draft.status_code == 201, draft.text
     policy_id = policy["policy_id"]
-    confirmed = store_client.post(f"/api/policies/{policy_id}/confirm", json={"revision": 1, "approved_by": "runtime_operator"})
+    confirmed = store_client.post(f"/api/policies/{policy_id}/confirm", json={"revision": 1, "allow_unverified_update": True})
     assert confirmed.status_code == 201, confirmed.text
     response = store_client.post(f"/api/policies/{policy_id}/revisions/2/bundle", json={
         "environment_id": env["environment_id"], "environment_revision": 1,
-        "requested_by_role": "runtime_operator", "bundle_id": "flow-test"})
+        "bundle_id": "flow-test"})
     assert response.status_code == 200, response.text
     with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
         for member in archive.getmembers():
@@ -212,3 +225,33 @@ def test_export_cannot_override_environment_launch_settings(store_client):
         'target': {'launch_settings': {'trust_remote_code': True}}})
     assert response.status_code == 422
     assert response.json()['code'] == 'LAUNCH_SETTINGS_OVERRIDE_FORBIDDEN'
+
+
+def test_update_binding_requires_acknowledgment_and_survives_export(store_client, tmp_path):
+    env, policy = _inputs()
+    policy["verification"]["pack"] = dict(MVP_PACK)
+    saved = store_client.post("/api/environments", json=env)
+    assert saved.status_code == 201, saved.text
+    policy["environment_ref"]["sha256"] = saved.json()["saved"]["meta"]["sha256"]
+    policy.update(status="DRAFT")
+    policy.pop("approval")
+    assert store_client.post("/api/policies", json=policy).status_code == 201
+    url = f"/api/policies/{policy['policy_id']}"
+    body = {"revision": 1}
+    refused = store_client.post(url + "/confirm", json=body)
+    assert refused.status_code == 409, refused.text
+    confirmed = store_client.post(url + "/confirm", json={**body, "allow_unverified_update": True})
+    assert confirmed.status_code == 201, confirmed.text
+    exported = store_client.post(url + "/revisions/2/bundle", json={
+        "environment_id": env["environment_id"], "environment_revision": 1})
+    assert exported.status_code == 200, exported.text
+    with tarfile.open(fileobj=io.BytesIO(exported.content)) as archive:
+        archive.extractall(tmp_path, filter="data")
+        names = archive.getnames()
+    from serving_runtime.policy.policy_bundle import verify_policy_bundle
+    bundle = verify_policy_bundle(tmp_path / Path(names[0]).parts[0])
+    binding = bundle.status()["update_verification"]
+    assert binding["report_ref"] is None
+    assert binding["state"] == "unverified_allowed"
+    assert binding["engine"] == {"name": "vllm", "version": env["target"]["engine"]["version"],
+                                 "image_digest": env["target"]["engine"]["image_digest"]}

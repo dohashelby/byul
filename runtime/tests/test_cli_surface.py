@@ -1,5 +1,6 @@
 """Freeze the existing CLI surface and its fresh-process help behavior."""
 
+import argparse
 import contextlib
 import copy
 import importlib.util
@@ -20,23 +21,142 @@ spec.loader.exec_module(surface)
 
 
 class CliSurfaceContractTests(unittest.TestCase):
-    def test_complete_surface_equals_before(self):
+    def test_legacy_surface_and_approved_runtime_additions(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))
         original_path = sys.path[:]
         try:
             with patch.dict(os.environ, {"COLUMNS": "100"}), patch("importlib.metadata.version") as version:
                 version.return_value = "0+contract"
                 actual = surface.dump(ROOT / "src")
+                dump_parser = surface._dump_parser
+
+                additions = {
+                    "": {"incident", "install-preflight", "serve"},
+                    "bundle": {"deploy", "prepare-targets"},
+                    "assets": {"verify"},
+                }
+
+                def dump_without_additions(parser, path, out):
+                    if path in additions:
+                        subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+                        for name in additions[path]:
+                            subparsers.choices.pop(name)
+                        subparsers._choices_actions = [
+                            a for a in subparsers._choices_actions if a.dest not in additions[path]
+                        ]
+                    dump_parser(parser, path, out)
+
+                with patch.object(surface, "_dump_parser", side_effect=dump_without_additions):
+                    legacy = surface.dump(ROOT / "src")
         finally:
             sys.path[:] = original_path
-        self.assertEqual(surface.summary(actual)["arguments_total"], 155)
+        self.assertEqual(
+            set(actual["parsers"]) - set(legacy["parsers"]),
+            {
+                "incident",
+                "incident attribute",
+                "incident stage-latency",
+                "install-preflight",
+                "serve",
+                "bundle deploy",
+                "bundle prepare-targets",
+                "assets verify",
+            },
+        )
+        asset_flags = {
+            flag: row for row in actual["parsers"]["assets verify"]["actions"] for flag in row["options"]
+        }
+        for flag in ("--manifest", "--manifest-sha256", "--root"):
+            self.assertTrue(asset_flags[flag]["required"])
+        prepare_flags = {
+            flag: row for row in actual["parsers"]["bundle prepare-targets"]["actions"] for flag in row["options"]
+        }
+        self.assertTrue(prepare_flags["--selection"]["required"])
+        self.assertTrue(prepare_flags["--output"]["required"])
+        deploy_flags = {flag: row for row in actual["parsers"]["bundle deploy"]["actions"] for flag in row["options"]}
+        self.assertTrue(deploy_flags["--deployment-guard"]["required"])
+        self.assertTrue(deploy_flags["--token-env-file"]["required"])
+        self.assertFalse(next(row for row in actual["parsers"]["bundle apply"]["actions"]
+                              if "--deployment-guard" in row["options"])["required"])
+        options = actual["parsers"]["install-preflight"]["actions"]
+        self.assertEqual(
+            {tuple(action["options"]): (action["required"], action["default"], action["choices"]) for action in options},
+            {
+                ("-h", "--help"): (False, "==SUPPRESS==", None),
+                ("--context",): (True, None, None),
+                ("--kubeconfig",): (True, None, None),
+                ("--profile",): (True, None, ["E0", "E1", "E2"]),
+                ("--node-selector",): (False, None, None),
+                ("--cilium-namespace",): (False, "kube-system", None),
+                ("--tetragon-namespace",): (False, "kube-system", None),
+                ("--show-node-names",): (False, False, None),
+                ("--json",): (False, False, None),
+            },
+        )
+        route_port = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--target-pod-route-port"]
+        )
+        self.assertEqual(
+            (route_port["required"], route_port["default"], route_port["type"], route_port["metavar"]),
+            (False, None, "int", "PORT"),
+        )
+        require_auth = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--require-client-auth"]
+        )
+        self.assertEqual(
+            (require_auth["required"], require_auth["default"], require_auth["type"], require_auth["metavar"]),
+            (False, False, None, None),
+        )
+        counts = surface.summary(actual)["arguments_by_command"]
+        self.assertEqual(counts["serve"], counts["mvp"] + 3)
+        serve_options = {
+            option for action in actual["parsers"]["serve"]["actions"] for option in action["options"]
+        }
+        mvp_options = {
+            option for action in actual["parsers"]["mvp"]["actions"] for option in action["options"]
+        }
+        self.assertEqual(serve_options - mvp_options,
+                         {"--inference-port", "--inference-tls-cert", "--inference-tls-key"})
+        self.assertEqual(counts["bundle deploy"], counts["bundle apply"] + 1)
+        self.assertFalse(deploy_flags["--expected-current"]["required"])
+        self.assertEqual(counts["install-preflight"], 8)
+        liveness = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--stream-liveness-interval"]
+        )
+        self.assertEqual(
+            (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
+            (False, None, "float", "SECONDS"),
+        )
+        snapshot_age = next(
+            action for action in actual["parsers"]["mvp"]["actions"]
+            if action["options"] == ["--target-stale-grace-s"]
+        )
+        self.assertEqual(
+            (snapshot_age["required"], snapshot_age["default"], snapshot_age["type"], snapshot_age["metavar"]),
+            (False, 600.0, "float", "SECONDS"),
+        )
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 165)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
         tools["default"] = str(ROOT / "tools")
-        problems, allowed = surface.compare(before, actual, set(), {"mvp --config"}, {"mvp --kube-context"})
+        problems, allowed = surface.compare(
+            before,
+            legacy,
+            set(),
+            {
+                "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
+                "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
+                "mvp --engine-audit-dir",
+                "agent --deployment-guard", "agent --deployment-token-env-file",
+            },
+            {"mvp --kube-context"},
+        )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 2)
+        self.assertEqual(len(allowed), 12)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

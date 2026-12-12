@@ -57,6 +57,59 @@ class AgentTest(unittest.TestCase):
         self.before = {"bundle_id": "old", "approval": "verified", "policy_id": None, "mode": None, "spec_sha256": None}
         self.intent = parse_intent(intent_document())
 
+    def test_sync_inference_rejects_unsafe_token_env_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "current").symlink_to("verified-bundle")
+            policy = root / "policy.json"
+            policy.write_text(json.dumps({"allowed_models": ["fixture-model"]}), encoding="utf-8")
+            token = root / "token.env"
+            token.write_text("RUNTIME_INFERENCE_TOKEN=fixture-inference\n", encoding="utf-8")
+            token.chmod(0o600)
+            link = root / "linked.env"
+            link.symlink_to(token.name)
+            writable = root / "writable.env"
+            writable.write_bytes(token.read_bytes())
+            writable.chmod(0o660)
+            for path in (link, writable):
+                agent = Agent(self.client, replace(self.agent.config, bundle_root=str(root),
+                    token_env_file=str(path), status_url="http://127.0.0.1:19099"))
+                with (
+                    self.subTest(path=path.name),
+                    patch.object(agent, "current"),
+                    patch.object(agent, "verified_bundle") as verified,
+                    patch("serving_runtime.operations.agent.build_opener") as opener,
+                ):
+                    verified.return_value.role_paths.return_value = {"gateway_policy": str(policy)}
+                    opener.side_effect = AssertionError("inference must not be dispatched")
+                    with self.assertRaises(Rejected) as error:
+                        agent.sync_gateway(inference=True)
+                    self.assertEqual(str(error.exception), "VALIDATION_FAILED")
+                    opener.assert_not_called()
+
+    def test_sync_inference_accepts_private_token_env(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "current").symlink_to("verified-bundle")
+            policy = root / "policy.json"
+            policy.write_text(json.dumps({"allowed_models": ["fixture-model"]}), encoding="utf-8")
+            path = root / "token.env"
+            path.write_text("RUNTIME_INFERENCE_TOKEN=fixture-inference\n", encoding="utf-8")
+            path.chmod(0o600)
+            agent = Agent(self.client, replace(self.agent.config, bundle_root=str(root),
+                token_env_file=str(path), status_url="http://127.0.0.1:19099"))
+            with (
+                patch.object(agent, "current"),
+                patch.object(agent, "verified_bundle") as verified,
+                patch("serving_runtime.operations.agent.build_opener") as opener,
+            ):
+                verified.return_value.role_paths.return_value = {"gateway_policy": str(policy)}
+                open_request = opener.return_value.open
+                open_request.return_value.__enter__.return_value.read.return_value = b'{"choices":[{}]}'
+                agent.sync_gateway(inference=True)
+                request = open_request.call_args.args[0]
+                self.assertEqual(request.get_header("Authorization"), "Bearer fixture-inference")
+
     def test_readiness_excludes_policies_without_switchable_mode_or_method(self):
         self.agent = Agent(self.client, replace(self.agent.config, namespace=self.intent.namespace))
         policy = {
@@ -234,32 +287,25 @@ class AgentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PlatformClient("http://platform.invalid", str(path))
 
-    def test_enforce_confirmation_uses_actual_policy_actions(self):
-        state = {**self.before, "policy_id": "7", "mode": "monitor", "spec_sha256": "a" * 64}
-        op = operation()
-        op.update(
-            kind="tetragon.mode",
-            expected=state,
-            approval_required=True,
-            approvals=[{"token_id": "approver-01", "role": "approver"}],
-        )
-        op["payload"] = {"policy_name": "runtime-tg-secret-01", "mode": "enforce"}
-        ready = {"checks": {"all": True}, "expected": {k: state[k] for k in ("policy_id", "mode", "spec_sha256")}}
-        for method, contains in (("lsm_file_open", False), ("override_syscall", False), ("override_syscall", True)):
-            with (
-                self.subTest(method=method, contains=contains),
-                patch.object(self.agent, "mode_state", return_value=state),
-                patch.object(self.agent, "live_safety", return_value={}),
-                patch(
-                    "serving_runtime.operations.agent.evaluate",
-                    return_value={**ready, "method": method, "contains_sigkill": contains},
-                ),
-            ):
-                if contains:
-                    with self.assertRaisesRegex(Rejected, "SAFETY_REJECTED"):
-                        self.agent.validate(op, self.before, self.intent)
-                else:
-                    self.assertEqual(self.agent.validate(op, self.before, self.intent), state)
+    def test_approved_enforce_cannot_reach_the_tetragon_client(self):
+        agent = Agent(self.client, replace(self.agent.config, execute=True))
+        op = operation("tetragon.mode")
+        op.update(approval_required=True, approvals=[{"token_id": "approver-01", "role": "approver"}])
+        op["payload"] = {
+            "policy_name": "runtime-tg-secret-01",
+            "mode": "enforce",
+            "confirmation": "ENGINE_RESTART",
+        }
+        with (
+            patch.object(agent, "current", return_value=(self.before, self.intent)),
+            patch.object(agent, "tool") as tool,
+            patch.object(agent, "live_safety") as probes,
+        ):
+            report = agent.process(op)
+        self.assertEqual((report["state"], report["code"]), ("failed", "SAFETY_REJECTED"))
+        self.assertEqual(report["reason_code"], "TETRAGON_OBSERVATION_ONLY")
+        tool.assert_not_called()
+        probes.assert_not_called()
 
     def test_platform_ca_replaces_default_roots_and_keeps_verification(self):
         ca = Path(__file__).parent / "fixtures" / "platform-test-ca.pem"
@@ -467,7 +513,6 @@ class CurrentGatewayTest(unittest.TestCase):
             patch.object(agent, "verified_bundle", return_value=self.bundle),
             patch.object(agent, "check_target"),
             patch.object(agent, "execute_bundle"),
-            patch("serving_runtime.operations.bundle_tools.apply_bundle"),
         ):
             report = agent.process(operation())
         self.assertEqual(
@@ -731,6 +776,48 @@ class TransportFailureTest(unittest.TestCase):
             self.assertEqual(helper.switch_mode.call_count, 1)
 
 
+class GuardedBundleAgentTest(unittest.TestCase):
+    def test_apply_and_switch_use_same_guard_for_preview_and_execution(self):
+        for kind in ("bundle.apply", "bundle.switch"):
+            with self.subTest(kind=kind):
+                op = operation(kind)
+                op["approvals"] = [{"role": "approver", "token_id": "another-person"}]
+                op["payload"].update(archive_sha256="a" * 64, bundle_sha256="b" * 64)
+                client = Mock()
+                cfg = Config(
+                    "server-01", "/fixed-root", "test", "test", execute=True,
+                    deployment_guard="/fixed/guard.json", token_env_file="/fixed/tokens.env",
+                )
+                agent = Agent(client, cfg)
+                old = op["expected"]
+                new = {**old, "bundle_id": "previous"}
+                with (
+                    patch.object(agent, "current", side_effect=[(old, None)] * 3 + [(new, None)]),
+                    patch.object(agent, "unpack", return_value=Path("/source")),
+                    patch.object(agent, "verified_bundle", return_value=Mock(sha256="b" * 64)),
+                    patch.object(agent, "check_target"),
+                    patch("serving_runtime.operations.bundle_tools.deploy_bundle") as deploy,
+                ):
+                    report = agent.process(op)
+                self.assertEqual(report["state"], "succeeded")
+                self.assertEqual(deploy.call_count, 2)
+                self.assertEqual([c.kwargs["dry_run"] for c in deploy.call_args_list], [True, False])
+                for call in deploy.call_args_list:
+                    self.assertEqual(call.kwargs["deployment_guard_path"], "/fixed/guard.json")
+                    self.assertEqual(call.kwargs["expected_current"], "old")
+
+    def test_unconfigured_guard_has_no_legacy_fallback(self):
+        agent = Agent(Mock(), Config("server-01", "/fixed-root", "test", "test"))
+        with (
+            patch("serving_runtime.operations.bundle_tools.apply_bundle") as old_apply,
+            patch("serving_runtime.operations.agent.subprocess.run") as subprocess_run,
+        ):
+            with self.assertRaisesRegex(Rejected, "VALIDATION_FAILED"):
+                agent.execute_bundle(None, "previous", "old")
+        old_apply.assert_not_called()
+        subprocess_run.assert_not_called()
+
+
 class PrivilegedApplyTest(unittest.TestCase):
     def test_privileged_restore_is_reverified_and_output_bounded(self):
         from serving_runtime.operations.agent import RestoreReported
@@ -738,14 +825,27 @@ class PrivilegedApplyTest(unittest.TestCase):
         from serving_runtime.cli import main
         from contextlib import redirect_stdout
 
-        agent = Agent(Mock(), Config("server-01", "/fixed-root", "test", "test", execute=True, sudo_bundle_apply=True))
+        agent = Agent(
+            Mock(), Config("server-01", "/fixed-root", "test", "test", execute=True, sudo_bundle_apply=True,
+                           deployment_guard="/fixed/guard.json", token_env_file="/fixed/viewer.env",
+                           deployment_token_env_file="/fixed/tokens.env"),
+        )
         process = Mock(returncode=1, stdout='{"state":"rolled_back","code":"ROLLED_BACK"}')
         with patch("serving_runtime.operations.agent.subprocess.run", return_value=process) as run:
             with self.assertRaises(RestoreReported):
-                agent.execute_bundle(None, "previous")
+                agent.execute_bundle(None, "previous", "current")
         command = run.call_args.args[0]
         self.assertIn("--operation-result", command)
         self.assertEqual(command[:2], ["sudo", "-n"])
+        self.assertEqual(command[6:8], ["bundle", "deploy"])
+        self.assertEqual(command[command.index("--deployment-guard") + 1], "/fixed/guard.json")
+        self.assertEqual(command[command.index("--expected-current") + 1], "current")
+        self.assertEqual(command[command.index("--token-env-file") + 1], "/fixed/tokens.env")
+        self.assertNotIn("/fixed/viewer.env", command)
+        accepted = Mock(returncode=0, stdout='{"state":"succeeded","code":"OK"}')
+        with patch("serving_runtime.operations.agent.subprocess.run", return_value=accepted) as run:
+            agent.execute_bundle(None, "previous", "current", dry_run=True)
+        self.assertEqual(run.call_args.args[0][-1], "--dry-run")
         output = io.StringIO()
         with (
             patch(

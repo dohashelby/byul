@@ -1,4 +1,4 @@
-"""D3 protocol fixtures: fake Gateway, viewer and platform HTTP only."""
+"""D3 protocol fixtures: fake Gateway, exporter and platform HTTP only."""
 
 import json
 from urllib.parse import urlsplit
@@ -39,7 +39,7 @@ def fake_matrix(monkeypatch, *, target=None, fault=None, profile=None, configure
                 },
             )
         if method == "GET" and path.startswith("/api/"):
-            rid = path.rsplit("/", 1)[-1]
+            rid = path.removesuffix("/evidence").rsplit("/", 1)[-1]
             if path == "/api/route-rejections":
                 rid = state["last_id"]
             entry = state["rows"][rid]
@@ -61,8 +61,9 @@ def fake_matrix(monkeypatch, *, target=None, fault=None, profile=None, configure
                     if broken and "platform_leak" in faults:
                         value["unexpected"] = state["marker"]
                     if broken and "platform_mismatch" in faults:
-                        value = {"detail": {**final, "auth": {"principal_id": "other"}}}
+                        value = {"detail": {**final, "run_id": "different-run"}}
                 else:
+                    assert path.endswith("/evidence") and kwargs.get("token") == "exporter"
                     value = {"gateway_records": [{**final, "phase": phase} for phase in ("started", "final")]}
             if broken and "journal_leak" in faults and not path.startswith("/api/runtime/"):
                 value["unexpected"] = state["marker"]
@@ -116,7 +117,7 @@ def fake_matrix(monkeypatch, *, target=None, fault=None, profile=None, configure
     monkeypatch.setattr(checks, "request", request)
     monkeypatch.setattr(checks, "concurrent_precondition", lambda *args, **kwargs: (True, {}))
     result = checks.request_matrix(
-        "http://gateway", "http://platform" if platform else None, "test-model", "inference", "viewer", timeout=0.1
+        "http://gateway", "http://platform" if platform else None, "test-model", "inference", "viewer", timeout=0.1, exporter="exporter"
     )
     return {case["id"]: case for case in result["cases"]}, state
 

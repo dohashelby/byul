@@ -1,0 +1,4 @@
+{"request_id":"A","phase":"started","recorded_at":"2026-12-02T08:00:09Z"}
+{"request_id":"B","phase":"started","recorded_at":"2026-12-02T08:00:10Z"}
+{"request_id":"A","upstream_request_id":"chatcmpl-A","phase":"final","recorded_at":"2026-12-02T08:00:13Z"}
+{"request_id":"B","upstream_request_id":"chatcmpl-B","phase":"final","recorded_at":"2026-12-02T08:00:14Z"}

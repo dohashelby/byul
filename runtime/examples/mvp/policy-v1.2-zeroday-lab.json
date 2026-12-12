@@ -13,6 +13,7 @@
   "valid_until": "2027-01-01T00:00:00+00:00",
   "approval_ref": "LAB-ZERODAY-TEST-ONLY",
   "max_context_tokens": 2048,
+  "cache_isolation": "off",
   "profile": "zeroday-lab",
   "max_n": 1,
   "extra_fields": {

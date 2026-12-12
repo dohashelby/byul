@@ -1,0 +1,21 @@
+{
+  "namespace": "byul-serving",
+  "gateway_image": "registry.example/byul/gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "node_selector": {"byul.example.com.node-restriction.kubernetes.io/gateway-journal": "primary"},
+  "engine": {
+    "kind": "vllm",
+    "base_url": "http://serving-engine.byul-serving.svc.cluster.local:8000",
+    "model_map": {"approved-model": "approved-model"}
+  },
+  "tls_secret": "serving-gateway-inference-tls",
+  "auth_secret": "serving-gateway-auth",
+  "client_namespace": "byul-customer-apps",
+  "client_labels": {"byul-access": "inference"},
+  "bundle_root": "/srv/byul/customer/bundles",
+  "journal": {"host_path": "/srv/byul/customer/journals"},
+  "observation_host_path": "/srv/byul/customer/observation",
+  "observation_scope": {"environment": "customer-e1", "run_id": "customer-e1-rehearsal-01"},
+  "kube_context": "customer-cluster",
+  "direct_engine_pod_port": null,
+  "capacity": {}
+}

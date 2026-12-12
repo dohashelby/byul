@@ -44,6 +44,11 @@ UNITS = tuple(
 AGENT_UNIT = "serving-runtime-agent.service"
 AGENT_UNIT_FILE = Path("/etc/systemd/system") / AGENT_UNIT
 AUTO_UNITS = tuple(unit for unit in UNITS if unit != AGENT_UNIT)
+GPU_UNIT = "serving-runtime-gpu-status.service"
+# Gateway/engine split (docs/plan 09 "목표 배치"): "control" is the CPU node that
+# hosts the Gateway, its records and the API-based collectors; "engine" is the GPU
+# node and keeps only the GPU status collector. "all" is the single-node install.
+ROLES = ("all", "control", "engine")
 COPY = ("src", "tools", "labtools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
@@ -148,7 +153,7 @@ def input_bytes(path, *, private=False):
     return path.read_bytes()
 
 
-def load_config(path):
+def load_config(path, role="all"):
     config = dict(DEFAULTS)
     seen = set()
     for line in input_bytes(path, private=True).decode("utf-8").splitlines():
@@ -159,29 +164,35 @@ def load_config(path):
         require(value == value.strip() and not any(ord(c) < 32 for c in value), "설정 값 형식이 잘못됐습니다.")
         config[key] = value
         seen.add(key)
-    require(all(config.get(key) for key in REQUIRED), "필수 설정이 누락됐습니다.")
+    # An engine node runs no agent and never reads Kubernetes or the platform, so it
+    # needs none of the platform inputs; everything it does use is still validated.
+    required = set() if role == "engine" else REQUIRED
+    require(all(config.get(key) for key in required), "필수 설정이 누락됐습니다.")
     for key in ("CONTEXT", "SERVER_ID", "OBSERVATION_USER"):
-        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", config[key]), "식별자 형식이 잘못됐습니다.")
-    require(
-        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
-    )
+        if config.get(key) or key in required:
+            require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", config[key]), "식별자 형식이 잘못됐습니다.")
+    if config.get("NAMESPACE") or "NAMESPACE" in required:
+        require(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
+        )
     for key in ("GATEWAY_DATA_GID", "OBSERVE_GID"):
         require(re.fullmatch(r"[1-9][0-9]{0,8}", config[key]) and int(config[key]) < 2**31, "그룹 번호가 잘못됐습니다.")
     require(config["GATEWAY_DATA_GID"] != config["OBSERVE_GID"], "공유 그룹은 달라야 합니다.")
-    url = config["PLATFORM_URL"]
-    require(re.fullmatch(r"[A-Za-z0-9:/._-]+", url), "플랫폼 URL 형식이 잘못됐습니다.")
-    parsed = urlsplit(url)
-    require(
-        parsed.hostname
-        and not parsed.username
-        and not parsed.password
-        and (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})),
-        "플랫폼은 HTTPS 또는 loopback HTTP만 허용합니다.",
-    )
-    # Also validate port without exposing ValueError's input value.
-    parsed.port
+    url = config.get("PLATFORM_URL", "")
+    if url or "PLATFORM_URL" in required:
+        require(re.fullmatch(r"[A-Za-z0-9:/._-]+", url), "플랫폼 URL 형식이 잘못됐습니다.")
+        parsed = urlsplit(url)
+        require(
+            parsed.hostname
+            and not parsed.username
+            and not parsed.password
+            and (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})),
+            "플랫폼은 HTTPS 또는 loopback HTTP만 허용합니다.",
+        )
+        # Also validate port without exposing ValueError's input value.
+        parsed.port
     for key in ("AGENT_TOKEN_FILE", "VIEWER_ENV_FILE", "KUBECONFIG_FILE", "PLATFORM_CA_FILE"):
-        if config[key]:
+        if config.get(key):
             require(re.fullmatch(r"/[A-Za-z0-9_./+-]+", config[key]), "입력 경로 형식이 잘못됐습니다.")
             input_bytes(config[key], private=key in {"AGENT_TOKEN_FILE", "VIEWER_ENV_FILE"})
     cache = [config[key] for key in ("CACHE_SETTINGS_FILE", "CACHE_SETTINGS_SHA256", "CACHE_KUBECONFIG_FILE")]
@@ -198,18 +209,32 @@ def load_config(path):
     return config
 
 
-def selected_units(config):
-    return UNITS + (("byul-cache-observer.service",) if config["CACHE_SETTINGS_FILE"] else ())
+def role_units(role="all"):
+    if role == "engine":
+        return (GPU_UNIT,)
+    if role == "control":
+        return tuple(unit for unit in UNITS if unit != GPU_UNIT)
+    return UNITS
 
 
-def render(config, execute=False):
+def auto_units(role="all"):
+    return tuple(unit for unit in role_units(role) if unit != AGENT_UNIT)
+
+
+def selected_units(config, role="all"):
+    cache = role != "engine" and config["CACHE_SETTINGS_FILE"]
+    return role_units(role) + (("byul-cache-observer.service",) if cache else ())
+
+
+def render(config, execute=False, role="all"):
     """Return artifacts in memory; never echo rendered configuration."""
     result = {}
-    for name in UNITS:
+    for name in role_units(role):
         text = (SOURCE / "deploy/agent" / name).read_text()
-        text = text.replace("lab-context", config["CONTEXT"])
-        text = text.replace("--namespace serving", "--namespace " + config["NAMESPACE"])
-        text = text.replace("--server server-01", "--server " + config["SERVER_ID"])
+        if role != "engine":
+            text = text.replace("lab-context", config["CONTEXT"])
+            text = text.replace("--namespace serving", "--namespace " + config["NAMESPACE"])
+            text = text.replace("--server server-01", "--server " + config["SERVER_ID"])
         text = re.sub(
             r"^SupplementaryGroups=.*$",
             "SupplementaryGroups=" + config["GATEWAY_DATA_GID"] + " " + config["OBSERVE_GID"],
@@ -224,6 +249,8 @@ def render(config, execute=False):
                     " --sudo-bundle-apply", " --ca-file /etc/serving-runtime/platform-ca.pem --sudo-bundle-apply"
                 )
         result[name] = text.encode()
+    if role == "engine":
+        return result
     if config["CACHE_SETTINGS_FILE"]:
         text = (SOURCE / "deploy/byul-cache-observer.service").read_text()
         text = text.replace("Group=10000", "Group=" + config["GATEWAY_DATA_GID"])
@@ -459,16 +486,23 @@ def bpf_plan(enable):
 
 
 def preflight(config, args):
-    with checking("4", "SUDOERS_CONFLICTS"):
-        check_sudoers_conflicts()
+    role = getattr(args, "role", "all")
+    engine = role == "engine"
+    if not engine:
+        with checking("4", "SUDOERS_CONFLICTS"):
+            check_sudoers_conflicts()
     require(sys.version_info >= (3, 12), "Python 3.12 이상이 필요합니다.")
-    for name in ("systemctl", "systemd-analyze", "visudo", "sudo", "kubectl", "groupadd", "useradd", "usermod"):
+    tools = ("systemctl", "systemd-analyze", "groupadd", "useradd", "usermod")
+    if not engine:
+        tools = ("systemctl", "systemd-analyze", "visudo", "sudo", "kubectl", "groupadd", "useradd", "usermod")
+    for name in tools:
         require(shutil.which(name, path=PATH), "필수 호스트 도구가 없습니다. 설치 문서를 확인하세요.")
-    require(
-        shutil.which("crictl", path=PATH),
-        "crictl이 없습니다. 버전·체크섬·CRI endpoint를 검수해 수동 설치 후 재실행하세요. 자동 다운로드하지 않습니다.",
-        "MISSING_TOOL:crictl",
-    )
+    if not engine:
+        require(
+            shutil.which("crictl", path=PATH),
+            "crictl이 없습니다. 버전·체크섬·CRI endpoint를 검수해 수동 설치 후 재실행하세요. 자동 다운로드하지 않습니다.",
+            "MISSING_TOOL:crictl",
+        )
     for name, key in (("serving-bundles", "GATEWAY_DATA_GID"), ("serving-observe", "OBSERVE_GID")):
         group_check(name, int(config[key]))
     observer = pwd.getpwnam(config["OBSERVATION_USER"])
@@ -482,7 +516,7 @@ def preflight(config, args):
             account.pw_uid != 0 and account.pw_gid != 0 and grp.getgrgid(account.pw_gid).gr_name == "runtime-agent",
             "기존 runtime-agent 계정을 검수해야 합니다.",
         )
-    for target in (
+    targets = (
         DEST,
         ETC,
         Path("/etc/systemd/system"),
@@ -491,10 +525,13 @@ def preflight(config, args):
         OBSERVATION.parent,
         DATA.parent,
         Path("/srv/serving/bundles"),
-    ):
+    )
+    if engine:
+        targets = (DEST, Path("/etc/systemd/system"), OBSERVATION.parent)
+    for target in targets:
         # STATE may already be owned by runtime-agent; validate its parent only.
         secure_target(target.parent if target == STATE else target)
-    for target in (STATE, OBSERVATION, DATA):
+    for target in (OBSERVATION,) if engine else (STATE, OBSERVATION, DATA):
         plain_path(target)
     for name in COPY:
         source = SOURCE / name
@@ -508,6 +545,10 @@ def preflight(config, args):
         import ssl
 
         ssl.create_default_context(cafile=config["PLATFORM_CA_FILE"])
+    if engine:
+        # The engine node only runs the GPU status collector. Its Tetragon agent and BPF
+        # LSM were set up earlier and are not changed by this role.
+        return None
     grub = bpf_plan(args.enable_bpf_lsm)
     if grub is not None:
         secure_target(GRUB)
@@ -613,7 +654,19 @@ def install_code():
     )
 
 
-def install_files(config, account, artifacts):
+def install_files(config, account, artifacts, role="all"):
+    if role == "engine":
+        # Unit files only: no platform credentials, kubeconfig or sudo rules on this node.
+        with tempfile.TemporaryDirectory(prefix="byul-install-") as temporary:
+            temporary = Path(temporary)
+            with checking("5", "SYSTEMD_VALIDATE"):
+                for name in selected_units(config, role):
+                    write_file(temporary / name, artifacts[name])
+                run(["systemd-analyze", "verify", *[temporary / name for name in selected_units(config, role)]])
+                for name in selected_units(config, role):
+                    write_file(Path("/etc/systemd/system") / name, artifacts[name])
+                run(["systemctl", "daemon-reload"])
+        return
     with checking("3", "CONFIG_FILES"):
         directory(ETC, mode=0o750, gid=account.pw_gid)
         for key, name, uid, mode in (
@@ -650,12 +703,56 @@ def install_files(config, account, artifacts):
             run(["visudo", "-c"], reject_stderr=True)
         with checking("5", "SYSTEMD_VALIDATE"):
             # Verify rendered units before replacing the installed units.
-            for name in selected_units(config):
+            for name in selected_units(config, role):
                 write_file(temporary / name, artifacts[name])
-            run(["systemd-analyze", "verify", *[temporary / name for name in selected_units(config)]])
-            for name in selected_units(config):
+            run(["systemd-analyze", "verify", *[temporary / name for name in selected_units(config, role)]])
+            for name in selected_units(config, role):
                 write_file(Path("/etc/systemd/system") / name, artifacts[name])
             run(["systemctl", "daemon-reload"])
+
+
+def prepare_engine_folders(config, account):
+    """Engine node: writer-owned folders readable by the agent observation group."""
+    observer = pwd.getpwnam(config["OBSERVATION_USER"])
+    directory(OBSERVATION, observer.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "engine-audit", 10000, int(config["OBSERVE_GID"]), 0o2750)
+    directory(Path("/srv/serving/runtime/management-access"), 10000, int(config["OBSERVE_GID"]), 0o2750)
+    run(["sudo", "-u", "runtime-agent", "--", "test", "-r", OBSERVATION])
+    print("6–7/9 엔진 노드 관측 폴더(gpu-status) 준비 완료")
+
+
+def prepare_shared_folders(config, account):
+    directory(STATE, account.pw_uid, account.pw_gid, 0o750)
+    directory(STATE / "evidence", account.pw_uid, account.pw_gid, 0o750)
+    directory(Path("/srv/serving/bundles"), 0, int(config["GATEWAY_DATA_GID"]), 0o2750)
+    directory(OBSERVATION, pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    # Give the status writer its own directory; the shared parent stays go-w.
+    directory(OBSERVATION / "tetragon-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    # Optional engine-log receipt collector output (service not enabled by default).
+    directory(OBSERVATION / "engine-receipts", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
+    directory(
+        OBSERVATION / "lab-reports",
+        pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid,
+        int(config["OBSERVE_GID"]),
+        0o2750,
+    )
+    # Only an administrator publishes reviewed inputs. Never seed approvals,
+    # including an empty revocation list, from the server's current state.
+    with checking("6–7", "VERIFICATION_PERMISSIONS"):
+        directory(VERIFICATION, 0, int(config["OBSERVE_GID"]), 0o2750)
+        directory(VERIFICATION / "approved", 0, int(config["GATEWAY_DATA_GID"]), 0o2750)
+        directory(
+            VERIFICATION / "candidates",
+            pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid,
+            int(config["OBSERVE_GID"]),
+            0o2750,
+        )
+    # The Gateway UID is 10000, independently of its configured data GID.
+    directory(DATA, 10000, int(config["GATEWAY_DATA_GID"]), 0o750)
+    for path in (ETC / "kubeconfig", ETC / "viewer.env", OBSERVATION, DATA):
+        run(["sudo", "-u", "runtime-agent", "--", "test", "-r", path])
 
 
 def capture_baseline(config, capture):
@@ -706,12 +803,15 @@ def capture_baseline(config, capture):
     run(["sudo", "-u", "runtime-agent", "--", "test", "-r", BASELINE])
 
 
-def summary():
+def summary(role="all"):
     healthy = True
-    for name in AUTO_UNITS:
+    for name in auto_units(role):
         running = active(name)
         print(name + (": active" if running else ": inactive"))
         healthy &= running
+    if role == "engine":
+        require(healthy, "서비스 활성 확인 실패. 로그는 비밀값을 가리고 별도 검수하세요.")
+        return
     print(AGENT_UNIT + (": active" if active(AGENT_UNIT) else ": inactive (수동 시작 대상)"))
     try:
         value = json.loads((STATE / "tetragon-state.json").read_bytes())
@@ -741,26 +841,30 @@ def install_lock():
 
 
 def install(config, args, artifacts, grub):
+    role = getattr(args, "role", "all")
+    engine = role == "engine"
     with checking("0", "INSTALL_LOCK"), install_lock():
-        with checking("4", "SUDOERS_CONFLICTS"):
-            check_sudoers_conflicts()
+        if not engine:
+            with checking("4", "SUDOERS_CONFLICTS"):
+                check_sudoers_conflicts()
         with checking("0", "SERVICES_STOP"):
-            # Remove an old boot enablement before any partial install or
-            # reboot-required return can leave an executable agent behind.
-            if AGENT_UNIT_FILE.exists() or AGENT_UNIT_FILE.is_symlink():
-                run(["systemctl", "disable", AGENT_UNIT])
-            # Stop before changing code, credentials or baseline; failures leave services stopped.
-            # Retire the superseded LAB writer before the canonical unit can start.
-            legacy = "byul-tetragon-status.service"
-            legacy_path = Path("/etc/systemd/system") / legacy
-            if legacy_path.exists() or legacy_path.is_symlink() or active(legacy):
-                run(["systemctl", "disable", "--now", legacy])
-                require(not active(legacy), "중복 Tetragon 상태 writer 중지 실패.")
-            cache_unit = "byul-cache-observer.service"
-            if not config["CACHE_SETTINGS_FILE"] and (Path("/etc/systemd/system") / cache_unit).exists():
-                run(["systemctl", "disable", "--now", cache_unit])
-                require(not active(cache_unit), "선택 해제한 캐시 관측 서비스 중지 실패.")
-            for unit in reversed(selected_units(config)):
+            if not engine:
+                # Remove an old boot enablement before any partial install or
+                # reboot-required return can leave an executable agent behind.
+                if AGENT_UNIT_FILE.exists() or AGENT_UNIT_FILE.is_symlink():
+                    run(["systemctl", "disable", AGENT_UNIT])
+                # Stop before changing code, credentials or baseline; failures leave services stopped.
+                # Retire the superseded LAB writer before the canonical unit can start.
+                legacy = "byul-tetragon-status.service"
+                legacy_path = Path("/etc/systemd/system") / legacy
+                if legacy_path.exists() or legacy_path.is_symlink() or active(legacy):
+                    run(["systemctl", "disable", "--now", legacy])
+                    require(not active(legacy), "중복 Tetragon 상태 writer 중지 실패.")
+                cache_unit = "byul-cache-observer.service"
+                if not config["CACHE_SETTINGS_FILE"] and (Path("/etc/systemd/system") / cache_unit).exists():
+                    run(["systemctl", "disable", "--now", cache_unit])
+                    require(not active(cache_unit), "선택 해제한 캐시 관측 서비스 중지 실패.")
+            for unit in reversed(selected_units(config, role)):
                 if active(unit):
                     run(["systemctl", "stop", unit])
                 require(not active(unit), "서비스 중지 검증 실패.")
@@ -771,42 +875,21 @@ def install(config, args, artifacts, grub):
             install_code()
             print("2/9 root 소유 코드·venv·.pth 검증 완료")
         with checking("3–5", "INSTALL_FILES"):
-            install_files(config, account, artifacts)
-        print("3–5/9 설정·sudoers·systemd 검증 완료")
+            if role == "all":
+                install_files(config, account, artifacts)
+            else:
+                install_files(config, account, artifacts, role=role)
+        print("3–5/9 " + ("systemd" if engine else "설정·sudoers·systemd") + " 검증 완료")
         with checking("6–7", "SHARED_PERMISSIONS"):
-            directory(STATE, account.pw_uid, account.pw_gid, 0o750)
-            directory(STATE / "evidence", account.pw_uid, account.pw_gid, 0o750)
-            directory(Path("/srv/serving/bundles"), 0, int(config["GATEWAY_DATA_GID"]), 0o2750)
-            directory(OBSERVATION, pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-            # Give the status writer its own directory; the shared parent stays go-w.
-            directory(OBSERVATION / "tetragon-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-            directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-            # Optional engine-log receipt collector output (service not enabled by default).
-            directory(OBSERVATION / "engine-receipts", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-            directory(
-                OBSERVATION / "lab-reports",
-                pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid,
-                int(config["OBSERVE_GID"]),
-                0o2750,
-            )
-            # Only an administrator publishes reviewed inputs. Never seed approvals,
-            # including an empty revocation list, from the server's current state.
-            with checking("6–7", "VERIFICATION_PERMISSIONS"):
-                directory(VERIFICATION, 0, int(config["OBSERVE_GID"]), 0o2750)
-                directory(VERIFICATION / "approved", 0, int(config["GATEWAY_DATA_GID"]), 0o2750)
-                directory(
-                    VERIFICATION / "candidates",
-                    pwd.getpwnam(config["OBSERVATION_USER"]).pw_uid,
-                    int(config["OBSERVE_GID"]),
-                    0o2750,
-                )
-            # The Gateway UID is 10000, independently of its configured data GID.
-            directory(DATA, 10000, int(config["GATEWAY_DATA_GID"]), 0o750)
-            for path in (ETC / "kubeconfig", ETC / "viewer.env", OBSERVATION, DATA):
-                run(["sudo", "-u", "runtime-agent", "--", "test", "-r", path])
-            print("6–7/9 공유 폴더·읽기 권한·crictl 확인 완료")
+            if engine:
+                prepare_engine_folders(config, account)
+            else:
+                prepare_shared_folders(config, account)
+                print("6–7/9 공유 폴더·읽기 권한·crictl 확인 완료")
         with checking("8", "BPF_LSM"):
-            if grub is not None:
+            if engine:
+                print("8/9 엔진 노드 역할: BPF LSM·Tetragon 설정은 이 설치기가 바꾸지 않음")
+            elif grub is not None:
                 directory(GRUB.parent)
                 write_file(GRUB, grub)
                 run(["update-grub"])
@@ -815,21 +898,24 @@ def install(config, args, artifacts, grub):
                 return 2
             print("8/9 활성 BPF LSM 확인 완료")
         with checking("9", "BASELINE_SERVICES"):
-            capture_baseline(config, args.capture_baseline)
-            for unit in selected_units(config):
+            if not engine:
+                capture_baseline(config, args.capture_baseline)
+            for unit in selected_units(config, role):
                 if unit == AGENT_UNIT:
                     continue
                 run(["systemctl", "enable", unit])
                 run(["systemctl", "is-enabled", "--quiet", unit])
                 run(["systemctl", "start", unit])
                 require(active(unit), "서비스 시작 검증 실패.")
-            # Leave the agent stopped and not enabled at boot, whatever its mode.
-            run(["systemctl", "disable", AGENT_UNIT])
-            require(not active(AGENT_UNIT), "에이전트 중지 상태 검증 실패.")
+            if not engine:
+                # Leave the agent stopped and not enabled at boot, whatever its mode.
+                run(["systemctl", "disable", AGENT_UNIT])
+                require(not active(AGENT_UNIT), "에이전트 중지 상태 검증 실패.")
             print("9/9 수집 서비스 enable/start 완료; active는 운영 준비 완료 판정이 아닙니다.")
-            print("에이전트는 켜지 않았습니다(사람이 직접 시작: sudo systemctl enable --now " + AGENT_UNIT + ").")
+            if not engine:
+                print("에이전트는 켜지 않았습니다(사람이 직접 시작: sudo systemctl enable --now " + AGENT_UNIT + ").")
             time.sleep(6)
-            summary()
+            summary(role)
     return 0
 
 
@@ -843,15 +929,24 @@ def main(argv=None):
         help="설치될 agent만 실제 운영 실행 모드로 설정(설치기는 agent를 시작하지 않음)",
     )
     parser.add_argument("--enable-bpf-lsm", action="store_true", help="필요할 때만 GRUB 설정; 자동 재부팅 없음")
+    parser.add_argument(
+        "--role",
+        choices=ROLES,
+        default="all",
+        help="all(기본, 한 노드 전체) | control(Gateway·기록·API 수집 노드) | engine(GPU 노드: GPU 상태 수집만)",
+    )
     parser.add_argument("--capture-baseline", action="store_true", help="검수된 monitor 정책의 최초 baseline만 캡처")
     args = parser.parse_args(argv)
     try:
         with checking("0", "CONFIG_INPUT"):
-            config = load_config(args.config)
+            config = load_config(args.config, args.role)
         with checking("0", "RENDER"):
-            artifacts = render(config, args.execute)
+            artifacts = render(config, args.execute) if args.role == "all" else render(config, args.execute, args.role)
         print("설정·치환 검사 완료(값 비노출); agent 모드: " + ("execute" if args.execute else "dry-run"))
-        print("사용자 서비스: 별도 사용자 설치 필요 — deploy/install/README.md 참조")
+        if args.role == "engine":
+            print("엔진 노드: GPU 상태 수집(gpu-status)만 설치합니다. 나머지 수집은 통제 노드가 API 서버로 합니다.")
+        else:
+            print("사용자 서비스: 별도 사용자 설치 필요 — deploy/install/README.md 참조")
         with checking("0", "PREFLIGHT"):
             grub = preflight(config, args)
         if args.dry_run:

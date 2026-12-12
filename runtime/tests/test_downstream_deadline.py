@@ -1,5 +1,6 @@
 """Real socketpair slow readers; upstream transport is a controlled fixture."""
 
+from contextlib import closing
 import json
 import socket
 import time
@@ -16,6 +17,7 @@ from serving_runtime.gateway.relay import Relay
 from serving_runtime.gateway.request_flow import RequestFlow, ConcurrencyLimiter
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.response_timeout import write_response_before
+from serving_runtime.gateway.stream_liveness import ChatStreamLiveness
 from serving_runtime.gateway.validator import validate_request
 from test_mvp_request_boundaries import BackendResponse, BackendConnection, POLICY, body, RequestIO
 
@@ -74,6 +76,21 @@ def test_blocked_downstream_stream_is_interrupted_and_preserves_started(route, s
     finally:
         sender.close()
         receiver.close()
+
+
+def test_failed_liveness_write_shuts_down_the_upstream_transport():
+    downstream, client = socket.socketpair()
+    upstream, engine = socket.socketpair()
+    client.close()
+    with closing(downstream), closing(upstream), closing(engine):
+        probe = ChatStreamLiveness(downstream.sendall, downstream, upstream, 0.1, lambda: False)
+        probe.start()
+        try:
+            engine.settimeout(1)
+            assert engine.recv(1) == b""
+            assert isinstance(probe.error, (BrokenPipeError, ConnectionResetError))
+        finally:
+            probe.close()
 
 
 class _BufferedWriteClock:

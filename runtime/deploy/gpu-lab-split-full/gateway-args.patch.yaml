@@ -1,0 +1,20 @@
+# JSON patch (RFC 6902) appending the inputs the minimum path removed. The values
+# include the engine audit directory and the inputs relayed to the control node. The guard fails the render if the container
+# is not the gateway.
+- op: test
+  path: /spec/template/spec/containers/0/name
+  value: gateway
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --target-pod-route-port}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: "8000"}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --asset-manifest}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: /etc/serving/verification/asset-manifest.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --asset-report}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: /srv/serving/runtime/asset-report/asset-report.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --observation-feed}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: management_listener=/srv/serving/runtime/management-access/access.jsonl}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --observation-heartbeat}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: management_listener=/srv/serving/runtime/management-access/heartbeat.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --gpu-state}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: /srv/serving/observation/gpu-status/gpu-state.json}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: --engine-audit-dir}
+- {op: add, path: /spec/template/spec/containers/0/args/-, value: /srv/serving/observation/engine-audit}

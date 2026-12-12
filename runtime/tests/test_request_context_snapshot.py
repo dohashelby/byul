@@ -51,6 +51,22 @@ def test_final_keeps_admitted_policy_target_and_bundle(tmp_path):
     assert record(records)["policy"]["sha256"] == "changed"
 
 
+def test_admitted_stale_target_marks_frozen_request_record(tmp_path):
+    policy = load_policy(POLICY)
+    observed = "2026-12-03T00:00:00+00:00"
+    target = {"target_snapshot_stale": True, "target_snapshot_last_confirmed_at": observed, "last_confirmed_at": observed}
+    records = RequestRecords(tmp_path, "session", lambda: policy, "vllm", target_context=lambda: target)
+    records.clear_context("/v1/chat/completions")
+    records.bind_context(policy)
+    assert record(records)["target_snapshot_stale"] is False
+    records.mark_target_admitted()
+    target["last_confirmed_at"] = "changed"
+    final = record(records)
+    assert final["target_snapshot_stale"] is True
+    assert final["target_snapshot_last_confirmed_at"] == observed
+    assert final["target"]["last_confirmed_at"] == observed
+
+
 def test_simultaneous_requests_keep_distinct_policy_snapshots(tmp_path):
     policy = load_policy(POLICY)
     barrier = threading.Barrier(2)

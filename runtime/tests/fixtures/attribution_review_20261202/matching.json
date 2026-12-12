@@ -1,0 +1,27 @@
+{
+  "event": {
+    "event_type": "process_exec",
+    "kind": "process_exec",
+    "observed_at": "2026-12-02T08:00:11Z",
+    "process": {"pid": 100, "tid": 101, "binary": "/usr/bin/id", "parent": {"pid": 99}},
+    "identity": {"pod_uid": "pod-u1"}
+  },
+  "candidates": [
+    {"request_id": "A", "upstream_request_id": "chatcmpl-A"},
+    {"request_id": "B", "upstream_request_id": "chatcmpl-B"}
+  ],
+  "sys_audit": {
+    "record_kind": "sys_audit", "audit_event": "subprocess.Popen", "scope": "request", "request_id": "chatcmpl-A",
+    "pid": 99, "tid": 99, "pod_uid": "pod-u1", "wall": "2026-12-02T08:00:11Z", "detail": {"executable": "id"}
+  },
+  "stage_span": {
+    "record_kind": "stage_span", "stage": "tokenize", "request_id": "chatcmpl-B",
+    "pid": 100, "tid": 101, "pod_uid": "pod-u1",
+    "start_wall": "2026-12-02T08:00:10Z", "end_wall": "2026-12-02T08:00:12Z"
+  },
+  "entered_slot": {
+    "record_kind": "sync_stage_slot", "state": "entered", "stage": "tokenize",
+    "request_id": "chatcmpl-A", "pid": 100, "tid": 101, "pod_uid": "pod-u1",
+    "wall": "2026-12-02T08:00:10Z"
+  }
+}

@@ -30,9 +30,9 @@ def intent_document(engine="gpu-lab"):
     return json.loads((ROOT / "runtime/deploy" / engine / "intent.aws-lab.json").read_text())
 
 
-def raw_event(path="/cache/hf/modules/demo.py"):
+def raw_event(path="/cache/hf/modules/demo.py", *, at=AT):
     return {
-        "time": AT.isoformat(),
+        "time": at.isoformat(),
         "process_kprobe": {
             "function_name": "security_file_open",
             "policy_name": "runtime-tg-code-01",
@@ -53,10 +53,10 @@ def raw_event(path="/cache/hf/modules/demo.py"):
     }
 
 
-def phase_policy(tmp_path, phase="inferring", *, basis="engine_signal", collector=None, engine="gpu-lab"):
+def phase_policy(tmp_path, phase="inferring", *, basis="engine_signal", collector=None, engine="gpu-lab", at=AT):
     document = {
         "schema_version": "runtime-phase-timeline/1.0",
-        "entries": [{"phase": phase, "basis": basis, "from": (AT - timedelta(seconds=10)).isoformat(), "until": None}],
+        "entries": [{"phase": phase, "basis": basis, "from": (at - timedelta(seconds=10)).isoformat(), "until": None}],
     }
     if collector is not None:
         document["collector"] = collector
@@ -122,7 +122,11 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
 
     # Exercise the collector's actual spec-based decision, without a cluster.
     def runner(command):
-        items = list(manifests.values()) if "tracingpoliciesnamespaced" in command else []
+        items = (
+            [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]
+            if "nodes" in command else
+            list(manifests.values()) if "tracingpoliciesnamespaced" in command else []
+        )
         return SimpleNamespace(returncode=0, stdout=json.dumps({"items": items}))
 
     index = IdentityCollector(
@@ -132,7 +136,9 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
     code = next(p for p in index["policies"] if p["name"] == "runtime-tg-code-01")
     assert code["kernel_identity"] is True
     assert all(not p["kernel_identity"] for p in index["policies"] if p != code)
-    index["generated_at"] = AT.isoformat()
+    # The collector heartbeat is checked against the wall clock at classification.
+    at = datetime.now(timezone.utc)
+    index["generated_at"] = at.isoformat()
     index["records"] = [
         {
             "node": "node",
@@ -151,7 +157,7 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
             "labels": {"app": "serving-engine"},
         }
     ]
-    raw = raw_event()
+    raw = raw_event(at=at)
     raw["node_name"] = "node"
     event = raw["process_kprobe"]
     event["process"] = {"pid": 42, "flags": "unknown"}
@@ -160,12 +166,29 @@ def test_default_code_policy_identity_index_can_classify_kernel_only_event(tmp_p
         {"label": "runtime_start_ns", "size_arg": "10005000000"},
         {"label": "runtime_pidns", "uint_arg": 123},
     ]
-    result = parse(raw, phase_policy(tmp_path), identity_index=index)
+    collector = {
+        "state": "running", "context": "test", "namespace": "serving-lab",
+        "container_id": "containerd://" + "a" * 64, "pod_name": "serving-engine-demo", "pod_uid": "pod-1",
+        "written_at": at.isoformat(), "last_log_at": at.isoformat(), "log_delivery_lag_seconds": 0,
+    }
+    result = parse(raw, phase_policy(tmp_path, collector=collector, at=at), identity_index=index)
     assert result["identity"]["state"] == "confirmed"
     assert result["identity"]["source"] == "kernel_task_procfs"
     assert result["code_load_verdict"] == "detected"
+    collector["container_id"] = "containerd://" + "b" * 64
+    restarted = parse(raw, phase_policy(tmp_path, collector=collector, at=at), identity_index=index)
+    assert restarted["identity"]["state"] == "confirmed"
+    assert restarted["code_load_verdict"] == "unknown"
+    assert restarted["phase_evidence_trust"] == "unknown"
+    assert restarted["phase_source_error"] == "container_scope_mismatch"
+    collector["container_id"] = "containerd://" + "a" * 64
+    collector["written_at"] = (at - timedelta(seconds=30)).isoformat()
+    stale = parse(raw, phase_policy(tmp_path, collector=collector, at=at), identity_index=index)
+    assert stale["identity"]["state"] == "confirmed"
+    assert stale["code_load_verdict"] == "unknown"
+    assert stale["phase_source_error"] == "stale"
     event.pop("data")
-    assert parse(raw, phase_policy(tmp_path), identity_index=index)["code_load_verdict"] == "unknown"
+    assert parse(raw, phase_policy(tmp_path, at=at), identity_index=index)["code_load_verdict"] == "unknown"
 
 
 @pytest.mark.parametrize("engine", ["gpu-lab", "gpu-lab-sglang"])
@@ -174,7 +197,8 @@ def test_inferring_code_open_maps_to_sup_008_and_contract(tmp_path, engine, suff
     item = parse(raw_event("/cache/hf/modules/demo" + suffix), phase_policy(tmp_path, engine=engine))
     assert item["code_load_verdict"] == "detected"
     assert item["phase"] == ["inferring"] and item["phase_basis"] == ["engine_signal"]
-    assert item["phase_trusted"] == []  # observation signal is not an approval
+    assert item["phase_trusted"] == []
+    assert item["phase_evidence_trust"] == "unverified"
     assert (item["pod_uid"], item["container_name"]) == ("pod-1", "engine")
     event = observation_event(item)
     assert (event["source"], event["category"], event["outcome"], event["phase"]) == (
@@ -190,6 +214,14 @@ def test_inferring_code_open_maps_to_sup_008_and_contract(tmp_path, engine, suff
     assert row["rules"] == ["request_code_selection", "TG-CODE-01", "launch_settings_drift"]
     assert row["sources"] == ["gateway", "tetragon", "target", "revalidation"]
     assert checks_for_record({"rule_id": "TG-CODE-01"}, "gateway") == ["OBS-01"]
+
+
+@pytest.mark.parametrize("basis", ["declared", "test_controller"])
+def test_code_open_retains_trusted_phase_evidence(tmp_path, basis):
+    item = parse(raw_event(), phase_policy(tmp_path, basis=basis))
+    assert item["code_load_verdict"] == "detected"
+    assert item["phase_evidence_trust"] == "trusted"
+    assert observation_event(item)["native"]["record"]["phase_evidence_trust"] == "trusted"
 
 
 @pytest.mark.parametrize(
@@ -246,6 +278,7 @@ def test_phase_collector_gap_stale_and_restart_are_unknown(tmp_path, state, age,
     }
     item = parse(raw_event(), phase_policy(tmp_path, collector=collector))
     assert item["phase"] == ["unknown"] and item["phase_source_error"]
+    assert item["phase_evidence_trust"] == "unknown"
     assert observation_event(item)["outcome"] == "unknown"
 
 
@@ -304,6 +337,7 @@ def test_overlapping_phases_cannot_suppress_detection_as_startup(tmp_path):
     item = parse(raw_event(), policy)
     assert item["phase"] == ["compiling", "inferring"]
     assert item["reason"] == "phase_ambiguous"
+    assert item["phase_evidence_trust"] == "unknown"
     assert observation_event(item)["outcome"] == "unknown"
 
 
@@ -317,6 +351,7 @@ def test_code_rule_cannot_be_configured_to_enforce():
 def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
     policy = phase_policy(tmp_path)
     item = parse(raw_event(), policy)
+    assert item["phase_evidence_trust"] == "unverified"
     for heartbeat in (
         {},
         {"configured": True, "state": "reconnecting"},
@@ -324,6 +359,7 @@ def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
     ):
         event = copy.deepcopy(item)
         apply_collection_evidence(event, heartbeat)
+        assert event["phase_evidence_trust"] == "unknown"
         assert observation_event(event)["outcome"] == "unknown"
     feed_path = tmp_path / "feed.jsonl"
     feed_path.write_text(json.dumps(raw_event()) + "\n")
@@ -333,7 +369,7 @@ def test_collection_gap_is_unavailable_and_feed_keeps_status(tmp_path):
         "kind": "tetragon",
         "feed_path": str(feed_path),
         "started_at": (AT - timedelta(seconds=1)).isoformat(),
-        "updated_at": AT.isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
         "state": "reconnecting",
         "open_gap": {"gap_id": "g1", "opened_at": AT.isoformat()},
         "processes": [{"name": "tetragon", "running": False, "returncode": 1}],

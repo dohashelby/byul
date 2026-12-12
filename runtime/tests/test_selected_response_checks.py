@@ -181,7 +181,7 @@ def test_separation_dispatches_b_only_after_a_collection(monkeypatch):
 def test_buffered_close_uses_real_http_and_current_source(tmp_path):
     from test_selected_request_checks import owned_stack
 
-    with owned_stack(tmp_path) as (url, inference, viewer):
+    with owned_stack(tmp_path) as (url, inference, _, _):
         spec = {
             "url": url + "/v1/chat/completions",
             "headers": {"Authorization": "Bearer " + inference},

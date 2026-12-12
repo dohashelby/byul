@@ -11,10 +11,12 @@ ROOT = prepare_tool.ROOT
 IMAGE = "python@sha256:" + "a" * 64
 
 
-def test_prepared_lab_output_is_byte_identical_with_explicit_scope(tmp_path):
+def test_prepared_output_preserves_unchanged_bytes_and_observation_only_policy(tmp_path):
     import hashlib
 
-    expected = json.loads((Path(__file__).resolve().parent / "data/prepared_lab_sha256.json").read_text())
+    fixtures = Path(__file__).resolve().parent / "data"
+    expected = json.loads((fixtures / "prepared_lab_sha256.json").read_text())
+    expected.update(json.loads((fixtures / "prepared_observation_only_sha256.json").read_text()))
     output = tmp_path / "new"
     intent = ROOT / "deploy/gpu-lab/intent.aws-lab.json"
     prepare_tool.prepare(intent, IMAGE, output, context="byul-aws-lab")

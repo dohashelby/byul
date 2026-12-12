@@ -1,23 +1,30 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { Technical } from "./ui/RuntimeChrome";
+import { ResultBadge, ruleText } from "./ui/eventDisplay";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
+import { useAuth } from "../../api/auth";
 import { Link } from "react-router-dom";
 // 요청 상세 드로어. 삭제된 runtime 대시보드 renderDetail()의 구성을 그대로 옮기고, platform의 증거 목록 탭을 더했다.
 import type { ReactNode } from "react";
+import { ApiError } from "../../api/client";
 import { useRequestDetail } from "../../api/hooks";
 import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
-import { Query, StateView } from "../../components/Misc";
-import { OriginBadge, EnumBadge } from "../../components/Badges";
+
 import { Short, Time } from "../../components/Value";
-import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, GATEWAY_REASON, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
+import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
-import { nativeTermination } from "../../lib/nativeTermination";
+import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
+import { attributionCountsText, attributionReason, candidateLabel } from "../../lib/tetragonAttribution";
 
 type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
 
 function Kv({ rows }: { rows: Row[] }) {
   return (
     <KeyValue
-      items={rows.map(([k, v, o]) => [
+      items={rows.filter(([, v]) => v != null && v !== "" && v !== "–").map(([k, v, o]) => [
         k,
         <span className={o?.mono ? "mono" : undefined} style={o?.problem ? { color: "var(--error)" } : undefined}>
           {v === null || v === undefined || v === "" ? "–" : v}
@@ -54,52 +61,123 @@ export function NativeTerminationDetail({ d }: { d: RuntimeRequestDetail }) {
   </section>;
 }
 
-function Overview({ d }: { d: RuntimeRequestDetail }) {
+function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
+  const termination = d.termination_observation;
+  const attribution = d.tetragon_attribution;
+  const attributionRows: Row[] = attribution
+    ? [["요청 귀속", attribution.state === "candidate" ? `후보 사건 ${attribution.entries.length}건` : "모름"]]
+    : [];
+  if (attribution && (attribution.truncated || attribution.gateway_window !== "read" || attribution.observation_window !== "read")) {
+    attributionRows.push(["조회 범위", "일부 범위만 확인"]);
+  }
+  if (attribution?.reasons?.length) {
+    attributionRows.push(["판정 근거", attribution.reasons.map(attributionReason).join(" · ")]);
+  }
+  if (attribution?.coverage) {
+    for (const [name, item] of [
+      ["Gateway 기록", attribution.coverage.gateway], ["센서 기록", attribution.coverage.observation],
+    ] as const) {
+      const { earliest_at, latest_at } = item.retained_time_range;
+      attributionRows.push([name, [
+        earliest_at && latest_at ? `${formatTime(earliest_at)} ~ ${formatTime(latest_at)}` : undefined,
+        ...item.reasons.map(attributionReason),
+      ].filter(Boolean).join(" · ")]);
+    }
+  }
+  const processState = { verified: "확인", unconfirmed: "미확인" } as const;
+  const cancelDelivery = d.backend_kind === "mock" && d.backend_cancel === "mock_engine_recorded"
+    ? "모의 엔진에서 기록"
+    : d.backend_cancel === "not_applicable" ? "해당 없음" : "미확인";
+  const scheduler = measuredSchedulerTermination(d.request_id, d.native.engine_receipts, d.backend_kind);
+  const connectionState = { observed: "Gateway 관측", not_observed: "관측되지 않음", unknown: "모름" } as const;
+  return <>
+    {(termination || d.backend_kind === "vllm" || d.backend_kind === "sglang" || d.backend_cancel === "mock_engine_recorded") && (
+      <section aria-label="연결 종료와 엔진 관측">
+      <h4 className={rt.h4}>연결 종료와 엔진 관측</h4>
+      <Kv rows={[
+        ["클라이언트 연결 종료", connectionState[termination?.client_disconnect ?? "unknown"]],
+        ["엔진 취소 전달", cancelDelivery],
+        ["스케줄러 작업 종료", scheduler],
+        ["엔진 작업 종료", processState[termination?.engine_termination ?? "unconfirmed"]],
+        ["worker GPU 자원 회수", processState[termination?.worker_gpu_release ?? "unconfirmed"]],
+      ]} />
+    </section>)}
+    {attribution && <section aria-label="Tetragon 요청 귀속">
+      <h4 className={rt.h4}>Tetragon 요청 귀속</h4>
+      <Kv rows={attributionRows} />
+      {attribution.entries.length > 0 && <ul>{attribution.entries.map((event) => (
+        <li key={event.event_id}>
+          {formatTime(event.observed_at)} · 실행 주체 확인 · {candidateLabel(
+            event.candidate_count, event.counts?.limited_to_read_window ?? attribution.gateway_window !== "read",
+          )} · <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
+          {event.counts && <p className="small muted">{attributionCountsText(event.counts)}</p>}
+        </li>
+      ))}</ul>}
+    </section>}
+  </>;
+}
+
+function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canExport: boolean; recordedAt?: string | null }) {
   const ctx = d.request.context;
+  const pod = canExport ? d.delivery.backend_pod : undefined;
   const response = (value: string | null | undefined) => value == null ? null : ({
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
     client_disconnected: "클라이언트 연결 끊김",
   } as Record<string, string>)[value] ?? REQUEST_RESULT[value]?.label ?? value;
-  const codeSelection = ["CODE_SELECTION_FIELD", "INPUT_PROCESSOR_FIELD"].includes(d.decision.reason_code ?? "");
+
   const decision: Row[] = [
-    ["시각", formatTime(d.timeline.find((record) => record.phase === "final")?.recorded_at ?? d.timeline[0]?.recorded_at)],
+    ["시각", formatTime(recordedAt ?? d.timeline.find((record) => record.phase === "final")?.recorded_at ?? d.timeline[0]?.recorded_at)],
   ];
-  if (d.decision.reason_code) decision.push(["사유", label(GATEWAY_REASON, d.decision.reason_code)], ["거부 코드", d.decision.reason_code, { mono: true }]);
-  if (d.decision.message) decision.push([codeSelection ? "대상 필드" : "상세", d.decision.message, { mono: codeSelection }]);
+  if (d.decision.reason_code) decision.push(["사유", ruleText(d.decision.reason_code)]);
+  if (d.decision.reason_code === "CODE_SELECTION_FIELD" || d.decision.reason_code === "INPUT_PROCESSOR_FIELD") {
+    decision.push(["대상 필드", d.decision.message && ruleText(d.decision.message)]);
+  }
+
   decision.push(
     ["엔진 전달", d.delivery.attempted === true ? "전달 시도" : d.delivery.attempted === false ? "전달 안 함" : "확인 안 됨"],
     ["HTTP", d.decision.http_status],
   );
   if (d.delivery.attempted === true || d.delivery.response === "completed" || d.delivery.error_code) decision.push(["추론 응답", response(d.delivery.response)]);
+  if (pod) decision.push(
+    ["실제 처리 Pod", `${pod.namespace}/${pod.pod_name}`],
+    ["Pod UID", pod.pod_uid, { mono: true }],
+    ["노드", pod.node],
+  );
   if (d.request.model != null) decision.push(["모델", d.request.model]);
   if (d.http_start_status != null && d.http_start_status !== d.decision.http_status) decision.push(["응답 시작 HTTP", d.http_start_status]);
   if (d.final_outcome && d.final_outcome !== d.delivery.response) decision.push(["최종 결과", response(d.final_outcome)]);
-  const termination = nativeTermination(d.request_id, d.native.engine_receipts, d.backend_kind);
+  const termination = canExport ? nativeTermination(d.request_id, d.native.engine_receipts, d.backend_kind) : null;
   return (
     <div className="stack">
       <div className="row wrap" style={{ gap: 8 }}>
-        <EnumBadge table={REQUEST_RESULT} value={d.outcome} />
+        <ResultBadge outcome={d.outcome} />
+
         <OriginBadge origin={d.data_origin} detail={d.origin_detail} />
         {d.policy.profile === "zeroday-lab" && <span className={rt.problem}>시험 전용 정책</span>}
       </div>
-      <section aria-label="요청 판정 요약"><Kv rows={decision} /></section>
+      <section aria-label="요청 판정 요약"><Kv rows={decision} />
+        {(d.decision.reason_code || d.decision.message) && <Technical>
+          {d.decision.reason_code && <p>판정 코드 <code>{d.decision.reason_code}</code></p>}
+          {d.decision.message && <p>{d.decision.message}</p>}
+        </Technical>}
+      </section>
       <div className="card" style={{ padding: "10px 12px" }}>
-        {d.evidence_summary ?? "수신 근거 확인 안 됨"}
+        {canExport ? (d.evidence_summary ?? "수신 근거 확인 안 됨") : "원본·Pod·수신증·취소·귀속 연결은 반출 역할에서 확인할 수 있습니다."}
       </div>
       <details>
-        <summary>요청·정책 정보</summary>
+        <summary>요청·정책 참고</summary>
         <div className="stack" style={{ paddingTop: 12 }}>
           <ScopeBadges environment={d.environment} runId={d.run_id} />
           <Kv rows={[
             ["모델", d.request.model],
             ["스트리밍", d.stream === true ? "예" : d.stream === false ? "아니요" : null],
-            ["max_tokens", d.request.max_tokens], ["n", d.request.n],
+            ["최대 출력 토큰", d.request.max_tokens], ["응답 개수", d.request.n],
             ["캐시 분리", d.request.cache_isolation.applied === true ? "적용" : d.request.cache_isolation.applied === false ? "미적용" : "모름"],
             ["추가 필드", d.request.extra_fields.length ? d.request.extra_fields.map((x) => `${x.name}(${label(EXTRA_FIELD_MODE, x.mode)})`).join(", ") : null],
             ["요청 주체", authText(d)],
             ["컨텍스트 길이 검사", ctx ? `${label(CONTEXT_RESULT, ctx.result)} · 입력 ${ctx.input_tokens ?? "–"}토큰 / 한도 ${ctx.limit ?? "–"}` : "설정 안 됨"],
             ["정책", `${d.policy.policy_id ?? "–"} · 버전 ${d.policy.policy_version ?? "–"}`],
-            ["프로필", d.policy.profile === "zeroday-lab" ? "zeroday-lab (시험 전용)" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
+            ["프로필", d.policy.profile === "zeroday-lab" ? "시험 전용" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
             ["SHA-256", d.policy.sha256, { mono: true }],
             ["적용 규칙", d.decision.rule_id, { mono: true }],
           ]} />
@@ -114,7 +192,6 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
             ["응답", d.delivery.response], ["오류 코드", d.delivery.error_code, { mono: true }],
             ["HTTP 시작 상태", d.http_start_status], ["최종 결과", d.final_outcome, { mono: true }],
             ["엔진 HTTP", d.decision.engine_http_status],
-            ["backend 취소", d.backend_cancel === "mock_engine_recorded" ? "모의 엔진 기록 (실제 엔진 취소 확인 아님)" : d.backend_cancel],
           ]} />
           <ol className={rt.timeline}>{d.timeline.map((t, i) => <li key={i}>
             <div className={rt.phase}>{label(TIMELINE_PHASE, t.phase)}</div>
@@ -122,71 +199,83 @@ function Overview({ d }: { d: RuntimeRequestDetail }) {
           </li>)}</ol>
         </div>
       </details>
-      <details open={Object.values(d.corrupt_lines).some((count) => (count ?? 0) > 0)}>
+      {canExport && <details open={Object.values(d.corrupt_lines).some((count) => (count ?? 0) > 0)}>
         <summary>엔진 수신 증거·수집 상태</summary>
         <div style={{ paddingTop: 12 }}><Kv rows={[
           ["수신 기록 파일", d.engine_receipts.count ? `${d.engine_receipts.count}건 (${formatTime(d.engine_receipts.first_received_at)})` : "없음"],
           ["실시간 조회", `${label(ENGINE_LIVE, d.engine_live.status)} · ${formatTime(d.engine_live.queried_at)}`],
           ["같은 관측 세션", d.same_observation_session ? "예" : d.same_observation_session === false ? "아니요" : null],
-          ["손상된 줄", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
+          ["읽지 못한 기록", `Gateway ${d.corrupt_lines.gateway ?? "–"} · 엔진 ${d.corrupt_lines.engine ?? "–"}`],
         ]} /></div>
-      </details>
+      </details>}
+      {canExport && <RequestEvidenceSummary d={d} />}
       {termination && <details open={termination.verdict === "위반"}>
         <summary>엔진 실행·종료 근거{termination.verdict === "위반" ? " · 위반" : ""}</summary>
         <NativeTerminationDetail d={d} />
       </details>}
-      <a className={rt.download} href={`/api/runtime/requests/${encodeURIComponent(d.request_id)}/evidence`} download={`evidence-${d.request_id}.json`}>
-        증거 파일 내려받기
-      </a>
+      {canExport && (
+        <a className={rt.download} href={`/api/runtime/requests/${encodeURIComponent(d.request_id)}/evidence`} download={`evidence-${d.request_id}.json`}>
+          증거 파일 내려받기
+        </a>
+      )}
     </div>
   );
 }
 
 export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useRequestDetail(id);
+  const auth = useAuth();
+  if (!q.data || q.isError) {
+    const bounded = q.error instanceof ApiError && q.error.code === "REQUEST_WINDOW_INCOMPLETE";
+    return <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
+      title="요청 상세"
+      subtitle={<span className="mono">{id}</span>}
+      onClose={onClose}
+      tabs={[{ id: "detail", label: "상세", content: bounded
+        ? <p role="status">조회 범위에서 이 요청의 존재 여부를 확인할 수 없습니다.</p>
+        : <Query q={q}>{() => null}</Query> }]}
+    /></div>;
+  }
+  const res = q.data;
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
+  const hasDetails = exporter && res.detail_level !== "summary";
+  const evidence = hasDetails ? res.evidence ?? [] : [];
   return (
-    <Query q={q}>
-      {(res) => {
-        const evidence = res.evidence ?? [];
-        return (
-        <DetailPanel
-          title="요청 상세"
-          subtitle={<span className="mono">{id}</span>}
-          onClose={onClose}
-          tabs={[
-            {
-              id: "detail",
-              label: "상세",
-              content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
-            },
-            { id: "raw", label: "원본 기록", content: <JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /> },
-            {
-              id: "evidence",
-              label: `증거 목록 ${evidence.length}`,
-              content:
-                evidence.length === 0 ? (
-                  <StateView kind="empty" detail="이 요청을 가리키는 증거 목록 항목이 없습니다." />
-                ) : (
-                  <div className="stack">
-                    {evidence.map((ev) => (
-                      <KeyValue
-                        key={ev.evidence_id}
-                        items={[
-                          ["증거 ID", <span className="mono">{ev.evidence_id}</span>],
-                          ["경로", <span className="mono">{ev.path}</span>],
-                          ["SHA-256", <Short value={ev.sha256} n={16} />],
-                          ["수집", <Time iso={ev.collected_at} />],
-                          ["자료 등급", <OriginBadge origin={ev.data_origin} />],
-                        ]}
-                      />
-                    ))}
-                  </div>
-                ),
-            },
-          ]}
-        />
-        );
-      }}
-    </Query>
+    <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
+      title="요청 상세"
+      subtitle={<span className="mono">{id}</span>}
+      onClose={onClose}
+      tabs={[
+        {
+          id: "detail",
+          label: "상세",
+          content: res.detail && res.detail.request_id === id ? <div className="stack">{res.event?.related_checks?.length ? <p>관련 점검 {res.event.related_checks.map((check) => <Link key={check} to={`/runtime/observe/checks?check=${encodeURIComponent(check)}`} style={{ marginRight: 8 }}>{check}</Link>)}</p> : null}<Overview d={res.detail} recordedAt={res.row?.recorded_at} canExport={hasDetails && res.can_export_evidence !== false} /></div> : <StateView kind="invalid" detail={res.detail_invalid?.errors.join(" / ")} />,
+        },
+        ...(hasDetails ? [{ id: "raw", label: "원본 기록", content: <Technical title="원본 기록 보기"><JsonView value={res.detail?.native ?? res.detail_invalid?.raw ?? res.event?.native ?? null} /></Technical> }] : []),
+        ...(hasDetails ? [{
+          id: "evidence",
+          label: `증거 목록 ${evidence.length}`,
+          content:
+            evidence.length === 0 ? (
+              <StateView kind="empty" detail="이 요청을 가리키는 증거 목록 항목이 없습니다." />
+            ) : (
+              <div className="stack">
+                {evidence.map((ev) => (
+                  <KeyValue
+                    key={ev.evidence_id}
+                    items={[
+                      ["증거 ID", <span className="mono">{ev.evidence_id}</span>],
+                      ["경로", <span className="mono">{ev.path}</span>],
+                      ["SHA-256", <Short value={ev.sha256} n={16} />],
+                      ["수집", <Time iso={ev.collected_at} />],
+                      ["자료 등급", <OriginBadge origin={ev.data_origin} />],
+                    ]}
+                  />
+                ))}
+              </div>
+            ),
+        }] : []),
+      ]}
+    /></div>
   );
 }

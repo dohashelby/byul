@@ -18,6 +18,7 @@ ALIASES = {
     "stream_idle_timeout_s": "stream_idle_timeout",
     "request_deadline_s": "request_deadline",
     "max_concurrent_requests": "max_concurrency",
+    "fair_queue_wait_s": "fair_queue_wait",
     "request_header_timeout_s": "request_header_timeout",
     "request_body_timeout_s": "request_body_timeout",
     "revocations_path": "revocations",
@@ -27,6 +28,7 @@ ALIASES = {
     "collector_interval_s": "collector_interval",
     "collector_stale_after_s": "collector_stale_after",
     "asset_manifest_path": "asset_manifest",
+    "asset_report_path": "asset_report",
     "asset_interval_s": "asset_interval",
     "retention_interval_s": "retention_interval",
     "retention_hold_path": "retention_hold",
@@ -99,19 +101,27 @@ def load_node_defaults(path):
             raise ValueError("node config: host is fixed to 127.0.0.1")
         if name == "policy_bundle":
             raise ValueError("node config: policy_bundle is a verified result and cannot be configured")
+        if name == "policy_bundle_path":
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("node config: policy_bundle_path must be a non-empty directory path")
+            defaults["policy_bundle"] = value
+            continue
         if name not in known:
             raise ValueError(f"node config: unknown key: {name}")
         defaults[ALIASES.get(name, name)] = _typed_value(name, value, annotations[name])
     return defaults
 
 
-def apply_node_defaults(parser, arguments):
+def apply_node_defaults(parser, arguments, *, production=False):
     probe = argparse.ArgumentParser(prog=parser.prog, add_help=False, allow_abbrev=False)
     probe.add_argument("--config")
     options, _unknown = probe.parse_known_args(arguments)
     if options.config is None:
         return None
     defaults = load_node_defaults(options.config)
+    inference_settings = {"inference_port", "inference_tls_cert", "inference_tls_key"}
+    if defaults.keys() & inference_settings and not production:
+        raise ValueError("node config: inference listener options require serve")
     explicit_parser = deepcopy(parser)
     explicit_parser.set_defaults(observation_feed=None, observation_heartbeat=None)
     # Parse with argparse itself so aliases, abbreviations and option values

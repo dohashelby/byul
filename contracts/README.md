@@ -72,7 +72,7 @@ update ── run-context (격리 시험에서 runtime 통제를 켤 때) ┘   
 
 ### 환경 판본에서 정책 묶음 내보내기
 
-환경 `target.engine.runtime_kind`는 runtime target의 `engine.kind`로, `target.engine.image_digest`와 `target.model.id`는 그대로 옮긴다. Kubernetes `deployment`의 context·namespace·engine_labels·engine_container는 runtime target의 Kubernetes 등록으로 옮긴다. `deployment.gateway_schema_version`과 1.2의 `gateway_cache_isolation`은 서버 값으로 쓴다. 정책 `runtime.enforcement.intent`가 없으면 `deployment.enforcement_intent` 원본을 쓴다. 이 칸은 선택 입력이며, 묶음을 내보낼 때 필요한 칸이 비어 있으면 목록으로 거부한다. 실제 서버 값의 진위는 별도 확인한다.
+환경 `target.engine.runtime_kind`는 runtime target의 `engine.kind`로, `target.engine.image_digest`와 `target.model.id`는 그대로 옮긴다. Kubernetes `deployment`의 context·namespace·engine_labels·engine_container는 runtime target의 Kubernetes 등록으로 옮긴다. `deployment.gateway_schema_version`과 선택 필드 `gateway_cache_isolation`은 서버 값으로 쓴다. Gateway 1.2·1.3에서 캐시 값을 생략하면 `per_principal`, 명시적으로 끄면 `off`를 적용한다. 정책 `runtime.enforcement.intent`가 없으면 `deployment.enforcement_intent` 원본을 쓴다. 이 칸은 선택 입력이며, 묶음을 내보낼 때 필요한 칸이 비어 있으면 목록으로 거부한다. 실제 서버 값의 진위는 별도 확인한다.
 
 ### runtime Gateway 판정 → `outcome`
 
@@ -130,7 +130,7 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 
 ## 열린 질문
 
-1. **정책 승인 주체:** 현재 `approval`은 자기 신고다. 플랫폼 로그인과 역할(D-03/D-08)이 정해지면 `approved_by`를 인증된 주체로 바꿀지.
+1. **정책 승인 주체:** 플랫폼에서 승인하면 `approval.approved_by`에 세션 계정 ID를 넣고 플랫폼 감사 기록에 그 세션의 역할과 승인 판본을 남긴다. 외부에서 만든 정책 문서를 읽는 계약은 기존 형식을 유지한다.
 2. **사건 → 점검 매핑:** Tetragon 규칙 `SP3-EXEC`를 어느 `check_id`와 잇는지. 매핑표를 누가 관리할지.
 3. **운영 사건 보존 기간과 저장소:** 사건 규모에 따라 Postgres로 충분한지, OpenSearch가 필요한지.
 4. **환경 `facts`와 runtime 관측의 충돌:** runtime이 관측한 값(예: prefix cache 사용)이 platform 신고와 다를 때 environment를 어떻게 갱신할지. 지금은 runtime이 environment를 고치지 않는다.

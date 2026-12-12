@@ -179,6 +179,25 @@ def _decisions(view, result, evd, traces=None):
     return decisions
 
 
+def report_engine(entry) -> dict | None:
+    """Resolve only the candidate (or single) ENV from the sealed PLAN."""
+    store = entry.object_store
+    if store is None or not store.is_file():
+        return None
+    result = entry.candidate
+    try:
+        with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            plan = _object(conn, result.get("plan_ref"), "PLAN")
+            refs = plan.get("inputs", {}).get("environments")
+            count = 2 if result["mode"] == "update" else 1
+            if not isinstance(refs, list) or len(refs) != count or refs[-1] not in result["environment_refs"]:
+                return None
+            engine = _object(conn, refs[-1], "ENV").get("engine")
+    except sqlite3.Error:
+        return None
+    return engine if isinstance(engine, dict) else None
+
+
 def enrich_report(report, vr, store: Path | None):
     if store is None or not store.is_file():
         return

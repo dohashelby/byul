@@ -182,7 +182,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.assertNotIn("--lab-self-approval", agent)
         sudoers = result["sudoers"].decode()
         self.assertIn(r"--context cluster\.test --namespace serving-test", sudoers)
-        self.assertIn("--operation-result$", sudoers)
+        self.assertIn("--operation-result( --dry-run)?$", sudoers)
         self.assertIn("--trusted-owner-uid 10000", result["serving-runtime-monitor-window.service"].decode())
         status = result["serving-runtime-tetragon-status.service"].decode()
         self.assertIn("--public-output /srv/serving/observation/tetragon-status/tetragon-state.json", status)
@@ -211,15 +211,21 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                 regex = line[line.index(" ^") + 1 :]
                 for bundle in ("--existing bundle-1", "--bundle-dir /tmp/runtime-agent-abc/bundle-1"):
                     command = (
-                        "-B -m serving_runtime bundle apply --bundle-root /srv/serving/bundles "
+                        "-B -m serving_runtime bundle deploy --bundle-root /srv/serving/bundles "
                         f"--context {context} --namespace serving-test "
                         "--status-url http://127.0.0.1:8080 "
                         + bundle
                         + " --kubeconfig /etc/serving-runtime/kubeconfig "
-                        "--token-env-file /etc/serving-runtime/viewer.env --operation-result"
+                        "--token-env-file /etc/serving-runtime/deployment-tokens.env "
+                        "--deployment-guard /etc/serving-runtime/deployment-guard.json "
+                        "--expected-current current-bundle --operation-result"
                     )
                     self.assertIsNotNone(re.fullmatch(regex, command))
+                    self.assertIsNotNone(re.fullmatch(regex, command + " --dry-run"))
                     for wrong in (
+                        command.replace("bundle deploy", "bundle apply"),
+                        command.replace("deployment-guard.json", "other-guard.json"),
+                        command.replace("--expected-current current-bundle ", ""),
                         command + " --execute",
                         command.replace(context, context + "-other"),
                         command.replace("serving-test", "other-namespace"),

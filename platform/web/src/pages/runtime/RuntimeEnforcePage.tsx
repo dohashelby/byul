@@ -1,7 +1,9 @@
+import { Technical } from "./ui/RuntimeChrome";
+import runtimeUi from "./ui/runtime-ui.module.css";
 // 통제 적용. 삭제된 runtime 대시보드 renderCilium()·renderLabReport()를 옮겼다.
 import { useParams as useRouteParams } from "react-router-dom";
 import { useLabReport, useRuntimeStatus } from "../../api/hooks";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { KeyValue } from "../../components/DetailPanel";
 import { PageHead } from "../../components/Misc";
 import { Pagination, usePagination } from "../../components/Pagination";
@@ -23,9 +25,9 @@ export function RuntimeEnforcePage() {
   const report = lab?.report;
   const pagination = usePagination(sub === "lab" ? report?.cases.length ?? 0 : policies.length);
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <PageHead title={sub === "lab" ? "검증 시험 (Lab)" : "네트워크 정책 (Cilium)"} />
-      <p className="notice">정책 설정과 실제 차단 여부는 별도로 확인합니다. 실제 결과는 검증 시험 (Lab) 결과에서 확인합니다.</p>
+      <Technical title="정책 확인 범위">정책 설정과 실제 차단 여부는 별도로 확인합니다. 실제 결과는 검증 시험 결과에서 확인합니다.</Technical>
       <Subtabs
         tabs={[
           { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", count: problems?.ciliumCount, badge: problems?.cilium, active: sub === "cilium" },
@@ -40,7 +42,7 @@ export function RuntimeEnforcePage() {
               네트워크 정책 (Cilium){" "}
               <span className="muted small">
                 {collector
-                  ? `${collector.state} · 마지막 조회 ${formatTime(collector.last_attempt_at)} · 최근 성공 ${formatTime(collector.last_success_at)}${collector.last_error ? ` · ${collector.last_error}` : ""}`
+                  ? <StateBadge value={collector.state} />
                   : "미설정"}
               </span>
             </>
@@ -66,13 +68,13 @@ export function RuntimeEnforcePage() {
                   <td className="mono">{pol.name}</td>
                   <td title={pol.last_updated ?? ""}>
                     {pol.node_total > 0
-                      ? `node ${pol.node_total} · enforcing ${pol.node_enforcing} · 오류 ${pol.node_errors}`
+                      ? `노드 ${pol.node_total} · 적용 ${pol.node_enforcing} · 오류 ${pol.node_errors}`
                       : pol.status_present
-                        ? "status 있음 · node 상태 없음"
+                        ? "객체 상태 확인됨 · 노드 상태 미수집"
                         : "객체만 확인"}
                   </td>
                   <td>
-                    {pol.conditions.map((c) => `${c.type ?? "조건"}=${c.status ?? "–"}${c.reason ? ` (${c.reason})` : ""}`).join(" · ") || "status/조건 없음"}
+                    {pol.conditions.length > 0 && <Technical title={`조건 ${pol.conditions.length}개`}>{pol.conditions.map((c) => `${c.type ?? "조건"}=${c.status ?? "미수집"}${c.reason ? ` (${c.reason})` : ""}`).join(" · ")}</Technical>}
                   </td>
                 </tr>
               ))}
@@ -81,7 +83,7 @@ export function RuntimeEnforcePage() {
           <Pagination state={pagination} />
           {policies.length === 0 && (
             <p className={rt.empty}>
-              {collector ? (collector.last_error ? `정책 조회 실패: ${collector.last_error}` : "CiliumNetworkPolicy 객체가 없습니다.") : "Cilium 정책 상태 수집원이 설정되지 않았습니다."}
+              {collector ? (collector.last_error ? "정책 조회 실패" : "CiliumNetworkPolicy 객체가 없습니다.") : "Cilium 정책 상태 수집원이 설정되지 않았습니다."}
             </p>
           )}
         </TableCard>
@@ -91,7 +93,7 @@ export function RuntimeEnforcePage() {
           title={
             <>
               검증 시험 (Lab) 결과{" "}
-              <span className="muted small">{lab?.state === "ok" && report ? `${report.overall} · ${report.run_id}` : `${lab?.state ?? "–"}${lab?.error ? ` · ${lab.error}` : ""}`}</span>
+              <span className="muted small"><StateBadge value={report?.overall ?? lab?.state} /></span>
             </>
           }
           extra={
@@ -106,14 +108,14 @@ export function RuntimeEnforcePage() {
                       ["전체", <StateBadge value={report.overall} />],
                     ]
                   : [
-                      ["상태", lab?.state ?? "–"],
-                      ["경로", <span className="mono">{lab?.configured_path ?? "미설정"}</span>],
+                      ["상태", <StateBadge value={lab?.state} />],
+                      ...(lab?.configured_path ? [["경로", <Technical><code>{lab.configured_path}</code></Technical>] as [string, React.ReactNode]] : []),
                     ]
               }
             />
           }
         >
-          {report && <p className="notice">저장된 회차의 시험 결과입니다. 실행 시각·환경을 확인하세요. 현재 정책의 차단 상태를 보장하지 않습니다.</p>}
+          {report && <Technical title="시험 결과 범위">저장된 회차의 시험 결과입니다. 실행 시각·환경을 확인하세요. 현재 정책의 차단 상태를 보장하지 않습니다.</Technical>}
           <table className={rt.statusTable}>
             <thead>
               <tr><th>시험</th><th>상태</th><th>요약·증거</th></tr>
@@ -126,8 +128,7 @@ export function RuntimeEnforcePage() {
                   <td title={c.limitation ?? c.note ?? ""}>
                     {c.summary}
                     {c.evidence.length ? ` · 증거: ${c.evidence.join(" · ")}` : ""}
-                    {c.limitation && <div className={rt.sub}>범위·한계: {c.limitation}</div>}
-                    {c.note && <div className={rt.sub}>{c.note}</div>}
+                    {(c.limitation || c.note) && <Technical title="시험 참고">{c.limitation} {c.note}</Technical>}
                   </td>
                 </tr>
               ))}

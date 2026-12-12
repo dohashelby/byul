@@ -60,6 +60,12 @@ def load_revocations(path: str | Path | None) -> RevocationState:
             f"could not read revocations: {error}",
         )
 
+    return parse_revocations(raw, path_text, loaded_at=loaded_at)
+
+
+def parse_revocations(raw: bytes, path_text: str, *, loaded_at: str | None = None) -> RevocationState:
+    """Validate bytes from a revocation snapshot using the Gateway schema."""
+    loaded_at = loaded_at if loaded_at is not None else _utc_now()
     digest = hashlib.sha256(raw).hexdigest()
     try:
         document = json.loads(
@@ -145,6 +151,7 @@ def evaluate_policy(
     revocations: RevocationState,
     *,
     approval: ApprovalResult | None = None,
+    bundle_valid_until: datetime | None = None,
     now: datetime | None = None,
     tetragon_state: dict[str, Any] | None = None,
     expected_tetragon_policies: dict[tuple[str, str], str] | None = None,
@@ -154,6 +161,10 @@ def evaluate_policy(
     evaluated_at = (now or _utc_now_datetime()).astimezone(timezone.utc)
     policy = policy_state.policy
     loaded = policy_state.ok and policy is not None
+    expiry = bundle_valid_until
+    if loaded and policy.valid_until is not None:
+        policy_expiry = parse_policy_time(policy.valid_until)
+        expiry = policy_expiry if expiry is None else min(expiry, policy_expiry)
     period_state = "not_configured"
     period_result = "unbounded"
     reason_code: str | None = None
@@ -169,12 +180,12 @@ def evaluate_policy(
         reason_message = "policy is not yet valid"
         period_state = "not_yet_valid"
         period_result = "before valid_from"
-    elif policy.valid_until is not None and evaluated_at >= parse_policy_time(policy.valid_until):
+    elif expiry is not None and evaluated_at >= expiry:
         reason_code = "POLICY_EXPIRED"
         reason_message = "policy has expired"
         period_state = "expired"
         period_result = "valid_until elapsed"
-    elif policy.valid_from is not None or policy.valid_until is not None:
+    elif policy.valid_from is not None or expiry is not None:
         period_state = "valid"
         period_result = "within configured period"
 
@@ -236,7 +247,8 @@ def evaluate_policy(
                 "state": period_state,
                 "result": period_result,
                 "valid_from": policy.valid_from if policy else None,
-                "valid_until": policy.valid_until if policy else None,
+                "valid_until": (expiry.isoformat() if bundle_valid_until is not None and expiry is not None
+                                else policy.valid_until if policy else None),
             },
             {
                 "item": "revocation",

@@ -1,0 +1,172 @@
+"""E1 policy profile selection and per-target bundle build."""
+
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from serving_runtime.cli import main
+from serving_runtime.operations.bundle_tools import _canonical, _sha, build_bundle
+from serving_runtime.operations.target_policy_selection import prepare_target_policies
+
+
+RUNTIME = Path(__file__).resolve().parents[1]
+GATEWAY_RULES = {
+    "allowed_models": ["test-model"],
+    "output_default_tokens": 8,
+    "output_max_tokens": 64,
+    "max_body_bytes": 32768,
+}
+
+
+class TargetPolicySelectionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.selection_path = self.root / "selection-source.json"
+        self.selection = {
+            "schema_version": "runtime-target-policy-selection/1.0",
+            "common": "normal",
+            "profiles": {
+                "normal": GATEWAY_RULES,
+                "more-restrictive": {**GATEWAY_RULES, "output_max_tokens": 16},
+            },
+            "targets": [self.target(engine) for engine in ("vllm", "sglang")],
+        }
+
+    def write(self, name, value):
+        path = self.root / name
+        path.write_text(json.dumps(value))
+        return path
+
+    def target(self, engine):
+        server = json.loads((RUNTIME / f"tests/fixtures/bundle-server-{engine}.json").read_text())
+        target = server["target"]
+        target["target_id"] = engine + "-target"
+        target["kubernetes"]["namespace"] = engine + "-lab"
+        target["engine"]["version"] = "0.34.0" if engine == "vllm" else "0.5.23"
+        self.write(f"{engine}-server.json", server)
+        env = json.loads((RUNTIME.parent / "contracts/examples/environment.json").read_text())
+        env["environment_id"] = engine + "-env"
+        env["target"]["target_ref"] = target["target_id"]
+        env["target"]["engine"].update(name=engine, runtime_kind=engine, version=target["engine"]["version"],
+                                      image_digest=target["engine"]["image_digest"])
+        env["deployment"].update(namespace=target["kubernetes"]["namespace"],
+                                 kubernetes_context=target["kubernetes"]["context"],
+                                 engine_container=target["kubernetes"]["container"],
+                                 gateway_schema_version=server["gateway_schema_version"])
+        variant = "gpu-lab" if engine == "vllm" else "gpu-lab-sglang"
+        intent_doc = json.loads((RUNTIME / f"deploy/{variant}/intent.aws-lab.json").read_text()
+                                .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64).replace("REPLACE_PROFILE", "test"))
+        intent_doc["namespace"] = target["kubernetes"]["namespace"]
+        self.write(f"{engine}-intent.json", intent_doc)
+        env_path = self.write(f"{engine}-environment.json", env)
+        env_digest = _sha(_canonical(env))
+        draft = {
+            "schema_version": "byul-policy/0.1", "policy_id": engine + "-policy", "policy_version": "1",
+            "created_at": "2026-11-25T00:00:00Z", "data_origin": "EXAMPLE", "status": "DRAFT",
+            "target_ref": target["target_id"],
+            "environment_ref": {"id": env["environment_id"], "revision": 1, "sha256": env_digest},
+            "validity": {"valid_from": "2026-11-25T00:00:00Z", "valid_until": "2026-12-10T00:00:00Z"},
+            "approval": None,
+            "verification": {"pack": {"id": "PACK-TEST", "revision": 1}, "values": {},
+                             "scope": {"include": [], "exclude": []}, "exceptions": []},
+            "runtime": {"gateway": {**GATEWAY_RULES, "max_body_bytes": 65536},
+                        "enforcement": {"intent_schema": intent_doc["schema"], "intent": intent_doc},
+                        "exec_exceptions": []},
+        }
+        draft_path = self.write(f"{engine}-draft.json", draft)
+        return {"target_ref": target["target_id"], "environment": {"path": env_path.name, "sha256": env_digest},
+                "draft": {"path": draft_path.name, "sha256": _sha(_canonical(draft))}}
+
+    def select(self, result, include_override):
+        source = deepcopy(self.selection)
+        if include_override:
+            source["targets"][1]["profile"] = "more-restrictive"
+        self.selection_path.write_text(json.dumps(source))
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            code = main(["bundle", "prepare-targets", "--selection", str(self.selection_path), "--output", str(result)])
+        self.assertEqual(code, 0)
+        index = json.loads(captured.getvalue())
+        self.assertEqual(index, json.loads((result / "selection.json").read_text()))
+        return index
+
+    def build(self, path, policy, engine, bundle_id, confirmed=False):
+        if confirmed:
+            # The authoring command never supplies these independent approval inputs.
+            policy = {**policy, "status": "CONFIRMED", "approval": {
+                "approved_by": f"test-reviewer-{engine}", "approved_at": "2026-11-25T01:00:00Z",
+                "approval_ref": f"fixture-{engine}-approval",
+            }}
+            path = self.write(f"{bundle_id}-confirmed.json", policy)
+        return build_bundle(str(path), _sha(_canonical(policy)), str(self.root / f"{engine}-server.json"),
+                            str(self.root / f"{engine}-intent.json"), str(self.root / "bundles"), bundle_id)
+
+    def test_common_and_distinct_profiles_yield_independent_target_bundles(self):
+        for override in (False, True):
+            with self.subTest(override=override):
+                output = self.root / f"prepared-{override}"
+                index = self.select(output, override)
+                self.assertEqual([entry["engine"] for entry in index["targets"]], ["vllm", "sglang"])
+                self.assertEqual([entry["profile"] for entry in index["targets"]],
+                                 ["normal", "more-restrictive" if override else "normal"])
+                for entry, assignment in zip(index["targets"], self.selection["targets"], strict=True):
+                    engine = entry["engine"]
+                    policy_path = output / entry["draft_path"]
+                    policy = json.loads(policy_path.read_text())
+                    source = json.loads((self.root / assignment["draft"]["path"]).read_text())
+                    self.assertEqual(policy["status"], "DRAFT")
+                    self.assertIsNone(policy["approval"])
+                    self.assertEqual(policy["runtime"]["enforcement"], source["runtime"]["enforcement"])
+                    self.assertEqual(policy["environment_ref"], source["environment_ref"])
+                    self.assertEqual(_sha(_canonical(policy)), entry["draft_sha256"])
+                    with self.assertRaisesRegex(ValueError, "CONFIRMED"):
+                        self.build(policy_path, policy, engine, f"{engine}-{override}")
+                    bundle = self.build(policy_path, policy, engine, f"{engine}-{override}", confirmed=True)
+                    self.assertEqual(bundle.target_ref, f"{engine}-target")
+                    gateway = load_gateway(bundle)
+                    self.assertEqual(gateway["approval_ref"], f"fixture-{engine}-approval")
+                    self.assertEqual(gateway["output_max_tokens"],
+                                     16 if override and engine == "sglang" else 64)
+                    other = "sglang" if engine == "vllm" else "vllm"
+                    with self.assertRaisesRegex(ValueError, "target_id"):
+                        self.build(policy_path, policy, other, f"{engine}-{override}-wrong", confirmed=True)
+
+    def test_refuses_swapped_target_or_approval_or_expanded_model_list_without_output(self):
+        for issue in ("target", "approval", "intent-scope", "profile", "model", "invalid-rule"):
+            with self.subTest(issue=issue):
+                selection = deepcopy(self.selection)
+                if issue == "target":
+                    selection["targets"][1]["environment"] = selection["targets"][0]["environment"]
+                elif issue in {"approval", "intent-scope"}:
+                    path = self.root / selection["targets"][1]["draft"]["path"]
+                    document = json.loads(path.read_text())
+                    if issue == "approval":
+                        document["approval"] = {"approval_ref": "cannot-copy"}
+                    else:
+                        document["runtime"]["enforcement"]["intent"]["namespace"] = "vllm-lab"
+                    self.write("rejected-draft.json", document)
+                    selection["targets"][1]["draft"] = {
+                        "path": "rejected-draft.json", "sha256": _sha(_canonical(document)),
+                    }
+                elif issue == "profile":
+                    selection["targets"][1]["profile"] = "unknown"
+                elif issue == "model":
+                    selection["profiles"]["normal"]["allowed_models"] = ["test-model", "additional"]
+                else:
+                    selection["targets"][1]["profile"] = "more-restrictive"
+                    selection["profiles"]["more-restrictive"]["output_max_tokens"] = 1
+                self.selection_path.write_text(json.dumps(selection))
+                output = self.root / issue
+                with self.assertRaises(ValueError):
+                    prepare_target_policies(self.selection_path, output)
+                self.assertFalse(output.exists())
+
+
+def load_gateway(bundle):
+    return json.loads(next(item.content for item in bundle.files if item.role == "gateway_policy"))

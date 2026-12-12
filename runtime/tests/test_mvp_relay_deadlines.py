@@ -361,7 +361,7 @@ class RelayDeadlineTests(unittest.TestCase):
             "id",
             {"messages": []},
             ALLOWED,
-            SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100)),
+            SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100, profile="default")),
             "chat",
             time.monotonic() + 0.01,
         )
@@ -387,7 +387,7 @@ class RelayDeadlineTests(unittest.TestCase):
                 "a" * 32,
                 {"messages": [{"role": "user", "content": "hi"}]},
                 ALLOWED,
-                SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100)),
+                SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100, profile="default")),
                 "chat",
                 time.monotonic() + 0.01,
             )
@@ -409,7 +409,7 @@ class RelayDeadlineTests(unittest.TestCase):
             "id",
             {"messages": []},
             ALLOWED,
-            SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100)),
+            SimpleNamespace(policy=SimpleNamespace(max_context_tokens=100, profile="default")),
             "chat",
             time.monotonic() + 1,
         )

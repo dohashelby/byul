@@ -404,6 +404,129 @@ class EvidenceIndexTests(unittest.TestCase):
         report = self.generate(item, limits=limits)
         self.assertEqual(self.generate(item, limits=limits), report)
 
+    def test_verify_existing_export_with_or_without_independent_pin_does_not_rewrite(self):
+        self.generate()
+        index = self.output / "evidence-index.json"
+        digest = hashlib.sha256(index.read_bytes()).hexdigest()
+        existing = {path: path.stat().st_mtime_ns for path in self.output.rglob("*") if path.is_file()}
+        result = ev.verify_output(self.output)
+        self.assertEqual(
+            result,
+            {
+                "schema_valid": True,
+                "index_sha256": digest,
+                "index_hash_verified": False,
+                "files_verified": 1,
+                "bytes_verified": 12,
+            },
+        )
+        self.assertEqual(ev.verify_output(self.output, index_sha256=digest), {**result, "index_hash_verified": True})
+        self.assertEqual(existing, {path: path.stat().st_mtime_ns for path in existing})
+        document = self.index()
+        document["items"][0]["source"] = "changed"
+        index.write_bytes(ev.canonical(document))
+        with self.assertRaisesRegex(ev.ImportFailure, "INDEX_HASH_MISMATCH"):
+            ev.verify_output(self.output, index_sha256=digest)
+        self.assertFalse(ev.verify_output(self.output)["index_hash_verified"])
+
+    def test_verify_retains_import_limits_after_generated_run_prefix(self):
+        member = "/".join(["d" * 5] * 39 + ["x"])
+        self.archive([(member, b"x", tarfile.REGTYPE)])
+        item = ev.Input("r" * 64, self.path)
+        limits = ev.Limits(file_bytes=1, total_bytes=1, members=1)
+        created = self.generate(item, limits=limits)
+        self.assertEqual(self.generate(item, limits=limits), created)
+        self.assertEqual(ev.verify_output(self.output, limits=limits)["files_verified"], 1)
+
+    def test_verify_detects_same_size_payload_change_size_missing_and_unlisted(self):
+        self.generate()
+        target = self.output / "files/lab1/ev/log.txt"
+        original = target.read_bytes()
+        target.write_bytes(b"x" * len(original))
+        with self.assertRaisesRegex(ev.ImportFailure, "PAYLOAD_HASH_MISMATCH"):
+            ev.verify_output(self.output)
+        target.write_bytes(b"x")
+        with self.assertRaisesRegex(ev.ImportFailure, "PAYLOAD_SIZE_MISMATCH"):
+            ev.verify_output(self.output)
+        target.unlink()
+        with self.assertRaisesRegex(ev.ImportFailure, "PAYLOAD_MISSING"):
+            ev.verify_output(self.output)
+        target.write_bytes(original)
+        target.with_name("unlisted.txt").write_text("unexpected")
+        with self.assertRaisesRegex(ev.ImportFailure, "UNEXPECTED_PAYLOAD"):
+            ev.verify_output(self.output)
+
+    def test_verify_rejects_payload_links_and_nonnormalized_index_paths(self):
+        self.generate()
+        index = self.output / "evidence-index.json"
+        target = self.output / "files/lab1/ev/log.txt"
+        outside = self.root / "outside"
+        outside.write_bytes(target.read_bytes())
+        target.unlink()
+        target.symlink_to(outside)
+        with self.assertRaisesRegex(ev.ImportFailure, "SYMLINK"):
+            ev.verify_output(self.output)
+        target.unlink()
+        os.link(outside, target)
+        with self.assertRaisesRegex(ev.ImportFailure, "HARD_LINK"):
+            ev.verify_output(self.output)
+        document = self.index()
+        document["items"][0]["path"] = "./lab1/ev/log.txt"
+        index.write_bytes(ev.canonical(document))
+        with self.assertRaisesRegex(ev.ImportFailure, "UNSAFE_PATH"):
+            ev.verify_output(self.output)
+
+    def test_verify_rejects_duplicate_index_keys_and_entries(self):
+        self.generate()
+        index = self.output / "evidence-index.json"
+        original = index.read_bytes()
+        index.write_bytes(original.replace(b"{", b'{"producer":"runtime",', 1))
+        with self.assertRaisesRegex(ev.ImportFailure, "INDEX_INVALID_JSON"):
+            ev.verify_output(self.output)
+        index.write_bytes(original)
+        document = self.index()
+        entry = document["items"][0]
+        document["items"].append({**entry, "evidence_id": "duplicate-path"})
+        index.write_bytes(ev.canonical(document))
+        with self.assertRaisesRegex(ev.ImportFailure, "DUPLICATE_PATH"):
+            ev.verify_output(self.output)
+        document["items"][1] = {**entry, "path": "lab1/other.txt"}
+        index.write_bytes(ev.canonical(document))
+        with self.assertRaisesRegex(ev.ImportFailure, "DUPLICATE_EVIDENCE_ID"):
+            ev.verify_output(self.output)
+
+    def test_verify_empty_export_reports_zero_and_rejects_unlisted_files(self):
+        item = self.archive([("secret.txt", b"password: fake-local", tarfile.REGTYPE)])
+        self.generate(item)
+        self.assertEqual(self.index()["items"], [])
+        self.assertEqual(ev.verify_output(self.output)["files_verified"], 0)
+        files = self.output / "files"
+        files.mkdir()
+        (files / "extra.txt").write_text("unlisted")
+        with self.assertRaisesRegex(ev.ImportFailure, "UNEXPECTED_PAYLOAD"):
+            ev.verify_output(self.output)
+
+    def test_verify_cli_fixed_failures_and_independent_index_and_payload_limits(self):
+        self.generate()
+        index = self.output / "evidence-index.json"
+        digest = hashlib.sha256(index.read_bytes()).hexdigest()
+        verify = ["--verify-output", str(self.output)]
+        with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as diagnostics:
+            self.assertEqual(ev.main([*verify, "--index-sha256", digest, "--max-file-bytes", "12"]), 0)
+        self.assertTrue(json.loads(output.getvalue())["index_hash_verified"])
+        self.assertFalse(diagnostics.getvalue())
+        for args, code in (
+            ([*verify, "--max-file-bytes", "11"], "SIZE_LIMIT"),
+            ([*verify, "--index-sha256", "private-option"], "INVALID_SHA256"),
+            ([*verify, "--input", "private-run=secret-path"], "INVALID_ARGUMENTS"),
+        ):
+            with self.subTest(code=code), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as diagnostics:
+                self.assertEqual(ev.main(args), 1)
+                self.assertEqual(diagnostics.getvalue().strip(), code)
+        with patch.object(ev, "_INDEX_LIMIT", index.stat().st_size - 1):
+            with self.assertRaisesRegex(ev.ImportFailure, "SIZE_LIMIT"):
+                ev.verify_output(self.output)
+
     def test_cli_errors_do_not_echo_input(self):
         for args in (
             ["--private-input=do-not-leak"],

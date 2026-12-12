@@ -1,0 +1,18 @@
+from datetime import datetime, timezone
+import json
+
+from serving_runtime.observation.audit_health import collect_audit_writer_health
+
+
+def test_distinct_kv_counters_preserve_zero_and_missing(tmp_path):
+    now = datetime.now(timezone.utc)
+    row = dict(schema_version="runtime-audit-writer-heartbeat/1.0", pid=1, dropped_spans=7,
+               written_spans=20, healthy=True, updated_at=now.isoformat(),
+               kv_prefix_omitted=0, kv_resource_omitted=3, kv_hook_errors=2)
+    (tmp_path / "fixture.audit-heartbeat.json").write_text(json.dumps(row))
+    result = collect_audit_writer_health(tmp_path, now=now)
+    assert result["dropped_spans"] == 7
+    assert result["kv_prefix_omitted"] == 0
+    assert result["kv_resource_omitted"] == 3
+    assert result["kv_hook_errors"] == 2
+    assert "kv_hook_install_errors" not in result

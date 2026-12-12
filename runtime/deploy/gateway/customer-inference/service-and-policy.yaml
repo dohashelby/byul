@@ -1,0 +1,36 @@
+# Opt-in. Apply the reviewed ingress policy before using this private Service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serving-gateway-customer-inference
+spec:
+  podSelector:
+    matchLabels:
+      app: serving-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # Choose the real controlled source namespace and pod label before deployment.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: byul-customer-apps
+          podSelector:
+            matchLabels:
+              byul-access: inference
+      ports:
+        - port: 9443
+          protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: serving-gateway-inference
+spec:
+  type: ClusterIP
+  selector:
+    app: serving-gateway
+  ports:
+    - name: https
+      port: 443
+      targetPort: inference-https
+      protocol: TCP

@@ -31,7 +31,20 @@ class SelectedProfileTest(unittest.TestCase):
             self.assertTrue(state.ok)
             self.assertEqual(report["status"], "ok")
             self.assertEqual(report["policy_sha256"], state.sha256)
+            self.assertEqual(report["opened_sampling_fields"], ["seed", "stop", "temperature", "top_p"])
             self.assertEqual(report["response_privacy"]["allowed_return_options"], [])
+
+    def test_selected_text_profile_rejects_active_switch_under_default_alias(self):
+        for name in ("tools", "structured_output", "multimodal"):
+            with self.subTest(switch=name):
+                state, report = self.check({
+                    **self.base,
+                    "schema_version": "runtime-mvp/1.3",
+                    "field_opening": {name: {"enabled": True}},
+                })
+                self.assertTrue(state.ok)
+                self.assertFalse(report["supported"])
+                self.assertEqual(report["violations"][0]["fields"], [f"field_opening.{name}"])
 
     def test_bounded_extra_rules_cannot_reopen_selected_unsupported_inputs(self):
         forbidden = (

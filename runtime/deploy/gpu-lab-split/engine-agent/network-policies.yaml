@@ -1,0 +1,23 @@
+# The agent needs no network: reads go through `kubectl exec`. Two layers, so a
+# cluster without Cilium policy enforcement still gets the standard rule and a
+# Cilium cluster gets an explicit deny that no allow rule can override.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: byul-node-agent-deny-all
+spec:
+  podSelector:
+    matchLabels: {app: byul-node-agent}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: byul-node-agent-deny-all
+spec:
+  endpointSelector:
+    matchLabels: {app: byul-node-agent}
+  ingressDeny:
+    - fromEntities: ["all"]
+  egressDeny:
+    - toEntities: ["all"]

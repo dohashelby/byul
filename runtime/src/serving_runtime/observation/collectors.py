@@ -187,6 +187,11 @@ class Collector:
             # A successful read is partial observation, not proof that a native
             # recorder remains able to observe future requests.
             state = "partial"
+        if state == "ok" and self.source == "engine_audit_health" and isinstance(last_value, dict):
+            if last_value.get("state") == "degraded":
+                state = "degraded"
+            elif last_value.get("state") == "unavailable":
+                state = "partial"
         if (
             state == "ok"
             and self.source == "observation_feed_hubble"

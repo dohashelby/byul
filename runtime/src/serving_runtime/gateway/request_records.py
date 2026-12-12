@@ -8,8 +8,9 @@ import threading
 from typing import Any, Callable
 
 from serving_runtime.common.clock import utc_now as _utc_now
+from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import upstream_request_id
-from serving_runtime.policy.policy import PolicyState
+from serving_runtime.policy.policy import PolicyState, policy_feature_status
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.gateway.validator import Decision
 
@@ -51,6 +52,17 @@ class RequestRecords:
         self._request_local.cache_isolation_applied = False
         self._request_local.policy_snapshot = None
         self._request_local.target_snapshot = None
+        self._request_local.target_admitted = False
+        self._request_local.backend_pod = None
+        self._request_local.backend_generation_sha256 = None
+        self._request_local.priority = None
+
+    def set_priority(self, priority: dict[str, Any] | None) -> None:
+        self._request_local.priority = deepcopy(priority) if priority is not None else None
+
+    def set_backend_pod(self, pod: dict[str, str], generation_sha256: str | None) -> None:
+        self._request_local.backend_pod = dict(pod)
+        self._request_local.backend_generation_sha256 = generation_sha256
 
     def bind_context(self, policy_state: PolicyState) -> None:
         """Freeze the admission policy and target generation for this request.
@@ -72,6 +84,9 @@ class RequestRecords:
 
     def mark_cache_isolation_applied(self) -> None:
         self._request_local.cache_isolation_applied = True
+
+    def mark_target_admitted(self) -> None:
+        self._request_local.target_admitted = True
 
     def set_auth(self, auth: dict[str, Any]) -> None:
         """Attach the authentication outcome (never the credential) to this request."""
@@ -131,9 +146,26 @@ class RequestRecords:
         final_outcome: str | None = None,
         response_started: bool = False,
         backend_cancel: str | None = None,
+        sglang_response_rid: str | None = None,
+        response_tool_calls: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        response_rid = (
+            validated_sglang_response_rid(sglang_response_rid)
+            if phase == "final" and attempted and self._backend_kind == "sglang"
+            else None
+        )
         policy_state = getattr(self._request_local, "policy_snapshot", None) or self._policy_state()
         policy = policy_state.policy
+        target = (
+            deepcopy(self._request_local.target_snapshot)
+            if getattr(self._request_local, "target_snapshot", None) is not None
+            else self._target_context()
+            if self._target_context is not None
+            else {"registration": "not_configured", "target_id": None, "instance_id": None, "instance_state": "not_configured"}
+        )
+        target_snapshot_stale = bool(
+            getattr(self._request_local, "target_admitted", False) and target.get("target_snapshot_stale")
+        )
         return {
             "schema_version": "runtime-mvp-record/1.0",
             "phase": phase,
@@ -144,17 +176,10 @@ class RequestRecords:
             "environment": self._environment,
             "run_id": self._run_id,
             "target_id": policy.target_id if policy else None,
-            "target": (
-                deepcopy(self._request_local.target_snapshot)
-                if getattr(self._request_local, "target_snapshot", None) is not None
-                else self._target_context()
-                if self._target_context is not None
-                else {
-                    "registration": "not_configured",
-                    "target_id": None,
-                    "instance_id": None,
-                    "instance_state": "not_configured",
-                }
+            "target": target,
+            "target_snapshot_stale": target_snapshot_stale,
+            "target_snapshot_last_confirmed_at": (
+                target.get("target_snapshot_last_confirmed_at") if target_snapshot_stale else None
             ),
             "recorded_at": _utc_now(),
             "policy": {
@@ -164,6 +189,7 @@ class RequestRecords:
                 "policy_version": policy.policy_version if policy else None,
                 "sha256": policy_state.sha256,
                 "path": policy_state.path,
+                **policy_feature_status(policy),
             },
             "policy_bundle": deepcopy(self._policy_bundle),
             "auth": getattr(self._request_local, "auth", None)
@@ -198,12 +224,48 @@ class RequestRecords:
                     ),
                 },
                 "context": getattr(self._request_local, "context", None),
+                **({"tools": deepcopy(decision.tools_meta)} if decision.tools_meta is not None else {}),
+                **({"images": deepcopy(decision.image_meta)} if decision.image_meta is not None else {}),
+                **(
+                    {"tool_messages": deepcopy(decision.tool_messages_meta)}
+                    if decision.tool_messages_meta is not None
+                    else {}
+                ),
+                **(
+                    {"tool_call_markers": deepcopy(decision.tool_call_markers_meta)}
+                    if decision.tool_call_markers_meta is not None
+                    else {}
+                ),
+                **(
+                    {"structured_output": deepcopy(decision.schema_meta)}
+                    if decision.schema_meta is not None
+                    else {}
+                ),
+                **(
+                    {"priority": deepcopy(self._request_local.priority)}
+                    if getattr(self._request_local, "priority", None) is not None
+                    else {}
+                ),
             },
             "delivery": {
                 "attempted": attempted,
                 "backend_receipt": backend_receipt,
                 "response": response,
                 "error_code": error_code,
+                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
+                **(
+                    {"response_tool_calls": deepcopy(response_tool_calls)}
+                    if phase == "final" and attempted and response_tool_calls is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "backend_pod": self._request_local.backend_pod.copy(),
+                        "backend_generation_sha256": self._request_local.backend_generation_sha256,
+                    }
+                    if attempted and getattr(self._request_local, "backend_pod", None) is not None
+                    else {}
+                ),
             },
             "stream": stream,
             "http_start_status": http_start_status,

@@ -197,11 +197,12 @@ def test_operations_use_session_role_and_agents_keep_tokens(tmp_path):
             "server": "lab-1", "kind": "bundle.switch", "expected": {"bundle_id": "b1"}, "bundle_id": "b2"}).status_code == 403
 
 
-def test_login_disabled_keeps_old_behaviour(tmp_path):
+def test_login_disabled_keeps_old_behaviour(tmp_path, caplog):
     with TestClient(create_app(Settings(web_dist=tmp_path / "no-dist"))) as client:
         assert client.get("/api/auth/me").json()["login_enabled"] is False
         assert client.get("/api/meta").status_code == 200
         assert client.post("/api/auth/login", json={"username": "admin", "password": "admin"}).status_code == 404
+    assert "모든 쓰기가 열립니다. 개발용으로만 사용하세요" in caplog.text
 
 
 @pytest.mark.parametrize("root_path,path,expected", [

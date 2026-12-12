@@ -2,7 +2,7 @@
 
 Reads only the Gateway read API and sends short Korean summaries when
   - the Gateway denies requests (DENIED),
-  - Tetragon detects or blocks (suspicious exec, protected file access) or Hubble drops a flow,
+  - Tetragon observes suspicious exec or protected file access, or Hubble reports a dropped flow,
   - a collector / Tetragon status / GPU status / record store / the Gateway itself goes down, and when it recovers.
 
 Never sent: prompts, responses, tokens, IP addresses, Pod or node names, file paths, request IDs.
@@ -11,17 +11,20 @@ Only counts, reason codes, rule IDs and fixed state words leave the host.
 Event alerts are cursor based: the first run records the current position and does not
 replay the backlog. Health alerts are edge triggered (ok -> bad, bad -> ok). Undelivered
 alerts stay in a bounded queue in the 0600 state file and are retried on the next cycle.
+The same state keeps bounded HTTP acceptance receipts for local inspection.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -37,10 +40,18 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 SCHEMA = "runtime-alert/1.0"
 STATE_SCHEMA = "runtime-alert-state/1.0"
 MAX_PENDING = 200
+MAX_RECEIPTS = 32
+RECEIPT_OUTCOMES = ("receiver_accepted", "receiver_unconfirmed")
+ALERT_REF = re.compile(r"[a-f0-9]{24}")
 MAX_KEYS = 500
 GATEWAY_FAILURES_BEFORE_ALERT = 2
 SUSPICIOUS_EXEC = {"deny_attempted", "outside_allowlist", "suspect_binary", "exec_from_cache"}
 BAD_HEALTH = {"stale", "error"}
+GAP_SOURCES = frozenset({"observation_feed_tetragon", "observation_feed_hubble", "observation_feed_management_listener"})
+GAP_BACKFILL = {
+    "requested_unverified": "되채움 요청, 완전성 미확인",
+    "not_available": "되채움 불가",
+}
 # A character-class check also accepts credentials, Pod names and addresses.
 # Only known protocol vocabulary may leave the host, including in generic JSON.
 REASON_CODES = frozenset(
@@ -94,8 +105,11 @@ SOURCES = frozenset(
         "metrics",
         "record_retention",
         "asset_integrity",
+        "cache_integrity",
+        "native_receipt_observer",
         "observation_feed_tetragon",
         "observation_feed_hubble",
+        "observation_feed_management_listener",
         "cilium_policy",
         "target_pods",
     }
@@ -259,6 +273,12 @@ def _fingerprint(item: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(item, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
+def _observation_fingerprint(item: dict[str, Any]) -> str:
+    # Request attribution is assembled at read time and can change while
+    # the underlying observation and its alert remain the same.
+    return _fingerprint({key: value for key, value in item.items() if key != "request_attribution"})
+
+
 def _span(items: list[dict[str, Any]], key: str) -> tuple[str | None, str | None]:
     times = sorted(at for item in items if (at := _timestamp(item.get(key))))
     return (times[0], times[-1]) if times else (None, None)
@@ -303,7 +323,7 @@ def _tetragon_class(item: dict[str, Any]) -> str | None:
 
 def observation_alerts(response: dict[str, Any], source: str, cursor, total_before: int | None):
     items = [item for item in response.get("observations", []) if isinstance(item, dict)]
-    new, cursor = _new_items(items, "observed_at", _fingerprint, cursor)
+    new, cursor = _new_items(items, "observed_at", _observation_fingerprint, cursor)
     total = (response.get("counts") or {}).get("total")
     alerts = []
     if source == "tetragon":
@@ -427,7 +447,7 @@ def health_alerts(previous: dict[str, str], current: dict[str, str], first_run: 
                     details={"target": key, "state": after, "previous": before},
                 )
             )
-        elif not _is_bad(key, after) and before is not None and _is_bad(key, before):
+        elif after == "ok" and before is not None and _is_bad(key, before):
             alerts.append(
                 _alert(
                     "health_recovered",
@@ -436,6 +456,58 @@ def health_alerts(previous: dict[str, str], current: dict[str, str], first_run: 
                     details={"target": key, "state": after, "previous": before},
                 )
             )
+    return alerts
+
+
+def closed_gap_alerts(collectors: dict, state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Alert when a writer reports a new closed gap, even after it becomes healthy."""
+    cursors = state.get("closed_gaps")
+    if not isinstance(cursors, dict):
+        cursors = {}
+    state["closed_gaps"] = cursors
+    alerts = []
+    for item in collectors.get("collectors", []):
+        if not isinstance(item, dict) or _code(item.get("source"), GAP_SOURCES) == "OTHER":
+            continue
+        source = item["source"]
+        observed = item.get("last_value")
+        writer = observed.get("writer") if isinstance(observed, dict) else None
+        if not isinstance(writer, dict) or writer.get("configured") is not True:
+            continue
+        updated = _timestamp(writer.get("updated_at"))
+        if not updated:
+            continue
+        gap = writer.get("last_gap")
+        if gap is None:
+            cursors.setdefault(source, "")
+            continue
+        if not isinstance(gap, dict):
+            continue
+        opened = _timestamp(gap.get("opened_at"))
+        closed = _timestamp(gap.get("closed_at"))
+        if not opened or not closed or not opened <= closed <= updated:
+            continue
+        backfill = gap.get("backfill")
+        if not isinstance(backfill, str) or backfill not in GAP_BACKFILL:
+            continue
+        previous = cursors.get(source)
+        if previous is not None and closed <= _timestamp(previous):
+            continue
+        cursors[source] = closed
+        if previous is None:
+            continue  # Baseline the latest historical gap on first observation.
+        origins = {_code(value, ORIGINS) for value in (item.get("data_origin"), observed.get("data_origin"))}
+        alerts.append(
+            _alert(
+                "observation_gap",
+                "warning",
+                f"{_health_name('collector:' + source)} 수집 공백: {GAP_BACKFILL[backfill]}",
+                details={"target": "collector:" + source, "backfill": backfill,
+                         "data_origin": sorted(origins - {"OTHER"})},
+                first_at=opened,
+                last_at=closed,
+            )
+        )
     return alerts
 
 
@@ -449,10 +521,13 @@ def empty_state() -> dict[str, Any]:
         "cursors": {},
         "totals": {},
         "health": {},
+        "closed_gaps": {},
         "gateway_failures": 0,
         "gateway_down_alerted": False,
         "pending": [],
         "dropped": 0,
+        "mode": None,
+        "delivery_receipts": [],
     }
 
 
@@ -477,8 +552,21 @@ def unreachable(state: dict[str, Any], reason: str) -> list[dict[str, Any]]:
     return []
 
 
+def _optional_health(reader, path):
+    try:
+        return reader.get(path)
+    except GatewayUnavailable:
+        return {"state": "error"}
+
+
 def collect(
-    reader: GatewayReader, state: dict[str, Any], *, request_limit: int = 200, tetragon: bool = True, gpu: bool = True
+    reader: GatewayReader,
+    state: dict[str, Any],
+    *,
+    request_limit: int = 200,
+    tetragon: bool = True,
+    gpu: bool = True,
+    health_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Advance state and return new alerts. Gateway failures become one edge-triggered alert."""
     first_run = not state.get("initialized")
@@ -486,28 +574,38 @@ def collect(
         status = reader.get("/api/status")
         collectors = reader.get("/api/collectors")
         summary = reader.get("/api/summary")
-        denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
-        obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
-        tetragon_state = reader.get("/api/tetragon-status") if tetragon else None
-        gpu_state = reader.get("/api/gpu-status") if gpu else None
+        if not health_only:
+            denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
+            obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
     except GatewayUnavailable as error:
         return unreachable(state, str(error))
+    tetragon_state = _optional_health(reader, "/api/tetragon-status") if tetragon else None
+    gpu_state = _optional_health(reader, "/api/gpu-status") if gpu else None
     alerts = []
     if state.get("gateway_down_alerted"):
         alerts.append(_alert("gateway_reachable", "info", "Gateway 조회 복구"))
     state["gateway_failures"], state["gateway_down_alerted"] = 0, False
 
-    cursors = state.setdefault("cursors", {})
-    totals = state.setdefault("totals", {})
-    found, cursors["denied"] = denied_alerts(denied, None if first_run else cursors.get("denied"), request_limit)
-    alerts += found
-    for source in ("tetragon", "hubble"):
-        found, cursors[source], totals[source] = observation_alerts(
-            obs[source], source, None if first_run else cursors.get(source), totals.get(source)
-        )
+    if not health_only:
+        cursors = state.setdefault("cursors", {})
+        totals = state.setdefault("totals", {})
+        found, cursors["denied"] = denied_alerts(denied, None if first_run else cursors.get("denied"), request_limit)
         alerts += found
+        for source in ("tetragon", "hubble"):
+            found, cursors[source], totals[source] = observation_alerts(
+                obs[source], source, None if first_run else cursors.get(source), totals.get(source)
+            )
+            alerts += found
     current = health_states(status, collectors, summary, tetragon_state, gpu_state)
-    alerts += health_alerts(state.get("health", {}), current, first_run)
+    previous = state.get("health", {})
+    alerts += health_alerts(previous, current, first_run)
+    alerts += closed_gap_alerts(collectors, state)
+    # Keep a known outage open through incomplete/no observation. Emit a
+    # recovery only after the same source reports healthy again.
+    for key, before in previous.items():
+        after = current.get(key)
+        if _is_bad(key, before) and after != "ok" and (after is None or not _is_bad(key, after)):
+            current[key] = before
     state["health"] = current
     state["initialized"] = True
     return alerts
@@ -543,7 +641,10 @@ def payload(alerts: list[dict[str, Any]], label: str, fmt: str) -> dict[str, Any
         return {"text": text}
     if fmt == "discord":
         return {"content": text[:1900], "allowed_mentions": {"parse": []}}
-    return {"schema_version": SCHEMA, "label": label, "sent_at": _now(), "alerts": alerts, "text": text}
+    return {
+        "schema_version": SCHEMA, "label": label, "sent_at": _now(), "alerts": alerts,
+        "alert_refs": [_fingerprint(alert) for alert in alerts], "text": text,
+    }
 
 
 def deliver(url: str, body: dict[str, Any], opener=None, timeout: float = 10) -> bool:
@@ -563,7 +664,13 @@ def queue(state: dict[str, Any], alerts: list[dict[str, Any]]) -> None:
     state["dropped"] = int(state.get("dropped", 0)) + overflow
 
 
-def flush(state: dict[str, Any], send: Callable[[list[dict[str, Any]]], bool], batch: int = 20) -> int:
+def flush(
+    state: dict[str, Any],
+    send: Callable[[list[dict[str, Any]]], bool],
+    batch: int = 20,
+    *,
+    checkpoint: Callable[[list[dict[str, Any]], bool, str], None] | None = None,
+) -> int:
     """Send pending alerts in batches; stop at the first failure and keep the rest."""
     sent = 0
     if state.get("dropped"):
@@ -573,11 +680,60 @@ def flush(state: dict[str, Any], send: Callable[[list[dict[str, Any]]], bool], b
         state["dropped"] = 0
     while state.get("pending"):
         part = state["pending"][:batch]
-        if not send(part):
+        attempted_at = _now()
+        accepted = send(part)
+        if accepted:
+            state["pending"] = state["pending"][batch:]
+            sent += len(part)
+        if checkpoint is not None:
+            checkpoint(part, accepted, attempted_at)
+        if not accepted:
             break
-        state["pending"] = state["pending"][batch:]
-        sent += len(part)
     return sent
+
+
+def record_delivery(state: dict[str, Any], alerts: list[dict[str, Any]], accepted: bool, attempted_at: str) -> None:
+    receipts = state["delivery_receipts"]
+    receipts.append({
+        "attempted_at": attempted_at,
+        "recorded_at": _now(),
+        "outcome": "receiver_accepted" if accepted else "receiver_unconfirmed",
+        "alert_refs": [_fingerprint(alert) for alert in alerts],
+    })
+    del receipts[:-MAX_RECEIPTS]
+
+
+def delivery_status(state: dict[str, Any]) -> dict[str, Any]:
+    receipts = []
+    for item in state["delivery_receipts"][-MAX_RECEIPTS:]:
+        if not isinstance(item, dict) or item.get("outcome") not in RECEIPT_OUTCOMES:
+            continue
+        attempted, recorded = _timestamp(item.get("attempted_at")), _timestamp(item.get("recorded_at"))
+        refs = item.get("alert_refs")
+        if (
+            not attempted or not recorded or not isinstance(refs, list) or not 0 < len(refs) <= 20
+            or not all(isinstance(ref, str) and ALERT_REF.fullmatch(ref) for ref in refs)
+        ):
+            continue
+        receipts.append({
+            "attempted_at": attempted, "recorded_at": recorded, "outcome": item["outcome"], "alert_refs": refs,
+        })
+    return {
+        "schema_version": "runtime-alert-delivery-status/1.0",
+        "mode": state["mode"] if state["mode"] in ("send", "preview") else "unknown",
+        "pending": len(state["pending"]),
+        "pending_alert_refs": [_fingerprint(item) for item in state["pending"][:MAX_PENDING] if isinstance(item, dict)],
+        "recent_delivery_attempts": receipts,
+    }
+
+
+@contextmanager
+def state_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    with os.fdopen(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "w") as file:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+        yield
 
 
 # ---------------------------------------------------------------- state file
@@ -592,7 +748,11 @@ def load_state(path: Path) -> dict[str, Any]:
         return empty_state()  # unreadable state: restart from the current position, never replay
     if not isinstance(value, dict) or value.get("schema_version") != STATE_SCHEMA:
         return empty_state()
-    return {**empty_state(), **value}
+    state = {**empty_state(), **value}
+    for key in ("delivery_receipts", "pending"):
+        if not isinstance(state[key], list):
+            state[key] = []
+    return state
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
@@ -616,6 +776,7 @@ def main(argv=None) -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--gateway-url", help="Gateway 주소(예: 포트포워드한 http://127.0.0.1:18080)")
     target.add_argument("--context", help="kubectl context(매 주기 Gateway 포트포워드)")
+    target.add_argument("--delivery-status", action="store_true", help="전송 상태 파일의 수신 결과를 로컬에서 조회")
     parser.add_argument("--namespace", default="serving")
     parser.add_argument("--kubeconfig")
     parser.add_argument("--env-file", type=Path, help="0600 파일: ALERT_WEBHOOK_URL, 선택 RUNTIME_VIEWER_TOKEN")
@@ -623,15 +784,23 @@ def main(argv=None) -> int:
     parser.add_argument("--format", choices=FORMATS, default="slack")
     parser.add_argument("--label", default="lab", help="메시지 앞 서버 구분 이름(영문·숫자)")
     parser.add_argument("--send", action="store_true", help="실제 웹훅 전송. 없으면 보낼 내용만 출력")
+    parser.add_argument(
+        "--health-only", action="store_true", help="가용성·수집 상태·기록 저장소만 조회하고 사건 목록은 읽지 않음"
+    )
     parser.add_argument("--no-tetragon", action="store_true")
     parser.add_argument("--no-gpu", action="store_true")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--interval", type=float, default=30)
     args = parser.parse_args(argv)
+    if args.delivery_status:
+        if args.send or args.watch:
+            parser.error("--delivery-status is a local read and cannot watch or send")
+        print(json.dumps(delivery_status(load_state(args.state)), ensure_ascii=False))
+        return 0
     if not LABEL.fullmatch(args.label):
         parser.error("label must be 1-40 letters, digits, '.', '_' or '-'")
-    if args.interval < 5:
-        parser.error("interval must be at least 5 seconds")
+    if not math.isfinite(args.interval) or args.interval < 5:
+        parser.error("interval must be at least 5 seconds and finite")
     env = read_env_file(args.env_file) if args.env_file else {}
     webhook = None
     if args.send:
@@ -647,39 +816,64 @@ def main(argv=None) -> int:
             return True
         return deliver(webhook, body)
 
+    transient = None
     while True:
-        state = load_state(args.state)
-        if args.gateway_url:
-            connection = nullcontext(args.gateway_url)
-        else:
-            from serving_runtime.operations.bundle_tools import _port_forward
+        with state_lock(args.state):
+            state = load_state(args.state)
+            if webhook and state["mode"] == "preview":
+                parser.error("send mode needs a separate state file")
+            persist = bool(webhook) or state["mode"] == "preview" or not args.state.exists()
+            if not persist:
+                # Treat existing unmarked files as possible delivery state.
+                # Preview can still watch with its own in-memory cursors.
+                if transient is None:
+                    transient = empty_state()
+                state = transient
+            state["mode"] = "send" if webhook else "preview"
+            if args.gateway_url:
+                connection = nullcontext(args.gateway_url)
+            else:
+                from serving_runtime.operations.bundle_tools import _port_forward
 
-            connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
-        try:
-            with connection as url:
-                alerts = collect(GatewayReader(url, token), state, tetragon=not args.no_tetragon, gpu=not args.no_gpu)
-        except (
-            OSError,
-            RuntimeError,
-            subprocess.SubprocessError,
-        ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
-            alerts = unreachable(state, "PORT_FORWARD_FAILED")
-        queue(state, alerts)
-        save_state(args.state, state)  # Persist cursors and retry queue before network delivery.
-        sent = flush(state, send)
-        save_state(args.state, state)
-        print(
-            json.dumps(
-                {
-                    "new": len(alerts),
-                    "sent": sent,
-                    "pending": len(state["pending"]),
-                    "mode": "send" if webhook else "dry_run",
-                }
-            ),
-            file=sys.stderr,
-            flush=True,
-        )
+                connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
+            try:
+                with connection as url:
+                    alerts = collect(
+                        GatewayReader(url, token),
+                        state,
+                        tetragon=not args.no_tetragon,
+                        gpu=not args.no_gpu,
+                        health_only=args.health_only,
+                    )
+            except (
+                OSError,
+                RuntimeError,
+                subprocess.SubprocessError,
+            ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
+                alerts = unreachable(state, "PORT_FORWARD_FAILED")
+            queue(state, alerts)
+            if persist:
+                save_state(args.state, state)  # Persist cursors and retry queue before network delivery.
+
+            def checkpoint(part, accepted, attempted_at):
+                record_delivery(state, part, accepted, attempted_at)
+                save_state(args.state, state)
+
+            sent = flush(state, send, checkpoint=checkpoint if webhook else None)
+            if persist and not webhook:
+                save_state(args.state, state)
+            print(
+                json.dumps(
+                    {
+                        "new": len(alerts),
+                        "sent": sent,
+                        "pending": len(state["pending"]),
+                        "mode": "send" if webhook else "dry_run",
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
         if not args.watch:
             return 0 if not state["pending"] else 1
         time.sleep(args.interval)

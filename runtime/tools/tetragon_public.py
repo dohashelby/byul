@@ -20,7 +20,7 @@ EVENT = fields(
     kernel_task=fields("pid start_ns pidns"),
     pod_uid="alias",
 )
-AGENT = fields("restart_count last_exit_at last_exit_code", node="alias", pod_uid="alias")
+AGENT = fields("restart_count last_exit_at last_exit_code query_state query_reason", node="alias", pod_uid="alias")
 GAP = fields("opened_at last_verified_at closed_at")
 MONITORING = fields(
     "state generated_at policies_verified writer_verified identities_verified events_verified "

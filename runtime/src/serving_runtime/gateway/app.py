@@ -6,20 +6,28 @@ import copy
 import hashlib
 import json
 import os
+import ssl
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
 import time
 from typing import Any, Mapping
 from uuid import uuid4
+from http.client import HTTPException
 
-from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.enforcement.intent import load_intent
-from serving_runtime.enforcement.tetragon import comparable_spec, render_monitor_manifests
+from serving_runtime.enforcement.tetragon import comparable_spec
+from serving_runtime.enforcement.tetragon import render_observation_manifests as render_monitor_manifests
 
-from serving_runtime.target.assets import check as check_assets, load_manifest as load_asset_manifest
+from serving_runtime.target.assets import (
+    check as check_assets,
+    load_manifest as load_asset_manifest,
+    read_node_report,
+)
 from serving_runtime.gateway.backend import BackendConfig, load_backend_config
-from serving_runtime.gateway.cache_isolation import CacheSaltKey, isolation_status
+from serving_runtime.gateway.cache_isolation import (
+    CacheSaltKey, SGLANG_CACHE_ISOLATION_IMAGE, SGLANG_CACHE_ISOLATION_VERSION, isolation_status,
+)
 from serving_runtime.observation.collectors import (
     Collector,
     CollectorManager,
@@ -29,14 +37,16 @@ from serving_runtime.observation.collectors import (
 )
 from serving_runtime.observation.cilium_status import CiliumPolicyCollector
 from serving_runtime.common.kube_context import validate_kube_context
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import DEFAULT_TARGET_STALE_GRACE_S, MVPConfig
 from serving_runtime.gateway.engine_client import EngineClient
 from serving_runtime.gateway.http_handler import HandlerDependencies, LimitedThreadingHTTPServer, create_handler
+from serving_runtime.gateway.pod_dispatch import PodDispatch, direct_backend
 from serving_runtime.observation.tetragon_state import read_tetragon_state
 from serving_runtime.observation.gpu_state import read_gpu_state
 from serving_runtime.observation.engine_receipts import EngineReceipts
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.observation.observation_feed import ObservationFeed
+from serving_runtime.observation.relay_gap_log import GapAwareObservationQuery
 from serving_runtime.observation.phase_timeline import read_phase_timeline
 from serving_runtime.enforcement.execpolicy import ExecPolicy
 
@@ -46,23 +56,31 @@ from serving_runtime.policy.approval import (
     HashListApprovalVerifier,
     unavailable_policy_result,
 )
-from serving_runtime.gateway.auth import load_auth
+from serving_runtime.gateway.auth import AuthConfigReader, AuthState
+from serving_runtime.target.image_check import apply_image_check, check_running_image, not_configured
+from serving_runtime.target.pod_routes import PodRoute, pod_generation_sha256, select_pod_route
 from serving_runtime.target.target import (
+    TARGET_CLOCK_SKEW_S,
     KubernetesTargetCollector,
     TargetPodSnapshotCollector,
     TargetRegistry,
+    TrustedPodSnapshotCollector,
     load_target,
 )
-from serving_runtime.policy.policy import PolicyState, load_policy
+from serving_runtime.policy.policy import PolicyState, load_policy, policy_feature_status, require_product_gateway_profile
 from serving_runtime.policy.policy_state import PolicyHistory, evaluate_policy, load_revocations
 from serving_runtime.observation.query import QueryService
 from serving_runtime.gateway.relay import Relay
 from serving_runtime.observation.retention import RecordRetention
 from serving_runtime.policy.revalidation import RevalidationRequests
+from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
+from serving_runtime.gateway.fair_queue import FairSlotPool
 from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
 from serving_runtime.observation.store import JsonlStore
+from serving_runtime.observation.audit_health import collect_audit_writer_health
+from serving_runtime.observation.dependency_baseline import FIELD as DEPENDENCY_BASELINE_FIELD, dependency_comparison_row
 
 
 class GatewayApp:
@@ -97,6 +115,14 @@ class GatewayApp:
         self.config = config
         self.policy_state = policy_state
         self._policy_bundle = copy.deepcopy(config.policy_bundle)
+        bundle_expiry = (self._policy_bundle or {}).get("valid_until")
+        if bundle_expiry is not None:
+            expiry = datetime.fromisoformat(bundle_expiry)
+            if expiry.tzinfo is None:
+                raise ValueError("verified bundle expiry must have a timezone")
+        policy = policy_state.policy
+        if self._policy_bundle is not None and policy is not None:
+            require_product_gateway_profile(policy)
         if config.backend == "mock":
             if backend_config is not None:
                 raise ValueError("backend_config must not be supplied in mock mode")
@@ -156,11 +182,19 @@ class GatewayApp:
         self._engine_client = EngineClient(self.backend, self.relay_timeout_s)
         self.status_timeout_s = self.backend.timeouts.get("status_timeout_s", 5.0)
         self._status_engine_client = EngineClient(self.backend, self.status_timeout_s)
+        relay_options: dict[str, Any] = {}
+        if config.stream_liveness_interval_s is not None:
+            relay_options["stream_liveness_interval_s"] = config.stream_liveness_interval_s
+        from serving_runtime.gateway.agent_audit import AuditDigestKey
+
+        self._audit_digest_key = AuditDigestKey.from_environ()
+        relay_options["audit_digest_key"] = self._audit_digest_key
         self._relay = Relay(
             self.backend,
             self.relay_timeout_s,
             self.stream_idle_timeout_s,
             self.request_deadline_s,
+            **relay_options,
         )
 
     def _init_state_files(self, config, policy_state, approval_verifier, cache_salt_environ):
@@ -170,7 +204,10 @@ class GatewayApp:
         self._approval_verifier: ApprovalVerifier | None = approval_verifier
         if self._approval_verifier is None and config.policy_approvals_path is not None:
             self._approval_verifier = HashListApprovalVerifier(config.policy_approvals_path)
-        self.auth_state = load_auth(config.auth_config_path)
+        self._auth_reader = AuthConfigReader(
+            config.effective_auth_config_path, **({"require_read_role": True} if config.require_client_auth else {}),
+        )
+        self._auth_reader.current()
         self._cache_salt_key = CacheSaltKey.from_environ(cache_salt_environ)
         self._baseline = load_declaration(config.baseline_path, kind="baseline")
         self._manifest = load_declaration(config.manifest_path, kind="manifest")
@@ -192,6 +229,7 @@ class GatewayApp:
             load_target(config.target_path),
             data_dir=config.data_dir,
             observation_session_id=self.observation_session_id,
+            **({"stale_grace_s": config.target_stale_grace_s} if config.target_stale_grace_s != DEFAULT_TARGET_STALE_GRACE_S else {}),
         )
         self._records = RequestRecords(
             config.data_dir,
@@ -217,7 +255,24 @@ class GatewayApp:
             },
         )
         self._engine_store = JsonlStore(Path(config.data_dir) / "engine_receipts.jsonl")
-        self._observations = ObservationQuery(Path(config.data_dir) / "observations.jsonl")
+        self._observations = GapAwareObservationQuery(
+            Path(config.data_dir) / "observations.jsonl", gap_audit_path=config.engine_audit_dir
+        )
+
+    def incident_query(self, kind, **window):
+        from serving_runtime.observation.incident_query import IncidentQuery
+        from serving_runtime.observation.window_reader import WindowReadOptions
+
+        config = self.config
+        root = Path(config.data_dir)
+        source = IncidentQuery(
+            root / "gateway_records.jsonl", config.engine_audit_dir, root / "observations.jsonl",
+            WindowReadOptions(gateway_margin_s=config.request_deadline_s),
+            config.tetragon_identities_path, self._tetragon_context,
+        )
+        if kind == "attribute":
+            return source.attribute(**window)
+        return source.stage_latency(**window)
 
     def _init_queries(self, config):
         from serving_runtime.devtools.lab_report import LabReportSource
@@ -245,10 +300,29 @@ class GatewayApp:
             engine_log_lookup=self._engine_receipts.lookup,
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
+            observation_store=self._observations.store,
+            **({"engine_audit_path": config.engine_audit_dir} if config.engine_audit_dir else {}),
+            **(
+                {
+                    "late_clock": snapshot_clock_resolver(
+                        config.tetragon_identities_path, lambda: getattr(self, "_tetragon_context", None),
+                    )
+                }
+                if config.tetragon_identities_path
+                else {}
+            ),
         )
 
     def _init_request_flow_and_retention(self, config):
-        self._concurrency = ConcurrencyLimiter(config.max_concurrent_requests)
+        if config.fair_queue_wait_s > 0.0:
+            self._concurrency = FairSlotPool(
+                config.max_concurrent_requests,
+                wait_s=config.fair_queue_wait_s,
+                max_waiting=config.fair_queue_max_waiting,
+            )
+        else:
+            self._concurrency = ConcurrencyLimiter(config.max_concurrent_requests)
+        bundle_expiry = self._bundle_valid_until()
         self._request_flow = RequestFlow(
             self.backend,
             lambda: self.policy_state,
@@ -261,10 +335,22 @@ class GatewayApp:
             self._target_hold,
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
+            **({"bundle_valid_until": bundle_expiry} if bundle_expiry is not None else {}),
+            **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
+            **({"sglang_cache_route_verified": self._sglang_cache_route_verified}
+               if self.backend.kind == "sglang" and config.target_pod_route_port is not None else {}),
+            **({"auto_tool_choice_enabled": self._auto_tool_choice_enabled}
+               if self._auto_tool_choice_enabled() else {}),
+            **({"tool_call_parser_configured": self._tool_call_parser_configured}
+               if self._tool_call_parser_configured() else {}),
+            **({"scheduling_policy_priority": self._scheduling_policy_is_priority}
+               if self._scheduling_policy_is_priority() else {}),
         )
 
         self._server: LimitedThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._inference_server: LimitedThreadingHTTPServer | None = None
+        self._inference_thread: threading.Thread | None = None
         self._retention = RecordRetention(
             config.data_dir,
             max_age_days=config.retention_max_age_days,
@@ -327,6 +413,16 @@ class GatewayApp:
                 on_collected=self._evaluate_asset_revalidation,
             ),
         ]
+        if config.engine_audit_dir is not None:
+            collectors.append(
+                Collector(
+                    "engine_audit_health",
+                    lambda: collect_audit_writer_health(config.engine_audit_dir),
+                    config.collector_interval_s,
+                    config.collector_stale_after_s,
+                    on_collected=self._evaluate_baseline_revalidation,
+                )
+            )
         if self._native_receipts is not None:
             collectors.append(
                 Collector(
@@ -354,6 +450,7 @@ class GatewayApp:
                 heartbeat_stale_after_s=config.collector_stale_after_s,
                 exec_policy=self._exec_policy,
                 identity_path=config.tetragon_identities_path,
+                **({"relay_gap_log": config.engine_audit_dir} if kind == "management_listener" and config.engine_audit_dir else {}),
                 health_receipt_mode=0o640 if kind == "tetragon" and config.tetragon_state_path else 0o600,
             )
             self._observation_feeds.append(feed)
@@ -395,6 +492,13 @@ class GatewayApp:
 
     def _init_kube_context(self, config):
         registration = self._target.registration
+        if config.target_pod_route_port is not None and (
+            not self.backend.external
+            or registration.state != "ok"
+            or registration.kubernetes is None
+            or registration.image_digest is None
+        ):
+            raise ValueError("direct Pod routing requires an external engine and a Kubernetes target with image digest")
         if config.target_pod_snapshot is not None and (registration.state != "ok" or registration.kubernetes is None):
             raise ValueError("--target-pod-snapshot requires an available target registration with a kubernetes block")
         registered_context = registration.kubernetes.context if registration.kubernetes is not None else None
@@ -434,36 +538,142 @@ class GatewayApp:
                     config.collector_stale_after_s,
                 )
             )
-        if config.target_pod_status and registration.kubernetes is not None:
-            collectors.append(
-                Collector(
-                    "target_pods",
-                    KubernetesTargetCollector(
-                        registration.kubernetes,
-                        timeout_s=config.cilium_timeout_s,
-                        engine_kind=registration.engine_kind,
-                    ).collect,
-                    config.collector_interval_s,
-                    config.collector_stale_after_s,
-                    on_collected=self._observe_target_pods,
-                )
+        self._init_target_pod_collector(config, registration, collectors)
+        self._init_image_check(config, registration)
+
+    def _pod_source(self, config, registration, *, trusted_input=False, **route_options):
+        selector = registration.kubernetes
+        if config.target_pod_status:
+            return KubernetesTargetCollector(
+                selector,
+                timeout_s=config.cilium_timeout_s,
+                engine_kind=registration.engine_kind,
+                **route_options,
             )
-        if config.target_pod_snapshot is not None and registration.kubernetes is not None:
-            collectors.append(
-                Collector(
-                    "target_pods",
-                    TargetPodSnapshotCollector(
-                        config.target_pod_snapshot,
-                        registration.kubernetes,
-                        stale_after_s=config.collector_stale_after_s,
-                        not_before=datetime.now(timezone.utc),
-                        engine_kind=registration.engine_kind,
-                    ).collect,
-                    config.collector_interval_s,
-                    config.collector_stale_after_s,
-                    on_collected=self._observe_target_pods,
-                )
+        if config.target_pod_snapshot is not None:
+            collector_class = TrustedPodSnapshotCollector if trusted_input else TargetPodSnapshotCollector
+            return collector_class(
+                config.target_pod_snapshot,
+                selector,
+                stale_after_s=config.collector_stale_after_s,
+                not_before=datetime.now(timezone.utc),
+                engine_kind=registration.engine_kind,
+                **route_options,
             )
+        return None
+
+    def _init_image_check(self, config, registration):
+        # A second, separate Pod read: the image is judged from the Kubernetes API,
+        # not from anything the engine node reports about itself. With an approved
+        # digest but no way to read the Pod the record still says so (not_configured).
+        self._image_check = None
+        approved = registration.image_digest
+        if approved is None:
+            return
+        selector = registration.kubernetes
+        if selector is None:
+            self._image_check = (None, approved, None, "NO_POD_SELECTOR")
+            return
+        source = self._pod_source(config, registration, trusted_input=True)
+        if source is None:
+            self._image_check = (None, approved, None, "NO_POD_SOURCE")
+            return
+        self._image_check = (source.collect, approved, selector.container, None)
+
+    def _with_image_check(self, result):
+        if self._image_check is None:
+            return result
+        collect, approved, container, reason = self._image_check
+        if collect is None:
+            return apply_image_check(result, not_configured(approved, reason), "engine")
+        return apply_image_check(result, check_running_image(approved, collect), container)
+
+    def _init_target_pod_collector(self, config, registration, collectors):
+        selector = registration.kubernetes
+        if selector is None:
+            return
+        routing = config.target_pod_route_port is not None
+        route_options = {"route_image_digest": registration.image_digest} if routing else {}
+        source = self._pod_source(config, registration, **route_options)
+        if source is None:
+            return
+        collectors.append(
+            Collector(
+                "target_pods",
+                (lambda: self._verify_pod_routes(source.collect())) if routing else source.collect,
+                config.collector_interval_s,
+                config.collector_stale_after_s,
+                on_collected=self._observe_target_pods,
+                **({"dedicated_thread": True} if routing else {}),
+            )
+        )
+
+    def _verify_pod_routes(self, result):
+        summary, origin = result
+        summary.setdefault("collected_at", _utc_now())
+        registration = self._target.registration
+        port = self.config.target_pod_route_port
+        approved_models = set(self.backend.model_map.values()) | {registration.model_id}
+        verified = []
+        for row in summary["route_candidates"]:
+            route = PodRoute(**row)
+            try:
+                client = EngineClient(direct_backend(self.backend, route, port), self.status_timeout_s)
+                info, _ = client.collect_info()
+            except (OSError, ValueError, HTTPException):
+                continue
+            if (
+                info["engine.kind"] == registration.engine_kind
+                and (registration.engine_version is None or info.get("engine.version") == registration.engine_version)
+                and approved_models.issubset(info["model.ids"])
+            ):
+                verified.append(row)
+        summary["route_candidates"] = verified
+        return summary, origin
+
+    def _verified_pod_route_state(self, snapshot):
+        if not isinstance(snapshot, dict) or snapshot.get("data_origin") != "kubernetes_api":
+            return [], False
+        value = snapshot.get("last_value")
+        if not isinstance(value, dict) or not isinstance(value.get("route_candidates"), list):
+            return [], False
+        try:
+            collected_at = datetime.fromisoformat(value["collected_at"].replace("Z", "+00:00"))
+            if collected_at.tzinfo is None:
+                return [], False
+            age_s = (datetime.now(timezone.utc) - collected_at).total_seconds()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return [], False
+        if snapshot.get("state") == "ok" and -TARGET_CLOCK_SKEW_S <= age_s <= self.config.collector_stale_after_s:
+            return value["route_candidates"], False
+        if (
+            self.config.target_pod_snapshot is not None
+            and value.get("origin_note") == "host_snapshot"
+            and snapshot.get("state") in {"ok", "stale", "error"}
+            and snapshot.get("last_error_kind") in {None, "OSError"}
+            and -TARGET_CLOCK_SKEW_S <= age_s <= self.config.target_stale_grace_s
+        ):
+            return value["route_candidates"], True
+        return [], False
+
+    def _verified_pod_rows(self, snapshot):
+        return self._verified_pod_route_state(snapshot)[0]
+
+    def _select_pod_dispatch(self, request_id):
+        rows = self._verified_pod_rows(self._collectors.get("target_pods"))
+        route = select_pod_route(tuple(PodRoute(**row) for row in rows), request_id)
+        if route is None:
+            return None
+        backend = direct_backend(self.backend, route, self.config.target_pod_route_port)
+        return PodDispatch(backend, route, self._routed_pod_is_current, self._record_routed_pod)
+
+    def _routed_pod_is_current(self, route):
+        rows = self._verified_pod_rows(self._collectors.get("target_pods"))
+        return route in (PodRoute(**row) for row in rows)
+
+    def _record_routed_pod(self, route):
+        generation = pod_generation_sha256(route.pod_uid, route.container_id, route.image_digest, route.restart_count)
+        self._records.set_backend_pod(route.evidence(), generation)
 
     def _approval_result(self) -> ApprovalResult | None:
         if self._approval_verifier is None:
@@ -517,9 +727,16 @@ class GatewayApp:
         if not Path(self.config.asset_manifest_path).exists():
             raise ValueError("ASSET_MANIFEST_NOT_APPROVED: 승인본 없음 — 무결성 기준 미설정/미승인")
         manifest = load_asset_manifest(self.config.asset_manifest_path)
+        if self.config.asset_report_path:
+            # Split deployment: the engine node hashed its own model files; this only
+            # reads that result and checks it against the approved manifest.
+            report = read_node_report(
+                self.config.asset_report_path, manifest, max_age_s=self.config.asset_interval_s * 3
+            )
+            return self._with_image_check(report), "node_report"
         result = check_assets(manifest)
         result["duration_s"] = time.monotonic() - started
-        return result, "local_file"
+        return self._with_image_check(result), "local_file"
 
     @property
     def address(self) -> tuple[str, int]:
@@ -561,13 +778,33 @@ class GatewayApp:
         pod_confirmed_at = pods.get("last_success_at") if pods else None
         if isinstance(pod_value, dict) and pod_value.get("origin_note") == "host_snapshot":
             pod_confirmed_at = pod_value.get("collected_at")
+        snapshot_limit = (
+            {"stale_grace_s": self.config.target_stale_grace_s}
+            if self.config.target_pod_snapshot is not None else {}
+        )
+        if self.config.target_pod_route_port is not None:
+            routes, route_stale = self._verified_pod_route_state(pods)
+            return {
+                "backend_kind": self.backend.kind,
+                "engine_info": by_source.get("engine_info"),
+                "kubernetes": {
+                    **snapshot_limit,
+                    **(pod_value if isinstance(pod_value, dict) else {}),
+                    "state": "stale" if route_stale and routes else "ok" if routes else "unavailable",
+                    "route_candidates": routes,
+                    "last_value": pod_value,
+                    "last_success_at": pod_confirmed_at,
+                    "last_error_kind": pods.get("last_error_kind") if pods else None,
+                },
+            }
         return {
             "backend_kind": self.backend.kind,
             "engine_info": by_source.get("engine_info"),
             "kubernetes": (
-                {**pods["last_value"], "last_success_at": pod_confirmed_at}
+                {**snapshot_limit, **pods["last_value"], "last_success_at": pod_confirmed_at}
                 if pods and pods.get("state") == "ok" and isinstance(pods.get("last_value"), dict)
                 else {
+                    **snapshot_limit,
                     "state": pods.get("state"),
                     "last_value": pods.get("last_value"),
                     "last_success_at": pod_confirmed_at,
@@ -585,12 +822,30 @@ class GatewayApp:
             **self._target_inputs(),
         )
 
-    def _cache_isolation_status(self, policy: Any) -> dict[str, Any]:
+    @property
+    def auth_state(self) -> AuthState:
+        return self._auth_reader.current()
+
+    def _sglang_cache_route_verified(self) -> bool:
+        registration = self._target.registration
+        return (
+            self.backend.kind == "sglang"
+            and self.config.target_pod_route_port is not None
+            and registration.state == "ok"
+            and registration.engine_kind == "sglang"
+            and registration.engine_version == SGLANG_CACHE_ISOLATION_VERSION
+            and registration.image_digest == SGLANG_CACHE_ISOLATION_IMAGE
+            and bool(self._verified_pod_rows(self._collectors.get("target_pods")))
+        )
+
+    def _cache_isolation_status(self, policy: Any, auth_state: AuthState) -> dict[str, Any]:
+        mode = policy.cache_isolation if policy is not None else None
         return isolation_status(
-            policy.cache_isolation if policy is not None else None,
-            self.auth_state,
+            mode,
+            auth_state,
             self.backend.kind,
             self._cache_salt_key,
+            sglang_route_verified=mode == "per_principal" and self._sglang_cache_route_verified(),
         )
 
     def _target_hold(self, policy_target_id: str | None) -> tuple[str, str] | None:
@@ -616,12 +871,19 @@ class GatewayApp:
     def gpu_status(self) -> dict[str, Any]:
         return read_gpu_state(self.config.gpu_state_path)
 
-    def policy_status(self) -> dict[str, Any]:
+    def _bundle_valid_until(self):
+        value = (self._policy_bundle or {}).get("valid_until")
+        return datetime.fromisoformat(value) if value is not None else None
+
+    def policy_status(self, *, auth_state: AuthState | None = None) -> dict[str, Any]:
+        if auth_state is None:
+            auth_state = self.auth_state
         policy = self.policy_state.policy
         validity = evaluate_policy(
             self.policy_state,
             self.revocation_state,
             approval=self._approval_result(),
+            bundle_valid_until=self._bundle_valid_until(),
             tetragon_state=self.tetragon_status(),
             expected_tetragon_policies=self._expected_tetragon_policies,
         )
@@ -639,7 +901,8 @@ class GatewayApp:
             "valid_until": policy.valid_until if policy else None,
             "approval_ref": policy.approval_ref if policy else None,
             **self._profile_status(policy),
-            "cache_isolation": self._cache_isolation_status(policy),
+            **policy_feature_status(policy),
+            "cache_isolation": self._cache_isolation_status(policy, auth_state),
             "error_code": self.policy_state.error_code,
             "error_message": self.policy_state.error_message,
         }
@@ -673,6 +936,57 @@ class GatewayApp:
             ],
         }
 
+    def _auto_tool_choice_enabled(self) -> bool:
+        """Allow tool_choice=auto only when the launch settings baseline explicitly enables it."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("enable_auto_tool_choice") is True
+        ):
+            return True
+        if self._baseline.state == "ok":
+            for key in (
+                "enable_auto_tool_choice",
+                "launch_settings.enable_auto_tool_choice",
+                "option.enable_auto_tool_choice",
+            ):
+                if self._baseline.fields.get(key) is True:
+                    return True
+        return False
+
+    def _tool_call_parser_configured(self) -> bool:
+        """Allow named tool_choice only when launch settings baseline confirms a tool call parser."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("tool_call_parser_configured") is True
+        ):
+            return True
+        if self._baseline.state == "ok":
+            return self._baseline.fields.get("launch_settings.tool_call_parser_configured") is True
+        return False
+
+    def _scheduling_policy_is_priority(self) -> bool:
+        """Inject Gateway-computed priority only when the engine baseline uses priority scheduling."""
+        registration = self._target.registration
+        if (
+            registration.state == "ok"
+            and isinstance(registration.launch_settings, dict)
+            and registration.launch_settings.get("scheduling_policy") == "priority"
+        ):
+            return True
+        if self._baseline.state == "ok":
+            for key in (
+                "scheduling_policy",
+                "launch_settings.scheduling_policy",
+                "option.scheduling_policy",
+            ):
+                if self._baseline.fields.get(key) == "priority":
+                    return True
+        return False
+
     def baseline_status(self) -> dict[str, Any]:
         from serving_runtime.target.launch_settings import comparison_rows
 
@@ -684,6 +998,12 @@ class GatewayApp:
                     registration.launch_settings, self._collectors.get("target_pods"), engine=registration.engine_kind
                 )
             )
+            dependency = dependency_comparison_row(
+                registration.launch_settings, self._collectors.get("target_pods"),
+                self._collectors.get("engine_audit_health"),
+            )
+            if dependency is not None:
+                comparison["rows"].append(dependency)
         return comparison
 
     def _observe_target_pods(self, result: Any, data_origin: str | None) -> None:
@@ -691,10 +1011,18 @@ class GatewayApp:
         self._evaluate_baseline_revalidation(result, data_origin)
 
     def collectors_status(self) -> dict[str, Any]:
-        return {
-            "collectors": self._collectors.snapshots(),
-            "generated_at": _utc_now(),
-        }
+        snapshots = self._collectors.snapshots()
+        selected = {row["source"]: row for row in snapshots}
+        audit = selected.get("engine_audit_health")
+        if audit is not None and isinstance(audit.get("last_value"), dict):
+            dependency = dependency_comparison_row(
+                self._target.registration.launch_settings, selected.get("target_pods"), audit,
+            )
+            if dependency is not None:
+                audit["last_value"] = {**audit["last_value"],
+                                       "unapproved_import_count": dependency["unapproved_import_count"],
+                                       "import_coverage_complete": dependency["import_coverage_complete"]}
+        return {"collectors": snapshots, "generated_at": _utc_now()}
 
     def revalidation_status(self) -> dict[str, Any]:
         return self._revalidation.summary()
@@ -723,16 +1051,22 @@ class GatewayApp:
         }
 
     def status(self) -> dict[str, Any]:
+        update_verification = (self._policy_bundle or {}).get("update_verification")
         policy = self.policy_state.policy
         engine = self._status_engine_client.status()
         record_store = self._records.status()
-        policy_runtime = self.policy_status()
+        auth_state = self.auth_state
+        policy_runtime = self.policy_status(auth_state=auth_state)
         baseline = self.baseline_status()
         collectors = self.collectors_status()
         context_capacity = self._engine_context_capacity(policy, self.backend, collectors)
         revalidation = self.revalidation_status()
         target = self.target_status()
-        cache_isolation = self._cache_isolation_status(policy)
+        cache_isolation = policy_runtime["current"]["cache_isolation"]
+        audit_health = next(
+            (item for item in collectors["collectors"] if item["source"] == "engine_audit_health"),
+            None,
+        )
         return {
             "status": (
                 "ok"
@@ -742,13 +1076,14 @@ class GatewayApp:
                 and policy_runtime["history_storage"]["ok"]
                 and revalidation["evaluation_status"]["ok"]
                 and revalidation["storage"]["ok"]
-                and self.auth_state.state != "error"
+                and auth_state.state != "error"
+                and (audit_health is None or audit_health["state"] != "degraded")
                 and target["gateway_hold"] is None
                 and target["verification"]["state"] == "ok"
                 and cache_isolation["ready"]
                 else "degraded"
             ),
-            "auth": self.auth_state.status(),
+            "auth": auth_state.status(),
             "target": {
                 "registration": target["registration"]["state"],
                 "target_id": target["registration"]["target_id"],
@@ -777,6 +1112,7 @@ class GatewayApp:
                 "sha256": self.policy_state.sha256,
                 "loaded_at": self.policy_state.loaded_at,
                 **self._profile_status(policy),
+                **policy_feature_status(policy),
                 "cache_isolation": cache_isolation,
                 "error_code": self.policy_state.error_code,
                 "error_message": self.policy_state.error_message,
@@ -794,6 +1130,10 @@ class GatewayApp:
                 "approval": policy_runtime["approval"],
             },
             "policy_bundle": copy.deepcopy(self._policy_bundle),
+            **({"update_verification": {
+                **copy.deepcopy(update_verification),
+                "label": "업데이트 미검증 판본" if update_verification["state"] == "unverified_allowed" else "업데이트 검증 보고서 연결",
+            }} if update_verification is not None else {}),
             "route_audit": self._route_rejections.status(),
             "policy_history_store": policy_runtime["history_storage"],
             "record_store": record_store,
@@ -838,6 +1178,15 @@ class GatewayApp:
                 "model_id_limit": MODEL_ID_LIMIT_NOTE,
             },
             "collectors": {item["source"]: item["state"] for item in collectors["collectors"]},
+            **({"engine_audit_health": {
+                "state": audit_health["state"],
+                "dropped_spans": (audit_health["last_value"] or {}).get("dropped_spans")
+                if audit_health["state"] in {"ok", "degraded"} else None,
+                "unapproved_import_count": next((
+                    row["unapproved_import_count"] for row in baseline["rows"]
+                    if row.get("field") == DEPENDENCY_BASELINE_FIELD
+                ), None),
+            }} if audit_health is not None else {}),
             "revalidation": {
                 "open_count": revalidation["open_count"],
                 "current_condition_count": revalidation["current_condition_count"],
@@ -846,74 +1195,108 @@ class GatewayApp:
             },
         }
 
+    @property
+    def inference_address(self) -> tuple[str, int] | None:
+        if self._inference_server is None:
+            return None
+        host, port = self._inference_server.server_address[:2]
+        return str(host), int(port)
+
     def start(self) -> "GatewayApp":
         if self._server is not None:
             raise RuntimeError("gateway is already started")
-        handler = create_handler(
-            HandlerDependencies(
-                chat=self._request_flow.chat,
-                completions=self._request_flow.completions,
-                status=self.status,
-                policy_status=self.policy_status,
-                baseline_status=self.baseline_status,
-                collectors_status=self.collectors_status,
-                revalidation_status=self.revalidation_status,
-                queries=self._queries,
-                observations=self._observations,
-                receipt_lookup=self._engine_client.receipt_lookup,
-                observation_session_id=self.observation_session_id,
-                lab_report=self._lab_report.read,
-                tetragon_status=self.tetragon_status,
-                gpu_status=self.gpu_status,
-                record_transport_error=self._request_flow.record_without_relay,
-                request_header_timeout_s=self.config.request_header_timeout_s,
-                request_body_timeout_s=self.config.request_body_timeout_s,
-                target_status=self.target_status,
-                phase_timeline=lambda: read_phase_timeline(
-                    self.config.observation_timeline_path,
-                    demo=os.environ.get("RUNTIME_DEMO") == "1",
-                    observed_times=(
-                        item.get("observed_at")
-                        for item in self._observations.query({"source": "tetragon", "data_origin": "synthetic"})[
-                            "observations"
-                        ]
-                    )
-                    if os.environ.get("RUNTIME_DEMO") == "1"
-                    else (),
-                ),
-                authorize_read=lambda header: self.auth_state.authorize_read(header),
-                record_rejected=self._route_rejections.record,
-                route_rejections=self._route_rejections.query,
+        tls_context = None
+        if self.config.inference_port is not None:
+            tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls_context.load_cert_chain(
+                self.config.inference_tls_cert,
+                self.config.inference_tls_key,
+                password=lambda: "",
             )
+        dependencies = HandlerDependencies(
+            chat=self._request_flow.chat,
+            completions=self._request_flow.completions,
+            status=self.status,
+            policy_status=self.policy_status,
+            baseline_status=self.baseline_status,
+            collectors_status=self.collectors_status,
+            revalidation_status=self.revalidation_status,
+            queries=self._queries,
+            observations=self._observations,
+            receipt_lookup=self._engine_client.receipt_lookup,
+            observation_session_id=self.observation_session_id,
+            lab_report=self._lab_report.read,
+            tetragon_status=self.tetragon_status,
+            gpu_status=self.gpu_status,
+            record_transport_error=self._request_flow.record_without_relay,
+            request_header_timeout_s=self.config.request_header_timeout_s,
+            request_body_timeout_s=self.config.request_body_timeout_s,
+            target_status=self.target_status,
+            phase_timeline=lambda: read_phase_timeline(
+                self.config.observation_timeline_path,
+                demo=os.environ.get("RUNTIME_DEMO") == "1",
+                observed_times=(
+                    item.get("observed_at")
+                    for item in self._observations.query({"source": "tetragon", "data_origin": "synthetic"})[
+                        "observations"
+                    ]
+                )
+                if os.environ.get("RUNTIME_DEMO") == "1"
+                else (),
+            ),
+            authorize_read=lambda header: self.auth_state.authorize_read(header),
+            models=self._request_flow.models,
+            authorize_evidence_export=lambda header: self.auth_state.authorize_evidence_export(header),
+            incident_query=self.incident_query,
+            record_rejected=self._route_rejections.record,
+            route_rejections=self._route_rejections.query,
         )
         self._server = LimitedThreadingHTTPServer(
             (self.config.host, self.config.gateway_port),
-            handler,
+            create_handler(dependencies),
             max_connections=self.config.max_connections,
             on_connection_rejected=self._request_flow.record_without_relay,
         )
-        self._collectors.start()
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
-            name="mvp-gateway",
-            daemon=True,
-        )
-        self._thread.start()
+        try:
+            if tls_context is not None:
+                self._inference_server = LimitedThreadingHTTPServer(
+                    ("0.0.0.0", self.config.inference_port),
+                    create_handler(dependencies, inference_only=True),
+                    max_connections=self.config.max_connections,
+                    on_connection_rejected=self._request_flow.record_without_relay,
+                    connection_owner=self._server,
+                    tls_context=tls_context,
+                    tls_handshake_timeout=self.config.request_header_timeout_s,
+                )
+            self._collectors.start()
+            self._thread = self._start_listener(self._server, "mvp-gateway")
+            if self._inference_server is not None:
+                self._inference_thread = self._start_listener(self._inference_server, "gateway-inference")
+        except BaseException:
+            self.stop()
+            raise
         return self
 
+    @staticmethod
+    def _start_listener(server, name) -> threading.Thread:
+        thread = threading.Thread(target=server.serve_forever, name=name, daemon=True)
+        thread.start()
+        return thread
+
     def stop(self) -> None:
-        server = self._server
-        thread = self._thread
-        if server is None:
-            self._collectors.stop()
-            return
         self._collectors.stop()
-        server.shutdown()
-        server.server_close()
-        if thread is not None:
-            thread.join(timeout=5)
-        self._server = None
-        self._thread = None
+        for server, thread in (
+            (self._inference_server, self._inference_thread),
+            (self._server, self._thread),
+        ):
+            if server is not None:
+                if thread is not None:
+                    server.shutdown()
+                    thread.join(timeout=5)
+                server.server_close()
+        self._inference_server = self._inference_thread = None
+        self._server = self._thread = None
 
     def __enter__(self) -> "GatewayApp":
         return self.start()
@@ -944,6 +1327,8 @@ def run(config: MVPConfig) -> None:
             gateway = GatewayApp(config, policy_state).start()
         gateway_url = f"http://{gateway.address[0]}:{gateway.address[1]}"
         print(f"Gateway: {gateway_url}", flush=True)
+        if gateway.inference_address is not None:
+            print(f"Inference HTTPS listener: port {gateway.inference_address[1]}", flush=True)
         if engine is not None:
             engine_url = f"http://{engine.address[0]}:{engine.address[1]}"
             print(f"Mock engine: {engine_url}", flush=True)

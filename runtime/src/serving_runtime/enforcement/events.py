@@ -9,16 +9,15 @@ import re
 from typing import Any, Iterable
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.observation.store import JsonlStore
+from serving_runtime.enforcement.process_events import EventError, exec_process, process_exit, process_metadata
+from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
+from serving_runtime.observation.store import JsonlStore, unique_event_keys
 
 
 SCHEMA = "runtime-observation/1.0"
 HUBBLE_LOSS_SCHEMA = "runtime-hubble-loss/1.0"
+UNSUPPORTED_TETRAGON_EVENT = "UNSUPPORTED_TETRAGON_EVENT"
 _RULE_ID = re.compile(r"(?i)(TG-[A-Z]+-\d+)")
-
-
-class EventError(ValueError):
-    """One source event is malformed or unsupported."""
 
 
 class UnsupportedTetragonEvent(EventError):
@@ -35,17 +34,6 @@ def _string(value: Any, path: str) -> str:
     if not isinstance(value, str) or not value:
         raise EventError(f"{path} must be a non-empty string")
     return value
-
-
-def _pod(value: Any) -> dict[str, str] | None:
-    pod = value if isinstance(value, dict) else {}
-    namespace = pod.get("namespace")
-    name = pod.get("pod_name", pod.get("name"))
-    if not isinstance(namespace, str) or not namespace:
-        return None
-    if not isinstance(name, str) or not name:
-        return None
-    return {"namespace": namespace, "pod": name}
 
 
 def _scope_value(value: str | None, name: str) -> str | None:
@@ -191,20 +179,6 @@ def _event_time(root: dict[str, Any]) -> str:
     return _string(root.get("time"), "$.time")
 
 
-def _process(event: dict[str, Any], path: str, *, require_binary: bool) -> tuple[str | None, dict[str, str] | None]:
-    process = _object(event.get("process"), f"{path}.process")
-    raw_binary = process.get("binary")
-    if require_binary:
-        binary = _string(raw_binary, f"{path}.process.binary")
-    elif raw_binary is None or raw_binary == "":
-        binary = None
-    elif isinstance(raw_binary, str):
-        binary = raw_binary
-    else:
-        raise EventError(f"{path}.process.binary must be a string or null")
-    return binary, _pod(process.get("pod"))
-
-
 def _image_digest(process: Any) -> str | None:
     """Return the sha256 image digest Tetragon reports for the container, if any."""
 
@@ -263,6 +237,13 @@ def parse_tetragon(
         raise EventError("event must contain exactly one process_* Tetragon event")
     event_name = event_names[0]
     event = _object(root[event_name], f"$.{event_name}")
+    if event_name == "process_exit":
+        result = process_exit(event, _base(
+            observed_at, "tetragon", event_name, data_origin, environment=environment, run_id=run_id,
+        ))
+        if identity is not None:
+            result["identity"] = identity
+        return result
     if event_name not in {"process_exec", "process_kprobe", "process_lsm"}:
         raise UnsupportedTetragonEvent(f"unsupported Tetragon event: {event_name}")
     if event_name == "process_exec":
@@ -294,7 +275,7 @@ def parse_tetragon(
             if identity is not None:
                 normalized["identity"] = identity
             return normalized
-        binary, pod = _process(event, "$.process_exec", require_binary=identity_index is None)
+        binary, pod = process_metadata(event, "$.process_exec", require_binary=identity_index is None)
         normalized = _base(
             observed_at,
             "tetragon",
@@ -333,6 +314,7 @@ def parse_tetragon(
                 ),
             }
         )
+        normalized["process"] = exec_process(event)
         # Suspect paths are suspicious in every Pod. Engine phases, exceptions,
         # and the engine cache root require positive selector attribution.
         if exec_policy is not None and _matches_engine(event, exec_policy.intent):
@@ -351,6 +333,7 @@ def parse_tetragon(
                     image=_image_digest(event.get("process")),
                     observed_at=observed_at,
                     pod_uid=(raw_process["pod"].get("uid") if isinstance(raw_process.get("pod"), dict) else None),
+                    scope_ref=confirmed_identity_scope_ref(identity, raw_process.get("pod")),
                 )
             )
         elif exec_policy is not None and "pod" in raw_process and not isinstance(raw_process["pod"], dict):
@@ -373,7 +356,7 @@ def parse_tetragon(
             normalized["identity"] = identity
         return normalized
 
-    binary, pod = _process(event, "$.process_kprobe", require_binary=False)
+    binary, pod = process_metadata(event, "$.process_kprobe", require_binary=False)
     function_name = _string(event.get("function_name"), "$.process_kprobe.function_name")
     if event_name == "process_lsm" and function_name == "bprm_check_security":
         from .exec_events import execution_attempt
@@ -639,6 +622,9 @@ def transform_lines_with_loss(
                     identity_index=identity_index,
                 )
         except UnsupportedTetragonEvent:
+            rejected.append({
+                "line": line_number, "code": UNSUPPORTED_TETRAGON_EVENT, "reason": "unsupported Tetragon event",
+            })
             continue
         except (json.JSONDecodeError, EventError, RecursionError) as error:
             rejected.append({"line": line_number, "reason": str(error)})
@@ -722,6 +708,7 @@ class ObservationQuery:
                     "rule_ids requires source=tetragon and 1 through 5 distinct TG rule IDs; cannot combine with rule_id"
                 )
         records, corrupt, history_truncated = self.store.read_recent()
+        records, duplicate_event_keys = unique_event_keys(records)
         filtered = [
             item
             for item in records
@@ -779,6 +766,7 @@ class ObservationQuery:
             "observations": observations,
             "corrupt_lines": len(corrupt),
             "corrupt_details": corrupt[:20],
+            "duplicate_event_keys": duplicate_event_keys,
             "window": {
                 "truncated": history_truncated,
                 "counts_lower_bound": history_truncated,

@@ -1,8 +1,12 @@
+import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
+import { Technical } from "./ui/RuntimeChrome";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { ModeRequests } from "../RuntimeOperations";
 import { useTetragonStatus } from "../../api/hooks";
 import type { TetragonVerification } from "../../api/types";
-import { Badge, OriginBadge } from "../../components/Badges";
-import { PageHead, Query } from "../../components/Misc";
+import { Badge } from "./ui/RuntimeIndicator";
+import { PageHead } from "../../components/Misc";
 import { Subtabs, TableCard, formatTime, rt } from "./parts";
 
 const METHODS: Record<string, string> = {
@@ -37,7 +41,7 @@ function downloadEvidence(report: TetragonVerification) {
 
 export function TetragonPolicyPage() {
   const query = useTetragonStatus();
-  return <div className="page">
+  return <div className={runtimeUi.surface}>
     <PageHead title="파일·프로세스 정책 (Tetragon)" />
     <Subtabs tabs={[
       { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", active: false },
@@ -60,7 +64,7 @@ export function TetragonPolicyPage() {
           <Badge tone={current ? "accent" : "caution"}>{current ? "정책 상태 수집 정상" : state.state === "not_configured" ? "정책 상태 미연결" : "현재 정책 상태 미확인"}</Badge>
           <span>환경 {state.context ?? "미확인"} · 마지막 수집 {formatTime(state.generated_at)}</span>
         </div>
-        {state.error && <p role="alert" className="notice">{state.error}</p>}
+        {state.error && <Technical title="정책 상태 조회 오류">{state.error}</Technical>}
         <TableCard title="운영 감시 중단·복구 확인">
           <div className={rt.pad}>
             <Badge tone={current && monitoring?.state === "healthy" ? "accent" : "caution"}>
@@ -69,7 +73,7 @@ export function TetragonPolicyPage() {
             <p>마지막 확인 {formatTime(monitoring?.verified_at)} · 기대 정책 {monitoring?.policies_verified ? "확인" : "미확인"} · 수집기 {monitoring?.writer_verified ? "확인" : "미확인"} · 대상 식별 {monitoring?.identities_verified ? "확인" : "미확인"} · 복구 후 새 이벤트 {monitoring?.events_verified ? "확인" : "미확인"}</p>
             {(monitoring?.reasons ?? []).map((reason) => <div key={reason}>{RECOVERY_REASONS[reason] ?? "복구 근거 확인 중"}</div>)}
             {monitoring?.open_gap && <p role="alert">중단·미확인 구간: 이전 정상 확인 {formatTime(monitoring.open_gap.last_verified_at)} · 감지 {formatTime(monitoring.open_gap.opened_at)}</p>}
-            <p className="small muted">정책·수집기·대상 확인과 새 실제 이벤트를 함께 확인합니다. 복구 확인은 중단 구간의 이벤트가 모두 복원됐다는 뜻이 아닙니다.</p>
+            <Technical title="복구 확인 범위">정책·수집기·대상 확인과 새 실제 이벤트를 함께 확인합니다. 중단 구간의 이벤트 완전성은 별도로 확인합니다.</Technical>
             {(monitoring?.history ?? []).slice().reverse().map((gap, i) => <div className="small" key={`${gap.opened_at}/${i}`}>{formatTime(gap.opened_at)} ~ {formatTime(gap.closed_at)} · 복구 확인 · 구간 이벤트 완전성 미확인</div>)}
           </div>
         </TableCard>
@@ -78,7 +82,7 @@ export function TetragonPolicyPage() {
             {formatTime(check.finished_at)} · {check.namespace} · {check.status === "passed" ? "시험 통과" : "시험 미통과"}
             <div>주 프로세스 {check.facts?.main_process_identified ? "확인" : "미확인"} · 자식 프로세스 {check.facts?.child_process_identified ? "확인" : "미확인"} · 두 Pod 구분 {check.facts?.distinct_pods_identified ? "확인" : "미확인"}{check.facts?.threaded_child_identified && " · 스레드의 파일 접근 확인"}</div>
             <div>{check.restart_requested ? <>중단 감지 {check.facts?.gap_detected ? "확인" : "미확인"} · 복구 후 새 이벤트 {check.facts?.recovery_verified ? "확인" : "미확인"}</> : "에이전트 재시작 시험 안 함"}</div>
-            <span className="small muted">시험 대상·기록된 구간의 실측이며 중단 구간 이벤트의 완전한 복원을 뜻하지 않습니다.</span>
+            <Technical title="실측 범위">시험 대상·기록된 구간의 실측입니다. 중단 구간 이벤트의 완전성은 별도로 확인합니다.</Technical>
           </div>)}</div>
         </TableCard>}
         {(state.agents ?? []).filter((a) => a.last_exit_summary).map((a) => <p className="notice" key={a.node}>에이전트 종료 이력: {a.node} · {formatTime(a.last_exit_at)} · {a.last_exit_summary} · 재시작 {a.restart_count ?? "미확인"}회</p>)}
@@ -90,7 +94,7 @@ export function TetragonPolicyPage() {
               <td>{p.node ?? "미확인"} · {p.id}</td>
               <td>{MODES[p.mode]}{!current && " (현재 미확인)"}</td>
               <td>{p.method ? METHODS[p.method] ?? p.method : "별도 방식 미선언"}</td>
-              <td>{p.state === "enabled" ? "로드됨" : p.state}{p.load_error && <div className="small">{p.load_error}</div>}</td>
+              <td>{p.state === "enabled" ? "로드됨" : p.state === "disabled" ? "꺼짐" : "로드 상태 확인"}{p.load_error && <Technical title="로드 오류">{p.load_error}</Technical>}</td>
             </tr>)}
           </tbody></table>
           {!policies.length && <p className={rt.empty}>조회된 정책이 없습니다. 사건이 없다는 뜻이나 차단 해제 확인을 뜻하지 않습니다.</p>}
@@ -113,7 +117,7 @@ export function TetragonPolicyPage() {
             {[...transitions].reverse().map((t, i) => <tr key={`${t.at}/${i}`}>
               <td>{formatTime(t.at)}<div className="small">{t.namespace} / {t.policy}</div></td>
               <td>{MODES[t.requested_mode] ?? t.requested_mode}</td>
-              <td>{t.ok ? "전환 확인" : "전환 미확인"}<div className="small muted">{t.reason}</div></td>
+              <td>{t.ok ? "전환 확인" : "전환 미확인"}{t.reason && <Technical title="전환 근거">{t.reason}</Technical>}</td>
               <td>{t.before?.id ?? "–"} → {t.after?.id ?? "–"}</td>
               <td>{t.rollback_ok === true ? "복귀 확인" : t.rollback_ok === false ? "복귀 미확인" : "해당 없음"}</td>
             </tr>)}

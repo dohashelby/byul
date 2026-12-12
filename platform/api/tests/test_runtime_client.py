@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from byul_platform.accounts import AccountStore
 from byul_platform.config import Settings
 from byul_platform.main import create_app
 from byul_platform.sources.runtime import LiveRuntimeSource, RuntimeClient, RuntimeUnauthorized, RuntimeUnavailable
@@ -75,7 +76,7 @@ def test_runtime_client_sends_only_get(live_client, fake):
     for path in (
         "/api/meta", "/api/overview", "/api/runtime/events", "/api/runtime/requests", "/api/runtime/summary",
         "/api/runtime/status", "/api/runtime/lab-report", "/api/update/revalidation",
-        f"/api/runtime/requests/{DENIED_ID}", f"/api/runtime/requests/{EVIDENCE_ID}/evidence",
+        f"/api/runtime/requests/{DENIED_ID}",
     ):
         assert live_client.get(path).status_code == 200, path
     assert fake.calls, "runtime을 한 번도 부르지 않음"
@@ -83,6 +84,110 @@ def test_runtime_client_sends_only_get(live_client, fake):
     assert all(p.startswith("/api/") for _, p, _ in fake.calls)
     assert not any("/v1/" in p for _, p, _ in fake.calls)
     assert {auth for _, _, auth in fake.calls} == {f"Bearer {TOKEN}"}
+
+
+def test_live_platform_viewer_cannot_export_when_protection_flag_is_unset(tmp_path, fake, monkeypatch):
+    real_init = RuntimeClient.__init__
+
+    def init(self, base_url, token, **kw):
+        real_init(self, base_url, token, transport=httpx.MockTransport(fake))
+
+    monkeypatch.setattr(RuntimeClient, "__init__", init)
+    accounts = tmp_path / "accounts.json"
+    app = create_app(Settings(
+        runtime_base_url="http://runtime.test",
+        runtime_viewer_token=TOKEN,
+        web_dist=tmp_path / "x",
+        login_enabled=True,
+        accounts_file=accounts,
+    ))
+    password = AccountStore(accounts).create("evidence-viewer", "viewer")
+    detail = f"/api/runtime/requests/{EVIDENCE_ID}"
+    download = detail + "/evidence"
+    with TestClient(app) as client:
+        fake.calls.clear()
+        for path in (detail, download):
+            denied = client.get(path, headers={"Authorization": f"Bearer {TOKEN}"})
+            assert denied.status_code == 401
+            assert denied.json()["detail"]["code"] == "AUTH_REQUIRED"
+        assert not fake.calls
+
+        login = client.post("/api/auth/login", json={"username": "evidence-viewer", "password": password})
+        assert login.status_code == 200
+        assert login.json()["user"]["role"] == "viewer"
+        assert client.get(detail).status_code == 200
+        exported = client.get(download)
+        assert exported.status_code == 403
+        assert exported.json()["detail"]["code"] == "EVIDENCE_EXPORT_FORBIDDEN"
+        assert fake.calls == [("GET", f"/api/requests/{EVIDENCE_ID}", f"Bearer {TOKEN}")]
+
+
+@pytest.mark.parametrize("export_token", [None, TOKEN, "separate-export-token", "rejected-export-token"])
+def test_protected_export_requires_exporter_role_and_distinct_upstream_token(tmp_path, fake, monkeypatch, export_token):
+    real_init = RuntimeClient.__init__
+
+    def gateway(request):
+        response = fake(request)
+        if request.headers.get("Authorization") == "Bearer rejected-export-token":
+            return httpx.Response(403, json={"error": {"code": "ROLE_NOT_ALLOWED"}})
+        return response
+
+    def init(self, base_url, token, **kw):
+        real_init(self, base_url, token, transport=httpx.MockTransport(gateway))
+
+    monkeypatch.setattr(RuntimeClient, "__init__", init)
+    accounts_path = tmp_path / "accounts.json"
+    app = create_app(Settings(
+        runtime_base_url="http://runtime.test", runtime_viewer_token=TOKEN,
+        runtime_evidence_export_token=export_token, protect_evidence_export=True,
+        web_dist=tmp_path / "x", login_enabled=True, accounts_file=accounts_path,
+    ))
+    accounts = AccountStore(accounts_path)
+    passwords = {role: accounts.create(role, role) for role in ("viewer", "evidence_exporter")}
+    detail = f"/api/runtime/requests/{EVIDENCE_ID}"
+    download = detail + "/evidence"
+    with TestClient(app) as client:
+        fake.calls.clear()
+        assert client.get(download).status_code == 401
+        assert not fake.calls
+        for role, password in (("viewer", passwords["viewer"]), ("admin", "admin")):
+            assert client.post("/api/auth/login", json={"username": role, "password": password}).status_code == 200
+            assert client.get(detail).json()["can_export_evidence"] is False
+            denied = client.get(download)
+            assert denied.status_code == 403
+            assert denied.json()["detail"]["code"] == "EVIDENCE_EXPORT_FORBIDDEN"
+        assert all(not path.endswith("/evidence") for _, path, _ in fake.calls)
+
+        credentials = {"username": "evidence_exporter", "password": passwords["evidence_exporter"]}
+        assert client.post("/api/auth/login", json=credentials).status_code == 200
+        ready = export_token is not None and export_token != TOKEN
+        assert client.get(detail).json()["can_export_evidence"] is ready
+        fake.calls.clear()
+        result = client.get(download)
+        if ready:
+            if export_token == "rejected-export-token":
+                assert result.status_code == 502
+                assert result.json()["detail"]["code"] == "RUNTIME_EVIDENCE_EXPORT_UNAUTHORIZED"
+            else:
+                assert result.status_code == 200
+                assert result.json() == fake.evidence[EVIDENCE_ID]
+            assert fake.calls == [("GET", f"/api/requests/{EVIDENCE_ID}/evidence", f"Bearer {export_token}")]
+            assert export_token not in result.text
+        else:
+            assert result.status_code == 503
+            assert result.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
+            assert not fake.calls
+
+
+def test_export_config_is_fail_closed_without_platform_login(tmp_path):
+    with TestClient(create_app(Settings(
+        runtime_base_url="http://runtime.test", runtime_viewer_token=TOKEN,
+        runtime_evidence_export_token="separate-export-token", protect_evidence_export=True,
+        web_dist=tmp_path / "x", login_enabled=False,
+    ))) as client:
+        result = client.get(f"/api/runtime/requests/{EVIDENCE_ID}/evidence")
+    assert result.status_code == 503
+    assert result.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
 
 
 @pytest.mark.parametrize("value", ["not_connected", "error", "unknown", "monitor", "monitor_only", "enforce", "mixed"])
@@ -133,7 +238,7 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert {e["observation"]["kind"] for e in observed} == {"network_flow", "process_exec", "file_access"}
     assert all(e["observation"] is None for e in gateway)
     flow = next(e for e in observed if e["observation"]["kind"] == "network_flow")
-    assert flow["outcome"] == "observed" and flow["enforcer"] is None and flow["observation"]["dst_port"]
+    assert flow["outcome"] == "observed" and flow["enforcer"] is None and flow["observation"]["dst_port"] is None
 
     status = live_client.get("/api/runtime/status").json()
     assert status["invalid"] is None, status["invalid"]
@@ -157,12 +262,12 @@ def test_live_events_and_status_are_valid_contracts(live_client):
     assert detail["row"]["outcome"] == "denied"
     d = detail["detail"]
     assert d["decision"]["result"] == "DENIED" and d["delivery"]["attempted"] is False
-    assert [t["phase"] for t in d["timeline"]][-1] == "final"  # 정책 거부는 시작 기록 없이 final 하나
+    assert d["timeline"] == []  # viewer에는 상세 타임라인을 전달하지 않는다
     assert d["evidence_state"] in ("not_received", "unknown")
 
     ev = live_client.get(f"/api/runtime/requests/{EVIDENCE_ID}/evidence")
-    assert ev.status_code == 200 and ev.headers["content-disposition"].startswith("attachment")
-    assert ev.json()["request_id"] == EVIDENCE_ID
+    assert ev.status_code == 503
+    assert ev.json()["detail"]["code"] == "EVIDENCE_EXPORT_UNAVAILABLE"
 
 
 def test_token_never_leaves_the_api(live_client, caplog):

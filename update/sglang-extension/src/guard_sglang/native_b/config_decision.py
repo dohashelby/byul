@@ -7,6 +7,7 @@ this preparation API and remains explicitly incomplete.
 """
 from copy import deepcopy
 from importlib.resources import files
+import re
 from guard.models import canonical_json,sha256_hex
 from . import config_import_preflight,config_import_observation as source,supply
 
@@ -62,6 +63,52 @@ def config_decision_bootstrap_contract(policy):
         'close':'After original body return/raise and original callback restoration -> probe.close; preserve original return/exception.',
         'original_supply_receipt_modified':False,'root_bootstrap_registered':False,'closed_recording_consumer_connected':True,
         'producer_bootstrap_ready':False,'actual_import_or_policy_effect_verified':False,'whole_check_verified':False}
+
+
+def bind_config_decision_bootstrap(policy, receipt):
+    """Bind the decision producer helpers to one exact current supply session.
+
+    The pinned sensor still has no decision entry, so registration remains
+    explicit even when a future session receipt carries both helper assets.
+    """
+    contract=config_decision_bootstrap_contract(policy)
+    if (type(receipt) is not dict or receipt.get('slot')!='supconsumption'
+            or contract['policy']['version']!=receipt.get('version')
+            or type(receipt.get('session')) is not str or not re.fullmatch('[0-9a-f]{32}',receipt['session'])
+            or type(receipt.get('assets')) is not dict
+            or type(receipt['assets'].get('supconsumption-supply-settings.json')) is not dict):
+        raise ValueError('SGLANG_CONFIG_DECISION_INSTALLATION_SESSION_UNVERIFIED')
+    settings=receipt['assets']['supconsumption-supply-settings.json']
+    if (not source.digest(settings.get('sha256')) or type(settings.get('bytes')) is not int
+            or not 0<settings['bytes']<=2**31):
+        raise ValueError('SGLANG_CONFIG_DECISION_INSTALLATION_SESSION_UNVERIFIED')
+    installed,missing={},[]
+    for filename,digest in contract['asset_sha256'].items():
+        public='guard_'+filename
+        entry=receipt['assets'].get(public)
+        if (type(entry) is not dict or entry.get('sha256')!=digest
+                or entry.get('bytes')!=len(contract['assets'][filename])):
+            missing.append('session_decision_asset_not_installed:'+public)
+            continue
+        installed[public]={'bytes':entry['bytes'],'sha256':entry['sha256']}
+    sensor=receipt['assets'].get('guard_supply_sensor.py')
+    sensor_sha=(sensor or {}).get('sha256') if type(sensor) is dict else None
+    if not source.digest(sensor_sha):
+        missing.append('session_supply_sensor_asset_unavailable')
+    # The pinned sensor source has no decision entry; any future registration
+    # must come from an exact new source, never from this receipt.
+    missing.append('current_supply_sensor_decision_install_entry')
+    assets_bound=not any(item.startswith('session_decision_asset_not_installed') or
+                         item=='session_supply_sensor_asset_unavailable' for item in missing)
+    return {'schema':'guard-sglang-config-decision-installation/1','version':contract['policy']['version'],
+        'policy_sha256':contract['policy_sha256'],'session':receipt['session'],
+        'settings_sha256':settings['sha256'],'sensor_sha256':sensor_sha,
+        'installation_assets':installed,'install_before_engine_import':True,
+        'session_assets_bound':assets_bound,'root_bootstrap_registered':False,'producer_bootstrap_ready':False,
+        'missing':sorted(set(missing)),'first_callback_time':contract['first_callback_time'],
+        'entry':contract['entry'],'event_callback':contract['event_callback'],'close':contract['close'],
+        'original_supply_receipt_modified':False,'actual_import_or_policy_effect_verified':False,
+        'whole_check_verified':False}
 
 
 def review_config_decisions(capture,*,policy,environment_ref,target_sha256,capture_attempt_sha256):

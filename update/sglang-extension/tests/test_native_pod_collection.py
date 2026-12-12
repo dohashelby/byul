@@ -85,6 +85,31 @@ def test_selected_pod_uses_only_matching_receipt_and_keeps_example_origin(monkey
     assert len(called) == 1
 
 
+@pytest.mark.parametrize("check", ["SUP-05", "SUP-09", "SUP-11", "SUP-13"])
+def test_selected_supconsumption_component_covers_supply_checks(monkeypatch, check):
+    env_ref = {"kind": "ENV", "id": "ENV-BASELINE", "revision": 1, "sha256": "a" * 64}
+    env = SimpleNamespace(engine=SimpleNamespace(version="0.5.22"),
+                          ref=lambda: SimpleNamespace(model_dump=lambda **opts: env_ref))
+    target = {"schema": "guard-kubernetes-request-binding-target/1", "environment_ref": env_ref}
+    transport = SimpleNamespace(binding={}, target_sha256="b" * 64, process_observation_origin="EXAMPLE")
+    monkeypatch.setattr(native_pod_collection, "prepared_scope", lambda *a, **k: (None, None, env))
+    monkeypatch.setattr(native_pod_collection, "KubernetesHTTP", lambda *a, **k: transport)
+    monkeypatch.setattr(native_pod_collection, "get_provider", lambda engine: SimpleNamespace(
+        evidence_contract=lambda name, receipt, **scope: {"frame": {"component": "supconsumption"}}))
+    called = []
+    monkeypatch.setattr(native_pod_collection, "collect_native_session",
+                        lambda recipe, **callbacks: called.append(recipe) or {})
+    receipt = {"version": "0.5.22"}
+    assert native_pod_collection.collect_selected_native(
+        None, None, "baseline", check, target, receipt, limits={}) == {}
+    assert len(called) == 1
+    if check == "SUP-09":
+        with pytest.raises(ValueError, match="SELECTION_INVALID"):
+            native_pod_collection.collect_selected_native(
+                None, None, "baseline", check,
+                {**target, "environment_ref": {**env_ref, "sha256": "c" * 64}}, receipt, limits={})
+
+
 @pytest.mark.parametrize("after,expected", [
     ({"readonly": True, "identity": [2, 3]}, True),
     ({"readonly": True, "identity": [2, 4]}, False),

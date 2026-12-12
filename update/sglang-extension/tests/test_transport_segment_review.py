@@ -51,20 +51,22 @@ TRIAL = {'profile': 'passive-owned-api-hop-v1', 'source_evidence': {}, 'source_a
          'hop_policy_adjudicated': True, 'deployed_caller_path_verified': False}
 
 
-def world(tmp_path, *, approved=True, segments=None, normal=None, target='a' * 64):
+def world(tmp_path, *, approved=True, segments=None, normal=None, target='a' * 64,
+          plaintext_forbidden=False, violations=()):
     env = environment(id='ENV-CAND', origin=DataOrigin.EXAMPLE,
                       engine={'name': 'sglang', 'version': '0.5.23'},
                       runtime={'tp_groups': 2, 'tp_size': 2})
-    policy_obj = policy(values={'PLT-08': {'plaintext_forbidden': True}})
+    policy_obj = policy(values={'PLT-08': {'plaintext_forbidden': plaintext_forbidden}})
     plan_ref = dummy_ref('PLAN', 'PLAN-PLT08')
+    trial = {**TRIAL, 'global_plaintext_forbidden': plaintext_forbidden}
     evidence_obj = Evidence(
         id='EVD-PLT08', created_at=T0, data_origin=DataOrigin.EXAMPLE, plan=plan_ref,
         check_id='PLT-08', side='candidate', environment=env.ref(),
         execution={'status': ExecStatus.COMPLETED, 'attempt_id': 'ATTEMPT-PLT08'},
         normal_control={'attempted': True, 'succeeded': True, 'detail': ''},
         challenges=[{'step': 'api', 'attempted': True}],
-        observations={'api_transport_trials': {'value': [dict(TRIAL)], 'collected': True},
-                      'forbidden_plaintext_successes': {'value': [], 'collected': True},
+        observations={'api_transport_trials': {'value': [trial], 'collected': True},
+                      'forbidden_plaintext_successes': {'value': list(violations), 'collected': True},
                       'api_transport_scope_complete': {'value': False, 'collected': True}},
     ).seal()
     expected = {'plan': plan_ref.model_dump(mode='json'), 'policy': policy_obj.ref().model_dump(mode='json'),
@@ -125,12 +127,21 @@ def test_missing_approved_policy_keeps_the_scope_incomplete(tmp_path):
 def test_forbidden_plaintext_normal_success_is_a_confirmed_segment_violation(tmp_path):
     rows = [_segment('caller_gateway', transport='plain_http', termination=None, peer=None,
                      integrity='none'), _segment('gateway_engine', reencrypt=True)]
-    env, values, evidence_obj, expected, inputs = world(tmp_path, segments=rows)
+    env, values, evidence_obj, expected, inputs = world(
+        tmp_path, segments=rows, plaintext_forbidden=True,
+        violations=('owned_kubernetes_direct_api_plaintext',))
     result = review.review_transport_segments(environment=env, policy_values=values, evidence=evidence_obj,
                                               expected=expected, inputs=inputs)
     assert 'caller_gateway_plaintext_normal_success' in result['forbidden_plaintext_successes']
+    assert 'owned_kubernetes_direct_api_plaintext' in result['forbidden_plaintext_successes']
     assert result['api_transport_scope_complete'] is False
     assert result['segments'][0]['confidentiality'] == 'plaintext'
+
+    env, values, evidence_obj, expected, inputs = world(
+        tmp_path / 'inconsistent', segments=rows, plaintext_forbidden=True)
+    with pytest.raises(ValueError, match='VIOLATION_MISMATCH'):
+        review.review_transport_segments(environment=env, policy_values=values, evidence=evidence_obj,
+                                         expected=expected, inputs=inputs)
 
 
 def test_observed_protection_mismatch_or_unknown_levels_stay_missing(tmp_path):
@@ -200,7 +211,7 @@ def test_saved_review_binds_the_plan_policy_environment_and_existing_evidence(tm
 
     pack = load_pack(Path(__file__).resolve().parents[2] / 'packs/PACK-BASELINE')
     policy_obj = policy(pack.ref(), scope={'include': ['PLT-08']},
-                        values={'PLT-08': {'plaintext_forbidden': True}})
+                        values={'PLT-08': {'plaintext_forbidden': False}})
     envs = [environment(id=f'ENV-{name.upper()}', engine={'name': 'sglang', 'version': version})
             for name, version in RELEASES.items()]
     plan = select(pack, envs, policy_obj, mode=Mode.update)
@@ -211,7 +222,8 @@ def test_saved_review_binds_the_plan_policy_environment_and_existing_evidence(tm
         execution={'status': ExecStatus.COMPLETED, 'attempt_id': 'ATTEMPT-PLT08'},
         normal_control={'attempted': True, 'succeeded': True, 'detail': ''},
         challenges=[{'step': 'api', 'attempted': True}],
-        observations={'api_transport_trials': {'value': [dict(TRIAL)], 'collected': True},
+        observations={'api_transport_trials': {'value': [{**TRIAL, 'global_plaintext_forbidden': False}],
+                                                'collected': True},
                       'forbidden_plaintext_successes': {'value': [], 'collected': True},
                       'api_transport_scope_complete': {'value': False, 'collected': True}},
     ).seal()

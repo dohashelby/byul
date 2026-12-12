@@ -60,8 +60,11 @@ class ExistingFileLogExecutor:
             original = next(o for o in originals if o['source_id'] == source['id'])
             ExistingLogFileReader(env, docs['target'], prepared, source, original)
         # Constructor checks existing source pin, selected target and ENV; no
-        # Pod API/log call and no retained-copy read occurs in prepare().
-        KubernetesLogSourceReader(env, docs['target'], prepared, engines[0], runner=self.runner)
+        # Pod API/log call and no retained-copy read occurs in prepare(). The
+        # runner is intentionally absent here: the source gate rejects an
+        # injected transport outside the selected run boundary. run() creates
+        # the reader again with the approved runner.
+        KubernetesLogSourceReader(env, docs['target'], prepared, engines[0])
         return args, deepcopy(originals), prepared
 
     def run(self, check, env, values, adapter, workdir):

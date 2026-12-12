@@ -1,3 +1,10 @@
+## 2026-12-12 — OBS-03 선택 실행기 runtime 원본 결속과 원인 태그 FAIL
+
+- 한 일: OBS-03 선택 입력 `/1`에 현재 배포의 runtime 원본 obligations(emitter·receive path·clock)를 선언하는 runtime profile을 추가했다. 같은 attempt의 Kubernetes binding/read receipt·log sample을 선택 입력과 대조하는 `guard-sglang-obs03-runtime-original-join/1` 검토를 추가했다. 원본 누락·불일치는 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그의 FAIL로 남긴다. 설치 source hash는 loaded emitter 증거가 아니고 단일 reader clock은 독립 시계가 아니므로 각각 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`, `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. PLT-12의 `runner is not None` 게이트가 EXAMPLE 수집 경로까지 막던 회귀는 EXAMPLE 한정 기존 예외로 복구했다.
+- 테스트 결과: Windows CPython 3.12.14 직접 시험 197 passed(native_c log 묶음, 신규 11 포함). POSIX 전용 2건은 Windows에서 미실행. Linux 전체 suite는 CI 미확인.
+- 다음 단계: 실제 loaded emitter·독립 clock·현재 approved exact-leaf 정책 원본을 입력해 runtime FAIL 원인을 닫는 field 실행. code_ready/whole_check 승격 없음.
+- 막힌 것: 실제 emitter/clock/engine·Gateway·error dump branch 원본과 same-attempt lease가 아직 없다.
+
 ## 2026-12-01 — 범위 45개 조정, PLT-09 lab 수집기·저장소
 
 - 한 일: 사용자 결정대로 SUP-13을 공급 재기동으로, OBS-01·REQ-05·PLT-12를 runtime으로 옮겨 범위를 45개(L4 43개)로 바꿨다. REQ-19·20은 UNKNOWN을 허용한다. PLT-09는 Kubernetes `api_transport`가 대상 파일의 송신 Pod 안에서 구간을 시험하고, 송신자 인증서가 선언된 구간은 시험 기록 전달과 인증서 없는 송신자 거부까지 본다. 앞단은 lab 수집기·저장소 Pod·인증서·NetworkPolicy를 만들고 대상에 선언한다. 앞단은 OBS-11 수집 세션과 PLT-07 Cilium agent 고정도 채운다.

@@ -81,9 +81,12 @@ def review_installed_file_log_report(store, report_ref, evidence_ref):
         target=packet['target'], prepared=packet['prepared'])
     if review != packet['review'] or not review['selected_logging_file_metadata_match']:
         raise ValueError('C_LOG_INSTALLATION_REPORT_ORIGINAL_CHANGED')
+    from .log_runtime_originals import review_runtime_log_originals
+    runtime = review_runtime_log_originals(store, report_ref, evidence_ref)
     return {**original, 'schema': ('guard-sglang-installed-log-report-supplement/2' if only_engine
                                   else 'guard-sglang-installed-log-report-supplement/1'),
         'source_companion_sha256': artifact.sha256, 'installation_review': review,
+        'runtime_originals_review': runtime,
         'same_attempt_target_source_metadata_and_log_receipts_correlated': True,
         'source_reader_is_log_emitter_verified': False, 'actual_loaded_log_emitters_verified': False,
         'whole_check_verified': False}
@@ -93,4 +96,5 @@ def recipe_files():
     from .log_installation import recipe_files as sources
     from .log_file_execution import recipe_files as executor
     from .log_kubernetes_reader import recipe_files as kubernetes
-    return sources() | executor() | kubernetes() | {Path(__file__)}
+    from .log_runtime_originals import recipe_files as runtime
+    return sources() | executor() | kubernetes() | runtime() | {Path(__file__)}

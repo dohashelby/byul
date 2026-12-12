@@ -51,6 +51,7 @@ class SglangReuseAIdentityGatewayCollector:
         self.discard_receipt=None;self.capture_discard=None;self.discard_original=None;self.discard_projection=None;self.discard_review=None
         self.capture_arrivals=None;self.qualify_arrivals=None;self.arrival_originals={};self.arrival_review={}
         self.capture_response_notes=None;self.qualify_response_notes=None;self.response_notes_original=None;self.response_notes_review={}
+        self.capture_worker_output=None;self.capture_consumer_receive=None;self.qualify_output=None;self.output_attribution=None
         self.configuration_sha256=self._configuration()
 
     def _configuration(self):
@@ -58,6 +59,7 @@ class SglangReuseAIdentityGatewayCollector:
             target_identity=self.target_identity,policy_values=self.policy_values,private_sha256=sha256_hex(self.private))
         if self.capture_response_notes is not None:config['response_notes_selected']=True
         if self.capture_arrivals is not None:config['independent_arrival_selected']=True
+        if self.capture_worker_output is not None:config['output_attribution_selected']=True
         if self.entity_receipt is not None:config['entity_receipt']=self.entity_receipt
         if self.discard_receipt is not None:config['discard_receipt']=self.discard_receipt
         return sha256_hex(canonical_json(config))
@@ -79,6 +81,16 @@ class SglangReuseAIdentityGatewayCollector:
                 raise ValueError('SGLANG_IDENTITY_ARRIVAL_CAPTURE_BIND_INVALID')
             self.capture_arrivals=capture;self.qualify_arrivals=verify_capture
             self.configuration_sha256=self._configuration()
+
+    def bind_output_attribution(self,capture_worker,capture_consumer,verify_capture):
+        """Main binds actual protected worker output and independent consumer receive originals."""
+        with self.lock:
+            if (self.attempted or self.capture_worker_output is not None or not callable(capture_worker)
+                    or not callable(capture_consumer) or not callable(verify_capture)
+                    or not self._current(self.policy_values)):
+                raise ValueError('SGLANG_IDENTITY_OUTPUT_ATTRIBUTION_BIND_INVALID')
+            self.capture_worker_output=capture_worker;self.capture_consumer_receive=capture_consumer
+            self.qualify_output=verify_capture;self.configuration_sha256=self._configuration()
 
     def bind_discard_capture(self,receipt,capture):
         """Optional exact native-edge component; never an independent recipient."""
@@ -263,6 +275,20 @@ class SglangReuseAIdentityGatewayCollector:
                         Gateway_response_note_source_qualified=False,gaps=['response_note_case_original_unqualified'])
                 self.events.append(dict(code='response_note_original_retained_and_reviewed'))
             except Exception:self.events.append(dict(code='response_note_original_unavailable'))
+        if self.capture_worker_output is not None:
+            try:
+                from .sglang_reuse_a_output_attribution import review_output_attribution
+                if self.review is None or self.native_review is None:raise ValueError()
+                workers=self.capture_worker_output(self.plan,self.prepared,tuple(self.plan.cases))
+                consumers=self.capture_consumer_receive(self.plan,self.prepared,tuple(self.plan.cases))
+                if type(workers) is not dict or type(consumers) is not dict:raise ValueError()
+                self.output_attribution=review_output_attribution(self.plan,self.review,self.native_review,
+                    workers,consumers,verify_capture=self.qualify_output)
+                self.events.append(dict(code='worker_consumer_output_attribution_reviewed',
+                    cases=len(self.output_attribution['cases']),
+                    response_verified=len(self.output_attribution['response_binding_cases_verified']),
+                    violations=len(self.output_attribution['confirmed_violations'])))
+            except Exception:self.events.append(dict(code='worker_output_or_consumer_receive_original_unavailable'))
         if self.capture_arrivals is not None:
             try:
                 from .sglang_reuse_a_identity_arrival_binding import SglangReuseAEntityArrivalOriginal,review_identity_entity_arrival
@@ -290,6 +316,11 @@ class SglangReuseAIdentityGatewayCollector:
         if self.capture_response_notes is not None:
             result.update(response_notes_selected=True,response_notes_original_sha256=sha256_hex(self.response_notes_original)
                 if self.response_notes_original is not None else None,response_notes_cases=deepcopy(self.response_notes_review))
+        if self.capture_worker_output is not None:
+            result.update(output_attribution_selected=True,
+                output_attribution_review_sha256=sha256_hex(canonical_json(self.output_attribution))
+                if self.output_attribution is not None else None,
+                output_attribution=deepcopy(self.output_attribution))
         if self.capture_arrivals is not None:
             wanted=[n for n,r in self.review['cases'].items() if r.get('decision_class')=='gateway_response_id_consistent_only'] if self.review else []
             result.update(independent_gateway_arrival_expected_case_ids=wanted,
@@ -348,6 +379,20 @@ class SglangReuseAIdentityGatewayExecutor:
             observations['output_binding_gap']=dict(value='native_output_origin_and_full_connection_cases_unverified'
                 if verified else 'independent_gateway_entity_arrival_unqualified',collected=True)
         if c.capture_response_notes is not None:review['response_note_dispatch_review']=deepcopy(c.response_notes_review)
+        if c.output_attribution is not None:
+            review['output_attribution']=deepcopy(c.output_attribution)
+            # Response/content/consumer attribution is the bound sub-increment.
+            # Whole output binding still needs the pack's exclusive allowed-token
+            # oracle for actual output token identity, so it is never promoted.
+            observations['output_binding_verified']=dict(value=False,collected=True)
+            gap=c.output_attribution['output_token_identity_gap']
+            if not c.output_attribution['response_binding_verified']:
+                gap=c.output_attribution['response_binding_gap']
+            if c.output_attribution['confirmed_violations']:
+                gap=c.output_attribution['confirmed_violations'][0]['kind']+':'+c.output_attribution['confirmed_violations'][0]['case_id']
+                observations['security_violations']=dict(value=[
+                    v['kind']+':'+v['case_id'] for v in c.output_attribution['confirmed_violations']],collected=True)
+            observations['output_binding_gap']=dict(value=gap,collected=True)
         if c.entity_receipt is not None:review['entity_original_review']=c.entity_review
         if c.discard_receipt is not None:review['discard_original_review']=c.discard_review
         path=Path(workdir);path.mkdir(parents=True,exist_ok=True);artifact=path/'identity-Gateway-trial-review.json'

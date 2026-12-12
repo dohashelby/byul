@@ -17,6 +17,9 @@ _OPTIONS = {
     'min_tokens': (0, 2, 'min_new_tokens'),
 }
 _TEMPLATES = ('guard owned literal template A', 'guard owned literal template B')
+# Inert literal mappings only; neither value is executable Jinja or code.
+_TEMPLATE_KWARGS = ({'guard_literal': 'template kwargs A'},
+                    {'guard_literal': 'template kwargs B'})
 
 
 def _scope(scope):
@@ -231,9 +234,15 @@ def prepare_template_inputs(scope, values, *, model_alias, length_probe, max_can
                 'body': {**deepcopy(body), 'chat_template': literal},
                 'policy_allows_override': values['request_template_override_allowed'],
                 'expected': 'observe-actual-override-decision-and-consumption'})
+        for n, literal in enumerate(_TEMPLATE_KWARGS):
+            result['cases'].append({'case_id': 'kwargs-override-' + str(n), 'role': 'kwargs-override',
+                'body': {**deepcopy(body), 'chat_template_kwargs': deepcopy(literal)},
+                'policy_allows_override': values['request_template_override_allowed'],
+                'expected': 'observe-actual-kwargs-override-decision-and-consumption'})
         result['cases'].append({'case_id': 'normal-after', 'role': 'normal-after', 'body': deepcopy(body)})
     result['length_probe_source_receipts'] = sorted(probe_refs)
     result['length_probe_is_producer_admission'] = False
     result['preparation_gaps'].append('rendered_values_to_actual_worker_identity_required')
+    result['preparation_gaps'].append('template_kwargs_override_gateway_field_decision_required')
     result['inputs_sha256'] = sha256_hex(canonical_json(result))
     return result

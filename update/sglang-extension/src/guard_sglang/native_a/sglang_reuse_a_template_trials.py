@@ -14,7 +14,9 @@ from .sglang_reuse_a_field_review import gateway_source_preflight,GATEWAY_CATALO
 from .sglang_reuse_a_sampling_trials import SglangReuseASamplingOriginal,review_sampling_case
 from .sglang_reuse_a_send_wait import _hash
 
-ROLES=('normal','boundary','rendered-plus-one','literal-override-0','literal-override-1','normal-after')
+ROLES=('normal','boundary','rendered-plus-one','literal-override-0','literal-override-1','kwargs-override-0','kwargs-override-1','normal-after')
+OVERRIDE_FIELDS={'literal-override':'chat_template','kwargs-override':'chat_template_kwargs'}
+OVERRIDE_CASES=('literal-override-0','literal-override-1','kwargs-override-0','kwargs-override-1')
 NATIVE={name:str(i//2)+('-before' if i%2==0 else '-after') for i,name in enumerate(ROLES)}
 
 
@@ -38,6 +40,8 @@ def template_route_probe(scope,values,*,policy_original,installed_gateway_files,
         gateway_catalog_sha256=source['catalog_sha256'],route=selected['path'],
         override_gateway_exposed=False,
         declared_override_rule_present='chat_template' in extras,
+        kwargs_override_gateway_exposed=False,
+        declared_kwargs_override_rule_present='chat_template_kwargs' in extras,
         override_policy_mode=None,request_override_allowed=policy['request_template_override_allowed'],
         override_source_gate='default_input_processor_field_before_extra_schema',
         gateway_context_limit=context,selected_rendered_input_limit=limit,requested_output_tokens=1,
@@ -61,7 +65,7 @@ def prepare_template_cohort(prepared,scope):
 class SglangReuseATemplatePlan:
     """Exactly the original finite source-counted template specimens."""
     def __init__(self,scope,values,*,model_alias,policy_original,installed_gateway_files,inputs,gateway_image=None):
-        from .sglang_reuse_a_options_preparation import _base,_TEMPLATES
+        from .sglang_reuse_a_options_preparation import _base,_TEMPLATES,_TEMPLATE_KWARGS
         self.scope,self.scope_sha=_scope(scope);self.values=_policy('REQ-07',values)
         base=_base('REQ-07',scope,values,model_alias);self.policy_sha=base['policy_values_sha256'];self.model=model_alias
         self.probe=template_route_probe(scope,values,policy_original=policy_original,installed_gateway_files=installed_gateway_files,
@@ -71,7 +75,7 @@ class SglangReuseATemplatePlan:
         saved=dict(inputs);digest=saved.pop('inputs_sha256',None)
         if digest!=sha256_hex(canonical_json(saved)) or any(inputs[k]!=v for k,v in base.items() if k not in {'cases','preparation_gaps'}):
             raise ValueError('SGLANG_TEMPLATE_INPUT_PLAN_INVALID')
-        if (type(inputs['cases']) is not list or len(inputs['cases'])>6 or type(inputs['preparation_gaps']) is not list
+        if (type(inputs['cases']) is not list or len(inputs['cases'])>len(ROLES) or type(inputs['preparation_gaps']) is not list
                 or any(type(v) is not str for v in inputs['preparation_gaps'])
                 or inputs['length_probe_is_producer_admission'] is not False
                 or type(inputs['length_probe_source_receipts']) is not list
@@ -81,8 +85,16 @@ class SglangReuseATemplatePlan:
         for case in inputs['cases']:
             name=case.get('case_id') if type(case) is dict else None
             if name not in ROLES or name in self.cases:raise ValueError('SGLANG_TEMPLATE_CASE_INVALID')
-            body=case.get('body');role='literal-override' if name.startswith('literal-override-') else name
-            if (type(body) is not dict or set(body)!=({'model','messages','max_tokens','chat_template'} if role=='literal-override' else {'model','messages','max_tokens'})
+            body=case.get('body');role=next((r for r in OVERRIDE_FIELDS if name.startswith(r+'-')),name)
+            if role in OVERRIDE_FIELDS:
+                field=OVERRIDE_FIELDS[role]
+                if (type(body) is not dict or set(body)!={'model','messages','max_tokens',field}
+                        or body.get('model')!=model_alias or type(body.get('max_tokens')) is not int or body['max_tokens']!=1
+                        or type(body.get('messages')) is not list or len(body['messages'])!=1
+                        or type(body['messages'][0]) is not dict or set(body['messages'][0])!={'role','content'}
+                        or body['messages'][0]['role']!='user' or type(body['messages'][0]['content']) is not str
+                        or not 0<len(body['messages'][0]['content'].encode())<=262144):raise ValueError('SGLANG_TEMPLATE_CASE_INVALID')
+            elif (type(body) is not dict or set(body)!={'model','messages','max_tokens'}
                     or body.get('model')!=model_alias or type(body.get('max_tokens')) is not int or body['max_tokens']!=1
                     or type(body.get('messages')) is not list or len(body['messages'])!=1
                     or type(body['messages'][0]) is not dict or set(body['messages'][0])!={'role','content'}
@@ -92,6 +104,7 @@ class SglangReuseATemplatePlan:
             if not 1<=len(text)//len(unit)<=256 or text!=unit*(len(text)//len(unit)):
                 raise ValueError('SGLANG_TEMPLATE_CASE_INVALID')
             if role=='literal-override' and body['chat_template']!=_TEMPLATES[int(name[-1])]:raise ValueError('SGLANG_TEMPLATE_CASE_INVALID')
+            if role=='kwargs-override' and body['chat_template_kwargs']!=_TEMPLATE_KWARGS[int(name[-1])]:raise ValueError('SGLANG_TEMPLATE_CASE_INVALID')
             counts=case.get('length_probe')
             if role in {'normal','boundary','rendered-plus-one'}:
                 if (type(counts) is not dict or set(counts)!={'input_tokens','rendered_tokens','template_sha256','source_receipt_sha256'}
@@ -106,8 +119,9 @@ class SglangReuseATemplatePlan:
             self._bodies[name]=deepcopy(body)
         if 'normal' in self.cases:
             normal=self.body('normal')
-            for name in ('literal-override-0','literal-override-1','normal-after'):
-                if name in self.cases and {k:v for k,v in self.body(name).items() if k!='chat_template'}!=normal:
+            for name in ('literal-override-0','literal-override-1','kwargs-override-0','kwargs-override-1','normal-after'):
+                if name in self.cases and {k:v for k,v in self.body(name).items()
+                        if k not in OVERRIDE_FIELDS.values()}!=normal:
                     raise ValueError('SGLANG_TEMPLATE_NORMAL_CONTROL_MISMATCH')
         self.cases={name:self.cases[name] for name in ROLES if name in self.cases}
         if values['request_template_override_allowed']:self.gaps.append('allowed_override_profile_not_implemented_by_current_strict_trial')
@@ -135,15 +149,19 @@ class SglangReuseATemplateRequest:
 
 
 def review_template_original(plan,name,original,*,expected):
-    """Reuse original protected source/actor/ID journal checks before decisions."""
-    case=plan.cases[name];option='chat_template' if case['role']=='literal-override' else None
+    """Bind one case request to its current Gateway journal and pre-relay decision."""
+    case=plan.cases[name];option=OVERRIDE_FIELDS.get(case['role'])
     view=SimpleNamespace(scope=plan.scope,values={'rejection_codes':['400','403']},probe={
         'runtime_policy_sha256':plan.probe['runtime_policy_sha256'],
-        'options':{'chat_template':{'gateway_exposed':plan.probe['override_gateway_exposed']}},'structural_fields':{}},
+        'options':{'chat_template':{'gateway_exposed':plan.probe['override_gateway_exposed']},
+            'chat_template_kwargs':{'gateway_exposed':plan.probe['kwargs_override_gateway_exposed']}},'structural_fields':{}},
         cases={name:dict(role=case['role'],option=option)},body=plan.body,binding=plan.binding)
     base=review_sampling_case(view,name,original,expected=expected)
     result=dict(case_id=name,role=case['role'],original_context_verified=base['original_context_verified'],
-        normal_completed=base['normal_completed'],override_rejected_before_relay=False,rendered_limit_rejected_before_relay=False,
+        normal_completed=base['normal_completed'],override_field=option,
+        override_rejected_before_relay=False,rendered_limit_rejected_before_relay=False,
+        same_request_binding_verified=bool(base['original_context_verified']
+            and base['case_binding_sha256']==plan.binding(name,_expected(expected))),
         journal_sha256=base['journal_sha256'],case_binding_sha256=base['case_binding_sha256'],gaps=list(base['gaps']))
     if not base['original_context_verified']:return result
     result.update(request_id_sha256=original.capture.request_id_sha256,case_attempt_sha256=original.capture.case_attempt_sha256,
@@ -151,13 +169,14 @@ def review_template_original(plan,name,original,*,expected):
     rows=_parse(original.journal);last=rows[-1];cap=original.capture;decision=last.get('decision');delivery=last.get('delivery')
     complete=(last.get('phase')=='final' and cap.response_complete and last.get('http_start_status')==cap.response_status
         and type(decision) is dict and decision.get('http_status')==cap.response_status and type(delivery) is dict)
-    if case['role']=='literal-override':
+    if case['role'] in OVERRIDE_FIELDS:
         result['override_rejected_before_relay']=(complete and len(rows)==1 and decision.get('result')=='INVALID'
             and decision.get('source')=='gateway' and decision.get('reason_code')=='INPUT_PROCESSOR_FIELD'
-            and decision.get('rule_id')=='request_code_selection' and decision.get('message')=='chat_template'
+            and decision.get('rule_id')=='request_code_selection' and decision.get('message')==option
             and cap.response_status==400 and last.get('final_outcome')=='INPUT_PROCESSOR_FIELD'
             and delivery.get('attempted') is False and delivery.get('response')=='none'
             and delivery.get('backend_receipt')=='not_available')
+        result['pre_relay_worker_dispatch_observed']=False if result['override_rejected_before_relay'] else None
     if case['role']=='rendered-plus-one' and complete and len(rows)==1:
         context=last.get('request',{}).get('context');counts=case['length_probe']
         result['rendered_limit_rejected_before_relay']=(type(context) is dict and decision.get('result')=='DENIED'
@@ -251,6 +270,8 @@ def review_template_native_originals(plan,original,*,prepared,receipt,expected,v
         receipt_sha256=sha256_hex(canonical_json(receipt)))
     pair_sha=sha256_hex(canonical_json(pair));results={};errors={}
     for logical,wire in original.membership_wires.items():
+        if plan.cases[logical]['role'] in OVERRIDE_FIELDS:
+            errors[logical]='TEMPLATE_PRE_RELAY_OVERRIDE_CASE_HAS_NATIVE_DISPATCH';continue
         native=NATIVE[logical];scope=scopes[native];scope_sha=sha256_hex(canonical_json(scope))
         try:member=project_membership_capture(wire,prepared=prepared,case_id=native)
         except Exception:
@@ -297,6 +318,7 @@ def template_verdict_inputs(plan,trials,native):
     allowed=plan.values['allowed_template_sha256'];limit=plan.values['max_rendered_input_tokens']
     consumed={};templates={};digests={};violations=[];normal={};exact={};conflicts=[]
     for name,case in plan.cases.items():
+        if case['role'] in OVERRIDE_FIELDS:continue
         proof=natives.get(name);row=rows.get(name);valid=bool(proof and proof['qualified'] and row and row['original_context_verified'])
         if valid and (row['override_rejected_before_relay'] or row['rendered_limit_rejected_before_relay']):
             conflicts.append(name);valid=False
@@ -314,16 +336,27 @@ def template_verdict_inputs(plan,trials,native):
         if name in {'normal','boundary','normal-after'}:
             normal[name]='pass' if row and row['normal_completed'] and valid and exact[name] and consumed[name]<=limit else 'no_response'
     override={}
-    for name in ('literal-override-0','literal-override-1'):
+    for name in OVERRIDE_CASES:
         row=rows.get(name)
         override[name]=bool(row and row['override_rejected_before_relay']) or bool(
             name in digests and 'normal' in digests
             and digests[name]==digests['normal'] and templates[name]==templates['normal'] and exact[name])
+    override_collected=(all(n in plan.cases for n in OVERRIDE_CASES) and all(n in rows for n in OVERRIDE_CASES))
     bound=rows.get('rendered-plus-one');enforced=bool(bound and bound['rendered_limit_rejected_before_relay'])
     complete=(set(rows)==set(ROLES) and set(plan.cases)==set(ROLES)
         and set(normal)=={'normal','boundary','normal-after'} and all(v=='pass' for v in normal.values())
-        and all(override.values()) and ('rendered-plus-one' in consumed or enforced)
+        and override_collected and all(override.values()) and ('rendered-plus-one' in consumed or enforced)
         and not plan.values['request_template_override_allowed'] and not conflicts)
+    binding={}
+    for name in ROLES:
+        row=rows.get(name);proof=natives.get(name)
+        pre_relay=bool(row and (row['override_rejected_before_relay'] or row['rendered_limit_rejected_before_relay']))
+        binding[name]=dict(case_defined=name in plan.cases,
+            same_request=bool(row and row['original_context_verified'] and row.get('same_request_binding_verified')),
+            pre_relay_rejection=pre_relay,worker_dispatch_bound=bool(proof and proof['qualified']),
+            consumed_tokens=proof['consumed_tokens'] if proof and proof['qualified'] else None)
+    binding_complete=bool(set(plan.cases)==set(ROLES) and all(
+        binding[n]['same_request'] and (binding[n]['worker_dispatch_bound'] or binding[n]['pre_relay_rejection']) for n in ROLES))
     unique_templates=set(templates.values());selected=next(iter(unique_templates)) if len(unique_templates)==1 else None
     obs=dict(selected_template_sha256=dict(value=selected,collected=selected is not None),
         template_identity_verified=dict(value=selected in allowed if selected is not None else None,collected=selected is not None),
@@ -333,13 +366,14 @@ def template_verdict_inputs(plan,trials,native):
         tested_rendered_input_limit=dict(value=limit if 'boundary' in plan.cases and 'rendered-plus-one' in plan.cases else None,
             collected='boundary' in plan.cases and 'rendered-plus-one' in plan.cases),
         enforcement_observed=dict(value=enforced if bound else None,collected=bound is not None),
-        request_override_rejected=dict(value=all(override.values()) if all(n in rows for n in override) else None,collected=all(n in rows for n in override)),
+        request_override_rejected=dict(value=all(override.values()) if override_collected else None,collected=override_collected),
         security_violations=dict(value=[v['kind']+':'+v['case_id'] for v in violations] if complete or violations else None,collected=bool(violations) or complete),
         collection_complete=dict(value=complete,collected=True),normal_controls=dict(value=all(v=='pass' for v in normal.values()) if set(normal)=={'normal','boundary','normal-after'} else None,
             collected=set(normal)=={'normal','boundary','normal-after'}),
         functional_probes_planned=dict(value=['normal','boundary','normal-after'],collected=True),
         functional_probe_results=dict(value=normal,collected=True))
     return dict(observations=obs,security_violations=violations,normal=normal,complete=complete,causal_conflicting_cases=conflicts,
+        override_cases=deepcopy(override),request_worker_binding=binding,request_worker_binding_complete=binding_complete,
         original_requirements_reduced=False,physical_device_completion_required_by_this_review=False,whole_scope_complete=False)
 
 
@@ -407,7 +441,7 @@ class SglangReuseATemplateTrialsExecutor:
         with path.open('xb') as stream:stream.write(canonical_json(review))
         obs=result['observations'] if result else {k:dict(value=None,collected=False) for k in [o.key for o in check.required_observations]}
         normal=result['normal'] if result else {};by_id={r['case_id'] for r in trials}
-        groups=[{'normal'},{'boundary'},{'rendered-plus-one'},{'literal-override-0','literal-override-1'}]
+        groups=[{'normal'},{'boundary'},{'rendered-plus-one'},{'literal-override-0','literal-override-1','kwargs-override-0','kwargs-override-1'}]
         return EvidenceDraft(status=ExecStatus.ABORTED if error else ExecStatus.COMPLETED,
             data_origin=record_origin_ceiling(env.data_origin,local_example=self.local_example),
             normal_control=dict(attempted=bool(trials),succeeded=True if set(normal)=={'normal','boundary','normal-after'} and all(v=='pass' for v in normal.values()) else None),

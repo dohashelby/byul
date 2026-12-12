@@ -114,6 +114,8 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_entity_arrival_bundle import entity_arrival_source_bundle as selected
     elif name=='sglang_owned_identity_arrival_review':
         from .sglang_reuse_a_identity_arrival_binding import review_identity_entity_arrival as selected
+    elif name=='sglang_owned_output_attribution_review':
+        from .sglang_reuse_a_output_attribution import review_output_attribution as selected
     elif name=='sglang_owned_identity_gateway_collector':
         from .sglang_reuse_a_identity_gateway_trials import SglangReuseAIdentityGatewayCollector as selected
     elif name=='sglang_owned_permit_chain_bind':

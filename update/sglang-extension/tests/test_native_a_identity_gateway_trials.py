@@ -162,3 +162,40 @@ def test_nonempty_actual_private_member_and_declared_asgi_original_join_only_cur
     assert not r['native_output_binding_verified'] and not r['independent_arrival_verified']
     assert not c.native_review['whole_scope_complete']
     assert b'OWN-native-fixture' not in canonical_json(c.native_review)
+
+@pytest.mark.parametrize('version',VERSIONS)
+def test_bound_worker_and_consumer_outputs_stay_unobserved_without_native_dispatch_and_never_pass(tmp_path,version):
+    from guard_sglang.native_a.sglang_reuse_a_output_attribution import (
+        SglangReuseAWorkerOutputOriginal,SglangReuseAConsumerReceiveOriginal)
+    check,_,env,_,_,c,_,_,policy=setup(tmp_path,version)
+    worker_context=dict(pid=101,start_ticks=101,uid=1000,boot_sha256='b'*64,pid_namespace=101,time_namespace=101,
+        time_offsets_sha256='c'*64)
+    consumer_context=dict(pid=202,start_ticks=202,uid=1000,boot_sha256='b'*64,pid_namespace=202,time_namespace=202,
+        time_offsets_sha256='c'*64)
+    def worker_capture(plan,prepared,names):
+        assert plan is c.plan and names==tuple(plan.cases)
+        return {name:SglangReuseAWorkerOutputOriginal(version,name,sha256_hex(canonical_json(plan.scopes[name])),
+            sha256_hex(('native-'+name).encode()),worker_context,plan.request(name).stream,2,
+            sha256_hex(('output-'+name).encode()),'length') for name in names}
+    def consumer_capture(plan,prepared,names):
+        return {name:SglangReuseAConsumerReceiveOriginal(version=version,case_id=name,
+            case_binding_sha256=plan.request(name).case_binding_sha256,
+            scope_sha256=sha256_hex(canonical_json(plan.scopes[name])),context=consumer_context,
+            connection_sha256=sha256_hex(('connection-'+name).encode()),stream=plan.request(name).stream,status=200,
+            response_id_sha256=sha256_hex(('response-'+name).encode()),content_sha256=sha256_hex(('output-'+name).encode()),
+            completion_tokens=2,chunk_count=1,first_sequence=1,last_sequence=1,terminal_observed=True,complete=True)
+            for name in names}
+    def no_qualification(**kwargs):raise AssertionError('unobserved dispatch must not be qualified')
+    before=c.configuration_sha256;c.bind_output_attribution(worker_capture,consumer_capture,no_qualification)
+    assert c.configuration_sha256!=before
+    with pytest.raises(ValueError,match='BIND_INVALID'):
+        c.bind_output_attribution(worker_capture,consumer_capture,no_qualification)
+    draft=SglangReuseAIdentityGatewayExecutor(c,local_example=True).run(check,env,policy,None,tmp_path/'draft')
+    assert c.output_attribution is not None and not c.output_attribution['response_binding_verified']
+    assert c.output_attribution['confirmed_violations']==[] and c.output_attribution['unobserved_cases']
+    assert draft.observations['output_binding_verified'].value is False
+    assert draft.observations['output_binding_verified'].collected
+    assert draft.observations['output_binding_gap'].value.startswith('native_dispatch_membership_missing')
+    assert not draft.observations['output_binding_cases_verified'].collected
+    assert not draft.observations['security_violations'].collected
+    assert c.snapshot()['output_attribution_selected'] is True

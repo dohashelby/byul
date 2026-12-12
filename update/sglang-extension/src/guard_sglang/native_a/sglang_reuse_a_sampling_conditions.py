@@ -20,6 +20,7 @@ def review_sampling_required_conditions(plan,review,*,expected):
         conditions={},policy_restricted_boundaries=[],verified_boundary_violations=[],
         runner_consumption_verified_value=None,runner_consumption_verified_collected=False,
         all_required_conditions_satisfied=False,whole_check_verified=False,
+        worker_context_sha256=None,
         device_completion_verified=False,actual_worker_overlap_verified=False,sampling_invocation_observations={})
     def condition(name,ok,missing):
         result['conditions'][name]=dict(state='satisfied' if ok else 'unobserved',missing=[] if ok else missing)
@@ -116,6 +117,17 @@ def review_sampling_required_conditions(plan,review,*,expected):
                         result['verified_boundary_violations'].append(dict(case_id=name,**violation))
     condition('normal_boundary_combination_normalized_to_runner_path',bool(normal_ids) and not missing_normal,missing_normal)
     condition('actual_native_request_count',bool(normal_ids) and not missing_count,missing_count)
+    worker_values=[normals.get(name,{}).get('worker_context_sha256') for name in normal_ids]
+    same_worker=(bool(normal_ids) and all(_hash(value) for value in worker_values)
+        and len(set(worker_values))==1
+        and all(normals.get(name,{}).get('same_worker_option_consumption_verified') is True
+                for name in normal_ids))
+    result['worker_context_sha256']=worker_values[0] if same_worker else None
+    condition('same_worker_sampling_option_consumption',same_worker,
+        [name+' actual worker context or effective option consumption unobserved'
+         for name in normal_ids if normals.get(name,{}).get('same_worker_option_consumption_verified') is not True]
+        or (['one identical actual worker context for all normal option-consumption originals']
+            if normal_ids and len(set(worker_values))!=1 else []))
     condition('observed_sampler_invocation_attribution',bool(normal_ids) and not missing_invocations,missing_invocations)
     invalid=[n for n,c in plan.cases.items() if c['role'] in {'single-invalid','count-invalid'}]
     missing_rejection=[n for n in invalid if not (by_id.get(n,{}).get('qualified') is True

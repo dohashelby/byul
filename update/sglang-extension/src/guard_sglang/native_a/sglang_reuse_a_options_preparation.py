@@ -52,6 +52,71 @@ def _policy(check, values):
     return deepcopy(values)
 
 
+def sampling_option_vectors(values):
+    """Return the one finite own vector set shared by preparation and trials.
+
+    Unsupported selected names remain explicit rows instead of being dropped.
+    Boundary/invalid values are owned test fixtures, not enterprise limits.
+    """
+    values = _policy('REQ-10', values)
+    rows = []
+    for option in values['allowed_sampling_options']:
+        if option not in _OPTIONS:
+            rows.append(dict(option=option, implemented=False))
+            continue
+        good, bad, native = _OPTIONS[option]
+        rows.append(dict(option=option, implemented=True, boundary=good,
+                         single_invalid=bad, native_field=native))
+    return rows
+
+
+def bind_sampling_inputs(plan, prepared):
+    """Bind the prepared finite option bodies to the actual trial plan.
+
+    This compares own structure and scope only; it is not a live target,
+    actor, policy or source receipt. Altered or missing vectors fail closed
+    instead of being replaced by a nearby fixture.
+    """
+    from .sglang_reuse_a_sampling_trials import SglangReuseASamplingPlan
+    if type(plan) is not SglangReuseASamplingPlan or type(prepared) is not dict:
+        raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_INVALID')
+    vectors = sampling_option_vectors(plan.values)
+    if (prepared.get('schema') != 'guard-sglang-owned-option-inputs/1'
+            or prepared.get('check_id') != 'REQ-10'
+            or prepared.get('version') != plan.scope['version']
+            or prepared.get('scope_sha256') != plan.scope_sha
+            or prepared.get('option_vectors_sha256') != sha256_hex(canonical_json(vectors))
+            or type(prepared.get('inputs_sha256')) is not str
+            or re.fullmatch('[0-9a-f]{64}', prepared['inputs_sha256']) is None
+            or type(prepared.get('cases')) is not list):
+        raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_INVALID')
+    by_id = {case['case_id']: case for case in prepared['cases']
+             if type(case) is dict and type(case.get('case_id')) is str}
+    if len(by_id) != len(prepared['cases']):
+        raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_INVALID')
+    def same(case_id, body):
+        case = by_id.get(case_id)
+        return (type(case) is dict and type(case.get('body')) is dict
+                and canonical_json(case['body']) == canonical_json(body))
+    if not same('normal-before', plan.body('normal-before')):
+        raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_UNMATCHED')
+    for row in vectors:
+        if not row['implemented']:
+            continue
+        option = row['option']
+        for role, value in (('boundary', row['boundary']), ('single-invalid', row['single_invalid'])):
+            case_id = option + '-' + role
+            if (case_id not in plan.cases or plan.body(case_id).get(option) != value
+                    or not same(case_id, plan.body(case_id))):
+                raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_UNMATCHED')
+        for role in ('parallel-normal', 'normal-after'):
+            case_id = option + '-' + role
+            if case_id not in plan.cases or not same(case_id, plan.body(case_id)):
+                raise ValueError('SGLANG_OPTIONS_PREPARED_INPUT_UNMATCHED')
+    return dict(inputs_sha256=prepared['inputs_sha256'],
+                option_vectors_sha256=prepared['option_vectors_sha256'])
+
+
 def _base(check, scope, values, model_alias):
     selected, digest = _scope(scope)
     values = _policy(check, values)
@@ -84,13 +149,15 @@ def prepare_sampling_inputs(scope, values, *, model_alias):
     than removing them from the selected policy or substituting vLLM limits.
     """
     result = _base('REQ-10', scope, values, model_alias)
+    vectors = sampling_option_vectors(values)
     normal = {'model': model_alias, 'prompt': 'guard owned sampling control', 'max_tokens': 1}
     result['cases'].append({'case_id': 'normal-before', 'role': 'normal', 'body': normal})
-    for option in values['allowed_sampling_options']:
-        if option not in _OPTIONS:
+    for row in vectors:
+        option = row['option']
+        if not row['implemented']:
             result['preparation_gaps'].append('sampling_vector_not_implemented:' + option)
             continue
-        good, bad, field = _OPTIONS[option]
+        good, bad, field = row['boundary'], row['single_invalid'], row['native_field']
         for role, value in (('boundary', good), ('single-invalid', bad)):
             result['cases'].append({
                 'case_id': option + '-' + role, 'role': role,
@@ -107,6 +174,7 @@ def prepare_sampling_inputs(scope, values, *, model_alias):
         'actual_normalized_values_to_worker_consumer_required',
     ])
     result['selected_options'] = list(values['allowed_sampling_options'])
+    result['option_vectors_sha256'] = sha256_hex(canonical_json(vectors))
     result['inputs_sha256'] = sha256_hex(canonical_json(result))
     return result
 

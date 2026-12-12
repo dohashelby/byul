@@ -180,7 +180,8 @@ def test_explicit_n_one_matches_only_observed_one_and_known_native_count_violati
     cap=original.capture
     capture=SglangReuseASamplingConsumptionCapture(cap.case_binding_sha256,cap.case_attempt_sha256,
         cap.journal_sha256,cap.request_id_sha256,cap.response_receipt_sha256,
-        sha256_hex(canonical_json(native['original_pair'])),sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64)
+        sha256_hex(canonical_json(native['original_pair'])),sha256_hex(canonical_json(case)),'a'*64,'b'*64,'c'*64,
+        sha256_hex(canonical_json(case['sampling_info_to_processor_candidates'][0]['context'])))
     result=review_sampling_normal_consumption(plan,name,original,expected=expected,native_review=native,capture=capture)
     assert result['native_request_count']['explicit_submitted_count_corresponds']==(count==1)
     violations=result['verified_boundary_violation_candidates']

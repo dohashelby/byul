@@ -65,8 +65,10 @@ def declared(tmp_path,version='0.5.23',*,expose_min=True):
             original_sha256='a'*64,verification_receipt_sha256='b'*64,clock_receipt_sha256='c'*64)
     from test_native_a_sampling_identity_condition import declared_identity_reviews
     declared_identity_reviews(plan,review)
-    from test_native_a_sampling_call_conditions import add_declared_accounting
+    from test_native_a_sampling_call_conditions import add_declared_accounting,DECLARED_WORKER_SHA256
     add_declared_accounting(review)
+    for row in review['normal_source_consumption'].values():
+        row.update(worker_context_sha256=DECLARED_WORKER_SHA256,same_worker_option_consumption_verified=True)
     return plan,expected,review
 
 
@@ -76,12 +78,13 @@ def test_all_original_required_predicates_can_close_only_together_without_claimi
     result=review_sampling_required_conditions(plan,review,expected=expected)
     assert result['all_required_conditions_satisfied'] and result['runner_consumption_verified_collected']
     assert result['runner_consumption_verified_value'] is True
+    assert result['conditions']['same_worker_sampling_option_consumption']['state']=='satisfied'
     assert not result['whole_check_verified'] and not result['device_completion_verified']
     assert not result['actual_worker_overlap_verified']
 
 
 @pytest.mark.parametrize('damage',['scope','policy','cohort','capture-flag','case-binding','missing-case','unqualified',
-    'normal','native-count','count-metadata','explicit-n','rejection','structural','parallel','overlap','connection',
+    'normal','native-count','count-metadata','explicit-n','worker','rejection','structural','parallel','overlap','connection',
     'group','health','health-clock','health-binding','source-consumption','error'])
 def test_missing_full_required_condition_never_inherits_a_true_runner_flag_from_partial_helpers(damage,tmp_path):
     plan,expected,review=declared(tmp_path);normal=review['normal_source_consumption']['normal-count-boundary']
@@ -96,6 +99,7 @@ def test_missing_full_required_condition_never_inherits_a_true_runner_flag_from_
     elif damage=='native-count':normal['native_request_count']['observed']=False
     elif damage=='count-metadata':normal['native_request_count']['metadata_sha256']=None
     elif damage=='explicit-n':normal['native_request_count']['explicit_submitted_count_corresponds']=None
+    elif damage=='worker':normal['same_worker_option_consumption_verified']=False
     elif damage=='rejection':
         row=next(r for r in review['trials'] if plan.cases[r['case_id']]['role']=='single-invalid');row['rejected_before_relay']=False
     elif damage=='structural':next(r for r in review['trials'] if r['case_id']=='structural-tools')['rejected_before_relay']=False

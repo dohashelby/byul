@@ -32,7 +32,9 @@ def specimen(tmp_path,monkeypatch,version,*,none=False):
     state['auxiliary_sampling']=auxiliary_snapshot(types.SimpleNamespace(sampling_seed=7,stop_str_max_len=0,stop_regex_max_len=0),vars)
     helper=review_seed_helper_events(events,(site,),scopes={'owned':scope})
     case['seed_helper_candidates']=seed_helper_candidates({'records':[ctor]},helper)['candidates']
-    capture=replace(capture,case_binding_sha256=original.capture.case_binding_sha256,native_case_sha256=sha256_hex(canonical_json(case)))
+    capture=replace(capture,case_binding_sha256=original.capture.case_binding_sha256,
+        current_worker_context_sha256=sha256_hex(canonical_json(parent['context'])),
+        native_case_sha256=sha256_hex(canonical_json(case)))
     stop=capture_requested_stop_literals(plan,cohort,name,native,keyraw)
     return plan,name,original,expected,native,capture,stop,mode
 

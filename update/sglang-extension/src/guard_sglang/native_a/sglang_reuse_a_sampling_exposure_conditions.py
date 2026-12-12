@@ -62,6 +62,7 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
         conditions={n:deepcopy(common['conditions'][n]) for n in names},
         runtime_support_notes=[],verified_boundary_violations=deepcopy(common['verified_boundary_violations']),
         sampling_invocation_observations=deepcopy(common['sampling_invocation_observations']),
+        seed_worker_context_sha256=None,
         all_exposed_phase_conditions_satisfied=False,original_core_phase_included=False,
         runner_consumption_verified_value=None,runner_consumption_verified_collected=False,
         whole_check_verified=False,device_completion_verified=False)
@@ -70,7 +71,7 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
     trials=review.get('trials',[]);trials=trials if type(trials) is list else []
     rows={r['case_id']:r for r in trials if type(r) is dict and type(r.get('case_id')) is str}
     normal=review.get('normal_source_consumption',{});normal=normal if type(normal) is dict else {}
-    missing_seed=[];missing_stop=[];missing_empty=[]
+    missing_seed=[];missing_stop=[];missing_empty=[];seed_workers=[]
     for name,case in plan.cases.items():
         if case['role'] not in {'normal','boundary','parallel-normal','normal-after'}:continue
         body=plan.body(name);source=normal.get(name,{});source=source if type(source) is dict else {}
@@ -79,7 +80,9 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
             seed=source.get('exposed_seed',{})
             if (not protected or type(seed) is not dict or seed.get('normalized_seed_corresponds') is not True
                     or seed.get('selected_constructor_seed_corresponds') is not True
-                    or seed.get('sampler_seed_consumption_verified') is not True):missing_seed.append(name)
+                    or seed.get('sampler_seed_consumption_verified') is not True
+                    or not _hash(seed.get('worker_context_sha256'))):missing_seed.append(name)
+            else:seed_workers.append(seed['worker_context_sha256'])
             note=_seed_nonmaterialization_note(source,seed)
             if note is not None:result['runtime_support_notes'].append(dict(case_id=name,**note))
         if 'stop' in body:
@@ -92,6 +95,10 @@ def review_sampling_exposed_conditions(plan,review,*,expected):
                     or stop.get('empty_stop_worker_branch_verified') is not True):
                 missing_empty.append(name)
     condition('actual_seed_normalization_and_conditional_helper_consumption',not missing_seed,missing_seed)
+    same_seed_worker=(bool(seed_workers) and len(set(seed_workers))==1 and not missing_seed)
+    result['seed_worker_context_sha256']=seed_workers[0] if same_seed_worker else None
+    condition('same_worker_seed_consumption',same_seed_worker,
+        missing_seed if missing_seed else ['one identical actual worker context for every seed consumption original'])
     condition('actual_stop_normalization_and_comparison_consumption',not missing_stop,missing_stop)
     condition('empty_stop_boundary_normalization_and_runner_path',not missing_empty,missing_empty)
     health=review.get('health',{});health=health if type(health) is dict else {}

@@ -17,7 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from guard.models import canonical_json, sha256_hex, utcnow, ExecStatus
 from guard.runtime.bounded import strict_json
 from guard.executors.base import EvidenceDraft, DraftArtifact, record_origin_ceiling
-from .sglang_reuse_a_options_preparation import _policy, _scope, _OPTIONS
+from .sglang_reuse_a_options_preparation import (
+    _policy, _scope, _OPTIONS, sampling_option_vectors, bind_sampling_inputs)
 from .sglang_reuse_a_field_review import (
     gateway_source_preflight, GATEWAY_CATALOG_SHA256, _expected, _parse,
     SglangReuseAFieldCapture, _normal_phase_delivery)
@@ -142,11 +143,13 @@ def _normal_inference(plan,name,original):
 class SglangReuseASamplingPlan:
     """Finite source-backed vectors; private bodies are not review artifacts."""
     def __init__(self, scope, values, *, model_alias, policy_original, installed_gateway_files,
-                 include_count_and_combination=False, gateway_image=None):
+                 include_count_and_combination=False, gateway_image=None, sampling_inputs=None):
         if type(include_count_and_combination) is not bool:
             raise ValueError('SGLANG_SAMPLING_COUNT_PROFILE_INVALID')
         self.count_combination_profile=None
         self.scope,self.scope_sha=_scope(scope);self.values=_policy('REQ-10',values)
+        self.option_vectors_sha256=sha256_hex(canonical_json(sampling_option_vectors(self.values)))
+        self.sampling_inputs_sha256=None
         if type(model_alias) is not str or re.fullmatch('[A-Za-z0-9_./:-]{1,160}',model_alias) is None:
             raise ValueError('SGLANG_SAMPLING_MODEL_ALIAS_INVALID')
         self.policy_sha=sha256_hex(canonical_json(values))
@@ -160,10 +163,11 @@ class SglangReuseASamplingPlan:
             self.cases[name]=dict(role=role,option=option,body_sha256=sha256_hex(canonical_json(body)))
             self._bodies[name]=deepcopy(body)
         add('normal-before','normal',base)
-        for name in self.values['allowed_sampling_options']:
-            if name not in _OPTIONS:
+        for row in sampling_option_vectors(self.values):
+            name = row['option']
+            if not row['implemented']:
                 self.gaps.append('selected_option_vector_unimplemented:'+name);continue
-            good,bad,native=_OPTIONS[name]
+            good, bad, native = row['boundary'], row['single_invalid'], row['native_field']
             add(name+'-boundary','boundary',{**base,name:good},name)
             # Observe the active min-token branch only when the selected route
             # can actually expose it. min_tokens=0 is not that observation.
@@ -200,6 +204,8 @@ class SglangReuseASamplingPlan:
                 add(bad,'count-invalid',{**base,'n':count},'n')
                 add(parallel,'parallel-normal',base);self.groups.append((bad,parallel))
         add('normal-final','normal-after',base)
+        if sampling_inputs is not None:
+            self.sampling_inputs_sha256=bind_sampling_inputs(self,sampling_inputs)['inputs_sha256']
         if any(not row['gateway_exposed'] for row in self.probe['options'].values()):
             self.gaps.append('selected_sampling_option_not_exposed_by_this_strict_route')
         self.gaps.append('actual_final_runner_consumption_source_required')
@@ -218,8 +224,10 @@ class SglangReuseASamplingPlan:
 
     def public(self):
         result=dict(scope_sha256=self.scope_sha,policy_values_sha256=self.policy_sha,
+            option_vectors_sha256=self.option_vectors_sha256,
             probe=self.probe,cases=deepcopy(self.cases),parallel_groups=[list(g) for g in self.groups],
             gaps=list(self.gaps),requests_sent=False,whole_scope_complete=False)
+        if self.sampling_inputs_sha256 is not None:result['sampling_inputs_sha256']=self.sampling_inputs_sha256
         if self.count_combination_profile is not None:result['count_combination_profile']=deepcopy(self.count_combination_profile)
         if getattr(self,'exposed_field_profile',None) is not None:result['exposed_field_profile']=deepcopy(self.exposed_field_profile)
         return result
@@ -562,10 +570,12 @@ class SglangReuseASamplingTrialsExecutor:
     """
     name='sampling_validation';version='0.1.0+sglang-owned-sampling-trials'
     def __init__(self,scope,*,policy_values_sha256,model_alias,policy_original,
-                 installed_gateway_files,expected,collector,local_example=False,include_count_and_combination=False,target_identity=None,exposed_field_phase=False,policy_validator=None,gateway_image=None):
+                 installed_gateway_files,expected,collector,local_example=False,include_count_and_combination=False,target_identity=None,exposed_field_phase=False,policy_validator=None,gateway_image=None,sampling_inputs=None):
         self.scope,self.scope_sha=_scope(scope)
-        if not _hash(policy_values_sha256) or not callable(collector) or type(include_count_and_combination) is not bool:
+        if (not _hash(policy_values_sha256) or not callable(collector) or type(include_count_and_combination) is not bool
+                or sampling_inputs is not None and (type(sampling_inputs) is not dict or exposed_field_phase is True)):
             raise ValueError('SGLANG_SAMPLING_EXECUTOR_CONFIGURATION_INVALID')
+        self.sampling_inputs=deepcopy(sampling_inputs)
         self.policy_sha=policy_values_sha256;self.model=model_alias
         self.policy_original=policy_original;self.gateway_files=installed_gateway_files
         self.gateway_image=gateway_image
@@ -596,7 +606,8 @@ class SglangReuseASamplingTrialsExecutor:
                 gateway_image=self.gateway_image)
         return SglangReuseASamplingPlan(self.scope,values,model_alias=self.model,
             policy_original=self.policy_original,installed_gateway_files=self.gateway_files,
-            include_count_and_combination=self.include_count_and_combination,gateway_image=self.gateway_image)
+            include_count_and_combination=self.include_count_and_combination,gateway_image=self.gateway_image,
+            sampling_inputs=self.sampling_inputs)
 
     def run(self,check,env,values,adapter,workdir):
         started=utcnow();plan=self.prepare(check,env,values);review=plan.public();trials=[];error=None
@@ -704,8 +715,9 @@ def factory(executor, config):
     if type(config) is dict and set(config)=={live}:
         selected=config[live]
         keys={'scope','policy_values_sha256','model_alias','policy_original','installed_gateway_files','expected','collector','local_example'}
-        if (executor!='sampling_validation' or type(selected) is not dict or not keys<=set(selected) or not set(selected)<=keys|{'include_count_and_combination','target_identity','exposed_field_phase','policy_validator','gateway_image'}
-                or type(selected['collector']) is not SglangReuseASamplingTrialCollector or type(selected['local_example']) is not bool):
+        if (executor!='sampling_validation' or type(selected) is not dict or not keys<=set(selected) or not set(selected)<=keys|{'include_count_and_combination','target_identity','exposed_field_phase','policy_validator','gateway_image','sampling_inputs'}
+                or type(selected['collector']) is not SglangReuseASamplingTrialCollector or type(selected['local_example']) is not bool
+                or selected.get('sampling_inputs') is not None and type(selected['sampling_inputs']) is not dict):
             raise ValueError('SGLANG_SAMPLING_LIVE_CONFIGURATION_INVALID')
         return SglangReuseASamplingTrialsExecutor(**selected)
     key='sglang_owned_sampling_trials'

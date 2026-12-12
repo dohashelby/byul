@@ -65,6 +65,12 @@ def review_sampling_phase_pair(core,core_review,exposed,exposed_review,*,expecte
     conditions['core/all_actual_exposed_sampling_fields_covered']=dict(
         state='satisfied' if covered else 'unobserved',
         missing=[] if covered else ['all actual extra fields must have the corresponding complete same-context phase'])
+    core_worker=left.get('worker_context_sha256');seed_worker=right.get('seed_worker_context_sha256')
+    same_worker=bool(_hash(core_worker) and _hash(seed_worker) and core_worker==seed_worker)
+    conditions['core/same_worker_option_and_seed_consumption']=dict(
+        state='satisfied' if same_worker else 'unobserved',
+        missing=[] if same_worker else
+            ['one identical actual worker context for the core option and exposed seed consumption originals'])
     violations=[dict(phase=phase,**v) for phase,part in (('core',left),('exposed',right))
         for v in part['verified_boundary_violations']]
     complete=all(v['state']=='satisfied' for v in conditions.values())
@@ -72,6 +78,7 @@ def review_sampling_phase_pair(core,core_review,exposed,exposed_review,*,expecte
         core_scope_sha256=core.scope_sha,exposed_scope_sha256=exposed.scope_sha,
         core_review_sha256=sha256_hex(canonical_json(core_review)),
         exposed_review_sha256=sha256_hex(canonical_json(exposed_review)),
+        worker_context_sha256=core_worker if same_worker else None,
         conditions=conditions,verified_boundary_violations=violations,
         all_required_conditions_satisfied=complete,
         runner_consumption_verified_value=False if violations else True if complete else None,

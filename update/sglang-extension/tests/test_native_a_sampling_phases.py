@@ -59,11 +59,12 @@ def test_two_partial_stages_close_only_the_matching_original_condition_set(versi
     joined=review_sampling_phase_pair(core,a,exposed,b,expected=expected)
     assert joined['all_required_conditions_satisfied'] and joined['runner_consumption_verified_value'] is True
     assert joined['runner_consumption_verified_collected']
+    assert joined['conditions']['core/same_worker_option_and_seed_consumption']['state']=='satisfied'
     assert not joined['whole_check_verified'] and not joined['device_completion_verified']
     assert not joined['producer_authenticated']
 
 
-@pytest.mark.parametrize('damage',['version','attempt','target','source','PLAN','actor','policy','model','probe','extra','core-native','empty-worker','seed','count'])
+@pytest.mark.parametrize('damage',['version','attempt','target','source','PLAN','actor','policy','model','probe','extra','core-native','empty-worker','seed','worker','count'])
 def test_foreign_context_or_any_required_gap_cannot_be_closed_by_other_phase(damage,tmp_path):
     core,a,exposed,b,expected,*_=pair(tmp_path)
     if damage=='version':exposed.scope['version']='0.5.22'
@@ -80,12 +81,24 @@ def test_foreign_context_or_any_required_gap_cannot_be_closed_by_other_phase(dam
     elif damage=='core-native':a['normal_source_consumption']['normal-before']['source_argument_path_verified']=False
     elif damage=='empty-worker':b['normal_source_consumption']['stop-empty-boundary']['exposed_stop']['empty_stop_worker_branch_verified']=False
     elif damage=='seed':b['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['sampler_seed_consumption_verified']=False
+    elif damage=='worker':b['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['worker_context_sha256']='0'*64
     else:a['normal_source_consumption']['normal-count-boundary']['native_request_count']['normalized_count']=2
     if damage in {'version','attempt','target','source','PLAN','policy','model','probe'}:
         with pytest.raises(ValueError):review_sampling_phase_pair(core,a,exposed,b,expected=expected)
     else:
         result=review_sampling_phase_pair(core,a,exposed,b,expected=expected)
         assert not result['all_required_conditions_satisfied'] and not result['runner_consumption_verified_collected']
+
+
+@pytest.mark.parametrize('version',['0.5.22','0.5.23'])
+def test_core_option_and_exposed_seed_originals_must_share_one_actual_worker_context(version,tmp_path):
+    core,a,exposed,b,expected,*_=pair(tmp_path,version)
+    b['normal_source_consumption']['seed-normal-boundary']['exposed_seed']['worker_context_sha256']='f'*64
+    result=review_sampling_phase_pair(core,a,exposed,b,expected=expected)
+    assert result['conditions']['core/same_worker_option_and_seed_consumption']['state']=='unobserved'
+    assert not result['all_required_conditions_satisfied']
+    assert result['runner_consumption_verified_value'] is None and not result['runner_consumption_verified_collected']
+    assert not result['whole_check_verified']
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])

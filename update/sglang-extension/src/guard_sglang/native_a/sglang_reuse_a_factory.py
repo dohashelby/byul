@@ -334,6 +334,10 @@ def evidence_contract(name,*args,**kwargs):
         from .sglang_reuse_a_request_terminal_lineage import review_terminal_lineage as selected
     elif name=='sglang_owned_active_retry_branch':
         from .sglang_reuse_a_request_terminal_lineage import prepare_active_retry_branch as selected
+    elif name=='sglang_owned_request_window_parse':
+        from .sglang_reuse_a_request_window import parse_window_recording as selected
+    elif name=='sglang_owned_request_window_gate':
+        from .sglang_reuse_a_request_window import request_window_evidence_inputs as selected
     elif name=='sglang_owned_identity_capture':
         from .sglang_reuse_a_identity_collection import identity_capture_contract as selected
     elif name=='sglang_owned_identity_session':

@@ -35,6 +35,7 @@ _OWNED_EVIDENCE_CONTRACTS = frozenset({
     "sglang_owned_exact_selection_bind", "sglang_owned_identity_capture",
     "sglang_owned_request_lifetime", "sglang_owned_request_options_bind",
     "sglang_owned_request_terminal_lineage", "sglang_owned_active_retry_branch",
+    "sglang_owned_request_window_parse", "sglang_owned_request_window_gate",
     "sglang_owned_sampling_inputs", "sglang_owned_template_inputs",
     "sglang_owned_input_session", "sglang_owned_input_parse",
     "sglang_owned_model_session", "sglang_owned_model_exact_selection_bind", "sglang_owned_model_parse",
@@ -479,6 +480,14 @@ class SGLangProvider(EngineProvider):
             projector = (startup_budget.startup_evidence_inputs if name == "sglang_owned_startup_budget_evidence"
                          else startup_budget.startup_state_evidence_inputs)
             return projector(*args, **kwargs)
+        if name == "sglang_owned_startup_stage_accounting_evidence":
+            from .native_b.startup_accounting import stage_accounting_inputs
+
+            return stage_accounting_inputs(*args, **kwargs)
+        if name == "sglang_owned_startup_cause_join_evidence":
+            from .native_b.startup_cause_join import startup_cause_join
+
+            return startup_cause_join(*args, **kwargs)
         if name == "sglang_owned_readiness_phases":
             from .native_b.readiness import analyze_normal_phases
 

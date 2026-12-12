@@ -26,7 +26,7 @@ from test_native_a_identity_collection import template
 VERSIONS=['0.5.22','0.5.23']
 
 
-def setup(tmp_path,version,mode=None,*,target=None,bind=None):
+def setup(tmp_path,version,mode=None,*,target=None):
     p,k=args(version);check=p[0];policy=values()
     pack=Pack(manifest=dict(pack_id='PACK-OWN-BUFFER-TRIAL',revision=1,engines=['sglang'],checks=['LIF-04'],
         files_sha256=[],review={'status':'DRAFT'}),checks={'LIF-04':check})
@@ -66,7 +66,6 @@ def setup(tmp_path,version,mode=None,*,target=None,bind=None):
         raw=subprocess.run([sys.executable,'-I','-c',reader],capture_output=True,check=True).stdout
         return b'{}' if mode=='source' else raw
     c=SglangReuseABufferTrialCollector(plan,receipt,send_group=send,capture_source=capture)
-    if bind is not None:bind(c)
     executor=SglangReuseABufferRecordingExecutor(scope=plan.scope,policy_values_sha256=plan.policy_sha,receipt=receipt,
         prepared=plan.prepared,collector=c,local_example=True)
     return check,pack,env,pol,selected,policy,c,executor,sends,captures,sink

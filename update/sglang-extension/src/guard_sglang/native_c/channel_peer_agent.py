@@ -143,6 +143,9 @@ def collect(parameters, *, inventory_path, helper_path):
         if len(matches) == 1:
             match = matches[0]
             raw_path = paths.get(match['inode'])
+            if match['path_sha256'] is not None and (raw_path is None
+                    or sha(raw_path.encode('utf-8', errors='surrogateescape')) != match['path_sha256']):
+                raise ValueError('C_PEER_CHANNEL_PATH_CHANGED')
             owner, owner_state = _owner(raw_path)
             row['channel'] = {'kind': 'unix', 'socket_type': match['socket_type'],
                 'socket_kind': match['socket_kind'], 'state': match['state'],

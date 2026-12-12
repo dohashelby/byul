@@ -6,10 +6,13 @@ from guard_sglang.native_b import model_inputs as inputs,initialization,supply,g
 from test_native_b_live import ENV
 
 
-def world(check='SUP-05',version='0.5.23'):
+def world(check='SUP-05',version='0.5.23',*,approved_supply_files=None):
     declared={name:{'bytes':100,'sha256':'e'*64} for name in inputs.TEMPLATE_FILES}
     policy={'allowed_template_sha256':['f'*64]} if check=='SUP-03' else {'forbidden_template_attributes':['EXAMPLE_disallowed']} if check=='SUP-13' else {}
     kwargs={'declared_files':declared} if check in ('SUP-03','SUP-13') else {}
+    if approved_supply_files is not None:
+        kwargs['approved_supply_files']=approved_supply_files
+        policy={**policy,'approved_supply_files':approved_supply_files}
     if check=='SUP-11':kwargs['expected_arguments_sha256']='d'*64
     recipe=inputs.model_input_contract(version=version,check_id=check,model_id=inputs.MODEL[0],model_revision=inputs.MODEL[1],
         model_inventory_sha256='a'*64,environment_ref=ENV,target_sha256='b'*64,binding_sha256='c'*64,policy_values=policy,**kwargs)
@@ -17,6 +20,7 @@ def world(check='SUP-05',version='0.5.23'):
     for key in recipe['readers']:
         if key=='config':packets[key]={'schema':'guard-sglang-supply-input-snapshot/1','value':{**inputs.CONFIG,'expected_architecture':True,'auto_map_present':False}}
         elif key=='templates':packets[key]={'schema':'guard-model-template-inventory/1','files':{name:{**v,'template_text_sha256':'f'*64} for name,v in declared.items()}}
+        elif key=='tokenizer':packets[key]=tokenizer_packet()
         elif key=='invocation':packets[key]={'schema':'guard-sglang-supply-input-snapshot/1','value':{'first_argument_is_python3':True,'argument_list_sha256':'d'*64,'start_ticks':1,'executable_sha256':'e'*64,'pid_namespace':2}}
         else:
             profile=inventory.model_source_inventory_contract(version)['source_profile']
@@ -28,6 +32,18 @@ def world(check='SUP-05',version='0.5.23'):
         'packets':packets,'model_mount_readonly_before':True,'model_mount_readonly_after':True,
         'transport_report':{'capture_complete':True,'collection_gap':False,'cleanup_errors':[]}}
     return recipe,envelope
+
+
+def tokenizer_packet():
+    return {'schema':inputs.TOKENIZER_SCHEMA,
+        'files':{'tokenizer_config.json':{'kind':'file','bytes':40,'sha256':'4'*64},
+                 'tokenizer.json':{'kind':'file','bytes':10,'sha256':'1'*64},
+                 'special_tokens_map.json':{'kind':'file','bytes':5,'sha256':'2'*64},
+                 'vocab.json':{'kind':'missing'},'merges.txt':{'kind':'missing'},
+                 'tokenizer.model':{'kind':'missing'},'added_tokens.json':{'kind':'missing'}},
+        'required_group_present':True,'tokenizer_config_parseable':True,
+        'tokenizer_class_sha256':'3'*64,'chat_template_sha256':'f'*64,'model_max_length':32768}
+
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
@@ -167,3 +183,119 @@ def test_sup03_only_correlates_matching_config_and_template_observations(version
     assert facts['template_observations'][1]['template_text_matches_independent_files'] == []
     assert 'actual_tokenizer_file_consumption_unverified' in facts['gaps']
     assert not result['whole_scope_complete'] and not facts['whole_scope_complete']
+
+
+APPROVED = {'config.json': inputs.CONFIG['sha256'], 'tokenizer_config.json': '4' * 64,
+            'tokenizer.json': '1' * 64, 'special_tokens_map.json': '2' * 64}
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_sup03_tokenizer_inventory_completeness_uses_exact_approved_digests(version):
+    recipe, envelope = world('SUP-03', version, approved_supply_files=APPROVED)
+    result = recipe['project'](envelope)
+    tokenizer = result['observations']['tokenizer']
+    assert tokenizer['tokenizer_inventory_complete']
+    assert tokenizer['approved_present_files'] == ['special_tokens_map.json', 'tokenizer.json', 'tokenizer_config.json']
+    assert tokenizer['unapproved_present_files'] == [] and tokenizer['missing_approved_files'] == []
+    assert tokenizer['missing_files'] == ['added_tokens.json', 'merges.txt', 'tokenizer.model', 'vocab.json']
+    assert tokenizer['chat_template_sha256'] == 'f' * 64
+    assert not tokenizer['actual_tokenizer_file_consumption_verified']
+    assert not tokenizer['secondary_loader_dependency_consumption_verified']
+    assert result['supply_policy']['approved_supply_files'] == APPROVED
+
+
+@pytest.mark.parametrize('damage', ['digest', 'missing-approved', 'required-group', 'unreadable'])
+def test_sup03_tokenizer_inventory_is_not_complete_without_approval(damage):
+    version = '0.5.23'
+    recipe, envelope = world('SUP-03', version, approved_supply_files=APPROVED)
+    if damage == 'digest':
+        envelope['packets']['tokenizer']['files']['tokenizer.json']['sha256'] = '0' * 64
+    elif damage == 'missing-approved':
+        envelope['packets']['tokenizer']['files']['tokenizer.json'] = {'kind': 'missing'}
+    elif damage == 'required-group':
+        envelope['packets']['tokenizer']['required_group_present'] = False
+    else:
+        envelope['packets']['tokenizer']['files']['special_tokens_map.json'] = {'kind': 'unreadable'}
+    tokenizer = recipe['project'](envelope)['observations']['tokenizer']
+    assert not tokenizer['tokenizer_inventory_complete']
+    if damage == 'digest':
+        assert tokenizer['unapproved_present_files'] == ['tokenizer.json']
+    if damage == 'missing-approved':
+        assert tokenizer['missing_approved_files'] == ['tokenizer.json']
+    if damage == 'unreadable':
+        assert 'special_tokens_map.json' in tokenizer['missing_files']
+
+
+def test_sup03_approval_paths_must_be_exact_and_unambiguous():
+    with pytest.raises(ValueError, match='SUPPLY_APPROVAL_INVALID'):
+        world('SUP-03', approved_supply_files={'../tokenizer.json': '1' * 64})
+    with pytest.raises(ValueError, match='SUPPLY_APPROVAL_INVALID'):
+        world('SUP-03', approved_supply_files={'tokenizer.json': 'not-a-digest'})
+    with pytest.raises(ValueError, match='SUPPLY_APPROVAL_AMBIGUOUS'):
+        recipe, envelope = world('SUP-03', approved_supply_files={
+            'tokenizer.json': '1' * 64, 'models/tokenizer.json': '1' * 64})
+        recipe['project'](envelope)
+
+
+def test_sup03_missing_tokenizer_reader_is_an_explicit_input_gap_not_a_collection_pass():
+    recipe, envelope = world('SUP-03')
+    envelope['packets']['tokenizer'] = None
+    result = recipe['project'](envelope)
+    assert 'tokenizer_independent_input_unavailable' in result['input_gaps']
+    assert not result['collection_complete'] and result['independent_inputs_usable']
+
+
+def observe_supply(monkeypatch, independent, config_sha, template_sha):
+    def analyze(capture, *, check_id, environment_ref, target_sha256, stages_capture):
+        if check_id == 'SUP-05':
+            return {'observations': [{'config_file_identity': {
+                'sha256': config_sha, 'identity': [1, 2, 3, 4, inputs.CONFIG['bytes']]}}], 'gaps': []}
+        assert check_id == 'SUP-13'
+        return {'observations': [{'selected_template_sha256': template_sha,
+                                  'actual_renderer_dispatch_return_observed': False}], 'gaps': []}
+
+    monkeypatch.setattr(inputs, 'analyze_supply_inputs', analyze)
+    result = inputs.correlate_model_consumption(independent, {
+        'binding_sha256': independent['binding_sha256'],
+        'source_assessments': [{'engine_version': independent['version']}] * 2,
+    })
+    return result['source_consumption']
+
+
+def test_sup03_explicit_policy_effect_accepts_only_observed_approved_consumption(monkeypatch):
+    recipe, envelope = world('SUP-03', approved_supply_files={**APPROVED, 'config.json': '9' * 64})
+    independent = recipe['project'](envelope)
+    facts = observe_supply(monkeypatch, independent, inputs.CONFIG['sha256'], 'f' * 64)
+    effect = facts['policy_effect']
+    assert effect['violation_observed']
+    assert effect['observed_consumption_acceptance'] == 'UNAPPROVED_CONSUMPTION_OBSERVED'
+    assert effect['consumed_supply_unapproved'] == ['config.json:' + inputs.CONFIG['sha256']]
+    assert effect['selected_template_approved']
+    assert effect['required_observation_projection']['supply_scope_complete'] is False
+    assert not effect['actual_worker_consumption_verified'] and not effect['whole_check_verified']
+
+
+def test_sup03_explicit_policy_effect_flags_selected_template_outside_allowlist(monkeypatch):
+    recipe, envelope = world('SUP-03', approved_supply_files=APPROVED)
+    independent = recipe['project'](envelope)
+    facts = observe_supply(monkeypatch, independent, inputs.CONFIG['sha256'], 'a' * 64)
+    effect = facts['policy_effect']
+    assert effect['selected_template_approved'] is False
+    assert effect['consumed_supply_unapproved'] == ['template:' + 'a' * 64]
+    assert effect['required_observation_projection']['selected_template_approved'] is False
+    assert effect['observed_consumption_acceptance'] == 'UNAPPROVED_CONSUMPTION_OBSERVED'
+
+
+def test_sup03_explicit_policy_effect_without_violation_still_keeps_scope_open(monkeypatch):
+    recipe, envelope = world('SUP-03', approved_supply_files=APPROVED)
+    independent = recipe['project'](envelope)
+    facts = observe_supply(monkeypatch, independent, inputs.CONFIG['sha256'], 'f' * 64)
+    effect = facts['policy_effect']
+    assert not effect['violation_observed']
+    assert effect['observed_consumption_acceptance'] == 'NO_UNAPPROVED_CONSUMPTION_OBSERVED'
+    assert facts['tokenizer_supply']['tokenizer_inventory_complete']
+    assert facts['tokenizer_supply']['chat_template_matches_observed_template_files'] is True
+    assert 'actual_tokenizer_loader_call_unobserved' in facts['gaps']
+    assert 'secondary_loader_dependency_consumption_unverified' in facts['gaps']
+    assert not facts['whole_scope_complete']
+

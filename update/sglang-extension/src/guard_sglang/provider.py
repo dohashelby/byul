@@ -203,6 +203,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_req03_held_program": (".req03_owned_startup", "held_startup"),
     "sglang_owned_req03_deployment_preview": (".req03_deployment_preflight", "prepare_req03_deployment"),
     "sglang_owned_req03_owned_startup": (".req03_owned_startup", "execute_req03_owned_startup"),
+    "sglang_owned_req03_seoul_run": (".req03_seoul_owner", "run_req03_seoul"),
+    "sglang_owned_req06_seoul_preparation": (".stored_seoul_owner", "prepare_req06_seoul"),
+    "sglang_owned_req06_seoul_run": (".stored_seoul_owner", "run_req06_seoul"),
     "sglang_owned_req03_native_engine_preparation": (".req03_campaign", "prepare_req03_native_engine"),
     "sglang_owned_req03_run": (".req03_campaign", "execute_req03_campaign"),
     "sglang_owned_auth_subject_inputs": (".native_c.auth_subject_inputs", "prepare_subject_inputs"),
@@ -288,6 +291,11 @@ class SGLangProvider(EngineProvider):
         super().__init__("sglang", SGLangAdapter)
 
     def executor(self, executor, implementation, version=None):
+        if (implementation == "sglang-stored-seoul-site-v1" and executor == "stored_responses"
+                and version in RELEASES.values()):
+            from .stored_seoul_owner import stored_site_factory
+
+            return stored_site_factory
         if (implementation == "sglang-owned-copy-action-files-v1"
                 and executor == "required_event_record"
                 and version in RELEASES.values()):

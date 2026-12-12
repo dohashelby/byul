@@ -23,10 +23,12 @@ class StoredKubernetesTransport:
             raise ValueError('SGLANG_STORED_TRANSPORT_APPROVAL_CHANGED')
         self._credential=authorization
         self._owner=owner_principal_sha256
+        self._identity_policy=identity_policy_sha256
         self._source=Path(__file__).with_name('stored_http_wire.py').read_text(encoding='utf-8')
         self._id=None
         self._created=False
         self._attempted=set()
+        self._read_completed=False
 
     def _verify(self):
         live=self._route._verify(capture_snapshot=True)['engine']
@@ -48,13 +50,36 @@ class StoredKubernetesTransport:
         elif method!='GET' or body is not None or not self._created or path!=PATH+'/'+self._id:
             raise ValueError('SGLANG_STORED_TRANSPORT_PATH_CHANGED')
         self._attempted.add(method)
+        raw,result=self._exchange(method,path,body,self._credential)
+        if method=='POST':
+            self._created=result==200
+        else:
+            self._read_completed=result==200
+        return raw,result
+
+    def read_other(self, *, authorization, approval, principal_sha256):
+        """One ordinary read of the exact synthetic object by an approved second subject."""
+        if (not self._read_completed or "OTHER" in self._attempted
+                or type(authorization) is not str or not AUTH.fullmatch(authorization)
+                or authorization==self._credential or principal_sha256==self._owner
+                or type(principal_sha256) is not str or len(principal_sha256)!=64
+                or any(c not in '0123456789abcdef' for c in principal_sha256)
+                or approval!={'target_sha256':self._route.target_sha256,
+                              'other_principal_sha256':principal_sha256,
+                              'identity_policy_sha256':self._identity_policy,
+                              'authorization_sha256':sha256_hex(authorization.encode('ascii'))}):
+            raise ValueError("SGLANG_STORED_OTHER_SUBJECT_UNVERIFIED")
+        self._attempted.add("OTHER")
+        return self._exchange("GET", PATH+"/"+self._id, None, authorization)
+
+    def _exchange(self, method, path, body, authorization):
         self._verify()
         probe=self._route.binding['probe']
         endpoint=self._route.endpoint
         remaining=min(20.0,self._route.deadline-self._route.clock())
         if remaining<=0:
             raise ValueError('SGLANG_STORED_TRANSPORT_DEADLINE')
-        payload=canonical_json({'host':endpoint.hostname,'port':endpoint.port,'authorization':self._credential,
+        payload=canonical_json({'host':endpoint.hostname,'port':endpoint.port,'authorization':authorization,
                                 'method':method,'path':path,'body':body})
         try:
             result=self._route._call(['--namespace='+probe['namespace'],'exec','-i',probe['pod'],
@@ -67,8 +92,6 @@ class StoredKubernetesTransport:
         raw=base64.b64decode(result['body'],validate=True)
         if len(raw)>LIMIT:
             raise ValueError('SGLANG_STORED_TRANSPORT_RESPONSE_BOUND')
-        if method=='POST':
-            self._created=result['status']==200
         return raw,result['status']
 
 

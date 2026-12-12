@@ -1,0 +1,188 @@
+"""Owned observer files only. No engine import, profiler API or trace access."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+SESSION = __GUARD_SESSION__
+SETTINGS_SHA256 = __GUARD_SETTINGS_SHA256__
+ACTION = __GUARD_ACTION__
+SETTINGS_NAME = __GUARD_SETTINGS_NAME__
+CAPTURE_SCHEMA = __GUARD_CAPTURE_SCHEMA__
+ROOT = Path('/guard-lifecycle')
+MAX_FILE = 2 * 1024**2
+MAX_TOTAL = 8 * 1024**2
+DELAY_CONTROLS = {'HOLD.json', 'RELEASE.json'} if CAPTURE_SCHEMA == 'guard-sglang-initialization-delay-capture/1' else set()
+RECORD_FAILURES = {
+    'PROFILER_RECORD_FILE_CHANGED',
+    'PROFILER_RECORD_INVENTORY_CHANGED',
+    'PROFILER_RECORD_INVENTORY_UNVERIFIED',
+    'PROFILER_RECORD_NOT_CLOSED',
+}
+
+
+def stamp(value):
+    return (value.st_dev, value.st_ino, value.st_uid, value.st_mode, value.st_size,
+            value.st_mtime_ns, value.st_ctime_ns)
+
+
+def file_at(directory, name, limit, *, mode=None, empty=False):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        before = os.fstat(fd)
+        if (not stat.S_ISREG(before.st_mode) or not (0 if empty else 1) <= before.st_size <= limit
+                or mode is not None and stat.S_IMODE(before.st_mode) != mode):
+            raise ValueError('PROFILER_RECORD_FILE_UNVERIFIED')
+        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            raw = stream.read(limit + 1)
+        after = os.fstat(fd)
+        current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if len(raw) != before.st_size or len({stamp(s) for s in (before, after, current)}) != 1:
+            raise ValueError('PROFILER_RECORD_FILE_CHANGED')
+        return raw, before
+    finally:
+        os.close(fd)
+
+
+def context(pid):
+    path = Path('/proc') / str(pid)
+    try:
+        with (path / 'stat').open('rb') as stream:
+            raw = stream.read(8193)
+        with (path / 'status').open('rb') as stream:
+            status = stream.read(16385)
+        if len(raw) > 8192 or len(status) > 16384:
+            raise ValueError('PROFILER_PROCESS_BOUND')
+        uid, = [line for line in status.splitlines() if line.startswith(b'Uid:')]
+        with Path('/proc/sys/kernel/random/boot_id').open('rb') as stream:
+            boot = stream.read(4097)
+        with (path / 'timens_offsets').open('rb') as stream:
+            offsets = stream.read(4097)
+        if len(boot) > 4096 or len(offsets) > 4096:
+            raise ValueError('PROFILER_PROCESS_BOUND')
+        return {'pid': pid, 'start_ticks': int(raw[raw.rfind(b')') + 2:].split()[19]),
+            'uid': int(uid.split()[2]), 'boot_sha256': hashlib.sha256(boot).hexdigest(),
+            'pid_namespace': os.stat(path / 'ns/pid').st_ino,
+            'time_namespace': os.stat(path / 'ns/time').st_ino,
+            'time_offsets_sha256': hashlib.sha256(offsets).hexdigest()}
+    except (FileNotFoundError, ProcessLookupError):
+        # Absence is not a verified historical process identity.
+        if path.exists():
+            raise ValueError('PROFILER_PROCESS_UNVERIFIED')
+        return None
+
+
+def executable(pid):
+    try:
+        return os.readlink('/proc/' + str(pid) + '/exe') == os.readlink('/proc/self/exe')
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def run():
+    if sys.platform != 'linux' or re.fullmatch('[0-9a-f]{32}', SESSION) is None or ACTION not in {'read', 'seal'}:
+        raise ValueError('PROFILER_READER_SCOPE_INVALID')
+    if any(path.is_symlink() for path in (ROOT, *ROOT.parents)):
+        raise ValueError('PROFILER_ROOT_UNVERIFIED')
+    root = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    data = directory = None
+    try:
+        raw, _ = file_at(root, SETTINGS_NAME, 4096)
+        expected = {'schema': 'guard-native-lifecycle-settings/1', 'session': SESSION,
+            'output_dir': '/guard-lifecycle/data/' + SESSION, 'control_path': '/guard-lifecycle/data/' + SESSION + '/SEALED'}
+        if hashlib.sha256(raw).hexdigest() != SETTINGS_SHA256 or json.loads(raw) != expected:
+            raise ValueError('PROFILER_SETTINGS_UNVERIFIED')
+        data = os.open('data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+        root_identity, data_identity = stamp(os.fstat(root)), stamp(os.fstat(data))
+        directory = os.open(SESSION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=data)
+        owner = os.fstat(directory)
+        if stat.S_IMODE(owner.st_mode) != 0o700 or owner.st_uid != os.geteuid():
+            raise ValueError('PROFILER_DIRECTORY_UNVERIFIED')
+        if ACTION == 'seal':
+            try:
+                fd = os.open('SEALED', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            except FileExistsError:
+                pass
+            else:
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        marker, marker_info = file_at(directory, 'SEALED', 0, mode=0o600, empty=True)
+        if marker_info.st_uid != owner.st_uid:
+            raise ValueError('PROFILER_SEAL_UNVERIFIED')
+        # Monitor closure is bounded. Do not repair partial records or stop the
+        # native profiler; that is a separate, policy-authorized API operation.
+        deadline = time.monotonic() + (2 if ACTION == 'seal' else 0)
+        while True:
+            try:
+                before = os.fstat(directory)
+                names = sorted(os.listdir(directory))
+                control_names = DELAY_CONTROLS.intersection(names)
+                journal_names = [name for name in names if name != 'SEALED' and name not in control_names]
+                if ('SEALED' not in names or not 1 <= len(journal_names) <= 16
+                        or any(re.fullmatch(r'pid-[1-9][0-9]{0,9}-[1-9][0-9]{0,19}\.jsonl', name) is None for name in journal_names)
+                        or control_names == {'RELEASE.json'}):
+                    raise ValueError('PROFILER_RECORD_INVENTORY_UNVERIFIED')
+                controls = {}
+                for name in sorted(control_names):
+                    _, info = file_at(directory, name, 4096, mode=0o600)
+                    if info.st_uid != owner.st_uid:
+                        raise ValueError('PROFILER_RECORD_INVENTORY_UNVERIFIED')
+                    controls[name] = stamp(info)
+                files, total = [], 0
+                clock = context(os.getpid())
+                started = time.monotonic_ns()
+                for name in journal_names:
+                    pid = int(name.split('-')[1])
+                    before_context, before_exe = context(pid), executable(pid)
+                    raw, info = file_at(directory, name, MAX_FILE, mode=0o600)
+                    after_context, after_exe = context(pid), executable(pid)
+                    if info.st_uid != owner.st_uid:
+                        raise ValueError('PROFILER_RECORD_OWNER_UNVERIFIED')
+                    total += len(raw)
+                    if total > MAX_TOTAL:
+                        raise ValueError('PROFILER_RECORD_TOTAL_BOUND')
+                    final = json.loads(raw.splitlines()[-1]) if raw.endswith(b'\n') else None
+                    if type(final) is not dict or final.get('event') != 'END':
+                        raise ValueError('PROFILER_RECORD_NOT_CLOSED')
+                    files.append({'name': name, 'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw),
+                        'identity': stamp(info), 'wire_b64': base64.b64encode(raw).decode('ascii'),
+                        'context_before': before_context, 'context_after': after_context,
+                        'same_executable_before': before_exe, 'same_executable_after': after_exe})
+                if (stamp(before) != stamp(os.fstat(directory))
+                        or stamp(before) != stamp(os.stat(SESSION, dir_fd=data, follow_symlinks=False))
+                        or root_identity != stamp(os.fstat(root)) or root_identity != stamp(ROOT.stat())
+                        or data_identity != stamp(os.fstat(data))
+                        or data_identity != stamp(os.stat('data', dir_fd=root, follow_symlinks=False))
+                        or names != sorted(os.listdir(directory)) or context(os.getpid()) != clock
+                        or any(identity != stamp(os.stat(name, dir_fd=directory, follow_symlinks=False))
+                               for name, identity in controls.items())):
+                    raise ValueError('PROFILER_RECORD_INVENTORY_CHANGED')
+                return {'schema': CAPTURE_SCHEMA, 'session': SESSION,
+                    'settings_sha256': SETTINGS_SHA256, 'action': ACTION, 'sealed_marker_verified': True,
+                    'directory_identity': stamp(before), 'reader_context': clock, 'started_ns': started,
+                    'finished_ns': time.monotonic_ns(), 'files': files, 'producer_authenticated': False}
+            except (OSError, ValueError, IndexError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+    finally:
+        for fd in (directory, data, root):
+            if fd is not None:
+                os.close(fd)
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True))
+    except Exception as error:
+        result = {'schema': CAPTURE_SCHEMA, 'error': 'PROFILER_RECORD_CAPTURE_UNVERIFIED'}
+        if type(error) is ValueError and str(error) in RECORD_FAILURES:
+            result['reason'] = str(error)
+        print(json.dumps(result))

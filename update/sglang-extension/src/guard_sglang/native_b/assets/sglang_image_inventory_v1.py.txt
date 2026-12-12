@@ -1,0 +1,136 @@
+"""Run with python3 -I -S in the owned SGLang container. Stdlib only.
+
+Reads a fixed list of installed source files and package metadata. Never imports
+sglang/torch, starts an engine, contacts the network or reads environment values.
+This inventory is a preparation record, not a qualification or checklist verdict.
+"""
+import ast
+import hashlib
+from importlib import metadata
+import json
+import os
+from pathlib import Path
+import platform
+import stat
+import sys
+import sysconfig
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+SCHEMA = "guard-sglang-installed-image-inventory/1"
+MAX_FILE_BYTES = 2 * 1024 * 1024
+FILES = (
+    "launch_server.py", "srt/server_args.py", "srt/runtime_context.py",
+    "srt/entrypoints/http_server.py", "srt/entrypoints/engine.py",
+    "srt/managers/tokenizer_manager.py", "srt/managers/scheduler.py",
+    "srt/managers/schedule_batch.py", "srt/managers/scheduler_output_processor_mixin.py",
+    "srt/model_executor/model_runner.py", "srt/model_executor/cuda_graph_runner.py",
+    "srt/model_loader/loader.py", "srt/mem_cache/common.py", "srt/mem_cache/radix_cache.py",
+    "srt/sampling/sampling_params.py", "srt/managers/io_struct.py",
+    "srt/mem_cache/memory_pool.py", "srt/managers/scheduler_components/batch_result_processor.py",
+    "srt/model_executor/model_runner_components/cuda_graph_setup.py",
+    "srt/model_executor/runner/base_cuda_graph_runner.py",
+    "srt/model_executor/runner/decode_cuda_graph_runner.py",
+    "srt/model_executor/runner_backend/full_cuda_graph_backend.py",
+    "srt/model_loader/auto_loader.py",
+    "srt/entrypoints/openai/protocol.py", "srt/entrypoints/openai/serving_chat.py",
+    "srt/entrypoints/openai/serving_tokenize.py", "srt/entrypoints/openai/serving_responses.py",
+    "srt/parser/template_manager.py", "srt/parser/jinja_template_utils.py",
+    "srt/parser/python_chat_template.py", "srt/utils/request_logger.py", "srt/utils/log_utils.py",
+    "srt/managers/configure_logging.py", "srt/managers/scheduler_components/profiler_manager.py",
+    "srt/managers/tokenizer_control_mixin.py",
+    "srt/model_executor/cuda_graph_config.py", "srt/utils/common.py",
+)
+PACKAGES = frozenset({"sglang", "torch", "triton", "sgl-kernel", "transformers", "flashinfer-python"})
+
+
+def source_record(root, relative):
+    path = root / relative
+    parts = path.relative_to(root).parts
+    if root.is_symlink() or any(root.joinpath(*parts[:n]).is_symlink() for n in range(1, len(parts) + 1)):
+        raise ValueError("SOURCE_SYMLINK")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_FILE_BYTES:
+            raise ValueError("SOURCE_SIZE_OR_TYPE")
+        raw = stream.read(MAX_FILE_BYTES + 1)
+        after = os.fstat(stream.fileno())
+    stamp = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if len(raw) != before.st_size or stamp(before) != stamp(after):
+        raise ValueError("SOURCE_CHANGED")
+    tree = ast.parse(raw)
+    functions = sorted({node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))})
+    return {"path": "sglang/" + relative, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            "function_names": functions, "status": "READ"}
+
+
+def installation_paths():
+    roots = {Path(sysconfig.get_path(key)) for key in ("purelib", "platlib") if sysconfig.get_path(key)}
+    # With -S, Python <=3.13 can report the base prefix instead of its venv.
+    prefix = Path(sys.executable).parent.parent
+    if (prefix / "pyvenv.cfg").is_file():
+        roots.update({prefix / "lib" / ("python%d.%d" % sys.version_info[:2]) / "site-packages",
+                      prefix / "Lib" / "site-packages"})
+    roots = {path for path in roots if path.is_dir()}
+    candidates = {root / "sglang" for root in roots if (root / "sglang").is_dir()}
+    # Official source images may install an editable tree. Read only literal
+    # absolute .pth paths; never execute an import line or site customization.
+    for root in roots:
+        for pth in root.glob("*.pth"):
+            if pth.is_symlink() or not pth.is_file() or pth.stat().st_size > 65536:
+                continue
+            try:
+                lines = pth.read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeError):
+                continue
+            for line in lines:
+                if line and Path(line).is_absolute() and (Path(line) / "sglang").is_dir():
+                    candidates.add(Path(line) / "sglang")
+    # Lexical paths are retained so source_record can reject symlinks.
+    return sorted(str(path) for path in roots), sorted(candidates)
+
+
+def collect():
+    roots, candidates = installation_paths()
+    packages, diagnostics = {}, []
+    for dist in metadata.distributions(path=roots):
+        name = (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        if name in PACKAGES:
+            packages.setdefault(name, []).append(dist.version)
+        if name == "sglang":
+            # PEP 660 finders use executable .pth lines. Do not import those
+            # finders: discover only the local editable URL from metadata.
+            try:
+                raw = dist.read_text("direct_url.json")
+                direct = json.loads(raw) if type(raw) is str and len(raw) <= 8192 else {}
+                url = urlsplit(direct.get("url", ""))
+                local = Path(url2pathname(url.path))
+                if (direct.get("dir_info", {}).get("editable") is True and url.scheme == "file"
+                        and url.netloc in ("", "localhost") and not url.query and not url.fragment
+                        and local.is_absolute()):
+                    for candidate in (local / "sglang", local / "python" / "sglang"):
+                        if candidate.is_dir() and candidate not in candidates:
+                            candidates.append(candidate)
+            except (AttributeError, OSError, TypeError, ValueError):
+                pass
+    sources = []
+    if len(candidates) == 1:
+        for relative in FILES:
+            try:
+                sources.append(source_record(candidates[0], relative))
+            except FileNotFoundError:
+                sources.append({"path": "sglang/" + relative, "status": "ABSENT"})
+            except (OSError, ValueError, SyntaxError):
+                sources.append({"path": "sglang/" + relative, "status": "UNVERIFIED"})
+    else:
+        diagnostics.append("PACKAGE_ROOT_MISSING_OR_AMBIGUOUS")
+    if len(packages.get("sglang", [])) != 1:
+        diagnostics.append("PACKAGE_VERSION_MISSING_OR_AMBIGUOUS")
+    return {"schema": SCHEMA, "python": platform.python_version(), "architecture": platform.machine(),
+            "packages": packages, "sources": sources, "diagnostics": diagnostics,
+            "runtime_qualified": False, "engine_started": False, "gpu_execution": False}
+
+
+if __name__ == "__main__":
+    print(json.dumps(collect(), sort_keys=True, separators=(",", ":")))

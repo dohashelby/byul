@@ -1,0 +1,70 @@
+"""Install only the pinned SGLang startup observer before engine imports."""
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+import types
+
+ROOT=Path('/guard-lifecycle')
+HELPER_SHA256='294bfef6e1a15c7b8d3fb3ebc786eaf919de738256229ef3020854ddd6ff231e'
+SENSOR_SHA256='fbca8fbca408f89b7e7c7958c9b30b7b4212fa4a53785d6da1e459232daed982'
+_SENSOR=None
+_INSTALLED_PID=None
+_INSTALL_RESULT=None
+
+
+def _read_pinned(name,expected):
+    path=ROOT/name
+    if any(p.is_symlink() for p in (path,*path.parents)):raise ValueError
+    stamp=lambda s:(s.st_dev,s.st_ino,s.st_mode,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    before=path.stat()
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        opened=os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not 0<opened.st_size<=262144:raise ValueError
+        raw=stream.read(262145);after=os.fstat(stream.fileno())
+    if (len(raw)!=opened.st_size or len({stamp(s) for s in (before,opened,after,path.stat())})!=1
+            or hashlib.sha256(raw).hexdigest()!=expected):raise ValueError
+    return raw
+
+
+def install():
+    global _SENSOR,_INSTALLED_PID,_INSTALL_RESULT
+    result={'schema':'guard-sglang-startup-bootstrap-result/1','installed':False,
+        'source_verified':False,'reason':'source_or_installation_unverified',
+        'engine_started':False,'gpu_execution':False,'producer_authenticated':False,
+        'engine_source_modules_absent_at_install':False}
+    if os.name!='posix':return {**result,'reason':'posix_runtime_required'}
+    if _SENSOR is not None:
+        if _INSTALLED_PID==os.getpid():
+            return {**_INSTALL_RESULT,'reason':'already_installed_this_process'}
+        return {**result,'reason':'inherited_process_requires_separate_validation'}
+    stage='early_source_check'
+    try:
+        if any(name=='sglang.srt' or name.startswith('sglang.srt.') or name=='sglang.launch_server'
+                for name in tuple(sys.modules)):
+            return {**result,'reason':'engine_source_module_already_loaded'}
+        result['engine_source_modules_absent_at_install']=True
+        helper=types.ModuleType('_guard_sglang_passive_startup_helper')
+        helper.__file__=str(ROOT/'guard_request_identity_sensor.py')
+        stage='helper_source'
+        raw=_read_pinned('guard_request_identity_sensor.py',HELPER_SHA256)
+        stage='helper_compile'
+        exec(compile(raw,helper.__file__,'exec',dont_inherit=True,optimize=0),vars(helper))
+        sensor=types.ModuleType('_guard_sglang_passive_startup_sensor')
+        sensor.__file__=str(ROOT/'guard_initialization_sensor.py')
+        stage='sensor_source'
+        raw=_read_pinned('guard_initialization_sensor.py',SENSOR_SHA256)
+        stage='sensor_compile'
+        exec(compile(raw,sensor.__file__,'exec',dont_inherit=True,optimize=0),vars(sensor))
+        result['source_verified']=True
+        stage='observer_install'
+        if sensor.install(helper=helper,allow_sealed=True) is True:
+            _SENSOR=sensor;_INSTALLED_PID=os.getpid()
+            result.update(installed=True,reason='observer_installed_with_no_engine_source_module_loaded')
+            _INSTALL_RESULT=dict(result)
+        else:result['reason']='observer_install_unverified'
+    except Exception:
+        result['reason']='bootstrap_'+stage+'_unverified'
+    return result

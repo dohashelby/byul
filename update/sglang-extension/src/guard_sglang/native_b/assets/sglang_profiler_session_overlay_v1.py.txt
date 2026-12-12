@@ -1,0 +1,161 @@
+"""Opt-in session metadata over the immutable SGLang profiler observer.
+
+No backend/GPU/trace API is invoked here. Contexts hold only weak references
+and hashed scalar snapshots, including when copied into child asyncio tasks.
+"""
+import contextvars
+import functools
+import hashlib
+import importlib.metadata
+import inspect
+import json
+import os
+import stat
+from pathlib import Path,PosixPath,WindowsPath
+import types
+import weakref
+
+LEGACY_SHA256='3c9ef1db6ba2364177ffd06553aa080d52b8efe0b01ff643dacd381e3fcf83a5'
+PROFILE='sglang-native-profiler-session-metadata/1'
+SCHEMA='guard-sglang-native-profiler-session-events/1'
+POINTS={
+    'sglang.srt.managers.tokenizer_control_mixin':{'TokenizerControlMixin':('start_profile','stop_profile','_execute_profile')},
+    'sglang.srt.managers.scheduler_components.profiler_manager':{'SchedulerProfilerManager':('_init_profile','_start_profile','_stop_profile','_profile')},
+}
+LEGACY_SOURCE=None
+_LEGACY=None
+_BASE=None
+_SESSION=contextvars.ContextVar('guard_sglang_profiler_session_metadata',default=None)
+
+
+def _read_legacy(path):
+    path=Path(path)
+    if any(p.is_symlink() for p in (path,*path.parents)):raise ValueError('SGLANG_PROFILER_LEGACY_SOURCE_UNVERIFIED')
+    before=path.stat();fd=os.open(path,os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0))
+    with os.fdopen(fd,'rb') as stream:
+        opened=os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not 0<opened.st_size<=262144:raise ValueError('SGLANG_PROFILER_LEGACY_SOURCE_UNVERIFIED')
+        raw=stream.read(262145);after=os.fstat(stream.fileno())
+    stamp=lambda s:(s.st_dev,s.st_ino,s.st_mode,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    if (len(raw)!=opened.st_size or len({stamp(s) for s in (before,opened,after,path.stat())})!=1
+            or any(p.is_symlink() for p in (path,*path.parents)) or hashlib.sha256(raw).hexdigest()!=LEGACY_SHA256):
+        raise ValueError('SGLANG_PROFILER_LEGACY_SOURCE_UNVERIFIED')
+    return raw
+
+
+def legacy_namespace():
+    global _LEGACY
+    if _LEGACY is not None:return _LEGACY
+    raw=LEGACY_SOURCE
+    path=Path('/guard-lifecycle/guard_lifecycle_sensor.py')
+    if raw is None:raw=_read_legacy(path)
+    if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=LEGACY_SHA256:
+        raise ValueError('SGLANG_PROFILER_LEGACY_SOURCE_UNVERIFIED')
+    module=types.ModuleType('_guard_sglang_profiler_session_legacy');module.__file__=str(path)
+    exec(compile(raw,str(path),'exec',dont_inherit=True,optimize=0),vars(module))
+    _LEGACY=module
+    return module
+
+
+def _weak(value):
+    try:return weakref.ref(value)
+    except TypeError:return None
+
+
+def _fingerprint(value,limit,allow_empty=False):
+    if type(value) in (Path,PosixPath,WindowsPath):value=str(value)
+    if type(value) is not str or not (0 if allow_empty else 1)<=len(value)<=limit:return None
+    try:return hashlib.sha256(value.encode('utf-8')).hexdigest()
+    except UnicodeError:return None
+
+
+def argument_context(observer,original,args,kwargs):
+    code=original.__code__;parameters=dict(zip(code.co_varnames[:code.co_argcount],args))
+    for key in code.co_varnames[:code.co_argcount+code.co_kwonlyargcount]:
+        if key in kwargs:parameters[key]=kwargs[key]
+    owner=parameters.get('self');request=parameters.get('req')
+    if request is None:request=parameters.get('recv_req')
+    return {'observer_id':id(observer),'owner':_weak(owner),'request':_weak(request),
+        'argument_profile_id_sha256':_fingerprint(parameters.get('profile_id'),256),
+        'argument_output_dir_sha256':_fingerprint(parameters.get('output_dir'),4096),
+        'stage_argument_present':parameters.get('stage') is not None,
+        'argument_profile_by_stage':parameters.get('profile_by_stage') if type(parameters.get('profile_by_stage')) is bool else None}
+
+
+def session_identity(context):
+    legacy=legacy_namespace()
+    owner=context['owner']() if context['owner'] is not None else None
+    request=context['request']() if context['request'] is not None else None
+    owner_fields=legacy._fields(owner);request_fields=legacy._fields(request)
+    kind=legacy._fields(request_fields.get('req_type')).get('_name_')
+    if type(kind) is not str or kind not in ('START_PROFILE','STOP_PROFILE'):kind=None
+    return {'schema':'guard-sglang-profiler-session-identity/1','request_type':kind,
+        'request_profile_id_sha256':_fingerprint(request_fields.get('profile_id'),256),
+        'request_output_dir_sha256':_fingerprint(request_fields.get('output_dir'),4096),
+        'owner_profile_id_sha256':_fingerprint(owner_fields.get('profile_id'),256),
+        'owner_output_dir_sha256':_fingerprint(owner_fields.get('torch_profiler_output_dir'),4096),
+        'owner_profile_prefix_sha256':_fingerprint(owner_fields.get('profile_prefix'),256,allow_empty=True),
+        'argument_profile_id_sha256':context['argument_profile_id_sha256'],
+        'argument_output_dir_sha256':context['argument_output_dir_sha256'],
+        'stage_argument_present':context['stage_argument_present'],
+        'argument_profile_by_stage':context['argument_profile_by_stage'],
+        'owner_profile_by_stage':owner_fields.get('profile_by_stage') if type(owner_fields.get('profile_by_stage')) is bool else None,
+        'owner_fields_available':bool(owner_fields),'request_fields_available':bool(request_fields),
+        'api_to_worker_causality_verified':False,'actual_backend_collection_ended_verified':False,
+        'trace_finalization_verified':False,'gpu_resource_release_verified':False}
+
+
+def configure(base,release):
+    legacy=legacy_namespace();base=legacy.configure(base,release)
+    base.PROFILE=PROFILE;base.SCHEMA=SCHEMA;base.__file__=__file__
+    parent=base.Observer
+    class Observer(parent):
+        def emit(self,event,payload):
+            context=_SESSION.get()
+            if event=='SG_PROFILER':
+                metadata=None
+                if type(context) is dict and context['observer_id']==id(self):
+                    try:metadata=session_identity(context)
+                    except Exception:pass
+                payload={**payload,'session_identity':metadata}
+            return super().emit(event,payload)
+        def wrap(self,module_name,point,original):
+            wrapped=super().wrap(module_name,point,original)
+            def context(args,kwargs):
+                try:return argument_context(self,original,args,kwargs)
+                except Exception:return None
+            if inspect.iscoroutinefunction(original):
+                @functools.wraps(wrapped)
+                async def coroutine(*args,**kwargs):
+                    token=_SESSION.set(context(args,kwargs))
+                    try:return await wrapped(*args,**kwargs)
+                    finally:_SESSION.reset(token)
+                return coroutine
+            @functools.wraps(wrapped)
+            def synchronous(*args,**kwargs):
+                token=_SESSION.set(context(args,kwargs))
+                try:return wrapped(*args,**kwargs)
+                finally:_SESSION.reset(token)
+            return synchronous
+    base.Observer=Observer
+    return base
+
+
+def install(path=None,*,allow_sealed=False):
+    global _BASE
+    if _BASE is not None or type(allow_sealed) is not bool:return False
+    try:
+        legacy=legacy_namespace();catalog=json.loads(legacy._artifact(legacy.CATALOG_PATH,legacy.CATALOG_SHA256))
+        version=importlib.metadata.version('sglang');releases=[r for r in catalog['releases'] if r['version']==version]
+        if len(releases)!=1:return False
+        raw=legacy._artifact(legacy.BASE_PATH,legacy.BASE_SHA256)
+        base=types.ModuleType('_guard_sglang_profiler_session_base8');base.__file__=legacy.BASE_PATH
+        exec(compile(raw,legacy.BASE_PATH,'exec',dont_inherit=True,optimize=0),vars(base))
+        base=configure(base,releases[0])
+        if allow_sealed:installed=legacy._sealed_helper().install_observer(base,path or base.CONFIG_PATH)
+        else:
+            installed=base.install(path,open_sink=True);base.SESSION_SEALED=False
+        if not installed:return False
+        _BASE=base
+        return True
+    except Exception:return False

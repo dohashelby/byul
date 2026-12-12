@@ -1,0 +1,56 @@
+"""Read fixed model configuration digests without loading or rendering templates."""
+import hashlib
+import json
+import os
+import stat
+
+FILES = ("chat_template.json", "tokenizer_config.json")
+LIMIT = 64 * 1024
+
+
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate configuration key")
+    return result
+
+
+def read(root, name):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=root), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= LIMIT:
+            raise ValueError("configuration is not a bounded file")
+        raw = stream.read(LIMIT + 1)
+        if (len(raw) != before.st_size or stamp(before) != stamp(os.fstat(stream.fileno()))
+                or stamp(before) != stamp(os.stat(name, dir_fd=root, follow_symlinks=False))):
+            raise ValueError("configuration changed")
+    doc = json.loads(raw, object_pairs_hook=unique)
+    template = doc.get("chat_template") if type(doc) is dict else None
+    if type(template) is not str or not template:
+        raise ValueError("text template unavailable")
+    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            "template_text_sha256": hashlib.sha256(template.encode("utf-8")).hexdigest()}
+
+
+def inventory(path="/models"):
+    root = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        before = stamp(os.fstat(root))
+        files = {name: read(root, name) for name in FILES}
+        if before != stamp(os.stat(path, follow_symlinks=False)):
+            raise ValueError("model directory changed")
+    finally:
+        os.close(root)
+    return {"schema": "guard-model-template-inventory/1", "files": files}
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(inventory(), sort_keys=True))
+    except (OSError, TypeError, ValueError):
+        print("{}")

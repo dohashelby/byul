@@ -1,0 +1,41 @@
+{
+  "releases": [
+    {
+      "commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "sources": {
+        "sglang/srt/arg_groups/fields/serving.py": {
+          "bytes": 13638,
+          "sha256": "66a9ab458053c31290f21d9b7ce6686c7a9d83e6387f2a12a61a0e5599ff4923"
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "bytes": 110718,
+          "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979"
+        },
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "bytes": 116755,
+          "sha256": "641ac81e77d055e453d06825cb0a1588295f12b3f14647f0f0e8fb997851da3d"
+        }
+      },
+      "version": "0.5.22"
+    },
+    {
+      "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "sources": {
+        "sglang/srt/arg_groups/fields/serving.py": {
+          "bytes": 13953,
+          "sha256": "d076f80d479b362062f43f897e017bfd69f0341bd0268018e3eae581dcc473a8"
+        },
+        "sglang/srt/entrypoints/http_server.py": {
+          "bytes": 119569,
+          "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e"
+        },
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "bytes": 132962,
+          "sha256": "72bbdd7ec1fae7ad1a059a2d5d8b3e804925d1df0c878b51d5ccda8e07a82c6c"
+        }
+      },
+      "version": "0.5.23"
+    }
+  ],
+  "schema": "guard-sglang-owned-api-pins/1"
+}

@@ -1,0 +1,373 @@
+"""Candidate single-boot profiler and independently sealed request sessions."""
+import hashlib
+import importlib.machinery
+import importlib.metadata
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import types
+
+ROOT = Path('/guard-lifecycle')
+VERSION = __GUARD_VERSION__
+ASSETS = __GUARD_ASSETS__
+SLOTS = __GUARD_SLOTS__
+LOGGING = __GUARD_LOGGING__
+USAGE_NETWORK = __GUARD_USAGE_NETWORK__
+MODEL_SELECTION = __GUARD_MODEL_SELECTION__
+INPUT_PATH = __GUARD_INPUT_PATH__
+CUDA_GRAPH = __GUARD_GRAPH__
+STORED_RESPONSES = __GUARD_RESPONSES__
+AUDIT_AUTH = __GUARD_AUDIT_AUTH__
+SUPPLY = __GUARD_SUPPLY__
+INITIALIZATION = __GUARD_INITIALIZATION__
+DELAY = __GUARD_DELAY__
+PROFILER_SHA = __GUARD_PROFILER_SHA__
+_INSTALLED = False
+_FINDER = None
+_OBSERVERS = {}
+_SUPPLY_OBSERVERS = {}
+_LOG_SENSOR = None
+_INIT_SENSOR = None
+_DELAY_SENSOR = None
+_USAGE_OBSERVERS = {}
+_MODEL_SENSOR = None
+_INPUT_OBSERVERS = {}
+_GRAPH_SENSOR = None
+_RESPONSE_SENSOR = None
+_AUDIT_AUTH_OBSERVERS = {}
+_PROTECT_LOGGING_ARGS = None
+_ENGINE_PRIVACY_READY = False
+_APP_READY = False
+HTTP_MODULE = 'sglang.srt.entrypoints.http_server'
+ENGINE_MODULE = 'sglang.srt.entrypoints.engine'
+
+
+def _profiler():
+    path = ROOT / 'bootstrap.py'
+    raw = path.read_bytes()
+    if (any(p.is_symlink() for p in (path, *path.parents)) or not 0 < len(raw) <= 262144
+            or hashlib.sha256(raw).hexdigest() != PROFILER_SHA):
+        raise RuntimeError('SGLANG_COMBINED_BOOTSTRAP_SOURCE_CHANGED')
+    name = '_guard_sglang_profiler_bootstrap'
+    module = sys.modules.get(name)
+    if module is None:
+        module = types.ModuleType(name)
+        module.__file__ = str(path)
+        sys.modules[name] = module
+        exec(compile(raw, str(path), 'exec', dont_inherit=True, optimize=0), vars(module))
+    elif type(module) is not types.ModuleType or vars(module).get('__file__') != str(path):
+        raise RuntimeError('SGLANG_COMBINED_BOOTSTRAP_NAMESPACE_IN_USE')
+    module.verified_bytes(path, PROFILER_SHA)
+    return module
+
+
+def _install_app(module):
+    global _APP_READY
+    app = vars(module).get('app')
+    try:
+        fields = object.__getattribute__(app, '__dict__')
+        middlewares = fields['user_middleware']
+        if fields.get('middleware_stack') is not None or type(middlewares) is not list or len(middlewares) > 32:
+            raise ValueError
+        active = [sensor for sensor in _OBSERVERS.values() if not sensor._BASE.SESSION_SEALED]
+        if _MODEL_SENSOR is not None and not _MODEL_SENSOR._BASE.SESSION_SEALED:
+            active.append(_MODEL_SENSOR)
+        active.extend(sensor for sensor in _INPUT_OBSERVERS.values() if not sensor._BASE.SESSION_SEALED)
+        active.extend(sensor for sensor in _AUDIT_AUTH_OBSERVERS.values() if not sensor._BASE.SESSION_SEALED)
+        for sensor in active:
+            if any(entry.cls is sensor.Middleware for entry in middlewares):
+                raise ValueError
+        for sensor in active:
+            app.add_middleware(sensor.Middleware)
+        _APP_READY = True
+    except Exception:
+        raise RuntimeError('SGLANG_COMBINED_ASGI_INSTALL_UNAVAILABLE') from None
+
+
+class SharedObserver:
+    """One vendor exec, followed by each selected private instrumentation pass."""
+    def __init__(self, delegates):
+        self.delegates, self.modules = delegates, {}
+
+    def instrument(self, module):
+        global _ENGINE_PRIVACY_READY
+        if module.__name__ == ENGINE_MODULE:
+            if _PROTECT_LOGGING_ARGS is None:
+                raise RuntimeError('SGLANG_COMBINED_ENGINE_PRIVACY_UNAVAILABLE')
+            _PROTECT_LOGGING_ARGS(module)
+            _ENGINE_PRIVACY_READY = True
+        for base in self.delegates:
+            base._OBSERVER.instrument(module)
+        if module.__name__ == HTTP_MODULE:
+            _install_app(module)
+
+    def emit(self, event, payload):
+        if event != 'MODULE':
+            raise RuntimeError('SGLANG_COMBINED_LOADER_EVENT_UNSUPPORTED')
+        name = payload['module']
+        for base in self.delegates:
+            observer = base._OBSERVER
+            if payload['verified']:
+                observer.modules[name] = {k: payload[k] for k in ('source_sha256', 'code_sha256')}
+            else:
+                observer.modules.pop(name, None)
+            observer.emit(event, dict(payload))
+
+
+class SharedLoader:
+    def __init__(self, name, original, delegates):
+        self.name, self.original = name, original
+        self.proxy = SharedObserver(delegates)
+        selected = original
+        if name == ENGINE_MODULE:
+            # This source also belongs to the immutable privacy finder. Pin
+            # both the source and cached code before any native exec, then
+            # give the common loader this exact frozen pair. Do not bypass
+            # the privacy guard or execute a module twice to combine hooks.
+            expected = _profiler().PRIVACY_SOURCES[ENGINE_MODULE]
+            filename = original.get_filename(name)
+            source = original.get_data(filename)
+            code = original.get_code(name)
+            base = delegates[0]
+            if (type(source) is not bytes or not 0 < len(source) <= 1048576
+                    or hashlib.sha256(source).hexdigest() != expected
+                    or any(delegate.SOURCE_SHA[name] != expected for delegate in delegates)
+                    or base.code_digest(code) != base.code_digest(compile(source, filename, 'exec', dont_inherit=True, optimize=0))):
+                raise RuntimeError('SGLANG_COMBINED_ENGINE_SOURCE_UNVERIFIED')
+            class FrozenCode:
+                def create_module(self, spec): return original.create_module(spec)
+                def get_filename(self, fullname):
+                    if fullname != name: raise RuntimeError('SGLANG_COMBINED_ENGINE_SOURCE_UNVERIFIED')
+                    return filename
+                def get_data(self, path):
+                    if path != filename: raise RuntimeError('SGLANG_COMBINED_ENGINE_SOURCE_UNVERIFIED')
+                    return source
+                def get_code(self, fullname):
+                    if fullname != name: raise RuntimeError('SGLANG_COMBINED_ENGINE_SOURCE_UNVERIFIED')
+                    return code
+                def exec_module(self, module):
+                    raise RuntimeError('SGLANG_COMBINED_ENGINE_NATIVE_FALLBACK_FORBIDDEN')
+            selected = FrozenCode()
+        self.checked = delegates[0].CheckedLoader(name, selected, self.proxy)
+
+    def __getattr__(self, name):
+        return getattr(self.original, name)
+
+    def create_module(self, spec):
+        return self.original.create_module(spec)
+
+    def exec_module(self, module):
+        global _APP_READY, _ENGINE_PRIVACY_READY
+        if self.name == HTTP_MODULE:
+            _APP_READY = False
+        if self.name == ENGINE_MODULE:
+            _ENGINE_PRIVACY_READY = False
+        self.checked.exec_module(module)
+        # The immutable loader preserves native fallback on source mismatch.
+        # Explicit owned startup requires its HTTP middleware to be installed.
+        if self.name == HTTP_MODULE and not _APP_READY:
+            raise RuntimeError('SGLANG_COMBINED_ASGI_INSTALL_UNAVAILABLE')
+        if self.name == ENGINE_MODULE and not _ENGINE_PRIVACY_READY:
+            raise RuntimeError('SGLANG_COMBINED_ENGINE_PRIVACY_UNAVAILABLE')
+
+
+class SharedFinder:
+    def __init__(self, bases):
+        self.bases = bases
+        self.sources = {}
+        for base in bases:
+            for name, digest in base.SOURCE_SHA.items():
+                if name in self.sources and self.sources[name] != digest:
+                    raise RuntimeError('SGLANG_COMBINED_SOURCE_PIN_CONFLICT')
+                self.sources[name] = digest
+
+    def find_spec(self, fullname, path=None, target=None):
+        delegates = [base for base in self.bases if fullname in base.SOURCE_SHA]
+        if not delegates or not any(base._OBSERVER.active() for base in delegates):
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if spec is not None and type(spec.loader) is importlib.machinery.SourceFileLoader:
+            spec.loader = SharedLoader(fullname, spec.loader, delegates)
+        return spec
+
+
+def install():
+    global _INSTALLED, _FINDER, _LOG_SENSOR, _INIT_SENSOR, _DELAY_SENSOR, _PROTECT_LOGGING_ARGS, _MODEL_SENSOR, _GRAPH_SENSOR, _RESPONSE_SENSOR
+    if importlib.metadata.version('sglang') != VERSION or sys.flags.optimize or sys.flags.isolated:
+        raise RuntimeError('SGLANG_COMBINED_LAUNCH_RUNTIME_UNSUPPORTED')
+    profiler = _profiler()
+    raw = {name: profiler.verified_bytes(ROOT / name, digest) for name, digest in ASSETS.items()}
+    if _INSTALLED:
+        if (_FINDER not in sys.meta_path or set(_OBSERVERS) != set(SLOTS)
+                or any(sensor._BASE is None for sensor in _OBSERVERS.values())
+                or LOGGING is not None and (_LOG_SENSOR is None or _LOG_SENSOR._BASE is None)
+                or INITIALIZATION and (_INIT_SENSOR is None or _INIT_SENSOR._BASE is None)):
+            raise RuntimeError('SGLANG_COMBINED_OBSERVER_LOST')
+        if DELAY is not None and (_DELAY_SENSOR is None or _DELAY_SENSOR._BASE is None):
+            raise RuntimeError('SGLANG_COMBINED_ACTUATOR_LOST')
+        if USAGE_NETWORK is not None and (set(_USAGE_OBSERVERS) != set(USAGE_NETWORK)
+                or any(sensor._BASE is None or not sensor._BASE.SESSION_SEALED and sensor._AUDIT_CALLBACK is None
+                       for sensor in _USAGE_OBSERVERS.values())):
+            raise RuntimeError('SGLANG_COMBINED_USAGE_OBSERVER_LOST')
+        if MODEL_SELECTION is not None and (_MODEL_SENSOR is None or _MODEL_SENSOR._BASE is None):
+            raise RuntimeError('SGLANG_COMBINED_MODEL_OBSERVER_LOST')
+        if INPUT_PATH is not None and (set(_INPUT_OBSERVERS) != set(INPUT_PATH)
+                or any(sensor._BASE is None for sensor in _INPUT_OBSERVERS.values())):
+            raise RuntimeError('SGLANG_COMBINED_INPUT_OBSERVER_LOST')
+        if SUPPLY is not None and (set(_SUPPLY_OBSERVERS) != set(SUPPLY)
+                or any(sensor._BASE is None for sensor in _SUPPLY_OBSERVERS.values())):
+            raise RuntimeError('SGLANG_COMBINED_SUPPLY_OBSERVER_LOST')
+        return
+    if profiler._INSTALLED:
+        raise RuntimeError('SGLANG_COMBINED_BOOTSTRAP_TOO_LATE')
+    profiler.install(allow_sealed=True)
+    privacy = sys.modules[profiler._PRIVACY_NAME]
+    _PROTECT_LOGGING_ARGS = privacy.protect_logging_args
+    profiler_sensor = sys.modules[profiler._OBSERVER_NAME]
+    bases = [profiler_sensor._BASE]
+    for slot, settings in SLOTS.items():
+        sensor = profiler._private_module('_guard_sglang_request_identity_' + slot,
+            'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+        flow = None
+        if settings.get('native_flow_enabled') is True:
+            flow = profiler._private_module('_guard_sglang_request_flow_' + slot,
+                'guard_request_flow_sensor.py', raw['guard_request_flow_sensor.py'])
+        flow_options = {'flow_module': flow} if flow is not None else {}
+        if settings.get('native_scheduler_flow_enabled') is True:
+            flow_options['scheduler_module'] = profiler._private_module('_guard_sglang_scheduler_flow_' + slot,
+                'guard_scheduler_flow_sensor.py', raw['guard_scheduler_flow_sensor.py'])
+        if sensor.install(settings['settings_path'], slot=slot, expected_key_sha256=settings['key_sha256'], allow_sealed=True, **flow_options) is not True:
+            raise RuntimeError('SGLANG_COMBINED_REQUEST_OBSERVER_UNAVAILABLE')
+        _OBSERVERS[slot] = sensor
+        bases.append(sensor._BASE)
+    if LOGGING is not None:
+        helper = profiler._private_module('_guard_sglang_log_integrity_helper',
+            'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+        sensor = profiler._private_module('_guard_sglang_log_integrity_sensor',
+            'guard_log_integrity_sensor.py', raw['guard_log_integrity_sensor.py'])
+        if sensor.install(expected_key_sha256=LOGGING['key_sha256'], helper=helper, allow_sealed=True) is not True:
+            raise RuntimeError('SGLANG_COMBINED_LOG_OBSERVER_UNAVAILABLE')
+        _LOG_SENSOR = sensor
+        bases.append(sensor._BASE)
+    if INITIALIZATION:
+        helper = profiler._private_module('_guard_sglang_initialization_helper',
+            'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+        sensor = profiler._private_module('_guard_sglang_initialization_sensor',
+            'guard_initialization_sensor.py', raw['guard_initialization_sensor.py'])
+        if sensor.install(helper=helper, allow_sealed=True) is not True:
+            raise RuntimeError('SGLANG_COMBINED_INITIALIZATION_OBSERVER_UNAVAILABLE')
+        _INIT_SENSOR = sensor
+        if DELAY is not None:
+            actuator = profiler._private_module('_guard_sglang_initialization_actuator',
+                'guard_initialization_actuator.py', raw['guard_initialization_actuator.py'])
+            if actuator.install(helper=helper, initialization_sensor=sensor,
+                    expected_plan_sha256=DELAY['plan_sha256'], allow_sealed=True) is not True:
+                raise RuntimeError('SGLANG_COMBINED_INITIALIZATION_ACTUATOR_UNAVAILABLE')
+            _DELAY_SENSOR = actuator
+            # The observer is the outer wrapper: CALL is recorded before the
+            # separate actuator waits, and RETURN after native preparation.
+            bases.append(actuator._BASE)
+        bases.append(sensor._BASE)
+    if USAGE_NETWORK is not None:
+        helper = profiler._private_module('_guard_sglang_usage_network_helper',
+            'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+        for slot, metadata in USAGE_NETWORK.items():
+            sensor = profiler._private_module('_guard_sglang_usage_network_' + slot,
+                'guard_usage_network_sensor.py', raw['guard_usage_network_sensor.py'])
+            if sensor.install(slot=slot, expected_key_sha256=metadata['key_sha256'], helper=helper, allow_sealed=True) is not True:
+                raise RuntimeError('SGLANG_COMBINED_USAGE_OBSERVER_UNAVAILABLE')
+            _USAGE_OBSERVERS[slot] = sensor
+            bases.append(sensor._BASE)
+    if MODEL_SELECTION is not None:
+        helper = profiler._private_module('_guard_sglang_model_selection_helper',
+            'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+        sensor = profiler._private_module('_guard_sglang_model_selection_sensor',
+            'guard_model_selection_sensor.py', raw['guard_model_selection_sensor.py'])
+        code_probe_sha256 = hashlib.sha256(raw['guard_input_path_sensor.py']).hexdigest()
+        if sensor.install(expected_key_sha256=MODEL_SELECTION['key_sha256'], helper=helper,
+                          expected_code_probe_sha256=code_probe_sha256, allow_sealed=True) is not True:
+            raise RuntimeError('SGLANG_COMBINED_MODEL_OBSERVER_UNAVAILABLE')
+        _MODEL_SENSOR = sensor
+        bases.append(sensor._BASE)
+    if INPUT_PATH is not None:
+        for slot, metadata in INPUT_PATH.items():
+            helper = profiler._private_module('_guard_sglang_input_path_helper_' + slot,
+                'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+            sensor = profiler._private_module('_guard_sglang_input_path_' + slot,
+                'guard_input_path_sensor.py', raw['guard_input_path_sensor.py'])
+            if sensor.install(slot=slot, expected_key_sha256=metadata['key_sha256'], helper=helper, allow_sealed=True) is not True:
+                raise RuntimeError('SGLANG_COMBINED_INPUT_OBSERVER_UNAVAILABLE')
+            _INPUT_OBSERVERS[slot] = sensor
+            bases.append(sensor._BASE)
+    if CUDA_GRAPH:
+        sensor=profiler._private_module('_guard_sglang_graph_sensor','guard_graph_sensor.py',raw['guard_graph_sensor.py'])
+        if sensor.install(allow_sealed=True) is not True:
+            raise RuntimeError('SGLANG_COMBINED_GRAPH_OBSERVER_UNAVAILABLE')
+        _GRAPH_SENSOR=sensor
+        bases.append(sensor._BASE)
+    if STORED_RESPONSES is not None:
+        sensor=profiler._private_module('_guard_sglang_response_sensor','guard_stored_response_sensor.py',raw['guard_stored_response_sensor.py'])
+        if sensor.install(expected_key_sha256=STORED_RESPONSES['key_sha256'],allow_sealed=True) is not True:
+            raise RuntimeError('SGLANG_COMBINED_RESPONSE_OBSERVER_UNAVAILABLE')
+        _RESPONSE_SENSOR=sensor
+        bases.append(sensor._BASE)
+    if AUDIT_AUTH is not None:
+        for slot,metadata in AUDIT_AUTH.items():
+            helper=profiler._private_module('_guard_sglang_audit_auth_helper_'+slot,'guard_request_identity_sensor.py',raw['guard_request_identity_sensor.py'])
+            model=profiler._private_module('_guard_sglang_audit_auth_model_'+slot,'guard_model_selection_sensor.py',raw['guard_model_selection_sensor.py'])
+            sensor=profiler._private_module('_guard_sglang_audit_auth_'+slot,'guard_audit_auth_sensor.py',raw['guard_audit_auth_sensor.py'])
+            if sensor.install(slot=slot,expected_key_sha256=metadata['key_sha256'],expected_model_sensor_sha256=metadata['model_sensor_sha256'],
+                    helper=helper,model_sensor=model,allow_sealed=True) is not True:raise RuntimeError('SGLANG_COMBINED_AUDIT_AUTH_UNAVAILABLE')
+            _AUDIT_AUTH_OBSERVERS[slot]=sensor;bases.append(sensor._BASE)
+    if SUPPLY is not None:
+        shared_profile_registry = None
+        for slot, metadata in SUPPLY.items():
+            helper = profiler._private_module('_guard_sglang_supply_helper_'+slot,
+                'guard_request_identity_sensor.py', raw['guard_request_identity_sensor.py'])
+            sensor = profiler._private_module('_guard_sglang_supply_'+slot,
+                'guard_supply_sensor.py', raw['guard_supply_sensor.py'])
+            if shared_profile_registry is None:
+                shared_profile_registry = sensor.sglang_reuse_b_profile_registry()
+            model_load_probe = {}
+            if slot == 'supconsumption' and _MODEL_SENSOR is not None:
+                model_load_probe = {
+                    'model_load_probe_module': _MODEL_SENSOR,
+                    'expected_model_load_probe_sha256': hashlib.sha256(raw['guard_model_selection_sensor.py']).hexdigest(),
+                }
+            if sensor.install(slot=slot, expected_key_sha256=metadata['key_sha256'], helper=helper,
+                    profile_registry=shared_profile_registry,
+                    expected_base_sha256=metadata['base_sha256'], expected_helper_sha256=metadata['helper_sha256'],
+                    expected_sealed_sha256=metadata['sealed_sha256'], allow_sealed=True, **model_load_probe__GUARD_SUP12_NATIVE_MONITOR__) is not True:
+                raise RuntimeError('SGLANG_COMBINED_SUPPLY_UNAVAILABLE')
+            _SUPPLY_OBSERVERS[slot] = sensor; bases.append(sensor._BASE)
+    if _MODEL_SENSOR is not None and 'supconsumption' in _SUPPLY_OBSERVERS:
+        supply_settings = json.loads(raw['supconsumption-supply-settings.json'])
+        supply_sha256 = hashlib.sha256(raw['guard_supply_sensor.py']).hexdigest()
+        if _MODEL_SENSOR._BASE.Observer.sglang_reuse_a_bind_supply_reference_source(
+                _SUPPLY_OBSERVERS['supconsumption'], expected_sha256=supply_sha256,
+                session=supply_settings['session']) is not True:
+            raise RuntimeError('SGLANG_COMBINED_MODEL_SUPPLY_REFERENCE_UNAVAILABLE')
+    # Remove only these newly installed private finders, keeping vendor and
+    # immutable privacy finders in their original relative order.
+    finders = [entry for entry in sys.meta_path if any(type(entry) is base.Finder for base in bases)]
+    if len(finders) != len(bases):
+        raise RuntimeError('SGLANG_COMBINED_FINDERS_UNVERIFIED')
+    finder = SharedFinder(bases)
+    sys.meta_path[:] = [entry for entry in sys.meta_path if not any(entry is own for own in finders)]
+    sys.meta_path.insert(0, finder)
+    _FINDER, _INSTALLED = finder, True
+
+
+def launch(argv):
+    if os.environ.get('PYTHONPATH') != str(ROOT):
+        raise RuntimeError('SGLANG_COMBINED_CHILD_BOOTSTRAP_UNAVAILABLE')
+    install()
+    import runpy
+    original = sys.argv
+    try:
+        sys.argv = ['sglang.launch_server', *argv]
+        return runpy.run_module('sglang.launch_server', run_name='__main__', alter_sys=True)
+    finally:
+        sys.argv = original

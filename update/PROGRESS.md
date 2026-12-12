@@ -1,3 +1,10 @@
+## 2026-12-12 — OBS-03 선택 실행기 runtime 원본 결속과 원인 태그 FAIL
+
+- 한 일: OBS-03 선택 입력 `/1`에 현재 배포의 runtime 원본 obligations(emitter·receive path·clock)를 선언하는 runtime profile을 추가했다. 같은 attempt의 Kubernetes binding/read receipt·log sample을 선택 입력과 대조하는 `guard-sglang-obs03-runtime-original-join/1` 검토를 추가했다. 원본 누락·불일치는 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그의 FAIL로 남긴다. 설치 source hash는 loaded emitter 증거가 아니고 단일 reader clock은 독립 시계가 아니므로 각각 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`, `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. PLT-12의 `runner is not None` 게이트가 EXAMPLE 수집 경로까지 막던 회귀는 EXAMPLE 한정 기존 예외로 복구했다.
+- 테스트 결과: Windows CPython 3.12.14 직접 시험 197 passed(native_c log 묶음, 신규 11 포함). POSIX 전용 2건은 Windows에서 미실행. Linux 전체 suite는 CI 미확인.
+- 다음 단계: 실제 loaded emitter·독립 clock·현재 approved exact-leaf 정책 원본을 입력해 runtime FAIL 원인을 닫는 field 실행. code_ready/whole_check 승격 없음.
+- 막힌 것: 실제 emitter/clock/engine·Gateway·error dump branch 원본과 same-attempt lease가 아직 없다.
+
 ## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
 
 - 한 일: `adapters/assets/vllm_code_selection_surface.json`(0.30.0·0.31.0 행, `source_reviewed: false`)을 14회차 export(`campaign-f07de69ea28a`)의 baseline·candidate `image-sources.json`(각 35개)과 저장소 고정 자료로 검토하려 했다. 인자·env를 정의하는 파일(`engine/arg_utils.py`·`entrypoints/openai/cli_args.py`·`envs.py`·`plugins/__init__.py`·`config/*`·parser plugin 적재기·`transformers_utils/config.py`)은 두 쪽 모두 없고, `tests/fixtures`에도 없다. 설치 bytes 근거가 없으므로 검토 기록을 만들지 않고 `source_reviewed`는 false 그대로 두었다(자산 bytes 불변).

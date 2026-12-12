@@ -1,0 +1,58 @@
+{
+  "schema": "guard-sglang-usage-network-source-candidates/1",
+  "reader_base_sha256": "70db637b9f19676405d2ecd53aa8ec35cb550f0fac276298349cc8fe6d7fdfbe",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "tag": "v0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/observability/trace.py": {
+          "size": 28861,
+          "sha256": "80744047cd397f72c346b4752694bb540d6942f550260c5f50d18524b02ba8e2"
+        },
+        "sglang/srt/observability/trace_async.py": {
+          "size": 37991,
+          "sha256": "1208ed781ed1b00c9bdadd382fc99999ecd35d69131a23d3b71af406947893c3"
+        },
+        "sglang/srt/entrypoints/openai/usage_processor.py": {
+          "size": 4439,
+          "sha256": "044d5fc86036e5242a94c8243e1e23c9c3dcb7f387064dc38d4fa0e62bd976b5"
+        },
+        "sglang/srt/environ.py": {
+          "size": 113688,
+          "sha256": "80017ce7326d2af4d331518f1c3a3d24f1a379c8193f59b2ffabd54017c21441"
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "tag": "v0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/observability/trace.py": {
+          "size": 28976,
+          "sha256": "d512e1ec2230542f3349e2d2b244b78874b42c85c2cbe7d93df22504d3bf3ea1"
+        },
+        "sglang/srt/observability/trace_async.py": {
+          "size": 37991,
+          "sha256": "1208ed781ed1b00c9bdadd382fc99999ecd35d69131a23d3b71af406947893c3"
+        },
+        "sglang/srt/entrypoints/openai/usage_processor.py": {
+          "size": 4673,
+          "sha256": "c45598b6e1b558fbe76ccfa3764c2af95d6ae1768980d5e7269a278e8729c734"
+        },
+        "sglang/srt/environ.py": {
+          "size": 131005,
+          "sha256": "967ede87488967cf87a95f8c38ccd72a3a0055a03cbdac303b38c2322b987c55"
+        }
+      }
+    }
+  ],
+  "audit_event_reference": "https://docs.python.org/3.12/library/audit_events.html",
+  "native_producer_registered": false,
+  "usage_feature_absence_proven": false,
+  "gpu_execution": false
+}

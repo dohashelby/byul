@@ -1,0 +1,37 @@
+# Test fixture extracted from SGLang 0.5.22, baa9befa381511cd4d56f83980951e5a45fffc6d.
+# Original: python/sglang/srt/entrypoints/openai/serving_base.py
+# Original SHA-256: 7ba9861f05e35aae3d3612c0f4a3a333a343e9dc24d6935f2a42012f5be3662a
+# SPDX-License-Identifier: Apache-2.0
+from typing import Tuple,Optional,Union,List
+class OpenAIServingBase:
+    def _parse_model_parameter(self, model: str) -> Tuple[str, Optional[str]]:
+            """Parse 'base-model:adapter-name' syntax to extract LoRA adapter.
+
+            Returns (base_model, adapter_name) or (model, None) if no colon present.
+            """
+            if ":" not in model:
+                return model, None
+
+            # Split on first colon only to handle model paths with multiple colons
+            parts = model.split(":", 1)
+            base_model = parts[0].strip()
+            adapter_name = parts[1].strip() or None
+
+            return base_model, adapter_name
+    def _resolve_lora_path(
+            self,
+            request_model: str,
+            explicit_lora_path: Optional[Union[str, List[Optional[str]]]],
+        ) -> Optional[Union[str, List[Optional[str]]]]:
+            """Resolve LoRA adapter with priority: model parameter > explicit lora_path.
+
+            Returns adapter name or None. Supports both single values and lists (batches).
+            """
+            _, adapter_from_model = self._parse_model_parameter(request_model)
+
+            # Model parameter adapter takes precedence
+            if adapter_from_model is not None:
+                return adapter_from_model
+
+            # Fall back to explicit lora_path
+            return explicit_lora_path

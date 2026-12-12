@@ -26,9 +26,11 @@ RESULT_SCHEMA = "byul-release-boot-check/1"
 SIDE = "release"
 ENGINE_PORT = 8000
 LOG_TAIL_LINES = 400
-# Two fixed, state-free requests; the response bodies are counted, never stored.
+# Two fixed, state-free requests; the response bodies are counted, never stored. With the stream
+# variant a third streamed request carries the LIF-04 stimulus request-id form, the only form the
+# stream member selects (`vllm_stream_buffer_sensor.request_hash`), so its STREAM_BUFFER rows appear.
 REQUEST_PROGRAM = r"""
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 base = "http://127.0.0.1:%d" % int(sys.argv[1])
 with urllib.request.urlopen(base + "/v1/models", timeout=30) as response:
     name = json.load(response)["data"][0]["id"]
@@ -40,8 +42,32 @@ for index, stream in enumerate((False, True)):
         "content-type": "application/json", "x-request-id": "byul-release-boot-check-%d" % index})
     with urllib.request.urlopen(request, timeout=180) as response:
         out["stream" if stream else "plain"] = {"status": response.status, "bytes": len(response.read())}
+if sys.argv[2:] == ["stream"]:
+    body = json.dumps({"model": name, "prompt": "Hello", "max_tokens": 4, "temperature": 0, "stream": True}).encode()
+    request = urllib.request.Request(base + "/v1/completions", data=body, headers={
+        "content-type": "application/json", "x-request-id": "byul-lif04-%s-normal" % os.urandom(16).hex()})
+    with urllib.request.urlopen(request, timeout=180) as response:
+        out["stream_selected"] = {"status": response.status, "bytes": len(response.read())}
 print(json.dumps(out, sort_keys=True))
 """
+
+
+VARIANTS = ("campaign", "stream")
+
+
+def lifecycle_profile(version, variant="campaign"):
+    """The lifecycle profile of one boot: the version's campaign composite, or its stream variant.
+
+    Stream variants exist for catalog releases only (/43·/44 over /39·/40); the MVP pair has none here.
+    """
+    if variant == "campaign":
+        return front.campaign_profile(version)
+    if variant != "stream":
+        raise ValueError("RELEASE_BOOT_CHECK_VARIANT_UNSUPPORTED")
+    profile = release_catalog.stream_for_version(version)
+    if profile is None:
+        raise ValueError("RELEASE_BOOT_CHECK_STREAM_UNAVAILABLE")
+    return profile
 
 
 def catalog_release(version):
@@ -125,11 +151,11 @@ def idle_host(stock, kubeconfig, release, *, attempts=31, pause=2.0):
             time.sleep(pause)
 
 
-def send_requests(stock, kubeconfig, state):
+def send_requests(stock, kubeconfig, state, variant="campaign"):
     pods = stock.read(kubeconfig, "-n", state["run"], "get", "pods", "-l", "app=" + stock.ROLE_LABELS["engine"])
     pod, = [item["metadata"]["name"] for item in pods["items"]]
     raw = stock.kube(kubeconfig, "-n", state["run"], "exec", pod, "-c", "engine", "--", "python3", "-I", "-S", "-B",
-                     "-c", REQUEST_PROGRAM, str(ENGINE_PORT), limit=4096, timeout=400)
+                     "-c", REQUEST_PROGRAM, str(ENGINE_PORT), *(["stream"] if variant == "stream" else []), limit=4096, timeout=400)
     return pod, json.loads(raw)
 
 
@@ -147,25 +173,27 @@ def execute(args):
     kubeconfig = args.kubeconfig
     export = front._owned_directory(root / "export", 0o700)
     capture = front._owned_directory(export / "capture", 0o700)
-    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "version": args.version, "phase": "preflight",
+    result = {"schema": RESULT_SCHEMA, **stock.source_provenance(), "version": args.version, "variant": args.variant, "phase": "preflight",
               "namespace_cleanup": {}, "comparison": False, "producer_registration": False}
     namespaces = {}
     state = None
     try:
         release = catalog_release(args.version)
         result["release"] = release
+        profile = lifecycle_profile(args.version, args.variant)
         result["campaign_profile"] = front.campaign_profile(args.version)
+        result["lifecycle_profile"] = profile
         stock.save(export, "model-inventory.json", approved_model(stock, root, args.reference, args.model_root))
         context, devices = idle_host(stock, kubeconfig, release)
         result["phase"] = "prepare-sensors"
-        state = front.prepare_side(stock, root, SIDE, release, args.model_root)
+        state = front.prepare_side(stock, root, SIDE, release, args.model_root, profile=profile)
         stock.save(export, "sensor-chain.json", state["chain"])
         result["phase"] = "start-" + args.version
         front.boot(stock, kubeconfig, state, namespaces)
         result["phase"] = "observe"
         front.observe_side(stock, kubeconfig, context, state, devices, capture)
         result["phase"] = "requests"
-        pod, result["requests"] = send_requests(stock, kubeconfig, state)
+        pod, result["requests"] = send_requests(stock, kubeconfig, state, args.variant)
         logs = stock.kube(kubeconfig, "-n", state["run"], "logs", pod, "-c", "engine", f"--tail={LOG_TAIL_LINES}",
                           limit=stock.CAP, timeout=40)
         (capture / "engine-log-tail.txt").write_bytes(logs)
@@ -201,4 +229,5 @@ if __name__ == "__main__":
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model-root", required=True, type=Path)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--variant", choices=VARIANTS, default="campaign")
     sys.exit(0 if execute(parser.parse_args()) else 1)

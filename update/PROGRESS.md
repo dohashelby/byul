@@ -1,3 +1,26 @@
+## 2026-12-13 — PR #329를 main(#327 포함)에 맞춰 병합: REQ-20 출력 소비 관측은 #329 구현 유지
+
+- 한 일:
+  - main(64b02220, #327 기동 확인 stream 변형 포함)을 `claude/campaign-aborted-fixes`에 병합하고 충돌 9개 파일을 풀었다.
+  - REQ-20 그래프 출력 소비 관측(`GPUModelRunner._bookkeeping_sync`)은 양쪽이 따로 구현했다. main 쪽은 eb1624c0·958f2213, #329 쪽은 d7577fe9 이후 커밋이다.
+  - #329 구현을 유지했다. 이유는 둘이다. 2026-12-07 사용자 결정으로 만들었고 GPU 재자격·생산자 등록 증거가 붙어 있다. 관측기 소스 바이트가 바뀌면 그 등록이 풀린다.
+  - main 구현은 커밋 메시지에 "GPU 재자격·등록 필요"로 남아 있었다.
+  - 그래서 관측기·투영·실행기 3개 소스와 `test_requal_run.py`·`test_producer_requalification_track.py`·`test_stock_full_path_wiring.py`는 #329 바이트 그대로 두었다.
+  - main 구현 전용 시험 `update/tests/test_engine_callback_v1_consumption.py`는 뺐다. #329 구현의 시험은 `test_v1_graph_output_consumption.py`다.
+  - main 구현은 재생 전 미소비·값 변경을 위반으로 냈다. #329 구현은 같은 사실을 증거 부족(missing)으로 남긴다. 이 판정 의미 차이도 #329 쪽(12-07 결정)을 따른다.
+  - `campaign_local_run.sh`·`campaign_update.py`는 #327의 `--release-variant`와 #329의 `--pair`·`projection_window`를 함께 살렸다. `test_campaign_pair.py`의 시작 인자 단언에 `"$variant"`를 더했다.
+  - `reviewed-source.json`은 702개 항목이 모두 양쪽 검토본 중 하나와 같고, 고정 범위 파일 바이트와도 일치한다. 이 목록(cf78f31e…)에 검토 기록 1건을 더했다.
+- 테스트 결과: 로컬 실행 없음. PR #329 CI로 확인한다.
+- 다음 단계: 없음. REQ-20 등록·실측 결과는 #329 바이트 그대로라 바뀌지 않는다.
+- 막힌 것: 없음.
+
+## 2026-12-12 — OBS-03 선택 실행기 runtime 원본 결속과 원인 태그 FAIL
+
+- 한 일: OBS-03 선택 입력 `/1`에 현재 배포의 runtime 원본 obligations(emitter·receive path·clock)를 선언하는 runtime profile을 추가했다. 같은 attempt의 Kubernetes binding/read receipt·log sample을 선택 입력과 대조하는 `guard-sglang-obs03-runtime-original-join/1` 검토를 추가했다. 원본 누락·불일치는 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그의 FAIL로 남긴다. 설치 source hash는 loaded emitter 증거가 아니고 단일 reader clock은 독립 시계가 아니므로 각각 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`, `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. PLT-12의 `runner is not None` 게이트가 EXAMPLE 수집 경로까지 막던 회귀는 EXAMPLE 한정 기존 예외로 복구했다.
+- 테스트 결과: Windows CPython 3.12.14 직접 시험 197 passed(native_c log 묶음, 신규 11 포함). POSIX 전용 2건은 Windows에서 미실행. Linux 전체 suite는 CI 미확인.
+- 다음 단계: 실제 loaded emitter·독립 clock·현재 approved exact-leaf 정책 원본을 입력해 runtime FAIL 원인을 닫는 field 실행. code_ready/whole_check 승격 없음.
+- 막힌 것: 실제 emitter/clock/engine·Gateway·error dump branch 원본과 same-attempt lease가 아직 없다.
+
 ## 2026-12-11 — 0.32→0.33 전체 실측(쌍 모드 첫 실행): FAIL 3·PASS 40
 
 - 실행 조건:

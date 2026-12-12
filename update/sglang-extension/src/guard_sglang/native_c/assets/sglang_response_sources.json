@@ -1,0 +1,209 @@
+{
+  "schema": "guard-sglang-stored-response-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "tag": "v0.5.22",
+      "sources": {
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "sha256": "641ac81e77d055e453d06825cb0a1588295f12b3f14647f0f0e8fb997851da3d",
+          "size": 116755
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "sha256": "765061a9ed7190b6318592721aa44a4b1d4258feaa321b4ed1c0bb239362e87e",
+          "size": 83613
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+          "size": 176560
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0",
+          "size": 110227
+        }
+      },
+      "points": {
+        "OpenAIServingResponses.create_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "855ab35d75bfbdb12bda4aaab8c2deea5f32a41722ff4be434337509071ecdb2",
+          "args": [
+            "self",
+            "request",
+            "raw_request"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.responses_full_generator": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "7d0eab0cb0d197077795cb7cafb98639d5734c83b4d49c84c3b53371772054c9",
+          "args": [
+            "self",
+            "request",
+            "sampling_params",
+            "result_generator",
+            "context",
+            "model_name",
+            "tokenizer",
+            "request_metadata",
+            "created_time"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses._run_background_request": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "4a38274c56f17e5992eae91e6e7fbc14e2715d063c0be40b8ba0bf25a110fc20",
+          "args": [
+            "self",
+            "request",
+            "sampling_params",
+            "result_generator",
+            "context",
+            "model_name",
+            "tokenizer",
+            "request_metadata",
+            "created_time"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.retrieve_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "cc7421d4b8e04e822d778a060fe2a0cac18356640f002fe85254f172eaa0b55a",
+          "args": [
+            "self",
+            "response_id"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.cancel_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "9a6e6aadfcc2ff7bfd575e18849905d1021ec72ff76f37c93fc46e41979e1306",
+          "args": [
+            "self",
+            "response_id"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "TokenizerManager.abort_request": {
+          "module": "sglang.srt.managers.tokenizer_manager",
+          "ast_sha256": "65fdd22e40464a7c6c915176401cba83660f607cd14e8a4a90c558e818fed891",
+          "args": [
+            "self",
+            "rid",
+            "abort_all"
+          ],
+          "kind": "FunctionDef",
+          "decorators": []
+        }
+      },
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE"
+    },
+    {
+      "version": "0.5.23",
+      "tag": "v0.5.23",
+      "sources": {
+        "sglang/srt/entrypoints/openai/serving_responses.py": {
+          "sha256": "72bbdd7ec1fae7ad1a059a2d5d8b3e804925d1df0c878b51d5ccda8e07a82c6c",
+          "size": 132962
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "sha256": "7e21d4825126d3bc93b7eaba82507263d001761fac226ccb1d1617b5f72b8235",
+          "size": 89549
+        },
+        "sglang/srt/managers/tokenizer_manager.py": {
+          "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+          "size": 177003
+        },
+        "sglang/srt/managers/io_struct.py": {
+          "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57",
+          "size": 111191
+        }
+      },
+      "points": {
+        "OpenAIServingResponses.create_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "b1dfff342bc8d03b4eeaa34038e53dfe1092438337f5aa5c56699db405b344ee",
+          "args": [
+            "self",
+            "request",
+            "raw_request"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.responses_full_generator": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "aec9a47867a413a9a22b5cb4c8f39230f9da44ce508f6c9230a1278b8b9420a6",
+          "args": [
+            "self",
+            "request",
+            "sampling_params",
+            "result_generator",
+            "context",
+            "model_name",
+            "tokenizer",
+            "request_metadata",
+            "created_time"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses._run_background_request": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "c796aa456e4e59fff694f94672a35095a3b806e3de2ae584c5981515274dd563",
+          "args": [
+            "self",
+            "request",
+            "sampling_params",
+            "result_generator",
+            "context",
+            "model_name",
+            "tokenizer",
+            "request_metadata",
+            "created_time"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.retrieve_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "cc7421d4b8e04e822d778a060fe2a0cac18356640f002fe85254f172eaa0b55a",
+          "args": [
+            "self",
+            "response_id"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "OpenAIServingResponses.cancel_responses": {
+          "module": "sglang.srt.entrypoints.openai.serving_responses",
+          "ast_sha256": "9a6e6aadfcc2ff7bfd575e18849905d1021ec72ff76f37c93fc46e41979e1306",
+          "args": [
+            "self",
+            "response_id"
+          ],
+          "kind": "AsyncFunctionDef",
+          "decorators": []
+        },
+        "TokenizerManager.abort_request": {
+          "module": "sglang.srt.managers.tokenizer_manager",
+          "ast_sha256": "65fdd22e40464a7c6c915176401cba83660f607cd14e8a4a90c558e818fed891",
+          "args": [
+            "self",
+            "rid",
+            "abort_all"
+          ],
+          "kind": "FunctionDef",
+          "decorators": []
+        }
+      },
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE"
+    }
+  ]
+}

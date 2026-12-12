@@ -1,0 +1,45 @@
+{
+  "schema": "guard-sglang-sampling-processing-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "module": "sglang.srt.layers.sampler",
+      "path": "sglang/srt/layers/sampler.py",
+      "sha256": "98a36e61762f5b1b1ae06666c5a42f126e8bca1cec7d5b5fa63b32f9ebe75c1d",
+      "bytes": 45240,
+      "point": "Sampler.forward",
+      "trace": "_trace_e2e_sampler",
+      "stages": [
+        "forward_enter",
+        "forward_returned",
+        "greedy_enter",
+        "greedy_returned",
+        "preprocess_enter",
+        "preprocess_returned",
+        "token_sync_enter",
+        "token_sync_returned"
+      ]
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "module": "sglang.srt.layers.sampler",
+      "path": "sglang/srt/layers/sampler.py",
+      "sha256": "b9b0c965731104a5a7a1565bc5927d1ddb6dea278f19e3beb981382c468d63e6",
+      "bytes": 45572,
+      "point": "Sampler.forward",
+      "trace": "_trace_e2e_sampler",
+      "stages": [
+        "forward_enter",
+        "forward_returned",
+        "greedy_enter",
+        "greedy_returned",
+        "preprocess_enter",
+        "preprocess_returned",
+        "token_sync_enter",
+        "token_sync_returned"
+      ]
+    }
+  ]
+}

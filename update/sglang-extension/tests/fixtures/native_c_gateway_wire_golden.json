@@ -1,0 +1,178 @@
+{
+  "schema": "guard-sglang-gateway-wire-golden/1",
+  "origin": "EXAMPLE offline wire compatibility only; contexts/subjects are synthetic and not live authority",
+  "old_controller_sha256": "32472586d908b2b0f98e49bf793ed475699a752012d80c67799d43e1106b6df6",
+  "old_controller_snapshot": "C:\\Users\\dudwh\\Documents\\ChatGPT\\\uc5c5\ub370\uc774\ud2b8\uac1c\ubc1c -1106\\output\\sglang-offline-finish-20261204\\C\\checkpoint-109-gateway-launch\\snapshot\\sglang-extension\\src\\guard_sglang\\native_c\\gateway_auth.py",
+  "rows": [
+    {
+      "version": "0.5.22",
+      "prepared": {
+        "schema": "guard-sglang-gateway-auth-preparation/1",
+        "session": "00000000000000000000000000000000",
+        "scope": {
+          "schema": "guard-sglang-gateway-auth-scope/1",
+          "engine_version": "0.5.22",
+          "environment_sha256": "1eb6df75bce650ef15658b2fb0d9bae43e2054277f252c9578de43b82faa87c7",
+          "policy_sha256": "2fee112bdc6b6de4fc46a8bd023918b2e5a8a5314c6a9efe9abe44fc74d7000a",
+          "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "target_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "attempt_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "context": {
+            "pid": 1,
+            "start_ticks": 1,
+            "uid": 0,
+            "pid_namespace": 1,
+            "time_namespace": 1,
+            "boot_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "time_offsets_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "approved_auth_config_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "subjects": {
+            "general": {
+              "principal_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "roles": [
+                "inference"
+              ]
+            },
+            "admin": {
+              "principal_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "roles": [
+                "viewer"
+              ]
+            }
+          },
+          "window_ns": {
+            "start_ns": 1,
+            "end_ns": 2
+          },
+          "max_calls": 128
+        },
+        "scope_sha256": "03bdf99e72767210c4cd7c3e420d6a0cb5581a71372e814a2d2f43385d08afa9",
+        "assets": {
+          "gateway-auth-base.py": {
+            "sha256": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39",
+            "bytes": 57586
+          },
+          "gateway-auth-monitor.py": {
+            "sha256": "f7ddc272cde62ebac1880d2cf9f66f463b6e145ec9607465d9b0b630144211b3",
+            "bytes": 21198
+          },
+          "gateway-auth-scope.json": {
+            "sha256": "03bdf99e72767210c4cd7c3e420d6a0cb5581a71372e814a2d2f43385d08afa9",
+            "bytes": 1141
+          },
+          "gateway-auth-settings.json": {
+            "sha256": "cfe2ecbdaf3c6db11c151b9b95935cb742ade34d321192e2cd0f3c4ab7ab9ff2",
+            "bytes": 240
+          },
+          "gateway-auth-bootstrap.py": {
+            "sha256": "1748f4e5916e0e9497ce40e1d99ccb1ebc82a9ba0faa7087ed8e0913fb4fd00e",
+            "bytes": 1253
+          }
+        },
+        "data_directory": "/guard-lifecycle/data/00000000000000000000000000000000",
+        "runtime_source": {
+          "serving_runtime.gateway.auth": "ea06cb59309653992b1a2ff020ae19b14c58cb84a0905692889eacd51dba0116",
+          "serving_runtime.gateway.request_flow": "1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749",
+          "serving_runtime.gateway.http_handler": "94e56881db0bc14f57474764654cacba55213655391637b650d62c58b06568b8",
+          "serving_runtime.gateway.validator": "a5ce90a71193af80809f808c5da9684cde315c9ab4045e3d919342ee80b2980b"
+        },
+        "producer_authenticated": false,
+        "dispatch_performed": false,
+        "issues_credentials": false
+      },
+      "asset_hashes": {
+        "gateway-auth-base.py": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39",
+        "gateway-auth-monitor.py": "f7ddc272cde62ebac1880d2cf9f66f463b6e145ec9607465d9b0b630144211b3",
+        "gateway-auth-scope.json": "03bdf99e72767210c4cd7c3e420d6a0cb5581a71372e814a2d2f43385d08afa9",
+        "gateway-auth-settings.json": "cfe2ecbdaf3c6db11c151b9b95935cb742ade34d321192e2cd0f3c4ab7ab9ff2",
+        "gateway-auth-bootstrap.py": "1748f4e5916e0e9497ce40e1d99ccb1ebc82a9ba0faa7087ed8e0913fb4fd00e"
+      }
+    },
+    {
+      "version": "0.5.23",
+      "prepared": {
+        "schema": "guard-sglang-gateway-auth-preparation/1",
+        "session": "00000000000000000000000000000000",
+        "scope": {
+          "schema": "guard-sglang-gateway-auth-scope/1",
+          "engine_version": "0.5.23",
+          "environment_sha256": "873eeb2d786db33c61ba1fb2ecc61410e1f03596debcd268d07f76f9966bf91d",
+          "policy_sha256": "2fee112bdc6b6de4fc46a8bd023918b2e5a8a5314c6a9efe9abe44fc74d7000a",
+          "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "target_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "attempt_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "context": {
+            "pid": 1,
+            "start_ticks": 1,
+            "uid": 0,
+            "pid_namespace": 1,
+            "time_namespace": 1,
+            "boot_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "time_offsets_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "approved_auth_config_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "subjects": {
+            "general": {
+              "principal_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "roles": [
+                "inference"
+              ]
+            },
+            "admin": {
+              "principal_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+              "roles": [
+                "viewer"
+              ]
+            }
+          },
+          "window_ns": {
+            "start_ns": 1,
+            "end_ns": 2
+          },
+          "max_calls": 128
+        },
+        "scope_sha256": "87ebbafe9fc1602237f0e2e975cac12f069e128e0d193f74b2ba30e67078f492",
+        "assets": {
+          "gateway-auth-base.py": {
+            "sha256": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39",
+            "bytes": 57586
+          },
+          "gateway-auth-monitor.py": {
+            "sha256": "f7ddc272cde62ebac1880d2cf9f66f463b6e145ec9607465d9b0b630144211b3",
+            "bytes": 21198
+          },
+          "gateway-auth-scope.json": {
+            "sha256": "87ebbafe9fc1602237f0e2e975cac12f069e128e0d193f74b2ba30e67078f492",
+            "bytes": 1141
+          },
+          "gateway-auth-settings.json": {
+            "sha256": "cfe2ecbdaf3c6db11c151b9b95935cb742ade34d321192e2cd0f3c4ab7ab9ff2",
+            "bytes": 240
+          },
+          "gateway-auth-bootstrap.py": {
+            "sha256": "cadec6b3bd207d559709d002090d069c0becbff64b920bf6a8058803f2afae4e",
+            "bytes": 1253
+          }
+        },
+        "data_directory": "/guard-lifecycle/data/00000000000000000000000000000000",
+        "runtime_source": {
+          "serving_runtime.gateway.auth": "ea06cb59309653992b1a2ff020ae19b14c58cb84a0905692889eacd51dba0116",
+          "serving_runtime.gateway.request_flow": "1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749",
+          "serving_runtime.gateway.http_handler": "94e56881db0bc14f57474764654cacba55213655391637b650d62c58b06568b8",
+          "serving_runtime.gateway.validator": "a5ce90a71193af80809f808c5da9684cde315c9ab4045e3d919342ee80b2980b"
+        },
+        "producer_authenticated": false,
+        "dispatch_performed": false,
+        "issues_credentials": false
+      },
+      "asset_hashes": {
+        "gateway-auth-base.py": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39",
+        "gateway-auth-monitor.py": "f7ddc272cde62ebac1880d2cf9f66f463b6e145ec9607465d9b0b630144211b3",
+        "gateway-auth-scope.json": "87ebbafe9fc1602237f0e2e975cac12f069e128e0d193f74b2ba30e67078f492",
+        "gateway-auth-settings.json": "cfe2ecbdaf3c6db11c151b9b95935cb742ade34d321192e2cd0f3c4ab7ab9ff2",
+        "gateway-auth-bootstrap.py": "cadec6b3bd207d559709d002090d069c0becbff64b920bf6a8058803f2afae4e"
+      }
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+"""Read private empty trace/session prerequisites. No profiler API or writes."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+SESSION = __GUARD_SESSION__
+SETTINGS_SHA256 = __GUARD_SETTINGS_SHA256__
+
+
+def identity(info):
+    return [info.st_dev, info.st_ino, info.st_uid, info.st_mode]
+
+
+def stamp(info):
+    return (*identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def run():
+    trace = Path('/guard-profiler-traces')
+    base = Path('/guard-lifecycle')
+    if any(p.is_symlink() for root in (trace, base) for p in (root, *root.parents)):
+        raise ValueError()
+    root = os.open(trace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    source = data = directory = None
+    try:
+        owner = os.fstat(root)
+        if (not stat.S_ISDIR(owner.st_mode) or stat.S_IMODE(owner.st_mode) != 0o700
+                or owner.st_uid != os.geteuid() or not os.access(trace, os.W_OK, effective_ids=True)):
+            raise ValueError()
+        try:
+            os.stat(SESSION, dir_fd=root, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError()
+        source = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open('profiler-settings.json', os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=source)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 4096:
+                raise ValueError()
+            raw = os.read(fd, 4097)
+            if (len(raw) != info.st_size or hashlib.sha256(raw).hexdigest() != SETTINGS_SHA256
+                    or stamp(info) != stamp(os.fstat(fd))
+                    or stamp(info) != stamp(os.stat('profiler-settings.json', dir_fd=source, follow_symlinks=False))):
+                raise ValueError()
+        finally:
+            os.close(fd)
+        data = os.open('data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=source)
+        directory = os.open(SESSION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=data)
+        current = os.fstat(directory)
+        if stat.S_IMODE(current.st_mode) != 0o700 or current.st_uid != owner.st_uid:
+            raise ValueError()
+        try:
+            os.stat('SEALED', dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError()
+        if identity(owner) != identity(trace.stat()) or identity(current) != identity(os.stat(SESSION, dir_fd=data, follow_symlinks=False)):
+            raise ValueError()
+        return {'schema': 'guard-sglang-profiler-control-preflight/1', 'session': SESSION,
+            'settings_sha256': SETTINGS_SHA256, 'uid': os.geteuid(), 'trace_root_identity': identity(owner),
+            'trace_session_absent': True, 'observer_session_unsealed': True, 'private_directories_verified': True}
+    finally:
+        for fd in (directory, data, source, root):
+            if fd is not None:
+                os.close(fd)
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(run(), sort_keys=True))
+    except Exception:
+        print(json.dumps({'schema': 'guard-sglang-profiler-control-preflight/1', 'error': 'PROFILER_CONTROL_PREFLIGHT_UNVERIFIED'}))

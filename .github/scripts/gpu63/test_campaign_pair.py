@@ -38,7 +38,7 @@ def test_without_a_pair_the_preflight_keeps_the_mvp_table():
 def test_runner_pair_mode_pulls_runs_the_front_with_the_pair_and_removes_pulled_images():
     runner = (Path(__file__).parent / "campaign_local_run.sh").read_text()
     assert '--pair) [ $# -ge 2 ]' in runner and 'CAMPAIGN_PAIR_WITHOUT_CAMPAIGN' in runner
-    assert '"$session_minutes" "${release:-${pair:--}}" "$images" \\\n' in runner
+    assert '"$session_minutes" "${release:-${pair:--}}" "$images" "$variant" \\\n' in runner
     assert 'if [ -n "$pair" ]; then limit_minutes=$((limit_minutes + 40))' in runner
     pair = runner.split("cat >\"$stage/pair.sh\" <<'PAIR'", 1)[1].split("\nPAIR\n", 1)[0]
     assert '--model-root "$model" --pair "$pair"' in pair

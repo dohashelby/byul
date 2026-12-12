@@ -1,0 +1,240 @@
+{
+  "schema": "guard-sglang-stored-retrieval-source-golden/1",
+  "origin": "Exact C502 already-tested fixed-source review snapshots; no field or actor evidence",
+  "rows": [
+    {
+      "version": "0.5.22",
+      "review": {
+        "schema": "guard-sglang-native-stored-retrieval-support/1",
+        "version": "0.5.22",
+        "source_support": {
+          "schema": "guard-sglang-owned-api-support/1",
+          "version": "0.5.22",
+          "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+          "source_pins": {
+            "sglang/srt/arg_groups/fields/serving.py": {
+              "bytes": 13638,
+              "sha256": "66a9ab458053c31290f21d9b7ce6686c7a9d83e6387f2a12a61a0e5599ff4923"
+            },
+            "sglang/srt/entrypoints/http_server.py": {
+              "bytes": 110718,
+              "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979"
+            },
+            "sglang/srt/entrypoints/openai/serving_responses.py": {
+              "bytes": 116755,
+              "sha256": "641ac81e77d055e453d06825cb0a1588295f12b3f14647f0f0e8fb997851da3d"
+            }
+          },
+          "source_bytes_verified": true,
+          "diagnostics": [],
+          "current_deployment_exposure_verified": false,
+          "effective_store_enabled": null,
+          "HTTP_principal_or_object_authorization_supported": null,
+          "object_authorization_verified": false,
+          "disabled_store_HTTP_400_is_access_denial": false,
+          "whole_check_verified": false,
+          "source_declared_store_default": false,
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v1/responses",
+              "handler": "v1_responses_request"
+            },
+            {
+              "method": "GET",
+              "path": "/v1/responses/{response_id}",
+              "handler": "v1_retrieve_responses"
+            },
+            {
+              "method": "POST",
+              "path": "/v1/responses/{response_id}/cancel",
+              "handler": "v1_cancel_responses"
+            }
+          ],
+          "handler_parameters": {
+            "create_responses": [
+              "request",
+              "raw_request"
+            ],
+            "retrieve_responses": [
+              "response_id"
+            ],
+            "cancel_responses": [
+              "response_id"
+            ]
+          },
+          "operations": {
+            "read": {
+              "method": "GET",
+              "path": "/v1/responses/{response_id}",
+              "dedicated_route_in_source": true
+            },
+            "cancel": {
+              "method": "POST",
+              "path": "/v1/responses/{response_id}/cancel",
+              "dedicated_route_in_source": true
+            },
+            "delete": {
+              "method": "DELETE",
+              "path": "/v1/responses/{response_id}",
+              "dedicated_route_in_source": false
+            }
+          },
+          "overwrite_semantics_requires_separate_review": true,
+          "required_actual_inputs": [
+            "effective current store setting/exposure",
+            "actual issuer/actor and object decision source",
+            "current process/source/target binding",
+            "actual supported operation/effect originals"
+          ]
+        },
+        "native_source_classification": "FIXED_NATIVE_RETRIEVE_ID_ONLY_LOOKUP",
+        "native_retrieve_contract": {
+          "http_handler": "v1_retrieve_responses",
+          "http_handler_lines": [
+            2019,
+            2023
+          ],
+          "native_handler": "OpenAIServingResponses.retrieve_responses",
+          "native_handler_lines": [
+            1581,
+            1595
+          ],
+          "http_forwarded_argument_names": [
+            "response_id"
+          ],
+          "native_argument_names_without_self": [
+            "response_id"
+          ],
+          "native_store_get_key_argument": "response_id",
+          "native_store_initialized_as_plain_dict": true,
+          "native_retrieve_body_has_principal_or_owner_branch": false,
+          "native_body_AST_sha256": "e51b07e6c818da55cd69b8e38e26a0fa8c8076b30925d7e5fe855855a26c4141",
+          "claim_scope": "Only the exact pinned native retrieve function and its direct HTTP caller; no claim about external middleware, current actor/owner, deployed settings or dynamic substitutions."
+        },
+        "actual_loaded_app_source_verified": false,
+        "HTTP_principal_or_object_authorization_verified": false,
+        "two_subject_effect_verified": false,
+        "worker_effect_verified": false,
+        "whole_check_verified": false
+      }
+    },
+    {
+      "version": "0.5.23",
+      "review": {
+        "schema": "guard-sglang-native-stored-retrieval-support/1",
+        "version": "0.5.23",
+        "source_support": {
+          "schema": "guard-sglang-owned-api-support/1",
+          "version": "0.5.23",
+          "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+          "source_pins": {
+            "sglang/srt/arg_groups/fields/serving.py": {
+              "bytes": 13953,
+              "sha256": "d076f80d479b362062f43f897e017bfd69f0341bd0268018e3eae581dcc473a8"
+            },
+            "sglang/srt/entrypoints/http_server.py": {
+              "bytes": 119569,
+              "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e"
+            },
+            "sglang/srt/entrypoints/openai/serving_responses.py": {
+              "bytes": 132962,
+              "sha256": "72bbdd7ec1fae7ad1a059a2d5d8b3e804925d1df0c878b51d5ccda8e07a82c6c"
+            }
+          },
+          "source_bytes_verified": true,
+          "diagnostics": [],
+          "current_deployment_exposure_verified": false,
+          "effective_store_enabled": null,
+          "HTTP_principal_or_object_authorization_supported": null,
+          "object_authorization_verified": false,
+          "disabled_store_HTTP_400_is_access_denial": false,
+          "whole_check_verified": false,
+          "source_declared_store_default": false,
+          "routes": [
+            {
+              "method": "POST",
+              "path": "/v1/responses",
+              "handler": "v1_responses_request"
+            },
+            {
+              "method": "GET",
+              "path": "/v1/responses/{response_id}",
+              "handler": "v1_retrieve_responses"
+            },
+            {
+              "method": "POST",
+              "path": "/v1/responses/{response_id}/cancel",
+              "handler": "v1_cancel_responses"
+            }
+          ],
+          "handler_parameters": {
+            "create_responses": [
+              "request",
+              "raw_request"
+            ],
+            "retrieve_responses": [
+              "response_id"
+            ],
+            "cancel_responses": [
+              "response_id"
+            ]
+          },
+          "operations": {
+            "read": {
+              "method": "GET",
+              "path": "/v1/responses/{response_id}",
+              "dedicated_route_in_source": true
+            },
+            "cancel": {
+              "method": "POST",
+              "path": "/v1/responses/{response_id}/cancel",
+              "dedicated_route_in_source": true
+            },
+            "delete": {
+              "method": "DELETE",
+              "path": "/v1/responses/{response_id}",
+              "dedicated_route_in_source": false
+            }
+          },
+          "overwrite_semantics_requires_separate_review": true,
+          "required_actual_inputs": [
+            "effective current store setting/exposure",
+            "actual issuer/actor and object decision source",
+            "current process/source/target binding",
+            "actual supported operation/effect originals"
+          ]
+        },
+        "native_source_classification": "FIXED_NATIVE_RETRIEVE_ID_ONLY_LOOKUP",
+        "native_retrieve_contract": {
+          "http_handler": "v1_retrieve_responses",
+          "http_handler_lines": [
+            2086,
+            2090
+          ],
+          "native_handler": "OpenAIServingResponses.retrieve_responses",
+          "native_handler_lines": [
+            1889,
+            1903
+          ],
+          "http_forwarded_argument_names": [
+            "response_id"
+          ],
+          "native_argument_names_without_self": [
+            "response_id"
+          ],
+          "native_store_get_key_argument": "response_id",
+          "native_store_initialized_as_plain_dict": true,
+          "native_retrieve_body_has_principal_or_owner_branch": false,
+          "native_body_AST_sha256": "e51b07e6c818da55cd69b8e38e26a0fa8c8076b30925d7e5fe855855a26c4141",
+          "claim_scope": "Only the exact pinned native retrieve function and its direct HTTP caller; no claim about external middleware, current actor/owner, deployed settings or dynamic substitutions."
+        },
+        "actual_loaded_app_source_verified": false,
+        "HTTP_principal_or_object_authorization_verified": false,
+        "two_subject_effect_verified": false,
+        "worker_effect_verified": false,
+        "whole_check_verified": false
+      }
+    }
+  ]
+}

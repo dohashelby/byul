@@ -297,7 +297,7 @@ def _owned_directory(path, mode, *, engine=False):
 
 
 def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False,
-                 projection_window=None):
+                 projection_window=None, profile=None):
     """Lifecycle and callback sensors, the sensor chain and the sensor-carrying engine Pod of one version.
 
     The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
@@ -322,6 +322,9 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     version, rendered with the engine window replaced by this value (`stock.projection_window_launch`). It
     gets its own folder, run namespace and fresh lifecycle, callback and native-input sessions, so its
     journals never mix with the main requalify boot's records.
+
+    `profile` (release boot check only) replaces the version's campaign lifecycle profile, e.g. by its
+    stream variant; the campaign and pre-boot never pass it.
     """
     if projection_window is not None and not requalify:
         raise ValueError("CAMPAIGN_PROJECTION_WINDOW_REQUALIFY_ONLY")
@@ -329,7 +332,7 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     from guard.collectors import lifecycle
     folder = _owned_directory(root / side, 0o755)
     assets = folder / "lifecycle-prepared"
-    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=campaign_profile(release["version"]))
+    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=profile or campaign_profile(release["version"]))
     if lifecycle.load_prepared(assets / "manifest.json") != prepared:
         raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
     pod_assets = folder / "lifecycle-assets"

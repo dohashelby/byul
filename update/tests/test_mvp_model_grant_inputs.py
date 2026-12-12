@@ -121,3 +121,75 @@ def test_direct_environment_cannot_masquerade_as_gateway():
     targets['candidate'] = target
     with pytest.raises(ValueError, match='MVP_MODEL_GRANT_GATEWAY_ENVIRONMENT_REQUIRED'):
         inputs.materialize(base, pack, envs, targets, receipt)
+
+
+def versioned_receipt():
+    pack, base, envs, targets, receipt = declarations()
+    receipt['schema'] = inputs.SCHEMA_V2
+    originals = {'baseline': {'sglang/srt/utils/auth.py': b'OWN auth original\n',
+                    'sglang/srt/entrypoints/http_server.py': b'OWN http_server original\n'},
+                 'candidate': {'sglang/srt/utils/auth.py': b'OWN auth original\n',
+                    'sglang/srt/entrypoints/http_server.py': b'OWN http_server original\n'}}
+    for side in ('baseline', 'candidate'):
+        receipt['sides'][side]['receiving_paths'] = {path: sha256_hex(raw)
+            for path, raw in originals[side].items()}
+    return pack, base, envs, targets, receipt, originals
+
+
+def test_declared_receiving_path_hashes_are_checked_against_actual_original_bytes():
+    pack, base, envs, targets, receipt, originals = versioned_receipt()
+    revised = inputs.materialize(base, pack, envs, targets, receipt, source_originals=originals)
+    assert len(revised.values['REQ-05']['selected_model_grants']) == 1
+    assert all(revised.values['REQ-05'][key] == value for key, value in base.values['REQ-05'].items())
+    with pytest.raises(ValueError, match='RECEIVING_PATH_ORIGINALS_REQUIRED'):
+        inputs.materialize(base, pack, envs, targets, receipt)
+    changed = deepcopy(originals)
+    changed['candidate']['sglang/srt/utils/auth.py'] += b'changed'
+    with pytest.raises(ValueError, match='RECEIVING_PATH_BYTES_MISMATCH'):
+        inputs.materialize(base, pack, envs, targets, receipt, source_originals=changed)
+    extra = deepcopy(originals)
+    extra['baseline']['sglang/srt/model_executor/model_runner.py'] = b'extra'
+    with pytest.raises(ValueError, match='RECEIVING_PATH_ORIGINALS_REQUIRED'):
+        inputs.materialize(base, pack, envs, targets, receipt, source_originals=extra)
+
+
+@pytest.mark.parametrize('field', ['absolute', 'parent', 'backslash', 'digest'])
+def test_receiving_path_names_and_digests_are_strict(field):
+    pack, base, envs, targets, receipt, originals = versioned_receipt()
+    path = 'sglang/srt/utils/auth.py'
+    value = {'absolute': '/tmp/auth.py', 'parent': '../auth.py', 'backslash': 'sglang\\auth.py',
+             'digest': path}[field]
+    receipt['sides']['baseline']['receiving_paths'].pop(path)
+    receipt['sides']['baseline']['receiving_paths'][value] = ('z' * 64 if field == 'digest'
+        else receipt['sides']['baseline']['receiving_paths'].get(value, 'a' * 64))
+    with pytest.raises(ValueError, match='RECEIVING_PATHS_INVALID'):
+        inputs.materialize(base, pack, envs, targets, receipt, source_originals=originals)
+
+
+def test_prepare_reads_the_actual_source_root_and_rechecks_it_before_publication(tmp_path):
+    pack, base, envs, targets, receipt, originals = versioned_receipt()
+
+    def write(name, value):
+        path = tmp_path / name
+        path.write_bytes(canonical_json(value))
+        return path
+
+    policy_path = write('policy.json', base.to_dict())
+    inventory_path = write('inventory.json', receipt)
+    environment_paths = {side: write(f'{side}-env.json', env.to_dict()) for side, env in envs.items()}
+    target_paths = {side: write(f'{side}-target.json', target) for side, target in targets.items()}
+    roots = {}
+    for side in ('baseline', 'candidate'):
+        root = tmp_path / side
+        for path, raw in originals[side].items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+        roots[side] = root
+    output = tmp_path / 'revised.json'
+    ref = inputs.prepare(policy_path, environment_paths, target_paths, inventory_path,
+        sha256_hex(inventory_path.read_bytes()), output, source_original_paths=roots)
+    assert output.exists() and inputs.Policy.model_validate(json.loads(output.read_bytes())).ref() == ref
+    with pytest.raises(ValueError, match='RECEIVING_PATH_ORIGINALS_REQUIRED'):
+        inputs.prepare(policy_path, environment_paths, target_paths, inventory_path,
+            sha256_hex(inventory_path.read_bytes()), tmp_path / 'second.json')

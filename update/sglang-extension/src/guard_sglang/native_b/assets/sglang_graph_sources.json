@@ -1,0 +1,129 @@
+{
+  "schema": "guard-sglang-cuda-graph-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "tag": "v0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217",
+          "size": 9317
+        },
+        "sglang/srt/model_executor/runner/shape_key.py": {
+          "sha256": "f52324e74d2b9e7d11b494f273d8a841de33c56f68ba7a57d7e5f631b82a2984",
+          "size": 1204
+        },
+        "sglang/srt/model_executor/forward_batch_info.py": {
+          "sha256": "167b747b28ee6030bc30e612c6da5c0a3dc0a5611a7324799427606655b6efcc",
+          "size": 99885
+        }
+      },
+      "points": {
+        "FullCudaGraphBackend.capture_one": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "5cc2cc15b3736c0d8343a75aacc765e72cf48b8b9e9273467739404b405477ae",
+          "args": [
+            "self",
+            "shape_key",
+            "forward_fn",
+            "capture_inputs",
+            "post_warmup_hook"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.can_run": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "bbe07efd5445252b3c9553fa4180ae654d1796a053bd1bee4eccdb7e7bd9e83d",
+          "args": [
+            "self",
+            "forward_batch",
+            "shape_key"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.replay": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "3de45830e44a6dc70601e66cfbc12a11d43442852beb725d9110ed0769f331b8",
+          "args": [
+            "self",
+            "shape_key",
+            "static_forward_batch"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.cleanup": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "9e948b4a17992c426261a21bf07efdd51cdfe93bf2ac3947e44c209bd3bddfd3",
+          "args": [
+            "self"
+          ],
+          "decorators": []
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "tag": "v0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/model_executor/runner_backend/full_cuda_graph_backend.py": {
+          "sha256": "4cdf861b6dbf61d2875598602c77855df06910784fcec43c89fc132cc99bf217",
+          "size": 9317
+        },
+        "sglang/srt/model_executor/runner/shape_key.py": {
+          "sha256": "f52324e74d2b9e7d11b494f273d8a841de33c56f68ba7a57d7e5f631b82a2984",
+          "size": 1204
+        },
+        "sglang/srt/model_executor/forward_batch_info.py": {
+          "sha256": "9a7df5e3994b50ad519efc09c532bba4f8a6f26c36f764de64811d32b05f9744",
+          "size": 106749
+        }
+      },
+      "points": {
+        "FullCudaGraphBackend.capture_one": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "5cc2cc15b3736c0d8343a75aacc765e72cf48b8b9e9273467739404b405477ae",
+          "args": [
+            "self",
+            "shape_key",
+            "forward_fn",
+            "capture_inputs",
+            "post_warmup_hook"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.can_run": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "bbe07efd5445252b3c9553fa4180ae654d1796a053bd1bee4eccdb7e7bd9e83d",
+          "args": [
+            "self",
+            "forward_batch",
+            "shape_key"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.replay": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "3de45830e44a6dc70601e66cfbc12a11d43442852beb725d9110ed0769f331b8",
+          "args": [
+            "self",
+            "shape_key",
+            "static_forward_batch"
+          ],
+          "decorators": []
+        },
+        "FullCudaGraphBackend.cleanup": {
+          "module": "sglang.srt.model_executor.runner_backend.full_cuda_graph_backend",
+          "ast_sha256": "9e948b4a17992c426261a21bf07efdd51cdfe93bf2ac3947e44c209bd3bddfd3",
+          "args": [
+            "self"
+          ],
+          "decorators": []
+        }
+      }
+    }
+  ]
+}

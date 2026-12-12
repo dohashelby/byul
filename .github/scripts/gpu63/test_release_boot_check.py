@@ -86,3 +86,47 @@ def test_mvp_releases_are_accepted_as_same_tool_references(version):
     release = check.catalog_release(version)
     assert release["version"] == version and release["image"].startswith("docker.io/vllm/vllm-openai@sha256:")
     assert front.campaign_profile(version) == front.CAMPAIGN_PROFILES[version]
+
+
+@pytest.mark.parametrize("version", ["0.32.0", "0.33.0"])
+def test_stream_variant_is_the_catalog_stream_composite_of_that_release(version):
+    profile = check.lifecycle_profile(version, "stream")
+    assert release_catalog.is_stream(profile) and profile == release_catalog.stream_for_version(version)
+    assert release_catalog.ROWS[release_catalog.stream_release(profile)]["version"] == version
+    assert profile != check.lifecycle_profile(version) == front.campaign_profile(version)
+
+
+@pytest.mark.parametrize("version", ["0.30.0", "0.31.0"])
+def test_mvp_releases_have_no_catalog_stream_variant_here(version):
+    with pytest.raises(ValueError, match="RELEASE_BOOT_CHECK_STREAM_UNAVAILABLE"):
+        check.lifecycle_profile(version, "stream")
+
+
+def test_unknown_variant_is_refused():
+    with pytest.raises(ValueError, match="RELEASE_BOOT_CHECK_VARIANT_UNSUPPORTED"):
+        check.lifecycle_profile("0.32.0", "lab")
+
+
+def test_prepare_side_takes_the_lifecycle_profile_override():
+    import inspect
+    assert inspect.signature(front.prepare_side).parameters["profile"].default is None
+
+
+def test_runner_passes_the_variant_to_each_release_check():
+    from pathlib import Path
+    runner = (Path(__file__).parent / "campaign_local_run.sh").read_text()
+    assert 'variant=${12}' in runner and 'images=$5 variant=$6' in runner
+    assert '--version "$version" --variant "$variant"' in runner
+    assert '"$releases" "$images" "$variant")' in runner
+
+
+def test_stream_variant_request_uses_the_one_request_id_form_the_stream_member_selects():
+    import os
+    from guard.adapters import vllm_stream_buffer_sensor as stream_sensor
+    assert '"byul-lif04-%s-normal" % os.urandom(16).hex()' in check.REQUEST_PROGRAM
+    assert 'if sys.argv[2:] == ["stream"]:' in check.REQUEST_PROGRAM
+    value = ("byul-lif04-%s-normal" % os.urandom(16).hex()).encode()
+    scope = {"type": "http", "path": "/v1/completions", "headers": [(b"x-request-id", value)]}
+    assert stream_sensor.request_hash(scope) is not None
+    plain = {"type": "http", "path": "/v1/completions", "headers": [(b"x-request-id", b"byul-release-boot-check-1")]}
+    assert stream_sensor.request_hash(plain) is None

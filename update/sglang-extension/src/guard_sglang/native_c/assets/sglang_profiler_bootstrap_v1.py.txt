@@ -1,0 +1,111 @@
+"""Candidate owned-process bootstrap. Execute before importing the engine."""
+import hashlib
+import importlib.machinery
+import importlib.metadata
+import importlib.util
+import os
+from pathlib import Path
+import stat
+import sys
+import types
+
+ROOT = Path('/guard-lifecycle')
+VERSION = __GUARD_VERSION__
+ASSETS = __GUARD_ASSETS__
+PRIVACY_SOURCES = __GUARD_PRIVACY_SOURCES__
+SETTINGS = '/guard-lifecycle/profiler-settings.json'
+_OBSERVER_NAME = '_guard_sglang_profiler_observer'
+_PRIVACY_NAME = '_guard_sglang_profiler_privacy'
+_INSTALLED = False
+
+
+def verified_bytes(path, digest, maximum=1048576):
+    path = Path(path)
+    if any(parent.is_symlink() for parent in (path, *path.parents)):
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_SOURCE_UNVERIFIED')
+    before = path.stat()
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not 0 < opened.st_size <= maximum:
+            raise RuntimeError('SGLANG_PROFILER_LAUNCH_SOURCE_UNVERIFIED')
+        raw = stream.read(maximum + 1)
+        after = os.fstat(stream.fileno())
+    stamp = lambda value: (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    if (len(raw) != opened.st_size or len({stamp(s) for s in (before, opened, after, path.stat())}) != 1
+            or hashlib.sha256(raw).hexdigest() != digest):
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_SOURCE_UNVERIFIED')
+    return raw
+
+
+def _private_module(name, filename, raw):
+    if name in sys.modules:
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_NAMESPACE_IN_USE')
+    module = types.ModuleType(name)
+    module.__file__ = str(ROOT / filename)
+    # Some stdlib facilities require the executing module in sys.modules.
+    sys.modules[name] = module
+    try:
+        exec(compile(raw, module.__file__, 'exec', dont_inherit=True, optimize=0), vars(module))
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def install(*, allow_sealed=False):
+    global _INSTALLED
+    if type(allow_sealed) is not bool or importlib.metadata.version('sglang') != VERSION or sys.flags.optimize != 0 or sys.flags.isolated:
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_RUNTIME_UNSUPPORTED')
+    raw = {name: verified_bytes(ROOT / name, digest) for name, digest in ASSETS.items()}
+    # Check idempotence only after checking the current mounted bytes/version.
+    if _INSTALLED:
+        observer = sys.modules.get(_OBSERVER_NAME)
+        if observer is None or getattr(observer, '_BASE', None) is None:
+            raise RuntimeError('SGLANG_PROFILER_LAUNCH_OBSERVER_LOST')
+        if not allow_sealed and getattr(observer._BASE, 'SESSION_SEALED', False):
+            raise RuntimeError('SGLANG_PROFILER_SEALED_SESSION_REQUIRES_COMBINED_STARTUP')
+        return
+    privacy = _private_module(_PRIVACY_NAME, 'guard_private_args_base.py', raw['guard_private_args_base.py'])
+    privacy.VERSION = VERSION
+    privacy.SOURCE_SHA256 = dict(PRIVACY_SOURCES)
+
+    class PrivateArgsLoader:
+        def __init__(self, loader, path, name):
+            self.loader, self.path, self.name = loader, path, name
+
+        def create_module(self, spec):
+            return self.loader.create_module(spec)
+
+        def exec_module(self, module):
+            # Execute the exact verified source, never a separately read .pyc.
+            source = verified_bytes(self.path, PRIVACY_SOURCES[self.name])
+            exec(compile(source, str(self.path), 'exec', dont_inherit=True, optimize=0), vars(module))
+            (privacy.protect_server_args if self.name == 'sglang.srt.server_args'
+             else privacy.protect_logging_args)(module)
+
+    privacy._PrivateArgsLoader = PrivateArgsLoader
+    # Installing after engine imports cannot guarantee omission of prior logs.
+    if any(name in sys.modules for name in PRIVACY_SOURCES):
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_TOO_LATE')
+    privacy.install_private_args()
+    observer = _private_module(_OBSERVER_NAME, 'guard_lifecycle_sensor.py', raw['guard_lifecycle_sensor.py'])
+    installed = observer.install(SETTINGS, allow_sealed=True) if allow_sealed else observer.install(SETTINGS)
+    if installed is not True:
+        raise RuntimeError('SGLANG_PROFILER_LAUNCH_OBSERVER_UNAVAILABLE')
+    _INSTALLED = True
+
+
+def launch(argv):
+    # Non-isolated Python preserves PYTHONPATH for multiprocessing spawn/forkserver.
+    # The child sitecustomize independently verifies and installs this bootstrap.
+    if os.environ.get('PYTHONPATH') != str(ROOT):
+        raise RuntimeError('SGLANG_PROFILER_CHILD_BOOTSTRAP_UNAVAILABLE')
+    install()
+    import runpy
+    original = sys.argv
+    try:
+        sys.argv = ['sglang.launch_server', *argv]
+        return runpy.run_module('sglang.launch_server', run_name='__main__', alter_sys=True)
+    finally:
+        sys.argv = original

@@ -61,6 +61,8 @@
 # same instance start (release_boot_check.py; each exact catalog image is pulled on the node first and
 # removed again if it was not resident). Each release has its own root `<run>-rN`; only their
 # `export/` folders are fetched (export-rN.tar.gz). Not a comparison, not a registration.
+# --release-variant campaign|stream (with --release only; default campaign): the lifecycle profile each
+# release boots with, its campaign composite or its stream variant (catalog releases only).
 #
 # --pair BASE,CANDIDATE (campaign only; 2026-12-06 user decision "1"): the campaign over a non-MVP pair of
 # exact catalog releases (e.g. 0.32.0,0.33.0) instead of the MVP table pair. Each release image comes from
@@ -70,7 +72,7 @@ set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false mode=campaign release="" pair=""
+commit="" confirmed="" out="" estimate_only=false mode=campaign release="" variant=campaign pair=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -83,10 +85,13 @@ while [ $# -gt 0 ]; do
         --release) [ "$mode" = campaign ] || { echo "CAMPAIGN_MODE_CONFLICT" >&2; exit 2; }
             [ $# -ge 2 ] || { echo "CAMPAIGN_RELEASE_INVALID: missing value" >&2; exit 2; }
             mode=release; release=$2; shift 2;;
+        --release-variant) [ $# -ge 2 ] && [[ "$2" =~ ^(campaign|stream)$ ]] || { echo "CAMPAIGN_RELEASE_VARIANT_INVALID" >&2; exit 2; }
+            variant=$2; shift 2;;
         --pair) [ $# -ge 2 ] || { echo "CAMPAIGN_PAIR_INVALID: missing value" >&2; exit 2; }; pair=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
+[ "$variant" = campaign ] || [ "$mode" = release ] || { echo "CAMPAIGN_RELEASE_VARIANT_WITHOUT_RELEASE" >&2; exit 2; }
 if [ -n "$pair" ]; then
     [ "$mode" = campaign ] || { echo "CAMPAIGN_PAIR_WITHOUT_CAMPAIGN" >&2; exit 2; }
     [[ "$pair" =~ ^[0-9]+\.[0-9]+\.[0-9]+,[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${pair%,*}" != "${pair#*,}" ] \
@@ -558,11 +563,11 @@ start_status=1
 for attempt in 1 2 3; do
     start_status=0
     "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
-        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:-${pair:--}}" "$images" \
+        "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:-${pair:--}}" "$images" "$variant" \
         >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
 set -euo pipefail
 umask 077
-stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9 releases=${10} images=${11}
+stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9 releases=${10} images=${11} variant=${12}
 # Idempotent: a start retried after a dropped connection never starts a second workload.
 if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] \
         || systemctl is-active --quiet "$unit" \
@@ -581,7 +586,7 @@ if [ "$mode" = release ]; then
 # root `<run>-rN`, its own 60m limit and session deadline. One SIGTERM stops the current check (its own
 # namespace cleanup) and starts no further release.
 set -u
-stage=$1 campaign=$2 model=$3 releases=$4 images=$5
+stage=$1 campaign=$2 model=$3 releases=$4 images=$5 variant=$6
 IFS=, read -r -a versions <<<"$releases"
 IFS=, read -r -a refs <<<"$images"
 if [ "${#versions[@]}" -eq 0 ] || [ "${#versions[@]}" -ne "${#refs[@]}" ]; then
@@ -624,7 +629,7 @@ for index in "${!versions[@]}"; do
     rc=0
     run_child env BYUL_SESSION_DEADLINE="$(date -u -d '+70 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
         timeout --signal=TERM --kill-after=210s 60m "$stage/tree/update/.venv/bin/python" -B \
-        "$stage/tree/.github/scripts/gpu63/release_boot_check.py" --version "$version" --root "/srv/byul-a/$root" \
+        "$stage/tree/.github/scripts/gpu63/release_boot_check.py" --version "$version" --variant "$variant" --root "/srv/byul-a/$root" \
         --kubeconfig /etc/kubernetes/admin.conf --reference "$stage/model-reference.json" --model-root "$model" || rc=$?
     echo "RELEASE_CHECK_EXIT $version $rc"
     [ "$rc" -eq 0 ] || status=$rc
@@ -634,7 +639,7 @@ for index in "${!versions[@]}"; do
 done
 exit "$status"
 RELEASE
-    workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images")
+    workload=(/bin/bash "$stage/release.sh" "$stage" "$campaign" "$model" "$releases" "$images" "$variant")
 elif [ "$releases" != - ]; then
     cat >"$stage/pair.sh" <<'PAIR'
 # A campaign over a non-MVP catalog pair (root, inside the transient unit; 2026-12-06 user decision).

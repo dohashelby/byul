@@ -1,0 +1,43 @@
+{
+  "schema": "guard-sglang-field-preparation-source-candidates/1",
+  "releases": [
+    {
+      "version": "0.5.22",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979",
+          "size": 110718
+        },
+        "sglang/srt/entrypoints/openai/serving_tokenize.py": {
+          "sha256": "7ef745d2d1ba1bee722a3ddc3ec0feb700a6e0aef40645ad67b7d04876e921f2",
+          "size": 7705
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "sha256": "765061a9ed7190b6318592721aa44a4b1d4258feaa321b4ed1c0bb239362e87e",
+          "size": 83613
+        }
+      }
+    },
+    {
+      "version": "0.5.23",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "source_status": "TAG_SOURCE_CANDIDATE",
+      "sources": {
+        "sglang/srt/entrypoints/http_server.py": {
+          "sha256": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e",
+          "size": 119569
+        },
+        "sglang/srt/entrypoints/openai/serving_tokenize.py": {
+          "sha256": "485b4b0e5226cbc42641487bc70cf29245c13f0066047b3d67cf8a8eb4e94f80",
+          "size": 8423
+        },
+        "sglang/srt/entrypoints/openai/protocol.py": {
+          "sha256": "7e21d4825126d3bc93b7eaba82507263d001761fac226ccb1d1617b5f72b8235",
+          "size": 89549
+        }
+      }
+    }
+  ]
+}

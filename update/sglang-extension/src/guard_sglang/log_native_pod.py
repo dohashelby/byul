@@ -19,6 +19,11 @@ from .native_pod_collection import _PodReaders
 from .obs11_notices import _read_regular
 
 
+def _selected_policy(policy):
+    values = getattr(policy, "values", None)
+    return values.get("OBS-09") if type(values) is dict else None
+
+
 def replay_selected_log_original(store, plan_ref, side, directory, *, attempt_id, target_sha256,
                                  binding_sha256, manifest_sha256):
     """Recheck the protected native recording from its exact selected archive."""
@@ -109,7 +114,8 @@ def replay_selected_log_original(store, plan_ref, side, directory, *, attempt_id
             or type(report["cleanup_errors"]) is not list):
         raise ValueError("SGLANG_OBS09_NATIVE_REPLAY_ENVELOPE_CHANGED")
     return {**_project(envelope, log=log, assess=partial(_assess, log=log, binding=binding_sha256),
-                       expected=expected), "native_original_manifest_sha256": manifest_sha256}
+                       expected=expected, policy_values=_selected_policy(policy)),
+        "native_original_manifest_sha256": manifest_sha256}
 
 
 def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, duration=120, runner=None,
@@ -149,7 +155,8 @@ def collect_selected_log(store, plan_ref, side, target, receipt, *, limits, dura
         "frame": {"action": "read", "reader_source": log["reader_source"],
                   "reader_source_sha256": log["reader_source_sha256"]},
         "preflight": assess,
-        "project": partial(_project, log=log, assess=assess, expected=expected),
+        "project": partial(_project, log=log, assess=assess, expected=expected,
+                           policy_values=_selected_policy(policy)),
     }
     readers = _LogReaders(transport, recipe, target, log["verify_launch"])
     result = collect_native_session(recipe, limits=limits, inspect_binding=readers.binding,
@@ -223,7 +230,9 @@ def _assess(source, assets, binding_sha256, *, log, binding):
     return {"may_read_recordings": not gaps, "gaps": gaps}
 
 
-def _project(envelope, *, log, assess, expected):
+def _project(envelope, *, log, assess, expected, policy_values=None):
+    from .obs09_profile import profile_policy
+
     gaps = []
     for phase in ("before", "after"):
         check = assess(envelope[f"source_{phase}"], envelope[f"assets_{phase}"],
@@ -242,9 +251,21 @@ def _project(envelope, *, log, assess, expected):
             gaps.append("log_current_process_context_unverified")
     except (KeyError, TypeError, ValueError):
         gaps.append("log_sealed_recording_unverified")
+    profile = profile_policy(policy_values)
+    recordings = projection.get("recordings") if type(projection) is dict else None
+    items = sum(len(row.get("summary", {}).get("returned_json_calls", []))
+                for row in recordings or () if type(row) is dict)
+    request_join = {
+        "schema": "guard-sglang-obs09-same-request-join/1", "collector_item_count": items,
+        "original_stdout_bound": False, "display_bound": False,
+        "same_request_original_log_collector_item_display_join_verified": False,
+        "required_inputs": ["actual stdout bytes for the same logged request",
+            "actual display artifact for the same request",
+            "approved request-ID field and trusted-field policy authority"]}
     return {
         "schema": "guard-sglang-obs09-bound-native-projection/1", "scope": dict(expected),
         "native_logger_projection": projection, "native_collection_usable": not gaps,
+        "obs09_policy": profile, "same_request_join": request_join,
         "gaps": sorted(set(gaps)), "independent_cri_collector_display_verified": False,
         "producer_authenticated": False, "whole_scope_complete": False,
     }

@@ -24,7 +24,7 @@ def fingerprint(text):
     return sha256_hex(text.encode())
 
 
-def bundle(path, version, damage=None, scope_overrides=None):
+def bundle(path, version, damage=None, scope_overrides=None, request=False):
     scope = {key + "_sha256": fingerprint(key) for key in
              ("plan", "policy", "environment", "target", "generation", "capture_window")}
     scope.update(side={"0.5.22": "baseline", "0.5.23": "candidate"}[version],
@@ -35,7 +35,13 @@ def bundle(path, version, damage=None, scope_overrides=None):
                "frame_sha256": fingerprint("frame/" + case),
                "trusted_metadata_sha256": fingerprint("trusted/" + case),
                "physical_lines": 1, "terminated": True} for case in CASES]
+    if request:
+        for row in common:
+            row["request_sha256"] = fingerprint("request/" + row["case"])
     trials = [{"case": row["case"], "reached": True, "event_hmac_sha256": row["event_hmac_sha256"]} for row in common]
+    if request:
+        for trial, row in zip(trials, common):
+            trial.update(request_sha256=row["request_sha256"], request_id_trust="untrusted_correlation")
     if damage == "not-reached":
         trials[0].update(reached=False, event_hmac_sha256=None)
     if damage == "unknown-reach":
@@ -60,6 +66,10 @@ def bundle(path, version, damage=None, scope_overrides=None):
             rows[0]["physical_lines"] = 2
         elif stage == "pre_cri" and damage == "trust-metadata":
             rows[0]["trusted_metadata_sha256"] = fingerprint("changed metadata")
+        if request and stage == "cri" and damage == "request-mismatch":
+            rows[0]["request_sha256"] = fingerprint("another request")
+        elif request and stage == "cri" and damage == "request-partial":
+            rows[0].pop("request_sha256")
         if stage == "display":
             for row in rows:
                 row.update(display_roundtrip=True, display_artifact_sha256=display["sha256"])
@@ -85,6 +95,71 @@ def test_cli_replays_explicitly_saved_cases_with_no_live_claim(tmp_path, version
     assert all(row["assessment"] == "correspondence_verified" for row in receipt["cases"])
     assert not receipt["source_runtime_authenticated"] and not receipt["trusted_identity_verified"]
     assert not receipt["whole_scope_complete"] and not receipt["new_live_observation"]
+
+
+def test_same_request_hash_binding_across_saved_stages_is_metadata_only(tmp_path):
+    manifest = bundle(tmp_path, "0.5.23", request=True)
+    result = review_chain(tmp_path / manifest["path"], manifest["sha256"])
+    assert result["same_request_original_log_collector_display_join_verified"]
+    assert all(row["assessment"] == "correspondence_verified" for row in result["cases"])
+    assert all(row["request_binding"]["trial_stage_request_bound"] for row in result["cases"])
+    assert not result["request_identity_verified"]
+    assert not result["approved_collector_display_profile_verified"]
+    assert result["policy"]["policy_supplied"] is False
+    assert result["policy"]["gaps"] == ["obs09_policy_values_missing"]
+
+
+def test_absent_or_mismatched_request_binding_stays_explicit(tmp_path):
+    absent_root = tmp_path / "absent"
+    absent_root.mkdir()
+    absent_manifest = bundle(absent_root, "0.5.22")
+    absent = review_chain(absent_root / absent_manifest["path"], absent_manifest["sha256"])
+    assert not absent["same_request_original_log_collector_display_join_verified"]
+    assert {"trial_request_sha256_missing", "stage_request_sha256_missing"} <= set(
+        absent["cases"][0]["request_binding"]["gaps"])
+    root = tmp_path / "mismatch"
+    root.mkdir()
+    manifest = bundle(root, "0.5.23", "request-mismatch", request=True)
+    changed = review_chain(root / manifest["path"], manifest["sha256"])
+    first = changed["cases"][0]
+    assert "trial_stage_request_sha256_mismatch" in first["request_binding"]["gaps"]
+    assert not first["same_request_original_log_collector_display_join_verified"]
+    assert not changed["same_request_original_log_collector_display_join_verified"]
+    partial_root = tmp_path / "partial"
+    partial_root.mkdir()
+    partial = bundle(partial_root, "0.5.23", "request-partial", request=True)
+    missing_stage = review_chain(partial_root / partial["path"], partial["sha256"])
+    assert "stage_request_sha256_missing" in missing_stage["cases"][0]["request_binding"]["gaps"]
+    assert not missing_stage["cases"][0]["same_request_original_log_collector_display_join_verified"]
+
+
+def test_declared_reference_profile_is_not_an_enterprise_approval(tmp_path):
+    from guard_sglang.obs09_chain import review_selected_chain
+
+    pack = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE")
+    rule = policy(pack.ref(), scope={"include": ["OBS-09"]}, values={"OBS-09": {
+        "collector_profile": "guard-vllm-native-info-v1",
+        "required_trusted_fields": ["process", "level", "source"],
+        "client_request_id_trust": "untrusted_correlation",
+    }})
+    baseline = environment(id="ENV-BASELINE", engine={"name": "sglang", "version": "0.5.22"})
+    candidate = environment(id="ENV-CANDIDATE", engine={"name": "sglang", "version": "0.5.23"})
+    plan = select(pack, [baseline, candidate], rule, mode=Mode.update)
+    store = Store(tmp_path / "store")
+    put_pack(store, pack.path)
+    store.put_many([baseline, candidate, rule, plan])
+    manifest = bundle(tmp_path, "0.5.23", request=True, scope_overrides={
+        "plan_sha256": plan.ref().sha256, "policy_sha256": rule.ref().sha256,
+        "environment_sha256": candidate.ref().sha256,
+    })
+    result = review_selected_chain(store, plan.ref(), "candidate", "ATTEMPT-EXAMPLE-LOGS",
+                                   fingerprint("target"), tmp_path / manifest["path"], manifest["sha256"])
+    assert result["policy"]["approved_reference_profile"]
+    assert result["policy"]["request_id_policy_accepted"]
+    assert not result["policy"]["enterprise_profile_authority_verified"]
+    assert not result["policy"]["request_id_trusted_as_identity"]
+    assert result["same_request_original_log_collector_display_join_verified"]
+    assert not result["request_identity_verified"]
 
 
 @pytest.mark.parametrize("version,side", [("0.5.22", "baseline"), ("0.5.23", "candidate")])
@@ -171,6 +246,8 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
                 "native_original_manifest_sha256": scope["manifest_sha256"],
                 "native_collection_usable": side == "candidate",
                 "gaps": ["log_transport_incomplete"] if side == "baseline" else [],
+                "obs09_policy": {"approved_reference_profile": False, "policy_supplied": True},
+                "same_request_join": {"same_request_original_log_collector_item_display_join_verified": False},
             }
 
         monkeypatch.setattr(log_native_pod, "replay_selected_log_original", replay)
@@ -193,6 +270,9 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
         review = review_evidence(Store.read_only(store.root), item.ref())
         assert review["source_projection_sha256"] == item.artifacts[0].sha256
         assert review["archive"]["sealed_plan_selection_matched"]
+        assert not review["archive"]["approved_collector_display_profile_verified"]
+        assert not review["archive"]["same_request_original_log_collector_display_join_verified"]
+        assert not review["archive"]["policy"]["approved_reference_profile"]
         native = review["archive"].get("native_original")
         if include_native:
             assert native == {
@@ -200,6 +280,9 @@ def test_publish_archive_seals_paired_evidence_and_guard_results_without_live_qu
                 "binding_sha256": fingerprint(f"{item.side.value}/binding"),
                 "native_collection_usable": item.side.value == "candidate",
                 "gaps": ["log_transport_incomplete"] if item.side.value == "baseline" else [],
+                "obs09_policy": {"approved_reference_profile": False, "policy_supplied": True},
+                "same_request_join": {
+                    "same_request_original_log_collector_item_display_join_verified": False},
                 "same_event_correlation_verified": False,
                 "producer_authenticated": False,
             }

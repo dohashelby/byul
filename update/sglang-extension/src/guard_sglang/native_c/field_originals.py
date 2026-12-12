@@ -68,14 +68,25 @@ def _reader_for_report(store,report,plan,reference):
     return evidence
 
 
+def report_side_projection(report, result, evidence):
+    from guard.core.report import _side
+
+    # A stored report declares its own projection version. In the older
+    # report model, the security version is the only mode indicator.
+    mode = getattr(report, "verdict_version", None)
+    if mode is not None:
+        return _side(result, evidence, verdict_mode=mode)
+    return _side(result, evidence, binary_security=report.security_verdict_version is not None)
+
+
 def _result_for_report(report,result_rows,evidence):
     results=[result for result in result_rows if result.evidence==evidence.ref()]
     if len(results)!=1:raise ValueError('C_BOUND_FIELD_REPORT_RESULT_NOT_UNIQUE')
     result=results[0]
     row=next((r for r in report.by_check if r.check_id==evidence.check_id),None)
     shown=getattr(row,evidence.side.value,None) if row is not None else None
-    from guard.core.report import _side
-    if result.as_of!=report.as_of or shown!=_side(result,evidence):raise ValueError('C_BOUND_FIELD_REPORT_PROJECTION_CHANGED')
+    if result.as_of!=report.as_of or shown!=report_side_projection(report,result,evidence):
+        raise ValueError('C_BOUND_FIELD_REPORT_PROJECTION_CHANGED')
     return result
 
 

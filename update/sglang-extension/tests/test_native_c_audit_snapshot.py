@@ -69,7 +69,8 @@ def graph(tmp_path, version, state):
     env = environment(engine={'name': 'sglang', 'version': version}, model={'id': MODEL_ID, 'revision': MODEL_REVISION},
         runtime={'gpu_count': 1, 'gpu_model': 'L4', 'tp_size': 1, 'pp_size': 1, 'dp_size': 1})
     pack = load_pack(ROOT / 'packs/PACK-BASELINE')
-    assert pack.ref().sha256 == 'f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd'
+    from guard_sglang.catalog import validate_pack_scope
+    validate_pack_scope(pack)
     pol = policy(pack.ref(), scope={'include': ['OBS-01']}, values={'OBS-01': {
         'observation_required_events': ['ACCESS_ALLOWED', 'ACCESS_DENIED'],
         'observation_required_fields': ['actor_sha256', 'target_sha256', 'policy_sha256'], 'observation_max_delay_ms': 2000}})

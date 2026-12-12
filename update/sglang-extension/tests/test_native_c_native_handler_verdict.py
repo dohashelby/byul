@@ -57,8 +57,8 @@ def test_original_typed_judge_consumes_native_source_and_keeps_existing_violatio
     evd=Evidence(id='EVD-EXAMPLE-native-handler-rule',created_at=T0,data_origin=DataOrigin.EXAMPLE,plan=plan.ref(),check_id='REQ-03',
         side='single',environment=env.ref(),execution={'status':'COMPLETED','attempt_id':'EXAMPLE-native-rule'},normal_control={'attempted':True,'succeeded':True},
         challenges=[{'step':s,'attempted':True} for s in check.challenge_steps],observations=obs,artifacts=[]).seal();store.put(evd)
-    result,=judge_plan(store,pack,plan,as_of=T0,attempt_id='EXAMPLE-native-rule')
-    report=build_report(store,pack,plan,as_of=T0,attempt_id='EXAMPLE-native-rule');store.put(report)
+    result,=judge_plan(store,pack,plan,as_of=T0,attempt_id='EXAMPLE-native-rule',binary_security=True)
+    report=build_report(store,pack,plan,as_of=T0,attempt_id='EXAMPLE-native-rule',binary_security=True);store.put(report)
     shown=next(r for r in report.by_check if r.check_id=='REQ-03')
     assert shown.single.result==result.ref() and result.evidence==evd.ref()
     assert result.verdicts.functional.value==('PASS' if state=='normal' else 'UNKNOWN')

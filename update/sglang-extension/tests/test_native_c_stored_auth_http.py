@@ -119,7 +119,8 @@ def test_store_profile_rejects_unselected_owner_object_window_or_path(version, f
 def test_stored_read_auth_companion_reaches_original_Guard_graph_without_overwriting_store_facts(tmp_path, version, state):
     env, old_policy, native, prepared, native_raw, http_raw, client, args = data(version)
     pack = load_pack(ROOT / 'packs/PACK-BASELINE')
-    assert pack.ref().sha256 == 'f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd'
+    from guard_sglang.catalog import validate_pack_scope
+    validate_pack_scope(pack)
     pol = policy(pack.ref(), scope={'include': ['REQ-06']}, values=old_policy.values)
     plan = select(pack, [env], pol); attempt = 'EXAMPLE-stored-auth-companion'
     args.update(policy=pol, plan_sha256=plan.ref().sha256, attempt_sha256=sha256_hex(attempt.encode()))

@@ -4,7 +4,19 @@ import hashlib,json
 def canonical_json(value):return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode('utf-8')
 def sha256_hex(raw):return hashlib.sha256(raw).hexdigest()
 
+RUNTIME_MODULE_ORDER = (
+    "serving_runtime.gateway.auth",
+    "serving_runtime.gateway.request_flow",
+    "serving_runtime.gateway.http_handler",
+    "serving_runtime.gateway.validator",
+)
+
+
 def materialize(scope,session,base,monitor_raw,runtime_source):
+    # Keep the original bootstrap bytes when sorted JSON is read back.
+    if set(runtime_source) != set(RUNTIME_MODULE_ORDER):
+        raise ValueError("C_GATEWAY_AUTH_REVIEWED_SOURCE_COMBINATION_REQUIRED")
+    runtime_source = {name: runtime_source[name] for name in RUNTIME_MODULE_ORDER}
     directory='/guard-lifecycle/data/'+session
     assets={'gateway-auth-base.py':base,'gateway-auth-monitor.py':monitor_raw,
         'gateway-auth-scope.json':canonical_json(scope),

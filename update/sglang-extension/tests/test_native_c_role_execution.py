@@ -55,8 +55,8 @@ def test_original_full_collector_preserves_EXAMPLE_and_typed_EVD_RES_RPT(version
     evd=Evidence(id='EVD-EXAMPLE-role-route',created_at=T0,data_origin=draft.data_origin,plan=plan.ref(),check_id=check.id,
         side='single',environment=env.ref(),execution={'status':draft.status},normal_control=draft.normal_control,
         challenges=draft.challenges,observations=draft.observations,artifacts=artifacts).seal();store.put(evd)
-    result,=judge_plan(store,pack,plan,as_of=T0)
-    report=build_report(store,pack,plan,as_of=T0);store.put(report)
+    result,=judge_plan(store,pack,plan,as_of=T0,binary_security=True)
+    report=build_report(store,pack,plan,as_of=T0,binary_security=True);store.put(report)
     assert result.evidence==evd.ref() and plan.ref() in report.inputs_manifest
     # This is a deterministic EXAMPLE rule/pipeline contract, never a field PASS.
     assert result.verdicts.security.value=='PASS' and result.verdicts.functional.value=='PASS'

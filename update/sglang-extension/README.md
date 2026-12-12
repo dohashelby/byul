@@ -2,7 +2,7 @@
 
 Install the core from `update/` and this separately selectable package from `update/sglang-extension/`. The package registers only the SGLang provider. Loading it requires the base Guard package and does not import SGLang, PyTorch or CUDA.
 
-The Environment S inventory keeps 44 checks for each of SGLang 0.5.22 and 0.5.23. It pins the existing rev 39 pack. Use `guard-sglang inspect --pack PACK --out INVENTORY` to see availability per check and version.
+The Environment S inventory keeps 44 checks for each of SGLang 0.5.22 and 0.5.23. It accepts the exact PACK-BASELINE revisions 39 and 41. Retained runs keep their original pack reference. Use `guard-sglang inspect --pack PACK --out INVENTORY` to see availability per check and version.
 
 Before the Seoul REQ-08 run, use `tools/check_req08_target_feed.py --collector FILE --collector-sha256 HASH --output NEW_PRIVATE_DIR` with the installed Runtime on `PYTHONPATH` and the existing read-only observer kubeconfig. The check requires two fresh API observations and retains their originals in separate files. An empty engine Pod list can pass this preflight while the deployment is scaled down. The live Gateway still requires a fresh snapshot of the selected Ready engine after Gateway startup.
 

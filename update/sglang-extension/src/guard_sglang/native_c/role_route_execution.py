@@ -14,13 +14,21 @@ PROFILE='sglang-owned-upstream-role-route/1'
 UPSTREAM_SOURCE={'guard.executors.kubernetes_routes': 'fed82f42fa36ec47fd5621529e68021b7814b6b3cdfd93c264150b266eed196a', 'guard.runtime.kubernetes_routes': '4ee60f0214409fda0b1c9accd956ce1499cdb320f0442e57b1def1cc3b5a28ba', 'guard.executors.role_route': 'c7b9d5e42931f9ca70d8e991d02aa2869a3c92edefc29c97ef1507c9c8c18d59', 'guard.executors.http_common': '380050bdee6d8729f36024bad7882886a5eaa5289badbb1d7ecb3c38351f2009', 'guard.runtime.kubernetes_http': 'adc2be3b3fc44337571b528985076ccbe2148a6dadcc86b6d9d09710dc1af0e3', 'guard.runtime.kubernetes_binding': '022e754eb252210ca1ae7dbc54575ef6d7755106876c0d48bfa74923d134f4f0', 'guard.executors.route_fixture': 'cc829a7629cc170ed36378b7c755cca02c10b6bd5b5d6ba3c903727abe8f53d7', 'guard.executors.http_probe': '83e8ea3cf4e18d23af9eadfebf3ad0fea9f858ce38ee416bb7c99f460786ce9e'}
 
 
-def upstream_role_executor():
-    modules={}
-    for name,expected in UPSTREAM_SOURCE.items():
-        module=import_module(name)
-        if sha256_hex(Path(module.__file__).read_bytes())!=expected:raise ValueError('C_ROLE_UPSTREAM_SOURCE_CHANGED')
-        modules[name]=module
-    return modules['guard.executors.kubernetes_routes'].KubernetesRoleRouteExecutor
+MAIN_UPSTREAM_SOURCE = {
+    **UPSTREAM_SOURCE,
+    "guard.executors.kubernetes_routes": "6349e62d161c318b72361889fdd4f58a63a68102a169f0a77ff7588533862769",
+    "guard.executors.http_common": "ad136c96cd171673436ddab4bb6fe11a9237dcd446176e41fd32f68a47da17f2",
+    "guard.runtime.kubernetes_binding": "8284ab9ef20796d04588282f313e7d2d899dd8730c4a641510e099af0f341632",
+}
+
+
+def upstream_role_executor(*, with_sources=False):
+    modules = {name: import_module(name) for name in UPSTREAM_SOURCE}
+    observed = {name: sha256_hex(Path(module.__file__).read_bytes()) for name, module in modules.items()}
+    if observed not in (UPSTREAM_SOURCE, MAIN_UPSTREAM_SOURCE):
+        raise ValueError("C_ROLE_UPSTREAM_SOURCE_CHANGED")
+    cls = modules["guard.executors.kubernetes_routes"].KubernetesRoleRouteExecutor
+    return (cls, observed) if with_sources else cls
 
 
 class OwnedRoleRouteExecutor:
@@ -74,8 +82,9 @@ class OwnedRoleRouteExecutor:
         # known safe probes, normal controls, Pod generations and raw capture.
         draft=executor.run(check,env,values,adapter,workdir)
         draft.data_origin=min(draft.data_origin,DataOrigin.EXAMPLE,key=lambda x:ORIGIN_STRENGTH[x])
+        _, observed = upstream_role_executor(with_sources=True)
         draft.config.update({'sglang_owned_profile':PROFILE,'selected_policy_ref':policy.ref().model_dump(mode='json'),
-            'target_sha256':self.config['target_sha256'],'upstream_source_sha256':dict(UPSTREAM_SOURCE),
+            'target_sha256':self.config['target_sha256'],'upstream_source_sha256':observed,
             'new_identity_authority_issued':False,'native_key_classes_are_user_roles':False,
             'whole_check_verified_by_this_wrapper':False})
         return draft

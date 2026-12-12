@@ -2,6 +2,10 @@
 
 UPSTREAM = "478672ea46ca9cbdeba24a334cad2528a956e07a"
 PACK_SHA256 = "f0b5e643361e6a0ba21fa09ecdd0f385c9b430a342882e480d4b69c1a23e97dd"
+BASELINE_PACK_PINS = {
+    39: PACK_SHA256,
+    41: "e10944da59b70c5b2e92e7484597633ce40b0f394e02454f63c1f97ec54cc68e",
+}
 RELEASES = {"baseline": "0.5.22", "candidate": "0.5.23"}
 CHECKS = (
     "LIF-01", "LIF-03", "LIF-04", "LIF-07", "LIF-10", "LIF-12", "LIF-14",
@@ -24,7 +28,9 @@ SAVED_USAGE_IMPL = "sglang-saved-usage-metadata-v1"
 
 
 def validate_pack_scope(pack):
-    if pack.ref().sha256 != PACK_SHA256 or not set(CHECKS) <= {check.id for check in pack.active_checks()}:
+    ref = pack.ref()
+    if (ref.id != "PACK-BASELINE" or BASELINE_PACK_PINS.get(ref.revision) != ref.sha256
+            or not set(CHECKS) <= {check.id for check in pack.active_checks()}):
         raise ValueError("SGLANG_ENVIRONMENT_S_PACK_MISMATCH")
 
 

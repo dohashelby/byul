@@ -7,6 +7,7 @@ from guard.models import Kind,sha256_hex,canonical_json
 from guard.runtime.bounded import strict_json
 from guard.store.integrity import verify_attachment
 from .trial_scope import _scope
+from .field_originals import report_side_projection
 from .role_probe import join_role_gateway_auth
 from .gateway_auth_collection import project_gateway_packet
 
@@ -46,8 +47,7 @@ def review_role_report(store,ref):
             raise ValueError('C_ROLE_REPORT_RESULT_EVIDENCE_MISMATCH')
         row=next((r for r in report.by_check if r.check_id=='REQ-03'),None)
         shown=getattr(row,side.value,None) if row is not None else None
-        from guard.core.report import _side
-        if shown is None or shown!=_side(result,evidence):
+        if shown is None or shown!=report_side_projection(report,result,evidence):
             raise ValueError('C_ROLE_REPORT_PROJECTION_MISMATCH')
         env=store.resolve(evidence.environment);_scope(env);store.validate_object(evidence)
         current={'side':side.value,'environment_ref':env.ref().model_dump(mode='json'),'engine_version':env.engine.version,
@@ -179,5 +179,7 @@ def review_role_report(store,ref):
 def recipe_files():
     from pathlib import Path
     from guard.core import report
+    from . import field_originals, field_scope
     from .role_probe_execution import observed_role_route_recipe_files
-    return observed_role_route_recipe_files()|{Path(__file__),Path(report.__file__)}
+    return observed_role_route_recipe_files() | {Path(__file__), Path(report.__file__),
+        Path(field_originals.__file__), Path(field_scope.__file__)}

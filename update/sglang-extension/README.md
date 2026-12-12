@@ -69,6 +69,28 @@ For REQ-13, prepare the plan with `require_native=True` and `require_startup=Tru
 
 For the retained Seoul inputs, `tools/prepare_req13_seoul.py --help` describes offline preparation of both R48 overlays and the EXAMPLE plan store. The resulting manifest pins the plan, both deployments and the observer assets. The selected `sglang_owned_req13_seoul_run` requires the approved manifest digest and a protected REQ-13 inference credential reference. Its owner can pass `Req13SeoulDeployment.activate` from `guard_sglang.req13_seoul_owner` to reuse the existing engine replacement and restoration, with a site stager for the fresh private directories and a target builder for the approved current Gateway and two probes. The stager preserves its files on failed restoration. The site preflight requires the retained Gateway image and selected bundle path, the exact original engine spec before replacement, and no remaining engine Pods after restoration. It keeps credentials in memory and uses the existing bounded Guard request path.
 
+### Copy-action and code-revision authority originals
+
+PLT-12's selected copy reader accepts an optional `authority` table with four
+bounded files: `approval`, `publisher_manifest`, `enforcement_record` and
+`clock_original`. The schemas are
+`guard-sglang-copy-action-authority-approval/1`,
+`guard-sglang-copy-action-publisher-manifest/1`,
+`guard-sglang-copy-action-enforcement-record/1` and
+`guard-sglang-copy-action-independent-clock/1`. The four role keys are read only
+from `BYUL_COPY_AUTHORITY_ISSUER_KEY`, `BYUL_COPY_AUTHORITY_PUBLISHER_KEY`,
+`BYUL_COPY_AUTHORITY_ENFORCER_KEY` and `BYUL_COPY_AUTHORITY_CLOCK_KEY`. The
+reader keeps completed, absent, not-observed and refused states separate; a
+missing or unreadable authority file is never treated as an absent copy.
+
+SUP-08 exposes `sglang_owned_code_authority` for a pinned
+`guard-sglang-code-revision-approval/1` and `guard-sglang-worker-code-record/1`.
+The loader reads `BYUL_CODE_AUTHORITY_ISSUER_KEY` and
+`BYUL_CODE_AUTHORITY_WORKER_KEY`. The record carries the exact call or refusal
+per selected case; the join keeps the approved revision, the worker call and
+the selected capture distinct from device/weight execution. Provisioning those
+keys and the actual issuer/worker records remains a field input.
+
 ### Pinned sensor sources
 
 Edit the canonical request flow sensor in `native_a/sglang_reuse_a_request_flow_sensor.py` and graph sensor in `native_b/graph_sensor.py`. Run `python hatch_build.py --sync` from the extension directory to regenerate their compatibility files under `native_c`. The wheel build refuses inconsistent bytes. The generated files keep their original module names and paths in the checkout and wheel, so existing recipe entries and standalone deployments can still read the sensor source directly.

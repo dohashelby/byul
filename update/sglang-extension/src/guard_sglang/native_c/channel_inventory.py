@@ -64,8 +64,12 @@ def review_channel_inventory(raw,prepared,*,env):
             raise ValueError('C_CHANNEL_SOCKET_METADATA_INVALID')
         seen.add((row['kind'],row['inode']))
         if row['kind']=='unix':
-            if (set(row)!={'kind','inode','fds','socket_type','state','path_sha256'} or not integer(row['socket_type'])
-                    or row['path_sha256'] is not None and not digest(row['path_sha256'])):raise ValueError('C_CHANNEL_SOCKET_METADATA_INVALID')
+            if (set(row)!={'kind','inode','fds','socket_type','socket_kind','state','path_sha256','path_class'}
+                    or not integer(row['socket_type'])
+                    or row['socket_kind'] not in {'stream','dgram','seqpacket','unknown'}
+                    or row['path_sha256'] is not None and not digest(row['path_sha256'])
+                    or row['path_class'] not in {'pathname','abstract','unnamed'}
+                    or (row['path_class']=='unnamed')!=(row['path_sha256'] is None)):raise ValueError('C_CHANNEL_SOCKET_METADATA_INVALID')
         else:
             if set(row)!={'kind','inode','fds','state','local','peer'}:raise ValueError('C_CHANNEL_SOCKET_METADATA_INVALID')
             for key in ('local','peer'):

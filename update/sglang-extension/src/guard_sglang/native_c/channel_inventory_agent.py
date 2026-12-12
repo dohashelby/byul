@@ -66,9 +66,13 @@ def inventory(config,helper):
         if len(parts)<7:raise ValueError('C_CHANNEL_NATIVE_UNIX_ROW_INVALID')
         inode=int(parts[6])
         if inode not in inodes:continue
+        socket_type=int(parts[4],16)
+        path=parts[7] if len(parts)==8 else None
         rows.append({'kind':'unix','inode':inode,'fds':sorted(fd for fd,n in descriptors.items() if n==inode),
-            'socket_type':int(parts[4],16),'state':int(parts[5],16),
-            'path_sha256':sha(parts[7].encode('utf-8',errors='surrogateescape')) if len(parts)==8 else None})
+            'socket_type':socket_type,'socket_kind':{1:'stream',2:'dgram',5:'seqpacket'}.get(socket_type,'unknown'),
+            'state':int(parts[5],16),
+            'path_sha256':sha(path.encode('utf-8',errors='surrogateescape')) if path is not None else None,
+            'path_class':('unnamed' if path is None else 'abstract' if path.startswith('@') else 'pathname')})
     for name,family in [('tcp',4),('tcp6',6)]:
         raw=read('/proc/self/net/'+name);originals[name]=sha(raw);lines=raw.decode('ascii').splitlines()
         if not lines or 'local_address' not in lines[0] or 'inode' not in lines[0]:raise ValueError('C_CHANNEL_NATIVE_TCP_HEADER_REQUIRED')

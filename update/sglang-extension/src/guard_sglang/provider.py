@@ -274,6 +274,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_usage_exporter_selection_recording": (".native_c.usage_selection", "parse_exporter_selection"),
     "sglang_owned_permission_effects_preparation": (".native_c.permission_effects", "prepare_permission_effects"),
     "sglang_owned_permission_effects_review": (".native_c.permission_effects", "review_permission_effects"),
+    "sglang_owned_worker_permission_preparation": (".native_c.worker_permission_binding", "prepare_worker_permission"),
+    "sglang_owned_worker_permission_review": (".native_c.worker_permission_binding", "review_worker_permission"),
+    "sglang_owned_channel_policy_binding": (".native_c.channel_peers", "bind_channel_policy"),
     "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
     "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),
 }

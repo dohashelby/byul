@@ -380,6 +380,30 @@ def test_remaining_lab_checks_stop_before_access_even_with_the_overlay(tmp_path,
     assert lab_target_gap(check, executor, _write(tmp_path, {"lab": True})) is None
 
 
+def test_obs05_local_observation_entry_is_not_the_lab_path(tmp_path):
+    # 2026-12-11 (NOT_RUN 0): OBS-05 under a usage-forbidding policy runs the OBS-04 local observation path on
+    # the stock target. Only the exact `local_observation_only: true` entry under a policy with usage_allowed
+    # exactly false passes; the executor then checks the same and no sink. Otherwise the lab cause stays.
+    cause = f"{LAB_TARGET_REQUIRED}; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV"
+    forbidding = {"usage_allowed": False}
+    for target in ({"lab": False}, stock_target()):
+        section = _write(tmp_path, target)
+        local = {**section, "local_observation_only": True}
+        assert lab_target_gap("OBS-05", "boundary_egress", local, forbidding) is None
+        # An allowing, unset or unreadable policy keeps the lab cause (NOT_RUN, not an executor failure).
+        for policy in ({"usage_allowed": True}, {"usage_allowed": "false"}, {"usage_allowed": 0}, {}, None):
+            assert lab_target_gap("OBS-05", "boundary_egress", local, policy) == cause
+        assert lab_target_gap("OBS-05", "boundary_egress", local) == cause
+        for marker in (False, "true", 1):
+            assert lab_target_gap("OBS-05", "boundary_egress", {**section, "local_observation_only": marker},
+                                  forbidding) == cause
+        assert lab_target_gap("OBS-05", "boundary_egress", section, forbidding) == cause
+    # The marker and the forbidding policy open no other gated check.
+    section = {**_write(tmp_path, {"lab": False}), "local_observation_only": True}
+    assert lab_target_gap("LIF-07", "initialization", section, forbidding) == (
+        LAB_TARGET_REQUIRED + "; LAB_CAUSE_SENSOR_OVERLAY_UNDECLARED")
+
+
 def test_not_run_stops_carry_no_example_origin():
     # A stop before access (OBS-05, REQ-08, an undeclared overlay): its NOT_RUN record is at most DECLARED, so official holds.
     from guard.core.run import _not_run_origin
@@ -407,3 +431,51 @@ def test_overlay_reads_stay_declared_never_measured(monkeypatch, module, name):
     ctx = SimpleNamespace(env=SimpleNamespace(data_origin=DataOrigin.MEASURED), target={"lab": False},
                           _termination_gap=False, _termination_cleanup=[], _model_gap=False, _model_cleanup=[])
     assert executor._finish(ctx).data_origin == DataOrigin.DECLARED
+
+
+WORKER_NAMES = OVERLAY_NAMES + ("worker-security", "worker-security-data", "security-sentinel-denied")
+
+
+def _worker_overlay():
+    mounts, volumes = overlay_rows(WORKER_NAMES)
+    target = stock_target(guard_sensor_mounts={"schema": execution_scope.SENSOR_MOUNTS_SCHEMA,
+                                               "mounts": mounts, "volumes": volumes})
+    pod = stock_pod()
+    container = pod["spec"]["containers"][0]
+    container["env"] += [{"name": name, "value": value} for name, value in OVERLAY_ENV.items()]
+    container["volumeMounts"] += [{k: v for k, v in row.items() if not (k == "readOnly" and v is False)}
+                                  for row in mounts]
+    pod["spec"]["volumes"] += volumes
+    return target, pod
+
+
+def test_worker_probe_part_is_declared_only_by_all_of_its_mounts():
+    parts = frozenset({"worker_security"})
+    assert sensor_chain.PART_MOUNTS["worker_security"] <= set(sensor_chain.OVERLAY_MOUNTS)
+    assert "worker_security" in sensor_chain.MOUNT_DECLARED_PARTS
+    assert sensor_chain.OVERLAY_MOUNTS["worker-security-data"] == ("/guard-worker-security/data", False)
+    assert sensor_chain.OVERLAY_MOUNTS["security-sentinel-denied"] == ("/guard-security-denied", True)
+    # The worker probe mounts change neither the import path nor the env-visible parts.
+    assert "worker_security" not in sensor_chain.IMPORT_ROOTS and "worker_security" not in sensor_chain.ROOTS
+    target, pod = _worker_overlay()
+    subject.declaration(target, parts)
+    value = subject.qualify(target, pod, "engine", parts=parts)
+    assert set(value["excluded_mounts"]) == set(WORKER_NAMES)
+    transport, _ = _transport(pod)
+    summary = {"diagnostic_codes": []}
+    assert subject.for_reader(target, transport, summary, parts=parts) == value
+    assert subject.recheck(value, target, transport, summary, parts=parts) and summary["diagnostic_codes"] == []
+    # The lifecycle-only declaration does not declare the worker probe.
+    with pytest.raises(subject.SensorOverlayTargetError) as error:
+        subject.declaration(stock_target(), parts)
+    assert error.value.codes == ["SENSOR_OVERLAY_PART_UNDECLARED"]
+    summary = {"diagnostic_codes": []}
+    assert subject.for_reader(stock_target(), _transport(overlay_pod())[0], summary, parts=parts) is None
+    assert summary["diagnostic_codes"] == [subject.UNQUALIFIED]
+    # One missing mount of the part is not a declaration of it.
+    mounts, volumes = overlay_rows(WORKER_NAMES[:-1])
+    partial = stock_target(guard_sensor_mounts={"schema": execution_scope.SENSOR_MOUNTS_SCHEMA,
+                                                "mounts": mounts, "volumes": volumes})
+    with pytest.raises(subject.SensorOverlayTargetError) as error:
+        subject.declaration(partial, parts)
+    assert error.value.codes == ["SENSOR_OVERLAY_PART_UNDECLARED"]

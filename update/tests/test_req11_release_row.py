@@ -319,7 +319,9 @@ def test_row_does_not_extend_to_other_images_or_versions(image, version):
 
 def test_row_serves_only_its_own_contract_name_and_adapter_answers_win():
     adapter = VllmAdapter()
-    assert engine_provider.evidence_contract(adapter, "native_log_contract", SIDE_BARE, "0.30.0") is None
+    # The OBS-09 0.30.0 row comes from its own reviewed rows (vllm_native_log_rows), never from these.
+    assert rows_module.reviewed_contract("native_log_contract", SIDE_BARE, "0.30.0") is None
+    assert "review_record" not in engine_provider.evidence_contract(adapter, "native_log_contract", SIDE_BARE, "0.30.0")
     assert rows_module.reviewed_contract("request_binding_contract", SIDE_BARE) is None
     reviewed = engine_provider.evidence_contract(adapter, "request_binding_contract", REQUEST_BINDING_GPU_IMAGE, "0.31.0")
     assert reviewed == adapter.request_binding_contract(REQUEST_BINDING_GPU_IMAGE, "0.31.0")

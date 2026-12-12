@@ -78,8 +78,12 @@ def decision(analysis):
 
 
 def project_native(capture, trials, before, after, *, initial_gaps=(), max_events=128,
-                   analysis=None, request_logger_line=DEFAULT_REQUEST_LOGGER_LINE):
-    """Keep exact-match/equality predicates, not native message or ID values."""
+                   analysis=None, request_logger_line=DEFAULT_REQUEST_LOGGER_LINE, wrapped_access_process=None):
+    """Keep exact-match/equality predicates, not native message or ID values.
+
+    `wrapped_access_process` (a reviewed stream-wrapper profile) applies to the source parse only; the
+    persisted transcript holds eligible native events alone, so its replay needs no profile.
+    """
     converted = []
     for trial in trials:
         case = trial["case"]
@@ -100,7 +104,8 @@ def project_native(capture, trials, before, after, *, initial_gaps=(), max_event
     source, source_gaps = {}, set()
     for stream, key in (("stdout", "text"), ("stderr", "stderr_text")):
         text = capture.get(key, "") if stream == "stdout" or capture.get("returncode") == 0 else ""
-        parsed = parse_native_info(text, markers=tuple(row["request_id"] for row in trials), max_events=max_events)
+        parsed = parse_native_info(text, markers=tuple(row["request_id"] for row in trials), max_events=max_events,
+                                   wrapped_access_process=wrapped_access_process)
         source_gaps.update(parsed["gaps"])
         raw, lines, refs = text.encode("utf-8"), [], []
         for event in parsed["events"]:
@@ -145,7 +150,8 @@ def project_native(capture, trials, before, after, *, initial_gaps=(), max_event
     replay = analyze_integrity_capture(result, converted, first, last,
         initial_gaps=replay_gaps, max_events=max_events, request_logger_line=request_logger_line)
     original = analysis or analyze_integrity_capture(capture, trials, before, after,
-        initial_gaps=initial_gaps, max_events=max_events, request_logger_line=request_logger_line)
+        initial_gaps=initial_gaps, max_events=max_events, request_logger_line=request_logger_line,
+        wrapped_access_process=wrapped_access_process)
     _require(decision(replay) == decision(original))
     return {"schema": SCHEMA, "projection_profile": PROFILE, "capture": result, "trials": converted,
             "source_summary": source, "source_identity_before": first, "source_identity_after": last,

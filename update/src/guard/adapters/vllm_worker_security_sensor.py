@@ -1,4 +1,4 @@
-"""Owned .30 worker access probes after an exact Worker.load_model return.
+"""Owned worker access probes after an exact, source-pinned Worker.load_model return.
 
 Exported standalone. No engine import, verdict, secret read, signal or cleanup
 outside this observer's exclusively created sentinel and recording files.
@@ -22,11 +22,16 @@ import types
 PROFILE='vllm-owned-worker-security/1'
 SCHEMA='guard-owned-worker-security/1'
 MODULE='vllm.v1.worker.gpu_worker'
-SOURCE_SHA256='6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347'
+# Installed gpu_worker.py bytes per reviewed engine release (version data, one observer code).
+# The collector pairs each pin with its reviewed load_model body code; a release whose body code
+# is not reviewed yet (0.31.0: no fixture bytes here) fails closed there.
+SOURCES={'0.30.0':'6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347',
+    '0.31.0':'43bd01925cd84f7d8a1d4a2ec30e289014a485fe4492a5343cbc893e8ed2f518'}
+SOURCE_SHA256S=frozenset(SOURCES.values())
 SETTINGS_SHA256=None
 ROOT='/guard-worker-security'
 SENTINELS=frozenset({'/guard-security-denied','/guard-security-allowed'})
-PERMISSION_PATHS=frozenset({'/','/models','/guard-assets','/guard-cache','/tmp','/dev/shm',
+PERMISSION_PATHS=frozenset({'/','/models','/cache','/guard-assets','/guard-cache','/tmp','/dev/shm',
     '/guard-worker-security','/guard-worker-security/data','/guard-security-denied',
     '/guard-security-allowed','/guard-security-candidate'})
 _FINDER=None
@@ -238,7 +243,7 @@ def invalidate(worker,cfg):
     finally:os.close(directory)
 
 
-def probe(worker,owner,cfg,body_digest):
+def probe(worker,owner,cfg,body_digest,source_sha256):
     if type(worker) is not owner:raise ValueError('WORKER_SECURITY_OWNER_CHANGED')
     attrs=object.__getattribute__(worker,'__dict__');rank=attrs.get('rank')
     parallel=object.__getattribute__(attrs['parallel_config'],'__dict__')
@@ -257,7 +262,7 @@ def probe(worker,owner,cfg,body_digest):
     observed_mounts=mount_rows();devices=device_fds();after=context()
     if before!=after:raise ValueError('WORKER_SECURITY_GENERATION_CHANGED')
     value={'schema':SCHEMA,'profile':PROFILE,'session':cfg['session'],'rank':rank,
-        'source_module':MODULE,'source_sha256':SOURCE_SHA256,'body_code_sha256':body_digest,
+        'source_module':MODULE,'source_sha256':source_sha256,'body_code_sha256':body_digest,
         'sensor_sha256':sha(source_bytes(__file__)),'settings_sha256':SETTINGS_SHA256,
         'observer_runtime':'cpython-'+'.'.join(map(str,sys.version_info[:3])),
         'context':before,'started_ns':began,'finished_ns':time.monotonic_ns(),
@@ -273,8 +278,8 @@ def instrument(module):
     if (type(fn) is not types.FunctionType or fn.__globals__ is not vars(module) or fn.__closure__ is not None
             or fn.__defaults__ is not None or fn.__kwdefaults__!={'load_dummy_weights':False}):
         raise ValueError('WORKER_SECURITY_CALLABLE_UNAVAILABLE')
-    path=vars(module).get('__file__');raw=source_bytes(path)
-    if sha(raw)!=SOURCE_SHA256:raise ValueError('WORKER_SECURITY_ENGINE_SOURCE_UNAVAILABLE')
+    path=vars(module).get('__file__');raw=source_bytes(path);source=sha(raw)
+    if source not in SOURCE_SHA256S:raise ValueError('WORKER_SECURITY_ENGINE_SOURCE_UNAVAILABLE')
     expected=selected_code(compile(raw,path,'exec',dont_inherit=True,optimize=0))
     digest=code_digest(fn.__code__)
     if expected is None or digest!=code_digest(expected):raise ValueError('WORKER_SECURITY_ENGINE_CODE_UNAVAILABLE')
@@ -290,7 +295,7 @@ def instrument(module):
         # Dummy-weight or failed loads never stand in for a loaded worker.
         if not kwargs.get('load_dummy_weights',False):
             seen.add(key)
-            try:probe(args[0],owner,cfg,digest)
+            try:probe(args[0],owner,cfg,digest,source)
             except Exception:pass
         return result
     owner.load_model=wrapped

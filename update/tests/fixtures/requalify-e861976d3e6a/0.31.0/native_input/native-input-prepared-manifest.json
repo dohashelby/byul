@@ -1,0 +1,86 @@
+{
+ "assets": {
+  "guard/__init__.py": {
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "guard/adapters/__init__.py": {
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "guard/adapters/assets/vllm_native_input_profiles.json": {
+   "bytes": 14643,
+   "sha256": "c9b307887f0335e2d5555e7b750b8d864ee26b29f2b1f73236d4a9f121672455"
+  },
+  "guard/adapters/assets/vllm_rank_ipc_profiles.json": {
+   "bytes": 37427,
+   "sha256": "bd8916c0bfafeb241f049de168e8f19dd7d76da0a067da8d4d160df117d7b6cc"
+  },
+  "guard/adapters/vllm_lifecycle_sensor.py": {
+   "bytes": 57586,
+   "sha256": "e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39"
+  },
+  "guard/adapters/vllm_native_input_observer.py": {
+   "bytes": 17305,
+   "sha256": "14a317c3cb308464cd1fff4d863e8132d191de4dcdf5921180479875e4112323"
+  },
+  "guard/adapters/vllm_native_input_profiles.py": {
+   "bytes": 1595,
+   "sha256": "bc792bd56fe23dd837af670db9182050a97b25888f80d6bb8cf4489c1f0c0891"
+  },
+  "guard/adapters/vllm_native_input_runtime.py": {
+   "bytes": 7016,
+   "sha256": "9fb079e2c99b470db61679d55b1b1c7b68507340fd55be434c738d916d4cd0b3"
+  },
+  "guard/adapters/vllm_rank_ipc_hooks.py": {
+   "bytes": 9964,
+   "sha256": "8cc51c530fcda852bbad5a008a92b62733f0d93845d4a5b4c7173c9a844744d5"
+  },
+  "guard/adapters/vllm_rank_ipc_identity.py": {
+   "bytes": 5125,
+   "sha256": "d1c138564b5f1a606d95c020b38846ce6826ba7c35ac1e3df31a23c0635022dc"
+  },
+  "guard/adapters/vllm_rank_ipc_runtime.py": {
+   "bytes": 14189,
+   "sha256": "74c39003d65f325a7fd299668ecc5875de41a0334a3aa8b71ff553561c4d3b48"
+  },
+  "guard/adapters/vllm_rank_ipc_sources.py": {
+   "bytes": 6363,
+   "sha256": "13b5ada83342bf3959d8d7c6e1c6e76b1bb407e0954e7e545aaa9142d30b67cd"
+  },
+  "guard/adapters/vllm_rank_request_identity.py": {
+   "bytes": 7555,
+   "sha256": "fa5844902c2d49b77ad9dd3e76a96c530c675f781d90bc5f55bd2b7d9142d09d"
+  },
+  "guard/adapters/vllm_rank_rpc_actor.py": {
+   "bytes": 39637,
+   "sha256": "d720521f5646f1e59d65f3e69ed36c9d1099e89019fe84faa7bbd9b9ec8a100f"
+  },
+  "guard/adapters/vllm_rank_rpc_control.py": {
+   "bytes": 24616,
+   "sha256": "e015ca111e32451c4bbc57e0b7c15cb6430b6a1c972a0fa6d7ce46ae602f7b5c"
+  },
+  "guard/adapters/vllm_rank_rpc_hooks.py": {
+   "bytes": 26731,
+   "sha256": "f8a9d8f5e507d8ea9b28480d51da2fe114ecdaba600b20cf0c94a036b52bf272"
+  },
+  "guard/adapters/vllm_worker_generation_contract.py": {
+   "bytes": 8881,
+   "sha256": "f0c37215577292ce7b89b535cf147553ac22f5ae6ef6a08708cf055f4d4eb27a"
+  },
+  "sitecustomize.py": {
+   "bytes": 1740,
+   "sha256": "27e2ebd8747a7a2c47b1c8ff52d6d415fbd6dc12ff0d6fe86c913535701bb5d1"
+  }
+ },
+ "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+ "observer_installed": false,
+ "producer_registered": false,
+ "profile": "vllm-native-input-observation/1",
+ "runtime_qualified": false,
+ "schema": "guard-native-input-prepared-candidate/1",
+ "scope_complete": false,
+ "session": "77d0ca29d57a7509e01b1c59b82396d4",
+ "settings_sha256": "de7b00e0c7e4123c0bd3c64a5f3d9e5d72d4ab27f09267383d848c8a29975f99",
+ "source_manifest_sha256": "ecfca1ff914af9fe0f3c2e49ee4933f43300e94ec002a75ae36de371f2ce6c17"
+}

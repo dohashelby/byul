@@ -1,0 +1,7 @@
+2026-11-25T03:42:27.375664944Z (APIServer pid=1) INFO 11-25 03:42:27 [launcher.py:69] Route: /scale_elastic_ep, Methods: POST
+2026-11-25T03:42:27.375670184Z (APIServer pid=1) INFO 11-25 03:42:27 [launcher.py:69] Route: /is_scaling_elastic_ep, Methods: POST
+2026-11-25T03:42:27.444263671Z INFO:     Started server process [1]
+2026-11-25T03:42:27.444280372Z INFO:     Waiting for application startup.
+2026-11-25T03:42:27.756525963Z INFO:     Application startup complete.
+2026-11-25T03:42:28.934904698Z INFO:     10.244.0.222:60148 - "GET /health HTTP/1.1" 200 OK
+2026-11-25T03:42:28.936479594Z INFO:     10.244.0.222:60164 - "GET /health HTTP/1.1" 200 OK

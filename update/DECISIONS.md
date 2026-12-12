@@ -1,3 +1,94 @@
+## 2026-12-11 — 0.32→0.33 실측: VE-NURI 이미지 승인 추가와 SUP-12 판독 고정값
+
+사용자 지시(2026-12-11): "실제 사용자가 쓰는 것처럼 32, 33으로 한번 전체 돌리고 pass fail 몇갠지, fail 이유 뭔지 보고하고 끝내". 같은 날 선택지 두 개에 답했다.
+
+- **SUP-04 "0.32·0.33 승인 추가":** VE-NURI 결정 연쇄에 7번째 개정 `docs/dev-1/mvp-enterprise-policy-20261211.json`(같은 팩 @41)을 붙였다.
+  - SUP-04 `approved_image_digests`에 release profile의 0.32.0·0.33.0 고정 이미지를 더한다. 시나리오는 0.32 운영, 0.33 시험 승인이다.
+  - 0.30·0.31 이미지는 남겨서 MVP 쌍 일괄의 SUP-04가 바뀌지 않게 한다.
+  - 판정 규칙은 바꾸지 않는다.
+  - 이 개정이 없으면 SUP-04는 '정책이 승인하지 않은 이미지 실행'으로 FAIL이다. 정책이 0.30·0.31용으로만 쓰였기 때문이고, 사용자는 이 설명을 듣고 골랐다.
+- **SUP-12 "넣기":** 판독 프로브 `.github/scripts/gpu63/supply_reader_probe.py`(다른 세션 소유로 손대지 않던 파일)에 0.32.0·0.33.0 소스 고정값을 넣는다.
+  - 넣는 것은 PR #328 4c252ec3의 두 행과 시험 그대로다. 값은 `vllm_startup_load`의 이미지 대조 고정값과 같다.
+  - 없으면 SUP-12가 두 판본에서 ABORTED가 된다.
+
+## 2026-12-11 — 실행 실패 0 목표 유지(binary-v3에서도)
+
+- 사용자 결정(2026-12-11, "응, 0개 목표로"): binary-v3에서 미실행·실행 실패가 PASS(사유 태그)여도, 일괄 실측의 NOT_RUN·ABORTED를 0으로 만드는 개발은 계속한다. 이는 2026-12-09 "위반 탐지에 필요한 것만"의 예외로, 실행 안정성 작업에 포함한다.
+- 16차(campaign-463d035c114d) 기준 남은 대상: REQ-06 두 판본 ABORTED(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`), OBS-05 두 판본 NOT_RUN(`KUBERNETES_LAB_TARGET_REQUIRED; LAB_CAUSE_USAGE_SINK_AND_ENGINE_ENV`).
+- REQ-06 원인: 취소 시험용 응답이 `max_output_tokens=1`로 생성 직후 끝나 취소 단계를 건너뜀 → baseline `STORED_RESPONSE_SCOPE_INCOMPLETE` → candidate 파생 중단. 시험 요청 절차만 고친다(취소 대상만 길게 생성, 생성 직후 취소). `_REVIEWED_COLLECTION_ABORTS` 완화는 하지 않는다.
+- OBS-05: 추가 기동 없이 OBS-04의 본 대상 local 관측 경로로 실행한다. VE-NURI 정책이 usage 보고 금지(`usage_allowed=false`)라 이 경로에서는 정책 금지 사실만 관측하고 보고·sink 관측은 주장하지 않는다(미수집). 판정·팩·정책값은 바꾸지 않으며 실행 상태만 NOT_RUN→COMPLETED가 된다. 허용 분기(sink·엔진 env·추가 기동)는 정책 허용 개정과 별도 결정 때만 연다.
+
+## 2026-12-09 — 판정 완화: FAIL은 영향도 HIGH 위반 확인만 (binary-v3)
+
+사용자 결정(2026-12-09, "개발해야 할 것을 줄이는 것을 목적으로 PASS 규칙을 완화해 진짜 심각한 일만 FAIL"):
+
+- **FAIL 기준:** 영향도(`impact`) HIGH 점검에서 위반이 확인된(CONFIRMED_VIOLATION) 경우만 FAIL. 나머지는 모두 PASS다: 위반 없음, 증거 부족, 조건 미충족, 판정 기준 부재, 미실행(NOT_RUN), 실행 실패(ABORTED), MEDIUM·LOW 점검의 위반 확인.
+- **표시:** PASS에도 사유 태그를 그대로 남겨 검증된 PASS와 "위반 미관측(증거 부족 등)" PASS를 구분한다(사용자 선택 "PASS + 사유 태그 유지").
+- **판본:** 새 판정 판본 binary-v3. 이전 판본(binary-v2·이전 UNKNOWN)으로 저장된 결과는 원래 값으로 읽기만 한다. 2026-12-04 binary-v2 결정과 "근거가 없으면 FAIL" 규칙을 새 판정에 한해 대체한다(`CLAUDE.md`·`AGENTS.md` 9절 함께 수정).
+- **개발 범위:** 위반 탐지와 실행 안정성에 필요한 개발만 계속하고 PASS 증명만을 위한 개발은 멈춘다(사용자 선택). 같은 날의 LIF-10 종료 생산자, 변형 창, REQ-08·09 투영 자격 GPU 재자격, SUP-05 한계 표기, PLT-01·04 관측기 연결, LIF-01 단위, REQ-03 Gateway admin 경로 결정은 이 결정으로 보류된다. 미완성 변경은 브랜치 `wip/pass-proof-parked-20261209`(89885a5b)에 보관했다.
+- 15차 기준 적용 예: FAIL은 PLT-08·SUP-04·SUP-07·SUP-12(HIGH 위반 확인) 4개, 나머지 39개는 사유 태그가 붙은 PASS.
+- **구현(2026-12-09, CI 확인 전):** `core/judge.py` `DEFAULT_VERDICT_MODE = binary-v3`. RES는 `security_reason_tags`(PASS·FAIL 모두)·`security_impact`를 더하고 `security_failure_tags`는 FAIL에만 둔다. `security_verdict_version=binary-v1` 표지를 유지해 공용 계약(verification-result 0.2)과 platform 변환은 바꾸지 않았다. 비교는 판정값만으로 결론을 내고 PASS 쪽 사유는 정보 코드(`*_PASS_UNVERIFIED`·`*_VIOLATION_BELOW_HIGH`)로 남긴다. 이월은 사유 태그가 없는 PASS만(`PRIOR_SECURITY_PASS_UNVERIFIED`). 기존 시험은 `tests/conftest.py`에서 기본값을 binary-v2로 고정한 binary-v2 경로 시험으로 남기고, binary-v3는 `tests/test_verdict_binary_v3.py`와 `current_verdict_default` 표지 사례가 본다. 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md) "binary-v3" 절.
+- **열린 질문(binary-v3, 사용자 확인 필요):**
+  - (a) 공용 계약(verification-result)에 PASS 사유 태그(`security_reason_tags`)와 판정 판본(`verdict_version`) 필드를 넣을지. 지금은 계약 변경 없이 platform이 원본 RPT 행에서 읽는다(제안만, `../contracts/`는 고치지 않음).
+  - (b) update 승인(`update_acceptance`)의 PASS 관문·수집 범위 막힘을 binary-v3에서도 "미완료"로 둘지. 지금은 그대로 둔다(승인은 증거 완결이지 판정이 아니며, 준비 상태를 완료로 올리지 않는 규칙). 이를 풀면 승인 결과가 크게 달라진다.
+  - (c) 비교에서 사유 태그가 있는(미입증) PASS → FAIL도 REGRESSED로 결론 낸다. 정보 코드로만 구분한다. 이 의미를 유지할지.
+  - (d) 공용 계약 verification-result 0.2의 필드 설명과 binary-v3 출력 의미가 어긋난다(스키마 검증은 통과). ① `axis_summary.*.inventory_complete`가 false면 집계가 PASS일 수 없다고 적혀 있으나(SPEC INV-13의 binary-v2 이전 의미), binary-v3 `aggregate_v3`는 수집 범위가 불완전해도 위반 확인 HIGH FAIL이 없으면 PASS를 낸다. ② 쪽별 `reasons`는 PASS 축을 뺀다고 적혀 있으나, binary-v3의 사유 있는 PASS 쪽(재판정 사유 문장, RES 없는 쪽의 "PASS under binary-v3" 문장)은 `security: …` 사유를 남기고 platform `_side`가 그대로 계약에 옮긴다. 안: (가) 계약 설명·스키마를 판정 판본별 의미로 고치는 변경을 제안하거나, (나) 계약 투영에서 PASS 쪽 사유를 빼고 원본 RPT 행에서만 보인다. 지금은 계약·투영을 바꾸지 않았다(제안만, `../contracts/`는 고치지 않음).
+  - 구현 보정(같은 날): binary-v3 보고에서 선택된 EVD에 binary-v3 RES가 없는데 다른 판정 판본의 RES가 있으면 RES 없는 쪽 PASS를 내지 않고 `RESULT_VERDICT_VERSION_PENDING`으로 거부한다(저장된 binary-v2 HIGH 위반 확인 FAIL이 판정 없는 PASS로 사라지는 것을 막음). `guard report`는 이때 `guard judge`를 먼저 하라고 안내하고 끝난다. RES 검증기는 binary-v3 PASS가 영향도 HIGH의 위반 확인 태그를 갖거나 실패 태그를 갖는 것을 거부한다.
+- **열린 질문 답(2026-12-09 사용자):** (b) binary-v3 승인은 판정 기준 — HIGH 위반 확인 FAIL이 없으면 승인 완료, 증거 미완결은 사유 태그로만 남긴다. (c) 미입증 PASS → FAIL은 REGRESSED 유지(정보 코드로 구분, 현재 구현). (d)·(a) 공용 계약은 설명을 판정 판본별 의미로 고치고 PASS 사유 태그·판정 판본 필드를 더하는 변경을 `contracts/`에 제안한다(사용자 검토 뒤 반영, 제안서는 `docs/dev-1/contract-proposal-binary-v3.md`).
+- **추가 답(같은 날):** binary-v3 승인은 후보 판본만 본다(후보 쪽 HIGH 위반 FAIL만 막고, 기준판만 FAIL이면 FIXED로 보고). 공용 계약 변경 제안(`docs/dev-1/contract-proposal-binary-v3.md`)은 사용자가 반영을 승인했다 — `contracts/` 스키마·README·검사기를 먼저 고치고 platform 투영과 guard 출력을 맞춘다.
+
+## 2026-12-09 — 15차 캠페인 원인별 결정 5건
+
+사용자 결정(2026-12-09, 15차 캠페인 campaign-97c3901a0b55 원인 분석 뒤 선택지 응답). 판정 규칙은 바꾸지 않는다.
+
+- **LIF-07 두 원인 모두 고침:** 기본 대상 LIF-07도 다른 공유 세션 점검처럼 `node_image_verification=local-containerd-v1`·`max_duration_seconds=300`을 받는다("LIF-07은 lab 전용" 규칙 해제, `campaign_config` NODE_IMAGE_PROOF·`REVIEWED_OPTIONAL_SETTINGS`·`kubernetes_initialization._local_inputs`). 12-04 "MP 실행기 미로드" 수집 한도 조건은 "MP 모듈이 검증된 채 감싸기가 실제 설치되었고 INITIALIZATION 행이 0개 = 실행기를 만들지 않음"으로 좁힌다(API 서버의 import만으로 거짓이 되지 않게). 이 예외는 API 서버 기록에만 둔다: 감싸기는 `MultiprocExecutor` 하위 클래스·관측기 비활성·중단 경로에서 행 없이 원본을 부르므로, scheduler·gpu_worker·gpu_model_runner MODULE 행(검증 여부 무관)이 함께 있는 엔진 코어·worker 기록의 MP 모듈 행은 설치 증거가 있어도 계속 "로드됨"이다(`ENGINE_CORE_OR_WORKER_MODULES`, 15차 pid 1에는 없고 pid 101에 있음 확인). 판정은 그대로 FAIL(PASS 미성립)일 수 있다.
+- **REQ-06 엔진 직접 경로(A):** 저장 Responses는 엔진 기능이라는 2026-12-04 결정대로, 이미 허용된 engine-test-probe로 direct 생성 시도를 보낸다. 두 판본 엔진 env에 `VLLM_ENABLE_RESPONSES_API_STORE=1`을 더한다(운영 대상 변경 승인). gateway 경로(B)·적용 안 됨(C)은 택하지 않았다.
+- **생산자 관측기는 판본별 전용 두 번째 기동(B):** REQ-10·19·20(runner_consumption·sampling_limits·v1_kernel_graph)과 REQ-08·09 native_input 부품은 본 캠페인 기동이 아니라 판본마다 따로 기동해 켠다(c0028fc1 방식). REQ-17 시간 측정 등 공유 점검에는 영향을 주지 않는다. 판본당 약 20~30분 추가. REQ-10은 경계 밖 표본 요청을 보내는 원래 경로로 옮긴다.
+- **LIF-10 종료 생산자 승인:** V1 runner(`vllm.v1.worker.gpu_model_runner`)용 종료 생산자 재자격, /37에 같은 구성원, 취소 대체 사례(비스트리밍 연결 종료) 전송. GPU 재자격 1회.
+- **LIF-14 profiler 기동 승인:** 2026-12-03 D4(profiler 인자 없음)를 LIF-14에 한해 뒤집어 판본마다 `--profiler-config torch` 변형 기동을 1회 더한다(/43·/44 방식). 판본당 약 20~30분 추가.
+- **추가 결정(같은 날, 남은 FAIL 20개 분류 뒤):**
+  - **PLT-01·PLT-04 관측기 연결:** worker 보안 관측기 자신의 rw 기록 마운트 `/guard-worker-security/data`를 경로·rw 정확 일치 1개만 `exec_writable_mounts`에서 빼고 `guard_sensor_overlay`로 기록한 뒤 두 엔진 Pod에 관측기를 연결한다(0.31.0 GPU 재자격 1회 포함).
+  - **SUP-05 고정 한계 5개는 limitation 표기로:** 항상 포함되던 한계 코드 5개를 다음 팩 개정(이전 팩 ref 유지)에서 `supply_boot_missing`이 아니라 limitation으로 옮기고, 역할 Pod 결합 경로(vLLM loader 경로 사용)와 기준판 native17 센서 판본별 고정값을 고쳐 GPU로 확인한다.
+  - **LIF-01 해석 단계 bytes 단위 = 해석한 metadata bytes:** 정책 근거("metadata 크기")대로 resolve 단계 peak_bytes는 metadata bytes로 재고 RSS는 진단 필드로만 남긴다. 엔진에 중단 통제가 없어 LIF-01은 실측 위반 FAIL로 남는다.
+  - **REQ-03 관리·진단 경로를 Gateway admin 전용으로 등록:** 401/403과 admin 200을 실측한다. Gateway 코드는 최상위 `runtime/`(update 작업에서 고치지 않는 영역)에 있어 수정 주체는 따로 정한다.
+  - **변형 창(제품 변경) 승인:** 위 열린 질문에 대해 사용자가 제품에 판본 안 "변형 창"을 더하는 안을 골랐다. 본 dispatch 뒤 앞단이 두 번째 기동의 target·prepared·manifest를 알리고, 제품이 그 bytes를 고정해 지정 점검만 그 대상 해시로 실행하며 결과는 같은 RES·RPT에 합친다(`core/run.py`·`application.py`·`configuration.py` 변경 승인). 별도 guard update 실행 안은 택하지 않았다.
+  - **REQ-03 runtime 수정 주체:** 이 세션이 이번에 한해 최상위 `runtime/`의 Gateway admin 전용 경로 등록을 고친다(update 작업의 runtime/ 비수정 규칙에 대한 REQ-03 한정 예외, runtime 시험과 별도 커밋).
+- **열린 질문(구현 중 확인, 사용자 결정 아님 — 제품 변경 필요):** 생산자 관측기 두 번째 기동과 LIF-14 변형 기동은 캠페인 앞단만으로 같은 `guard update` 실행에 넣을 수 없다. 제품은 판본마다 실행기별 대상 하나를 고정한다(`KubernetesTransition`이 검토 실행기 전부를 본 기동 target.json 하나로 묶고, `run.py`가 `_kubernetes_target_sha256_by_executor`로 실행기마다 그 해시를 주입). `engine_sensor`(REQ-17·18 등과 REQ-19·20)·`input_validation`(SUP-08과 REQ-08·09)은 본 기동과 실행기를 같이 쓰고, `sampling_validation`·`profiler_observation`도 본 기동 대상 해시로 고정된다. 공급 창(`supply_window`)은 SUP·LIF-01 전용(`SUPPLY_WINDOW_SUPPORTED_CHECKS`)이고 역할 파일(normal/challenge의 target·prepared)만 받는다. 필요한 제품 변경: 판본 안 "변형 창"(본 dispatch 뒤 앞단이 두 번째 기동의 target·prepared·manifest를 알리고, 제품이 그 bytes를 고정해 지정 점검만 그 대상 해시로 dispatch) 또는 점검별 대상 해시 고정. `core/`·`application.py`·`configuration.py` 변경이라 승인 뒤 한다. REQ-06(A)은 앞단 env와 저장 Responses 전송 경로 변경으로 구현했다.
+
+## 2026-12-08 — 0.33 REQ-17 관측 행은 다음 REQ-10 재등록 때 넣는다
+
+- 사용자 결정(2026-12-08): vLLM 0.33 `KVCacheManager.get_computed_blocks` 관측 행(REQ-17용)은 `vllm_observer_release_rows.json`에 지금 넣지 않는다. 다음 REQ-10 생산자 재등록 때 함께 넣는다. 그 파일이 REQ-10 생산자 신원(924f9289 등록)에 들어 있어서, 행을 더하면 0.30·0.31 등록이 풀린다. 구조를 바꿔 신원 밖으로 옮기는 안은 택하지 않았다.
+- 재등록 전까지 0.32→0.33 실측에서 0.33 REQ-17 ABORTED는 예상된 결과로 보고한다. 행은 PR #328 5a9bbb17에서 되돌렸다. 이 기록은 그 PR의 PROGRESS에만 있어서 2026-12-11 여기로 옮겼다.
+
+## 2026-12-08 — REQ-08·09 투영 자격은 GPU 제품 경로로 만든다
+
+사용자 결정(2026-12-08, requalify-e861976d3e6a READY·첫 생산자 등록 뒤 선택지 응답).
+
+- REQ-09 원본 거부 투영 자격(`native_input_rejection_qualifications.json`)과 REQ-08 재사용 필드 투영 자격(`reused_input_qualifications.json`)의 증거는 제품 실행기 경로(`native_input_link.Capture`·`kubernetes_input_matrix.source_facts`/`kubernetes_observed_input.connect`, `kubernetes_reused_input_matrix`)를 GPU에서 실제 정책값으로 돌린 requalify 사례로 만든다. "현재 요청 고정 자료 연결" 항목의 의미를 requalify 수준(HMAC 요청 선택)으로 좁히지 않는다.
+- 투영 관측기 변조 거부·기록 누락/다른 위치 거부 대조와 두 투영 생산자 신원 기록을 requalify 번들에 더하고, 행은 검토 도구가 번들에서 도출한다(손으로 쓰지 않음). 등록 전까지 REQ-08·09는 원인을 기록한 FAIL이다.
+- 추가 결정(2026-12-08, 같은 날): REQ-09 길이 원본 거부는 실제 정책값(VE-NURI `max_input_tokens=127`)과 승인 기동 창(`--max-model-len 4096`)이 달라 한 번 기동에서 생기지 않는다. 사용자가 (A)를 골랐다: requalify에서만 판본마다 두 번째 기동을 허용하고 엔진 창을 128(정책 127 + 출력 1)로 둔다. 이 기동은 REQ-08·09 제품 실행기와 투영 대조만 돌리는 재자격이며 측정이 아니다(판본당 한 번 기동 원칙의 재자격 한정 예외, 캠페인 실측 기동값 4096은 그대로). 번들에 기동 창 값을 기록한다. 범위 축소(B)·미등록(C)은 택하지 않았다.
+
+## 2026-12-07 — REQ-12·REQ-20 새 관측, LIF-10 읽기 예산
+
+사용자 결정(2026-12-07, 남은 PASS 경로 조사 뒤 선택지 응답).
+
+- **REQ-12 새 관측:** 늦게 도착한 A 출력의 수신자를 직접 관측한다(출력 센서 /11 계열을 합성 체인에 넣고 `output_links`에서 `late_delivery_verified`를 도출, GPU 재자격). "A abort 관측 + A finish 행 없음 = 늦은 출력 없음" 해석은 쓰지 않는다(판정 의미 유지).
+- **REQ-20 새 관측 지점:** CUDA 그래프 출력의 실제 소비를 보는 관측 지점을 설계해 더한다(고정값 검토·GPU 재자격). 그 전까지 `graph_output_consumption_unobserved`는 missing으로 남고 팩 규칙은 바꾸지 않는다.
+- 반영(2026-12-08, GPU 재자격 전 준비 상태): REQ-12는 /11 센서와 같은 지점(`OutputProcessor.add_request`·`RequestState.make_request_output`·`RequestOutputCollector.put/get/get_nowait`)에서 같은 판정 의미로 보는 새 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`, /37·/38 합성 체인)으로 구현했고(REQ-12 A/B 요청 ID 이름공간만 추적, 기록당 64행 상한), REQ-20은 CONSUME 지점 `GPUModelRunner._bookkeeping_sync`로 구현했다.
+- **LIF-10 기록 읽기 예산:** 검토 항목이 받는 선택 설정(`REVIEWED_OPTIONAL_SETTINGS`)에 `max_duration_seconds`를 더해 LIF-10도 LIF-12·REQ-12·LIF-14와 같은 300초를 쓴다. 두 판본에 같은 값이라 비교 조건은 바뀌지 않는다.
+
+## 2026-12-06 — MVP 밖 비교 쌍 실행 모드(`--pair`)
+
+- 사용자 결정(2026-12-06, "1번"): MVP 판본 표(0.30.0→0.31.0)는 공식 쌍으로 그대로 둔다. 카탈로그 판본의 쌍(예: 0.32.0,0.33.0)으로 일괄 실측을 돌리는 모드를 따로 둔다.
+  - 판본 이미지는 release profile 행에서만 고른다.
+  - 결과에는 `pair.mvp_pair: false`를 남긴다.
+  - 표, `stock_capture.RELEASES`, 공통 계층은 바꾸지 않는다.
+- 구현은 PR #328(e8e73fde·757ec770)에 있었고, 결정 기록은 그 커밋 메시지에만 있었다. 2026-12-11 PR #329로 옮기면서 여기에 적었다. 옮긴 곳은 `campaign_local_run.sh --pair`, `campaign_update.py --pair`, `stock_capture.pair_releases`다.
+
+## 2026-12-06 — 항상 FAIL 점검과 열린 결정 목록
+
+- 현재 조건(PACK-BASELINE@41, VE-NURI, 12-04 결정)에서 PASS가 구조적으로 불가능한 점검 19개와 결정이 필요한 항목을 [always-fail-and-open-decisions-20261206.md](docs/dev-1/always-fail-and-open-decisions-20261206.md)에 정리했다(열린 질문). 코드·규칙 판독이며 실측 확정이 아니다.
+
 ## 2026-12-04 — 소비 소스 계약의 새 판본 행은 줄 단위 도출 + 구역별 검토 기록으로 더한다
 
 - REQ-11처럼 계약이 "이 줄들이 이미지에서 그대로 실행된다"인 소비 소스 계약은, 새 판본 행을 계약 줄 구간이 설치 bytes에서 글자 그대로 같은 블록 하나로 옮겨질 때만 만든다(다른 줄은 양쪽 ast docstring 줄만 허용·보고). 감싼 함수·클래스의 나머지 변경은 넓혀 받지 않고, 범위 텍스트 SHA에 묶인 검토 기록이 모든 변경 구역을 덮고 고정 요청에 영향 없음(`non_affecting`)으로 판단할 때만 받는다. adapter 데이터(`adapters/assets/vllm_consumer_contract_rows.json`)의 행은 `tools/req11_release_row.py`의 `candidate_row`와 같아야 하고 손으로 쓰지 않는다(0.30.0 행은 로컬 python 금지로 셸 도구로 export bytes에서 계산했고, CI 시험이 도구로 같은 행을 다시 만들어 대조하기 전까지 준비 상태다). 생산자 신원 파일 `adapters/vllm.py`는 고치지 않고 provider 조회(`engine_provider.evidence_contract`, adapter 답이 없을 때만)로 더한다. 관측기 핀(함수 단위 동일 확인)과 OBS-09 계약 행 규칙은 그대로다.

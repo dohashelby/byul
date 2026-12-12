@@ -68,7 +68,7 @@ def test_partial_matrix_never_satisfies_full_declared_scope(damage):
 
 def test_exact_engine_fixture_pairs_are_small_and_do_not_expand_unknown_pairs():
     from guard.adapters.vllm_native_input_rejection import PROFILES
-    selected,=json.loads(PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     import sys
     kwargs={k:selected[k]for k in('engine','version','image')}
     args=dict(pairs=pairs(definition(),values()),model='EXAMPLE-model',vocab_size=100,limit=8)
@@ -147,7 +147,7 @@ def test_all_explicit_pairs_flow_through_registered_class_and_real_evd_report_ex
     from tests.test_model_preparation_integration import full_inputs,FullWorld
     env,target=full_inputs()
     from guard.adapters.vllm_native_input_rejection import PROFILES
-    selected,=json.loads(PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     import sys
     if sys.implementation.name+'-'+'.'.join(map(str,sys.version_info[:3]))!=selected['runtime']:
         with pytest.raises(ValueError):vllm_input_matrix.fixtures(**{k:selected[k]for k in('engine','version','image')},pairs=pairs(definition(),values()),model='EXAMPLE',vocab_size=100,limit=8)

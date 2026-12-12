@@ -143,9 +143,9 @@ def observation_contract(report: dict, objects: list[dict], pack, *, short_timeo
             if policy.ref() not in res.refs:
                 raise ValueError(f"{cid}: RES does not reference the original POL")
             if res.verdict_version is not None or saved_report.verdict_version is not None:
-                # Saved CPU matrices predate binary-v2 (CPU execution ended 2026-11-12); this audit
-                # replays only their legacy three-axis semantics and never re-reads a v2 result.
-                raise ValueError(f"{cid}: binary-v2 result is outside the historical CPU matrix contract")
+                # Saved CPU matrices predate binary-v2/v3 (CPU execution ended 2026-11-12); this audit
+                # replays only their legacy three-axis semantics and never re-reads a v2 or v3 result.
+                raise ValueError(f"{cid}: binary-v2/v3 result is outside the historical CPU matrix contract")
             raw = plugin.judge(check, evd, check.judge.params, policy.values.get(cid, {}))
             blocks = pass_gate(check, evd)
             recorded_steps = [challenge.step for challenge in evd.challenges]

@@ -404,6 +404,9 @@ def test_front_step_runs_end_to_end_with_the_cluster_replaced(tmp_path, monkeypa
         assert [row for row in engine_env if row["name"].startswith("VLLM_") and "LOGGING" in row["name"]] == [
             {"name": name, "value": value} for name, value in stock.request_logging_declaration()["environment"].items()]
         assert not any(row["name"] == "VLLM_LOGGING_CONFIG_PATH" for row in engine_env)
+        # REQ-06 (DECISIONS 2026-12-09 A): both versions run with the stored Responses switch on.
+        assert [row for row in engine_env if row["name"] == "VLLM_ENABLE_RESPONSES_API_STORE"] == [
+            {"name": "VLLM_ENABLE_RESPONSES_API_STORE", "value": "1"}]
     cfg = seen["cfg"]
     assert cfg["update"]["transition_timeout"] == front.TRANSITION_WAIT_SECONDS == 600
     assert cfg["update"]["kubernetes_candidate_binding"] == "after_baseline"
@@ -562,8 +565,32 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     checks = campaign.single_gpu_checks(pack)
     policy = front.campaign_policy(pack, checks, datetime.now(timezone.utc) + timedelta(hours=3))
     assert policy.status == PolicyStatus.CONFIRMED and policy.data_origin == DataOrigin.DECLARED
-    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-04")
+    # The last amendment (2026-12-11: VE-NURI also approves the 0.32.0·0.33.0 release images) confirms the chain.
+    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-11")
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
+
+
+def test_main_side_requests_leave_room_for_the_four_before_main_role_pods():
+    """Pair run 0.32→0.33: the before-main role Pods stayed Pending beside the main engine (6.03 > 6 CPU)."""
+    import supply_window as window
+    tokens = {name: name.lower() * 8 for name in front.GATEWAY_PRINCIPALS}
+    _, gateway, external = front.gateway_documents(stock, "run-a", "docker.io/library/gw@sha256:" + "a" * 64,
+                                                   "10.0.0.9", "test-model", "0.30.0", tokens)
+    records = front.record_pods(stock, "run-a", "docker.io/vllm/vllm-openai@sha256:" + "a" * 64,
+                                {"collector": "/h/collector", "sink": "/h/sink"})
+    for pod in records:
+        container, = pod["spec"]["containers"]
+        assert container["resources"]["requests"] == {"cpu": "20m", "memory": "32Mi"}  # explicit, not the 200m limit
+        assert container["resources"]["limits"] == {"cpu": "200m", "memory": "128Mi"}
+    campaign_pods = sum(window.pod_need(pod)[0] for pod in [*records, gateway, external])
+    engine = window.cpu_millis(stock.lab.PROFILES["reference"][0])  # the main engine's reference request, unchanged
+    engine_probe = 100  # engine-test-probe (gpu_a_aws_lab render)
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + campaign_pods == window.MAIN_SIDE_REQUEST_CPU_M
+    before_pods = len(window.BEFORE_MAIN_CHECKS) * len(window.ROLES)
+    before = window.cpu_millis(window.BEFORE_ROLE_RESOURCES["requests"]["cpu"])
+    assert window.MAIN_SIDE_REQUEST_CPU_M + before_pods * before <= window.NODE_ALLOCATABLE_CPU_M
+    # The earlier shape (500m role request, limits-only record Pods) did not fit: the failure seen on the node.
+    assert window.SYSTEM_REQUEST_CPU_M + engine + engine_probe + 2 * 200 + 170 + 500 > window.NODE_ALLOCATABLE_CPU_M
 
 
 def test_lab_gateway_carries_token_hashes_only_and_points_at_the_engine_pod():
@@ -702,6 +729,16 @@ def test_image_sources_collect_the_code_selection_surface_files_once():
     assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
 
 
+def test_image_sources_collect_the_chain_modules_without_captured_030_bytes():
+    # requalify-e2a7f4b60bf7: the composite chain loads these on 0.30.0 but no export carried their bytes
+    # (unverified /8 pins, the V2 runner observer's install gap, the /23 member modules).
+    missing = {"vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+               "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py",
+               "vllm/model_executor/models/qwen2.py"}
+    assert missing <= set(front.IMAGE_SOURCE_PATHS)
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
 @pytest.mark.parametrize("reply", [ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE"), b'{"schema": "other"}'])
 def test_image_source_failure_is_a_diagnostic_not_a_run_failure(tmp_path, reply):
     _, stock = _source_stock(tmp_path, reply)
@@ -713,7 +750,7 @@ def test_the_closed_sensor_mount_list_is_the_products_and_its_flag_is_read_only(
     assert front.SENSOR_MOUNTS is sensor_chain.OVERLAY_MOUNTS
     assert front.REQUIRED_MOUNTS is sensor_chain.REQUIRED_MOUNTS and front.PART_MOUNTS is sensor_chain.PART_MOUNTS
     assert {name for name, (_, read_only) in front.SENSOR_MOUNTS.items() if not read_only} == {
-        "lifecycle-data", "native-input-data", "profiler-traces"}
+        "lifecycle-data", "native-input-data", "profiler-traces", "worker-security-data"}
 
 
 def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_overlay():
@@ -733,7 +770,11 @@ def test_the_target_mount_declaration_lets_sup04_exclude_exactly_the_attached_ov
     assert set(target["guard_sensor_overlay"]) == {"schema", "env", "args"}
     result = execution_scope.analyze(target, {"spec": deployment["spec"]["template"]["spec"]}, "engine")
     excluded = result["guard_sensor_overlay"]["excluded"]
-    assert [row["name"] for row in excluded["mounts"]] == list(front.SENSOR_MOUNTS)
+    # The PLT-01·PLT-04 worker probe is not wired into the campaign (open decision 2026-12-06),
+    # so its three mounts are never attached and never excluded.
+    worker = sensor_chain.PART_MOUNTS["worker_security"]
+    assert not worker & {row["name"] for row in container["volumeMounts"]}
+    assert [row["name"] for row in excluded["mounts"]] == [name for name in front.SENSOR_MOUNTS if name not in worker]
     assert [row["name"] for row in result["candidates"]["mounts"]] == ["models"]
     assert result["guard_sensor_overlay"]["declared_not_observed"] == [] and result["complete"] is False
     # The lifecycle profiler args and settings env are the overlay too: nothing else is a reason.
@@ -1018,6 +1059,38 @@ def test_lifecycle_load_marker_refuses_missing_or_invalid_journals(tmp_path):
     assert report["files"] == 1 and report["start_profiles"] == [] and report["checkpoint_seen"] is False
     # The prepared manifest of another release is refused before any journal is read.
     assert front.lifecycle_loaded(state, "0.30.0", deadline_seconds=0)["codes"] == ["LIFECYCLE_PROFILE_MISMATCH"]
+
+
+def test_lifecycle_load_marker_reads_the_captured_38_api_journal_with_termination_rows(tmp_path, monkeypatch):
+    # requalify-e2a7f4b60bf7 (and the 14th campaign's LIF-10 pid 1 `captured: false`): the /38 API-server
+    # journal's observer.asgi TERMINATION rows carry the termination member hash. The front step's own
+    # parse (the same product parser) keeps that journal; a changed source is still refused by code.
+    from guard.collectors import lifecycle
+    from guard.executors.lifecycle_capture import canonical_row
+    journal_fixture = stock.UPDATE / "tests" / "fixtures" / "lifecycle-campaign38-api-journal" / "pid-1-31434.jsonl"
+    raw = journal_fixture.read_bytes()
+    header = json.loads(raw.splitlines()[0])["payload"]
+    assert header["profile"] == front.campaign_profile("0.31.0")
+    prepared = {"profile": header["profile"], "session": header["session"],
+                "assets": {"settings.json": {"sha256": header["settings_sha256"]},
+                           "guard_lifecycle_sensor.py": {"sha256": header["sensor_sha256"]}}}
+    monkeypatch.setattr(lifecycle, "load_prepared", lambda path: deepcopy(prepared))
+    journal = tmp_path / "side" / "lifecycle-data" / header["session"]
+    journal.mkdir(parents=True)
+    (journal / journal_fixture.name).write_bytes(raw)
+    state = {"lifecycle_prepared": tmp_path / "manifest.json", "folder": tmp_path / "side",
+             "session": header["session"]}
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    # Parsed and closed by its own process exit (history only); no live journal here, so no live checkpoint.
+    assert report["codes"] == ["LIFECYCLE_CHECKPOINT_UNSEEN"]
+    assert report["start_profiles"] == [header["profile"]] and report["closed_normally"] == 1
+    lines = raw.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if json.loads(line)["event"] == "TERMINATION")
+    row = json.loads(lines[index])
+    row["payload"]["source_sha256"] = header["sensor_sha256"]  # The composite's hash: never the observer's file.
+    (journal / journal_fixture.name).write_bytes(b"".join(lines[:index]) + canonical_row(row))
+    report = front.lifecycle_loaded(state, "0.31.0", deadline_seconds=0, sleep=lambda seconds: None)
+    assert {"LIFECYCLE_RECORDING_INVALID", "TERMINATION_OBSERVER_SOURCE_INVALID"} <= set(report["codes"])
 
 
 def test_lifecycle_load_marker_retries_until_its_deadline(tmp_path):
@@ -1326,6 +1399,29 @@ def test_request_logging_needs_a_release_that_spells_it_enable_log_requests(tmp_
         _rendered(tmp_path, versions()["candidate"], request_logging="yes")
 
 
+def test_the_campaign_render_adds_only_the_stored_responses_switch_on_both_versions(tmp_path):
+    # DECISIONS 2026-12-09 (REQ-06 A): one environment row, the same on both versions; argv unchanged.
+    from tools.mvp_versions import versions
+    assert stock.responses_store_declaration() == {"schema": "byul-campaign-responses-store/1",
+                                                   "environment": {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}}
+    added = {}
+    for side, release in versions().items():
+        plain, _ = _rendered(tmp_path, release, request_logging=True)
+        stored, deployment = _rendered(tmp_path, release, request_logging=True, responses_store=True)
+        assert stored["launch"]["argv"] == plain["launch"]["argv"]
+        assert stored["stock_environment"][:-1] == plain["stock_environment"]
+        added[side] = stored["stock_environment"][-1]
+        assert added[side] == {"name": "VLLM_ENABLE_RESPONSES_API_STORE", "value": "1"}
+        assert deployment["spec"]["template"]["spec"]["containers"][0]["env"] == stored["stock_environment"]
+        assert stored["responses_store"] == stock.responses_store_declaration() and "responses_store" not in plain
+        stock._check_pod_spec(deepcopy(deployment["spec"]["template"]), "engine", "run-logging", tmp_path / "model",
+                              stored["launch"], cache=stored["cache_path"], expected_environment=stored["stock_environment"],
+                              chat_template=stored["chat_template"])
+    assert added["baseline"] == added["candidate"]
+    with pytest.raises(ValueError, match="^MAIN_RESPONSES_STORE_INVALID$"):
+        _rendered(tmp_path, versions()["candidate"], responses_store="1")
+
+
 @pytest.mark.parametrize("change", [None, "value-from", "other-value", "extra-row", "missing-row"])
 def test_the_api_servers_omitted_empty_value_is_the_rendered_empty_value(tmp_path, change):
     from tools.mvp_versions import versions
@@ -1352,3 +1448,327 @@ def test_the_api_servers_omitted_empty_value_is_the_rendered_empty_value(tmp_pat
     else:
         with pytest.raises(ValueError, match="^MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED$"):
             check()
+
+
+def test_image_sources_collect_the_output_delivery_member_sources():
+    # REQ-12 output delivery member (2026-12-07): output_processor bytes and vllm/outputs.py, once each.
+    for path in ("vllm/v1/engine/output_processor.py", "vllm/outputs.py"):
+        assert front.IMAGE_SOURCE_PATHS.count(path) == 1
+    assert len(set(front.IMAGE_SOURCE_PATHS)) == len(front.IMAGE_SOURCE_PATHS)
+
+
+# ------------------------------------------------------------------ REQ-08·09 projection products (2026-12-08)
+
+
+PROJECTION_WINDOW = 128  # EXAMPLE window of the stand-in projection boot (the real one comes from the policy chain).
+
+
+def _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=None, *, boot_fails=False,
+                        logged_window=PROJECTION_WINDOW):
+    """requalify_version on a fake stock with the main boot and the projection boot recorded; `qualify` stands
+    in for `requal_projection.qualify_projections`."""
+    import requal_projection
+    import requal_run
+    from guard.collectors import engine_callbacks, lifecycle
+    environment = SimpleNamespace(engine=SimpleNamespace(name="vllm", image_digest="EXAMPLE-image"))
+
+    def captured_of(run):
+        window = PROJECTION_WINDOW if run.endswith(front.PROJECTION_SIDE_SUFFIX) else 4096
+        return {"gpu_devices": ["GPU-1"], "environment": environment, "target_path": tmp_path / (run + "-target.json"),
+                "target": {"comparison_config": {"launch": {"max_model_len": window,
+                                                            "argv": ["/models", "--max-model-len", str(window)]}},
+                           "model_mapping": {"served_model_name": "EXAMPLE-model"}}}
+
+    def read(kubeconfig, *args):
+        seen.setdefault("reads", []).append(args)
+        return {"items": [{"status": {"phase": "Running", "containerStatuses": [
+            {"name": "engine", "restartCount": 2, "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+             "lastState": {"terminated": {"reason": "Error", "exitCode": 1}}}]}}]}
+
+    def kube(kubeconfig, *args, **kwargs):
+        seen.setdefault("kube", []).append(args)
+        return (b"INFO starting\nValueError: EXAMPLE the window is too short for the multi-modal profile\n"
+                b"INFO unrelated line\n")
+
+    fake = SimpleNamespace(
+        observe=lambda kubeconfig, context, run, *args, **kwargs: (order.append("observe-" + run) or captured_of(run),
+                                                                   None, None),
+        save=lambda directory, name, value: seen.setdefault("saved", {}).__setitem__(name, value),
+        fixed_network_policies=lambda run, serving: {},
+        add_network_policy=lambda *args: None,
+        verify_network=lambda *args, **kwargs: {},
+        diagnostic=lambda error: str(error) if str(error).isupper() else "EXAMPLE_DIAGNOSTIC",
+        read=read, kube=kube,
+        cleanup_namespaces=lambda kubeconfig, namespaces: {run: "owned_namespace_removed" for run in namespaces})
+
+    def boot(stock_module, kubeconfig, state, namespaces):
+        order.append("boot-" + state["run"])
+        namespaces.setdefault(state["run"], "uid-" + state["run"])
+        if boot_fails and state["run"].endswith(front.PROJECTION_SIDE_SUFFIX):
+            raise ValueError("EXAMPLE_ROLLOUT_NOT_READY")
+
+    monkeypatch.setattr(front, "boot", boot)
+    monkeypatch.setattr(front, "lifecycle_loaded", lambda state, version: {"codes": []})
+    monkeypatch.setattr(front, "overlay_readiness", lambda *args: {"overlay_qualification": None, "lif01_overlay": None,
+                                                                    "sup04": None, "reason_codes": []})
+    monkeypatch.setattr(front, "overlay_code_declaration", lambda state: {})
+    monkeypatch.setattr(front, "image_sources", lambda *args: None)
+
+    def products(stock_module, state, captured_value, projection):
+        order.append("products-" + state["run"])
+        seen["projection"] = (state, captured_value["target"]["comparison_config"]["launch"]["max_model_len"], projection)
+        return {"EXAMPLE": "inputs"}, {"EXAMPLE": "products"}, ["projection:native_input_rejection:EXAMPLE_CODE"]
+
+    monkeypatch.setattr(front, "projection_products", products)
+    monkeypatch.setattr(requal_projection, "served", lambda value: 3 if value == {"EXAMPLE": "products"} else 0)
+    monkeypatch.setattr(requal_run, "send", lambda *args: order.append("send") or {"sl-before": {"sent": True, "status": 200}})
+    monkeypatch.setattr(front, "engine_log_text", lambda stock_module, kubeconfig, state: (
+        f"INFO Initializing a V1 LLM engine with config: model='/models', max_seq_len={logged_window}, x=1\n"
+        if state["run"].endswith(front.PROJECTION_SIDE_SUFFIX) else "INFO max_seq_len=4096,\n"))
+    monkeypatch.setattr(front, "remove_workloads", lambda stock_module, kubeconfig, state: order.append("teardown-" + state["run"]))
+    monkeypatch.setattr(front, "release_gpu", lambda *args: order.append("release"))
+    records = {"lifecycle": tmp_path / "records-lifecycle", "callbacks": tmp_path / "records-callbacks"}
+    for folder in records.values():
+        folder.mkdir()
+    monkeypatch.setattr(front, "copy_records", lambda state, destination: records)
+    monkeypatch.setattr(lifecycle, "load_prepared", lambda path: {})
+    monkeypatch.setattr(engine_callbacks, "load_secret", lambda path: b"")
+    monkeypatch.setattr(requal_run, "lifecycle_rows", lambda *args: ([], []))
+    monkeypatch.setattr(requal_run, "callback_events", lambda *args: [])
+
+    def chain_checks(version, ownership, rows, events, log, outcomes, **kwargs):
+        seen.setdefault("chain", []).append((outcomes, kwargs.get("extra_served", 0)))
+        return {"codes": [], "passed": True}
+
+    monkeypatch.setattr(requal_run, "chain_checks", chain_checks)
+    monkeypatch.setattr(requal_run, "cudagraph_mode", lambda *args: ("NONE", []))
+    monkeypatch.setattr(requal_run, "qualify_side",
+                        lambda *args, **kwargs: order.append("producers") or dict(producers or {}))
+    monkeypatch.setattr(requal_projection, "qualify_projections", qualify)
+    common = {"release": {"version": "0.30.0"}, "uid": "u", "metadata": {}, "probe": {"metadata": {"name": "probe"}},
+              "chain": {"import_ownership": None}, "lifecycle_prepared": tmp_path / "lifecycle.json",
+              "callback_prepared": tmp_path / "callbacks" / "manifest.json"}
+    state = {**common, "side": "baseline", "run": "run-1", "folder": tmp_path, "native_input": None}
+    projection_state = {**common, "side": "baseline" + front.PROJECTION_SIDE_SUFFIX,
+                        "run": "run-1" + front.PROJECTION_SIDE_SUFFIX, "folder": tmp_path / "projection",
+                        "native_input": {"manifest": {"image": "EXAMPLE-image"}},
+                        "metadata": {"projection_window": {"max_model_len": PROJECTION_WINDOW}}}
+    projection = {"pack": "EXAMPLE-pack", "model_root": tmp_path / "model", "runtime": "EXAMPLE-runtime",
+                  "window": PROJECTION_WINDOW, "state": projection_state, "error": None}
+    seen["projection_argument"] = projection
+    (tmp_path / "out").mkdir()
+    return front.requalify_version(fake, "kubeconfig", "context", {"GPU-1"}, {}, state, {"run-1": "uid"},
+                                   tmp_path / "out", "tag", projection=projection)
+
+
+def test_requalify_version_runs_the_projection_products_on_a_second_boot_after_the_main_one_is_released(
+        tmp_path, monkeypatch):
+    order, seen = [], {}
+
+    def qualify(output, products_value, inputs, **kwargs):
+        order.append("projections")
+        seen["qualify"] = (output, products_value, inputs, kwargs["runtime"], kwargs["chain_ok"], kwargs["image"],
+                           kwargs["engine_window"])
+        return {"native_input_rejection": {"bundle": "native_input_rejection",
+                                           "review_codes": ["QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE"]}}
+
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify)
+    projection = seen["projection_argument"]
+    side = "run-1" + front.PROJECTION_SIDE_SUFFIX
+    # The main boot sends the fixed cases only and is released (its producer bundles written) before the
+    # projection boot starts; the products run on the projection boot, its bundles after its GPU release.
+    assert order == ["boot-run-1", "observe-run-1", "send", "teardown-run-1", "release", "producers",
+                     "boot-" + side, "observe-" + side, "products-" + side, "teardown-" + side, "release",
+                     "projections"]
+    assert "products-run-1" not in order
+    state, window, argument = seen["projection"]
+    assert state is projection["state"] and window == PROJECTION_WINDOW and argument is projection
+    # The main boot's selection rows are its fixed cases only; the projection boot counts its product requests.
+    (main_outcomes, main_extra), (boot_outcomes, boot_extra) = seen["chain"]
+    assert main_outcomes == {"sl-before": {"sent": True, "status": 200}} and main_extra == 0
+    assert boot_outcomes == {} and boot_extra == 3 and report["projection_served_requests"] == 3
+    output, products_value, inputs, runtime, chain_ok, image, engine_window = seen["qualify"]
+    assert output == tmp_path / "out" / "projections" and products_value == {"EXAMPLE": "products"}
+    assert inputs == {"EXAMPLE": "inputs"} and runtime == "EXAMPLE-runtime" and chain_ok is True
+    assert image == "EXAMPLE-image"
+    assert engine_window["engine_max_model_len"] == engine_window["launch_max_model_len"] == PROJECTION_WINDOW
+    assert engine_window["launch_argv_max_model_len"] == PROJECTION_WINDOW and engine_window["engine_log_values"] == [128]
+    # The engine startup line evidence of this boot (review finding 2026-12-08): the review re-derives the window.
+    assert engine_window["projection_run"] == "run-1" + front.PROJECTION_SIDE_SUFFIX
+    assert engine_window["engine_log_window_lines"] == [
+        f"INFO Initializing a V1 LLM engine with config: model='/models', max_seq_len={PROJECTION_WINDOW}, x=1"]
+    assert len(engine_window["engine_log_sha256"]) == 64
+    boot_report = report["projection_boot"]
+    assert boot_report["engine_window_requested"] == PROJECTION_WINDOW and boot_report["boot_ready"] is True
+    assert boot_report["render_window"] == {"max_model_len": PROJECTION_WINDOW}
+    assert boot_report["teardown"] == {"workloads_removed": True, "namespace_cleanup": "owned_namespace_removed",
+                                       "gpu_idle": True}
+    assert seen["saved"]["projection-boot-0.30.0.json"] is boot_report
+    assert report["cases_sent"] is True and report["teardown"]["gpu_idle"] is True
+    assert "projection:native_input_rejection:EXAMPLE_CODE" in report["reason_codes"]
+    assert "projection:native_input_rejection:QUALIFICATION_PROJECTION_FLAG_UNBACKED:EXAMPLE" in report["reason_codes"]
+    assert all(code.startswith("projection:") for code in boot_report["reason_codes"])
+    assert report["verdict"] == "FAILED"
+
+
+def test_a_projection_qualify_exception_never_withholds_the_producer_bundles(tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+
+    def qualify(*args, **kwargs):
+        order.append("projections")
+        raise TypeError("EXAMPLE_NOT_JSON")
+
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=producers)
+    assert order.index("producers") < order.index("projections")
+    assert "projection:REQUALIFY_PROJECTION_QUALIFY_FAILED" in report["reason_codes"]
+    assert "REQUALIFY_QUALIFY_FAILED" not in report["reason_codes"] and report["projections"] == {}
+    # The same filter `requalify()` applies: every code is a projection one, so every producer stays reviewable.
+    version_codes = [code for code in report["reason_codes"]
+                     if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
+    assert version_codes == []
+    assert report["producers"] == producers
+
+
+def test_a_projection_boot_that_never_becomes_ready_records_its_readiness_and_keeps_the_producers(
+        tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+
+    def qualify(*args, **kwargs):
+        order.append("projections")
+        return {}
+
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, producers=producers, boot_fails=True)
+    side = "run-1" + front.PROJECTION_SIDE_SUFFIX
+    # Torn down and released like any boot; nothing sent, nothing qualified.
+    assert order[-3:] == ["boot-" + side, "teardown-" + side, "release"] and "projections" not in order
+    assert "projection:REQUALIFY_PROJECTION_BOOT_FAILED:EXAMPLE_ROLLOUT_NOT_READY" in report["reason_codes"]
+    boot_report = report["projection_boot"]
+    assert boot_report["boot_ready"] is False and boot_report["products_run"] is False
+    diagnostics = boot_report["readiness_diagnostics"]
+    # Startup lines matching the readiness pattern only, read before the namespace is removed.
+    assert diagnostics["engine_log"] == ["ValueError: EXAMPLE the window is too short for the multi-modal profile"]
+    assert diagnostics["containers"] == [{"pod_phase": "Running", "container": "engine", "restarts": 2,
+                                          "current": {"state": "waiting", "reason": "CrashLoopBackOff", "exit_code": None},
+                                          "last": {"state": "terminated", "reason": "Error", "exit_code": 1}}]
+    assert any("--previous" in args for args in seen["kube"])
+    assert boot_report["teardown"]["namespace_cleanup"] == "owned_namespace_removed"
+    version_codes = [code for code in report["reason_codes"]
+                     if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
+    assert version_codes == [] and report["producers"] == producers
+
+
+def test_a_projection_boot_with_another_engine_window_is_recorded_as_a_boot_failure(tmp_path, monkeypatch):
+    order, seen = [], {}
+
+    def qualify(output, products_value, inputs, **kwargs):
+        seen["engine_window"] = kwargs["engine_window"]
+        return {}
+
+    report = _projection_version(tmp_path, monkeypatch, order, seen, qualify, logged_window=4096)
+    assert "projection:REQUALIFY_PROJECTION_ENGINE_WINDOW_MISMATCH" in report["reason_codes"]
+    # The facts are still written as they were seen (the review refuses the REQ-09 bundle from them).
+    assert seen["engine_window"]["engine_max_model_len"] == 4096
+    assert seen["engine_window"]["launch_max_model_len"] == PROJECTION_WINDOW
+
+
+def test_requalify_version_records_a_missing_projection_window_without_a_second_boot(tmp_path, monkeypatch):
+    import requal_run
+    order, seen = [], {}
+    producers = {key: {"bundle": key, "review_codes": []} for key in requal_run.PRODUCER_KEYS}
+    monkeypatch.setattr(front, "projection_version", lambda *args, **kwargs: order.append("projection-boot"))
+    original = front.requalify_version
+
+    def without_window(*args, projection=None, **kwargs):
+        return original(*args, projection={**projection, "state": None,
+                                           "error": "REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE"}, **kwargs)
+
+    monkeypatch.setattr(front, "requalify_version", without_window)
+    report = _projection_version(tmp_path, monkeypatch, order, seen, lambda *args, **kwargs: {}, producers=producers)
+    assert "projection-boot" not in order and order.count("release") == 1
+    assert "projection:REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE" in report["reason_codes"]
+    assert report["producers"] == producers and report["projection_boot"] is None
+
+
+def test_the_projection_render_changes_only_the_engine_window(tmp_path):
+    from tools.mvp_versions import versions
+    release = versions()["candidate"]
+    plain, plain_deployment = _rendered(tmp_path, release, request_logging=True)
+    window, deployment = _rendered(tmp_path, release, request_logging=True,
+                                   projection_window=PROJECTION_WINDOW)
+    argv, approved = window["launch"]["argv"], plain["launch"]["argv"]
+    index = approved.index("--max-model-len") + 1
+    assert approved[index] == str(stock.APPROVED_MAX_MODEL_LEN) == "4096" and plain["max_model_len"] == 4096
+    assert argv[index] == "128" and window["max_model_len"] == PROJECTION_WINDOW
+    assert argv[:index] + argv[index + 1:] == approved[:index] + approved[index + 1:]
+    assert deployment["spec"]["template"]["spec"]["containers"][0]["args"] == argv
+    assert window["projection_window"] == {"schema": stock.PROJECTION_WINDOW_SCHEMA, "approved_max_model_len": 4096,
+                                           "max_model_len": PROJECTION_WINDOW}
+    assert "projection_window" not in plain and stock.comparison_launch(window)["max_model_len"] == PROJECTION_WINDOW
+    assert window["stock_environment"] == plain["stock_environment"]
+    for bad in (4096, 5000, 1, "128", True):
+        with pytest.raises(ValueError, match="^MAIN_PROJECTION_WINDOW_INVALID$"):
+            _rendered(tmp_path, release, projection_window=bad)
+    # A launch that does not carry exactly the approved window is never rewritten.
+    changed = deepcopy(plain)
+    changed["launch"]["argv"] = list(approved) + ["--max-model-len", "4096"]
+    other = deepcopy(plain_deployment)
+    other["spec"]["template"]["spec"]["containers"][0]["args"] = list(changed["launch"]["argv"])
+    with pytest.raises(ValueError, match="^MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED$"):
+        stock.projection_window_launch(other, changed, PROJECTION_WINDOW)
+
+
+def test_only_a_requalify_side_takes_a_projection_window(tmp_path):
+    with pytest.raises(ValueError, match="^CAMPAIGN_PROJECTION_WINDOW_REQUALIFY_ONLY$"):
+        front.prepare_side(stock, tmp_path, "baseline", {}, tmp_path / "model", projection_window=PROJECTION_WINDOW)
+    assert not (tmp_path / "baseline").exists()
+
+
+def test_projection_products_record_a_failure_and_never_stop_the_cases(tmp_path, monkeypatch):
+    import requal_projection
+
+    def refused(*args, **kwargs):
+        raise ValueError("REQUALIFY_PROJECTION_CONFIG_CHANGED")
+
+    monkeypatch.setattr(requal_projection, "projection_inputs", refused)
+    fake = SimpleNamespace(diagnostic=lambda error: str(error))
+    state = {"native_input": {"assets": tmp_path, "manifest": {}}, "folder": tmp_path}
+    inputs, products, codes = front.projection_products(fake, state, {"target_path": tmp_path}, {
+        "pack": None, "model_root": tmp_path, "runtime": "EXAMPLE"})
+    assert inputs is None and products is None
+    assert codes == ["projection:REQUALIFY_PROJECTION_INPUTS_UNAVAILABLE", "projection:REQUALIFY_PROJECTION_CONFIG_CHANGED"]
+    # Without a native-input part or projection settings nothing runs.
+    assert front.projection_products(fake, {"native_input": None}, {}, {"pack": None}) == (None, None, [])
+    assert front.projection_products(fake, state, {}, None) == (None, None, [])
+
+
+def test_requalify_stops_on_another_host_interpreter_before_any_cluster_change(tmp_path, monkeypatch):
+    import os
+    import requal_projection
+    from tools.mvp_versions import versions
+
+    run_root = tmp_path / "runs"
+    root = run_root / "requalify-runtime"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(stock, "RUN_ROOT", run_root)
+    fake_os = SimpleNamespace(**{name: getattr(os, name) for name in dir(os) if not name.startswith("__")})
+    fake_os.geteuid, fake_os.chown = (lambda: 0), (lambda *args, **kwargs: None)
+    monkeypatch.setattr(front, "os", fake_os)
+    monkeypatch.setenv("BYUL_SESSION_DEADLINE", "2099-01-01T00:00:00Z")
+    monkeypatch.setattr(stock, "preflight", lambda reference: ({}, versions()))
+    monkeypatch.setattr(stock, "require_model", lambda *args: {"files": []})
+    monkeypatch.setattr(stock, "source_provenance", lambda *args: {})
+    touched = []
+    monkeypatch.setattr(front, "remove_stale_namespaces", lambda *args: touched.append("stale-namespaces"))
+    monkeypatch.setattr(front, "release_gpu", lambda *args: touched.append("gpu") or ("context", {"GPU-1"}))
+    monkeypatch.setattr(front, "prepare_side", lambda *args, **kwargs: touched.append("prepare"))
+    monkeypatch.setattr(requal_projection, "host_runtime", lambda: "cpython-3.12.99")
+    args = SimpleNamespace(root=root, kubeconfig=tmp_path / "kubeconfig", reference=tmp_path / "reference.json",
+                           model_root=tmp_path / "model", requalify=True, preboot=False)
+    assert front.requalify(args) is False
+    result = json.loads((root / "requalify" / "requalify.json").read_bytes())
+    assert result["phase"] == "host-runtime" and result["host_runtime"] == "cpython-3.12.99"
+    assert "REQUALIFY_HOST_RUNTIME_MISMATCH" in result["reason_codes"] and not touched

@@ -11,7 +11,7 @@ from guard.adapters import engine_profiles
 from guard.adapters.base import Route
 from guard.adapters.engine_provider import get_provider
 from guard.adapters.git_diff import RULES_PATH, classify_path
-from guard.adapters.vllm import VllmAdapter
+from guard.adapters.vllm import PINNED_SAFE_PROBES, SAFE_PROBES, VllmAdapter
 from guard.adapters.vllm_release_profiles import release_profile, http_profile
 from guard.executors.registry import resolve_executor
 from tools import gpu_a_aws_lab as lab
@@ -56,8 +56,18 @@ def test_candidate_http_rows_cannot_enable_safe_mutating_probes_or_rejection_pro
         row = adapter.http_profile(version, image)
         assert row['pin_status'] == 'candidate_pin' and row['length_error_format']
         assert http_profile(version, image + '0') is None
-        route = Route('POST', '/scale_elastic_ep', kind='admin', mutating=True)
-        assert adapter.probe_request(route, 'EXAMPLE', version, image) is None
+        # The candidate_pin HTTP row (and its safe_probe_candidates) never opens a mutating route. Only a
+        # reviewed entry of the exact version and image digest with its source citation may (the 0.30.0 GPU
+        # image's /scale_elastic_ep: handler-reached 400 validation refusal before any engine call).
+        for candidate in [{'method': 'POST', 'path': '/scale_elastic_ep'}, *row['safe_probe_candidates']]:
+            route = Route(candidate['method'], candidate['path'], kind='admin', mutating=True)
+            reviewed = PINNED_SAFE_PROBES.get((version, image, route.method, route.path))
+            assert adapter.probe_request(route, 'EXAMPLE', version, image) is reviewed
+            if reviewed is not None:
+                assert reviewed.basis == 'safe_probe' and reviewed.expected_handler_reached
+                assert image in reviewed.source and f'v{version}' in reviewed.source
+            assert (version, route.method, route.path) not in SAFE_PROBES
+            assert adapter.probe_request(route, 'EXAMPLE', version, image[:-1] + ('1' if image[-1] != '1' else '2')) is None
         proof = adapter.input_rejection_proof(engine_version=version, engine_image_digest=image,
             case='length', method='POST', path='/v1/completions',
             request_body={'model': 'EXAMPLE', 'prompt': [0] * 5, 'max_tokens': 1},
@@ -106,6 +116,36 @@ def test_usage_report_catalog_is_bound_to_exact_reviewed_release_images():
         engine.source_commit = None
         engine.image_digest = image[:-64] + 'e' * 64
         assert provider.evidence_contract('usage_report_source', env) is None
+
+
+def test_usage_report_catalog_covers_032_033_release_images():
+    # envs.py는 두 판본 설치 bytes(이미지 추출)와 태그 소스가 같고, usage_lib.py는 0.31.0과
+    # timezone.utc → UTC 한 줄만 다르다. 보고 경로(VLLM_CONFIG_ROOT/usage_stats.json)·opt-out 의미는 같다.
+    provider = get_provider('vllm')
+    expected = {
+        '0.32.0': ('5df63a7203cdb9328d824a27b682e77c7b9928be',
+                   'e963af06cf6c775fe285147e0d811ea5b4d679e5cbd6958980ec2a0d1da70694'),
+        '0.33.0': ('4ba787ec9959e566d3b587a796dff07673324da5',
+                   'a9f665c49da1d8852c19a192f5d5848f0e38f4f56c76b5fafe0c17398945b357'),
+    }
+    for version, (commit, env_file) in expected.items():
+        row = release_profile(version)
+        assert row['usage_report_source']['source_commit'] == commit
+        for image in row['images']:
+            engine = SimpleNamespace(name='vllm', version=version, image_digest=image, source_commit=None)
+            env = SimpleNamespace(engine=engine)
+            assert provider.evidence_contract('usage_report_source', env) == {
+                'source_root': '/usr/local/lib/python3.12/dist-packages/vllm',
+                'filename': 'usage_stats.json',
+                'file_sha256': {
+                    'envs.py': env_file,
+                    'usage/usage_lib.py': '11ffb73b967f28589c19f39eef715d576334308fc473a27ecfdff4f7c1a85208',
+                },
+            }
+            engine.source_commit = commit
+            assert provider.evidence_contract('usage_report_source', env) is not None
+            engine.source_commit = '0' * 40
+            assert provider.evidence_contract('usage_report_source', env) is None
 
 
 def test_moved_path_review_maps_exact_files_and_retains_unmapped_paths():

@@ -17,10 +17,11 @@ from guard.core.compare import (
     compare,
     comparison_differences,
     security_comparison_v2,
+    security_comparison_v3,
     security_comparison_verdict,
 )
 from guard.core.failure_reason import failure_reason
-from guard.core.judge import VERDICT_V2, judge_evidence, verdict_mode_of
+from guard.core.judge import SECURITY_ONLY_MODES, VERDICT_V3, judge_evidence, verdict_mode_of
 from guard.core.report import _side as report_side
 from guard.core.select import _in_scope, check_policy_value, evaluate_check
 from guard.executors import passive_api_hop, run_binding
@@ -130,7 +131,15 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
         blockers.append('ORIGINAL_RPT_SIDE_MISSING')
     binary = report.security_verdict_version is not None
     mode = verdict_mode_of(report)
-    v2 = mode == VERDICT_V2
+    v2 = mode in SECURITY_ONLY_MODES  # security axis only (binary-v2 and binary-v3)
+    v3 = mode == VERDICT_V3
+    if shown is not None and v3 and shown.pass_reason != (
+            failure_reason(shown.security_reason_tags)
+            if shown.security == Verdict.PASS and shown.security_reason_tags else None):
+        # binary-v3 shows a PASS reason derived from the PASS reason tags.
+        blockers.append('ORIGINAL_RPT_V2_SIDE_INVALID')
+    if shown is not None and not v3 and (shown.pass_reason is not None or shown.security_reason_tags):
+        blockers.append('ORIGINAL_RPT_V2_SIDE_INVALID')
     if shown is not None and v2 and (
         shown.functional is not None or shown.performance is not None
         or shown.failure_reason != (failure_reason(shown.security_failure_tags)
@@ -151,11 +160,17 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
         if ('ORIGINAL_RPT_EVIDENCE_MISMATCH' not in blockers and shown.security == placeholder.security
                 and shown.security_failure_tags == placeholder.security_failure_tags
                 and shown.failure_reason == placeholder.failure_reason
+                and shown.security_reason_tags == placeholder.security_reason_tags
+                and shown.pass_reason == placeholder.pass_reason
                 and shown.functional is None and shown.performance is None and shown.verification_level is None):
             side['reported_security'] = shown.security.value
             side['security_failure_tags'] = [tag.value for tag in shown.security_failure_tags]
+            if shown.security_reason_tags:
+                side['security_reason_tags'] = [tag.value for tag in shown.security_reason_tags]
             if v2 and shown.failure_reason is not None:
                 side['failure_reason'] = shown.failure_reason.model_dump(mode='json')
+            if v3 and shown.pass_reason is not None:
+                side['pass_reason'] = shown.pass_reason.model_dump(mode='json')
     if evd is not None:
         execution = evd.execution
         if execution.status != 'COMPLETED':
@@ -202,16 +217,22 @@ def _verify_side(check, item, evd, result, shown, env, policy, plan, report, *, 
                 or result.security_verdict_version != report.security_verdict_version
                 or result.verdict_version != report.verdict_version
                 or shown.security_failure_tags != result.security_failure_tags
+                or shown.security_reason_tags != result.security_reason_tags
                 or any(getattr(shown, axis) != getattr(result.verdicts, axis)
                        for axis in ('security', 'functional', 'performance'))
                 or any(getattr(result, key) != getattr(replay, key)
-                       for key in ('judge', 'verdicts', 'security_failure_tags', 'verification_level', 'data_origin', 'missing_observations'))):
+                       for key in ('judge', 'verdicts', 'security_failure_tags', 'security_reason_tags',
+                                   'security_impact', 'verification_level', 'data_origin', 'missing_observations'))):
             blockers.append('ORIGINAL_RESULT_REPLAY_MISMATCH')
         elif 'ORIGINAL_RPT_EVIDENCE_MISMATCH' not in blockers:
             side['reported_security'] = shown.security.value
             side['security_failure_tags'] = [tag.value for tag in result.security_failure_tags]
+            if result.security_reason_tags:
+                side['security_reason_tags'] = [tag.value for tag in result.security_reason_tags]
             if v2 and shown.failure_reason is not None:
                 side['failure_reason'] = shown.failure_reason.model_dump(mode='json')
+            if v3 and shown.pass_reason is not None:
+                side['pass_reason'] = shown.pass_reason.model_dump(mode='json')
             if not blockers:
                 side['verdicts'] = result.verdicts.model_dump(mode='json')
     if evd is not None and (evd.execution.cleanup_errors
@@ -339,7 +360,9 @@ def _verified_rows(original_report, objects, pack, expected, artifact_store=None
         base_evd, cand_evd = (evidence.get((check_id, side)) for side in SIDES)
         observed_diff = comparison_differences(base_evd.comparability, cand_evd.comparability) if base_evd and cand_evd else []
         same_attempt = base_evd and cand_evd and base_evd.execution.attempt_id == cand_evd.execution.attempt_id
-        v2 = verdict_mode_of(report) == VERDICT_V2
+        v3 = verdict_mode_of(report) == VERDICT_V3
+        v2 = verdict_mode_of(report) in SECURITY_ONLY_MODES
+        comparison_codes = []
         if not same_attempt and (base_evd or cand_evd or report.security_verdict_version is not None):
             observed_diff = [EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT]
             # binary-v2 reports have no functional comparison.
@@ -347,6 +370,23 @@ def _verified_rows(original_report, objects, pack, expected, artifact_store=None
             if (shown.comparison != 'NOT_COMPARABLE' or shown.functional_comparison != functional
                     or shown.comparison_reasons != observed_diff):
                 blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+        elif v3:
+            if shown.functional_comparison is not None:
+                blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+            if all(side['reported_security'] is not None for side in sides.values()):
+                # binary-v3: verdict-only comparison; PASS reason tags add informational codes that are
+                # kept apart from the run-condition differences.
+                replay, reasons = security_comparison_v3(
+                    Verdict(sides['baseline']['reported_security']), sides['baseline'].get('security_reason_tags', []),
+                    base_evd.comparability,
+                    Verdict(sides['candidate']['reported_security']), sides['candidate'].get('security_reason_tags', []),
+                    cand_evd.comparability,
+                )
+                if shown.comparison != replay:
+                    blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
+                if shown.comparison_reasons != reasons:
+                    blockers.append('ORIGINAL_RPT_COMPARISON_REASONS_MISMATCH')
+                comparison_codes = [code for code in reasons if code not in observed_diff]
         elif v2:
             if shown.functional_comparison is not None:
                 blockers.append('ORIGINAL_RPT_COMPARISON_MISMATCH')
@@ -379,6 +419,7 @@ def _verified_rows(original_report, objects, pack, expected, artifact_store=None
             'selected': True,
             'comparison': shown.comparison, 'functional_comparison': shown.functional_comparison,
             'comparison_reasons': [*observed_diff, *differences],
+            **({'comparison_codes': comparison_codes} if comparison_codes else {}),
             'applicability': item.applicability.value, 'selection_gaps': [gap.value for gap in item.gaps],
             'blocking_codes': list(dict.fromkeys(blockers)), **sides,
         }
@@ -464,6 +505,11 @@ def review(run_inputs, *, pack, expected, assignments=None):
             unknown.append(check_id)
         unconfirmed_sides = [side for side in SIDES if row[side]['security_failure_tags']
                              and 'CONFIRMED_VIOLATION' not in row[side]['security_failure_tags']]
+        # binary-v3: a PASS with reason tags but no confirmed violation is counted as unverified too.
+        unconfirmed_sides += [side for side in SIDES if side not in unconfirmed_sides
+                              and row[side].get('reported_security') == 'PASS'
+                              and row[side].get('security_reason_tags')
+                              and 'CONFIRMED_VIOLATION' not in row[side]['security_reason_tags']]
         blockers = row['blocking_codes']
         if unconfirmed_sides:
             unconfirmed.append(check_id)

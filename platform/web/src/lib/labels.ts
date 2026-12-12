@@ -63,6 +63,14 @@ export const FAILURE_REASON: Record<string, Entry> = {
   UNRECORDED: { label: "사유 기록 없음", tone: "muted" },
 };
 
+// binary-v3 보고서(2026-12-09 결정)의 비교 정보 코드. 비교 결론은 바꾸지 않고 PASS 쪽 사유를 알린다.
+export const COMPARISON_INFO_CODE: Record<string, string> = {
+  BASELINE_PASS_UNVERIFIED: "기준 PASS는 위반 미관측(사유 있음)",
+  CANDIDATE_PASS_UNVERIFIED: "후보 PASS는 위반 미관측(사유 있음)",
+  BASELINE_VIOLATION_BELOW_HIGH: "기준에서 영향도 HIGH 아래 위반 확인(FAIL 아님)",
+  CANDIDATE_VIOLATION_BELOW_HIGH: "후보에서 영향도 HIGH 아래 위반 확인(FAIL 아님)",
+};
+
 export const DATA_ORIGIN: Record<string, Entry> = {
   MEASURED: { label: "측정", tone: "accent" },
   DECLARED: { label: "신고", tone: "neutral" },

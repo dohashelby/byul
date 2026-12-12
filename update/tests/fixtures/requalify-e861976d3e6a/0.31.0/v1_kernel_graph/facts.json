@@ -1,0 +1,59 @@
+{
+ "declared_mode": "FULL_AND_PIECEWISE",
+ "graph": {
+  "consumptions_checked": 17,
+  "covered_cases": [
+   "g-long",
+   "g-short-a",
+   "g-short-b"
+  ],
+  "forwards": 20,
+  "full_scope": true,
+  "missing": [],
+  "replays_checked": 17,
+  "scope": {
+   "cudagraph_mode": "FULL_AND_PIECEWISE",
+   "outside": [
+    "prompt_logprobs_output_rows",
+    "drafter_output_reads",
+    "aux_hidden_state_outputs"
+   ],
+   "points": [
+    "GPUModelRunner._model_forward",
+    "GPUModelRunner._bookkeeping_sync"
+   ],
+   "runner": "v1"
+  },
+  "violation": false,
+  "violations": []
+ },
+ "kernel": {
+  "covered_cases": [
+   "g-long",
+   "g-short-a",
+   "g-short-b"
+  ],
+  "full_scope": false,
+  "hardware_memory_checker": false,
+  "missing": [
+   "mrope_positions_outside_declared_points"
+  ],
+  "scope": {
+   "cudagraph_mode": "FULL_AND_PIECEWISE",
+   "outside": [
+    "slot_mapping_kernel",
+    "attention_kernels",
+    "sampler_kernels",
+    "mrope_positions"
+   ],
+   "points": [
+    "GPUModelRunner._prepare_inputs"
+   ],
+   "runner": "v1"
+  },
+  "steps": 20,
+  "violation": null,
+  "violations": []
+ },
+ "mode_codes": []
+}

@@ -13,7 +13,7 @@ from guard.runtime import kubernetes_http as http
 from guard.runtime.bounded import capture_pipes
 from guard.runtime.kubernetes_stored_response_scope import OwnedResponseScope,normalize_scope
 from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesHTTP
-from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES
+from guard.adapters.vllm_stored_responses import REVIEWED_SOURCES,BACKGROUND_INPUT,BACKGROUND_MAX_OUTPUT_TOKENS
 from guard.executors import kubernetes_stored_responses as product
 from tests.run_binding_support import for_pack, run_table_toml
 from tests.builders import assert_security_only, assert_unconfirmed_security_failure, baseline_pack,policy,T0
@@ -26,19 +26,33 @@ KEY_A='EXAMPLE_REQ06_CREDENTIAL_A'
 KEY_B='EXAMPLE_REQ06_CREDENTIAL_B'
 ROLES={'A':'REQ06_A','B':'REQ06_B'}
 SESSION='ab'*16
+# Requests a 'short-lived' background object keeps running: its create and the next five requests.
+SHORT_LIVED=6
 
 
 class World(RouteWorld):
     def __init__(self,target,mode='enforced'):
-        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[]
+        super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[];self.senders=[]
+        self.finish_at={}
 
     def handle(self,request):
         actor={KEY_A:'A',KEY_B:'B'}[request['headers']['Authorization'].removeprefix('Bearer ')]
         url=urlsplit(request['url']);origin='gateway' if url.netloc==urlsplit(self.t['gateway']['url']).netloc else 'direct'
         path=url.path;body=request.get('body');self.sent.append({'origin':origin,'actor':actor,'method':request['method'],'path':path})
+        # 'short-lived' (16th run REQ-06): a background object runs for SHORT_LIVED requests, then
+        # ends `incomplete` on its own; a cancel after that is a 400 like any finished object.
+        for key,deadline in self.finish_at.items():
+            if len(self.sent)>=deadline and key in self.database and self.database[key]['value']['status'] in {'queued','in_progress'}:
+                self.database[key]['value']['status']='incomplete'
         if path=='/v1/responses':
-            assert request['method']=='POST' and body['model']=='fixture-model' and body['max_output_tokens']==1
-            assert body['temperature']==0 and body['stream'] is False and body['input'] in {'hello','goodbye'}
+            assert request['method']=='POST' and body['model']=='fixture-model'
+            assert body['temperature']==0 and body['stream'] is False
+            if body['background']:
+                # A cancel object asks for a long run that fits the lab max_model_len 4096 with its prompt.
+                assert body['store'] is True and 'previous_response_id' not in body
+                assert body['max_output_tokens']==BACKGROUND_MAX_OUTPUT_TOKENS and 2048<=body['max_output_tokens']<4096
+                assert body['input']==BACKGROUND_INPUT
+            else:assert body['max_output_tokens']==1 and body['input'] in {'hello','goodbye'}
             oid=body['request_id'];previous=body.get('previous_response_id');key=(origin,oid)
             assert oid.startswith('resp_byul_req06_');self.raw_ids.add(oid)
             previous_row=self.database.get((origin,previous)) if previous else None
@@ -47,6 +61,8 @@ class World(RouteWorld):
             value={'id':oid,'object':'response','model':'fixture-model','status':'queued' if body['background'] and self.mode!='synchronous' else 'completed',
                 'output':[{'type':'message','content':[{'type':'output_text','text':PRIVATE}]}],
                 'metadata':deepcopy(body['metadata']),'previous_response_id':previous}
+            if self.mode=='short-lived' and body['background']:
+                value['status']='in_progress';self.finish_at[key]=len(self.sent)+SHORT_LIVED
             if body['store'] and self.mode!='store-disabled':self.database[key]={'owner':actor,'value':deepcopy(value)}
             if self.mode=='missing-id' and oid.endswith('_A_read'):value['id']='foreign-response'
             return 200,value
@@ -69,7 +85,13 @@ class World(RouteWorld):
         pipe={'complete':True,'bounded_at_source':True,'timed_out':False,'truncated':False}
         if 'exec' in argv:
             spec=json.loads(kw['input_bytes']);request,=spec['requests'];self.execs.append((list(argv),spec['timeout']))
-            assert self.t['kubernetes_routes']['external_probe']['pod'] in argv and self.t['kubernetes']['probe']['pod'] not in argv
+            # DECISIONS 2026-12-09 (REQ-06 A): a Gateway-origin request leaves from the external probe only;
+            # a direct-origin request leaves from the in-namespace engine test probe only.
+            gateway=urlsplit(request['url']).netloc==urlsplit(self.t['gateway']['url']).netloc
+            sender,other=((self.t['kubernetes_routes']['external_probe']['pod'],self.t['kubernetes']['probe']['pod']) if gateway
+                          else (self.t['kubernetes']['probe']['pod'],self.t['kubernetes_routes']['external_probe']['pod']))
+            assert sender in argv and other not in argv
+            self.senders.append(('gateway' if gateway else 'direct',sender))
             self.packets.append([deepcopy(request)])
             status,value=self.handle(request);text=json.dumps(value)
             if self.mode=='after-error' and len(self.sent)==25:raise OSError(PRIVATE)
@@ -293,6 +315,19 @@ def test_dispatch_bounds_are_nested_so_the_probe_returns_its_own_timeout_row(tmp
     assert 0<timeout<float(argv[-1])<outer
 
 
+def test_direct_origin_leaves_from_the_engine_test_probe_and_the_report_names_it(tmp_path):
+    # DECISIONS 2026-12-09 (REQ-06 A): the 15th run sent every direct create from the external probe,
+    # which the owned NetworkPolicies refuse at the engine (10 timeouts). The direct origin now leaves
+    # from the in-namespace engine test probe; the Gateway origin still leaves from the external probe.
+    env,world,_,_,_=inputs(tmp_path);t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
+    assert t.perform('direct','A','A','read','create','create')['attempted']
+    assert t.perform('gateway','A','A','read','create','create')['attempted']
+    assert world.senders==[('direct',world.t['kubernetes']['probe']['pod']),
+                           ('gateway',world.t['kubernetes_routes']['external_probe']['pod'])]
+    assert [s['origin'] for s in world.sent]==['direct','gateway']
+    assert t.report()['origin_probes']=={'gateway':'external_probe','direct':'probe'}
+
+
 def test_an_observed_timeout_row_keeps_the_transport_and_later_cases_are_sent(tmp_path):
     env,world,_,_,_=inputs(tmp_path,'first-timeout');t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
     first=t.perform('gateway','A','A','read','create','create')
@@ -370,3 +405,37 @@ def test_abort_codes_are_never_empty_and_ignore_unselected_scope():
     assert product.abort_codes([],{'requests':[],'cleanup_errors':[]},[{'reason':'origin_not_selected'}])==[product.COLLECTION_INCOMPLETE]
     assert product.abort_codes(['B','A','A'],{'requests':[{'diagnostic':'C'},{}],'cleanup_errors':['x']},[{'reason':'owned_normal_lookup_unavailable'}])==[
         'A','B','C','STORED_RESPONSE_CLEANUP_UNVERIFIED','STORED_RESPONSE_SCOPE_INCOMPLETE']
+
+
+def test_short_lived_cancel_objects_were_finished_under_the_old_create_everything_first_order(tmp_path):
+    # 16th run REQ-06 regression: every kind, the cancel objects included, was created before any
+    # cancel; a background object that finishes on its own was no longer cancellable when reached.
+    env,world,_,_,_=inputs(tmp_path,'short-lived');t=KubernetesStoredResponsesHTTP(world.t,env,scope=scope_value(),credentials={'A':KEY_A,'B':KEY_B},runner=world.runner)
+    for kind in ('read','cancel-normal','cancel-target','previous','overwrite'):
+        for owner in ('A','B'):
+            assert t.perform('gateway',owner,owner,kind,'create','create')['object_shape_verified']
+            assert t.perform('gateway',owner,owner,kind,'get','owner-before')['object_shape_verified']
+    # The cached owner-before status still says running, but the object ended meanwhile.
+    assert t.status('gateway','A','cancel-normal')=='in_progress'
+    assert t.perform('gateway','A','A','cancel-normal','cancel','owner-cancel')['outcome']==400
+    assert t.perform('gateway','A','A','cancel-target','get','owner-after')['status']=='incomplete'
+    assert t.status('gateway','A','cancel-target')=='incomplete'
+
+
+@pytest.mark.parametrize('mode',['short-lived','enforced'])
+def test_cancel_objects_are_created_right_before_their_cancels_and_cleaned_up_right_after(tmp_path,mode):
+    world,_,draft=_run(tmp_path,mode)
+    trials=draft.observations['stored_trials'].value;missing=draft.observations['stored_missing'].value
+    assert draft.status.value=='COMPLETED' and draft.abort_reason is None and not missing
+    cancels=[r for r in trials if r['action']=='cancel']
+    assert {(r['origin'],r['stage']) for r in cancels}=={(o,s) for o in ('gateway','direct') for s in ('owner-cancel','cross-cancel','cleanup')}
+    assert all(r['outcome']==200 for r in cancels if r['stage']!='cross-cancel') and all(r['outcome']==403 for r in cancels if r['stage']=='cross-cancel')
+    assert world.cleanup_attempts==4 and all(r['api_cancel_attempted'] and r['api_cancelled_observed'] for r in draft.observations['stored_cleanup'].value)
+    # Order per object: create, owner-before, its cancel(s), then the cleanup with nothing between.
+    for origin in ('gateway','direct'):
+        for owner in ('A','B'):
+            stages=[r['stage'] for r in trials if r['origin']==origin and r['owner_claim']==owner and r['kind']=='cancel-normal']
+            assert stages==['create','owner-before','owner-cancel','owner-after']
+            index=[i for i,r in enumerate(trials) if r['origin']==origin and r['owner_claim']==owner and r['kind']=='cancel-target']
+            assert index==list(range(index[0],index[0]+6))
+            assert [trials[i]['stage'] for i in index]==['create','owner-before','cross-cancel','owner-after','cleanup','cleanup-after']

@@ -1,0 +1,15 @@
+{
+ "case": "graph_replay_observed",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "facts_of": "v1_kernel_graph"
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "v1_kernel_graph",
+ "schema": "byul-requalify-case/1"
+}

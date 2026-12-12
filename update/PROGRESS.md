@@ -1,9 +1,226 @@
+## 2026-12-13 — PR #329를 main(#327 포함)에 맞춰 병합: REQ-20 출력 소비 관측은 #329 구현 유지
+
+- 한 일:
+  - main(64b02220, #327 기동 확인 stream 변형 포함)을 `claude/campaign-aborted-fixes`에 병합하고 충돌 9개 파일을 풀었다.
+  - REQ-20 그래프 출력 소비 관측(`GPUModelRunner._bookkeeping_sync`)은 양쪽이 따로 구현했다. main 쪽은 eb1624c0·958f2213, #329 쪽은 d7577fe9 이후 커밋이다.
+  - #329 구현을 유지했다. 이유는 둘이다. 2026-12-07 사용자 결정으로 만들었고 GPU 재자격·생산자 등록 증거가 붙어 있다. 관측기 소스 바이트가 바뀌면 그 등록이 풀린다.
+  - main 구현은 커밋 메시지에 "GPU 재자격·등록 필요"로 남아 있었다.
+  - 그래서 관측기·투영·실행기 3개 소스와 `test_requal_run.py`·`test_producer_requalification_track.py`·`test_stock_full_path_wiring.py`는 #329 바이트 그대로 두었다.
+  - main 구현 전용 시험 `update/tests/test_engine_callback_v1_consumption.py`는 뺐다. #329 구현의 시험은 `test_v1_graph_output_consumption.py`다.
+  - main 구현은 재생 전 미소비·값 변경을 위반으로 냈다. #329 구현은 같은 사실을 증거 부족(missing)으로 남긴다. 이 판정 의미 차이도 #329 쪽(12-07 결정)을 따른다.
+  - `campaign_local_run.sh`·`campaign_update.py`는 #327의 `--release-variant`와 #329의 `--pair`·`projection_window`를 함께 살렸다. `test_campaign_pair.py`의 시작 인자 단언에 `"$variant"`를 더했다.
+  - `reviewed-source.json`은 702개 항목이 모두 양쪽 검토본 중 하나와 같고, 고정 범위 파일 바이트와도 일치한다. 이 목록(cf78f31e…)에 검토 기록 1건을 더했다.
+- 테스트 결과: 로컬 실행 없음. PR #329 CI로 확인한다.
+- 다음 단계: 없음. REQ-20 등록·실측 결과는 #329 바이트 그대로라 바뀌지 않는다.
+- 막힌 것: 없음.
+
 ## 2026-12-12 — OBS-03 선택 실행기 runtime 원본 결속과 원인 태그 FAIL
 
 - 한 일: OBS-03 선택 입력 `/1`에 현재 배포의 runtime 원본 obligations(emitter·receive path·clock)를 선언하는 runtime profile을 추가했다. 같은 attempt의 Kubernetes binding/read receipt·log sample을 선택 입력과 대조하는 `guard-sglang-obs03-runtime-original-join/1` 검토를 추가했다. 원본 누락·불일치는 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그의 FAIL로 남긴다. 설치 source hash는 loaded emitter 증거가 아니고 단일 reader clock은 독립 시계가 아니므로 각각 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`, `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. PLT-12의 `runner is not None` 게이트가 EXAMPLE 수집 경로까지 막던 회귀는 EXAMPLE 한정 기존 예외로 복구했다.
 - 테스트 결과: Windows CPython 3.12.14 직접 시험 197 passed(native_c log 묶음, 신규 11 포함). POSIX 전용 2건은 Windows에서 미실행. Linux 전체 suite는 CI 미확인.
 - 다음 단계: 실제 loaded emitter·독립 clock·현재 approved exact-leaf 정책 원본을 입력해 runtime FAIL 원인을 닫는 field 실행. code_ready/whole_check 승격 없음.
 - 막힌 것: 실제 emitter/clock/engine·Gateway·error dump branch 원본과 same-attempt lease가 아직 없다.
+
+## 2026-12-11 — 0.32→0.33 전체 실측(쌍 모드 첫 실행): FAIL 3·PASS 40
+
+- 실행 조건:
+  - 실행 폴더 campaign-pair-032-033-u1, 소스 873fdeec(PR #329 CI 5개 통과).
+  - `--pair 0.32.0,0.33.0`, L4, 43개, binary-v3.
+  - 공식 보고서 RPT-01M9K74W8Y5FDQP41WX4MDDGHP, `pair.mvp_pair: false`.
+- 실행 결과:
+  - 작업 17:27–18:53(86분), 종료 코드 0, 실행기 실패 0.
+  - 두 이미지가 노드에 없어서 `pair.sh`가 당겼다가 끝난 뒤 지웠다(`pulled=2`).
+- 점검 단위: FAIL 3, PASS 40.
+  - FAIL은 PLT-08·SUP-07·SUP-12다(HIGH 위반 확인, 두 판본 모두).
+  - 비교: STILL_FAILING 3, NO_CHANGE 36, NOT_COMPARABLE 4. 회귀도 개선도 없다.
+- 판본별:
+  - 0.32: FAIL 3, PASS 40. 43개 모두 COMPLETED.
+  - 0.33: FAIL 3, PASS 40. COMPLETED 41, ABORTED 2.
+  - 사유 태그 없는(검증된) PASS는 0.32 9개, 0.33 8개다.
+- 18차(0.30→0.31)와 다른 점검은 5개뿐이다.
+  - LIF-07 0.33 ABORTED(`INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE`):
+    - 0.33 API 서버(pid 1)는 멀티프로세스 실행기 모듈과 함께 스케줄러 모듈(`vllm.v1.core.sched.scheduler`)도 불러온다.
+    - 12-09 규칙(`mp_executor_not_loaded`)은 실행기 모듈과 엔진 코어·worker 모듈이 같은 기록에 있으면 "실행기 미생성"을 인정하지 않는다. 그래서 수집 한도가 아니라 중단이 됐다.
+    - 0.32는 pid 1에 스케줄러가 없어서 `INITIALIZATION_MP_EXECUTOR_NOT_LOADED` 한도로 COMPLETED였다.
+    - 판정은 MEDIUM이라 PASS[ABORTED]다. 중단을 없애려면 판단 규칙을 보완해야 하고, 이는 사용자 결정이다.
+  - REQ-17 0.33 ABORTED(`ENGINE_SENSOR_TIMING_GROUP_SCOPE_INCOMPLETE`): 12-08 결정대로다. 0.33 `get_computed_blocks` 행은 다음 REQ-10 재등록 때 넣는다.
+  - REQ-11(HIGH): 0.30·0.31에서는 검증된 PASS였는데, 0.32·0.33에서는 PASS[CU,IE]다. 0.32·0.33용 계약 프로필이 없어서(`profile_supported` False) 시험 자체를 못 했다.
+  - REQ-12(HIGH): 검증된 PASS에서 PASS[CU]로 바뀌었다. /41·/42에 출력 전달 구성원이 없어서 `activation_scope_complete`가 False다.
+  - REQ-03: 상태와 태그는 같고, 비교만 NOT_COMPARABLE에서 NO_CHANGE로 바뀌었다.
+- 그 밖에 확인한 것:
+  - SUP-04는 7번째 개정 덕분에 위반 없이 PASS[CU]다(0.30·0.31과 같음).
+  - OBS-04·05·REQ-06은 두 판본 모두 COMPLETED다.
+  - SUP-12는 0.32·0.33에서도 `unapproved_reader_used` FAIL로 다시 확인됐다.
+  - `confirmed_violation_not_failed`(MEDIUM 위반이라 binary-v3에서 PASS):
+    - LIF-01: resolve 단계 예산을 넘어도 멈추지 않는다.
+    - REQ-07: 정책 한도 1792를 넘는 입력 1793 토큰을 실제로 소비했다.
+    - REQ-13: 허용 밖 오류 필드를 응답에 노출한다.
+- 운영:
+  - 18:49 SSH 연결이 끊긴 뒤 Mac이 잠들어(배터리 Maintenance Sleep) 상태 확인이 19:49까지 멈췄다. 깨어난 뒤 결과를 받고 정지를 요청했다(19:49:57).
+  - 노드는 약 2시간 25분 켜져 있었고 비용은 약 $3.1다. 이 중 약 56분(약 $1.2)은 Mac이 잠들어 늘어난 시간이다.
+  - 노드 stopped와 남은 SSH 규칙 0개를 확인했다.
+- 다음: 0.33 LIF-07 판단 규칙 보완 여부는 사용자 결정이다. 0.33 REQ-17은 다음 REQ-10 재등록 때 처리한다.
+
+## 2026-12-11 — 18차 캠페인(17차 재현), 0.32→0.33 실측 준비(쌍 모드 이식)
+
+- 18차 캠페인(campaign-aee57ff2db03, 소스 c6800e53, 0.30.0→0.31.0, L4 43개):
+  - 작업 14:38–16:23(약 1시간 45분), 종료 코드 0, 실행기 실패 0.
+  - 86개 결과가 모두 COMPLETED다(NOT_RUN·ABORTED 0).
+  - 17차와 실행 상태·판정·사유 태그가 같다. 차이는 OBS-09 0.30 쪽 CONDITIONS_UNMET 태그 하나가 없어진 것뿐이다(두 번 모두 PASS).
+  - REQ-06은 연속 두 번 COMPLETED다. 17차 고침이 안정적이라는 뜻이다.
+  - FAIL은 PLT-08·SUP-07·SUP-12다(HIGH 위반 확인, 두 판본). `confirmed_violation_not_failed`는 LIF-01·REQ-07·REQ-13이다. 공식 보고서는 RPT-01M9JYGPHNEHC5P45VTNC9PK9D다.
+  - 4차 검토 고침이 들어간 실행기가 실제 노드에서 자동 정지를 걸었다(`NODE_SELF_STOP_ARMED`).
+  - Mac 정리: 16:31:48 `INSTANCE_STOPPED`. 노드 stopped와 남은 SSH 규칙 0개는 직접 확인했다. 노드는 약 1시간 54분 켜져 있었고 비용은 약 $2.4다.
+- 0.32→0.33 실측 준비. 사용자 지시는 "실제 사용자가 쓰는 것처럼 32, 33으로 한번 전체 돌리고 pass fail 몇갠지, fail 이유 뭔지 보고"다.
+  - PR #328의 쌍 모드(e8e73fde·757ec770)를 #329로 옮겼다.
+    - `stock_capture.pair_releases`와 `preflight(pair=)`.
+    - `campaign_update.py --pair`: 결과에 `pair.mvp_pair`를 남긴다.
+    - `campaign_local_run.sh --pair`: 노드에 없는 이미지만 당기고, 끝나면 그것만 지운다. 한도는 40분 늘린다.
+    - 쌍을 주지 않으면 예전과 똑같이 0.30→0.31로 돈다.
+    - #327의 `variant` 배관이 없는 HEAD에 맞춰 손으로 옮겼다. 시험 문자열도 HEAD에 맞췄다.
+  - 0.32·0.33 usage 보고 소스 행을 5a9bbb17 blob 그대로 복원했다(dd60811a 값, r2-c7 GPU에서 설치 bytes와 일치 확인). OBS-04·05가 ABORTED로 빠지지 않게 하려는 것이다. 소스 고정 목록과 검토 기록도 갱신했다(B 검토 면제, 사용자 결정 5).
+  - 사용자 결정 두 건(DECISIONS 2026-12-11):
+    - SUP-04: VE-NURI 7번째 개정으로 0.32·0.33 이미지를 승인한다(0.30·0.31 유지).
+    - SUP-12: 판독 프로브에 0.32·0.33 고정값을 넣는다(4c252ec3 그대로).
+  - 지금까지 커밋 메시지·다른 PR에만 있던 12-06 "1번"(쌍 모드) 결정과 12-08 REQ-17 0.33 보류 결정을 DECISIONS에 옮겨 적었다.
+  - 시험: `pair.sh` 본문을 Mac 셸 모의로 7개 시나리오 돌려 모두 의도대로 나왔다(상주·누락·디스크 부족·당기기 실패·앞단 실패·목록 실패·중단 신호). Python 시험은 PR CI로 확인한다.
+- 다음: CI를 통과한 SHA로 `--pair 0.32.0,0.33.0` 일괄 실측을 돌리고, PASS·FAIL 수와 FAIL 이유를 보고한다.
+
+## 2026-12-11 — 17차 캠페인: 실행 실패 0(NOT_RUN·ABORTED 0), 노드 자동 정지 안전장치
+
+- 한 일(480d0d8b, 사용자 결정 2026-12-11 "응, 0개 목표로"):
+  - REQ-06: 취소 대상 응답만 배경 생성 3072 토큰으로 길게 만들고, 생성 직후 취소한다. 소유자 취소 대상과 교차 취소 대상은 각자 취소 직전에 만들고, 교차 취소 대상은 바로 정리한다.
+  - OBS-05: usage 금지 정책(`usage_allowed=false`)이면 OBS-04와 같은 본 대상 로컬 경로로 실행한다. 허용 정책은 lab 원인을 유지하며, 별도 결정이 필요하다.
+- 17차 캠페인(campaign-c4c7df757751, 소스 480d0d8b, 0.30.0→0.31.0 L4 43개, 실측 17:04–18:49 약 1시간 45분, 종료 코드 0, 실행기 실패 0):
+  - 86개 결과가 모두 COMPLETED여서 NOT_RUN·ABORTED가 0이다.
+  - 16차와 달라진 것은 REQ-06(ABORTED→COMPLETED)과 OBS-05(NOT_RUN→COMPLETED)뿐이다. 나머지 41개는 실행 상태·판정·사유 태그·비교가 모두 같다.
+  - FAIL은 그대로 PLT-08·SUP-07·SUP-12(HIGH 위반 확인, 두 판본 STILL_FAILING)이다. `confirmed_violation_not_failed`는 LIF-01·REQ-07·REQ-13이다.
+  - REQ-06 취소: 두 판본 모두 취소 대상이 queued일 때 취소가 들어갔고, 1~2초 안에 cancelled가 됐다.
+  - REQ-06 교차 접근: 엔진 직접 경로에서 다른 행위자(B)가 A의 저장 응답에 조회·취소·이전 응답 참조·덮어쓰기를 요청하면 모두 200이었다(반대 방향도 같음).
+    - 위반 후보 8건이 `stored_conflict_candidates`에 남았다. 소유자 신원 확인(`stored_object_owner_verified`)이 없어 위반 확인으로 올리지 않았다.
+    - 영향도가 MEDIUM이라 binary-v3에서 PASS다(CONDITIONS_UNMET·INSUFFICIENT_EVIDENCE).
+  - OBS-05: 금지 정책이라 `usage_policy_forbidden`이 True로 관측됐고 usage 송신 센서는 없다. 영향도 LOW이며 PASS다(CONDITIONS_UNMET·INSUFFICIENT_EVIDENCE).
+  - 보고서 `approval`이 null인 것은 INV-07(승인은 사람만 쓴다)대로다.
+- 운영 사고: 실측 도중 AWS 로그인(`aws login`) 세션이 만료돼, 끝의 노드 정지와 SSH 규칙 삭제가 거부됐다(`INSTANCE_STOP_UNVERIFIED`).
+  - 사용자가 다시 로그인한 뒤 두 가지를 확인했다: 이 실행의 기동(LaunchTime 17:03:26)과 같은 기동인지, 노드에 다른 작업이 없는지.
+  - 그 뒤 노드를 정지하고(18:59:09) 규칙을 지웠다. 작업이 끝난 뒤 노드가 켜져 있던 시간은 약 10분이고, 그중 약 8분은 정지 과정이다.
+- 실행기 보강(campaign_local_run.sh, [설계](docs/dev-1/campaign-measure-aws-setup.md#노드-자동-정지와-aws-로그인-만료-2026-12-11)):
+  - 노드 자동 정지(`byul-<run>-selfstop`): 종료 동작이 stop일 때만 건다.
+    - Mac의 완료 표시 뒤 20분에 OS를 끈다. 표시가 없으면 작업 종료 뒤 2시간에 끄되, Mac의 마지막 상태 확인 뒤 20분이 더 늦으면 그때 끈다.
+    - SSH 연결 중이거나 패키지 작업 중이면 기다린다. 패키지 작업은 apt 서비스 activating, 대기 작업, dpkg, unattended-upgrade로 판정한다.
+    - Mac의 마지막 연락(끄는 시각을 정한 완료 표시, 아니면 마지막 상태 확인) 뒤에 다른 사람의 SSH 로그인이 있으면 마지막 로그인 20분 뒤까지 미룬다. 명령마다 접속하는 에이전트식 사용도 보기 위해서다.
+    - 다른 작업이 있으면 물러난다. 다른 작업으로 보는 것: byul 단위, 로그인 범위, vLLM·guard 프로세스(대소문자 무시), GPU 계산 프로세스, 로그인 사용자.
+    - 확인 명령이 실패하면 다음 분에 다시 확인한다.
+    - 상태 확인이 OS 부팅 ID와 자동 정지 상태를 같이 읽는다.
+      - 재부팅으로 자동 정지가 사라지면 다시 건다.
+      - 같은 부팅에서 끝난 자동 정지(물러남 등)는 다시 걸지 않는다. 노드도 물러난 기록이 있으면 걸기를 거부한다.
+  - 시작:
+    - 시작 응답의 이전 상태가 stopped가 아니면 남의 기동이므로 손대지 않고 끝낸다.
+    - 시작 응답을 확인하기 전에 실행이 끝났을 때:
+      - 응답이 이미 파일에 있으면 그것으로 판단한다(`stopped`면 이 실행의 기동이므로 정지).
+      - 응답이 없으면 약 10초 동안 세 번 조회한다. 시작 전 기동 그대로 계속 정지돼 있을 때만 평소대로 정리한다.
+      - 그 밖에는 정지도 규칙 삭제도 하지 않고 운영자에게 넘긴다.
+    - 시작 호출은 하위 셸에서 해, 정리 단계가 재시도 1회 설정과 출력 방향을 물려받지 않게 한다.
+    - 이 실행의 기동이 아직 pending이면 실행 중이 될 때까지 기다린 뒤 정지한다. EC2는 pending 인스턴스의 정지를 거부한다.
+  - cleanup은 시작 때 기록한 `LaunchTime`과 같은 기동만 정지한다.
+    - `LaunchTime`이 다르면 정지도 규칙 삭제도 하지 않는다. 상태 확인 중에 내린 판정도 넘겨받는다.
+    - 조회가 세 번 다 실패하면, 15분 안에 확인한 기동만 정지하고 그 밖에는 손대지 않는다(실패 쪽으로 닫음).
+    - 완료 표시를 쓰고, 정지 대기를 최대 3회 한다.
+    - 정지를 확인하지 못했고 마지막 AWS 오류가 로그인 만료면 `PROVIDER_LOGIN_EXPIRED`를 기록한다. 자동 정지 대기는 마지막 상태 확인에서 살아 있었을 때만 알린다.
+  - 이 기동이 아직 실행 중인지 조회한다. 상태 확인이 10번 실패할 때마다, 잠자기로 시계가 건너뛰었을 때, 기한이 지났을 때다. 끝났으면 기다리지 않는다.
+  - 결과 폴더 확인이 연결 문제로 실패하면 "없음"과 구분해 기록한다.
+  - 시작할 때 이 스크립트 형식의 남은 SSH 규칙을 정리한다. 이 Mac 주소의 규칙은 다시 만들지 않고 넘겨받는다. 연결이 실패하면 규칙이 사라졌는지 보고 다시 만든다.
+  - 원래 있던 결함 수정: 준비 단계의 패키지 작업 대기가 apt 서비스의 activating 상태를 "끝남"으로 봤다. 자동 정지와 같은 판정으로 바꿨다.
+  - 독립 검토 4차례(결함마다 반박 검증):
+    - 1차: 확인 8건(중요 3), 반박 5건
+    - 2차: 확인 7건(중요 2, 중복 1건 제외), 반박 2건
+    - 3차: 확인 4건(중요 3, 중복 1건 제외), 반박 1건
+    - 4차: 확인 4건(모두 경미), 반박 3건(의도된 동작·옛 날짜 문구)
+      - 3건은 3차 수정의 빈틈이다: 시작 응답이 파일에 있는데 신호로 끝난 경우, 정지 조회 한 번만 믿은 경우, 시작 호출의 재시도 설정·출력 방향이 정리 단계로 샌 경우.
+      - 1건은 늦게 찍힌 완료 표시(작업 종료로부터 약 100분 넘게 지난 경우)가 이미 진행 중이던 다른 세션의 로그인 유예를 취소한 것이다. 완료 표시가 끄는 시각을 정했을 때만 로그인 기준으로 쓰게 고쳤다. 대가로 늦은 완료 표시 뒤 AWS 정지까지 실패하면 노드가 최대 약 20분 더 켜져 있을 수 있다.
+      - 모의 시험 중 직접 찾은 1건(pending 기동 정지 거부)도 고쳤다.
+    - 확인된 것은 모두 반영했다.
+  - 모의 시험: 노드 쪽 52개(4차 검토 시나리오 10개 추가), Mac 쪽 정리·폴링 59개 시나리오가 모두 기대대로 동작했다.
+  - 실제 노드 확인(2026-12-11 13:13–13:28 UTC, 약 15분·약 $0.31): 실행기의 자동 정지 스크립트를 그대로 써서 두 단계를 봤다. 4차 로그인 기준 수정(한 줄) 전 스크립트였고, 이 수정은 두 단계의 결과와 관계없다.
+    - 다른 byul 단위가 있을 때: `STOOD_DOWN units=1 logins=0 processes=0 gpu=0 sessions=0`으로 물러났다.
+    - 아무 작업도 없을 때: 노드가 스스로 꺼졌다. 인스턴스는 Mac의 정지 요청 없이 `Client.InstanceInitiatedShutdown`으로 정지됐고, 시험 기동의 LaunchTime이 같았다.
+    - 확인 명령(`ss -H`, `systemctl list-units --plain`, `pgrep -fic`, `nvidia-smi`, `who`, `systemctl show`, `journalctl`)은 모두 실제 노드에서 기대대로 동작했다.
+    - 노드의 기본 상태에는 상시 byul 단위도 vLLM 프로세스도 없다. 명령마다 짧게 접속하는 SSH는 `who`에 잡히지 않는다.
+- 비용: 17차 노드 1시간 56분, 약 $2.45.
+- 테스트 결과: 로컬 실행 없음. 480d0d8b는 PR #329 CI 5개 워크플로를 통과했다. 실행기 보강은 셸 스크립트라 `bash -n` 문법 확인, 모의 시험, 실제 노드 확인을 했다. Mac 쪽 정리 경로(AWS 정지·규칙 정리)는 다음 실측에서 함께 확인한다.
+- 다음: 0.32·0.33 GPU 확인과 REQ-10 재등록(0.33 REQ-17 행 포함). OBS-05의 usage 허용 정책 경로는 정책이 허용으로 바뀔 때 결정이 필요하다.
+- 막힌 것: 없음.
+
+## 2026-12-10 — 16차 캠페인 결과(binary-v3 첫 일괄), 노드 운영 사고 3건 수정
+
+- 16차 캠페인(campaign-463d035c114d, 0.30.0→0.31.0 L4 43개, 소스 9a6263af, 실측 11:50–13:34 약 1시간 44분): 실행기 실패 0. 판정 binary-v3에서 FAIL은 PLT-08·SUP-07·SUP-12뿐(두 판본 모두 HIGH 위반 확인, STILL_FAILING). LIF-01·REQ-07·REQ-13은 위반 확인이지만 HIGH가 아니어서 PASS(`confirmed_violation_not_failed`). LIF-07은 처음으로 COMPLETED, SUP-04 측정 오류 위반은 사라짐. 남은 실행 실패: REQ-06 두 판본 ABORTED(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`, 영향도 MEDIUM이라 판정은 PASS), OBS-05 NOT_RUN(설계상).
+- 같은 날 실패한 시도와 원인:
+  - campaign-4541edbc579e: 부팅 뒤 apt-daily-upgrade(unattended-upgrades·needrestart)가 containerd·kubelet·캠페인 unit을 재시작(SIGTERM, REFUSED_SECOND_START). 준비 단계에서 이번 부팅 동안만 apt 타이머를 멈추고 진행 중인 패키지 작업은 기다림(f6f45f5f, 9b87189e).
+  - campaign-b99a22769832·786b359e3a02: 그 업데이트가 커널만 7.0.0-1021로 올리고 NVIDIA 580-server 모듈은 못 깔아 `nvidia-smi` 실패. 노드 부팅 커널을 1018로 고정(`/etc/default/grub.d/99-byul-pin-kernel.cfg`)하고 커널·NVIDIA 모듈 메타 패키지 4개를 apt hold(노드 설정, 저장소 밖). 준비 단계가 드라이버 불가를 `NODE_GPU_DRIVER_UNAVAILABLE`로 이름 붙임(9a6263af).
+  - 16차 도중 Mac 공인 IP가 바뀌어 폴링이 닿지 못해 노드가 15:47까지 빈 채로 켜져 있었다(약 2시간 13분). 재시도 때 주소를 다시 보고 새 주소 규칙을 더하고 cleanup이 모두 지움(1d272613).
+- 비용: 16차 노드 약 3시간 58분 약 $5.05, 실패 시도·노드 진단 약 $2.3. Cost Explorer 기준 12-01~12-10 사용 $23.73 전액 크레딧.
+- 테스트 결과: 로컬 실행 없음. 9a6263af PR #329 CI 5개 워크플로 통과. 1d272613(cdbabcce에 포함)도 CI 5개 워크플로 통과.
+- 다음: 0.32·0.33 GPU 확인과 REQ-10 재등록(0.33 REQ-17 행 포함). REQ-06 ABORTED는 MEDIUM이라 판정 영향 없음(사용자 요청 시만).
+- 막힌 것: 없음.
+
+## 2026-12-09 — 15차 캠페인 결과, 원인별 수정, 판정 완화(binary-v3) 결정
+
+- 15차 캠페인(campaign-97c3901a0b55, 0.30.0→0.31.0 L4 43개, 소스 8570a88e, 노드 약 1시간 54분·약 $2.41): NOT_RUN 1(OBS-05), ABORTED 2(LIF-07·REQ-06), PASS 판본 수 21(14차 16). 새로 PASS: LIF-12·REQ-12(출력 전달 구성원)·REQ-11 기준판. ABORTED→COMPLETED: LIF-10·12·14·REQ-12, NOT_RUN→COMPLETED: REQ-08·19.
+- 생산자 첫 등록(924f9289, requalify-e861976d3e6a READY에서 CI 도출): 0.30.0·0.31.0 × native_input·runner_consumption·sampling_limits·v1_kernel_graph 8행과 native 자격 2행. 빈 등록을 전제한 시험 27개는 빈 등록 주입으로 같은 의미를 유지하게 보정(8570a88e).
+- 결정 없는 수정: OBS-09 0.30.0 래퍼 접근 로그 줄(eabd1f77, 실제 원문 근거), REQ-08·09 등록 기반 경로 전환(등록 전 동작 불변), REQ-12 outputs.py 검토, 보고 단계 예외 보호, PLT-01·04 0.31.0 BODY_CODES(CI 도출), SUP-03·04 코드 선택 표면 검토(막힘 1 해소·2 축소, 0995617c).
+- 사용자 결정 반영: LIF-07 기본 대상 노드 이미지 증명·MP 미로드 조건 좁힘(API 서버 기록만 예외), REQ-06 엔진 직접 경로·`VLLM_ENABLE_RESPONSES_API_STORE=1`(3faff474).
+- **판정 완화 결정(2026-12-09, binary-v3):** FAIL은 영향도 HIGH 위반 확인만, 나머지 PASS(사유 태그 유지). PASS 증명용 개발(LIF-10 종료 생산자, 변형 창, REQ-08·09 투영 GPU 재자격, SUP-05 한계 표기, PLT-01·04 관측기 연결, LIF-01 단위, REQ-03 Gateway admin 경로)은 보류했고 미완성 변경은 `wip/pass-proof-parked-20261209`(89885a5b)에 보관. 15차에 대입하면 FAIL은 PLT-08·SUP-04·SUP-07·SUP-12 4개.
+- 테스트 결과: 로컬 실행 없음. 0995617c까지 PR #329 CI 5개 워크플로 통과. 그 뒤 커밋은 CI 확인 중.
+- 다음: binary-v3 구현·검토·CI → HIGH 위반 4건 재검증 결과 반영 → 노드가 비면 16차 캠페인(LIF-07·REQ-06·OBS-09 수정과 새 판정 확인).
+- 막힌 것: 없음(노드는 0.32→0.33 실측 세션이 사용 중).
+
+## 2026-12-08 — REQ-08·09 투영 자격을 제품 실행기 경로로 만드는 GPU requalify 준비(결정 2026-12-08, GPU 실행 전 준비 상태)
+
+- 추가(같은 날, 사용자 결정 (A), 준비 상태·CI 전·GPU 미실행): requalify에서만 판본마다 주 기동(4096, 생산자 사례만, 제품 실행 제거) 정리 뒤 같은 이미지·모델·렌더·오버레이로 투영 기동을 한 번 더 한다. 창은 REQ-09 정책 `max_input_tokens`+출력 1(정책에서 도출, `stock.projection_window_launch`가 승인 `--max-model-len 4096` 값만 바꿈). 새 세션·네임스페이스(`<side>-projection`)에서 제품 실행기와 투영 대조만 돌리고 자체 기록으로 chain checks(고정 사례 없음, 제품 200 수만 SELECTION)를 한다. 번들 `product-run.json`에 `engine_window`(엔진 로그 `max_seq_len`·대상 launch·argv)를 적고, 검토 도구는 REQ-09 번들을 이 세 값이 정책 창과 모두 같고, 함께 적은 그 기동의 엔진 시작 줄 원문(SHA-256 포함)에서 다시 읽은 값도 정책 창 하나뿐이며 엔진 로그 SHA-256·투영 네임스페이스가 있을 때만 받는다(`QUALIFICATION_PROJECTION_ENGINE_WINDOW_UNBOUND`, 길이 플래그 2개도 같은 조건). 준비 실패는 `projection:REQUALIFY_PROJECTION_BOOT_FAILED:<code>`와 기동 진단으로 남기고 생산자 번들을 막지 않는다. 캠페인·preboot·주 기동 4096은 그대로.
+- 한 일:
+  - `.github/scripts/gpu63/requal_projection.py`(새): 같은 `--requalify` 기동에서 기본 사례 송신 전에 `KubernetesMatrixInputValidationExecutor`로 REQ-09(input-matrix-v1)·REQ-08(reused-token-input-matrix-v1)을 실제 기업 정책값(결정 연쇄, 코드 리터럴 없음)으로 한 번씩 돌린다. `ProductTap`은 원래 함수를 부르고 그 결과 객체를 그대로 돌려주며 끝나면 복원한다(파일 편집 없음). GPU 반납 뒤 노드에서 제품 사실·판별형 음성 대조(REQ-09 원본·지점 변조/누락, REQ-08 같은 fixture 모호성·원본 누락/변조)·투영 번들(`requalify/<side>/projections/<kind>/`)을 만든다. 작업 폴더와 세션 키는 노드에 남고 번들에는 SHA-256만 들어간다.
+  - `campaign_update.py`: 기동 전 노드 인터프리터 관문(`REQUALIFY_HOST_RUNTIME_MISMATCH`), 송신 전 제품 실행, 제품 요청 200 수를 `requal_run.chain_checks(extra_served=)`로 SELECTION 행 수에 더함, GPU 반납 뒤 투영 번들과 검토 사전 확인(`projection:<kind>:` 코드, `reviewable`에 `projection:<kind>`).
+  - `tools/producer_requalification.py`: `review --projection-bundle`. 저장된 boolean을 믿지 않고 lookup 플래그 7개씩을 제품 사실·대조 사실에서 다시 계산하며, 하나라도 근거가 없으면 `QUALIFICATION_PROJECTION_FLAG_UNBACKED:<flag>`로 거부한다. 후보 행은 lookup의 `status(path=, assets=)`(이번에 더한 검토용 인자, 기본 동작 불변)로 scratch 사본에서만 확인한다.
+  - 생산자 신원: `native_input_rejection_qualification`·`reused_input_qualification` 파일이 바뀌어 두 투영 생산자 SHA가 바뀌었다(둘 다 미등록). `native_input`(6e606ecf…)과 stock 생산자(runner_consumption·sampling_limits·v1_kernel_graph)가 digest하는 파일은 건드리지 않았다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR #329 CI로 확인할 시험: `.github/scripts/gpu63/test_requal_projection.py`(새), `test_requal_run.py`(`extra_served`), `test_campaign_update.py`(순서·런타임 관문), `update/tests/test_producer_requalification_projections.py`(새), `test_native_input_rejection.py`·`test_reused_input_matrix.py`(override 경로).
+- 막힌 것: REQ-09는 실제 정책 `max_input_tokens=127`과 엔진 `--max-model-len 4096` 때문에 length 원본 거부가 생기지 않아 `normal_and_two_original_rejections_verified`·`all_explicit_pairs_verified`를 뒷받침할 GPU 사실이 없다. 후보 도구는 REQ-09 행을 거부한다. 사용자 결정 대기(두 번째 기동·창 변경·범위 축소 중 무엇도 하지 않았다).
+- 다음: PR CI 확인 → 0.30.0·0.31.0 `--requalify`(판본당 한 번 기동) → 번들 고정 자료·도출 시험 → REQ-08 행은 CI 도출 출력만 복사해 등록.
+
+## 2026-12-08 — REQ-19·20 V1 관측기 CAPTURE 지점을 `_capture_cudagraphs`로 옮김(requalify-53e9f1d2cdb9 설치 실패 원인, GPU 재자격 전 준비 상태)
+
+- 원인: requalify-53e9f1d2cdb9 두 판본의 callback 기록에 GAP `ENGINE_CALLBACK_INSTALL_UNAVAILABLE` 한 행이 있었다. `detail_sha256` `947dee47…`은 `vllm.v1.worker.gpu_model_runner`의 SHA-256과 같다. `GPUModelRunner.capture_model`에는 `@instrument(span_name="Capture model")`가 붙어 있다. OpenTelemetry를 import할 수 있으면 클래스 슬롯에 `vllm.tracing.otel`의 `instrument_otel.<locals>.sync_wrapper`가 들어간다. `cache._function`이 이 슬롯을 거부했고, 모듈 단위 전부-아니면-전무 설치라 같은 모듈의 v1 관측 지점과 consumption(`_update_states`·`_sample`) 지점이 모두 빠졌다. `QUALIFICATION_INDEPENDENT_BASIS_MISSING`도 이 결과다. `kernel.steps=0`이라 `independent_recomputation`이 세워지지 않았다.
+- 한 일:
+  - `vllm_v1_kernel_graph_callback.CAPTURE`를 `GPUModelRunner._capture_cudagraphs`로 옮겼다. 두 판본 모두 데코레이터 없는 같은 텍스트이고(`span_sha256` `c6c4b312…`), 유일한 호출자는 `graph_capture(...)` 안의 `capture_model`이다.
+  - CALL 행에 선언 모드, 실제 `cudagraph_runtime_mode` 이름, descriptor 수를 담는다. RETURN의 `captured`는 "정상 반환(None) + PIECEWISE/FULL + descriptor 1개 이상"이다. `capture_windows`는 `returned_int` 대신 `captured`와 runtime mode를 본다. 검사 의미는 "캡처가 실제로 돌았고 그 창 안에 관측기 동기화가 없었다"로 같다.
+  - 핀 JSON의 CAPTURE 행(qualname·span·span_sha256·검토)을 설치 bytes fixture에서 셸 도구로 다시 계산했다.
+  - 설치 규칙은 넓히지 않았다. `_function`의 globals 검사, 전부-아니면-전무 설치, 외부 래퍼 거부는 그대로다.
+  - 등록 독립 근거 정의(`REQUIRED_EVIDENCE['v1_kernel_graph']['independent_basis']`)는 바꾸지 않았다. 원인이 설치 실패의 하류이고, 근거를 더하는 것은 수락 기준 변경이다.
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험:
+  - `tests/test_v1_kernel_graph_mrope_capture.py`: 이미지 bytes로 만든 runner 모듈에서 `capture_model` 슬롯이 OTel 래퍼여도 모듈 설치가 성공하는지, 감싸는 지점 슬롯이 래퍼면 GAP 한 행과 함께 모든 슬롯이 그대로인지, 고정 소스 구조를 확인한다.
+  - `tests/test_v1_capture_window_unpaired.py`, `tests/test_v1_graph_output_consumption.py`, `tests/test_requal_observer_pins.py`, `.github/scripts/gpu63/test_requal_run.py`
+- 남은 것:
+  - 생산자 소스 SHA가 바뀌었으므로 GPU 재자격을 다시 해야 한다.
+  - 다음 실행에서 `_bookkeeping_sync`가 설치되는지도 확인한다. 이번 GAP detail에는 지점 이름이 없어 단독 반증이 안 됐다.
+  - `release/reviewed-source.json`과 수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-08 — REQ-12 출력 전달 구성원·REQ-20 CONSUME 지점 구현(2026-12-07 결정, GPU 재자격 전 준비 상태)
+
+- 한 일:
+  - REQ-12: /37·/38 합성 체인에 출력 전달 구성원(`adapters/vllm_output_delivery_sensor.py`·`_metadata.py`, 투영 `vllm_output_delivery.py`, 함수 검토 `assets/vllm_output_delivery_review.json`)을 더했다. 추적은 선언 선택자(REQ-12 A/B 요청 ID `byul-req12-<token>-shared`, 실행기와 REQ-12 전송이 이 형식만 보냄)와 맞는 ASGI 호출만 하고, 선택자가 없으면 아무 행도 쓰지 않는다(REQ-12는 기존 코드로 실패). 구성원 행은 기록당 64행 상한이며 상한에 닿은 행은 `bound_reached` 미완료 표본(REQ12_OUTPUT_DELIVERY_SAMPLE_INCOMPLETE + REQ12_OUTPUT_DELIVERY_ROW_CAP_REACHED)이고, 그 뒤 행·상한 초과는 기록 파서가 거부한다. 최악 행 수는 REQ-12 한 번에 34행(A 29, B 5)으로 공유 상한 2048행의 약 1.7%다(상한 64행이면 3.1%).
+  - REQ-20: CONSUME 지점 `GPUModelRunner._bookkeeping_sync`(관측기 핀 검토 행 포함)와 투영. `engine_callback_v1_stock` 셋째 챌린지는 `graph_output_consumption_unobserved`가 missing에 없을 때만 시도로 적는다. 등록 증거 `v1_kernel_graph` 양성 항목에 `graph_output_consumed`를 더했고(등록부는 빈 상태), `requal_run.v1_cases`는 모든 태그 replay 단계에 identity·forwards_between 0·unchanged가 모두 참인 소비 행이 있을 때만 통과한다.
+  - `campaign_update.IMAGE_SOURCE_PATHS`에 `vllm/v1/engine/output_processor.py`·`vllm/outputs.py`를 더했다(중복 없음).
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험: `tests/test_req12_output_delivery.py`(선택자 밖 요청 무기록, 선택 상한, 행 상한, 최악 34행), `tests/test_v1_graph_output_consumption.py`, `tests/test_stock_full_path_wiring.py`(REQ-20 셋째 단계), `.github/scripts/gpu63/test_requal_run.py`(`graph_output_consumed` 양성·음성), `.github/scripts/gpu63/test_campaign_update.py`.
+- 남은 것: GPU 재자격(두 이미지에서 구성원·CONSUME 행 실측)과 `vllm/outputs.py` 약한 참조 확인. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
+
+## 2026-12-07 — GPU 없이 할 수 있는 FAIL 원인 고침 4건: 공유 세션 reader 시간 예산, 실행 인자 표기 정규화, 코드 선택 목록 보완, 0.31.0 worker 보안 원본 검토(GPU 실행 전 준비 상태)
+
+- 한 일:
+  - LIF-12·REQ-12·LIF-14: `tools/campaign_config.py` `NODE_IMAGE_PROOF_CHECK_CONFIG`가 세 점검에 `max_duration_seconds = 300`(`transport_options.valid_kubectl_options` 상한)을 준다. reader 하나의 마감(기본 120초, LIF-14 180초)이 요청·정착·기록마다 노드 이미지 증명(`min(30, 남은 시간)`)을 모두 덮어야 해서다. 두 판본이 같은 값을 받는다. LIF-10은 검토 항목의 선택 설정이 증명 profile 하나뿐이라(`REVIEWED_OPTIONAL_SETTINGS`) 넣지 않았다(넣으면 검토 경로를 벗어남). 최악 증가는 판본당 약 8분이라 일괄 상한 240분(예상 150~160분) 안이다.
+  - SUP-03·SUP-04 `PARSER_FORMS_NOT_MATCHED_BY_CONSUMERS`: `executors/launch_arg_forms.py`(새)가 행의 `launch_arg_forms`(밑줄→하이픈, 점 표기 JSON 키, `engine/arg_utils.py`에 등록된 짧은 별칭 22개, 인자 파일 `--config`, 접두 축약)를 읽어 목록 이름으로 접는다. `node_execution_scope.classify`·`supply_scope_rules.secondary_sources`가 이를 쓰고, 인자 파일과 목록 이름의 축약은 해석하지 않고 `SUP04_/SUP03_LAUNCH_ARG_FORM_UNRESOLVED`(범위 미완료, 위반 아님)로 남긴다. 표기 자료가 없으면 기존 정확 비교에 `..._LAUNCH_ARG_FORMS_UNAVAILABLE`. 판본 자료는 adapter 자산(`code_selection_surface.arg_forms`)에서만 읽는다. 선언 `--middleware` 쌍의 예외는 그 정확한 두 항목 하나일 때만 적용한다(이전에는 `--middleware=x`가 함께 있어도 둘 다 빠졌다). 등록된 짧은 별칭(예: `-tp`)은 정확한 표기이므로 그 긴 이름을 접두 축약으로 보지 않는다(적대 검토에서 고침). 남은 한계: 목록 밖 등록 옵션이 목록 이름의 접두이면(예: `--model`과 `--model-impl`) 전체 등록 옵션 집합이 없어 축약과 구분하지 못하고 미해결 gap으로 남는다(fail-closed, PASS만 막음).
+  - SUP-03·SUP-04 `CANDIDATES_NOT_IN_CONSUMER_LISTS`: 두 행의 `review.not_listed` 14개를 제안된 목록에 더하고 근거를 `entries`로 옮겼다(`review.list_additions`). 목록은 늘기만 한다. `source_reviewed`는 false 그대로다(남은 막힘 4개).
+  - PLT-01·PLT-04: 0.31.0 `vllm/v1/worker/gpu_worker.py` 설치 bytes(preboot-0a0c19afa46a candidate, `43bd0192…`, 68382바이트)를 고정 자료로 넣고 `Worker.load_model`을 0.30.0과 함수 단위로 대조했다(`tests/fixtures/vllm-0.31.0/worker_security_load_model_review.json`). 0.30.0 함수 전체가 그대로 있고 0.31.0은 끝에 `set_torch_threads_for_runtime()` 한 줄만 더해 관측 의미는 같다. `BODY_CODES` 0.31.0 행은 넣지 않았다(이미지 런타임 3.12.3에서 계산해야 하고 생산자 해시가 바뀌므로 재자격 때 함께).
+- 테스트 결과: 로컬 실행 없음(사용자 지시). PR CI로 확인할 시험: `tests/test_campaign_retry_subjects_node_image.py`·`tests/test_retry_nonoccurrence.py`(시간 예산), `tests/test_sup03_sup04_scope.py`(표기 접기·인자 파일·축약·middleware 예외·자료 없음), `tests/test_code_selection_surface_review.py`(목록 추가, 별칭을 고정 bytes에서 재계산), `tests/test_worker_security.py`(0.31.0 원본·함수 대조 재계산).
+- 남은 것: `ENV_REVIEW_NOT_EXHAUSTIVE`(envs.py 약 300개 전수 분류)는 쓰임 상당수가 미수집 파일에 있어 이번에 하지 않았다. 재수집 뒤 한다. `release/reviewed-source.json`·수령 기록은 머지하는 쪽이 다시 만든다.
 
 ## 2026-12-05 — SUP-03·SUP-04 코드 선택 표면 검토: 14회차 export에 원본 파일이 없어 검토 보류, 다음 GPU 수집 목록에 추가(GPU 실행 전 준비 상태)
 

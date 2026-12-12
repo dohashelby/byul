@@ -3,6 +3,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from guard.transport_options import valid_kubectl_options
+
 
 def validate_requested_config(config):
     """Requested inputs cannot set keys reserved for product runtime state."""
@@ -110,6 +112,8 @@ KUBERNETES_BOUND_CHECK_OPTIONS = {
     "OBS-11": COLLECTION_STATUS_SNAPSHOT_OPTION,
     **{check_id: option for check_id, (_, option, _) in _NORMAL_ONLY_CASES.items()},
     "OBS-04": "local_observation_only",
+    # OBS-05 under a usage-forbidding policy only (2026-12-11): the OBS-04 local path, no sink.
+    "OBS-05": "local_observation_only",
     "PLT-02": "protected_path_metadata_only",
     "PLT-06": "worker_trust_metadata_only",
     "PLT-08": "passive_from_plt01",
@@ -118,9 +122,37 @@ REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
 REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
 REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
-# Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
-# read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
-REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
+
+
+def _reader_duration(value):
+    # The existing transport bound (0 < value <= 300, finite, int or float but not bool); nothing wider.
+    return valid_kubectl_options("kubectl", value)
+
+
+# Optional settings a reviewed entry may also carry: an exact value, or a predicate the value must
+# satisfy. LIF-10 may ask its lifecycle reader for the read-only node image proof
+# (`executors.node_image_proof.PROFILE`), which only adds a verification, and may give that reader a
+# longer single deadline within the transport bound (2026-12-07 user decision "LIF-10 기록 읽기 예산":
+# the same 300 seconds as LIF-12·REQ-12·LIF-14, equal on both versions).
+REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1",
+                                         "max_duration_seconds": _reader_duration}}
+
+
+def reviewed_optional_setting(check_id, key, value):
+    """Whether `value` is an accepted optional `key` of this check's reviewed entry."""
+    settings = REVIEWED_OPTIONAL_SETTINGS.get(check_id, {})
+    if key not in settings:
+        return False
+    accepted = settings[key]
+    if callable(accepted):
+        return accepted(value) is True
+    return type(value) is type(accepted) and value == accepted
+
+
+# Optional input files a reviewed entry may also carry (a non-empty path; the run binding hashes
+# the file and its assets). PLT-01·PLT-04 may name the prepared owned worker probe manifest
+# (`collectors.worker_security.prepare_assets`); without it they keep the container-only path.
+REVIEWED_OPTIONAL_FILES = {"PLT-01": "worker_prepared", "PLT-04": "worker_prepared"}
 REVIEWED_RECORD_CASES = {
     "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
     "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),
@@ -141,6 +173,7 @@ REVIEWED_NORMAL_CASES = {
 REVIEWED_NORMAL_CASES.update({
     "OBS-03": ("log_analysis", None),
     "OBS-04": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]),
+    "OBS-05": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-05"]),
     "PLT-01": ("container_config", None),
     "PLT-02": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-02"]),
     "PLT-04": ("credential_exposure", None),
@@ -404,7 +437,7 @@ _RECORD_INPUTS = frozenset({
 
 _STAGED_OBSERVER_OWNERS = {
     **{cid: executor for cid, (executor, _, _) in _NORMAL_ONLY_CASES.items() if cid != "SUP-05"},
-    "OBS-04": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
+    "OBS-04": "boundary_egress", "OBS-05": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
 }
 STAGED_PASSIVE_HOP_EXECUTORS = frozenset({"container_config", "api_transport"})
 
@@ -960,21 +993,25 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             executor = "boundary_egress"
             egress_checks = {cid for cid in allowed_checks if pack.checks[cid].executor == executor}
             target = raw.get(executor, {}).get("target")
-            if (egress_checks not in ({"PLT-07"}, {"PLT-07", "OBS-04"})
+            # OBS-05 joins only through the same local observation entry (2026-12-11, usage-forbidding policy).
+            local_checks = ("OBS-04", "OBS-05")
+            if (not {"PLT-07"} <= egress_checks <= {"PLT-07", *local_checks}
                     or type(target) is not str or not target or scoped["PLT-07"][0].get("target") != target):
                 raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
             local_option = KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]
             _validate_normal_option_placement(raw, local_option, {
-                (CHECK_CONFIG, "OBS-04", local_option),
+                (CHECK_CONFIG, cid, local_option) for cid in local_checks
             }, CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-            if "OBS-04" in egress_checks:
-                local = for_check(raw, executor, "OBS-04").get(executor, {})
+            for cid in local_checks:
+                if cid not in egress_checks:
+                    continue
+                local = for_check(raw, executor, cid).get(executor, {})
                 if (local.get(local_option) is not True or local.get("target") != target
                         or set(local) - {local_option, "target", "kubectl_binary", "max_duration_seconds",
                                          "usage_wait_seconds"}
-                        or (type(bindings) is dict and "OBS-04" in bindings)):
+                        or (type(bindings) is dict and cid in bindings)):
                     raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-                scoped["OBS-04"] = (local, None)
+                scoped[cid] = (local, None)
         if siblings:
             _reject_shared_normal_options(raw, pack, scoped, siblings)
         scopes.append(scoped)

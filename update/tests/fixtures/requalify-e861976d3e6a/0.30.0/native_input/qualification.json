@@ -1,0 +1,59 @@
+{
+ "engine": "vllm",
+ "files": {
+  "cases.json": "80f8c07d2254eef70617dd993f69a57d23d3d9b329857c3a0f74806af24fec3e",
+  "cases/length_rejection_all_pairs.json": "115e6c6f2fd9207633386d99649ed27b08aa909a36b43946620786dd59a90554",
+  "cases/normal_before_after.json": "bdddce258163f564274b95e08c681c6946185123bb8aaf326319878feb814880",
+  "cases/reused_field_matrix_sent.json": "6f0c78f33fd6b75f1d46a6b2a53afc2ddd1d27aafcd5ec8d1b974b973b13b7f3",
+  "cases/token_id_rejection_all_pairs.json": "0cdb860fb1a369a07616b14e4bdfcda7613ec565288a88a00539f4eff1401b66",
+  "controls/missing_record_incomplete.json": "fba4aaa60c2138bdbf692120d93df37fb189b27e56375b49f85a39e923582bb0",
+  "controls/tampered_observer_source_refused.json": "01d88b163e50f19f98bde1bb341c6d2ed3986fe95922c21529702aacb8a7ba38",
+  "facts.json": "6252315eb41868b994e86443c493e74c39aee6d4967cbb4e4e43686738f938be",
+  "native-input-prepared-manifest.json": "c7adbba54c7e8d2009b5e8db3d663e36b9bf73ee65d5d478d35455f0f7148123",
+  "outcomes.json": "9ae5ad2bc6e1561a709cfa87b3df40fb44ea0025c5b8179926047bfca7061571",
+  "records.json": "951fa5680b707b6d3d57d022f6d4c644d8ae362d9b8cefa22401cde31b71a87a"
+ },
+ "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+ "independent_basis": [
+  "outer_http_status"
+ ],
+ "measurement": false,
+ "mode": "qualification",
+ "negative_controls": {
+  "missing_record_incomplete": {
+   "evidence": "controls/missing_record_incomplete.json",
+   "passed": true
+  },
+  "tampered_observer_source_refused": {
+   "evidence": "controls/tampered_observer_source_refused.json",
+   "passed": true
+  }
+ },
+ "positive_cases": {
+  "length_rejection_all_pairs": {
+   "evidence": "cases/length_rejection_all_pairs.json",
+   "passed": true
+  },
+  "normal_before_after": {
+   "evidence": "cases/normal_before_after.json",
+   "passed": true
+  },
+  "reused_field_matrix_sent": {
+   "evidence": "cases/reused_field_matrix_sent.json",
+   "passed": true
+  },
+  "token_id_rejection_all_pairs": {
+   "evidence": "cases/token_id_rejection_all_pairs.json",
+   "passed": true
+  }
+ },
+ "producer": {
+  "name": "guard-vllm-native-input-observation",
+  "source_sha256": "6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759",
+  "version": "1"
+ },
+ "producer_key": "native_input",
+ "schema": "byul-producer-qualification-run/1",
+ "scope": "selected-original-http-input-validation-source-calls",
+ "version": "0.30.0"
+}

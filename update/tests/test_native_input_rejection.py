@@ -17,10 +17,10 @@ from tests.test_native_input_capture import captured  # noqa: F401
 
 
 def test_original_raise_sites_match_fixed_source_instructions_on_qualified_abi():
-    profile,=json.loads(projection.PROFILES.read_bytes())['profiles']
-    root=Path(__file__).parent/'fixtures/vllm-0.30.0'
     from guard.adapters.vllm_rank_ipc_sources import _codes,relative_code,code_digest
-    for spec in profile['cases'].values():
+    # Every committed row (one per engine image) is checked against that version's installed-bytes fixtures.
+    for profile,spec in[(p,s)for p in json.loads(projection.PROFILES.read_bytes())['profiles']for s in p['cases'].values()]:
+        root=Path(__file__).parent/'fixtures'/('vllm-'+profile['version'])
         path=spec['source_module'].replace('.','/')+'.py';raw=(root/(path+'.txt')).read_bytes()
         assert hashlib.sha256(raw).hexdigest()==spec['source_sha256']
         code=_codes(compile(raw,path,'exec',dont_inherit=True,optimize=0))[spec['point']]
@@ -103,7 +103,22 @@ def test_original_source_rejections_and_normal_returns_are_positive_facts(curren
     assert all('EXAMPLE'not in json.dumps(row['source_refs'])for row in result['cases'].values())
 
 
-@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','gap'])
+def test_handler_root_closed_by_the_propagated_validation_error_still_bounds_the_original_raise(current):
+    # 0.30.0/0.31.0 `create_completion` renders and generates without catching
+    # VLLMValidationError: the handler root closes with RAISE and the app's
+    # exception handler answers 400. Same request, same interval, one close.
+    if current is None:return
+    reviewed,selected=facts(current);reviewed=deepcopy(reviewed)
+    for case in('token_id','length'):
+        row=next(r for r in reviewed['requests'][case]if r['event']=='RAISE'and r['exception_kind']=='native-validation-error')
+        close,=[r for r in reviewed['requests'][case]if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN']
+        close['event']='RAISE'
+    result=projection.project(reviewed,selected)
+    assert all(result['cases'][case]['original_rejection_observed']and result['cases'][case]['normal_returns_observed']
+               and result['cases'][case]['diagnostic_codes']==[]for case in('token_id','length'))
+
+
+@pytest.mark.parametrize('damage',['offset','line','propagated','other-error','same-http-only','different-request','normal-missing','unclosed-handler','double-close','uninvoked-close','gap'])
 def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(current,damage):
     if current is None:return
     reviewed,selected=facts(current);reviewed=deepcopy(reviewed)
@@ -115,7 +130,14 @@ def test_wrong_sites_missing_normals_or_source_gaps_cannot_prove_rejection(curre
     elif damage=='same-http-only':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if r['point']!=row['point']]
     elif damage=='different-request':row['request_hmac_sha256']='0'*64
     elif damage=='normal-missing':reviewed['requests']['after_length']=[]
-    elif damage=='unclosed-handler':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if not(r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN')]
+    elif damage=='unclosed-handler':reviewed['requests']['length']=[r for r in reviewed['requests']['length']if not(r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']in('RETURN','RAISE'))]
+    elif damage=='double-close':
+        close=next(r for r in reviewed['requests']['length']if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN')
+        reviewed['requests']['length'].append({**close,'event':'RAISE'})
+    elif damage=='uninvoked-close':
+        # Two root rows, one CALL: only the close filter can refuse it.
+        close,=[r for r in reviewed['requests']['length']if r['call_hmac_sha256']==row['root_call_hmac_sha256']and r['event']=='RETURN']
+        close.update(event='RAISE',original_invoked=False)
     else:reviewed['gaps']=['EXAMPLE_missing_record']
     result=projection.project(reviewed,selected)
     assert not(result.get('cases',{}).get('length',{}).get('original_rejection_observed')and result['cases']['length']['normal_returns_observed'])
@@ -158,17 +180,17 @@ def test_empty_projection_registry_cannot_borrow_native_sdk_registration(tmp_pat
     registry=tmp_path/'empty-qualifications.json'
     registry.write_text('{"schema":"guard-original-input-rejection-qualifications/1","qualifications":[]}')
     monkeypatch.setattr(qualification,'REGISTRY',registry)
-    selected,=json.loads(projection.PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     status=qualification.status(selected['engine'],selected['version'],selected['image'])
     assert not status['registered']and not status['full_check_scope_qualified']and not status['whole69_complete']
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
-    assert native.producer()['source_sha256']=='8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    assert native.producer()['source_sha256']=='6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
 
 
 @pytest.mark.parametrize('damage',[None,'normal','source','scope','whole69','dependency','hash','duplicate','extra-field'])
 def test_qualification_requires_exact_separate_receipt_and_keeps_whole_scope_false(tmp_path,monkeypatch,damage):
-    selected,=json.loads(projection.PROFILES.read_bytes())['profiles']
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
     proof={'schema':'byul-original-input-rejection-actual-qualification/1','producer':qualification.producer(),
         'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'image':selected['image'],
         'actual_gpu_source_qualified':True,'source_and_raise_instructions_matched':True,
@@ -196,3 +218,37 @@ def test_qualification_requires_exact_separate_receipt_and_keeps_whole_scope_fal
         assert result['registered']and not result['whole69_complete']and not result['full_check_scope_qualified']
     else:
         with pytest.raises(ValueError):qualification.status(row['engine'],row['version'],row['image'])
+
+
+def test_candidate_override_reads_only_the_given_files_and_the_default_reads_the_live_registry(tmp_path,monkeypatch):
+    # EXAMPLE-only receipt (2026-12-08 projection review path): `path`/`assets` read a scratch candidate,
+    # the default still reads the module registry. Nothing is written to the live asset folder.
+    live=qualification.REGISTRY.read_bytes()
+    selected=next(p for p in json.loads(projection.PROFILES.read_bytes())['profiles']if p['version']=='0.30.0')
+    proof={'schema':'byul-original-input-rejection-actual-qualification/1','producer':qualification.producer(),
+        'native_capture_dependency':native.producer(),'scope':qualification.SCOPE,'image':selected['image'],
+        **{k:True for k in('actual_gpu_source_qualified','source_and_raise_instructions_matched',
+            'current_request_fixture_links_verified','normal_and_two_original_rejections_verified','all_explicit_pairs_verified',
+            'tampered_source_rejected','missing_or_other_site_rejected')},
+        'whole69_complete':False,'full_check_scope_qualified':False}
+    raw=json.dumps(proof).encode();name='EXAMPLE-override-receipt.json';(tmp_path/name).write_bytes(raw)
+    row={k:selected[k]for k in('engine','version','image')}
+    row.update(producer=qualification.producer(),native_capture_dependency=native.producer(),scope=qualification.SCOPE,
+        evidence_file=name,evidence_bytes=len(raw),evidence_sha256=hashlib.sha256(raw).hexdigest(),verified_export_sha256='a'*64)
+    candidate=tmp_path/'EXAMPLE-candidate.json'
+    candidate.write_text(json.dumps({'schema':'guard-original-input-rejection-qualifications/1','qualifications':[row]}))
+    monkeypatch.setattr(qualification.native_input_qualification,'status',lambda *args:{'registered':True})
+    # The override never opens the module paths: point them somewhere that does not exist.
+    monkeypatch.setattr(qualification,'REGISTRY',tmp_path/'EXAMPLE-missing-registry.json')
+    monkeypatch.setattr(qualification,'ASSETS',tmp_path/'EXAMPLE-missing-assets')
+    result=qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path)
+    assert result['registered']and not result['whole69_complete']and not result['full_check_scope_qualified']
+    with pytest.raises(OSError):qualification.status(row['engine'],row['version'],row['image'])
+    empty=tmp_path/'EXAMPLE-empty.json'
+    empty.write_text('{"schema":"guard-original-input-rejection-qualifications/1","qualifications":[]}')
+    monkeypatch.setattr(qualification,'REGISTRY',empty)
+    assert qualification.status(row['engine'],row['version'],row['image'])['registered']is False
+    # The evidence is read from the given folder only.
+    with pytest.raises(OSError):qualification.status(row['engine'],row['version'],row['image'],path=candidate,assets=tmp_path/'EXAMPLE-other')
+    monkeypatch.undo()
+    assert qualification.REGISTRY.read_bytes()==live

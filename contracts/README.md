@@ -40,7 +40,7 @@ update ── run-context (격리 시험에서 runtime 통제를 켤 때) ┘   
 
 ## 원칙
 
-1. **모르면 null 또는 UNKNOWN.** 0, 빈 문자열, 추정값으로 채우지 않는다.
+1. **모르면 null 또는 UNKNOWN.** 0, 빈 문자열, 추정값으로 채우지 않는다. guard 판정 값의 `UNKNOWN`은 판정 판본이 없는 이전 보고서에서만 나온다. binary-v2·v3 보고서의 판정은 PASS/FAIL이고, 모르는 것은 사유 태그(`INSUFFICIENT_EVIDENCE` 등)로 남는다. 입력·관측 값의 원칙 1은 그대로다.
 2. **자료 등급은 세 가지다.** `MEASURED`, `DECLARED`, `EXAMPLE`. 생산자의 원래 출처 값은 `origin_detail`에 남긴다.
 3. **탐지는 차단이 아니다.** `detected`(탐지), `enforce_attempted`(집행 시도), `denied`(거부 확인)를 섞지 않는다. Hubble은 관측원이라 `enforcer`가 될 수 없다(스키마가 막는다).
 4. **원본을 잃지 않는다.** runtime 사건은 내부 기록을 `native.record`에 그대로 둔다. 검증 결과는 `report_ref`로 RPT 원본을 가리킨다.
@@ -139,6 +139,18 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 7. **보고서 표시 규칙의 소유:** 대표 상태·종합 판정·비공식 사유의 표시 규칙은 update HTML 보고서에서 platform으로 옮겨 왔다. 이 값들을 update가 RPT에 직접 넣을지 정해야 한다.
 
 ## 변경 이력
+
+### 2026-12-09 · 판정 판본(`verdict_version`)과 PASS 사유 태그
+
+사용자 승인(2026-12-09, update `DECISIONS.md` binary-v3 "추가 답", 제안서 `update/docs/dev-1/contract-proposal-binary-v3.md`). `verification-result` 0.2에 선택 필드 최상위 `verdict_version`(`binary-v2`·`binary-v3`)과 `sides.<side>.security_reason_tags`를 더했다. 판본과 DRAFT 상태는 유지하고 기존 문서는 그대로 유효하다.
+
+- `verdict_version`은 원본 RPT의 guard 판정 판본이다. 없으면 이전 판정 문서다. `security_verdict_version`은 판정 판본과 무관하게 `binary-v1` 그대로다.
+- binary-v3(2026-12-09 update 사용자 결정): 영향도 HIGH 점검에서 위반이 확인된 경우만 보안 FAIL이고, 위반 없음·증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패와 MEDIUM·LOW 점검의 위반 확인은 모두 PASS다. PASS에도 `security_reason_tags`를 남겨 검증된 PASS(태그 없음)와 위반 미관측 PASS(태그 있음)를 구분한다. FAIL의 `security_failure_tags`는 `security_reason_tags`와 같고 항상 `CONFIRMED_VIOLATION`을 포함한다.
+- 판정 판본에 따라 의미가 달라지는 필드: `summary.*.inventory_complete`(binary-v3에서는 거짓이어도 집계 PASS 가능), `sides.<side>.reasons`(binary-v3에서는 사유 있는 PASS의 이유도 담음). 각 스키마 설명에 판본별 의미를 적었다.
+- binary-v3 비교는 판정값만으로 결론을 낸다. 사유 있는 PASS가 낀 비교는 `comparison_reasons`에 `BASELINE_PASS_UNVERIFIED`·`CANDIDATE_PASS_UNVERIFIED`를, 영향도 HIGH 아래 위반 확인 PASS는 `BASELINE_VIOLATION_BELOW_HIGH`·`CANDIDATE_VIOLATION_BELOW_HIGH`를 단다. 사유 있는 PASS → FAIL도 `REGRESSED`다(2026-12-09 사용자 답 (c)).
+- binary-v2(2026-12-04): 보안 판정 PASS/FAIL만, `CONFIRMED_VIOLATION`이 없는 FAIL은 PASS 미입증이고 비교는 `NOT_COMPARABLE`(`BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`)이다. 기능·성능 축과 `functional_comparison`은 null이다.
+- 판본 조건은 스키마의 `if`/`then`이 아니라 `tools/check_contracts.py`가 검사한다: `security_reason_tags`가 있으면 최상위 `verdict_version == "binary-v3"`, binary-v3 `security == "FAIL"`이면 `security_reason_tags == security_failure_tags`이고 `CONFIRMED_VIOLATION`을 포함하며 점검 행 `impact`는 `"HIGH"`다.
+- 따라 할 일: platform 변환(`rpt_to_verification_result`)은 원본 RPT의 `verdict_version`과 쪽별 `security_reason_tags`(비어 있지 않을 때)를 옮긴다. 화면은 `ReportEntry.raw_checks` 대신 계약 필드에서 읽는다. runtime은 바꾸지 않는다.
 
 ### 2026-11-25 · 쪽별 보안 미충족 사유
 

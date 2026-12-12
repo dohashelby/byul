@@ -30,6 +30,8 @@ from pathlib import PurePosixPath
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import capture_pipes, strict_json
 
+from . import launch_arg_forms
+
 SCHEMA = 'guard-sup03-supply-scope/1'
 ROLE_RECORD_SCHEMA = 'byul-sup03-role-record/1'
 POLICY_KEY = 'approved_supply_files'
@@ -110,10 +112,21 @@ def secondary_sources(container, overlay_args, surface_value):
     if args is None:
         return None, gaps + ['SUP03_CONTAINER_ARGS_UNAVAILABLE']
     own = args[:len(args) - len(overlay_args)] if overlay_args and args[-len(overlay_args):] == overlay_args else args
-    active = sorted({arg.partition('=')[0] for arg in own if type(arg) is str
-                     and arg.partition('=')[0] in surface_value['secondary_args']}
-                    | {row.get('name') for row in env if type(row) is dict
-                       and row.get('name') in surface_value['secondary_env']})
+    # Parser spellings of this release (`launch_arg_forms`, adapter data): underscores, dotted keys
+    # and short aliases fold onto a listed name; an argument file or an abbreviation of a listed
+    # name is not read from argv and keeps the scope incomplete.
+    forms = surface_value.get('arg_forms')
+    if forms is None:
+        gaps.append('SUP03_LAUNCH_ARG_FORMS_UNAVAILABLE')
+        named = {arg.partition('=')[0] for arg in own if type(arg) is str
+                 and arg.partition('=')[0] in surface_value['secondary_args']}
+    else:
+        selections, unresolved = launch_arg_forms.match(own, surface_value['secondary_args'], forms)
+        named = {name for _, name in selections}
+        if unresolved:
+            gaps.append('SUP03_LAUNCH_ARG_FORM_UNRESOLVED')
+    active = sorted(named | {row.get('name') for row in env if type(row) is dict
+                             and row.get('name') in surface_value['secondary_env']})
     if container.get('envFrom'):
         gaps.append('SUP03_CONTAINER_ENV_FROM_UNRESOLVED')
     return active, gaps

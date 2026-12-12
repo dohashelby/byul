@@ -189,3 +189,17 @@ def test_window_role_record_is_the_producer_packet_of_the_probe_result(tmp_path,
     assert [item["reason"] for item in violations] == (["unapproved_reader_used"] if role == "challenge" else [])
     # No row, no record: the executor then reports the role record as unavailable.
     assert producer.packet_for(request, {**result, "rows": []}, "a" * 64) is None
+
+
+def test_source_pins_follow_the_reviewed_startup_reader_pins():
+    """Each version the probe accepts is the image-verified reader pin pair guard's startup observer holds,
+    and every version guard observes has a SUP-12 pin row (a missing row made the 0.32.0 window role
+    unpublishable: SUP12_INSTALLED_SOURCE_UNREVIEWED)."""
+    from guard.adapters.vllm_startup_load import _SOURCE_PROFILES
+
+    reviewed = {version: profile["safetensors_reader"]["file_sha256"]
+                for version, profile in _SOURCE_PROFILES.items() if "safetensors_reader" in profile}
+    assert {"0.30.0", "0.31.0", "0.32.0", "0.33.0"} <= set(reviewed)
+    assert set(probe.SOURCE_PINS) == set(reviewed)
+    for version, pins in probe.SOURCE_PINS.items():
+        assert dict(zip(probe.SOURCE_FILES, pins)) == reviewed[version]

@@ -385,8 +385,10 @@ verdicts:                                      # binary-v2: 보안 판정 하나
   functional:  Verdict                         # binary-v2에서는 없음(판정하지 않음). 이전 RES만 값이 있다
   performance: Verdict                         # 같음
 security_verdict_version: binary-v1            # 보안 축 의미는 같으므로 binary-v2에서도 유지(공용 계약 const)
-verdict_version: binary-v2                     # 새 판정에만. 이전 RES에는 없다
+verdict_version: binary-v3                     # 새 판정에만(2026-12-09 기본값). binary-v2 RES는 binary-v2, 그 이전 RES에는 없다
 security_failure_tags: [SecurityFailureTag]     # 보안 FAIL일 때 하나 이상
+security_reason_tags: [SecurityFailureTag]      # binary-v3만: PASS·FAIL 모두의 사유 태그. 비면 생략
+security_impact: HIGH | MEDIUM | LOW           # binary-v3만: 팩 CheckDef.impact. 없으면 생략
 reasons: [str]                                 # 판정 규칙의 어떤 조건이 맞았는가
 missing_observations: [str]
 exception: { check_id: str, expires_at: RFC3339 } | null   # 정책 예외 표시만. 판정에 영향 없음
@@ -397,13 +399,17 @@ verification_level: MEASURED | DECLARED | EXAMPLE | null   # 근거 중 가장 �
 
 2026-12-04 사용자 결정(binary-v2): 새 판정은 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다. 판정기가 낸 UNKNOWN·NOT_APPLICABLE은 PASS가 아니므로 FAIL(미입증)이다. 기능·성능은 판정하지 않는다. 정상 기능 확인은 보안 PASS 관문(정상 대조)에 이미 들어 있다. `CONFIRMED_VIOLATION`이 있는 FAIL은 위반 확인이고, 없는 FAIL은 PASS 미입증이다. 엔진·판본 미지원은 `INSUFFICIENT_EVIDENCE`이며 원인 코드(`ADAPTER_UNSUPPORTED`·`ENGINE_VERSION_UNSUPPORTED`)를 reasons에 남긴다. 설계는 [verdict-pass-fail-only.md](docs/dev-1/verdict-pass-fail-only.md).
 
+2026-12-09 사용자 결정(binary-v3, 새 판정의 기본값): binary-v2와 같은 계산으로 엄격 판정과 태그 집합 T를 얻은 뒤, `FAIL = (엄격 판정 FAIL) ∧ CONFIRMED_VIOLATION ∈ T ∧ impact = HIGH`이고 나머지는 모두 PASS다. `security_reason_tags = T`는 PASS에도 남는다. 사유 태그가 없는 PASS는 검증된 PASS, 있는 PASS는 위반 미관측(증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패) 또는 영향도 HIGH 아래의 위반 확인이다. `security_failure_tags`는 FAIL에만 있어 공용 계약의 "FAIL 사유" 의미가 그대로다. 같은 EVD에서 binary-v2 PASS ⇔ binary-v3 사유 태그 없음이다. binary-v2 RES는 원래 값으로 읽는다.
+
 ### 4.7 RPT — Report (집계·비교·보고)
 
 ```yaml
 kind: RPT
 mode: audit | update
 security_verdict_version: binary-v1
-verdict_version: binary-v2                     # 새 보고서에만. 보안 축만 보인다
+verdict_version: binary-v3                     # 새 보고서에만(binary-v2 보고서는 binary-v2). 보안 축만 보인다
+reason_counts: { <영역>: { <SecurityFailureTag>: int } }   # binary-v3만: 후보(또는 single) 쪽 사유 태그별 점검 수
+confirmed_violation_not_failed: [CheckId]      # binary-v3만: 위반 확인이지만 영향도가 HIGH가 아니라 PASS인 점검
 inputs_manifest: [Ref]                         # 이 보고서가 쓴 모든 객체 (해시 포함)
 pack_review_status: DRAFT | REVIEWED
 by_check:
@@ -412,7 +418,9 @@ by_check:
     selected: true
     baseline:  { result: Ref|null, security: PASS|FAIL, security_failure_tags: [SecurityFailureTag],
                  failure_reason: { primary, label, tags, causes } }   # binary-v2 보안 FAIL만: 태그로 정한 한국어 사유
-    candidate: { result: Ref|null, security: PASS|FAIL, security_failure_tags: [SecurityFailureTag] }
+    candidate: { result: Ref|null, security: PASS|FAIL, security_failure_tags: [SecurityFailureTag],
+                 security_reason_tags: [SecurityFailureTag],          # binary-v3만(비면 생략)
+                 pass_reason: { primary, label, tags, causes } }     # binary-v3 사유 태그가 있는 PASS만
     comparison: Comparison                     # update 모드만
     functional_comparison: Comparison          # 이전 보고서에서 값이 있을 때만. binary-v2에는 없다
     comparison_reasons: [str]                  # 불일치/미확인 필드와 미입증 사유 코드, 값이 있을 때만
@@ -433,7 +441,9 @@ evidence_counts: { <영역>: { manual: int, automated: int, not_run: int } }   #
 - JSON이 원본이다. 화면은 byul platform이 이 JSON만 읽어 보여주고, JSON에 없는 내용을 넣지 않는다(2026-10-25 HTML 보고서 `report/html.py` 삭제, 같은 내용은 platform 검증 결과 화면).
 - `approval`은 보고서를 받아들인 기록이다. 자동 권고가 아니다(INV-07).
 
-**버전 비교 규칙 (binary-v2, 2026-12-04 사용자 결정)** — 보안 축만 비교한다. `Comparison.UNKNOWN`을 내지 않는다.
+**버전 비교 규칙 (binary-v3, 2026-12-09 사용자 결정)** — 보안 판정값만으로 비교한다. binary-v3 FAIL은 늘 영향도 HIGH 위반 확인이므로 PASS/FAIL 네 칸이 모두 결론이다(P/P NO_CHANGE, P→F REGRESSED, F→P FIXED, F/F STILL_FAILING). `Comparison.UNKNOWN`을 내지 않는다. NOT_COMPARABLE은 실행 조건 차이(차이 코드), attempt 불일치(`EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT`), 봉인된 이전 UNKNOWN(`LEGACY_UNKNOWN_VERDICT`)에만 남는다. 사유 태그가 있는 PASS 쪽에는 판정을 바꾸지 않는 정보 코드를 붙인다: 위반 확인이 없으면 `BASELINE_PASS_UNVERIFIED`·`CANDIDATE_PASS_UNVERIFIED`, 있으면 `BASELINE_VIOLATION_BELOW_HIGH`·`CANDIDATE_VIOLATION_BELOW_HIGH`. 조건 차이가 있으면 차이 코드만 둔다.
+
+**binary-v2 비교 규칙 (2026-12-04 사용자 결정, binary-v2 보고서 재생용)** — 보안 축만 비교한다. `Comparison.UNKNOWN`을 내지 않는다.
 
 C = `CONFIRMED_VIOLATION`이 있는 FAIL(위반 확인), U = 없는 FAIL(PASS 미입증).
 
@@ -457,7 +467,9 @@ C = `CONFIRMED_VIOLATION`이 있는 FAIL(위반 확인), U = 없는 FAIL(PASS �
 
 binary-v1 보안 판정은 `CONFIRMED_VIOLATION`이 있는 FAIL을 표의 FAIL로 비교한다. 다른 FAIL은 표에서 UNKNOWN으로 처리하며 개별 판정과 사유 태그는 각 점검에 표시한다. 이전에 봉인된 보안 판정은 그 판정 방식으로 비교한다.
 
-**집계 규칙** (점검 → 보호 목적 → 영역. binary-v2는 UNKNOWN을 내지 않는다)
+**집계 규칙 (binary-v3)**: FAIL이 하나라도 있으면 `FAIL`(`failure_basis: CONFIRMED_VIOLATION`), 아니고 PASS가 있거나 봉인된 UNKNOWN이 있거나 `inventory_complete: false`이면 `PASS`(목록 미완결은 `inventory_complete: false`와 limitations로 보인다), 그 밖은 `NOT_APPLICABLE`이다. 정렬은 FAIL → 영향도 HIGH 아래 위반 PASS → 사유 있는 PASS → 나머지다.
+
+**binary-v2 집계 규칙** (점검 → 보호 목적 → 영역. binary-v2는 UNKNOWN을 내지 않는다)
 
 1. 적용 점검 중 위반 확인 `FAIL`이 하나라도 있으면 → `FAIL`(`failure_basis: CONFIRMED_VIOLATION`). 이전 보고서에서는 `FAIL`이 하나라도 있으면 `FAIL`
 2. 아니고 미입증 `FAIL`, 봉인된 이전 `UNKNOWN`, `inventory_complete: false` 중 하나라도 있으면 → `FAIL`(`failure_basis: UNVERIFIED`, 증거 부족 등 사유 태그). 이전 보고서에서는 `UNKNOWN`
@@ -489,21 +501,21 @@ CHG* ──────────┘                                          
 
 | ID | 불변식 | 출처 |
 | --- | --- | --- |
-| **INV-01** | PASS를 입증하지 못한 판정은 FAIL이다. FAIL을 PASS로 올리지 않는다. FAIL은 사유 태그로 위반 확인(`CONFIRMED_VIOLATION`)과 PASS 미입증(그 밖의 태그)을 기계가 구별할 수 있게 남긴다. 새 판정(binary-v2)은 UNKNOWN을 내지 않으며, 이전에 봉인된 `UNKNOWN`은 원래 값으로 읽기만 하고 `PASS`로 올리지 않는다. | A1-1 + 2026-12-04 사용자 결정 |
+| **INV-01** | (binary-v3, 2026-12-09) 새 판정은 영향도 HIGH 점검에서 위반이 확인된 경우만 FAIL이고, PASS를 입증하지 못한 판정은 사유 태그(`security_reason_tags`)가 남는 PASS다. 사유 태그가 없는 PASS만 검증된 PASS이며, 이월처럼 검증된 PASS가 필요한 곳은 사유 태그 없는 PASS만 받는다. update 승인(`update_acceptance`)은 판정 기준이다: binary-v3 FAIL이 있으면 미완료이고(계약·정리·실행 중단·PLAN·비교 조건 문제는 그대로 막는다), PASS 관문·수집 범위 미완결은 막지 않고 사유 태그·`evidence_notes`로만 남긴다(2026-12-09 사용자 답 (b)). 아래는 binary-v2 판정(재생)의 규칙이다. PASS를 입증하지 못한 판정은 FAIL이다. FAIL을 PASS로 올리지 않는다. FAIL은 사유 태그로 위반 확인(`CONFIRMED_VIOLATION`)과 PASS 미입증(그 밖의 태그)을 기계가 구별할 수 있게 남긴다. 새 판정(binary-v2)은 UNKNOWN을 내지 않으며, 이전에 봉인된 `UNKNOWN`은 원래 값으로 읽기만 하고 `PASS`로 올리지 않는다. | A1-1 + 2026-12-04 사용자 결정 |
 | **INV-02** | `EXAMPLE` 자료, 기대값, 실행하지 않은 시험을 `MEASURED`로 표시하지 않는다. | A1-2 |
 | **INV-03** | 시도가 없으면 차단 성공이 아니다. `challenges[].attempted: false`인데 "거부됨"으로 `PASS`를 낼 수 없다. 응답 미수신만으로 `PASS`가 되지 않는다. (주: `refused`·`timeout`·`unreachable`은 **같은 시각 신뢰 출발점에서 대상에 도달함(양성 대조)이 관측된 경우에만** 차단 근거가 된다. `dns_error`·`error`는 차단 근거가 아니다. TCP 연결 실패에서 경로별 결과를 추론한 경우(`basis: tcp_connect`)도 연결 시도는 실제로 했으므로 "시도함"이며, 같은 양성 대조 조건을 따른다. 연결이 된 뒤의 응답 없음은 `error`다.) | A1-3,4 |
-| **INV-04** | 센서 장애·수집 실패는 증거 부족(`INSUFFICIENT_EVIDENCE`·`NOT_RUN`·`ABORTED`)인 보안 FAIL이며 위반 확인이 아니다. 확인된 위반은 다른 누락과 별도로 보존하고 `CONFIRMED_VIOLATION`을 남긴다. 버전 비교는 양쪽이 PASS 또는 위반 확인일 때만 결론을 내고, 한쪽이라도 PASS 미입증이면 `NOT_COMPARABLE`에 `BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`를 남긴다. | A1-10 + 2026-11-25·2026-12-04 사용자 결정 |
+| **INV-04** | (binary-v3) 센서 장애·수집 실패는 위반 확인이 아니므로 PASS이며 해당 사유 태그를 남긴다. 확인된 위반은 다른 누락과 함께 `CONFIRMED_VIOLATION`으로 보존하고, 영향도 HIGH면 FAIL이다. 비교는 판정값만으로 결론을 내고 PASS 쪽 사유는 정보 코드로 남긴다(binary-v2 재생 규칙은 다음과 같다). 센서 장애·수집 실패는 증거 부족(`INSUFFICIENT_EVIDENCE`·`NOT_RUN`·`ABORTED`)인 보안 FAIL이며 위반 확인이 아니다. 확인된 위반은 다른 누락과 별도로 보존하고 `CONFIRMED_VIOLATION`을 남긴다. 버전 비교는 양쪽이 PASS 또는 위반 확인일 때만 결론을 내고, 한쪽이라도 PASS 미입증이면 `NOT_COMPARABLE`에 `BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`를 남긴다. | A1-10 + 2026-11-25·2026-12-04 사용자 결정 |
 | **INV-05** | (2026-10-25 U1 개정) 엔진 정식 릴리스(major·minor 변경, 롤백, rc·dev, 버전 확인 불가 포함)는 변경 분석으로 시험을 줄이지 않는다(적용 점검 전체). 시험을 줄이는 것은 엔진 패치 릴리스와 증분 감사에서, 변경 트리거(패치의 항상 시험 20개·diff 변경 종류, 모델 변경 종류, 입력 변경)가 없고 이월 조건(INV-19)을 모두 만족하는 점검의 이월로만 가능하다. 이전 결과가 없거나, 이미지와 diff 버전이 맞지 않거나, 미분류 엔진 파일·연결되지 않은 환경 사실·규칙에 없는 모델 파일 변경이 있으면 해당 범위를 넓게 고른다. (개정 전: 기본 점검은 변경 분석이 "영향 없음"이어도 빼지 않는다) | A(planner) + U1 사용자 결정 |
 | **INV-06** | 환경 사실을 `false`로 쓰려면 비사용·비노출 근거가 필요하다. 근거 없는 `false`는 `null`로 취급한다. 빈 조건 목록은 "항상 참"이 아니다. | F(selector) |
 | **INV-07** | 자동 판정·권고는 승인이 아니다. 보고서의 `approval`은 사람만 쓴다. 코드가 `approval`을 채우지 않는다. | A1-7 |
 | **INV-08** | 정책 예외는 판정을 바꾸지 않는다. 예외가 승인된 `FAIL`도 `FAIL`이다. 만료·미승인 예외는 표시하지 않고 사유를 남긴다. | A1-5,11 |
 | **INV-09** | 버전 비교의 단위는 엔진 이미지다. 모델 inventory·시험 자료·의미 있는 실행 설정이 같고 확인돼야 한다. GPU는 GPU·driver, 명시적 CPU(gpu_count=0)는 architecture/model/system/kernel/threads가 같아야 한다. CPU 프로파일 없이 GPU·driver가 null인 경우는 여전히 비교 불가다. CPU는 보안·기능만 비교하고 성능은 UNKNOWN이다(2026-10-19 사용자 결정, 이전 판정). binary-v2는 기능·성능을 판정하지 않으므로 보안만 비교한다(2026-12-04 사용자 결정). | A1-9 + CPU 결정 |
-| **INV-10** | 선정되지 않은 점검은 EVD·RES를 만들지 않는다. 선정된 점검이 실행되지 않았거나 중단되면 EVD의 `NOT_RUN` 또는 `ABORTED`와 보안 RES의 FAIL 및 해당 태그(미실행·실행 실패)를 남긴다. 결과가 없는 보고서 쪽도 같은 태그의 FAIL이다. | A1-12 + 2026-11-25 사용자 결정 |
-| **INV-11** | 보안 PASS에는 정의된 PASS 조건의 충족, 실행 완료, 정상 대조 성공, 모든 챌린지 시도와 요구된 효과, 필수 관측 전부 수집, 정책 값 사용 가능이 필요하다. 하나라도 충족되지 않거나 PASS 규칙이 없으면(`NO_PASS_RULE`) 보안 FAIL과 사유 태그를 남긴다. 정상 기능 확인(정상 대조)은 이 관문 안에 있으므로 따로 판정하지 않는다. | F(05, L3) + 2026-11-25·2026-12-04 사용자 결정 |
+| **INV-10** | 선정되지 않은 점검은 EVD·RES를 만들지 않는다. 선정된 점검이 실행되지 않았거나 중단되면 EVD의 `NOT_RUN` 또는 `ABORTED`와 그 태그(미실행·실행 실패)를 보안 RES에 남긴다. binary-v3는 PASS + 사유 태그(영향도 HIGH 위반 확인이 함께 있으면 FAIL), binary-v2는 FAIL + 실패 태그다. 결과가 없는 보고서 쪽도 같은 태그를 남긴다(binary-v3 PASS, binary-v2 FAIL). | A1-12 + 2026-11-25 사용자 결정 |
+| **INV-11** | (binary-v3) 아래 관문을 모두 통과한 PASS만 사유 태그가 없는 PASS(검증된 PASS)다. 통과하지 못하면 binary-v3는 사유 태그가 있는 PASS(영향도 HIGH 위반 확인은 FAIL), binary-v2는 FAIL이다. 보안 PASS에는 정의된 PASS 조건의 충족, 실행 완료, 정상 대조 성공, 모든 챌린지 시도와 요구된 효과, 필수 관측 전부 수집, 정책 값 사용 가능이 필요하다. 하나라도 충족되지 않거나 PASS 규칙이 없으면(`NO_PASS_RULE`) 보안 FAIL과 사유 태그를 남긴다. 정상 기능 확인(정상 대조)은 이 관문 안에 있으므로 따로 판정하지 않는다. | F(05, L3) + 2026-11-25·2026-12-04 사용자 결정 |
 | **INV-12** | 여러 근거를 집계한 `verification_level`·`data_origin`은 필수 근거 중 하나라도 null이면 null이다. null을 빼고 나머지로 대표값을 정하지 않는다. | A1-14 |
-| **INV-13** | 보호 목적의 `inventory_complete`는 **그 목적에 속한 모든 CheckDef가 PLAN에서 적용 여부를 판단받았고(UNDETERMINED 제외), 팩이 REVIEWED일 때만** `true`다. `false`면 집계는 `PASS`가 될 수 없다. binary-v2 집계는 FAIL(PASS 미입증)이다. | N(L3 해소) |
+| **INV-13** | 보호 목적의 `inventory_complete`는 **그 목적에 속한 모든 CheckDef가 PLAN에서 적용 여부를 판단받았고(UNDETERMINED 제외), 팩이 REVIEWED일 때만** `true`다. `false`면 binary-v2 집계는 FAIL(PASS 미입증), 이전 집계는 PASS가 될 수 없다. binary-v3 집계는 위반 확인 FAIL이 없으면 PASS이고 목록 미완결을 `inventory_complete: false`와 limitations로 보인다(2026-12-09). | N(L3 해소) |
 | **INV-14** | `run`은 판정하지 않고 `judge`는 엔진에 접속하지 않는다. 판정 플러그인은 순수 함수다(같은 입력 → 같은 출력, 네트워크·파일 쓰기·시계 접근 금지). | A3, A17 X4 |
-| **INV-15** | 플러그인(실행기·센서·어댑터·판정기) 실패는 근거 미확보로 전파한다. binary-v2에서는 FAIL(`INSUFFICIENT_EVIDENCE`)이다. 예외를 삼켜 `PASS`·`NOT_APPLICABLE`로 바꾸거나 위반 확인으로 표시하지 않는다. | A17 §3 |
+| **INV-15** | 플러그인(실행기·센서·어댑터·판정기) 실패는 근거 미확보로 전파한다. binary-v2에서는 FAIL(`INSUFFICIENT_EVIDENCE`), binary-v3에서는 PASS + 사유 태그 `INSUFFICIENT_EVIDENCE`다. 예외를 삼켜 `PASS`·`NOT_APPLICABLE`로 바꾸거나 위반 확인으로 표시하지 않는다. | A17 §3 |
 | **INV-16** | 객체는 append-only다. 같은 `id`의 기존 revision을 수정·삭제하지 않는다. 모든 참조는 정확한 revision과 해시로 고정한다. | A1 §2 |
 | **INV-17** | `DRAFT` 정책으로 만든 보고서는 "공식 아님"으로 표시한다. 검토 전 팩도 마찬가지다. | A1-6 |
 | **INV-18** | 보안·기능·성능 판정은 따로 기록한다. 한 축의 결과로 다른 축을 채우지 않는다. binary-v2는 보안 판정만 기록하고 기능·성능은 비운다(FAIL·UNKNOWN으로 채우지 않는다). 이전 RES의 기능·성능 값은 그대로 읽는다. | F(05) + 2026-12-04 사용자 결정 |

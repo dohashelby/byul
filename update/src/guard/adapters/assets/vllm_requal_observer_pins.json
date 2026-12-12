@@ -1,37 +1,956 @@
 {
   "schema": "guard-requal-observer-pins/1",
-  "note": "Exact installed bytes read from each release image (13th campaign export image-sources.json). Candidate pins for the REQ-10 sampling-limits and REQ-19/20 V1 kernel/graph observers; no producer registration implied.",
+  "note": "Exact installed bytes read from each release image. vllm.v1.engine.core and vllm.v1.worker.gpu_model_runner rows come from the 13th campaign export image-sources.json and are the modules the REQ-10 sampling-limits and REQ-19/20 V1 kernel/graph observers wrap; the other seven rows come from the GPU pre-boot readiness check preboot-512ccf67a06e (stage-0 collection) and are pinned bytes only: observer_use says whether an observer wraps a point there, only reads it, or does not touch it. Pinning a module installs nothing and implies no producer registration. points[].span is the [first, last] line of the definition (first decorator line through ast end_lineno) and span_sha256 the SHA-256 of those lines as UTF-8 text; tests/test_requal_observer_pins.py recomputes both from tests/fixtures/vllm-<version>/<path>.txt.",
   "modules": {
     "vllm.v1.engine.core": {
       "path": "vllm/v1/engine/core.py",
       "rows": [
-        {"version": "0.30.0", "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
-         "sha256": "268bf40534a853812867ae8e80040f190983cb364b41182b55969aace20c93f5", "size": 106584},
-        {"version": "0.31.0", "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
-         "sha256": "f116962c35d9d312b20b0b76c34a8cdaa6d3f1d31f2036db4e123957d2d1555b", "size": 109767}
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "268bf40534a853812867ae8e80040f190983cb364b41182b55969aace20c93f5",
+          "size": 106584
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "f116962c35d9d312b20b0b76c34a8cdaa6d3f1d31f2036db4e123957d2d1555b",
+          "size": 109767
+        }
+      ],
+      "observer_use": "wrapped",
+      "points": [
+        {
+          "qualname": "EngineCore.add_request",
+          "role": "Wrapped point POINT of vllm_sampling_limits_callback (REQ-10): the request object reaching the engine core, its prompt token IDs and its SamplingParams limits.",
+          "span": {
+            "0.30.0": [
+              444,
+              488
+            ],
+            "0.31.0": [
+              486,
+              530
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "e1292d26930e5b72f857934d9fc4039aa8a73226a3c4d6e891a3923c4c50618a",
+            "0.31.0": "e1292d26930e5b72f857934d9fc4039aa8a73226a3c4d6e891a3923c4c50618a"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ. The wrapped call and its argument shape (self, request, request_wave=0) are the same in both images, so a row means the same thing on both sides."
+          }
+        }
       ]
     },
     "vllm.v1.worker.gpu_model_runner": {
       "path": "vllm/v1/worker/gpu_model_runner.py",
       "rows": [
-        {"version": "0.30.0", "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
-         "sha256": "87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51", "size": 340999},
-        {"version": "0.31.0", "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
-         "sha256": "bb903dffcb5a6e5b8a477daf0854b3812e135349d61fc20c6133f91cd3c9752a", "size": 335342}
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51",
+          "size": 340999
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "bb903dffcb5a6e5b8a477daf0854b3812e135349d61fc20c6133f91cd3c9752a",
+          "size": 335342
+        }
+      ],
+      "observer_use": "wrapped",
+      "points": [
+        {
+          "qualname": "GPUModelRunner._prepare_inputs",
+          "role": "Wrapped point PREPARE of vllm_v1_kernel_graph_callback (REQ-19). Called positionally as self._prepare_inputs(scheduler_output, num_scheduled_tokens_np) (0.30.0 line 4269, 0.31.0 line 4231), so args[2] is num_scheduled_tokens on both sides.",
+          "span": {
+            "0.30.0": [
+              1971,
+              2295
+            ],
+            "0.31.0": [
+              1951,
+              2275
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "c3ee1ab183bfc15e40961207ec303a2a1b76dbbda1af12d61c85b449472f2738",
+            "0.31.0": "595314a71558f4fc538ba0df575c38a0b9f95584c3d87621603adc8d049092c4"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  1980,
+                  1982
+                ],
+                "candidate_lines": [
+                  1960,
+                  1962
+                ],
+                "kind": "docstring",
+                "change": "Docstring reflowed: 0.31.0 starts the text on the opening quote line (\"\"\"Returns:), dedents the return description and adds a blank line (1962) before the closing quotes.",
+                "judgment": "non_affecting",
+                "reasoning": "Docstring only (string constant, no runtime effect). Every executable line of the span is identical, so the bounds, buffers and padding the observer recomputes are produced by the same code."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "The signature (self, scheduler_output, num_scheduled_tokens) and all executable lines are identical; the REQ-19 plan/check meaning holds in 0.31.0."
+          }
+        },
+        {
+          "qualname": "GPUModelRunner._model_forward",
+          "role": "Wrapped point FORWARD of vllm_v1_kernel_graph_callback (REQ-20). Called with keywords inside set_forward_context(...) (0.30.0 lines 4446/4463, 0.31.0 lines 4409/4427), so the observer reads positions from kwargs and the forward context set for this step.",
+          "span": {
+            "0.30.0": [
+              3855,
+              3885
+            ],
+            "0.31.0": [
+              3819,
+              3850
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "195bbbc2450830515da48a9db7e16efc7ccad681dd0151c81c06b80f297682fe",
+            "0.31.0": "a8f98588a4656ef66b79d7c763ab95e763b54b8d5b0af6ddde3ee85f02453113"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": null,
+                "candidate_lines": [
+                  3842,
+                  3842
+                ],
+                "kind": "docstring",
+                "change": "0.31.0 adds one blank line at the end of the docstring.",
+                "judgment": "non_affecting",
+                "reasoning": "Docstring only. The body (return self.model(input_ids=..., positions=..., intermediate_tensors=..., inputs_embeds=..., **model_kwargs)) is identical."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "Only the docstring differs; the REQ-20 forward row (cudagraph mode, padded tokens, positions buffer refresh) means the same in 0.31.0. 0.31.0 also passes is_padding=... to set_forward_context at the call site (outside this span); the observer does not read it."
+          }
+        },
+        {
+          "qualname": "GPUModelRunner._capture_cudagraphs",
+          "role": "Wrapped point CAPTURE of vllm_v1_kernel_graph_callback (REQ-20 capture rule): one capture window per capture loop, recorded without any tensor read or synchronization. The CALL row carries the declared mode (self.compilation_config.cudagraph_mode), the cudagraph_runtime_mode argument name and the batch_descriptors list length. The RETURN row carries the same, whether the call returned normally with None, and the counts of observer step rows and observer synchronize calls inside the window. Its only caller is capture_model, which calls it by keyword once per (runtime_mode, batch_descs) of self.cudagraph_dispatcher.get_capture_descs() inside graph_capture(device=self.device) (0.30.0 line 6896, 0.31.0 line 6821). It calls _warmup_and_capture for every descriptor (0.30.0 line 7027, 0.31.0 line 6952) -> _dummy_run, whose forward is self.model(...) (0.30.0 line 6174, 0.31.0 line 6119), never _model_forward. Neither _prepare_inputs (0.30.0 line 4269, 0.31.0 line 4231) nor _model_forward (0.30.0 line 4463, 0.31.0 line 4427) is called from this span. It is a plain function (no decorator) in both images. capture_model is not wrapped: it carries @instrument(span_name=\"Capture model\") (0.30.0 line 6829, 0.31.0 line 6754), so with OpenTelemetry importable its class slot holds vllm.tracing.otel instrument_otel.<locals>.sync_wrapper, not the module's own function, and the all-or-nothing module install was refused with ENGINE_CALLBACK_INSTALL_UNAVAILABLE in requalify-53e9f1d2cdb9 (both images). profile_cudagraph_memory calls _warmup_and_capture directly (0.30.0 line 6748, 0.31.0 line 6673) and the encoder manager captures encoder graphs; both are outside this window.",
+          "span": {
+            "0.30.0": [
+              6984,
+              7034
+            ],
+            "0.31.0": [
+              6909,
+              6959
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "c6c4b312f4eee5911dec1094fcd8a6aa80de3ee084df018886a55ab4d166fd5d",
+            "0.31.0": "c6c4b312f4eee5911dec1094fcd8a6aa80de3ee084df018886a55ab4d166fd5d"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256). The signature is (self, batch_descriptors, cudagraph_runtime_mode, profiler=None). The method asserts cudagraph_runtime_mode != CUDAGraphMode.NONE and is_valid_runtime_mode(), returns None before the loop only when batch_descriptors is empty, and otherwise calls _warmup_and_capture for every descriptor and returns None. So a qualified normal RETURN with a PIECEWISE or FULL runtime mode and at least one descriptor means the same capture loop ran on both sides."
+          }
+        },
+        {
+          "qualname": "GPUModelRunner._bookkeeping_sync",
+          "role": "Wrapped point CONSUME of vllm_v1_kernel_graph_callback (REQ-20 graph output consumption, 2026-12-07 user decision). Only the CALL row reads anything: args[4] is hidden_states, compared by object token and keyed row digest with the _model_forward return of the same tagged step. In both images execute_model sets hidden_states = model_output from self._model_forward(...) (0.30.0 lines 4463/4477, 0.31.0 lines 4427/4441), gathers sample_hidden_states = hidden_states[logits_indices] and calls self.model.compute_logits(sample_hidden_states) (0.30.0 lines 4497-4498, 0.31.0 lines 4461-4462), with logits_indices the first item of self._prepare_inputs(...) (0.30.0 line 4268, 0.31.0 line 4230). sample_tokens runs self._sample(logits, spec_decode_metadata) (0.30.0 line 4602, 0.31.0 line 4566) and then calls self._bookkeeping_sync(scheduler_output, sampler_output, logits, hidden_states, scheduler_output.total_num_scheduled_tokens) positionally (0.30.0 line 4739, 0.31.0 line 4703) with the hidden_states unpacked from execute_model_state. The execute_model postprocess (0.30.0 lines 4463-4560, 0.31.0 lines 4427-4524) and sample_tokens up to this call (0.30.0 lines 4566-4760, 0.31.0 lines 4530-4724) are line-for-line identical in the two images. The method is a plain function (no decorator) in both images.",
+          "span": {
+            "0.30.0": [
+              3689,
+              3838
+            ],
+            "0.31.0": [
+              3667,
+              3802
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "2978773e51b3cda98e80ee0712f2e4a84372929410dd728fce333741629ba972",
+            "0.31.0": "13c3e81003a7e168f5cd7a0a04bbc70b16d6c54c18ae4edbf41a45f73c3b6ea1"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  3736,
+                  3749
+                ],
+                "candidate_lines": null,
+                "kind": "code",
+                "change": "0.30.0 issues the routed-experts device-to-host copies (routed_experts_cpu and routed_experts_slot_mapping_cpu, non_blocking) inside the sync-scheduling branch; 0.31.0 drops these 14 lines from this method.",
+                "judgment": "non_affecting",
+                "reasoning": "The removed statements copy the MoE routed-experts capture buffers only; they neither read nor write hidden_states, logits or sampler_output. The observer reads only the call arguments in the CALL row, before any statement of the body runs, so the body difference cannot change what the row means."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "The signature (self, scheduler_output, sampler_output, logits, hidden_states, num_scheduled_tokens) and the positional call from sample_tokens are the same in both images, so args[4] is the hidden_states that execute_model took from the _model_forward return and gathered for compute_logits on both sides."
+          }
+        }
+      ]
+    },
+    "vllm.v1.core.sched.utils": {
+      "path": "vllm/v1/core/sched/utils.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "1ed988044eb8028c77ede875bd1a5fd05ff6998b455d61e3997d6a3d7fc1c3a7",
+          "size": 4351
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "b6583424b6da15000545cd926ec887ee591bae8a56e6734b8ddf8f9e8f90cc4b",
+          "size": 4355
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "Stop decision of the scheduler. vllm/v1/core/sched/scheduler.py binds it by name (from vllm.v1.core.sched.utils import check_stop, line 55 in both images; scheduler.py sha256 0.30.0 c1db45f3bbad3a875dd8638331b8870c4380ac1ab4734265ba5c863833a82884 calls it at line 2360, 0.31.0 f820bee4f42b878b262a30f3728a97d7413477b2a277748e20f2528ac2ec2f2a at line 2447). A future wrapper of this point must replace the scheduler module binding, not only this module attribute. Not wrapped by any current observer; vllm_sampling_limits_callback leaves the stop decision unobserved.",
+      "points": [
+        {
+          "qualname": "check_stop",
+          "role": "Per-token stop decision: eos/stop token, length cap (request.num_output_tokens >= request.max_tokens or num_tokens >= max_model_len), then the min_tokens gate before repetition detection.",
+          "span": {
+            "0.30.0": [
+              94,
+              136
+            ],
+            "0.31.0": [
+              98,
+              140
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "5149b60c92d2106491ad2264ae653b44fcb8ac2955a9c0770f059c8c8388e213",
+            "0.31.0": "5149b60c92d2106491ad2264ae653b44fcb8ac2955a9c0770f059c8c8388e213"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ. The order of checks (length cap before the min_tokens gate) is the same, so max_tokens/min_tokens limits recorded at EngineCore.add_request are enforced identically in both images."
+          }
+        }
+      ]
+    },
+    "vllm.v1.sample.logits_processor.builtin": {
+      "path": "vllm/v1/sample/logits_processor/builtin.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "6105816ece77e5b1dbee0d07abc90ce039d650bac2ddb85c93280c48b00f2ebe",
+          "size": 15527
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "dd563972a8dc6a068b43fe9048790db4d76f41e6e86b896b7f26692bf4455029",
+          "size": 15527
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "Built-in min_tokens logits processor; listed first in BUILTIN_LOGITS_PROCESSORS of vllm/v1/sample/logits_processor/__init__.py (lines 50-51 in both images; sha256 0.30.0 1f9b02dae8cf6d44484638037123d3a2dec6b7b9a2bcc9afceef1a9bf3eaedec, 0.31.0 bc421904ee33d8ed787092b0456f6761fdec284d405e425a3acff97d7a70b81a). Not wrapped by any current observer.",
+      "points": [
+        {
+          "qualname": "MinTokensLogitsProcessor",
+          "role": "Masks stop-token logits to -inf while len(output_tok_ids) < min_tokens (add_request, update_state, apply, apply_with_spec_decode).",
+          "span": {
+            "0.30.0": [
+              165,
+              371
+            ],
+            "0.31.0": [
+              165,
+              371
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "f6f556531efda03dd34af33fbec84d4febf48cd9d5dc8109a1b4a225cb91bab5",
+            "0.31.0": "f6f556531efda03dd34af33fbec84d4febf48cd9d5dc8109a1b4a225cb91bab5"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "process_dict_updates",
+          "role": "Batch add/remove/move bookkeeping used by MinTokensLogitsProcessor.update_state.",
+          "span": {
+            "0.30.0": [
+              374,
+              412
+            ],
+            "0.31.0": [
+              374,
+              411
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "6abe5a96824d5a9b62560bf3a972bf71ebd598925f7da0897fb0aee38e38211d",
+            "0.31.0": "8be84d343f19cdb76460eda127c5ed8850aba77e30efa46216343ce67b611fb4"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  380,
+                  380
+                ],
+                "candidate_lines": null,
+                "kind": "blank",
+                "change": "0.30.0 has a blank line between the docstring and the first statement; 0.31.0 removes it.",
+                "judgment": "non_affecting",
+                "reasoning": "A blank line has no runtime effect; every statement is identical."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "Whitespace only; the min_tokens masking state is maintained the same way in both images."
+          }
+        }
+      ]
+    },
+    "vllm.sampling_params": {
+      "path": "vllm/sampling_params.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "f21efc98bf8ce8aab88eb67adb4207285e509a167d976e14d3e2e8282e024bea",
+          "size": 56186
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "3c37c655a0a60851e3d96d946eb10d1cbb347dee6cd143f38a7fc18c6f66dd8b",
+          "size": 60998
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "Class of the sampling_params object whose max_tokens, min_tokens, temperature and top_p vllm_sampling_limits_callback reads (attributes only) at EngineCore.add_request. No function of this module is wrapped.",
+      "points": [
+        {
+          "qualname": "SamplingParams.__post_init__",
+          "role": "Normalizes the limits before the engine sees them (temperature floor, greedy temperature sets top_p=1.0) and calls _verify_args.",
+          "span": {
+            "0.30.0": [
+              487,
+              547
+            ],
+            "0.31.0": [
+              493,
+              566
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "d8bd976de6fac4ec8e5493b13291a21dcfb0220a47d5ec4ec1976edfbee58927",
+            "0.31.0": "5b7e97eb39a5a58ffa427891ae733459d3ef0a56dd3bb412ca92a3853fc72b41"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": null,
+                "candidate_lines": [
+                  539,
+                  548
+                ],
+                "kind": "code",
+                "change": "0.31.0 adds a logger.warning_once when envs.VLLM_BATCH_INVARIANT is set, temperature >= _SAMPLING_EPS and seed is None.",
+                "judgment": "non_affecting",
+                "reasoning": "Only logs; it assigns no attribute. max_tokens, min_tokens, temperature and top_p are unchanged by it."
+              },
+              {
+                "baseline_lines": [
+                  547,
+                  547
+                ],
+                "candidate_lines": [
+                  563,
+                  566
+                ],
+                "kind": "code",
+                "change": "skip_reading_prefix_cache default also becomes True when the new prompt_logprob_token_ids field is set.",
+                "judgment": "non_affecting",
+                "reasoning": "Assigns skip_reading_prefix_cache only. prompt_logprob_token_ids is a new 0.31.0 field (default None); 0.31.0 vllm/v1/engine/input_processor.py lines 134-140 reject it with VLLMValidationError unless the V2 model runner is used, so on the V1 runner these observers wrap no request reaching EngineCore.add_request carries it. None of the four limit fields is touched."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "The statements that set the four observed fields (temperature floor, greedy top_p=1.0, _verify_args) are identical; the limits row means the same in both images."
+          }
+        },
+        {
+          "qualname": "SamplingParams._verify_args",
+          "role": "Range checks for the observed limits (temperature finite and in [0, 2], top_p in (0, 1], max_tokens >= 1, 0 <= min_tokens <= max_tokens).",
+          "span": {
+            "0.30.0": [
+              549,
+              662
+            ],
+            "0.31.0": [
+              568,
+              681
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "2afc24646c733a36e30830bb388feb8c889121e652e012314beb3aecf212c661",
+            "0.31.0": "2afc24646c733a36e30830bb388feb8c889121e652e012314beb3aecf212c661"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "SamplingParams.verify",
+          "role": "Model-dependent validation called by the input processor before the request reaches the engine core.",
+          "span": {
+            "0.30.0": [
+              819,
+              836
+            ],
+            "0.31.0": [
+              838,
+              854
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "6db12a2422041249c26288477902c0c4cbc447aeac62aa9b00f4a4593dbc7e69",
+            "0.31.0": "ae287ee645ce2c222c94c42dd4461c22ee3e91069f8cc0ab281be939484e932a"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  830,
+                  830
+                ],
+                "candidate_lines": null,
+                "kind": "code",
+                "change": "0.30.0 calls self._validate_logits_processors(model_config) here; 0.31.0 removes the call and SamplingParams._validate_logits_processors.",
+                "judgment": "non_affecting",
+                "reasoning": "The same check moved to the input processor: 0.31.0 vllm/v1/engine/input_processor.py (sha256 d79601e4a053a7bacb0d6a23e273348435e4ab70c6a315dcccb2d428ed57d96b) calls params.verify(...) at line 128 and self.validate_logits_processors_params(params) at line 148, which for the V1 runner is partial(validate_logits_processors_parameters, custom_logitsprocs) (lines 93-113). validate_logits_processors_parameters only calls validate_params of custom logits processors and raises on error; it assigns no SamplingParams field. Requests that reach EngineCore.add_request passed the same validation on both sides."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "Validation moved, not removed; it does not change the four limit fields."
+          }
+        },
+        {
+          "qualname": "SamplingParams.all_stop_token_ids",
+          "role": "Stop-token set MinTokensLogitsProcessor masks.",
+          "span": {
+            "0.30.0": [
+              793,
+              795
+            ],
+            "0.31.0": [
+              812,
+              814
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "a7f4afce0356d38720868fd2b5df14f2f73ce027754a89cb71320892eb1f05df",
+            "0.31.0": "a7f4afce0356d38720868fd2b5df14f2f73ce027754a89cb71320892eb1f05df"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        }
+      ]
+    },
+    "vllm.v1.worker.block_table": {
+      "path": "vllm/v1/worker/block_table.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "a09b8819e1417b7a186cf3472224e2138fc5d41a291c6692bb7df711b0c44259",
+          "size": 20556
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "a700a5c511326c8a6272954635ebadd29043deef91f5d4327e40a5bca9ba612c",
+          "size": 20501
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "Slot-mapping write of each step. GPUModelRunner._prepare_inputs calls self.input_batch.block_table.compute_slot_mapping(...) (0.30.0 line 2204, 0.31.0 line 2184), so it runs inside the wrapped PREPARE call, but vllm_v1_kernel_graph_callback does not check the slot mapping (its docstring declares the slot mapping kernel outside the declared points).",
+      "points": [
+        {
+          "qualname": "BlockTable.compute_slot_mapping",
+          "role": "Launches the slot-mapping kernel for one KV cache group (returns early for SlotMappingMode.NONE).",
+          "span": {
+            "0.30.0": [
+              201,
+              229
+            ],
+            "0.31.0": [
+              201,
+              229
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "f0f19e68d4cb80ef9cdbfee948bdd1f95d7aa2dfa89da70db7e3e9285ae9bce9",
+            "0.31.0": "f0f19e68d4cb80ef9cdbfee948bdd1f95d7aa2dfa89da70db7e3e9285ae9bce9"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "MultiGroupBlockTable.compute_slot_mapping",
+          "role": "Calls BlockTable.compute_slot_mapping for every KV cache group.",
+          "span": {
+            "0.30.0": [
+              375,
+              382
+            ],
+            "0.31.0": [
+              376,
+              383
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "7927c57d8686bafcf3194f80186f0463c0f298d29c0afe0092eb0387bfc601fd",
+            "0.31.0": "7927c57d8686bafcf3194f80186f0463c0f298d29c0afe0092eb0387bfc601fd"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "ComputeSlotMappingKernel.kernel",
+          "role": "Triton kernel: writes slot ids for [query_start_loc[r], query_start_loc[r+1]) and pads the tail up to max_num_tokens with PAD_ID.",
+          "span": {
+            "0.30.0": [
+              412,
+              477
+            ],
+            "0.31.0": [
+              413,
+              478
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "51f65371cb1506a0ee4e8c9463940ec7329857e6dca7a296e784224dfe3dd590",
+            "0.31.0": "51f65371cb1506a0ee4e8c9463940ec7329857e6dca7a296e784224dfe3dd590"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "ComputeSlotMappingKernel.__call__",
+          "role": "Launch grid (num_reqs + 1 programs) and constexpr arguments of the kernel.",
+          "span": {
+            "0.30.0": [
+              518,
+              544
+            ],
+            "0.31.0": [
+              519,
+              545
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "f177bb8ed742318ebd2915f7d48e699dc01d03f37880c1f8d0843e44e6b210ea",
+            "0.31.0": "f177bb8ed742318ebd2915f7d48e699dc01d03f37880c1f8d0843e44e6b210ea"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        }
+      ]
+    },
+    "vllm.compilation.cuda_graph": {
+      "path": "vllm/compilation/cuda_graph.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "05c86392d7fae967ac73076dba7e01990a0e3ae619e4866450a0c1be56bd1192",
+          "size": 14304
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "e09f694f4f50cda891b2db09d48993a9248f5a1318795b3798cd5478c268ca84",
+          "size": 14295
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "CUDA graph capture/replay wrapper. It reads the same forward-context fields vllm_v1_kernel_graph_callback reports (cudagraph_runtime_mode, batch_descriptor). Not wrapped by any current observer.",
+      "points": [
+        {
+          "qualname": "CUDAGraphWrapper.__init__",
+          "role": "Fixes the wrapper runtime mode and its debug input-address check flag.",
+          "span": {
+            "0.30.0": [
+              178,
+              209
+            ],
+            "0.31.0": [
+              178,
+              209
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "0f4f0b273635c8310bc02f88d73cb4a0ab580af242ccb9be6ca166a358f807b1",
+            "0.31.0": "bd620941efc4fa6dfd478d09c90d2014d47ce2741f9388b6bdc8096f0ecf4f15"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  191,
+                  191
+                ],
+                "candidate_lines": [
+                  191,
+                  191
+                ],
+                "kind": "code",
+                "change": "is_debugging_mode was envs.VLLM_LOGGING_LEVEL == \"DEBUG\" (0.30.0); 0.31.0 uses logger.isEnabledFor(logging.DEBUG).",
+                "judgment": "non_affecting",
+                "reasoning": "The flag only enables the input-address assertion during replay and a longer AttributeError message. It does not choose capture, replay or eager execution, so the cudagraph mode and padded token count the observer reports are unaffected."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "The capture/replay decision is unchanged; the REQ-20 mode row means the same in both images."
+          }
+        },
+        {
+          "qualname": "CUDAGraphWrapper.__call__",
+          "role": "Runs eagerly when the forward context mode is NONE or differs from the wrapper mode; otherwise captures (first batch_descriptor) or replays.",
+          "span": {
+            "0.30.0": [
+              235,
+              363
+            ],
+            "0.31.0": [
+              235,
+              363
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "d0fcb9cfed095c2dffcb425f7dbfc00c056e29eae887251b37be8cd8bc0e8d96",
+            "0.31.0": "d0fcb9cfed095c2dffcb425f7dbfc00c056e29eae887251b37be8cd8bc0e8d96"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        }
+      ]
+    },
+    "vllm.v1.cudagraph_dispatcher": {
+      "path": "vllm/v1/cudagraph_dispatcher.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "51f632753af729aeee6ce4a802d9d74b64f22eef02a524f36e2a24b07ef0cf63",
+          "size": 15494
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "4129d3852bedaafa48c346ccc9646e818fc8bc62197ecbba0cbb1be455fcdc35",
+          "size": 15464
+        }
+      ],
+      "observer_use": "not_wrapped",
+      "note": "Chooses the runtime mode and padded BatchDescriptor that the runner passes to set_forward_context (dispatch called at 0.30.0 lines 2922/3999, 0.31.0 lines 2893/3963 of gpu_model_runner.py). Not wrapped by any current observer.",
+      "points": [
+        {
+          "qualname": "CudagraphDispatcher._create_padded_batch_descriptor",
+          "role": "Padded num_tokens (_bs_to_padded_graph_size) and num_reqs of the descriptor.",
+          "span": {
+            "0.30.0": [
+              132,
+              156
+            ],
+            "0.31.0": [
+              130,
+              154
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "7067c556e1cc40d444234b368197bc8513fbe36e66d01af7d8c4f4b47a8bc90f",
+            "0.31.0": "7067c556e1cc40d444234b368197bc8513fbe36e66d01af7d8c4f4b47a8bc90f"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "CudagraphDispatcher.dispatch",
+          "role": "Returns (FULL|PIECEWISE|NONE, BatchDescriptor); NONE keeps the unpadded num_tokens.",
+          "span": {
+            "0.30.0": [
+              235,
+              324
+            ],
+            "0.31.0": [
+              233,
+              322
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "d77ce17fbf7db9ee1e2d18b97320130dede537a7a1da04fc55b515baf2204fe3",
+            "0.31.0": "3d87428324d3428d8c3b0872c3291ec766095120cdb9333e7975f4cb85a41837"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  244,
+                  245
+                ],
+                "candidate_lines": [
+                  242,
+                  242
+                ],
+                "kind": "docstring",
+                "change": "Docstring text moved onto the opening quote line.",
+                "judgment": "non_affecting",
+                "reasoning": "Docstring only."
+              },
+              {
+                "baseline_lines": null,
+                "candidate_lines": [
+                  259,
+                  259
+                ],
+                "kind": "docstring",
+                "change": "0.31.0 adds a blank line before the closing docstring quotes.",
+                "judgment": "non_affecting",
+                "reasoning": "Docstring only."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "All executable lines are identical; the mode/padded-size pair the observer reads from the forward context is chosen the same way."
+          }
+        }
+      ]
+    },
+    "vllm.forward_context": {
+      "path": "vllm/forward_context.py",
+      "rows": [
+        {
+          "version": "0.30.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+          "sha256": "cc1473477dcc7b762c3901b25cc7bf35c06a2c42f193136fed553abf6fe33f0e",
+          "size": 14580
+        },
+        {
+          "version": "0.31.0",
+          "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+          "sha256": "8dab5a4dee60e46c4e52821667321c9f05c793578af49cddbdb204cf9324c403",
+          "size": 14900
+        }
+      ],
+      "observer_use": "read",
+      "note": "vllm_v1_kernel_graph_callback (FORWARD) calls sys.modules[\"vllm.forward_context\"].get_forward_context() inside the wrapped _model_forward and reads cudagraph_runtime_mode and batch_descriptor.num_tokens (attributes only). Nothing in this module is wrapped. CUDAGraphMode itself is defined in vllm/config/compilation.py, which this collection does not include, so the enum member names NONE/PIECEWISE/FULL the observer accepts are not derived from these bytes.",
+      "points": [
+        {
+          "qualname": "BatchDescriptor",
+          "role": "Frozen dataclass; num_tokens is the padded token count the observer reports.",
+          "span": {
+            "0.30.0": [
+              29,
+              58
+            ],
+            "0.31.0": [
+              29,
+              57
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "95fbb7f6761c954e5e4882f1ffa21ad83f339dee1426839a9595195380a0c1ba",
+            "0.31.0": "7fccad76012a762cb7ce353db976ef0599c34e9fc28bd709add1456e6956bd9c"
+          },
+          "review": {
+            "same_text": false,
+            "regions": [
+              {
+                "baseline_lines": [
+                  31,
+                  32
+                ],
+                "candidate_lines": [
+                  31,
+                  31
+                ],
+                "kind": "docstring",
+                "change": "Class docstring text moved onto the opening quote line.",
+                "judgment": "non_affecting",
+                "reasoning": "Docstring only; the fields num_tokens, num_reqs, uniform, has_lora, num_active_loras are identical."
+              }
+            ],
+            "observer_meaning_holds": true,
+            "reasoning": "Fields unchanged; padded_tokens means the same in both images."
+          }
+        },
+        {
+          "qualname": "ForwardContext",
+          "role": "Holds cudagraph_runtime_mode (default NONE) and batch_descriptor; __post_init__ asserts a valid runtime mode.",
+          "span": {
+            "0.30.0": [
+              131,
+              193
+            ],
+            "0.31.0": [
+              140,
+              202
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "8fc28df97363cdcc80ade623998f33cfc6c85fa39c556ba3e2fb558c41a999c0",
+            "0.31.0": "8fc28df97363cdcc80ade623998f33cfc6c85fa39c556ba3e2fb558c41a999c0"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "get_forward_context",
+          "role": "Returns the module-global _forward_context (asserts it is set).",
+          "span": {
+            "0.30.0": [
+              199,
+              205
+            ],
+            "0.31.0": [
+              208,
+              214
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "c33b4934b17bde740f8237c2f52a35c43a611d3e8485d3f0de83dcb495f8c7f6",
+            "0.31.0": "c33b4934b17bde740f8237c2f52a35c43a611d3e8485d3f0de83dcb495f8c7f6"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "create_forward_context",
+          "role": "Builds the ForwardContext with the given cudagraph_runtime_mode and batch_descriptor.",
+          "span": {
+            "0.30.0": [
+              221,
+              250
+            ],
+            "0.31.0": [
+              230,
+              259
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "de93f252b1a9f88e7800388b430f488ac3eb7bdfecd644931ff51144c4b05e76",
+            "0.31.0": "de93f252b1a9f88e7800388b430f488ac3eb7bdfecd644931ff51144c4b05e76"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        },
+        {
+          "qualname": "set_forward_context",
+          "role": "Context manager around the forward; fills batch_descriptor from num_tokens when a cudagraph mode is set and none is given.",
+          "span": {
+            "0.30.0": [
+              268,
+              385
+            ],
+            "0.31.0": [
+              277,
+              394
+            ]
+          },
+          "span_sha256": {
+            "0.30.0": "70c3bad7ccba8e9b3f399d011f8ecd619e978c54c8bcf95b5f15db7c55643dee",
+            "0.31.0": "70c3bad7ccba8e9b3f399d011f8ecd619e978c54c8bcf95b5f15db7c55643dee"
+          },
+          "review": {
+            "same_text": true,
+            "regions": [],
+            "observer_meaning_holds": true,
+            "reasoning": "Span text is byte-identical in both images (same span_sha256); only the line offset can differ."
+          }
+        }
       ]
     }
   },
-  "pending": {
-    "source_reviewed": false,
-    "reason": "Not in the 13th campaign image-source collection; added to IMAGE_SOURCE_PATHS (stage 0). Observation points in these files stay unpinned and are not installed.",
-    "paths": [
-      "vllm/v1/core/sched/utils.py",
-      "vllm/v1/sample/logits_processor/builtin.py",
-      "vllm/sampling_params.py",
-      "vllm/v1/worker/block_table.py",
-      "vllm/compilation/cuda_graph.py",
-      "vllm/v1/cudagraph_dispatcher.py",
-      "vllm/forward_context.py"
-    ]
+  "review": {
+    "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+    "reviewed_at": "2026-12-05",
+    "scope": "Exact bytes and definition spans of the points each observer wraps or reads, and 0.30.0 -> 0.31.0 changes inside those spans. Regions list every line that differs between the two spans (kind: docstring, blank or code); judgment non_affecting means the change does not alter what the observer row means. Pinning only: no new wrapper, no installation, no registration, no check verdict.",
+    "sources": {
+      "0.30.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+        "export": "preboot-512ccf67a06e baseline/image-sources.json (byul-image-sources/1, python 3.12.3, root /usr/local/lib/python3.12/dist-packages)",
+        "export_sha256": "263e3f69c7d65672ad1d3a81d547d3a8c516264f361af904b9fb78d4622570dc"
+      },
+      "0.31.0": {
+        "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+        "export": "preboot-512ccf67a06e candidate/image-sources.json (byul-image-sources/1, python 3.12.3, root /usr/local/lib/python3.12/dist-packages)",
+        "export_sha256": "acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+      }
+    },
+    "core_and_runner_rows": "The vllm.v1.engine.core and vllm.v1.worker.gpu_model_runner bytes in the pre-boot export have the same SHA-256 and size as the existing 13th-campaign rows; the rows are unchanged."
   }
 }

@@ -50,6 +50,26 @@ def load_documents(path: Path) -> list[object]:
     return [json.loads(path.read_text(encoding="utf-8"))]
 
 
+def verdict_version_problems(document: dict) -> list[str]:
+    """binary-v3 판본 조건(스키마 if/then 대신 검사기가 본다, README 2026-12-09)."""
+    problems: list[str] = []
+    version = document.get("verdict_version")
+    for check in document.get("checks") or []:
+        for side_name, side in (check.get("sides") or {}).items():
+            where = f"{check.get('check_id')}/{side_name}"
+            tags = side.get("security_reason_tags")
+            if tags is not None and version != "binary-v3":
+                problems.append(f"{where}: security_reason_tags without verdict_version binary-v3")
+            if version == "binary-v3" and side.get("security") == "FAIL":
+                if tags != side.get("security_failure_tags"):
+                    problems.append(f"{where}: binary-v3 FAIL security_reason_tags != security_failure_tags")
+                if "CONFIRMED_VIOLATION" not in (tags or []):
+                    problems.append(f"{where}: binary-v3 FAIL without CONFIRMED_VIOLATION")
+                if check.get("impact") != "HIGH":
+                    problems.append(f"{where}: binary-v3 FAIL on a non-HIGH check")
+    return problems
+
+
 def main() -> int:
     schemas = {p.name.removesuffix(".schema.json"): json.loads(p.read_text(encoding="utf-8")) for p in SCHEMAS.glob("*.schema.json")}
     registry = Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas.values())
@@ -100,6 +120,58 @@ def main() -> int:
         path = EXAMPLES / "files" / item["path"]
         if not path.is_file() or file_sha256(path) != item["sha256"] or path.stat().st_size != item["bytes"]:
             errors.append(f"증거 파일 해시·크기 불일치: {item['path']}")
+
+    # verification-result 판정 판본(2026-12-09): 새 필드는 선택이고 이전 문서는 그대로 유효하다.
+    result = json.loads((EXAMPLES / "verification-result.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schemas["verification-result"], registry=registry, format_checker=FormatChecker())
+    errors += [f"verification-result.json: {problem}" for problem in verdict_version_problems(result)]
+
+    def v3_case(security: str, impact: str, reason_tags: list[str] | None, failure_tags: list[str] | None) -> dict:
+        document = copy.deepcopy(result)
+        document["verdict_version"] = "binary-v3"
+        check = document["checks"][0]
+        check["impact"] = impact
+        side = next(iter(check["sides"].values()))
+        side.update(security=security, functional=None, performance=None)
+        for key, value in (("security_reason_tags", reason_tags), ("security_failure_tags", failure_tags)):
+            side.pop(key, None)
+            if value is not None:
+                side[key] = value
+        check["functional_comparison"] = None
+        return document
+
+    accepted = [
+        v3_case("PASS", "HIGH", None, None),
+        v3_case("PASS", "MEDIUM", ["CONFIRMED_VIOLATION"], None),
+        v3_case("PASS", "HIGH", ["INSUFFICIENT_EVIDENCE", "NOT_RUN"], None),
+        v3_case("FAIL", "HIGH", ["CONFIRMED_VIOLATION"], ["CONFIRMED_VIOLATION"]),
+    ]
+    v2 = copy.deepcopy(result)
+    v2["verdict_version"] = "binary-v2"
+    accepted.append(v2)
+    for index, document in enumerate(accepted):
+        if not validator.is_valid(document) or verdict_version_problems(document):
+            errors.append(f"verification-result verdict_version case {index} rejected")
+    schema_rejected = []
+    bad_version = copy.deepcopy(result)
+    bad_version["verdict_version"] = "binary-v9"
+    schema_rejected.append(bad_version)
+    schema_rejected.append(v3_case("PASS", "HIGH", ["UNKNOWN_TAG"], None))
+    schema_rejected.append(v3_case("PASS", "HIGH", ["NOT_RUN", "NOT_RUN"], None))
+    for index, document in enumerate(schema_rejected):
+        if validator.is_valid(document):
+            errors.append(f"verification-result invalid verdict_version/security_reason_tags case {index} accepted")
+    untagged_version = v3_case("PASS", "HIGH", ["NOT_RUN"], None)
+    untagged_version.pop("verdict_version")
+    rule_rejected = [
+        untagged_version,
+        v3_case("FAIL", "HIGH", ["CONFIRMED_VIOLATION"], None),
+        v3_case("FAIL", "HIGH", ["INSUFFICIENT_EVIDENCE"], ["INSUFFICIENT_EVIDENCE"]),
+        v3_case("FAIL", "MEDIUM", ["CONFIRMED_VIOLATION"], ["CONFIRMED_VIOLATION"]),
+    ]
+    for index, document in enumerate(rule_rejected):
+        if not verdict_version_problems(document):
+            errors.append(f"verification-result binary-v3 rule case {index} accepted")
 
     for line in errors:
         print(f"FAIL {line}")

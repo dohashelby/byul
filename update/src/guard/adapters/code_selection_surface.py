@@ -24,3 +24,23 @@ def lookup(engine, version):
     if len(rows) != 1 or set(KEYS) - set(rows[0]):
         return None
     return {key: rows[0][key] for key in KEYS}
+
+
+FORMS_KEY = "launch_arg_forms"
+
+
+def arg_forms(engine, version):
+    """The launch-argument spellings the (engine, version) parser accepts, or None.
+
+    Kept beside the lists (`launch_arg_forms` of the same row) so the consumers fold only the
+    spellings this release's parser is shown to accept; `executors.launch_arg_forms` validates it.
+    """
+    path = ASSETS.get(engine)
+    if path is None:
+        return None
+    document = json.loads(path.read_text(encoding="utf-8"))
+    rows = [row for row in document.get("rows", [])
+            if row.get("engine") == engine and row.get("version") == version]
+    if len(rows) != 1:
+        return None
+    return rows[0].get(FORMS_KEY)

@@ -127,14 +127,36 @@ def source_provenance(repo=None):
             "historical_source_snapshot": commit == HISTORICAL_SOURCE_TREE and digest == HISTORICAL_MANIFEST_SHA}
 
 
-def preflight(reference):
+def pair_releases(pair):
+    """A non-MVP comparison pair (2026-12-06 user decision, "1번"): exact catalog releases by version.
+
+    The MVP table (work order 0.1) stays the official pair; a run with this pair is marked as such.
+    Each version must have its own fully qualified, digest-pinned release profile image.
+    """
+    from guard.adapters.vllm_release_profiles import release_profile
+    if (type(pair) not in (tuple, list) or len(pair) != 2 or pair[0] == pair[1]
+            or not all(type(v) is str and re.fullmatch(r"\d+\.\d+\.\d+", v) for v in pair)):
+        raise ValueError("CAMPAIGN_PAIR_INVALID")
+    releases = {}
+    for side, role, version in zip(("baseline", "candidate"), ("기준 판본", "후보 판본"), pair):
+        profile = release_profile(version)
+        images = profile.get("images") if profile else None
+        image = images[0] if images else None
+        if (type(image) is not str or re.fullmatch(r"docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}", image) is None):
+            raise ValueError("CAMPAIGN_PAIR_RELEASE_UNPINNED")
+        releases[side] = {"role": role, "engine": "vllm", "version": version, "image": image}
+    return releases
+
+
+def preflight(reference, pair=None):
     source_provenance()
     approved = strict_json(pinned(reference, MODEL_REFERENCE), limit=CAP)
-    releases = versions()
+    releases = versions() if pair is None else pair_releases(pair)
+    expected = RELEASES if pair is None else dict(zip(("baseline", "candidate"), pair))
     if (approved.get("model_id") != MODEL or approved.get("inventory_sha256") != MODEL_INVENTORY
             or len(approved.get("files", ())) != 11
             or sha256_hex(canonical_json(approved["files"])) != MODEL_INVENTORY
-            or {side: row["version"] for side, row in releases.items()} != RELEASES):
+            or {side: row["version"] for side, row in releases.items()} != expected):
         raise ValueError("MAIN_APPROVED_INPUT_MISMATCH")
     approved_stock_files(approved)
     return approved, releases
@@ -167,12 +189,35 @@ def require_model(root, model_root, approved):
     return actual
 
 
+def process_unavailable(argv, result, limit):
+    """MAIN_OWNED_PROCESS_UNAVAILABLE carrying the failed command's facts (`error.facts`, diagnostic only).
+
+    Still a plain ValueError whose message is the code, so `diagnostic()`, every existing handler
+    and every recorded error type see the same values; the facts say which command failed and how
+    (exit code, timeout, stderr tail) instead of dropping the stderr the capture already bounded.
+    """
+    shown = [str(value) for value in argv[:16]]
+    for index, value in enumerate(shown):
+        if value == "--kubeconfig" and index + 1 < len(shown):
+            shown[index + 1] = "<kubeconfig>"
+        elif value.startswith("--kubeconfig="):
+            shown[index] = "--kubeconfig=<kubeconfig>"
+    # An exec argument (an inline script) is bounded like the other diagnostic text.
+    shown = [value[:240] for value in shown]
+    capture = result["capture"]
+    error = ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE")
+    error.facts = {"argv": shown, "returncode": result["returncode"], "timed_out": capture["timed_out"],
+                   "capture_complete": capture["complete"], "stdout_over_limit": len(result["stdout_bytes"]) > limit,
+                   "stderr_tail": result["stderr_bytes"][-600:].decode("utf-8", "replace")}
+    return error
+
+
 def command(*args, data=None, limit=CAP, timeout=28):
     result = capture_pipes(list(args), timeout=timeout, env_extra={}, max_stdout_bytes=limit + 1,
                            max_stderr_bytes=2048, input_bytes=data)
     raw = result["stdout_bytes"]
     if result["returncode"] != 0 or not result["capture"]["complete"] or len(raw) > limit:
-        raise ValueError("MAIN_OWNED_PROCESS_UNAVAILABLE")
+        raise process_unavailable(args, result, limit)
     return raw
 
 
@@ -410,14 +455,67 @@ def _env_rows(rows):
             for row in rows]
 
 
+# The approved engine window of every stock render (campaign, preboot, requalify main boot).
+APPROVED_MAX_MODEL_LEN = 4096
+PROJECTION_WINDOW_SCHEMA = "byul-requalify-projection-window/1"
+
+
+def projection_window_launch(deployment, metadata, window):
+    """Replace the approved `--max-model-len` value of one rendered launch with `window` (in place).
+
+    Only for the REQ-08·09 projection re-qualification boot (2026-12-08 user decision (A)): the same
+    image, model, render and overlay with the engine window set to the policy input limit plus the one
+    output token, so the REQ-09 length case reaches the engine's own original rejection. The rendered
+    launch must carry exactly one `--max-model-len APPROVED_MAX_MODEL_LEN`, equal in the Pod and the
+    recorded launch; nothing else in the launch changes. Never used by the campaign, preboot or the main
+    requalify boot.
+    """
+    if type(window) is not int or not 2 <= window < APPROVED_MAX_MODEL_LEN:
+        raise ValueError("MAIN_PROJECTION_WINDOW_INVALID")
+    engine, = deployment["spec"]["template"]["spec"]["containers"]
+    argv = metadata["launch"]["argv"]
+    if (engine.get("args") != argv or argv.count("--max-model-len") != 1
+            or any(type(arg) is not str or arg.startswith("--max-model-len=") for arg in argv)
+            or metadata.get("max_model_len") != APPROVED_MAX_MODEL_LEN):
+        raise ValueError("MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED")
+    index = argv.index("--max-model-len") + 1
+    if index >= len(argv) or argv[index] != str(APPROVED_MAX_MODEL_LEN):
+        raise ValueError("MAIN_PROJECTION_WINDOW_LAUNCH_CHANGED")
+    argv[index] = engine["args"][index] = str(window)
+    metadata["max_model_len"] = window
+    metadata["projection_window"] = {"schema": PROJECTION_WINDOW_SCHEMA, "approved_max_model_len": APPROVED_MAX_MODEL_LEN,
+                                     "max_model_len": window}
+    return metadata
+
+
+def responses_store_declaration():
+    """The campaign's stored Responses switch (2026-12-09 user decision A, REQ-06 engine direct path).
+
+    vLLM ignores `store` on `POST /v1/responses` unless this variable is on (`adapters/vllm.py`
+    ROUTE_REVIEWS; the same `bool(int(...))` read in the reviewed 0.30.0 and 0.31.0 `vllm/envs.py`).
+    Only this one variable is added, on both versions; nothing else in the launch changes.
+    """
+    return {"schema": RESPONSES_STORE_SCHEMA, "environment": dict(RESPONSES_STORE_ENV)}
+
+
+RESPONSES_STORE_SCHEMA = "byul-campaign-responses-store/1"
+RESPONSES_STORE_ENV = {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}
+
+
 def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
-                request_logging=False):
+                request_logging=False, projection_window=None, responses_store=False):
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
     # argv and the stock environment, so it is part of the recorded stock launch on both versions.
+    # `projection_window`: the REQ-08·09 projection re-qualification boot only (2026-12-08 decision (A),
+    # `projection_window_launch`); None keeps the approved `--max-model-len APPROVED_MAX_MODEL_LEN`.
+    # `responses_store`: the campaign's REQ-06 stored Responses switch (2026-12-09 decision A,
+    # `responses_store_declaration`), appended to the stock environment on both versions.
     if type(request_logging) is not bool:
         raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    if type(responses_store) is not bool:
+        raise ValueError("MAIN_RESPONSES_STORE_INVALID")
     logging = None
     if request_logging:
         _request_logging_release(release)
@@ -427,9 +525,11 @@ def render_side(host_root, run, release, model, *, collection_probe=False, appro
         profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
-        release_launch=True, max_model_len=4096, extra_engine_args=logging["args"] if logging else (),
+        release_launch=True, max_model_len=APPROVED_MAX_MODEL_LEN, extra_engine_args=logging["args"] if logging else (),
     )
     deployment, service = yaml.safe_load_all(raw)
+    if projection_window is not None:
+        projection_window_launch(deployment, metadata, projection_window)
     probe = yaml.safe_load(probe_raw)
     if collection_probe:
         obs11_capture.prepare_probe(probe)
@@ -458,6 +558,12 @@ def render_side(host_root, run, release, model, *, collection_probe=False, appro
             raise ValueError("MAIN_REQUEST_LOGGING_ENV_CONFLICT")
         engine["env"] += [{"name": name, "value": value} for name, value in logging["environment"].items()]
         metadata["request_logging"] = deepcopy(logging)
+    if responses_store:
+        store = responses_store_declaration()
+        if {row["name"] for row in engine["env"]} & set(store["environment"]):
+            raise ValueError("MAIN_RESPONSES_STORE_ENV_CONFLICT")
+        engine["env"] += [{"name": name, "value": value} for name, value in store["environment"].items()]
+        metadata["responses_store"] = store
     metadata["launch"].update(command=list(ENGINE_ENTRYPOINT), runner="v1")
     metadata["generation"] = STARTUP_GENERATION
     cache_volume, = [volume for volume in template["spec"]["volumes"] if volume["name"] == "cache"]

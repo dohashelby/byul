@@ -106,6 +106,44 @@ OPTIONAL = (('link', execution_link.TARGETS), ('attempt', attempt.TARGETS), ('tr
             ('baseline_graph', baseline_graph.TARGETS), ('attention_metadata', attention_metadata.TARGETS),
             ('sampling_limits', sampling_limits.TARGETS), ('v1_kernel_graph', v1_kernel_graph.TARGETS))
 OPTIONAL_MODULES = frozenset(name for _, targets in OPTIONAL for name in targets)
+# Per-version target table of the V2 runner consumption observer (CLAUDE.md section 1: version data, not a pin).
+# The observer is selected only for runner bytes that match one of its own reviewed pins. A row here declares
+# installed runner bytes that are reviewed NOT to be its observation target, and the runner selection under
+# which that holds; it never adds a pin and never wraps anything. Without a matching row (any other bytes),
+# or when the row's runner selection does not hold in this process (the V2 path may run), the install is
+# still refused with ENGINE_CALLBACK_INSTALL_UNAVAILABLE as before.
+#   0.30.0 (174c93db..., 103,052 bytes): both wrapped functions differ from the 0.31.0 pin (add_requests passes
+#   prompt_len to Sampler.add_request; sample applies the grammar bitmask without the logits.shape[0] guard),
+#   so no pin is added. gpu_worker builds the V2 runner only when vllm_config.use_v2_model_runner, which follows
+#   VLLM_USE_V2_MODEL_RUNNER when set (envs.maybe_convert_bool: '0' -> False); the stock target sets '0' and the
+#   requalify-e2a7f4b60bf7 0.30.0 records carry no V2 consumption row (V1 rows only).
+#   Review: docs/dev-1/campaign030-lifecycle-v2-review.json, consumption_v2.
+CONSUMPTION_V2_NOT_TARGETS = {consumption_v2.RUNNER: {
+    '174c93db921c23cf0396eee4764be25b2bd2d4b6a06e9fa41ce3598b884ce8ce': {
+        'version': '0.30.0', 'size': 103052, 'runner_env': ('VLLM_USE_V2_MODEL_RUNNER', '0'),
+        'review': 'docs/dev-1/campaign030-lifecycle-v2-review.json#consumption_v2'}}}
+
+
+def consumption_v2_not_target(module, sources):
+    """True only when the runner bytes match none of the observer's reviewed pins, match a declared
+    not-target row exactly, and that row's runner selection (V1 runner) holds in this process.
+
+    Read-only: reads the module file bytes and the process environment; changes nothing."""
+    name = vars(module).get('__name__')
+    rows = CONSUMPTION_V2_NOT_TARGETS.get(name)
+    if not rows:
+        return False
+    try:
+        cache.source_pin(module, sources)
+        return False  # A reviewed pin: the observer wraps it as before.
+    except Exception:
+        pass
+    try:
+        row = rows[cache.source_pin(module, {name: tuple(rows)})]
+    except Exception:
+        return False
+    key, value = row['runner_env']
+    return os.environ.get(key) == value
 # Local profiler segments stage only modules the engine actually loads.
 for _name in profiler_local.SPECS:
     MODULES.setdefault(_name, ())
@@ -575,6 +613,10 @@ class EngineCallbacks:
         선택 관측에 속하지 않는 지점(예: multiproc 모듈의 분산 관측 지점)은 그 모듈의 기본 관측기가 그대로 감싼다.
         """
         plan = []
+        v2_observer = getattr(self, 'consumption_v2', None)
+        # The V2 runner observer is not selected for runner bytes declared not its target (V1 runner selected).
+        v2_unselected = (v2_observer is not None and name in consumption_v2.TARGETS
+                         and consumption_v2_not_target(module, v2_observer.sources))
         for point in MODULES[name]:
             chosen = None; optional = False
             for attribute, targets in OPTIONAL:
@@ -586,7 +628,7 @@ class EngineCallbacks:
                 chosen = self.cache
             elif chosen is None and not optional and name in distributed.TARGETS and point in distributed.TARGETS[name]:
                 chosen = self._default_observer(name)
-            if chosen is not None:
+            if chosen is not None and not (v2_unselected and chosen is v2_observer):
                 plan.append((chosen, point))
         try:
             changes = [((module.InputProcessor, 'assign_request_id', None), observer.wrap_assignment(module))

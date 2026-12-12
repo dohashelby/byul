@@ -567,6 +567,7 @@ def run(*, store, plan_id, pack, target, prepared, manifest, output, entered_by,
             'source_unchanged': True, 'exact_refs_restored': True, 'issues': issues,
             'verdicts': result.verdicts.model_dump(mode='json'),
             'security_failure_tags': [tag.value for tag in result.security_failure_tags],
+            'security_reason_tags': [tag.value for tag in result.security_reason_tags],
             'report': report.ref().model_dump(mode='json')}
         if attachment is None: summary['safe_facts'] = record
         _write(out / 'summary.json', summary); stages['summary_stored'] = True

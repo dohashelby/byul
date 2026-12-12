@@ -53,6 +53,7 @@ def _project_side(store, report, plan, row, side, env_ref, expected):
     _require(published.execution_status == evd.execution.status and published.data_origin == evd.data_origin
              and published.verification_level == res.verification_level
              and published.security_failure_tags == res.security_failure_tags
+             and published.security_reason_tags == res.security_reason_tags
              and all(getattr(published, axis) == getattr(res.verdicts, axis)
                      for axis in ("security", "functional", "performance")), f"report_side_values:{label}")
     _require(expected["selected"] is True and expected["EVD"] == _ref(evd.ref())
@@ -69,6 +70,7 @@ def _project_side(store, report, plan, row, side, env_ref, expected):
         "result_origin": res.data_origin.value,
         "verdicts": res.verdicts.model_dump(mode="json"),
         "security_failure_tags": res.security_failure_tags,
+        "security_reason_tags": res.security_reason_tags,
         "result_ref": _ref(res.ref()),
         "evidence_ref": _ref(evd.ref()),
     }

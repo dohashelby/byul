@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { mockApi, renderAt } from "./helpers";
-import { FullReport, markText, primaryFailureReason } from "../src/pages/ReportView";
+import { FullReport, markText, primaryFailureReason, primaryPassReason } from "../src/pages/ReportView";
 import type { ReportCheck, ReportView } from "../src/api/types";
 
 const side = (security: string) => ({ result_id: "RES-01M598RQXY78K2P5F8YDVJB902", result_revision: 1, security, functional: "PASS", performance: "UNKNOWN", verification_level: "EXAMPLE", reasons: [] as string[] });
@@ -43,7 +43,7 @@ const report: ReportView = {
   counts: { selected: 3, fail: 2, unknown: 1, pass: 0, not_applicable: 0, manual_required: 1, not_selected: 0, regressed: 1 },
   incomplete_areas: ["OBS"],
   focus: { regressed: ["REQ-01"], fail: ["REQ-02"], unknown: ["REQ-03"] },
-  failures: { confirmed: ["REQ-01", "REQ-02"], unverified: [], unverified_by_reason: {} },
+  failures: { confirmed: ["REQ-01", "REQ-02"], unverified: [], unverified_by_reason: {}, pass_with_reasons: {}, violations_below_high: [] },
   verdict_version: null,
   by_area: [{ name: "REQ", security: "FAIL", inventory_complete: true }],
   by_purpose: [{ name: "요청·대상 접근 권한", security: "FAIL", inventory_complete: true }],
@@ -294,7 +294,7 @@ describe("검증 보고서 화면", () => {
     security_verdict_version: "binary-v1",
     counts: { selected: 4, fail: 3, unknown: 0, pass: 1, not_applicable: 0, manual_required: 0, not_selected: 0, regressed: 1 },
     focus: { regressed: ["REQ-01"], fail: ["REQ-02"], unknown: [] },
-    failures: { confirmed: ["REQ-01", "REQ-02"], unverified: ["REQ-03"], unverified_by_reason: { INSUFFICIENT_EVIDENCE: ["REQ-03"] } },
+    failures: { confirmed: ["REQ-01", "REQ-02"], unverified: ["REQ-03"], unverified_by_reason: { INSUFFICIENT_EVIDENCE: ["REQ-03"] }, pass_with_reasons: {}, violations_below_high: [] },
     manual_required: [],
     checks: [
       check("REQ-01", { headline: "FAIL", baseline: v2Side("PASS"), candidate: v2Side("FAIL", ["CONFIRMED_VIOLATION"]),
@@ -353,6 +353,50 @@ describe("검증 보고서 화면", () => {
     const details = drawer.getByText("상세 근거").closest("details")!;
     expect(details.textContent).toContain("보안 비교");
     expect(details.textContent).not.toContain("기능 비교");
+  });
+
+  // binary-v3(2026-12-09 결정): 영향도 HIGH 위반 확인만 FAIL이고, PASS에도 사유 태그가 남는다.
+  type Tags = NonNullable<ReportCheck["candidate"]>["security_failure_tags"];
+  const v3Side = (security: string, failure: Tags = [], reasons: Tags = []) =>
+    ({ ...side(security), security_failure_tags: failure, security_reason_tags: reasons });
+  const v3Report: ReportView = {
+    ...v2Report,
+    verdict_version: "binary-v3",
+    counts: { selected: 4, fail: 1, unknown: 0, pass: 3, not_applicable: 0, manual_required: 0, not_selected: 0, regressed: 1 },
+    focus: { regressed: ["REQ-01"], fail: [], unknown: [] },
+    failures: { confirmed: ["REQ-01"], unverified: [], unverified_by_reason: {},
+      pass_with_reasons: { CONFIRMED_VIOLATION: ["REQ-02"], INSUFFICIENT_EVIDENCE: ["REQ-03"] }, violations_below_high: ["REQ-02"] },
+    checks: [
+      check("REQ-01", { headline: "FAIL", baseline: v3Side("PASS"),
+        candidate: v3Side("FAIL", ["CONFIRMED_VIOLATION"], ["CONFIRMED_VIOLATION"]), comparison: "REGRESSED", functional_comparison: null }),
+      check("REQ-02", { headline: "PASS", baseline: v3Side("PASS"), candidate: v3Side("PASS", [], ["CONFIRMED_VIOLATION"]),
+        comparison: "NO_CHANGE", comparison_reasons: ["CANDIDATE_VIOLATION_BELOW_HIGH"], functional_comparison: null }),
+      check("REQ-03", { headline: "PASS", baseline: v3Side("PASS"), candidate: v3Side("PASS", [], ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]),
+        comparison: "NO_CHANGE", comparison_reasons: ["CANDIDATE_PASS_UNVERIFIED"], functional_comparison: null }),
+      check("REQ-04", { headline: "PASS", baseline: v3Side("PASS"), candidate: v3Side("PASS"), functional_comparison: null }),
+    ],
+  };
+
+  it("binary-v3 PASS 사유는 사유 태그의 대표 사유이고, 태그 없는 PASS는 사유가 없다", () => {
+    expect(primaryPassReason(v3Side("PASS", [], ["NOT_RUN", "INSUFFICIENT_EVIDENCE"]))).toBe("INSUFFICIENT_EVIDENCE");
+    expect(primaryPassReason(v3Side("PASS", [], ["CONFIRMED_VIOLATION"]))).toBe("CONFIRMED_VIOLATION");
+    expect(primaryPassReason(v3Side("PASS"))).toBeNull();
+    expect(primaryPassReason(v3Side("FAIL", ["CONFIRMED_VIOLATION"], ["CONFIRMED_VIOLATION"]))).toBeNull();
+  });
+
+  it("binary-v3 보고서는 PASS 사유 수와 위반 확인(FAIL 아님) 수를 보인다", () => {
+    mockApi({});
+    const { container } = renderAt("/update/results", "/update/results", <FullReport report={v3Report} rawChecks={null} selected={null} onSelect={() => {}} />);
+    expect(container.textContent).toContain("PASS 중 사유 있음 2건 · 위반 확인(FAIL 아님) 1건");
+    expect(container.textContent).not.toContain("PASS 미입증 대표 사유");
+    expect(container.textContent).not.toContain("기능 충족");
+  });
+
+  it("binary-v3 상세는 PASS 사유 배지와 비교 정보 코드를 보인다", () => {
+    mockApi({});
+    const { container } = renderAt("/update/results", "/update/results", <FullReport report={v3Report} rawChecks={null} selected="REQ-02" onSelect={() => {}} />);
+    expect(container.textContent).toContain("위반 확인(FAIL 아님)");
+    expect(container.textContent).toContain("후보에서 영향도 HIGH 아래 위반 확인(FAIL 아님)");
   });
 
   it("이전(v1) 보고서 상세는 기능 비교를 그대로 보인다", () => {

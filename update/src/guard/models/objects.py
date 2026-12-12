@@ -567,7 +567,12 @@ class Result(GuardObject):
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
     # binary-v2 (2026-12-04): the security verdict is the only verdict and is PASS or FAIL;
     # functional and performance are not judged. Omitted when None so older hashes hold.
-    verdict_version: Literal["binary-v2"] | None = None
+    # binary-v3 (2026-12-09): FAIL only for a confirmed violation of a HIGH-impact check.
+    verdict_version: Literal["binary-v2", "binary-v3"] | None = None
+    # binary-v3 only: every reason tag of the strict judgment, on PASS and FAIL alike, and the
+    # pack impact of the check. Omitted when empty so earlier hashes hold.
+    security_reason_tags: list[SecurityFailureTag] = Field(default_factory=list)
+    security_impact: Literal["HIGH", "MEDIUM", "LOW"] | None = None
 
     @model_validator(mode="after")
     def _security_verdict_contract(self) -> "Result":
@@ -580,6 +585,23 @@ class Result(GuardObject):
                 raise ValueError("binary-v2 verdicts keep security verdict version binary-v1")
             if self.verdicts.functional is not None or self.verdicts.performance is not None:
                 raise ValueError("binary-v2 judges only the security axis")
+        reason_tags = self.security_reason_tags
+        if self.verdict_version != "binary-v3":
+            if reason_tags or self.security_impact is not None:
+                raise ValueError("security reason tags and impact belong only to binary-v3")
+        else:
+            if len(set(reason_tags)) != len(reason_tags):
+                raise ValueError("security reason tags must be unique")
+            if self.verdicts.security == Verdict.FAIL and (
+                    self.security_impact != "HIGH"
+                    or SecurityFailureTag.CONFIRMED_VIOLATION not in reason_tags
+                    or sorted(tags) != sorted(reason_tags)):
+                raise ValueError("binary-v3 FAIL needs a confirmed violation of a HIGH-impact check")
+            if self.verdicts.security == Verdict.PASS:
+                if self.security_impact == "HIGH" and SecurityFailureTag.CONFIRMED_VIOLATION in reason_tags:
+                    raise ValueError("binary-v3 PASS cannot hide a confirmed HIGH-impact violation")
+                if tags:
+                    raise ValueError("binary-v3 PASS keeps its tags only as security reason tags")
         if self.security_verdict_version is None:
             if tags:
                 raise ValueError("security failure tags require a verdict version")
@@ -592,9 +614,12 @@ class Result(GuardObject):
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
-        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version", "verdict_version"))
+        data = _drop_none(handler(self), ("as_of", "evaluation_mode", "security_verdict_version", "verdict_version",
+                                          "security_impact"))
         if not self.security_failure_tags:
             data.pop("security_failure_tags", None)
+        if not self.security_reason_tags:
+            data.pop("security_reason_tags", None)
         return data
 
 
@@ -628,6 +653,10 @@ class SideResult(Strict):
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)
     # binary-v2 reports: Korean reason of a security FAIL, derived only from its tags.
     failure_reason: FailureReason | None = None
+    # binary-v3 reports: every reason tag of the side (PASS and FAIL) and, for a PASS with
+    # reason tags, its Korean reason derived only from those tags. Omitted when empty.
+    security_reason_tags: list[SecurityFailureTag] = Field(default_factory=list)
+    pass_reason: FailureReason | None = None
 
     @model_validator(mode="after")
     def _security_failure_tag_contract(self) -> "SideResult":
@@ -636,14 +665,21 @@ class SideResult(Strict):
             raise ValueError("security failure tags must be unique and apply to security FAIL")
         if self.failure_reason is not None and self.security != Verdict.FAIL:
             raise ValueError("a failure reason applies only to a security FAIL")
+        reason_tags = self.security_reason_tags
+        if len(set(reason_tags)) != len(reason_tags):
+            raise ValueError("security reason tags must be unique")
+        if self.pass_reason is not None and (self.security != Verdict.PASS or not reason_tags):
+            raise ValueError("a pass reason applies only to a security PASS with reason tags")
         return self
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
         data = _drop_none(handler(self), ("reasons", "evidence_ref", "execution_status", "data_origin",
-                                          "failure_reason"))
+                                          "failure_reason", "pass_reason"))
         if not self.security_failure_tags:
             data.pop("security_failure_tags", None)
+        if not self.security_reason_tags:
+            data.pop("security_reason_tags", None)
         return data
 
 
@@ -767,19 +803,27 @@ class Report(GuardObject):
     as_of: datetime | None = None
     diagnostic_artifacts: list[Artifact] | None = None
     security_verdict_version: Literal["binary-v1"] | None = None
-    verdict_version: Literal["binary-v2"] | None = None
+    verdict_version: Literal["binary-v2", "binary-v3"] | None = None
+    # binary-v3 only (2026-12-09): area -> reason tag -> number of checks (candidate or single side),
+    # and the checks whose confirmed violation is shown as PASS because their impact is below HIGH.
+    reason_counts: dict[str, dict[SecurityFailureTag, int]] | None = None
+    confirmed_violation_not_failed: list[str] | None = None
 
     @model_validator(mode="after")
     def _verdict_version_contract(self) -> "Report":
         if self.verdict_version is not None and self.security_verdict_version != "binary-v1":
             raise ValueError("binary-v2 reports keep security verdict version binary-v1")
+        if self.verdict_version != "binary-v3" and (
+                self.reason_counts is not None or self.confirmed_violation_not_failed is not None):
+            raise ValueError("reason counts belong only to binary-v3 reports")
         return self
 
     @model_serializer(mode="wrap")
     def _ser(self, handler):
         return _drop_none(handler(self), ("evidence_counts", "change_summary", "carry_counts",
                                           "execution_attempt_id", "as_of", "diagnostic_artifacts",
-                                          "security_verdict_version", "verdict_version"))
+                                          "security_verdict_version", "verdict_version",
+                                          "reason_counts", "confirmed_violation_not_failed"))
 
 
 OBJECT_CLASSES: dict[str, type[GuardObject]] = {

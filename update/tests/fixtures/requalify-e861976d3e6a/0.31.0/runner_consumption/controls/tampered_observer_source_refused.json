@@ -1,0 +1,32 @@
+{
+ "case": "tampered_observer_source_refused",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "clean_copy_loads": true,
+  "current_registered": true,
+  "module_pin": "not_applicable",
+  "pin_check": {
+   "clean_meets_pin": true,
+   "file": "guard_engine_callbacks/vllm_consumption_callback.py",
+   "pin_available": true,
+   "pinned_bytes": null,
+   "pinned_sha256": "baa49fa29bde67f1a85c65cb2a5c077bbc5ae763b667aa37bbee8f861aa4eadd",
+   "refusing_check": "sha256"
+  },
+  "producer_changed": true,
+  "refusal": "ENGINE_CALLBACK_PREPARED_INVALID",
+  "refusal_is_pin_check": true,
+  "refusal_type": "ValueError",
+  "registration_rows": "synthetic_control_rows_not_written",
+  "tampered_copy_refused": true,
+  "tampered_unregistered": true
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "runner_consumption",
+ "schema": "byul-requalify-case/1"
+}

@@ -59,9 +59,11 @@ def test_one_boot_campaign_scope_is_45_checks_and_43_on_a_single_gpu():
     assert set(campaign.campaign_checks(pack)) - set(checks) == campaign.SINGLE_GPU_EXCLUDED
     values, _ = campaign.enterprise_policy_values(pack, checks)
     assert values["REQ-06"]["stored_origins"] == ["direct"]
-    # The fictional VE-NURI test enterprise (2026-12-02) approves exactly its running and candidate images.
-    assert campaign.ENTERPRISE_DECISIONS[-1].name == "mvp-enterprise-policy-20261204b.json"
-    assert [d.rsplit(":", 1)[1][:8] for d in values["SUP-04"]["approved_image_digests"]] == ["5f5e5352", "a4a4c043"]
+    # The fictional VE-NURI test enterprise (2026-12-02) approves exactly its running and candidate images,
+    # and since 2026-12-11 also the pinned 0.32.0 and 0.33.0 release images (the non-MVP pair run).
+    assert campaign.ENTERPRISE_DECISIONS[-1].name == "mvp-enterprise-policy-20261211.json"
+    assert [d.rsplit(":", 1)[1][:8] for d in values["SUP-04"]["approved_image_digests"]] == [
+        "5f5e5352", "a4a4c043", "6ee13335", "91ee972a"]
 
 
 def test_all_selected_campaign_census(tmp_path, monkeypatch, sources):  # noqa: F811

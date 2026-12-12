@@ -14,9 +14,10 @@ from guard.core.compare import (
     comparison_differences,
     proven,
     security_comparison_v2,
+    security_comparison_v3,
     security_comparison_verdict,
 )
-from guard.core.judge import VERDICT_V2, judge_evidence, pass_gate, verdict_mode_of
+from guard.core.judge import VERDICT_V2, VERDICT_V3, judge_evidence, pass_gate, verdict_mode_of
 from guard.core.select import check_policy_value
 from guard.input_matrix_policy import PROFILE as INPUT_MATRIX_PROFILE, planned as planned_input_matrix
 from guard.judges.rule_table import RuleTableJudge
@@ -28,6 +29,8 @@ from guard.validation_evidence import report_plan_ref
 
 CHECKS = ("REQ-01", "REQ-03", "PLT-01", "PLT-04", "REQ-09")
 SIDES = ("baseline", "candidate")
+# binary-v3 approval looks only at the version being approved (2026-12-09 additional answer).
+APPROVED_SIDE = "candidate"
 AXES = ("security", "functional", "performance")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _IMAGE = re.compile(r".+@sha256:[0-9a-f]{64}")
@@ -119,9 +122,20 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
     prevents trial acceptance, even where an independently established FAIL is
     correctly retained. Profile diagnostics retain NOT_COMPARABLE and can have
     a valid evidence contract, but never count as accepted image-update trials.
+    binary-v3 reports (2026-12-09 user answer (b) and additional answer) follow the
+    candidate verdict: a candidate FAIL blocks acceptance, a baseline-only FAIL is
+    listed in ``baseline_failures`` with its comparison (FIXED) without blocking;
+    PASS-gate/collection incompleteness is reported in ``evidence_notes`` and PASS
+    reason tags in ``pass_with_reason_tags`` without blocking. Contract, cleanup,
+    abort, PLAN and comparability problems still block.
+    Earlier verdict versions keep the evidence-completeness rule above.
     No input object or policy value is changed.
     """
     contract_problems, incomplete, comparison_problems = [], [], []
+    # binary-v3 only (2026-12-09 user answer (b)): approval follows the candidate verdict. A candidate
+    # FAIL (always a HIGH confirmed violation) blocks; PASS-gate/coverage incompleteness stays visible as notes.
+    v3 = False
+    verdict_failures, pass_with_reason_tags, evidence_notes, baseline_failures = [], [], [], []
     checks, refs, identities = {}, {}, {}
     kind = None
     official = report.get("official") if isinstance(report, dict) else None
@@ -155,7 +169,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             raise ValueError("report JSON differs from its sealed stored RPT")
         if saved.mode.value != "update":
             raise ValueError("an update RPT is required")
-        v2 = saved.verdict_version == VERDICT_V2
+        v3 = saved.verdict_version == VERDICT_V3
+        v2 = saved.verdict_version == VERDICT_V2 or v3  # security axis only
         # Product-owned sandbox teardown can fail after COMPLETED EVD was
         # committed. It deliberately preserves those EVD/FAIL and records the
         # lifecycle failure on RPT instead; read-only replay must not erase it.
@@ -368,6 +383,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 expected = {axis: str(raw.verdicts.get(axis, "UNKNOWN")) for axis in AXES}
                 expected = {axis: "UNKNOWN" if value == "PASS" and blocks else value for axis, value in expected.items()}
                 expected_tags = []
+                expected_reason_tags = []
+                expected_impact = None
                 if saved.security_verdict_version is not None:
                     current = judge_evidence(
                         check, evd, policy, saved.as_of or result.as_of or saved.created_at,
@@ -375,6 +392,8 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     )
                     expected["security"] = current.verdicts.security.value
                     expected_tags = current.security_failure_tags
+                    expected_reason_tags = current.security_reason_tags
+                    expected_impact = current.security_impact
                     if v2:
                         # binary-v2 judges only the security axis.
                         expected = current.verdicts.model_dump(mode="json")
@@ -392,14 +411,19 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                                      "challenge_steps": list(check.challenge_steps)}
                 if result.security_failure_tags:
                     checks[cid][side]["security_failure_tags"] = [tag.value for tag in result.security_failure_tags]
+                if result.security_reason_tags:
+                    checks[cid][side]["security_reason_tags"] = [tag.value for tag in result.security_reason_tags]
                 if (actual != expected or result.security_verdict_version != saved.security_verdict_version
                         or result.verdict_version != saved.verdict_version
-                        or result.security_failure_tags != expected_tags):
+                        or result.security_failure_tags != expected_tags
+                        or result.security_reason_tags != expected_reason_tags
+                        or result.security_impact != expected_impact):
                     contract_problems.append(f"{cid}/{side}: saved RES differs from the fixed rules and PASS gate")
                 if (shown is None or shown.result != result.ref()
                         or any(str(getattr(shown, axis)) != actual[axis] for axis in AXES if axis in actual)
                         or (v2 and (shown.functional is not None or shown.performance is not None))
                         or shown.security_failure_tags != result.security_failure_tags
+                        or shown.security_reason_tags != result.security_reason_tags
                         or shown.verification_level != result.verification_level):
                     contract_problems.append(f"{cid}/{side}: report differs from the original RES/ref")
                 expected_level = weakest_origin([evd.data_origin, *[condition.origin for condition in item.conditions]])
@@ -407,11 +431,28 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                     contract_problems.append(f"{cid}/{side}: RES verification level differs from original evidence/conditions")
                 if result.data_origin != weakest_origin([evd.data_origin, policy.data_origin, plan.data_origin]):
                     contract_problems.append(f"{cid}/{side}: RES origin differs from original inputs")
+                # binary-v3 (2026-12-09 user answer (b)): evidence incompleteness is kept as
+                # informational notes and reason tags, never as an acceptance blocker.
+                gate_notes = incomplete if not v3 else evidence_notes
                 if blocks:
-                    incomplete.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
+                    gate_notes.append(f"{cid}/{side}: incomplete normal control/challenges/observations: {blocks}")
                 if coverage_blocks:
-                    incomplete.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
-                if v2:
+                    gate_notes.append(f"{cid}/{side}: incomplete collection coverage: {coverage_blocks}")
+                if v3:
+                    # Every binary-v3 FAIL is a HIGH confirmed violation (the validator rejects any
+                    # other). 2026-12-09 additional answer: approval looks only at the version being
+                    # approved (the candidate side; a single run would be its only side). A
+                    # baseline-only FAIL does not block and is reported with its comparison (FIXED).
+                    if result.verdicts.security == Verdict.FAIL:
+                        if side == APPROVED_SIDE:
+                            verdict_failures.append(
+                                f"{cid}/{side}: binary-v3 FAIL (HIGH confirmed violation) blocks approval")
+                    elif result.security_reason_tags:
+                        pass_with_reason_tags.append({
+                            "check_id": cid, "side": side,
+                            "security_reason_tags": [tag.value for tag in result.security_reason_tags],
+                        })
+                elif v2:
                     # An unproven FAIL (no CONFIRMED_VIOLATION) is never accepted.
                     if not proven(result.verdicts.security, result.security_failure_tags):
                         incomplete.append(f"{cid}/{side}: security PASS or a confirmed violation is required")
@@ -421,7 +462,23 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
             base, cand = (evd_by_pair[cid, side] for side in SIDES)
             differences = comparison_differences(base.comparability, cand.comparability)
             expected_reasons = differences
-            if v2:
+            if v3:
+                expected_comparison, expected_reasons = security_comparison_v3(
+                    side_results["baseline"].verdicts.security, side_results["baseline"].security_reason_tags,
+                    base.comparability,
+                    side_results["candidate"].verdicts.security, side_results["candidate"].security_reason_tags,
+                    cand.comparability,
+                )
+                if row.comparison != expected_comparison or row.functional_comparison is not None:
+                    contract_problems.append(f"{cid}: report comparison differs from the binary-v3 comparison rules")
+                if side_results["baseline"].verdicts.security == Verdict.FAIL:
+                    # Informational only: the baseline is not the version being approved.
+                    baseline_failures.append({
+                        "check_id": cid, "side": "baseline",
+                        "candidate_security": str(side_results[APPROVED_SIDE].verdicts.security),
+                        "comparison": str(expected_comparison),
+                    })
+            elif v2:
                 expected_comparison, expected_reasons = security_comparison_v2(
                     side_results["baseline"].verdicts.security, side_results["baseline"].security_failure_tags,
                     base.comparability,
@@ -448,19 +505,49 @@ def assess_update(report: dict, objects: list[dict], pack, *, diagnostic: bool =
                 comparison_problems.append(f"{cid}: NOT_COMPARABLE execution conditions: {differences}")
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         contract_problems.append(f"saved update contract invalid: {exc}")
-    problems = [*contract_problems, *incomplete, *comparison_problems]
+    problems = [*contract_problems, *incomplete, *verdict_failures, *comparison_problems]
     if diagnostic:
         problems.append("profile diagnostic only; this is not an accepted image-update trial")
+    common_limitations = [
+        "This audits original saved evidence; it does not execute an engine or authenticate source claims.",
+        "The caller must independently verify stored pack/artifact bytes and actual target identity.",
+        "MEASURED/COMPLETED and process exit 0 alone never establish trial acceptance.",
+    ]
+    if not v3:
+        return {"schema": "guard-update-acceptance/2", "accepted": not problems, "diagnostic": diagnostic,
+                "evidence_contract_valid": not contract_problems,
+                "comparison_kind": kind, "version_upgrade_verified": not problems and kind == "version-upgrade",
+                "checks": checks, "identities": identities, "refs": refs,
+                "official": official, "policy_status": policy_status, "pack_review_status": review_status,
+                "problems": problems, "limitations": [
+                    *common_limitations,
+                    "Acceptance requires concrete security/function results; performance is not accepted here.",
+                    "Declared GPU conditions are not observed device identities.",
+                    "Accepted evidence can contain FAIL/STILL_FAILING; acceptance is not a release approval.",
+                ]}
+    # binary-v3 (2026-12-09 user answer (b)): same schema and fields plus informational lists.
     return {"schema": "guard-update-acceptance/2", "accepted": not problems, "diagnostic": diagnostic,
+            "acceptance_basis": "binary-v3-verdict",
             "evidence_contract_valid": not contract_problems,
             "comparison_kind": kind, "version_upgrade_verified": not problems and kind == "version-upgrade",
             "checks": checks, "identities": identities, "refs": refs,
             "official": official, "policy_status": policy_status, "pack_review_status": review_status,
-            "problems": problems, "limitations": [
-                "This audits original saved evidence; it does not execute an engine or authenticate source claims.",
-                "The caller must independently verify stored pack/artifact bytes and actual target identity.",
-                "MEASURED/COMPLETED and process exit 0 alone never establish trial acceptance.",
-                "Acceptance requires concrete security/function results; performance is not accepted here.",
+            "problems": problems,
+            "verdict_failures": verdict_failures,
+            "baseline_failures": baseline_failures,
+            "pass_with_reason_tags": pass_with_reason_tags,
+            "evidence_notes": evidence_notes,
+            "limitations": [
+                *common_limitations,
+                "binary-v3 acceptance follows the candidate verdict: a candidate FAIL (always a HIGH-impact "
+                "confirmed violation) blocks it; a baseline-only FAIL does not block and is listed in "
+                "baseline_failures with its comparison (FIXED when the candidate PASSes); contract, cleanup, "
+                "abort, PLAN and comparability problems still block; performance is not accepted here.",
+                "PASS with reason tags (pass_with_reason_tags) means no violation was observed, not that "
+                "the check was proven; incomplete PASS-gate/collection coverage is listed in evidence_notes "
+                "and does not block acceptance.",
+                "MEDIUM/LOW confirmed violations are PASS with a CONFIRMED_VIOLATION reason tag and are "
+                "listed in pass_with_reason_tags.",
                 "Declared GPU conditions are not observed device identities.",
-                "Accepted evidence can contain FAIL/STILL_FAILING; acceptance is not a release approval.",
+                "Accepted evidence is not a release approval.",
             ]}

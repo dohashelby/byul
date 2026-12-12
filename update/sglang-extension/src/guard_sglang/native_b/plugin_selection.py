@@ -10,7 +10,7 @@ from . import parser_support, parser_support_probe
 
 
 def plugin_selection_evidence_inputs(envelope, *, preparation, case='normal_start', exit_bundle=None,
-        collection_kind='cli_support'):
+        collection_kind='cli_support', approval=None, installed=None):
     if type(collection_kind) is not str or collection_kind not in ('cli_support','source_actor'):
         raise ValueError('SGLANG_PLUGIN_COLLECTION_KIND_UNVERIFIED')
     if collection_kind=='source_actor' and case!='normal_start':
@@ -64,6 +64,15 @@ def plugin_selection_evidence_inputs(envelope, *, preparation, case='normal_star
         'selected_group_call_count':len(observations),'record_authenticated':False,'whole_scope_complete':False}
     sessions=[{'kind':'actual_source_plugin_selection','version':preparation['version'],**scope,
         'context':deepcopy(context),'raw_sha256':supported['original_sha256'],'facts':observations}]
+    if (approval is None)!=(installed is None):
+        raise ValueError('SGLANG_PLUGIN_POLICY_SELECTION_INPUT_UNVERIFIED')
+    if approval is not None:
+        from .plugin_policy import review_plugin_supply
+        policy_review=review_plugin_supply(version=preparation['version'],scope=scope,
+            selection_review=review,installed_review=installed,approval=approval)
+        missing.update(policy_review['missing']);review['missing']=sorted(missing)
+        review['policy_review']=policy_review
+        sessions.append({'step':'plugin-supply-policy-review','review':policy_review})
     return {'review':review,'observations':{
         'supply_boot_sessions':{'value':sessions,'collected':True},
         'supply_boot_native_consumption':{'value':observations if observations else None,'collected':bool(observations)},

@@ -7,7 +7,7 @@ an authorized writer, enforcement, native consumption or device completion.
 from copy import deepcopy
 import hashlib,hmac,types
 from guard.models import DataOrigin,canonical_json,sha256_hex
-from . import artifacts,cache_lineage,live,supply,startup_inputs
+from . import artifacts,cache_lineage,cache_policy,live,supply,startup_inputs
 from .config_replay import _original,MAX_ENVELOPE
 from .config_executor import ConfigUseReplayExecutor
 
@@ -35,7 +35,7 @@ def _paths(config):
 
 
 def review_cache_artifact_correspondence(capture,receipt,*,artifact_config,artifact_envelope,private_key_raw,
-        environment_ref,target_sha256,capture_attempt_sha256):
+        environment_ref,target_sha256,capture_attempt_sha256,cache_policy_value=None):
     supply.validate_supply_receipt(receipt)
     if (type(capture) is not dict or receipt['slot']!='sup07' or capture.get('receipt_sha256')!=sha256_hex(canonical_json(receipt))
             or capture.get('projection',{}).get('session')!=receipt['session']):
@@ -84,20 +84,33 @@ def review_cache_artifact_correspondence(capture,receipt,*,artifact_config,artif
     if not rows:missing.add('cache_source_loader_file_lineage_unobserved')
     missing.update({'cache_content_at_original_loader_read_not_measured','independent_cache_approval_and_writer_policy_effect',
         'actual_cache_key_and_atomic_publication_writer','whole_cache_scope'})
+    generation=cache_policy.engine_generation(version=receipt['version'],environment_ref=environment_ref,
+        target_sha256=target_sha256,binding_sha256=capture['binding_sha256'])
+    policy_review=cache_policy.review_cache_policy(policy=cache_policy_value,version=receipt['version'],
+        engine_generation=generation,lineages=native['lineages'],
+        operation_returns=native['operation_returns'],correspondences=rows)
+    missing.update(policy_review['missing'])
     observations=deepcopy(native['observations'])
-    if rows:
+    if rows or cache_policy_value is not None:
         previous=observations['supply_boot_sessions']['value'] if observations['supply_boot_sessions']['collected'] else []
-        observations['supply_boot_sessions']={'value':[*(previous or []),{'step':'cache-post-load-file-hash-sample','correspondences':rows}],
+        observations['supply_boot_sessions']={'value':[*(previous or []),
+            *([{'step':'cache-post-load-file-hash-sample','correspondences':rows}] if rows else []),
+            *([{'step':'cache-policy-review','review':policy_review}] if cache_policy_value is not None else [])],
             'collected':True}
     observations['supply_boot_missing']['value']=sorted(set(observations['supply_boot_missing']['value'])|missing)
     return {'schema':'guard-sglang-cache-artifact-correspondence/1','version':receipt['version'],
-        'native_analysis':native,'artifact_analysis':sample,'correspondences':rows,'observations':observations,
+        'engine_generation':generation,'source_pins':deepcopy(native['source_pins']),
+        'same_process_generation':native['same_process_generation'],
+        'process_generations':deepcopy(native['process_generations']),
+        'native_analysis':native,'artifact_analysis':sample,
+        'correspondences':rows,'cache_policy_review':policy_review,'observations':observations,
         'private_key_material_in_result_or_artifacts':False,'cache_policy_enforcement_verified':False,'whole_check_verified':False}
 
 
 def replay_cache_artifact_originals(*,receipt_raw,receipt_sha256,envelope_raw,envelope_sha256,artifact_config_raw,
         artifact_config_sha256,artifact_envelope_raw,artifact_envelope_sha256,private_key_raw,reader_template,
-        asset_inventory_template,environment_ref,target_sha256,binding_sha256,capture_attempt_sha256):
+        asset_inventory_template,environment_ref,target_sha256,binding_sha256,capture_attempt_sha256,
+        cache_policy_raw=None,cache_policy_sha256=None,selected_policy_sha256=None,normal_launch_plan_sha256=None):
     receipt=_original(receipt_raw,receipt_sha256,262144);supply.validate_supply_receipt(receipt)
     if receipt['slot']!='sup07':raise ValueError('SGLANG_CACHE_ARTIFACT_SLOT_UNVERIFIED')
     envelope=_original(envelope_raw,envelope_sha256,MAX_ENVELOPE)
@@ -112,18 +125,27 @@ def replay_cache_artifact_originals(*,receipt_raw,receipt_sha256,envelope_raw,en
     selected={'version':receipt['version'],'environment_sha256':environment_ref['sha256'],'target_sha256':target_sha256,
         'binding_sha256':binding_sha256,'attempt_sha256':capture_attempt_sha256,'input_kind':'EXAMPLE'}
     if any(config[k]!=v for k,v in selected.items()):raise ValueError('SGLANG_CACHE_ARTIFACT_SCOPE_UNVERIFIED')
+    if (cache_policy_raw is None)!=(cache_policy_sha256 is None) or (
+            cache_policy_raw is None)!=(selected_policy_sha256 is None) or (
+            cache_policy_raw is None)!=(normal_launch_plan_sha256 is None):
+        raise ValueError('SGLANG_CACHE_POLICY_INPUT_UNVERIFIED')
+    policy_scope={'environment_sha256':environment_ref['sha256'],'target_sha256':target_sha256,
+        'binding_sha256':binding_sha256,'attempt_sha256':capture_attempt_sha256,
+        'policy_sha256':selected_policy_sha256,'normal_launch_plan_sha256':normal_launch_plan_sha256}
+    policy=(cache_policy.validate_cache_policy(cache_policy_raw,cache_policy_sha256,
+        version=receipt['version'],scope=policy_scope) if cache_policy_raw is not None else None)
     hashes={'receipt':receipt_sha256,'envelope':envelope_sha256,'artifact_config':artifact_config_sha256,
         'artifact_envelope':artifact_envelope_sha256}
     if not capture['collection_usable']:
         missing=sorted(set(capture['collection_gaps'])|{'cache_native_original_collection_unverified','whole_cache_scope'})
         return {'schema':'guard-sglang-cache-artifact-replay/1','version':receipt['version'],'analysis_available':False,
-            'original_sha256':hashes,'analysis':None,'observations':{
+            'original_sha256':hashes,'analysis':None,'cache_policy_review':None,'observations':{
                 'supply_boot_sessions':{'value':None,'collected':False},'supply_boot_missing':{'value':missing,'collected':True},
                 'supply_boot_complete':{'value':False,'collected':True},'supply_boot_violations':{'value':None,'collected':False},
                 'supply_boot_record_authenticated':{'value':False,'collected':True}},'whole_check_verified':False}
     result=review_cache_artifact_correspondence(capture,receipt,artifact_config=config,artifact_envelope=sample,
         private_key_raw=private_key_raw,environment_ref=environment_ref,target_sha256=target_sha256,
-        capture_attempt_sha256=capture_attempt_sha256)
+        capture_attempt_sha256=capture_attempt_sha256,cache_policy_value=policy)
     return {'schema':'guard-sglang-cache-artifact-replay/1','version':receipt['version'],'analysis_available':True,
         'original_sha256':hashes,'analysis':result,'observations':result['observations'],'whole_check_verified':False}
 

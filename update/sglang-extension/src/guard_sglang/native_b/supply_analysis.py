@@ -74,7 +74,8 @@ def sglang_reuse_b_refusal_projection(capture,target_sha256,*,environment_ref):
             if (call.get('point') in {'Qwen2_5_VLForConditionalGeneration.__init__',
                     'Qwen2_5_VLForConditionalGeneration.forward'}
                     and call.get('source_pair_verified') is True
-                    and call.get('actual_body_execution_observed') is True):
+                    and (call.get('actual_body_execution_observed') is True
+                         or call.get('phase') == 'RETURN' or call.get('body_calls', 0) > 0)):
                 if call['point'].endswith('.__init__'):constructors+=1
                 else:forwards+=1
             if (call.get('point')!='ModelConfig.__init__' or call.get('phase')!='RAISE'

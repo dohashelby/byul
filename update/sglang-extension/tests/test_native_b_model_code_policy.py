@@ -70,7 +70,7 @@ def test_normal_policy_requires_actual_constructor_and_forward_lineage():
     assert result["forward_count_scope"] == "receiver_forward_calls"
     assert result["request_count_verified"] is result["gpu_completion_verified"] is False
     assert result["policy_enforcement_verified"] is False
-    assert {"actual_selected_model_class_import_file", "actual_model_code_revision_original",
+    assert {"actual_selected_model_class_import_file_original", "actual_model_code_revision_original",
             "actual_refusal_boot_original", "actual_trust_decision_original"} <= set(result["missing"])
     assert result["observations"]["supply_boot_complete"]["value"] is False
 

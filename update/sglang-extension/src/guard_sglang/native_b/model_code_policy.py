@@ -21,10 +21,10 @@ REFUSAL_SCHEMA = "guard-sglang-model-code-refusal-projection/1"
 DECISION_SCHEMA = "guard-sglang-bound-config-decision-review/1"
 SCOPE_KEYS = ("environment_sha256", "target_sha256", "binding_sha256", "attempt_sha256", "policy_sha256")
 FIXED_MISSING = (
-    "actual_selected_model_class_import_file",
+    "actual_selected_model_class_import_file_original",
     "actual_model_code_revision_original",
+    "actual_request_count_original",
     "actual_gpu_forward_completion",
-    "request_count_and_gpu_completion_not_established",
 )
 _TRUST = ("normal", "refusal")
 
@@ -220,9 +220,9 @@ def _refusal(review, approval, scope):
         raise ValueError("SGLANG_MODEL_CODE_POLICY_REFUSAL_UNVERIFIED")
     rows = projection["observations"]
     expected = approval["trust_policy"]["refusal"]
-    denied = bool(rows and projection["constructor_count"] == 0 and projection["forward_count"] == 0
-                  and all(row.get("configured_trust_remote_code") is expected for row in rows
-                          if type(row) is dict))
+    denied = bool(rows and all(type(row) is dict for row in rows)
+                  and projection["constructor_count"] == 0 and projection["forward_count"] == 0
+                  and all(row.get("configured_trust_remote_code") is expected for row in rows))
     if denied:
         return True, None
     return False, "refusal_denial_not_observed"
@@ -282,8 +282,8 @@ def review_model_code_policy(*, version, scope, normal_review, refusal_review=No
     lineage = bool(correspondence.get("approved_config_to_loaded_forward_call_count")
                    and correspondence.get("approved_class_selection_to_loaded_forward_call_count"))
     normal_verified = bool(normal["source_body_observed"] and selected and forward_count > 0
-                           and lineage and trusted == {approval["trust_policy"]["normal"]}
-                           and not violations)
+                           and type(reported) is int and reported == forward_count and lineage
+                           and trusted == {approval["trust_policy"]["normal"]} and not violations)
     if not constructors:
         missing.add("actual_model_constructor_original")
     if not forwards:

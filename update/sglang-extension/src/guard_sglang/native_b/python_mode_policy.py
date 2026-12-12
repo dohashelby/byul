@@ -187,8 +187,9 @@ def _mode_facts(review, approval, mode):
     if type(pid) is not int or pid <= 1:
         missing.add("worker_process_not_pid1")
     points = {fact["point"] for fact in facts}
-    accepted = bool(facts and {"ModelConfig.__init__", "Qwen2_5_VLForConditionalGeneration.forward"} <= points)
-    if not accepted:
+    body_seen = bool(facts and {"ModelConfig.__init__", "Qwen2_5_VLForConditionalGeneration.forward"} <= points)
+    accepted = bool(body_seen and flags_match)
+    if not body_seen:
         missing.add("normal_model_config_and_forward_body_unobserved")
     return {"mode": mode, "facts": facts, "contexts": sorted(contexts),
             "flag_sets": sorted(flag_sets), "pid": pid, "flags_match": flags_match,
@@ -264,7 +265,7 @@ def review_python_mode_policy(*, version, scope, normal_review, supported_review
                       and type(normal_facts["pid"]) is int and normal_facts["pid"] > 1
                       and type(supported_facts["pid"]) is int and supported_facts["pid"] > 1)
     comparison = bool(normal_facts["accepted"] and supported_facts["accepted"]
-                      and normal_facts["flags_match"] and supported_facts["flags_match"]
+                      and not normal_facts["missing"] and not supported_facts["missing"]
                       and same_policy_set and process_ok and not violations)
     change = None
     if comparison:

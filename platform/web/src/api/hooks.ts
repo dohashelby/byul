@@ -78,8 +78,8 @@ export const useRuntimeStatus = () =>
   useQuery({ queryKey: ["runtime", "status"], queryFn: () => getJson<RuntimeStatusResponse>("/api/runtime/status"), ...live });
 export const usePhaseTimeline = () =>
   useQuery({ queryKey: ["runtime", "phase-timeline"], queryFn: () => getJson<PhaseTimelineResponse>("/api/runtime/phase-timeline"), ...live });
-export const useResults = () =>
-  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results") });
+export const useResults = (refresh = false) =>
+  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results"), refetchInterval: refresh ? 30_000 : false });
 export const useResult = (id: string | null, revision: string | null, sha256: string | null) =>
   useQuery({
     queryKey: ["update", "result", id, revision, sha256],

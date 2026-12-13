@@ -120,17 +120,17 @@
 .content {
   --mantine-font-family: var(--font-sans);
   --mantine-font-family-headings: var(--font-sans);
-  --ink: #172944;
-  --soft: #556780;
-  --line: #dce3ed;
-  --accent: #235dc3;
-  --meaning-allowed: #16866f;
+  --ink: var(--text);
+  --soft: var(--muted);
+  --line: var(--border);
+  --accent: var(--accent-ink);
+  --meaning-allowed: #4271c1;
   --meaning-observed: #899eb9;
   --meaning-denied: #ce414c;
   --meaning-engine_rejected: #a7366c;
   --meaning-invalid: #af6505;
   --meaning-network: #c04c25;
-  --meaning-detected: #7851bd;
+  --meaning-detected: #11796e;
   --meaning-error: #973249;
   --meaning-sole: #147e99;
   --frame-hover: #f2f6fc;
@@ -142,9 +142,9 @@
 .content[data-mantine-color-scheme="dark"] {
   --ink:#e5edf9; --soft:#aabbd2; --line:#303f56; --accent:#8bbaff;
   --surface:#162235; --frame-hover:#202f45;
-  --meaning-allowed:#48ceae; --meaning-observed:#88a1bc;
+  --meaning-allowed:#8bbaff; --meaning-observed:#88a1bc;
   --meaning-denied:#ff808a; --meaning-invalid:#ffc065;
-  --meaning-detected:#bc9bff; --meaning-error:#e56194;
+  --meaning-detected:#48ceae; --meaning-error:#e56194;
   --meaning-sole:#55cde8; --meaning-network:#ff9869;
 }
 .content h1 {font:700 21px/1.35 var(--font-sans);letter-spacing:-.04em}
@@ -165,8 +165,8 @@
 .content .refresh time {font-size:11px}
 .content :is(.refresh,.filters) :is(select,button):hover {border-color:var(--accent)}
 .status,.section,.statCard {
-  border:1px solid var(--line);border-radius:8px;background:var(--surface);
-  box-shadow:0 1px 2px #0b234006;
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);
+  box-shadow:var(--shadow);
 }
 .status {gap:8px 0;padding:10px 14px;font-size:12px;color:var(--soft)}
 .status > div {padding:0 14px;gap:8px;line-height:19px}
@@ -195,7 +195,7 @@
 .statCard[data-result="denied"] {--stat:var(--meaning-denied)}
 .statCard[data-result="invalid"] {--stat:var(--meaning-invalid)}
 .statCard[data-result="detected"] {--stat:var(--meaning-detected)}
-.statCard[data-result="sole"] {--stat:var(--meaning-sole)}
+.statCard[data-result="sole"] {--stat:var(--accent)}
 .statCard:hover {border-color:var(--stat)}
 .statCard .metric {display:block;padding:14px 16px;height:100%}
 .metricCopy > :first-child {display:flex;gap:7px;align-items:center;font:600 13px/18px var(--font-sans)}

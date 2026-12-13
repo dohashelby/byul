@@ -58,7 +58,9 @@ export function useGlobalFilters(): {
   const from = params.get("from");
   const to = params.get("to");
   const env = params.get("env");
-  const range = useMemo(() => resolveRange(period, from, to), [period, from, to]);
+  // 실시간 목록을 다시 그릴 때 조회 시작점도 함께 이동한다.
+  const now = period === "all" || period === "custom" ? 0 : Math.floor(Date.now() / 1000) * 1000;
+  const range = useMemo(() => resolveRange(period, from, to, now || Date.now()), [period, from, to, now]);
   return { period, from, to, env, range };
 }
 

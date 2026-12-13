@@ -1,0 +1,14 @@
+.charts.charts {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+}
+.charts > article {
+  min-width: 0;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+@media (max-width: 1070px) {
+  .charts.charts { grid-template-columns: minmax(0, 1fr); }
+}

@@ -83,13 +83,15 @@ def configure(argv=None):
         TLS = ssl.create_default_context(cafile=os.environ['SCENE_TLS_CERT'])
         TLS.check_hostname = False
     TOKEN = Path(os.environ['SCENE_TOKEN_A_FILE']).read_text().strip() if ROUTE == 'gateway' else None
-    if ROUTE == 'gateway' and not args.preflight_only:
-        if args.gateway_evidence_token_file is None:
+    args.gateway_evidence_token = None
+    if ROUTE == 'gateway':
+        if not args.preflight_only and args.gateway_evidence_token_file is None:
             parser.error('Gateway measurement requires an existing evidence exporter token file')
-        try:
-            args.gateway_evidence_token = read_evidence_token(args.gateway_evidence_token_file)
-        except (OSError, ValueError):
-            parser.error('Gateway evidence exporter token must be a nonempty private regular file')
+        if args.gateway_evidence_token_file is not None:
+            try:
+                args.gateway_evidence_token = read_evidence_token(args.gateway_evidence_token_file)
+            except (OSError, ValueError):
+                parser.error('Gateway evidence exporter token must be a nonempty private regular file')
     OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
@@ -683,16 +685,28 @@ def preflight_cell(input_name, concurrency, repeat):
     return state, before_metrics, preflight_resources, warmups
 
 
-def preflight_only(*, validate=None):
+def preflight_only(*, validate=None, evidence_token=None):
     checked = []
     for name in INPUTS:
         before = validate() if validate is not None else None
         state, metrics, resources, warmups = preflight_cell(name, CONCURRENCIES[0], REPEATS[0])
         after = validate() if validate is not None else None
-        checked.append({'targets_before': before, 'targets_after': after,'input': name, 'engine_state': state, 'engine_metrics': metrics,
-                        'resources': resources, 'warmup_count': len(warmups),
-                        'measured_requests': 0, 'warmup_successes': sum(row['success'] for row in warmups)})
-    (OUT / 'preflight-result.json').write_text(json.dumps({'checks': checked, 'measured_requests': 0}, indent=2))
+        route = None
+        if evidence_token is not None:
+            if before is None or after != before:
+                raise RuntimeError('Gateway target changed during preflight')
+            route = confirm_gateway_routes(warmups, before['serving-engine'], os.environ['SCENE_NAMESPACE'], evidence_token)
+            if validate() != before:
+                raise RuntimeError('Gateway target changed during preflight evidence collection')
+        row = {'targets_before': before, 'targets_after': after, 'input': name, 'engine_state': state,
+               'engine_metrics': metrics, 'resources': resources, 'warmup_count': len(warmups),
+               'measured_requests': 0, 'warmup_successes': sum(item['success'] for item in warmups)}
+        if route is not None:
+            row['gateway_route_evidence'] = route
+        checked.append(row)
+        if route is not None and route['state'] != 'matched':
+            break
+    write_result(OUT / 'preflight-result.json', {'checks': checked, 'measured_requests': 0})
     return checked
 
 
@@ -936,7 +950,7 @@ def main(argv=None):
             target = ready_target(deployment, container) if ROUTE == 'gateway' else engine
             process = start_forward(forwards, target['name'], PORT, REMOTE_PORT, OUT / f'forward{log_suffix}.log')
             bindings.append((process, deployment, container, target))
-            if deployment == 'serving-gateway' and not args.preflight_only:
+            if deployment == 'serving-gateway' and args.gateway_evidence_token is not None:
                 management = start_forward(forwards, target['name'], 18180, 8080, OUT / f'evidence-forward{log_suffix}.log')
                 bindings.append((management, deployment, container, target))
 
@@ -945,8 +959,10 @@ def main(argv=None):
 
         MEASUREMENT_TARGETS = validate()
         if args.preflight_only:
-            preflight_only(validate=validate)
-            return 0
+            checks = preflight_only(validate=validate, evidence_token=getattr(args, 'gateway_evidence_token', None))
+            return 0 if len(checks) == len(INPUTS) and all(
+                row.get('gateway_route_evidence', {}).get('state', 'matched') == 'matched' for row in checks
+            ) else 1
 
         complete = True
         for cell in cells:

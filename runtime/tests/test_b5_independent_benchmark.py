@@ -520,3 +520,19 @@ def test_unverified_gateway_warmup_stops_before_measured_requests(benchmark, tmp
     raw = tmp_path / "short-c16-r1-route-warmup-failure.json"
     assert json.loads(raw.read_text()) == {"state": "unconfirmed"}
     assert not (tmp_path / "short-c16-r1.json").exists()
+
+
+def test_preflight_evidence_rejection_is_recorded_without_measured_load(benchmark, tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "OUT", tmp_path, raising=False)
+    monkeypatch.setattr(benchmark, "INPUTS", ("short", "long"), raising=False)
+    monkeypatch.setattr(benchmark, "CONCURRENCIES", (16,), raising=False)
+    monkeypatch.setattr(benchmark, "REPEATS", (1,), raising=False)
+    monkeypatch.setenv("SCENE_NAMESPACE", "fixture")
+    monkeypatch.setattr(benchmark, "preflight_cell", lambda *args: ({}, {}, {}, [{"success": True}]))
+    monkeypatch.setattr(benchmark, "confirm_gateway_routes", lambda *args: {"state": "unconfirmed"})
+    monkeypatch.setattr(benchmark, "measure", lambda *args: pytest.fail("measured load started"))
+    checks = benchmark.preflight_only(validate=lambda: {"serving-engine": {"uid": "target"}}, evidence_token="fixture")
+    assert len(checks) == 1
+    saved = json.loads((tmp_path / "preflight-result.json").read_text())
+    assert saved["checks"][0]["gateway_route_evidence"]["state"] == "unconfirmed"
+    assert saved["measured_requests"] == 0

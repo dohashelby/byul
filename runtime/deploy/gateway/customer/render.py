@@ -149,12 +149,18 @@ def render(values):
     namespace = values["namespace"]
     labels = {"app": NAME}
     engine = {"schema_version": "runtime-backend/1.0", **values["engine"]}
-    if engine["kind"] == "vllm":
+    kv_metrics = {
+        "vllm": ("vllm:kv_cache_usage_perc", "https://docs.vllm.ai/en/v0.34.0/usage/metrics/"),
+        "sglang": ("sglang:token_usage",
+                   "https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/observability/metrics_collector.py"),
+    }
+    if engine["kind"] in kv_metrics:
+        metric, reference = kv_metrics[engine["kind"]]
         engine.setdefault("metrics_url", engine["base_url"].rstrip("/") + "/metrics")
         engine["metrics_map"] = {
             "kv_cache_usage": {
-                "metric": "vllm:kv_cache_usage_perc", "type": "gauge", "unit": "ratio",
-                "source_doc": "https://docs.vllm.ai/en/v0.34.0/usage/metrics/", "verified": False,
+                "metric": metric, "type": "gauge", "unit": "ratio",
+                "source_doc": reference, "verified": False,
             },
             **engine.get("metrics_map", {}),
         }

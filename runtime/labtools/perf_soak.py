@@ -45,7 +45,7 @@ def _append(output, entry: dict[str, Any]) -> None:
     os.fsync(output.fileno())
 
 
-def _read_gateway_document(url: str, route: str, token: str) -> dict[str, Any]:
+def _read_gateway_document(url: str, route: str, token: str) -> tuple[dict[str, Any], dict[str, Any]]:
     endpoint = urlsplit(url)
     connection_type = http.client.HTTPSConnection if endpoint.scheme == "https" else http.client.HTTPConnection
     connection = connection_type(endpoint.hostname, endpoint.port, timeout=3)
@@ -53,14 +53,17 @@ def _read_gateway_document(url: str, route: str, token: str) -> dict[str, Any]:
         connection.request("GET", endpoint.path.rstrip("/") + route, headers={"Authorization": "Bearer " + token})
         response = connection.getresponse()
         if response.status != 200:
-            return {}
+            kind = "auth_failed" if response.status in (401, 403) else "http_error"
+            return {}, {"state": kind, "http_status": response.status}
         body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:
-            return {}
+            return {}, {"state": "response_too_large"}
         document = json.loads(body)
-        return document if isinstance(document, dict) else {}
-    except (OSError, ValueError, http.client.HTTPException):
-        return {}
+        return (document, {"state": "sampled"}) if isinstance(document, dict) else ({}, {"state": "invalid_response"})
+    except ValueError:
+        return {}, {"state": "invalid_response"}
+    except (OSError, http.client.HTTPException):
+        return {}, {"state": "transport_error"}
     finally:
         connection.close()
 
@@ -90,13 +93,41 @@ def sample_sensor_resources(context: str) -> dict[str, Any]:
 
 def sample_evidence(url: str, token: str | None, sensor_context: str | None = None) -> dict[str, Any]:
     started_at = _utc_now()
-    status = _read_gateway_document(url, "/api/status", token) if token is not None else {}
-    collectors = _read_gateway_document(url, "/api/collectors", token) if token is not None else {}
+    def read(route):
+        return _read_gateway_document(url, route, token) if token is not None else ({}, {"state": "not_configured"})
+
+    status, status_query = read("/api/status")
+    collectors, collector_query = read("/api/collectors")
+    gpu, gpu_query = read("/api/gpu-status")
     feeds = dict.fromkeys(_FEED_NAMES)
+    kv = {"state": "unavailable", "percent": None}
+    retention = {"state": "unavailable"}
+    relay = {"state": "unavailable"}
     for row in collectors.get("collectors") or ():
-        if not isinstance(row, dict) or row.get("source") not in _FEED_NAMES:
+        if not isinstance(row, dict):
             continue
-        value = row.get("last_value") or {}
+        source = row.get("source")
+        value = row.get("last_value")
+        if not isinstance(value, dict):
+            value = {}
+        if source == "metrics":
+            metric = value.get("kv_cache_usage")
+            if not isinstance(metric, dict):
+                continue
+            samples = metric.get("samples")
+            if row.get("state") == metric.get("state") == "ok" and metric.get("declared_type") == "gauge":
+                if (isinstance(samples, list) and len(samples) == 1
+                        and isinstance(samples[0], dict) and metric.get("unit") == "ratio"):
+                    utilization = samples[0].get("value")
+                    if type(utilization) in (int, float) and 0 <= utilization <= 1:
+                        kv = {"state": "sampled", "percent": round(100 * utilization, 2)}
+        elif source == "record_retention":
+            retention = {"state": row.get("state"), "checked_at": row.get("last_success_at")}
+        elif source == "observation_feed_management_listener":
+            relay = {"state": row.get("state"), "checked_at": row.get("last_success_at"),
+                     "open_gap": bool((value.get("writer") or {}).get("open_gap"))}
+        if source not in _FEED_NAMES:
+            continue
         writer = value.get("writer") or {}
         recording = writer.get("recording") or {}
         feeds[row["source"]] = {
@@ -107,7 +138,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                 "checkpoint_pending", "lost_events_total", "redaction_dropped_lines_total",
             )},
             "writer": {key: writer.get(key) for key in (
-                "configured", "state", "started_at", "updated_at", "reconnect_count",
+                "configured", "state", "started_at", "updated_at", "reconnect_count", "gap_journal_state",
             )},
             "writer_gap_open": bool(writer.get("open_gap")) if writer.get("configured") else None,
             "writer_write_failed": recording.get("write_failed"),
@@ -117,10 +148,22 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
         "sample_started_at": started_at,
         "sample_finished_at": _utc_now(),
         "gateway_query_configured": token is not None,
-        "gateway_status_available": bool(status),
-        "collector_status_available": bool(collectors),
+        "gateway_status_available": status_query["state"] == "sampled",
+        "collector_status_available": collector_query["state"] == "sampled",
+        "queries": {"status": status_query, "collectors": collector_query, "gpu": gpu_query},
+        "gpu": {
+            "state": gpu.get("state", "unavailable"),
+            "fresh": gpu.get("fresh"),
+            "collected_at": gpu.get("collected_at"),
+            "devices": [{key: row.get(key) for key in (
+                "index", "utilization_percent", "memory_used_mib", "memory_total_mib",
+            )} for row in (gpu.get("gpus") or []) if isinstance(row, dict)] if gpu.get("fresh") is True else [],
+        },
+        "kv_cache": kv,
+        "retention": retention,
+        "relay": relay,
         "observation_session_id": status.get("observation_session_id"),
-        "backend_kind": status.get("backend_kind"),
+        "backend_kind": (status.get("backend") or {}).get("kind", status.get("backend_kind")),
         "policy_sha256": (status.get("policy") or {}).get("sha256"),
         "record_store": {key: (status.get("record_store") or {}).get(key) for key in (
             "state", "last_error_at",

@@ -58,9 +58,17 @@ class SoakTests(TestCase):
                 "writer": {"configured": True, "state": "running", "open_gap": {"gap_id": "gap"}},
             },
         }]}
-        with patch("labtools.perf_soak._read_gateway_document", side_effect=[status, collectors]) as fetch:
+        collectors["collectors"].append({"source": "metrics", "state": "ok", "last_value": {"kv_cache_usage": {
+            "state": "ok", "declared_type": "gauge", "unit": "ratio", "samples": [{"value": 0.25}],
+        }}})
+        with patch("labtools.perf_soak._read_gateway_document", side_effect=[
+            (status, {"state": "sampled"}), (collectors, {"state": "sampled"}), ({}, {"state": "auth_failed", "http_status": 401}),
+        ]) as fetch:
             report = sample_evidence("http://localhost:8080", "token")
-        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["/api/status", "/api/collectors"])
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["/api/status", "/api/collectors", "/api/gpu-status"])
+        self.assertEqual(report["kv_cache"], {"state": "sampled", "percent": 25.0})
+        self.assertEqual(report["queries"]["gpu"], {"state": "auth_failed", "http_status": 401})
+        self.assertEqual(report["gpu"]["devices"], [])
         self.assertEqual(report["record_store"]["state"], "ok")
         self.assertEqual(report["feeds"]["observation_feed_hubble"]["lost_events_total"], 1)
         self.assertTrue(report["feeds"]["observation_feed_hubble"]["writer_gap_open"])

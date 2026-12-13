@@ -260,3 +260,15 @@ def test_gateway_retention_enforces_by_default_and_accepts_report_only():
     assert MVPConfig().retention_enforce is True
     assert parser.parse_args(["serve"]).retention_enforce is True
     assert parser.parse_args(["serve", "--no-retention-enforce"]).retention_enforce is False
+
+
+def test_customer_sglang_default_config_maps_kv_pool_ratio():
+    settings = json.loads(EXAMPLE.read_text())
+    settings["engine"]["kind"] = "sglang"
+    _, config, _, _ = resources(settings)
+    backend = json.loads(config["data"]["backend.json"])
+    assert backend["metrics_url"] == settings["engine"]["base_url"].rstrip("/") + "/metrics"
+    mapping = backend["metrics_map"]["kv_cache_usage"]
+    assert (mapping["metric"], mapping["type"], mapping["unit"], mapping["verified"]) == (
+        "sglang:token_usage", "gauge", "ratio", False,
+    )

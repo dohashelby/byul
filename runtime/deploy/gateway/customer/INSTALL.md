@@ -115,6 +115,13 @@ PY
 
 ## 4. 노드 저장소와 인증 입력
 
+### 엔진 KV 및 GPU 관측
+
+vLLM은 `vllm:kv_cache_usage_perc`, SGLang은 `sglang:token_usage`를 KV 풀 사용 비율로 수집한다.
+SGLang 운영자는 엔진 승인 입력에 `--enable-metrics`를 포함하고 사용 중인 버전의 `/metrics`에서
+위 이름과 gauge 단위를 확인한다. 수집 설정을 바꿀 때 엔진 노출 범위와 기존 인증을 유지한다.
+이 매핑의 기본 `verified=false`는 고객 환경에서 지표를 확인하기 전의 상태다.
+
 ### GPU 관측 작성기
 
 NVIDIA GPU 노드에는 드라이버와 `nvidia-smi`가 필요하다. 패키지에 포함된 서비스는 기본

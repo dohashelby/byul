@@ -1,3 +1,4 @@
+import { DashboardPage } from "../src/pages/DashboardPage";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -110,7 +111,6 @@ describe("엔진 단계", () => {
 
 describe("통합 개요", () => {
   it("막음 지표 전체에서 차단 내역으로 이동한다", async () => {
-    const { DashboardPage } = await import("../src/pages/DashboardPage");
     mockApi({
       "/api/overview": { status: null, requests: null, latest_verification: null, open_revalidation: 0 },
       "/api/runtime/requests": { items: [], invalid: [], source: SOURCE, truncated: false },
@@ -133,7 +133,6 @@ describe("통합 개요", () => {
     const dashboard = children.find((r) => r.path === "dashboard")?.element;
     const overview = children.find((r) => r.path === "runtime/overview")?.element;
     expect(isValidElement(dashboard) && isValidElement(overview) && dashboard.type === overview.type).toBe(true);
-    const { DashboardPage } = await import("../src/pages/DashboardPage");
     const at = new Date().toISOString();
     const gateway = events.find((event) => event.source === "gateway")!;
     const hubble = events.find((event) => event.source === "hubble")!;
@@ -174,7 +173,6 @@ describe("통합 개요", () => {
     expect(ranked.map((item) => item.querySelector("a > strong")?.textContent)).toEqual(["5건", "4건", "3건", "2건", "1건"]);
   });
   it("거부·오류 사유를 누르면 요청 내역의 사유 필터로 이동한다", async () => {
-    const { DashboardPage } = await import("../src/pages/DashboardPage");
     mockApi({
       "/api/overview": { status: null, requests: null, latest_verification: null, open_revalidation: 0 },
       "/api/runtime/requests": { items: [{ recorded_at: new Date().toISOString(), outcome: "denied", target_ref: null, reason_code: "MODEL_NOT_ALLOWED" }], invalid: [], source: SOURCE, truncated: false },

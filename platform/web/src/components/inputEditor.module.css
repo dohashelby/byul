@@ -171,3 +171,16 @@
   .navMeta details[open] { width: 100%; }
   .navItem i { background: var(--border); }
 }
+.navigation a[aria-current] {background:var(--accent-soft);color:var(--accent-ink);font-weight:650}
+.navigation a[aria-current] small {color:inherit}
+.navMeta button:focus-visible {outline-offset:-2px}
+.status[data-tone="ok"] {color:var(--success)}
+.status[data-tone="ok"]::before {background:var(--success)}
+@media(max-width:640px) {
+  .hero .heading:only-child {width:auto}
+  .hero:has(.heading:not(:has(.history))) {flex-wrap:wrap}
+  .hero .heading:not(:has(.history)) {width:auto}
+  .hero .heading:not(:has(.history)) + .saveBar {width:auto; margin-inline-start:auto}
+  .navigation {gap:6px}
+  .navMeta {font-size:12px}
+}

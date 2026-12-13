@@ -1,4 +1,8 @@
-import { useResult, useResults } from "../api/hooks";
+import { formatLocal } from "../lib/time";
+import { useState } from "react";
+import { ReportConsole } from "../components/spatial/UpdateConsole";
+import { useSpatialMode } from "../components/spatial/Stage";
+import { useOverview, useResult, useResults } from "../api/hooks";
 import type { VerificationResult } from "../api/types";
 import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
 import { MODE, label } from "../lib/labels";
@@ -12,6 +16,7 @@ export function isUnofficial(r: VerificationResult): boolean {
 }
 
 export function ResultsPage() {
+  const mode = useSpatialMode("update");
   const list = useResults();
   const [params, patch] = useParams();
   return (
@@ -38,6 +43,7 @@ export function ResultsPage() {
           return (
             <>
               <PageHead title="격리 검증 결과">
+                {mode.toggle}
                 <label className="row small">
                   <span className="muted">보고서</span>
                   <select className="select" value={current ? reportSearch(current.report_ref) : ""} onChange={(e) => {
@@ -46,14 +52,14 @@ export function ResultsPage() {
                   }}>
                     {!current && <option value="" disabled>선택한 보고서 없음</option>}
                     {data.items.map((r) => (
-                      <option key={reportSearch(r.report_ref)} value={reportSearch(r.report_ref)}>
-                        {r.created_at} · {label(MODE, r.mode)} · {r.report_ref.id}@{r.report_ref.revision} · {r.report_ref.sha256.slice(0, 8)}
+                      <option title={r.report_ref.id} key={reportSearch(r.report_ref)} value={reportSearch(r.report_ref)}>
+                        {formatLocal(r.created_at)} · {label(MODE, r.mode)} · {r.report_ref.id.length > 22 ? "…" + r.report_ref.id.slice(-16) : r.report_ref.id} 판본 {r.report_ref.revision} · {r.report_ref.sha256.slice(0, 8)}
                       </option>
                     ))}
                   </select>
                 </label>
               </PageHead>
-              <Report id={reportId} revision={current ? String(current.report_ref.revision) : revision}
+              <Report spatial={mode.enabled} key={reportId + "@" + revision + sha256} id={reportId} revision={current ? String(current.report_ref.revision) : revision}
                 sha256={current?.report_ref.sha256 ?? sha256} selected={params.get("sel")} onSelect={(id) => patch({ sel: id })} />
               <InvalidRows items={data.invalid} what="검증 결과" />
             </>
@@ -64,8 +70,13 @@ export function ResultsPage() {
   );
 }
 
-function Report({ id, revision, sha256, selected, onSelect }: { id: string | null; revision: string | null;
+function Report({ id, revision, sha256, selected, onSelect, spatial }: { spatial: boolean; id: string | null; revision: string | null;
   sha256: string | null; selected: string | null; onSelect: (id: string | null) => void }) {
+  const [area,setArea] = useState("");
   const q = useResult(id, revision, sha256);
-  return <Query q={q}>{(d) => <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />}</Query>;
+  const overview = useOverview(null);
+  return <Query q={q}>{(d) => <>
+    {spatial && <ReportConsole overview={overview.data} overviewError={overview.isError} reference={d.item?.report_ref} report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
+    <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />
+  </>}</Query>;
 }

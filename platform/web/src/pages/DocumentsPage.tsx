@@ -219,7 +219,7 @@ export function PolicyEditorPage() {
       {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
       <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending || confirm.isPending} aria-label="정책 입력">
-        <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues(old => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
+        <PolicyForm initialDoc={current.data?.document} canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues(old => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
         <ConfirmPolicy key={`${id}:${latest}`} revision={latest} canWrite={canWrite} stored={current.data.document} edited={doc} onConfirm={approve} pending={save.isPending || confirm.isPending} />

@@ -5,12 +5,13 @@ import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/Runti
 import { useAuth } from "../../api/auth";
 import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
 import { matchesTarget, useEnvTarget } from "../../lib/filters";
-import { useGlobalFilters } from "../../lib/url";
+import { carry, useGlobalFilters, useParams } from "../../lib/url";
+import { inRange } from "../../lib/time";
 import { HubbleEvents } from "./HubbleEvents";
 // 통신·행위 관측. 삭제된 runtime 대시보드 renderCollectors()·collectorSummary()·renderObservations()를 옮겼다.
 import type { ReactNode } from "react";
 import { RouteAuditPanel } from "./RouteAuditPanel";
-import { useParams as useRouteParams } from "react-router-dom";
+import { Link, useParams as useRouteParams } from "react-router-dom";
 import { useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { Collector, RuntimeEvent } from "../../api/types";
 import { Badge } from "./ui/RuntimeIndicator";
@@ -274,12 +275,18 @@ export function RuntimeObservePage() {
   const problems = useRuntimeProblems();
   const { env, targetRef } = useEnvTarget();
   const { range } = useGlobalFilters();
+  const [params, patch] = useParams();
+  const kind = params.get("kind");
+  const kindFilter = kind === "process" || kind === "file_access" || kind === "process_exec" || kind === "process_exit" ? kind : "";
+  const scope: Record<string, string> = !env && targetRef ? { target: targetRef } : {};
   const observations = (events.data?.items ?? []).filter((e) => e.observation);
   // Hubble은 DROPPED를 먼저 보여준다.
-  const hubbleAll = observations.filter((e) => e.source === "hubble");
-  const hubble = [...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() === "dropped"), ...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() !== "dropped")];
+  const hubble = observations.filter((e) => e.source === "hubble"
+    && inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
   const tetragonAll = observations.filter((e) => e.source === "tetragon");
-  const tetragon = tetragonAll.filter((e) => matchesTarget(e.target_ref, env, targetRef));
+  const scoped = tetragonAll.filter((e) => inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const tetragon = scoped.filter((e) => kindFilter === "process"
+    ? ["process_exec", "process_exit"].includes(e.observation!.kind) : !kindFilter || e.observation!.kind === kindFilter);
   const item = status.data?.item;
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
@@ -299,8 +306,8 @@ export function RuntimeObservePage() {
         tabs={[
           { to: "/runtime/observe/checks", label: "점검 범위", active: sub === "checks" },
           { to: "/runtime/observe/collectors", label: "수집 상태", active: sub === "collectors" },
-          { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: hubble.length, active: sub === "hubble" },
-          { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: tetragon.length, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
+          { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: events.isSuccess ? hubble.length : undefined, active: sub === "hubble" },
+          { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: events.isSuccess ? scoped.length : undefined, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
           { to: "/runtime/observe/phases", label: "엔진 실행 단계", active: sub === "phases" },
         ]}
       />
@@ -346,7 +353,17 @@ export function RuntimeObservePage() {
       {sub === "collectors" && <RouteAuditPanel />}
       {sub === "hubble" && <HubbleEvents />}
       {sub === "tetragon" && (
+        <Query q={events}>{() =>
         <TableCard>
+          <label className="row card-pad">이벤트 종류
+            <select value={kindFilter} onChange={e => patch({ kind: e.target.value || null, page: null })}>
+              <option value="">전체</option>
+              <option value="process">프로세스 전체</option>
+              <option value="process_exec">프로세스 실행</option>
+              <option value="process_exit">프로세스 종료</option>
+              <option value="file_access">파일 접근</option>
+            </select>
+          </label>
           <UnknownTargetNotice environment={env} count={unknownTargetCount(tetragonAll, range)} />
           <table className={`${rt.statusTable} ${rt.events}`} aria-label="프로세스·파일 이벤트 (Tetragon)">
             <thead>
@@ -361,7 +378,9 @@ export function RuntimeObservePage() {
                 const mode = o.action_mode === "enforce" ? "차단 시도 기록(enforce)" : o.action_mode === "monitor" ? "감시만(monitor)" : "알 수 없음";
                 return (
                   <tr key={e.event_id} className={flagged ? rt.rowFlagged : undefined}>
-                    <td><time>{formatTime(e.occurred_at)}</time><ObservationOriginBadge origin={e.origin_detail} /></td>
+                    <td><Link to={`/runtime/events${carry(params, { ...scope, source: "tetragon", sel: e.event_id })}`}>
+                      <time>{formatTime(e.occurred_at ?? e.recorded_at)}</time>
+                    </Link><ObservationOriginBadge origin={e.origin_detail} /></td>
                     <td><ScopeBadges environment={e.scope.environment} runId={e.scope.run_id} /></td>
                     <td title={attr || pod(o.pod_namespace, o.pod_name)}>
                       <div>{kind}</div>
@@ -384,6 +403,7 @@ export function RuntimeObservePage() {
             프로세스·파일 이벤트 (Tetragon)의 Override는 차단 시도 기록입니다. 실제 EPERM 결과는 「검증 시험 (Lab)」의 L-05 결과에서 확인합니다.
           </p>
         </TableCard>
+        }</Query>
       )}
     </div>
   );

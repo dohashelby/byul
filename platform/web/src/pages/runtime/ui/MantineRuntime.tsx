@@ -17,7 +17,7 @@ const theme = createTheme({
   primaryColor: "byul",
   colors: { byul: [...DEFAULT_THEME.colors.indigo.slice(0, 9), "#05123B"] as unknown as MantineColorsTuple },
   primaryShade: { light: 9, dark: 3 },
-  fontFamily: 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif',
+  fontFamily: "var(--font-sans)",
 });
 const refreshOptions = { "0": "끔", "10000": "10초", "30000": "30초", "60000": "1분" };
 type RuntimeStatus = ResultKey | "attention" | "healthy" | "sole" | "candidate";
@@ -66,12 +66,13 @@ type Controls = {
   retry: () => void;
 };
 
-export function RuntimeTitle({ title, example, view, updated, retry, filters }: Omit<Controls, "targets"> & { title: string; example: boolean; filters?: ReactNode }) {
+export function RuntimeTitle({ title, example, view, updated, retry, actions, filters }: Omit<Controls, "targets"> & { title: string; example: boolean; actions?: ReactNode; filters?: ReactNode }) {
   return <Group justify="space-between" gap="sm" data-runtime-align="title">
     <Group gap="xs"><Title order={1} size="h3">{title}</Title>
       {example && <Badge component="span" variant="light" color="gray" radius="xs" className={s.example}>예시 데이터</Badge>}
     </Group>
     {filters}
+    {actions}
     <Group gap="xs" className={s.refresh}>
       {updated > 0 && <time dateTime={new Date(updated).toISOString()}>마지막 갱신 {formatLocal(new Date(updated).toISOString())}</time>}
       <label>자동 갱신 <select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>
@@ -124,8 +125,8 @@ export type Metric = {
   basis?: string; info?: string; secondary?: ReactNode;
 };
 
-export function RuntimeMetrics({ metrics }: { metrics: Metric[] }) {
-  return <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="md" className={s.metrics} aria-label="운영 지표" data-runtime-align="metrics">
+export function RuntimeMetrics({ metrics, compact = false }: { metrics: Metric[]; compact?: boolean }) {
+  return <SimpleGrid cols={{ base: 2, sm: metrics.length }} spacing="md" className={`${s.metrics} ${compact ? s.supplement : s.headline}`} aria-label={compact ? "사건 분류별 지표" : "운영 지표"} data-runtime-align="metrics">
     {metrics.map(({ title, value, label, valueLabel, to, detail, samples, basis, info, secondary, meaning = "allowed" }) =>
       <div key={title} className={s.statCard} data-result={meaning}>
       <Anchor component={Link} to={to} title={[info, basis].filter(Boolean).join(" · ")} aria-label={label} className={s.metric}>
@@ -137,7 +138,7 @@ export function RuntimeMetrics({ metrics }: { metrics: Metric[] }) {
           {detail && <Text size="xs" className={s.missing}>{detail}</Text>}
           {basis && <span className={s.announced}>{basis}</span>}
         </div>
-        {value !== null && <div className={s.metricTrend} data-result={meaning}><Sparkline samples={samples} backdrop={s.spark} /></div>}
+        {!compact && value !== null && samples.length > 1 && <div className={s.metricTrend} data-result={meaning}><Sparkline samples={samples} backdrop={s.spark} /></div>}
       </Anchor>
       {secondary}
       </div>)}
@@ -152,12 +153,13 @@ export function RecentEvents({ events, eventPath, onEvent }: { events: RuntimeEv
       <Anchor component={Link} to={eventPath} size="sm">사건 로그 →</Anchor>
     </Group>
     <Table withTableBorder highlightOnHover verticalSpacing="xs" horizontalSpacing="sm" className={s.table} aria-label="최근 중요 사건">
-      <Table.Thead><Table.Tr>{["시각", "출처", "사건", "판정", "귀속"].map((col) =>
+      <Table.Thead><Table.Tr>{["시각", "대상", "출처", "사건", "판정", "귀속"].map((col) =>
         <Table.Th key={col} scope="col">{col}</Table.Th>)}</Table.Tr></Table.Thead>
       <Table.Tbody>{events.map((event) => {
         const attribution = attributionFor(event);
         return <Table.Tr key={event.event_id} onClick={() => onEvent(event.event_id)} className={s.clickable}>
           <Table.Td><Time iso={event.occurred_at ?? event.recorded_at} /></Table.Td>
+          <Table.Td className={s.targetCell} title={event.target_ref ?? undefined}>{event.target_ref ?? "미확인"}</Table.Td>
           <Table.Td>{sourceText(event.source)}</Table.Td>
           <Table.Td><UnstyledButton type="button" className={s.eventLink}>{eventTitle(event)}</UnstyledButton></Table.Td>
           <Table.Td><MantineResult event={event} />{isExample(event) && <> <RuntimeSourceLabel variant="example">예시</RuntimeSourceLabel></>}</Table.Td>

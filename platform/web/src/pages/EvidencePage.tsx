@@ -7,7 +7,7 @@ import { JsonView } from "../components/JsonView";
 import { Ranking, counts } from "../components/Insights";
 import { DataTable } from "../components/DataTable";
 import { InvalidRows, PageHead, Query, SearchField, StateView } from "../components/Misc";
-import { Short, Time, Value } from "../components/Value";
+import { CopyValue, Time, Value } from "../components/Value";
 import { carry } from "../lib/url";
 
 export function EvidencePage() {
@@ -48,13 +48,13 @@ export function EvidencePage() {
               </>}
               columns={[
                 { id: "collected_at", header: "수집 시각", cell: (e) => <Time iso={e.item.collected_at} />, sort: (e) => e.item.collected_at },
-                { id: "evidence_id", header: "증거 ID", cell: (e) => <span className="mono">{e.item.evidence_id}</span>, sort: (e) => e.item.evidence_id },
+                { id: "evidence_id", header: "증거 ID", cell: (e) => <CopyValue value={e.item.evidence_id} label="증거 ID" />, sort: (e) => e.item.evidence_id },
                 { id: "producer", header: "생산", cell: (e) => e.producer, sort: (e) => e.producer },
                 { id: "source", header: "출처", cell: (e) => e.item.source, sort: (e) => e.item.source },
                 { id: "path", header: "경로", cell: (e) => <span className="mono">{e.item.path}</span> },
                 { id: "media", header: "형식", cell: (e) => e.item.media_type },
                 { id: "bytes", header: "크기(B)", numeric: true, cell: (e) => e.item.bytes, sort: (e) => e.item.bytes },
-                { id: "sha", header: "SHA-256", cell: (e) => <Short value={e.item.sha256} /> },
+                { id: "sha", header: "SHA-256", cell: (e) => <CopyValue value={e.item.sha256} label="SHA-256" n={12}/> },
                 { id: "collector", header: "수집기", cell: (e) => <span className="mono">{`${e.item.collector.name} ${e.item.collector.version ?? "–"}`}</span> },
                 {
                   id: "window",
@@ -99,12 +99,12 @@ export function EvidencePage() {
               storageKey="evidence"
               empty={<StateView kind="empty" detail={keyword ? "검색 결과가 없습니다. 다른 ID나 출처를 입력하세요." : "증거 목록이 비어 있습니다."} />}
             />
-            {current && <DetailPanel title="증거 상세" subtitle={current.item.evidence_id} onClose={() => setSelected(null)}
+            {current && <DetailPanel title="증거 상세" subtitle={<CopyValue value={current.item.evidence_id} label="증거 ID"/>} onClose={() => setSelected(null)}
               tabs={[
                 {id:"about",label:"수집 정보",content:<KeyValue items={[
                   ["출처", current.item.source], ["생산", current.producer], ["수집기", current.item.collector.name],
                   ["수집 시각", <Time iso={current.item.collected_at} />], ["형식",current.item.media_type],
-                  ["SHA-256",<span className="mono">{current.item.sha256}</span>],["경로", <span className="mono">{current.item.path}</span>],
+                  ["SHA-256",<CopyValue value={current.item.sha256} label="SHA-256" />],["경로", <span className="mono">{current.item.path}</span>],
                   ["참조", current.item.refs?.length ? <div className="stack">{current.item.refs.map(ref => ref.startsWith("req:")
                     ? <Link key={ref} to={"/runtime/requests" + carry(params,{sel:ref.slice(4)})}>{ref}</Link>
                     : <span key={ref} className="mono">{ref}</span>)}</div> : "기록 없음"],

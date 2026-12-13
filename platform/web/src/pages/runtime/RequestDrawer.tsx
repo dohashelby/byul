@@ -13,7 +13,7 @@ import type { RuntimeRequestDetail } from "../../api/types";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
 
-import { Short, Time } from "../../components/Value";
+import { CopyValue, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
@@ -238,7 +238,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
     const bounded = q.error instanceof ApiError && q.error.code === "REQUEST_WINDOW_INCOMPLETE";
     return <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
       title="요청 상세"
-      subtitle={<span className="mono">{id}</span>}
+      subtitle={<CopyValue label="요청 ID" value={id} />}
       onClose={onClose}
       tabs={[{ id: "detail", label: "상세", content: bounded
         ? <p role="status">조회 범위에서 이 요청의 존재 여부를 확인할 수 없습니다.</p>
@@ -252,7 +252,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
   return (
     <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline
       title="요청 상세"
-      subtitle={<span className="mono">{id}</span>}
+      subtitle={<CopyValue label="요청 ID" value={id} />}
       onClose={onClose}
       tabs={[
         {
@@ -275,7 +275,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
                     items={[
                       ["증거 ID", <span className="mono">{ev.evidence_id}</span>],
                       ["경로", <span className="mono">{ev.path}</span>],
-                      ["SHA-256", <Short value={ev.sha256} n={16} />],
+                      ["SHA-256", <CopyValue label="SHA-256" value={ev.sha256} />],
                       ["수집", <Time iso={ev.collected_at} />],
                       ["자료 등급", <OriginBadge origin={ev.data_origin} />],
                     ]}

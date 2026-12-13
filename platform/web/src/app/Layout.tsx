@@ -125,6 +125,10 @@ export function ThemeToggle() {
 
 export function Brand() {
   return <span className={l.brandWordmark}>
+    <span className={l.brandMark} aria-hidden="true"><svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor">
+        <path d="m18 0 3.7 11.4L30 6l-5.4 8.3L36 18l-11.4 3.7L30 30l-8.3-5.4L18 36l-3.7-11.4L6 30l5.4-8.3L0 18l11.4-3.7L6 6l8.3 5.4Z"/>
+        <path d="m18 11 2.1 4.9L25 18l-4.9 2.1L18 25l-2.1-4.9L11 18l4.9-2.1Z" fill="var(--surface)"/>
+      </svg></span>
     <span className={l.brandName}>BYUL <span>Platform</span></span>
   </span>;
 }
@@ -360,20 +364,20 @@ export function Layout() {
     : [];
   return (
     <div className={l.shell} data-runtime-ui={areaKey === "runtime" ? "" : undefined}>
+      <a href="#byul-main" className={l.skip}>본문으로 이동</a>
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
         <Pagebar areaKey={areaKey} />
         <PasswordChangeWarning />
-        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
         {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
         {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
-        <main className={areaKey === "runtime" ? l.runtimeBody : undefined}>
+        <main id="byul-main" tabIndex={-1} className={areaKey === "runtime" ? l.runtimeBody : undefined}>
           <Suspense fallback={<StateView kind="loading" />}><Outlet /></Suspense>
         </main>
-        {areaKey === "runtime" && unavailable.length > 0 && (
+        {areaKey === "runtime" && (unavailable.length > 0 || meta.data?.example_mode) && (
           <details className={l.sourceNotes}>
             <summary>자료 출처와 수집 범위{unavailable.length ? " · " + unavailable.join(", ") + " 수집 공백 확인 필요" : ""}</summary>
-
+            <SourceExampleBanner meta={meta.data} />
             {unavailable.length > 0 && <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>}
           </details>
         )}

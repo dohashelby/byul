@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { useId, useEffect, useRef, useState, type ReactNode } from "react";
 import s from "./ui.module.css";
 
 export type PanelTab = { id: string; label: string; content: ReactNode };
@@ -23,6 +24,9 @@ export function DetailPanel({
   const [active, setActive] = useState(tabs[0]?.id);
   const current = tabs.find((t) => t.id === active) ?? tabs[0];
 
+  const panelId = useId();
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [current?.id]);
   const drawer = useRef<HTMLElement>(null);
   useEffect(() => {
     if (inline || !drawer.current) return;
@@ -30,12 +34,12 @@ export function DetailPanel({
     const node = drawer.current;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    node.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    node.querySelector<HTMLButtonElement>('[aria-label="상세 닫기"]')?.focus({ preventScroll: true });
     const keepFocus = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const items = Array.from(node.querySelectorAll<HTMLElement>(
         "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex='0']",
-      )).filter((item) => item.getClientRects().length);
+      )).filter((item) => item.tabIndex >= 0 && item.getClientRects().length);
       const first = items[0];
       const last = items.at(-1);
       if (!first || !last) return;
@@ -67,19 +71,29 @@ export function DetailPanel({
         </div>
         {actions}
         <button type="button" className={s.iconButton} onClick={onClose} aria-label="상세 닫기">
-          ×
+          <X size={18} aria-hidden />
         </button>
       </div>
       {tabs.length > 1 && (
-        <div className={s.tabs} role="tablist">
-          {tabs.map((t) => (
-            <button key={t.id} type="button" role="tab" className={s.tab} aria-selected={t.id === current?.id} onClick={() => setActive(t.id)}>
+        <div className={s.tabs} role="tablist" aria-label="상세 정보">
+          {tabs.map((t, i) => (
+            <button key={t.id} type="button" role="tab" id={panelId + t.id} aria-controls={panelId}
+              tabIndex={t.id === current?.id ? 0 : -1}
+              onKeyDown={event => {
+                const index = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length,
+                  Home: 0, End: tabs.length - 1 }[event.key];
+                if (index == null) return;
+                event.preventDefault();
+                setActive(tabs[index].id);
+                document.getElementById(panelId + tabs[index].id)?.focus();
+              }} className={s.tab} aria-selected={t.id === current?.id} onClick={() => setActive(t.id)}>
               {t.label}
             </button>
           ))}
         </div>
       )}
-      <div className={s.panelBody} role="tabpanel">
+      <div className={s.panelBody} ref={body} role="tabpanel" tabIndex={0} id={panelId}
+        aria-labelledby={tabs.length > 1 ? panelId + current?.id : undefined}>
         {current?.content}
       </div>
     </aside>

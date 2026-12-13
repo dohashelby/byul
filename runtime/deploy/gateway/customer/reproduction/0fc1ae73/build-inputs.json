@@ -1,0 +1,38 @@
+{
+  "source_commit": "0fc1ae73373f47300bfbd5849e24094693f71a6e",
+  "template_sha256sums": "6285a01ce4f6a70c3516260a587726640d7223f19f46090af861e39acc355167",
+  "gateway_image_sha256": "34f316dba53361faf0fb1071666107342e81a3c93e81286ca5e0926d1d285f58",
+  "runtime_wheel_sha256": "0de6c318adf178745e524def20d6a6824c441bebb4dc15e6ee0008d0bb51cd0a",
+  "web_dist_sha256": {
+    "assets/index-DAYmaSLc.js": "053ae3bbac3b38e59335307a045c41f5810ada80a86e22361c8d524404a66875",
+    "assets/index-SnHL-lc4.css": "9d6073de5bb9d581a86b8c85d98fb477a84c687d61a25fc25557416cad64219e",
+    "index.html": "c3a60ccf099c9c2556bd049110a734de118886a6272b43893ddcec8418dbea4a",
+    "licenses/runtime-mantine/NOTICE.md": "edee52fed7233e163f8f0b15ea23560852a8471209fa36ec8100fe09c04ba069",
+    "licenses/runtime-mantine/detect-node-es-LICENSE": "54b32293ea560d22cd9b62af9b2cda1a030d910a48c6601d227c5ff2338d95f8",
+    "licenses/runtime-mantine/floating-ui-core-LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce",
+    "licenses/runtime-mantine/floating-ui-dom-LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce",
+    "licenses/runtime-mantine/floating-ui-react-LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce",
+    "licenses/runtime-mantine/floating-ui-react-dom-LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce",
+    "licenses/runtime-mantine/floating-ui-utils-LICENSE": "0e4c9a9b6c71019cbbea3bdc20b01223110a9035700f9c960c8fcbf78c2325ce",
+    "licenses/runtime-mantine/get-nonce-LICENSE": "acf3b087b348d2f2e731b9d4131af185aad694c1204ce14a46909483fd42da05",
+    "licenses/runtime-mantine/mantine-core-LICENSE": "61c765e625bc25d55143f14de7554685c52f21d9e671d3d204304691a163d06a",
+    "licenses/runtime-mantine/mantine-hooks-LICENSE": "61c765e625bc25d55143f14de7554685c52f21d9e671d3d204304691a163d06a",
+    "licenses/runtime-mantine/packages.json": "90e45eb2f7d18fa70647275913ef5e0de718e87913e47a14cb8aeff536ea8fc3",
+    "licenses/runtime-mantine/react-number-format-LICENSE": "55aaf8cf3f0c02371907f2c6fdd8bb366647fd6d4be0cfcc403e62613597cab8",
+    "licenses/runtime-mantine/react-remove-scroll-LICENSE": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9",
+    "licenses/runtime-mantine/react-remove-scroll-bar-LICENSE": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84",
+    "licenses/runtime-mantine/react-style-singleton-LICENSE": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9",
+    "licenses/runtime-mantine/tabbable-LICENSE": "2ae096f44e6308c9be1843ddd9aa8326bc69f01b6a225bdf067d8a50aa5d8560",
+    "licenses/runtime-mantine/tagged-tag-license": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+    "licenses/runtime-mantine/tslib-CopyrightNotice.txt": "f8b254da37e08406ccb6c9d8321ef584d1b22f44f9e12d5436325aeea0e6d60b",
+    "licenses/runtime-mantine/tslib-LICENSE.txt": "5989359645911c04a140c49d89496b13feca980bbf36d2250a12d3b9d06250d6",
+    "licenses/runtime-mantine/type-fest-license-cc0": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    "licenses/runtime-mantine/type-fest-license-mit": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+    "licenses/runtime-mantine/use-callback-ref-LICENSE": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9",
+    "licenses/runtime-mantine/use-sidecar-LICENSE": "30f0cfddf483d1128e3610205020f2041a6c5e837aa999e0aa82e5576187d4a9"
+  },
+  "archive": {
+    "directory": "verified-customer-release",
+    "sha256": "e1853a3d7c682ea8ba1cadbef499606f65a47101d010f33978fd6b0e973c0aaa"
+  }
+}

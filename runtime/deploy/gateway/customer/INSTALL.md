@@ -542,7 +542,7 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/s
 
 ## 플랫폼 설치
 
-Gateway의 운영 조회 주소에 연결할 관리 호스트에서 실행합니다. API와 정적 웹 화면을 함께 제공합니다. 관리 호스트에서 패키지의 파일별 해시를 먼저 검증합니다. 임시 비밀번호 파일과 계정 저장소의 접근을 운영 계정으로 제한합니다.
+Gateway의 운영 조회 주소에 연결할 관리 호스트에서 실행합니다. API와 정적 웹 화면을 함께 제공합니다. 관리 호스트에서 패키지의 파일별 해시를 먼저 검증합니다. 임시 비밀번호 파일과 계정 저장소의 접근을 운영 계정으로 제한합니다. 고객 패키지에서는 합성 화면 자료를 만드는 `byul_platform.demo`를 제외합니다.
 
 ```sh
 umask 077
@@ -556,8 +556,26 @@ export PYTHONPATH="$RELEASE/runtime/src"
 export BYUL_BUNDLE_RUNTIME_PYTHON="$RELEASE/platform/api/.venv/bin/python"
 uv sync --locked --no-dev --project "$RELEASE/platform/api"
 uv pip install --python "$BYUL_BUNDLE_RUNTIME_PYTHON" --no-deps "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl"
+```
+
+### 최초 설치에서만 계정 생성
+
+필요한 계정이 아직 없고 비밀번호 출력 파일이 없는 것을 확인한 뒤 실행합니다.
+
+```sh
 uv run --locked --no-dev --project "$RELEASE/platform/api" python -m byul_platform.accounts_cli create --id "$VIEWER_ID" --role viewer --password-file "$PLATFORM_DATA_DIR/viewer.pw"
 uv run --locked --no-dev --project "$RELEASE/platform/api" python -m byul_platform.accounts_cli create --id "$APPROVER_ID" --role approver --password-file "$PLATFORM_DATA_DIR/approver.pw"
+```
+
+### 재설치에서 기존 계정 유지
+
+기존 `PLATFORM_DATA_DIR`와 계정 파일을 보존합니다. `BYUL_ACCOUNTS_FILE`로 계정 파일을 따로 지정한 환경은 같은 절대 경로를 유지합니다. 기본 계정 경로는 `$PLATFORM_DATA_DIR/accounts/accounts.json`입니다. 기존 계정 파일이 없거나 비어 있으면 시작 전에 데이터 경로와 복구본을 확인합니다.
+
+재설치에서는 위의 환경 설정과 `uv sync`를 다시 실행하고, 동기화 뒤 Gateway wheel을 다시 설치합니다. `accounts_cli create`는 건너뜁니다. 같은 계정 ID 또는 기존 비밀번호 출력 파일을 사용해 다시 생성하면 오류로 중단됩니다. 기존 비밀번호로 로그인해 조회자와 승인자의 역할을 확인합니다.
+
+### 플랫폼 시작
+
+```sh
 uv run --locked --no-dev --project "$RELEASE/platform/api" byul-platform
 ```
 

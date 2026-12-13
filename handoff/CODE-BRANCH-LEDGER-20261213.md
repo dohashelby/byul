@@ -29,7 +29,7 @@
 | `codex/sglang-plt12sup08-20261213` | PLT-12·SUP-08 | `512081ac` | `582b93d4` | 64 pass / 1 skip |
 | `codex/sglang-lif14req01-20261212` | LIF-14·REQ-01 | `9bf3de47` | `ee519151` | 186 pass / 4 skip |
 | `codex/sglang-req07req11-20261212` | REQ-07·REQ-11 | `9bf3de47` | `0acec186` | 88 pass |
-| `codex/sglang-ext-ci-20261213` | extension CI | `64b02220` | `206e36c6` | 5,090 pass / 13 skip |
+| `codex/sglang-ext-ci-20261213` | extension CI | `64b02220` | `64e6754d` | 298파일 (runner 실측 기준) |
 | `codex/sglang-prov-20261213` | provenance 재정합 | `30045ef5` | `d3942468` | 112 pass (Win/Linux) |
 
 권장 순서: **OBS-11·PLT-06 → PLT-12·SUP-08 → LIF-14·REQ-01 → REQ-07·REQ-11 → CI → provenance**.
@@ -46,7 +46,7 @@
 ## 5. 알려진 공백·보류
 
 - **#341**: `kubernetes_http.py` sha256 변경 → `reviewed_http_contract._CURRENT_RAW`, 두 `UPSTREAM_SOURCE`, `worker_security` 복합 identity가 깨진다. 리터럴만 갱신하면 자격 증거가 훼손된다. **transport 계약 갱신 + GPU 재자격**을 한 묶음으로 승인해야 한다.
-- **CI 공백**: 기존 CI는 `update/sglang-extension/tests`를 실행하지 않았다(`testpaths=["tests"]`). CI 브랜치가 322파일 목록으로 보완한다.
+- **CI 공백**: 기존 CI는 `update/sglang-extension/tests`를 실행하지 않았다(`testpaths=["tests"]`). CI 브랜치가 298파일 목록으로 보완한다. 첫 runner 실행에서 24파일이 `output/` 원본·process tree 부재로 실패해 제외했다.
 - **OBS-11 witness 스택**: `test_native_c_gateway_record_originals.py`가 읽는 3파일이 main에 없다. 조건부 skip(`SGLANG_OBS11_WITNESS_STACK_NOT_IN_MAIN`).
 - **PLT-06 C50**: C50 정의 artifact 부재.
 - **OBS-11 CLI**: `role_issuers` 파일 입력 미지원(Python API만).

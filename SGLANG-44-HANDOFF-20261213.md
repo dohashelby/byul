@@ -119,6 +119,7 @@
 
 ### 7.3 알려진 저장소 공백
 - `update/sglang-extension/tests`는 기존 CI에서 실행되지 않았다. CI 브랜치로 보완.
+  - 첫 GitHub runner 실행에서 24파일 172건이 `output/` 원본·process tree 부재로 실패 → 목록에서 제외(298파일 유지).
 - `test_native_c_gateway_record_originals.py`가 의존하는 OBS-11 witness 스택 3파일이 main에 없다 → 조건부 skip(`SGLANG_OBS11_WITNESS_STACK_NOT_IN_MAIN`).
 - PLT-06 C50 artifact 부재 → `C50_SOURCE_PROCESS_AND_PRIVATE_SELECTED_ANALYSIS_NOT_BOUND`.
 - OBS-11 `review-obs11` CLI는 `role_issuers` 파일 입력 미지원(Python API만).
@@ -176,8 +177,12 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
   $(cat ../../.github/sglang-extension-tests.txt)
 ```
 
-- 322파일 · 5,090 passed · 13 skipped · 0 failed (370초, CPython 3.12.3, LF).
-- 제외 147파일과 사유: `.github/sglang-extension-tests-excluded.txt`.
+- 로컬 측정(322파일): 5,090 passed / 13 skipped / 0 failed (370초, CPython 3.12.3, LF).
+- **GitHub runner 첫 실행(PR #349)**: 24파일 172건이 환경 의존으로 실패 → 목록에서 제외.
+  - `PRIVATE_OUTPUT_ORIGINALS_REQUIRED` 93+52건: `output/` 원본·git fixture 부재
+  - `RUNTIME_PROCESS_TREE_UNVERIFIED` 27건: runner에서 `SGLANG_PROCESS_TREE_DESCENDANT_UNVERIFIED`
+- 현재 CI 목록: **298파일**, 예상 4,917 passed / 14 skipped.
+- 제외 목록과 사유: `.github/sglang-extension-tests-excluded.txt`.
 
 ### 8.4 환경 의존 실패 분류
 - `BYUL_A_*` private 원본 부재

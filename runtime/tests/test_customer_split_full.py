@@ -32,3 +32,18 @@ def test_split_customer_paths_are_inside_the_observation_mount():
     for source in ("hubble", "tetragon"):
         assert cfg["observation_feeds"][source] == mount["mountPath"] + f"/{source}.jsonl"
         assert cfg["observation_heartbeats"][source] == mount["mountPath"] + f"/{source}.heartbeat.json"
+
+
+    stable = split_config.render(base, split, stable_agent=True)
+    workload, = [row for row in stable if row["kind"] == "StatefulSet"]
+    service, = [row for row in stable if row["kind"] == "Service" and row["metadata"]["name"] == "byul-node-agent"]
+    previous, = [row for row in rendered if row["kind"] == "DaemonSet"]
+    assert workload["metadata"]["name"] == "byul-node-agent"
+    assert workload["spec"]["serviceName"] == service["metadata"]["name"]
+    assert workload["spec"]["replicas"] == 1
+    assert service["spec"]["clusterIP"] == "None"
+    assert workload["spec"]["template"]["spec"] == previous["spec"]["template"]["spec"]
+    assert not any(row["kind"] == "DaemonSet" for row in stable)
+    assert [r for r in stable if "NetworkPolicy" in r["kind"]] == [
+        r for r in rendered if "NetworkPolicy" in r["kind"]
+    ]

@@ -711,6 +711,7 @@ def _parser() -> argparse.ArgumentParser:
         (("--context",), {"required": True}),
         (("--node",), {"required": True, "help": "engine node name"}),
         (("--agent-pod",), {"help": "approved node-agent Pod name; use a named GET instead of a namespace list"}),
+        (("--agent-controller-uid",), {"help": "verified singleton StatefulSet UID for stable named recovery"}),
         (("--management-dir",), {"required": True}),
         (("--state-dir",), {"required": True}),
         (("--audit-dir",), {"default": None}),
@@ -737,6 +738,8 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
     args = parser.parse_args(argv)
     if min(args.interval, args.asset_interval, args.asset_timeout, args.gpu_interval) <= 0:
         parser.error("--interval, --asset-interval, --asset-timeout and --gpu-interval must be positive")
+    if args.agent_controller_uid and not args.agent_pod:
+        parser.error("--agent-controller-uid requires --agent-pod")
     if bool(args.asset_manifest) != bool(args.asset_report):
         parser.error("--asset-manifest and --asset-report go together")
 
@@ -748,6 +751,8 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
         if args.agent_pod is None:
             return KubectlFetch(**config)
         try:
+            if args.agent_controller_uid:
+                config["controller_uid"] = args.agent_controller_uid
             return NamedKubectlFetch(args.agent_pod, **config)
         except ValueError as error:
             parser.error(str(error))

@@ -403,7 +403,11 @@ ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
 
 중계는 Gateway 노드의 승인된 서비스 UID·GID 10000과 보조 그룹 GID 10010으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 아래 회전 Pod가 토큰을 만료 전에 교체한다. 기존 설치를 전환할 때는
 회전 Pod가 Ready 상태이고 relay가 현재 엔진 노드의 관측을 다시 중계하는지 확인한다.
-에이전트 Pod가 바뀌면 설치기를 다시 실행하여 새 이름에 한정된 exec 권한을 적용한다.
+기본 DaemonSet에서는 Pod 이름이 바뀔 때 설치기를 다시 실행해 새 이름에 한정된 exec 권한을 적용한다.
+
+고객 단일 엔진 노드에서 정상 Pod 교체를 자동 복구하려면 별도 승인된 설치·전환 시 `customer_split_full.py --stable-agent`를 사용한다. 렌더러는 동일한 엔진 노드·마운트·양방향 네트워크 차단 정책으로 단일 StatefulSet과 headless Service를 구성한다. 기존 DaemonSet 설치의 전환은 이전 수집 식별자·RBAC·릴레이 상태를 보존하고, 승인된 작업 시간에 이전 DaemonSet을 분리한 뒤 새 워크로드를 적용해 Ready를 확인한다. 두 컨트롤러를 중첩 적용하는 절차는 제공하지 않는다.
+
+중계 설정에 `"agent_pod": "byul-node-agent-0"`을 추가해 기존 설치기를 실행한다. 설치기는 단일 StatefulSet과 현재 Pod의 소유 관계를 확인하고 기존과 같은 Pod 이름 한 곳의 exec 권한을 설정한다. 이후 릴레이는 같은 노드와 컨트롤러 UID를 검증하며, 정상 교체 뒤 같은 Pod 이름의 새 UID를 발견하면 원본 파일과 저장 오프셋을 대조해 재수집한다. 실행 중 Pod UID가 바뀐 응답은 버리고 공백을 기록한다. StatefulSet 자체를 삭제·재생성해 컨트롤러 UID가 달라지면 설치 시 수행한 인가 대조가 다시 필요하다. 투영 토큰 회전과 센서 역할은 기존 절차대로 유지한다. [Kubernetes StatefulSet 이름 규칙](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id)
 
 ```sh
 export RELAY_ROTATOR=/secure/byul-relay-token-rotator.json

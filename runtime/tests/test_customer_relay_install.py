@@ -105,3 +105,48 @@ def test_relay_rejects_unrelated_uid_before_issuing_credentials(installer, monke
     monkeypatch.setattr(installer.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name="byul-runtime"))
     with pytest.raises(PermissionError, match="identity conflicts"):
         installer.provision_credential({})
+
+
+def test_stable_relay_installer_binds_verified_singleton_name_and_uid(installer, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    name = "byul-node-agent-0"
+    pod = {"metadata": {"name": name, "ownerReferences": [
+        {"kind": "StatefulSet", "name": "byul-node-agent", "uid": "controller-uid", "controller": True},
+    ]}, "spec": {"nodeName": "engine"},
+        "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
+    other = {"metadata": {"name": "legacy-agent"}, "spec": pod["spec"], "status": pod["status"]}
+    applies = []
+
+    def run(command, **kwargs):
+        if "statefulset" in command:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "metadata": {"name": "byul-node-agent", "uid": "controller-uid"}, "spec": {"replicas": 1},
+            }))
+        if "get" in command:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [other, pod]}))
+        if "can-i" in command:
+            allowed = f"pods/{name}" in command
+            return SimpleNamespace(returncode=0 if allowed else 1, stdout="yes" if allowed else "no", stderr="")
+        if "apply" in command:
+            applies.append(json.loads(kwargs["input"]))
+        return SimpleNamespace()
+
+    def issue(args):
+        args.output.write_text("fixture")
+        args.output.chmod(0o600)
+
+    monkeypatch.setattr(installer, "verify_relay_identity", Mock())
+    monkeypatch.setattr(installer, "issue", issue)
+    monkeypatch.setattr(installer.os, "chown", Mock())
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    config = {key: "/srv/byul/" + key for key in installer.REQUIRED}
+    config.update(kubeconfig=str(tmp_path / "relay.conf"), namespace="test", context="target",
+                  engine_node="engine", agent_pod=name)
+    controller = installer.provision_credential(config)
+    assert controller == "controller-uid"
+    assert len(applies) == 2
+    role = next(item for item in applies[-1]["items"] if item["kind"] == "Role")
+    assert role["rules"][-1] == {"apiGroups": [""], "resources": ["pods/exec"],
+                                 "verbs": ["create"], "resourceNames": [name]}
+    assert f"--agent-pod {name} --agent-controller-uid controller-uid" in installer.render(config, controller)

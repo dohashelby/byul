@@ -96,13 +96,18 @@ class KubectlFetch:
 class NamedKubectlFetch(KubectlFetch):
     """Use a Role scoped to one node-agent Pod name."""
 
-    def __init__(self, agent_pod: str, **kwargs: Any):
+    def __init__(self, agent_pod: str, *, controller_uid: str | None = None, **kwargs: Any):
         if not _POD_NAME.fullmatch(agent_pod):
             raise ValueError("invalid node-agent Pod name")
         super().__init__(**kwargs)
         self.agent_pod = agent_pod
+        if controller_uid is not None and (
+            agent_pod != "byul-node-agent-0" or not re.fullmatch(r"[a-z0-9-]{1,64}", controller_uid)
+        ):
+            raise ValueError("invalid stable node-agent controller")
+        self.controller_uid = controller_uid
 
-    def _find_pod(self) -> str:
+    def _checked_pod(self) -> dict:
         name = self.agent_pod
         done = self._run([*self._base(), "get", "pod", name, "-o", "json"])
         if done.returncode != 0:
@@ -112,7 +117,27 @@ class NamedKubectlFetch(KubectlFetch):
             metadata = pod["metadata"]
             if (metadata.get("name") == name and metadata.get("labels", {}).get("app") == "byul-node-agent"
                     and not metadata.get("deletionTimestamp") and self._ready_on_node(pod)):
-                return name
+                if self.controller_uid is None:
+                    return metadata
+                if (not isinstance(metadata.get("uid"), str) or not metadata["uid"]
+                        or not any(ref.get("controller") is True and ref.get("kind") == "StatefulSet"
+                                   and ref.get("name") == "byul-node-agent" and ref.get("uid") == self.controller_uid
+                                   for ref in metadata.get("ownerReferences", ()))):
+                    raise PullFailure("AGENT_CONTROLLER_MISMATCH")
+                return metadata
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise PullFailure("AGENT_LOOKUP_FAILED") from error
         raise PullFailure("AGENT_NOT_FOUND")
+
+    def _find_pod(self) -> str:
+        return self._checked_pod()["name"]
+
+    def __call__(self, args: list[str], stdin: bytes | None = None) -> dict:
+        if self.controller_uid is None:
+            return super().__call__(args, stdin)
+        before = self._checked_pod()
+        self._pod = before["name"]
+        answer = super().__call__(args, stdin)
+        if self._checked_pod()["uid"] != before["uid"]:
+            raise PullFailure("AGENT_GENERATION_CHANGED")
+        return answer

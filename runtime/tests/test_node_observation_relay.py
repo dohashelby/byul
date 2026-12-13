@@ -1214,6 +1214,68 @@ def test_pinned_agent_refuses_unverified_pod_without_discovery(reply):
     assert len(run.commands) == 1 and run.commands[0][0][5:8] == ["get", "pod", "agent-1"]
 
 
+def test_stable_agent_recovers_with_same_name_and_controller_after_pod_uid_changes():
+    def pod(uid, owner="stateful-controller"):
+        reply = json.loads(pinned_agent(name="byul-node-agent-0"))
+        reply["metadata"].update(uid=uid, ownerReferences=[
+            {"kind": "StatefulSet", "name": "byul-node-agent", "uid": owner, "controller": True},
+        ])
+        return (0, json.dumps(reply), "")
+
+    success = (0, answer(), "")
+    run = FakeRun(pod("old"), success, pod("new"),
+                  (1, "", "not ready"),
+                  pod("new"), success, pod("new"),
+                  pod("forged", "unexpected-controller"))
+    fetch = relay_mod.NamedKubectlFetch("byul-node-agent-0", controller_uid="stateful-controller",
+                                       context="ctx", namespace="serving-lab", node=NODE, runner=run)
+    for code in ("AGENT_GENERATION_CHANGED", "AGENT_LOOKUP_FAILED"):
+        with pytest.raises(relay_mod.PullFailure, match=code):
+            fetch(["check"])
+    assert fetch(["check"])["ok"] is True
+    with pytest.raises(relay_mod.PullFailure, match="AGENT_CONTROLLER_MISMATCH"):
+        fetch(["check"])
+    assert all(command[5:8] == ["get", "pod", "byul-node-agent-0"]
+               or command[5:7] == ["exec", "byul-node-agent-0"] for command, _ in run.commands)
+
+
+def test_stable_agent_replacement_resumes_collection_from_saved_offset(origin, dirs):
+    pod_uid = "before"
+
+    def run(command, **kwargs):
+        if command[5] == "get":
+            assert command[5:8] == ["get", "pod", "byul-node-agent-0"]
+            if pod_uid is None:
+                return subprocess.CompletedProcess(command, 1, "", "not ready")
+            doc = json.loads(pinned_agent(name="byul-node-agent-0"))
+            doc["metadata"].update(uid=pod_uid, ownerReferences=[
+                {"controller": True, "kind": "StatefulSet", "name": "byul-node-agent", "uid": "same-controller"},
+            ])
+            return subprocess.CompletedProcess(command, 0, json.dumps(doc), "")
+        assert command[5:7] == ["exec", "byul-node-agent-0"]
+        reader_args = command[command.index("/opt/byul/runtime/tools/node_agent_reader.py") + 1:]
+        return subprocess.CompletedProcess(command, 0, json.dumps(origin(reader_args)), "")
+
+    transport = relay_mod.NamedKubectlFetch("byul-node-agent-0", controller_uid="same-controller",
+                                            context="ctx", namespace="test", node=NODE, runner=run)
+    clock = Clock()
+    relay = make(transport, dirs, clock)
+    origin.record(2)
+    assert relay.run_once()["ok"]
+    old_bytes = out(dirs).read_bytes()
+    pod_uid = None
+    origin.record(3)
+    clock.advance(2)
+    assert relay.run_once()["transport_failed"]
+    assert out(dirs).read_bytes() == old_bytes
+    pod_uid = "after"
+    clock.advance(2)
+    assert relay.run_once()["ok"]
+    assert out(dirs).read_bytes() == Path(origin.access).read_bytes()
+    assert relay.state["last_gap"]["backfill"] == "resumed_from_saved_offset"
+    assert relay.state["reconnect_count"] == 1
+
+
 # --- command line ----------------------------------------------------------------------------
 
 def run_main(argv, **kwargs):

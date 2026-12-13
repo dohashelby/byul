@@ -670,7 +670,7 @@ class BundleToolsTest(unittest.TestCase):
         }))
         with (
             patch.object(GatewayApp, "start", autospec=True, side_effect=start) as startup,
-            patch("threading.Event.wait", return_value=None),
+            patch("threading.Event.wait", side_effect=KeyboardInterrupt),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main([

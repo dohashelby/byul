@@ -166,6 +166,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       const rows = Array.from(el.querySelectorAll("[data-runtime-align]")).filter(n => !n.closest("[data-runtime-align=title] [data-runtime-align=filters]"));
       const x = Object.fromEntries(rows.map(n => [n.getAttribute("data-runtime-align"),n.getBoundingClientRect().left]));
       const visual = el.querySelector("[data-runtime-align=chart]");
+      const recent = el.querySelector("[data-runtime-align=table]");
       const title = el.querySelector("h1");
       const metrics = [...el.querySelectorAll("[data-runtime-align=metrics] > div > a:first-child")];
       const chartAndText = metrics.map(metric => {
@@ -206,6 +207,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
         return (Math.max(...values) + .05) / (Math.min(...values) + .05);
       });
       return { x, bottom:visual?.getBoundingClientRect().bottom ?? 0, viewport:innerHeight,
+        recentTop:recent?.getBoundingClientRect().top,
         tableRow:tableRow?.getBoundingClientRect().height ?? null,
         tableTitleWeight:heading && getComputedStyle(heading).fontWeight,
         title: title?.textContent, borders, chartAndText, textSizes,
@@ -248,6 +250,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
     });
     assert.deepEqual(visibleViolations, []);
     if (kind === "현황") {
+      assert(data.bottom > 0 && data.recentTop >= data.bottom, "trend must precede recent events");
       assert.equal(data.chartAndText.length,5);
       assert(data.chartAndText.every(delta=>delta!==null && delta>=0));
       assert.equal(data.tableTitleWeight,"400");
@@ -281,6 +284,11 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       const menuLabels = ["현황", "요청", "수집 상태", "재검증 요청", "프로세스·파일 이벤트 (Tetragon)"];
       for (const label of menuLabels) assert.equal(await sidebar.getByRole("link", {name:label, exact:true}).count(), 1);
       assert.equal(await sidebar.getByRole("link", {name:"현황",exact:true}).getAttribute("aria-current"), "page");
+      const currentLink = sidebar.getByRole("link", {name:"현황",exact:true});
+      assert.deepEqual(await currentLink.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.borderLeftWidth, style.boxShadow];
+      }), ["0px", "none"]);
       assert.equal(await navigation.locator("header").getByText(/확인 필요|재검증 대기/).count(), 0);
       const attention = navigation.locator("main summary").getByText("확인 필요 2건");
       await attention.click();

@@ -282,7 +282,7 @@ export function Layout() {
       }).map(([name]) => name)
     : [];
   return (
-    <div className={l.shell}>
+    <div className={l.shell} data-runtime-ui={runtimeBody || (pathname === "/evidence" && areaKey === "runtime") ? "" : undefined}>
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
         <Pagebar />

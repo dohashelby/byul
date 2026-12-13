@@ -250,3 +250,15 @@
   gap: .7rem;
 }
 .soleVerdict { color: #245dba; }
+
+.subtabs {gap:5px;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:8px}
+.subtab {padding:7px 11px;font-size:12px;line-height:1.35;border:0;margin:0;border-radius:5px}
+.subtab:hover {background:var(--surface-2)}
+.subtabActive {background:var(--accent-soft);color:var(--accent-ink);font-weight:650}
+.evidenceBox,.verdictCard {padding:14px;border-radius:8px;border:1px solid var(--border);overflow-wrap:anywhere}
+.statusTable {font-size:12px}
+.statusTable :is(th,td) {padding:8px 10px;line-height:1.5}
+.h4 {font-size:14px;font-weight:650}
+@media(max-width:1000px) {
+  .cardGrid3,.metricCards {grid-template-columns:1fr}
+}

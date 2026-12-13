@@ -61,3 +61,14 @@
 
 .warning .indicator { white-space: normal; color: var(--indicator-orange); }
 .warning a { color: inherit; text-decoration: underline; }
+
+:global([data-runtime-ui]) main .indicator {font-size:12px;font-weight:550}
+:global([data-runtime-ui]) main .indicator[data-variant="allowed"] {color:light-dark(#096f5c,#57d5b0)}
+:global([data-runtime-ui]) main .indicator:is([data-variant="policy"],[data-variant="engine"],[data-variant="error"]) {
+  color:light-dark(#b72f41,#ff9099);
+  --indicator-color:currentColor;
+}
+:global([data-runtime-ui]) main .indicator:is([data-variant="input"],[data-variant="attention"]) {
+  color:light-dark(#905405,#ffca76);
+  --indicator-color:currentColor;
+}

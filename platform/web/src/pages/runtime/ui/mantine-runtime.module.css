@@ -221,7 +221,7 @@
 .lower .table button:hover {color:var(--accent)}
 .lower .table [data-indicator] {font-size:12px;font-weight:550}
 .lower .table [data-indicator=blocked] {color:var(--meaning-denied);--indicator-color:currentColor}
-.lower .table [data-indicator=detected] {color:var(--meaning-detected);--indicator-color:currentColor}
+.lower .table [data-indicator=detected] {color:var(--indicator-orange)}
 .lower .reasons a {padding:10px 0;align-items:center;gap:10px;font-size:13px}
 .reasons a span:first-child {color:var(--soft);font-size:12px}
 .reasons a span:nth-child(2) {flex:1}
@@ -239,3 +239,14 @@
   .status details:first-of-type {margin-left:0}
   .refresh {margin:0}
 }
+
+/* Event log panels sit outside the overview grid. */
+.content > .section {padding:15px 18px;gap:12px;overflow:auto}
+.content > .section .table {font:13px/1.45 var(--font-sans)}
+.content > .section .table th {font-size:12px;background:var(--frame-hover);color:var(--soft)}
+.content > .section .table :is(td,th) {padding:9px 10px;border-color:var(--line)}
+.content > .section .table tr:hover td {background:var(--frame-hover)}
+.content .filters > details {font-size:12px;color:var(--soft)}
+.content .filters > details[open] {flex-basis:100%}
+.content .filters > details summary {color:var(--accent);font-weight:550}
+.content .verdict {border-radius:7px;padding:14px;overflow-wrap:anywhere}

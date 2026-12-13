@@ -115,6 +115,50 @@ PY
 
 ## 4. 노드 저장소와 인증 입력
 
+### GPU 관측 작성기
+
+NVIDIA GPU 노드에는 드라이버와 `nvidia-smi`가 필요하다. 패키지에 포함된 서비스는 기본
+`ENGINE_CODE_ROOT=/opt/byul/runtime`와 `ENGINE_GPU_ROOT=/srv/engine/gpu-status`를 사용한다.
+경로가 다르면 고객 systemd 설정의 `ExecStart`와 `ReadWritePaths`, split-full의 `engine_gpu`를
+함께 맞춘다. 기존 작성기가 있으면 해당 출력 경로에 작성기를 한 개만 유지한다.
+최초 설치 시 다음 디렉터리 준비를 노드 저장소 설정의 `test -d` 전에 실행한다.
+
+```sh
+ssh "$ENGINE_NODE_SSH" 'sudo sh -es' <<'GPU_IDENTITY'
+by_gid=$(getent group 10010 || test "$?" -eq 2)
+by_name=$(getent group byul-observe || test "$?" -eq 2)
+test "$by_gid" = "$by_name"
+getent group byul-observe >/dev/null || groupadd -g 10010 byul-observe
+id byul-gpu-status >/dev/null 2>&1 || useradd --system --no-create-home -g byul-observe -s /usr/sbin/nologin byul-gpu-status
+test "$(id -g byul-gpu-status)" = 10010
+test "$(getent passwd byul-gpu-status | cut -d: -f7)" = /usr/sbin/nologin
+test ! -L /srv/engine/gpu-status
+if test -e /srv/engine/gpu-status; then
+    test "$(stat -c '%U:%g:%a' /srv/engine/gpu-status)" = byul-gpu-status:10010:2750
+else
+    install -d -o byul-gpu-status -g byul-observe -m 2750 /srv/engine/gpu-status
+fi
+GPU_IDENTITY
+```
+
+아래 노드 저장소 설정에서 엔진 노드에 runtime 파일을 배치한 뒤, 노드 에이전트 기동 전에 서비스를 설치한다.
+
+```sh
+ssh "$ENGINE_NODE_SSH" 'sudo sh -ec "
+  install -m 0644 /dev/stdin /etc/systemd/system/byul-customer-gpu-status.service
+  systemctl daemon-reload
+  systemctl enable byul-customer-gpu-status.service
+  systemctl restart byul-customer-gpu-status.service
+"' < "$RELEASE/byul-customer-gpu-status.service"
+```
+
+설치 점검의 `gpu_observation`은 활성 엔진 노드의 신선한 GPU 수치가 Gateway에 도달할
+때 통과한다. `gpu_observation_reason`은 미설정, 파일 누락, 만료, 수집 실패, 수치 누락,
+중계 근거 불일치를 표시한다. NVIDIA GPU 관측을 지원하지 않는 환경은 이 인수 항목을
+미충족으로 기록한다.
+
+### 노드 저장소 설정
+
 Gateway가 쓸 노드에서 승인 묶음을 배포한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID 10000)과 그룹 byul-observe(GID 10010)의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID 10010과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
 
 ```sh

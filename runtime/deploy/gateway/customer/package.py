@@ -24,6 +24,7 @@ EXTRA = (
     Path("platform/api/src/byul_platform/bundle_inputs.py"),
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
+    Path("runtime/tools/gpu_status.py"),
     Path("runtime/tools/tetragon_observation_io.py"),
     Path("runtime/tools/tetragon_status.py"),
     Path("runtime/tools/tetragon_capability.py"),
@@ -40,6 +41,7 @@ NONCUSTOMER_TOOLS = {
 }
 ROOT_SOURCES = (
     "INSTALL.md", "render_engine_audit_patch.py", "byul-customer-tetragon-status.service.in",
+    "byul-customer-gpu-status.service",
     "check_install.py", "collector.example.json", "collector_rbac.py", "collector_token_mirror.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 

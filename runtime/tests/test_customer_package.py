@@ -77,3 +77,14 @@ def test_customer_archive_contains_only_allowlisted_files(tmp_path):
     package.archive_customer(folder, archive)
     with tarfile.open(archive) as bundle:
         assert bundle.getnames() == ["customer/ALLOWLIST.txt", "customer/image.tar"]
+
+
+def test_customer_package_stages_gpu_snapshot_producer_and_service(tmp_path):
+    spec = importlib.util.spec_from_file_location("customer_package_gpu", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.overlay_sources(REPO, tmp_path)
+    assert (tmp_path / "runtime/tools/gpu_status.py").is_file()
+    unit = (tmp_path / "byul-customer-gpu-status.service").read_text()
+    assert "User=byul-gpu-status" in unit
+    assert "/srv/engine/gpu-status/gpu-state.json" in unit

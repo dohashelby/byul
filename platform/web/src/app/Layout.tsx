@@ -371,14 +371,14 @@ export function Layout() {
         <PasswordChangeWarning />
         {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
         {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
+        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
         <main id="byul-main" tabIndex={-1} className={areaKey === "runtime" ? l.runtimeBody : undefined}>
           <Suspense fallback={<StateView kind="loading" />}><Outlet /></Suspense>
         </main>
-        {areaKey === "runtime" && (unavailable.length > 0 || meta.data?.example_mode) && (
+        {areaKey === "runtime" && unavailable.length > 0 && (
           <details className={l.sourceNotes}>
-            <summary>자료 출처와 수집 범위{unavailable.length ? " · " + unavailable.join(", ") + " 수집 공백 확인 필요" : ""}</summary>
-            <SourceExampleBanner meta={meta.data} />
-            {unavailable.length > 0 && <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>}
+            <summary>수집 범위 · {unavailable.join(", ")} 수집 공백 확인 필요</summary>
+            <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
           </details>
         )}
       </div>

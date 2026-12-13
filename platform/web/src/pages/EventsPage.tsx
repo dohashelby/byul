@@ -1,4 +1,4 @@
-import { errorKind } from "../components/Misc";
+import { Banner, errorKind } from "../components/Misc";
 import { useAuth } from "../api/auth";
 import type { RuntimeEvent } from "../api/types";
 import { type Column } from "../components/DataTable";
@@ -32,6 +32,7 @@ export function EventsPage() {
   const chart = bucketize(rows, (event) => event.recorded_at, eventResult, RESULT_SERIES.map((series) => series.key), view.range);
   const unknown = view.env || view.selectedTarget ? all.filter((event) => !event.target_ref && inRange(event.recorded_at, view.range)).length : 0;
   const retry = () => void q.refetch();
+  const cachedTimes = q.isError && data ? rows.map((row) => row.recorded_at).sort((a, b) => Date.parse(a) - Date.parse(b)) : [];
   const cols: Column<RuntimeEvent>[] = [
     { id: "occurred_at", header: "발생 시각", cell: (e) => <Time iso={e.occurred_at ?? e.recorded_at} />, sort: (e) => e.occurred_at ?? e.recorded_at },
     { id: "source", header: "출처", cell: (e) => sourceText(e.source), sort: (e) => e.source },
@@ -52,6 +53,10 @@ export function EventsPage() {
   return <MantineRuntime label="사건 로그">
     <RuntimeTitle title="사건 로그" example={all.some(isExample) || data?.source?.mode === "example"}
       view={view} updated={q.dataUpdatedAt} retry={retry} />
+    {q.isError && data && <Banner kind="unofficial">
+      <strong>사건 갱신 실패</strong> · 마지막 정상 갱신 <Time iso={new Date(q.dataUpdatedAt).toISOString()} />
+      {cachedTimes.length > 0 && <> · 표시 중인 기록 <Time iso={cachedTimes[0]} />–<Time iso={cachedTimes.at(-1)} /></>}
+    </Banner>}
     <div className={m.filters} aria-label="사건 필터" data-runtime-align="filters">
       <TargetFilter view={view} targets={all.map((event) => event.target_ref)} />
       <EventFilters view={view} scoped={scoped} />

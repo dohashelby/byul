@@ -74,7 +74,7 @@ function Report({ id, revision, sha256, selected, onSelect, spatial }: { spatial
   sha256: string | null; selected: string | null; onSelect: (id: string | null) => void }) {
   const [area,setArea] = useState("");
   const q = useResult(id, revision, sha256);
-  const overview = useOverview(null);
+  const overview = useOverview(null, spatial);
   return <Query q={q}>{(d) => <>
     {spatial && <ReportConsole overview={overview.data} overviewError={overview.isError} reference={d.item?.report_ref} report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
     <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />

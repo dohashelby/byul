@@ -41,7 +41,7 @@ export const usePolicyInputPreview = (document: PolicyDoc, enabled = true) => us
 });
 
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => getJson<Meta>("/api/meta"), refetchInterval: 30_000 });
-export const useOverview = (environment?: string | null) => useQuery({ queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
+export const useOverview = (environment?: string | null, enabled = true) => useQuery({ enabled, queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
 // runtime 화면은 원래 runtime 대시보드처럼 3초마다 갱신한다.
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };

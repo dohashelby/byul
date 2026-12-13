@@ -53,9 +53,9 @@ export function DashboardPage() {
       .filter((entry): entry is [string, string] => entry[1] !== null));
     const target: Record<string, string> = !view.env && view.selectedTarget ? { target: view.selectedTarget } : {};
     const scoped = path.startsWith("/runtime/") ? target : {};
-    return path === "/runtime/events"
-      ? `${path}${carry(view.params, { ...activeFilters, ...scoped, ...params })}`
-      : `${path}${carry(view.params, { ...scoped, ...params })}`;
+    const observation = path === "/runtime/observe/hubble" || path === "/runtime/observe/tetragon";
+    const filters = path === "/runtime/events" || observation ? activeFilters : {};
+    return `${path}${carry(view.params, { ...filters, ...scoped, ...(observation ? { event_time: "recorded" } : {}), ...params })}`;
   };
   const retry = () => { void overview.refetch(); void events.refetch(); void requests.refetch(); void gpu.refetch(); };
 

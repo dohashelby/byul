@@ -23,6 +23,7 @@ import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon"
 import { collectorNeedsAttention, useRuntimeProblems } from "./problems";
 import { EventWindowNote } from "./EventWindowNote";
 import { RuntimeCheckScope } from "./RuntimeCheckScope";
+import { eventFilterValues, eventMatches } from "./ui/EventFilters";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
@@ -279,12 +280,16 @@ export function RuntimeObservePage() {
   const kind = params.get("kind");
   const kindFilter = kind === "process" || kind === "file_access" || kind === "process_exec" || kind === "process_exit" ? kind : "";
   const scope: Record<string, string> = !env && targetRef ? { target: targetRef } : {};
-  const observations = (events.data?.items ?? []).filter((e) => e.observation);
-  // Hubble은 DROPPED를 먼저 보여준다.
-  const hubble = observations.filter((e) => e.source === "hubble"
-    && inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
-  const tetragonAll = observations.filter((e) => e.source === "tetragon");
-  const scoped = tetragonAll.filter((e) => inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const useRecordedTime = params.get("event_time") === "recorded";
+  const filters = eventFilterValues(params);
+  const allObservations = (events.data?.items ?? []).filter((event) => event.observation);
+  const tetragonAll = allObservations.filter((event) => event.source === "tetragon");
+  const observations = allObservations.filter((event) =>
+    matchesTarget(event.target_ref, env, targetRef)
+      && inRange(useRecordedTime ? event.recorded_at : event.occurred_at ?? event.recorded_at, range)
+      && eventMatches(event, filters));
+  const hubble = observations.filter((e) => e.source === "hubble");
+  const scoped = observations.filter((e) => e.source === "tetragon");
   const tetragon = scoped.filter((e) => kindFilter === "process"
     ? ["process_exec", "process_exit"].includes(e.observation!.kind) : !kindFilter || e.observation!.kind === kindFilter);
   const item = status.data?.item;
@@ -294,6 +299,7 @@ export function RuntimeObservePage() {
       <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
         {sub !== "hubble" && <Technical title="관측 범위">관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</Technical>}
         {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
+        {useRecordedTime && (sub === "hubble" || sub === "tetragon") && <small>기간 기준 · 기록 시각</small>}
       </PageHead>
       {sub === "collectors" && item && (
         <div className={rt.collectorStats}>

@@ -49,7 +49,15 @@ INTEGRATION_FILES = {
     'gateway/response_timeout.py': '8a17a5ce1f59320370d41db9a76b76deeddbaa602dd0eae19b38b0b88dc988d8',
     'observation/store.py': '61ed2d45705d611f4fb2e44a898a3a18721af7220dbe39f908faeb2e1a56634c',
 }
-SUPPORTED_SOURCES = {BASELINE: BASELINE_FILES, INTEGRATION: INTEGRATION_FILES}
+FOLLOWUP = "492fcf56"
+HANDOFF_TRIAL = "492fcf56+7709f7b1"
+SUPPORTED_SOURCES = {
+    BASELINE: BASELINE_FILES,
+    INTEGRATION: INTEGRATION_FILES,
+    FOLLOWUP: INTEGRATION_FILES,
+    HANDOFF_TRIAL: {**INTEGRATION_FILES, "observation/store.py": "7709f7b1caa719c3782b9eefc116b1bf30ed597c471eb28ab16cb18e79a9daa1"},
+    "492fcf56+a9288bb6": {**INTEGRATION_FILES, "observation/store.py": "a9288bb6b5214ca89abc9d1fa633c01f17fb52dc7c429ce7c7b2a59476847749"},
+}
 
 
 def check_baseline(revision=BASELINE):
@@ -194,7 +202,15 @@ class Probe:
             sample["marks_ns"][label] = monotonic_ns()
         return result
 
+    def release(self, original, limiter):
+        sample = self.current
+        if sample is not None:
+            sample["marks_ns"]["slot_release_begin"] = monotonic_ns()
+        return self.mark_return(original, "slot_release", limiter)
+
     def started(self, original, limiter):
+        if self.current is not None:
+            self.current["marks_ns"]["slot_attempt_begin"] = monotonic_ns()
         result = original(limiter)
         sample = self.current
         if sample is not None:
@@ -320,8 +336,7 @@ class Probe:
             self.hook(RequestRecords, "append", self.record)
             self.hook(JsonlStore, "_open", self.journal_open)
             self.hook(request_flow.ConcurrencyLimiter, "try_acquire", self.started)
-            self.hook(request_flow.ConcurrencyLimiter, "release",
-                      lambda orig, *args: self.mark_return(orig, "slot_release", *args))
+            self.hook(request_flow.ConcurrencyLimiter, "release", self.release)
             self.hook(Handler, "start_stream_response",
                       lambda orig, *args: self.mark_return(orig, "downstream_headers_sent", *args))
             self.hook(Handler, "write_stream_chunk", self.stream_write)
@@ -348,6 +363,13 @@ class Probe:
                       lambda orig, *args, **kw: self.upstream(orig, "response_headers", *args, **kw))
             self.hook(relay, "_sanitize_sse_event", self.sanitize)
             self.timed(os, "fsync", "fsync", journal=True)
+            if hasattr(JsonlStore, "append_batch"):
+                self.timed(JsonlStore, "append_batch", "batch_writer", journal=True)
+            self.timed(DeadlineWatchdog, "finish", "watchdog_finish")
+            self.timed(DeadlineWatchdog, "cancel", "watchdog_cancel")
+            self.timed(HTTPConnection, "close", "upstream_close")
+            self.hook(relay.Relay, "relay_stream",
+                      lambda original, *args, **kwargs: self.mark_return(original, "relay_stream_return", *args, **kwargs))
         except BaseException:
             self.stack.close()
             raise

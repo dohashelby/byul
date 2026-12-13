@@ -186,6 +186,7 @@ def gateway_server(control, directory, backend_url, model_id, opts):
 
 def request_once(address, tls, body, completion_boundary):
     conn = HTTPSConnection(*address, context=tls, timeout=10) if tls else HTTPConnection(*address, timeout=10)
+    row = {}
     try:
         started = monotonic_ns()
         conn.connect()
@@ -195,8 +196,9 @@ def request_once(address, tls, body, completion_boundary):
             "Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}", "Connection": "close",
         })
         response = conn.getresponse()
-        row = {"status": response.status, "connect_ns": connected - started,
-               "tls_resumed": tls_reused, "request_id": response.headers.get("X-Request-ID")}
+        row.update(status=response.status, connect_ns=connected - started, tls_resumed=tls_reused,
+                   request_id=response.headers.get("X-Request-ID"), client_start_ns=started,
+                   response_headers_observed_ns=monotonic_ns())
         if response.status != 200:
             row["error"] = json.loads(response.read()).get("error", {}).get("code")
             return row
@@ -205,7 +207,8 @@ def request_once(address, tls, body, completion_boundary):
                 continue
             data = line[5:].strip()
             if data == b"[DONE]":
-                row["done_ns"] = monotonic_ns() - started
+                row["done_observed_ns"] = monotonic_ns()
+                row["done_ns"] = row["done_observed_ns"] - started
                 if completion_boundary == "done":
                     break
                 continue
@@ -213,10 +216,12 @@ def request_once(address, tls, body, completion_boundary):
             if any(choice.get("delta", {}).get("content") for choice in event.get("choices", [])):
                 row.setdefault("ttft_ns", monotonic_ns() - started)
         if completion_boundary == "eof":
-            row["eof_ns"] = monotonic_ns() - started
+            row["eof_observed_ns"] = monotonic_ns()
+            row["eof_ns"] = row["eof_observed_ns"] - started
         return row
     finally:
         conn.close()
+        row["client_close_ns"] = monotonic_ns()
 
 
 def run(opts):
@@ -258,7 +263,12 @@ def run(opts):
 
             def worker(index):
                 barrier.wait(10)
-                return [request_once(address, tls, body, opts["completion_boundary"]) for _ in range(index, opts["requests"], workers)]
+                rows = []
+                for sequence in range(index, opts["requests"], workers):
+                    row = request_once(address, tls, body, opts["completion_boundary"])
+                    row.update(worker=index, sequence=sequence)
+                    rows.append(row)
+                return rows
 
             started = monotonic_ns()
             with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -284,6 +284,12 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_channel_policy_binding": (".native_c.channel_peers", "bind_channel_policy"),
     "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
     "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),
+    "sglang_owned_model_code_policy_approval": (".native_b.model_code_policy", "prepare_model_code_approval"),
+    "sglang_owned_model_code_policy_review": (".native_b.model_code_policy", "review_model_code_policy"),
+    "sglang_owned_model_code_policy_original_review": (".native_b.model_code_policy", "review_model_code_policy_original"),
+    "sglang_owned_python_mode_policy_approval": (".native_b.python_mode_policy", "prepare_python_mode_approval"),
+    "sglang_owned_python_mode_policy_review": (".native_b.python_mode_policy", "review_python_mode_policy"),
+    "sglang_owned_python_mode_policy_original_review": (".native_b.python_mode_policy", "review_python_mode_policy_original"),
 }
 
 

@@ -1,0 +1,233 @@
+"""No NOT_RUN in the one-boot SGLang campaign (2026-12-13 user goal: the vLLM measures applied to SGLang).
+
+The same census as `test_campaign_not_run_gates.py` (vLLM 0.30.0 → 0.31.0), on the SGLang pair the front
+step runs with `--pair 0.5.22,0.5.23 --engine sglang`:
+
+- 43 single-L4 checks, SGLang 0.5.22 (baseline) and 0.5.23 (candidate) environments with the pinned images
+  of `adapters/assets/sglang_release_profiles.json`, stock `lab: false` targets WITHOUT any guard sensor
+  overlay (the front step attaches none on a stock-only release: no lifecycle, callback or profiler part);
+- the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (no
+  lifecycle prepared, no callback session), the OBS-11 record session and REQ-13 route target and roles;
+  no supply window (it is off for a stock-only release, its checks run their main-pass reviewed entries);
+- the confirmed enterprise policy the front step runs (`campaign_update.campaign_policy`);
+- the product's own update preparation, the recipe-bound PLAN and `run_plan_locked` with the per-side
+  target pins the transition sets.
+
+Only the executors' `run` is replaced (no engine I/O); sockets and subprocesses are blocked. Every gate
+before `run` runs as in the campaign, and every NOT_RUN it writes shows up with its exact cause. A NOT_RUN
+not listed in `EXPECTED_NOT_RUN` fails with its check, side and cause; the list is empty (user goal).
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import timedelta
+import json
+import secrets
+import socket
+import subprocess
+import tomllib
+
+import pytest
+
+from guard import application
+from guard.adapters.engine_provider import get_provider
+from guard.adapters.sglang_release_profiles import release_profile
+from guard.core import run
+from guard.core.execution_recipe import bind_recipe
+from guard.core.select import select
+from guard.configuration import reviewed_normal_executors
+from guard.executors import passive_api_hop, registry
+from guard.executors.base import EvidenceDraft
+from guard.executors.kubernetes_passive_egress_policy import CILIUM_AGENT_IMAGE, CILIUM_AGENT_IMAGE_ID
+from guard.models import DataOrigin, Environment, ExecStatus, Mode, Side, canonical_json, load_pack, sha256_hex, utcnow
+from guard.store import Store
+from guard.store.packs import put_pack
+from tests.builders import T0, policy as build_policy
+from tests.test_campaign_not_run_gates import RUN_STAND_IN_NOT_RUN, _blocked, front  # noqa: F401 - shared fixture
+from tests.test_model_preparation_integration import full_inputs
+from tools import campaign_config as campaign
+
+SIDES = ("baseline", "candidate")
+VERSIONS = {"baseline": "0.5.22", "candidate": "0.5.23"}
+# check -> exact NOT_RUN cause on both sides. Empty: the 2026-12-13 goal is zero NOT_RUN on SGLang too.
+EXPECTED_NOT_RUN = {}
+
+
+def _write(path, obj):
+    path.write_bytes(canonical_json(obj))
+    return path
+
+
+@pytest.fixture
+def sglang_sources(tmp_path):
+    """The SGLang pair as the front step declares it: ENV per release row, stock target without an overlay."""
+    pack = load_pack(campaign.ROOT / "packs/PACK-BASELINE")
+    seed_env, original_target = full_inputs()
+    sides = {}
+    for side, version in VERSIONS.items():
+        row = release_profile(version)
+        image = row["images"][0]
+        env = seed_env.model_copy(update={
+            "id": f"ENV-EXAMPLE-SGLANG-{side.upper()}", "data_origin": DataOrigin.DECLARED,
+            "engine": seed_env.engine.model_copy(update={"name": "sglang", "version": version, "image_digest": image}),
+            "runtime": seed_env.runtime.model_copy(update={"gpu_count": 1, "gpu_model": "Fixture GPU",
+                                                           "driver": "Fixture driver", "tp_size": 1}),
+            "model": seed_env.model.model_copy(update={"inventory_sha256": "a" * 64}),
+        }).seal()
+        target = deepcopy(original_target)
+        target["environment_ref"] = env.ref().model_dump(mode="json")
+        target["model_mapping"].update(environment_ref=target["environment_ref"],
+                                       inventory_sha256=env.model.inventory_sha256)
+        target["engine"].update(image_digest=image, command=list(row["launch"]["command"]))
+        target["kubernetes"]["engine"].update(image=image, image_id=image)
+        target.update(lab=False, observed_version=version, engine_kind="sglang")
+        for key in ("guard_sensor_overlay", "guard_sensor_mounts", "guard_stock_container", "guard_overlay_code"):
+            target.pop(key, None)
+        sides[side] = {"environment": _write(tmp_path / f"{side}-env.json", env.to_dict()),
+                       "target": _write(tmp_path / f"{side}-target.json", target)}
+    return pack, sides, None
+
+
+def _stock_target(original):
+    """The stock SGLang target plus the read-only additions the front step pins (PLT-07 Cilium agent)."""
+    target = deepcopy(original)
+    target["lab"] = False
+    target["cilium_agent"] = {
+        "namespace_uid": "11111111-1111-1111-1111-111111111111",
+        "daemonset_uid": "22222222-2222-2222-2222-222222222222", "pod": "cilium-census-agent",
+        "pod_uid": "33333333-3333-3333-3333-333333333333", "container_id": "containerd://" + "3" * 64,
+        "image": CILIUM_AGENT_IMAGE, "image_id": CILIUM_AGENT_IMAGE_ID, "node": target["kubernetes"]["engine"]["node"],
+        "restart_count": 0, "started_at": "2026-11-01T00:00:00Z"}
+    return target
+
+
+def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F811
+    pack, paths, _ = sglang_sources
+    envs = [Environment.model_validate_json(paths[side]["environment"].read_bytes()) for side in SIDES]
+    assert [(env.engine.name, env.engine.version) for env in envs] == [("sglang", VERSIONS[side]) for side in SIDES]
+    checks = campaign.single_gpu_checks(pack)
+    policy = front.campaign_policy(pack, checks, utcnow() + timedelta(hours=6))
+    assert campaign.selected_checks(pack, envs, policy) == checks
+
+    targets, target_paths = {}, {}
+    published = tmp_path / "published"
+    published.mkdir()
+    for side in SIDES:
+        targets[side] = _stock_target(json.loads(paths[side]["target"].read_bytes()))
+        target_paths[side] = published / f"{side}-target.json"
+    # The candidate target is published only after the baseline dispatch (`after_baseline`).
+    target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))
+    # Stock-only states: no lifecycle prepared, no callback session (front step `prepare_stock_side`).
+    states = {side: {} for side in SIDES}
+    sides = {side: {"run_binding": {"OBS-11": {"record_session": secrets.token_hex(16)}}} for side in SIDES}
+    store_root = tmp_path / "guard-store"
+    config, _ = front.campaign_configuration(
+        pack, envs, checks, target_paths, states, store_root, tmp_path / "scenarios", sides=sides,
+        roles=front.role_settings(policy.values), functional_roles=front.functional_role_settings(policy.values),
+        supply_window=None)
+    config = tomllib.loads(campaign.write(config, tmp_path / "campaign.toml"))
+    assert config["update"]["allowed_checks"] == checks
+    assert "supply_window" not in config["update"]
+
+    for name in front.ROLE_KEY_ENV.values():
+        monkeypatch.setenv(name, secrets.token_urlsafe(24))
+    monkeypatch.setattr(socket, "socket", _blocked)
+    monkeypatch.setattr(subprocess, "Popen", _blocked)
+    monkeypatch.setattr(subprocess, "run", _blocked)
+    build_executor = registry.build_executor
+
+    def no_io(*args, **kwargs):
+        executor = build_executor(*args, **kwargs)
+
+        def run_without_engine(check, env, values, adapter, workdir, **options):
+            return EvidenceDraft(status=ExecStatus.COMPLETED, data_origin=DataOrigin.EXAMPLE,
+                                 normal_control={"attempted": True, "succeeded": True})
+        try:
+            object.__setattr__(executor, "run", run_without_engine)
+        except (AttributeError, TypeError):
+            pass  # Its real run stays; blocked I/O turns it into its own ABORTED, never a NOT_RUN.
+        return executor
+
+    monkeypatch.setattr(registry, "build_executor", no_io)
+    read_summary = passive_api_hop._read_summary
+    artifact_reads = {}
+
+    def recorded_read(store, source):
+        artifact_reads[source.side.value] = source.ref()
+        return read_summary(store, source)
+
+    monkeypatch.setattr(passive_api_hop, "_read_summary", recorded_read)
+
+    requested = deepcopy(config)
+    try:
+        (mode, side_cfgs, _), allowed_checks = application._prepare_update_inputs(pack, envs, requested)
+    except ValueError as exc:
+        pytest.fail(f"SGLang campaign update preparation stopped before any check: {exc}")
+    assert mode == "external"
+    store = Store(store_root)
+    put_pack(store, pack.path)
+    store.put_many([*envs, policy])
+    plan = select(pack, envs, policy, mode=Mode.update)
+    try:
+        passive_api_hop.validate_scope(pack, side_cfgs.values(), allowed_checks, plan=plan,
+                                       explicitly_requested=passive_api_hop.requested(requested))
+    except ValueError as exc:
+        pytest.fail(f"SGLang campaign update scope stopped before any check: {exc}")
+    plan = bind_recipe(plan, requested, envs)
+    store.put(plan)
+    rc = application.run_config(requested, side_settings=side_cfgs)
+    rows = {}
+    for side in (Side.baseline, Side.candidate):
+        if side == Side.candidate:
+            target_paths["candidate"].write_bytes(canonical_json(targets["candidate"]))
+        side_cfg = rc.side_configs[side.value]
+        pin = sha256_hex(canonical_json(targets[side.value]))
+        side_cfg.kubernetes_target_pins = dict.fromkeys(reviewed_normal_executors(side_cfg.raw), pin)
+        try:
+            evidence = run.run_plan_locked(store, pack, plan, rc, only_side=side, check_ids=frozenset(checks))
+        except ValueError as exc:
+            pytest.fail(f"{side.value} main dispatch stopped before any check: {exc}")
+        rows.update({(e.check_id, e.side.value): e for e in evidence})
+    assert set(rows) == {(cid, side) for cid in checks for side in SIDES}
+    return pack, checks, rows, artifact_reads, config
+
+
+def test_sglang_campaign_admits_every_executor_of_the_43_checks(sglang_sources):  # noqa: F811
+    pack, paths, _ = sglang_sources
+    envs = [Environment.model_validate_json(paths[side]["environment"].read_bytes()) for side in SIDES]
+    checks = campaign.single_gpu_checks(pack)
+    selection = campaign.kubernetes_selection(pack, envs, checks)
+    executors = sorted({pack.checks[cid].executor for cid in checks if pack.checks[cid].executor})
+    assert [name for name in executors if selection.get(name) != "kubernetes"] == []
+
+
+def test_sglang_campaign_has_no_not_run(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F811
+    pack, checks, rows, artifact_reads, _ = _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources)
+    assert len(checks) == 43
+    actual = {key: evd.execution.abort_reason for key, evd in rows.items()
+              if evd.execution.status == ExecStatus.NOT_RUN}
+    for cid, cause in RUN_STAND_IN_NOT_RUN.items():
+        for side in SIDES:
+            if actual.get((cid, side)) != cause:
+                continue
+            source = rows[(passive_api_hop.SOURCE_CHECK, side)]
+            assert source.execution.status == ExecStatus.COMPLETED
+            assert not [item for item in source.artifacts if item.name == "probe_log.jsonl"]
+            assert artifact_reads.get(side) == source.ref(), (cid, side, artifact_reads)
+            del actual[(cid, side)]
+    expected = {(cid, side): cause for cid, cause in EXPECTED_NOT_RUN.items() for side in SIDES}
+    unexpected = {key: reason for key, reason in actual.items() if expected.get(key) != reason}
+    lines = [f"  {cid} [{side}] ({pack.checks[cid].executor}): {reason}"
+             for (cid, side), reason in sorted(unexpected.items())]
+    assert not lines, "SGLang NOT_RUN (check [side] (executor): cause):\n" + "\n".join(lines)
+
+
+def test_sglang_release_rows_declare_the_engine_record_absences_the_campaign_relies_on():
+    provider = get_provider("sglang")
+    for version in VERSIONS.values():
+        for executor in ("request_termination", "initialization", "profiler_observation", "engine_sensor"):
+            absence = provider.engine_record_absence(version, executor)
+            assert absence is not None and absence["cause"].startswith("SGLANG_")
+        assert provider.engine_record_absence(version, "direct_route") is None
+    vllm = get_provider("vllm")
+    assert all(vllm.engine_record_absence(v, "request_termination") is None for v in ("0.30.0", "0.31.0"))

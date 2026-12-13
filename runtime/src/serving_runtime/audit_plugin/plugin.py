@@ -152,6 +152,7 @@ class AuditSpanWriter:
         self._first_drop_at: str | None = None
         self._last_drop_at: str | None = None
         self.written_spans = 0
+        self.rotation_count = 0
         if self.engine == "vllm":
             self.vllm_hook_errors = 0
         self.slot_table: Any = None
@@ -202,6 +203,7 @@ class AuditSpanWriter:
         self._fh = open(self.path, "a", encoding="utf-8")
         os.fchmod(self._fh.fileno(), 0o640)
         self._current_bytes = 0
+        self.rotation_count += 1
 
     def _write_lines_locked(self, lines: list[str], *, count_spans: bool = True) -> None:
         for line in lines:

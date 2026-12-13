@@ -102,6 +102,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
     feeds = dict.fromkeys(_FEED_NAMES)
     kv = {"state": "unavailable", "percent": None}
     retention = {"state": "unavailable"}
+    audit = {"state": "unavailable"}
     relay = {"state": "unavailable"}
     for row in collectors.get("collectors") or ():
         if not isinstance(row, dict):
@@ -122,7 +123,32 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                     if type(utilization) in (int, float) and 0 <= utilization <= 1:
                         kv = {"state": "sampled", "percent": round(100 * utilization, 2)}
         elif source == "record_retention":
-            retention = {"state": row.get("state"), "checked_at": row.get("last_success_at")}
+            limits = value.get("limits") or {}
+            files = value.get("files")
+            entries = [entry for entry in files.values() if isinstance(entry, dict)] if isinstance(files, dict) else []
+            retention = {
+                "state": row.get("state"), "checked_at": row.get("last_success_at"), "run_at": value.get("ran_at"),
+                "mode": value.get("mode"), "limit_bytes": limits.get("max_bytes"),
+                "bytes_before": value.get("total_bytes"), "bytes_after": value.get("current_bytes"),
+                "over_size_limit_after": value.get("over_size_limit_after"),
+                "files_sampled": len(entries) if isinstance(files, dict) else None,
+                "removed_lines": sum(entry["removed_lines"] for entry in entries)
+                if entries and all(type(entry.get("removed_lines")) is int for entry in entries) else None,
+            }
+        elif source == "engine_audit_health":
+            audit = {
+                "state": row.get("state"), "checked_at": row.get("last_success_at"),
+                "storage_bytes": value.get("audit_storage_bytes"), "dropped_spans": value.get("dropped_spans"),
+                "stale_writers": value.get("stale_writers"), "invalid_heartbeats": value.get("invalid_heartbeats"),
+                "rotation_count": value.get("rotation_count"), "fresh_writers": value.get("fresh_writers"),
+                "rotation_reporting_writers": value.get("rotation_reporting_writers"),
+                "rotation_profiles": [
+                    {"max_bytes": profile["max_bytes"], "backup_count": profile["backup_count"]}
+                    for profile in (value.get("rotation_profiles") or ())
+                    if isinstance(profile, dict) and type(profile.get("max_bytes")) is int
+                    and type(profile.get("backup_count")) is int
+                ],
+            }
         elif source == "observation_feed_management_listener":
             relay = {"state": row.get("state"), "checked_at": row.get("last_success_at"),
                      "open_gap": bool((value.get("writer") or {}).get("open_gap"))}
@@ -161,6 +187,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
         },
         "kv_cache": kv,
         "retention": retention,
+        "engine_audit": audit,
         "relay": relay,
         "observation_session_id": status.get("observation_session_id"),
         "backend_kind": (status.get("backend") or {}).get("kind", status.get("backend_kind")),
@@ -211,18 +238,34 @@ def record_soak(
         batches = 0
         pending = None
         next_evidence_offset = 0.0
+        evidence_samples = missed_intervals = 0
+
+        def save_probe(future):
+            nonlocal evidence_samples
+            scheduled, dispatched, task = future
+            _append(output, {
+                "type": "evidence", **task.result(), "scheduled_offset_s": scheduled,
+                "dispatch_offset_s": dispatched,
+            })
+            evidence_samples += 1
+
         while monotonic() - started < SOAK_SECONDS:
             batch_started = monotonic()
-            if pending is not None and pending.done():
-                _append(output, {"type": "evidence", **pending.result()})
+            if pending is not None and pending[2].done():
+                save_probe(pending)
                 pending = None
-            if (
-                evidence_probe is not None
-                and pending is None
-                and batch_started - started >= next_evidence_offset
-            ):
-                pending = probes.submit(evidence_probe)
-                next_evidence_offset = batch_started - started + EVIDENCE_INTERVAL_SECONDS
+            offset = batch_started - started
+            if evidence_probe is not None and pending is None and offset >= next_evidence_offset:
+                missed = int((offset - next_evidence_offset) // EVIDENCE_INTERVAL_SECONDS)
+                if missed:
+                    _append(output, {
+                        "type": "evidence_gap", "first_missing_offset_s": next_evidence_offset,
+                        "missed_intervals": missed, "observed_at_offset_s": round(offset, 6),
+                    })
+                    missed_intervals += missed
+                scheduled = next_evidence_offset + missed * EVIDENCE_INTERVAL_SECONDS
+                pending = (scheduled, round(offset, 6), probes.submit(evidence_probe))
+                next_evidence_offset = scheduled + EVIDENCE_INTERVAL_SECONDS
             phase = "stream" if batches % 2 else "normal"
             summary, _ = _run_phase(
                 plan, mode, phase, batch_size,
@@ -240,14 +283,22 @@ def record_soak(
                 **summary,
             })
         if pending is not None:
-            _append(output, {"type": "evidence", **pending.result()})
+            save_probe(pending)
         if evidence_probe is not None:
-            _append(output, {"type": "evidence", **evidence_probe()})
+            # Account for scheduled intervals before the workload boundary, including a long final batch.
+            if next_evidence_offset < SOAK_SECONDS:
+                missed = (SOAK_SECONDS - 1 - int(next_evidence_offset)) // EVIDENCE_INTERVAL_SECONDS + 1
+                _append(output, {"type": "evidence_gap", "first_missing_offset_s": next_evidence_offset,
+                                 "missed_intervals": missed, "observed_at_offset_s": SOAK_SECONDS})
+                missed_intervals += missed
+            _append(output, {"type": "evidence", **evidence_probe(), "sample_role": "post_workload"})
         _append(output, {
             "type": "end",
             "finished_at": _utc_now(),
             "elapsed_s": round(monotonic() - started, 6),
             "batches": batches,
+            **({"scheduled_evidence_samples": evidence_samples, "missed_evidence_intervals": missed_intervals}
+               if evidence_probe is not None else {}),
         })
 
 

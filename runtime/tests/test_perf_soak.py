@@ -61,6 +61,16 @@ class SoakTests(TestCase):
         collectors["collectors"].append({"source": "metrics", "state": "ok", "last_value": {"kv_cache_usage": {
             "state": "ok", "declared_type": "gauge", "unit": "ratio", "samples": [{"value": 0.25}],
         }}})
+        collectors["collectors"] += [
+            {"source": "record_retention", "state": "ok", "last_value": {
+                "limits": {"max_bytes": 100}, "total_bytes": 120, "current_bytes": 80,
+                "files": {"/private/requests": {"removed_lines": 3}},
+            }},
+            {"source": "engine_audit_health", "state": "ok", "last_value": {
+                "audit_storage_bytes": 512, "writers": [{"path": "/private/audit"}],
+                "rotation_profiles": [{"max_bytes": 128, "backup_count": 3}],
+            }},
+        ]
         with patch("labtools.perf_soak._read_gateway_document", side_effect=[
             (status, {"state": "sampled"}), (collectors, {"state": "sampled"}), ({}, {"state": "auth_failed", "http_status": 401}),
         ]) as fetch:
@@ -73,6 +83,11 @@ class SoakTests(TestCase):
         self.assertEqual(report["feeds"]["observation_feed_hubble"]["lost_events_total"], 1)
         self.assertTrue(report["feeds"]["observation_feed_hubble"]["writer_gap_open"])
         self.assertIsNone(report["feeds"]["observation_feed_tetragon"])
+        self.assertEqual(report["retention"]["removed_lines"], 3)
+        self.assertEqual(report["retention"]["bytes_before"], 120)
+        self.assertEqual(report["retention"]["bytes_after"], 80)
+        self.assertEqual(report["engine_audit"]["storage_bytes"], 512)
+        self.assertEqual(report["engine_audit"]["rotation_profiles"], [{"max_bytes": 128, "backup_count": 3}])
         self.assertNotIn("/private", json.dumps(report))
 
     def test_rotates_workload_and_marks_full_monotonic_duration(self):
@@ -136,3 +151,27 @@ class SoakTests(TestCase):
             entries = [json.loads(row) for row in out.read_text().splitlines()]
 
         self.assertEqual([entry["type"] for entry in entries], ["start", "batch"])
+
+
+    def test_long_batch_exposes_missing_evidence_intervals(self):
+        plan = PerfPlan(
+            "plan", {"B2": Mode("http://localhost:8080", "B2")}, "model",
+            ("sample",), "input", "file", 8, None, 1, 1, 1,
+        )
+        checkpoints = iter([0, 0, 0, SOAK_SECONDS, SOAK_SECONDS, SOAK_SECONDS])
+
+        def measure(*args, **kwargs):
+            return {"http_status": 200, "success": True, "error_code": None,
+                    "output_tokens": 1, "e2e_ms": 1.0, "ttft_ms": None}
+
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "soak.jsonl"
+            record_soak(plan, mode="B2", batch_size=1, release_sha256="release", output_path=out,
+                        request_function=measure, monotonic=lambda: next(checkpoints),
+                        evidence_probe=lambda: {"gateway_status_available": True})
+            entries = [json.loads(row) for row in out.read_text().splitlines()]
+
+        gap, = [row for row in entries if row["type"] == "evidence_gap"]
+        self.assertEqual(gap["first_missing_offset_s"], 60)
+        self.assertEqual(gap["missed_intervals"], SOAK_SECONDS // 60 - 1)
+        self.assertEqual(entries[-1]["missed_evidence_intervals"], gap["missed_intervals"])

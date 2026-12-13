@@ -163,6 +163,7 @@ class EngineAuditPluginTests(unittest.TestCase):
                     for _ in range(15):
                         engine._tokenize_prompt("hello")
                 writer.flush()
+                self.assertGreater(writer.health_status()["rotation_count"], 0)
             self.assertTrue(log_path.exists())
             self.assertTrue(Path(f"{log_path}.1").exists())
             self.assertFalse(Path(f"{log_path}.3").exists())

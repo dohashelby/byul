@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import s from "./ui.module.css";
 
 export type PanelTab = { id: string; label: string; content: ReactNode };
@@ -23,6 +23,35 @@ export function DetailPanel({
   const [active, setActive] = useState(tabs[0]?.id);
   const current = tabs.find((t) => t.id === active) ?? tabs[0];
 
+  const drawer = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (inline || !drawer.current) return;
+    const previous = document.activeElement;
+    const node = drawer.current;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    node.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    const keepFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = Array.from(node.querySelectorAll<HTMLElement>(
+        "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex='0']",
+      )).filter((item) => item.getClientRects().length);
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return;
+      if (!node.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", keepFocus);
+    return () => {
+      document.removeEventListener("keydown", keepFocus);
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [inline]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -30,7 +59,7 @@ export function DetailPanel({
   }, [onClose]);
 
   const panel = (
-    <aside className={`${s.panel} ${inline ? "" : s.drawer}`} aria-label="상세">
+    <aside ref={drawer} className={`${s.panel} ${inline ? "" : s.drawer}`} aria-label="상세">
       <div className={s.panelHead}>
         <div className="grow">
           <h2 className={s.panelTitle}>{title}</h2>

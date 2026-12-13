@@ -1,18 +1,50 @@
-import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Link, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
+import { RUNTIME_REFRESH_MS, useDocList, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
 import { useRuntimeProblems, type RuntimeProblems } from "../pages/runtime/problems";
 import { observationState } from "../pages/runtime/parts";
-import { Banner } from "../components/Misc";
+import { Banner, StateView } from "../components/Misc";
 import { ApiError } from "../api/client";
 import type { Meta } from "../api/types";
 import { SourceExampleBanner } from "../components/SourceExampleBanner";
 import { PERIODS, fromLocalInput, toLocalInput, type PeriodKey } from "../lib/time";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
-import { AREAS, areaFor, titleFor, type AreaKey } from "./nav";
+import { AREAS, areaFor, isDashboardPath, matchesNavPath, titleFor, type AreaKey } from "./nav";
 import { logout, ROLE_NAMES, useAuth } from "../api/auth";
+import {
+  Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
+  ChevronRight, CirclePlay, ClipboardCheck, CloudCog, Cpu, FileCheck2, FileSearch,
+  FolderSync, History, Layers3, ListFilter, Network, PanelLeft, Radar, Server, Settings2,
+  ShieldCheck, Sparkles, Waypoints, type LucideIcon,
+} from "lucide-react";
 import l from "./Layout.module.css";
+
+const navIcons: Record<string, LucideIcon> = {
+  "/environments": Server,
+  "/policies": ShieldCheck,
+  "/update/execute": CirclePlay,
+  "/update/results": FileCheck2,
+  "/runtime/overview": ChartNoAxesCombined,
+  "/runtime/requests": ListFilter,
+  "/runtime/blocked": Ban,
+  "/runtime/policy": ShieldCheck,
+  "/runtime/target": Cpu,
+  "/runtime/revalidation": FolderSync,
+  "/runtime/observe/checks": ClipboardCheck,
+  "/runtime/observe/collectors": Radar,
+  "/runtime/observe/hubble": Network,
+  "/runtime/observe/tetragon": FileSearch,
+  "/runtime/observe/phases": Layers3,
+  "/runtime/alerts": Bell,
+  "/runtime/events": History,
+  "/runtime/operations": Activity,
+  "/runtime/enforce/cilium": Waypoints,
+  "/runtime/enforce/tetragon": Boxes,
+  "/runtime/enforce/lab": BookOpenCheck,
+  "/runtime/settings": Settings2,
+  "/evidence": Archive,
+};
 
 const THEME_KEY = "byul-platform-theme";
 const AREA_KEY = "byul-platform-area";
@@ -89,9 +121,21 @@ export function ThemeToggle() {
   );
 }
 
+export function Brand() {
+  return <span className={l.brandWordmark}>
+    <span className={l.brandMark} aria-hidden="true"><Sparkles size={23} strokeWidth={2.3} /></span>
+    <span className={l.brandName}>BYUL <span>Platform</span></span>
+  </span>;
+}
+
 function Sidebar({ areaKey }: { areaKey: AreaKey }) {
+  const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setMenuOpen(false), [pathname]);
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
+  const activePath = isDashboardPath(pathname) ? current.home : pathname;
   const reval = useRevalidation();
   const keep = carry(params);
   const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
@@ -105,43 +149,53 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const errorBadges = new Set(["requests", "policy", "cilium", "lab"]);
 
   return (
-    <aside className={l.sidebar}>
-      <Link to={`/${keep}`} className={l.brand} title="첫 화면으로">
-        <span className={l.brandName}>byul</span>
-        <span className={l.brandTag}>PLATFORM</span>
-      </Link>
-      <div className={l.areaSwitch} role="tablist" aria-label="영역">
-        {AREAS.map((a) => (
-          <Link
-            key={a.key}
-            to={`${a.home}${keep}`}
-            role="tab"
-            aria-selected={a.key === current.key}
-            className={`${l.areaTab} ${a.key === current.key ? l.areaTabActive : ""}`}
-          >
-            {a.short}
-          </Link>
-        ))}
+    <aside className={l.sidebar} onKeyDown={(event) => {
+      if (event.key === "Escape" && menuOpen) {
+        setMenuOpen(false);
+        menuButton.current?.focus();
+      }
+    }}>
+      <div className={l.sidebarHeader}>
+        <Link to={`/${keep}`} className={l.brand} title="첫 화면으로"><Brand /></Link>
+        <button ref={menuButton} type="button" className={l.menuButton} onClick={() => setMenuOpen(!menuOpen)} aria-controls="sidebar-menu" aria-expanded={menuOpen}>
+          <PanelLeft size={17} aria-hidden /> 메뉴
+        </button>
       </div>
-      <nav className={l.nav} aria-label={`${current.title} 화면`}>
-        <span className={l.areaTitle}>{current.title}</span>
-        {current.groups.map((g) => (
-          <div key={g.title} className={l.group}>
-            <span className={l.groupTitle}>{g.title}</span>
-            {g.items.map((i) => (
-              <NavLink key={i.path} to={`${i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
-                <span className={l.navLabel}>{i.label}</span>
-                {badgeOf(i.badge) ? (
-                  <span className={`${l.navBadge} ${errorBadges.has(i.badge ?? "") ? l.navBadgeError : ""}`}>{badgeOf(i.badge)}</span>
-                ) : null}
-              </NavLink>
-            ))}
-          </div>
-        ))}
-      </nav>
-      {areaKey === "runtime" && <div className={l.footer}>
-        <Link className={l.link} to={`/runtime/settings${keep}#system-info`}>시스템 정보</Link>
-      </div>}
+      <div id="sidebar-menu" className={`${l.sidebarBody} ${menuOpen ? l.sidebarOpen : ""}`}>
+        <nav className={l.areaSwitch} aria-label="영역">
+          {AREAS.map((a) => (
+            <Link
+              key={a.key}
+              to={`${a.home}${keep}`}
+              aria-current={a.key === current.key ? "true" : undefined}
+              className={`${l.areaTab} ${a.key === current.key ? l.areaTabActive : ""}`}
+            >
+              {a.short}
+            </Link>
+          ))}
+        </nav>
+        <nav className={l.nav} aria-label={`${current.title} 화면`}>
+          <span className={l.areaTitle}>{current.title}</span>
+          {current.groups.map((g) => (
+            <div key={g.title} className={l.group}>
+              <span className={l.groupTitle}>{g.title}</span>
+              {g.items.map((i) => {
+                const active = matchesNavPath(activePath, i.path);
+                const badge = badgeOf(i.badge);
+                const Icon = navIcons[i.path];
+                return <Link key={i.path} to={`${i.path}${keep}`} title={i.description} aria-current={active ? "page" : undefined} className={`${l.link} ${active ? l.active : ""}`}>
+                  {Icon && <Icon size={17} aria-hidden />}
+                  <span className={l.navLabel}>{i.label}</span>
+                  {badge > 0 && <span className={`${l.navBadge} ${errorBadges.has(i.badge ?? "") ? l.navBadgeError : ""}`}>{badge}</span>}
+                </Link>;
+              })}
+            </div>
+          ))}
+        </nav>
+        {areaKey === "runtime" && <div className={l.footer}>
+          <Link className={l.link} to={`/runtime/settings${keep}#system-info`}><CloudCog size={17} aria-hidden />시스템 정보</Link>
+        </div>}
+      </div>
     </aside>
   );
 }
@@ -150,14 +204,18 @@ function pad(n: number) {
   return String(n).padStart(2, "0");
 }
 
-function Pagebar() {
+function Pagebar({ areaKey }: { areaKey: AreaKey }) {
   const { pathname } = useLocation();
+  const isDashboard = isDashboardPath(pathname);
+  const editing = /^\/(environments|policies)\//.test(pathname);
+  const title = titleFor(pathname);
+  const area = AREAS.find((item) => item.key === areaKey)!;
   const { period, from, to, env } = useGlobalFilters();
   const [, patch] = useParams();
   const envs = useDocList("environments");
   const qc = useQueryClient();
   const fetching = useIsFetching();
-  const [refreshedAt, setRefreshedAt] = useState(() => new Date());
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
 
   const refresh = async () => {
     await qc.invalidateQueries();
@@ -166,12 +224,17 @@ function Pagebar() {
   const d = refreshedAt;
 
   return (
-    <header className={l.pagebar}>
-      <h1 className={l.title}>{titleFor(pathname)}</h1>
-      <div className={l.filters} aria-label="표시 범위">
+    <header className={`${l.pagebar} ${editing ? l.editorBar : ""}`}>
+      <div className={l.pageContext}>
+        <span className={l.contextArea}>{area.short}</span>
+        <ChevronRight className={l.contextDivider} size={15} aria-hidden />
+        {isDashboard || editing ? <span className={l.title}>{title}</span> : <h1 className={l.title}>{title}</h1>}
+      </div>
+      {areaKey === "runtime" && <div className={l.filters} aria-label="표시 범위">
         <label className={`${l.chip} ${period !== "all" ? l.chipActive : ""}`}>
           <span className={l.chipKey}>기간</span>
           <select
+            aria-label="기간"
             value={period}
             onChange={(e) => patch({ period: e.target.value as PeriodKey, ...(e.target.value !== "custom" ? { from: null, to: null } : {}) })}
           >
@@ -199,7 +262,7 @@ function Pagebar() {
         )}
         <label className={l.chip}>
           <span className={l.chipKey}>환경</span>
-          <select value={env ?? ""} onChange={(e) => patch({ env: e.target.value || null })}>
+          <select aria-label="환경" value={env ?? ""} onChange={(e) => patch({ env: e.target.value || null })}>
             <option value="">전체</option>
             {envs.data?.items.map((e) => (
               <option key={e.doc_id} value={e.doc_id}>
@@ -209,10 +272,10 @@ function Pagebar() {
             ))}
           </select>
         </label>
-      </div>
+      </div>}
       <div className={l.right}>
-        <span className={l.refreshState} role="status" title={refreshedAt.toISOString()}>
-          {fetching > 0 ? "불러오는 중…" : `마지막 ${pad(d.getHours())}시 ${pad(d.getMinutes())}분 ${pad(d.getSeconds())}초`}
+        <span className={l.refreshState} title={d?.toISOString()}>
+          {areaKey === "runtime" ? `자동 갱신 · ${RUNTIME_REFRESH_MS / 1000}초` : d && `새로고침 ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`}
         </span>
         <button type="button" className={l.iconButton} onClick={refresh} disabled={fetching > 0} aria-label="새로고침" title="새로고침">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -267,10 +330,14 @@ export function Layout() {
   const meta = useMeta();
   const runtimeStale = useRuntimeStale(meta.data?.runtime_connection);
   const { pathname } = useLocation();
+  const isDashboard = isDashboardPath(pathname);
   const areaKey = useArea(pathname);
+  useEffect(() => {
+    if (!window.location.hash) document.documentElement.scrollTop = 0;
+  }, [pathname]);
   const stale = areaKey === "runtime" ? runtimeStale : null;
   const status = useRuntimeStatus().data?.item;
-  const unavailable = (pathname.startsWith("/runtime/") || pathname === "/dashboard") && status
+  const unavailable = !isDashboard && pathname.startsWith("/runtime/") && status
     ? ([
         ["Hubble", "observation_feed_hubble", "network_flow"],
         ["Tetragon", "observation_feed_tetragon", "process_exec"],
@@ -283,19 +350,22 @@ export function Layout() {
     <div className={l.shell}>
       <Sidebar areaKey={areaKey} />
       <div className={l.main}>
-        <Pagebar />
+        <Pagebar areaKey={areaKey} />
         {auth.status === "signed_in" && auth.user.default_password && (
           <Banner kind="unofficial">기본 비밀번호(admin) 사용 중 · 상단 [비밀번호 변경]에서 바꾸세요</Banner>
-        )}
-        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
-        {unavailable.length > 0 && (
-          <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
         )}
         {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
         {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
         <main style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
-          <Outlet />
+          <Suspense fallback={<StateView kind="loading" />}><Outlet /></Suspense>
         </main>
+        {areaKey === "runtime" && !isDashboard && (meta.data?.example_mode || unavailable.length > 0) && (
+          <details className={l.sourceNotes}>
+            <summary>자료 출처와 수집 범위{unavailable.length ? " · " + unavailable.join(", ") + " 수집 공백 확인 필요" : ""}</summary>
+            <SourceExampleBanner meta={meta.data} />
+            {unavailable.length > 0 && <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>}
+          </details>
+        )}
       </div>
     </div>
   );

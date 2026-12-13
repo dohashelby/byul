@@ -1,16 +1,16 @@
-/* 공용 컴포넌트 스타일. serving-runtime 대시보드(static/app.css)의 모양을 그대로 옮겼다. */
+/* BYUL 공통 상태, 지표, 표와 상세 패널 */
 
 /* ---- 배지: 중립이 기본, 통제 결과는 강조색, 오류만 빨강 ------------------ */
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: 2px 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 7px;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -71,7 +71,7 @@
   flex: none;
 }
 .dotOk {
-  background: var(--accent);
+  background: var(--success);
 }
 .dotBad {
   background: var(--error);
@@ -88,24 +88,26 @@
 }
 .cardGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
   gap: 12px;
 }
 .metric {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  padding: 16px;
+  gap: 4px;
+  padding: clamp(16px, 1.55vw, 22px);
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid transparent;
+  border-radius: var(--radius-3);
+  box-shadow: var(--shadow);
   text-align: left;
   color: inherit;
   font: inherit;
   min-width: 0;
 }
 button.metric:hover {
-  background: var(--surface-2);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 .metricTitle {
   display: flex;
@@ -118,14 +120,15 @@ button.metric:hover {
 }
 .bigNumber {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   margin: 0 0 14px;
 }
 .bigNumber > span:first-child,
 .metricValue {
-  font-size: 28px;
-  font-weight: 600;
+  font-size: 30px;
+  font-weight: 730;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -149,7 +152,7 @@ button.metric:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-2);
 }
 
@@ -179,8 +182,8 @@ button.metric:hover {
   text-align: right;
 }
 .barTrack {
-  height: 18px;
-  border-radius: 3px;
+  height: 10px;
+  border-radius: 6px;
   background: var(--surface-2);
   overflow: hidden;
 }
@@ -193,11 +196,14 @@ button.metric:hover {
   background: var(--error);
 }
 .barCount {
-  font-size: 12px;
+  text-align: right;
+  font-weight: 600;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .miniTable {
+  font-variant-numeric: tabular-nums;
   width: 100%;
   border-collapse: collapse;
 }
@@ -221,21 +227,23 @@ button.metric:hover {
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--surface);
 }
 .table {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   width: 100%;
   border-collapse: collapse;
 }
 .table th {
-  padding: 9px 16px;
+  padding: 13px 16px;
   text-align: left;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
 .table th button {
@@ -246,7 +254,7 @@ button.metric:hover {
   font: inherit;
 }
 .table td {
-  padding: 9px 16px;
+  padding: 13px 16px;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--grid);
@@ -290,8 +298,9 @@ button.metric:hover {
 .colMenuList {
   position: absolute;
   right: 0;
-  top: 32px;
+  top: calc(100% + 6px);
   z-index: 6;
+  box-shadow: var(--shadow);
   min-width: 200px;
   max-height: 360px;
   overflow: auto;
@@ -304,9 +313,9 @@ button.metric:hover {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-size: 12px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 14px;
 }
 .colMenuList label:hover {
   background: var(--surface-2);
@@ -358,25 +367,25 @@ button.metric:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 52px;
-  padding: 8px 20px;
+  min-height: 68px;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--border);
 }
 .panelHead > :global(.grow) {
   overflow-wrap: anywhere;
-  word-break: break-all;
+  word-break: keep-all;
 }
 .panelTitle {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 700;
 }
 .iconButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   flex: none;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -390,7 +399,7 @@ button.metric:hover {
   background: var(--surface-2);
 }
 .panelBody {
-  padding: 16px 20px 32px;
+  padding: 22px 20px 36px;
   overflow-y: auto;
   min-height: 0;
   flex: 1;
@@ -408,7 +417,7 @@ button.metric:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 0;
+  padding: 12px 0;
   margin-bottom: -1px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -420,20 +429,22 @@ button.metric:hover {
   color: var(--text);
 }
 .tab[aria-selected="true"] {
-  color: var(--text);
+  color: var(--accent-ink);
+  font-weight: 650;
   border-bottom-color: var(--accent);
 }
 .cardTabs {
   display: flex;
-  gap: 16px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
 }
 .cardTab {
-  padding: 6px 0;
+  padding: 8px 12px;
   border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  border-radius: 6px;
   background: none;
   color: var(--muted);
   font: inherit;
@@ -442,15 +453,16 @@ button.metric:hover {
   color: var(--text);
 }
 .cardTab[aria-selected="true"] {
+  background: var(--surface);
   color: var(--accent-ink);
-  border-bottom-color: var(--accent);
+  box-shadow: 0 1px 2px var(--border);
 }
 
 /* 키-값 */
 .kv {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 16px;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 10px 16px;
   margin: 0;
 }
 .kv dt {
@@ -514,12 +526,16 @@ button.metric:hover {
 
 /* ---- 띠·상태 화면 ---------------------------------------------------------- */
 .banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   padding: 8px 24px;
   border-bottom: 1px solid var(--border);
   font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+@media (max-width: 800px) {
+  .banner {
+    padding-inline: 16px;
+  }
 }
 .bannerExample {
   background: var(--warn-soft);
@@ -542,13 +558,14 @@ button.metric:hover {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 32px 16px;
+  gap: 10px;
+  padding: 56px 18px;
   text-align: center;
   color: var(--muted);
 }
 .stateTitle {
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 650;
   color: var(--text-2);
 }
 .stateError .stateTitle {
@@ -556,34 +573,55 @@ button.metric:hover {
 }
 
 /* ---- 필터 (serving-runtime .filter / .scope-chip) -------------------------- */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  width: min(100%, 340px);
+  min-width: 0;
+}
+.search:focus-within { border-color: var(--accent); outline: 3px solid var(--accent-soft); }
+.search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 14px; color: var(--text); }
+.search input::placeholder { color: var(--muted); }
+.filterBar > details { max-width: 100%; }
+.filterBar > details > summary { padding: 8px; color: var(--text-2); }
 .filterBar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 .filterField {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
-  height: 26px;
+  min-height: 38px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .filterKey {
-  padding: 0 8px;
+  padding: 0 10px;
+  flex: none;
   border-right: 1px solid var(--border);
 }
 .filterField select {
-  height: 24px;
+  height: 36px;
   padding: 0 4px 0 6px;
   border: 0;
   background: transparent;
   color: var(--text);
-  max-width: 180px;
-  font-size: 12px;
+  max-width: 200px;
+  min-width: 0;
+  font-size: 13px;
 }
 .filterActive {
   border-color: var(--accent);
@@ -594,14 +632,14 @@ button.metric:hover {
   color: var(--accent-ink);
 }
 .segment {
-  height: 26px;
+  min-height: 38px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
 }
 .segment:hover {
   color: var(--text);
@@ -640,12 +678,15 @@ button.metric:hover {
   padding: 1px 8px 1px 0;
 }
 .chartCard {
-  padding: 16px;
+  padding: clamp(16px, 1.55vw, 22px);
 }
-.chartHead {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
+.chartHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
 }
 .chartBox {
   position: relative;
@@ -656,7 +697,7 @@ button.metric:hover {
   gap: 12px;
   min-width: 0;
 }
-.donutLegend {
+.donutCompact .donutLegend {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
@@ -681,14 +722,14 @@ button.metric:hover {
 }
 .sectionHead h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 740;
+  letter-spacing: -0.04em;
 }
 .blockTitle {
   margin: 12px 0 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
 }
 
 @media (max-width: 1100px) {
@@ -696,3 +737,16 @@ button.metric:hover {
     grid-template-columns: 1fr;
   }
 }
+
+.sectionHead > * { min-width: 0; max-width: 100%; }
+@media (max-width: 650px) {
+  .sectionHead > label { width: 100%; }
+  .sectionHead > label select { flex: 1; }
+  .pageButtons button, .cardTab, .segment, .filterField { min-height: 40px; }
+  .table td, .table th { padding-inline: 12px; }
+  .tabs { gap: 0 14px; }
+}
+button.barRow { min-height: 29px; border-radius: 6px; }
+button.barRow:hover:enabled { background: var(--accent-soft); }
+button.barRow:disabled { cursor: default; opacity: 1; }
+button.barRow .barLabel { font-size: 13px; }

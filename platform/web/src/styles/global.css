@@ -1,3 +1,4 @@
+@import "pretendard/dist/web/variable/pretendardvariable.css";
 @import "./tokens.css";
 
 * {
@@ -11,12 +12,16 @@ body,
   margin: 0;
 }
 
-/* Type scale: 12 / 13 / 14 / 20 / 28 */
+
 body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 15px;
+  letter-spacing: -0.014em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  accent-color: var(--primary);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -58,63 +63,61 @@ h3 {
   margin: 0;
   font-weight: 600;
 }
-h2 {
-  font-size: 14px;
-}
-h3 {
-  font-size: 14px;
-}
+h2 { font-size: 18px; }
+h3 { font-size: 16px; }
 
-/* 버튼 — serving-runtime의 .filter·.download·.icon-button 모양 */
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px;
+  min-height: 38px;
+  padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 12px;
-  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
 }
 .btn:hover {
   color: var(--text);
   background: var(--surface-2);
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+  text-decoration: none;
 }
 .btn-primary {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-  background: var(--surface);
-}
-.btn-primary:hover {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.btn-ghost {
-  background: transparent;
+  color: white;
+  background: var(--primary);
   border-color: transparent;
+  padding-inline: 20px;
+  min-height: 44px;
+  font-size: 15px;
 }
-.btn-small {
-  height: 26px;
-  padding: 0 8px;
-}
-
+.btn-primary:hover { color: white; background: var(--primary-hover); }
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-small { min-height: 32px; padding: 5px 10px; font-size: 13px; }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn-primary:disabled { opacity: 1; background: var(--surface-2); color: var(--muted); }
 .input,
 .select {
-  height: 28px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   min-width: 0;
-  font-size: 12px;
+  max-width: 100%;
+  font-size: 14px;
+}
+.input::placeholder { color: var(--muted); }
+.input:focus,
+.select:focus {
+  border-color: var(--accent);
+  outline: 3px solid var(--accent-soft);
 }
 textarea.input {
   height: auto;
@@ -127,7 +130,7 @@ textarea.input {
   color: var(--muted);
 }
 .small {
-  font-size: 12px;
+  font-size: 13px;
 }
 .nowrap {
   white-space: nowrap;
@@ -135,17 +138,28 @@ textarea.input {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 20px 24px 48px;
+  gap: 20px;
+  padding: 30px var(--gutter) 60px;
+  max-width: 1640px;
+  width: 100%;
+  margin-inline: auto;
   min-width: 0;
 }
+@media (max-width: 800px) {
+  .page {
+    padding: 20px 16px 40px;
+    gap: 16px;
+  }
+}
 .card {
+  min-width: 0;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow);
+  border-radius: var(--radius-3);
 }
 .card-pad {
-  padding: 16px;
+  padding: clamp(16px, 2vw, 24px);
 }
 .row {
   display: flex;
@@ -166,6 +180,7 @@ textarea.input {
 }
 .notice {
   margin: 0;
+  font-size: 14px;
   color: var(--muted);
 }
 .visually-hidden,
@@ -180,4 +195,22 @@ textarea.input {
 details > summary {
   cursor: pointer;
   color: var(--muted);
+}
+.page > *,
+.stack > *,
+.row > * {
+  min-width: 0;
+}
+.page > .row,
+.page > .card > .row {
+  flex-wrap: wrap;
+}
+.page > .card:has(> table) { overflow-x: auto; }
+:where(button, a, input, summary, select, textarea, [tabindex]) { scroll-margin-block: 120px 16px; }
+:where(button, a, select, input, textarea) { letter-spacing: inherit; }
+:where(input[type="checkbox"], input[type="radio"]) { flex: none; }
+@media (max-width: 650px) {
+  .row { flex-wrap: wrap; }
+  .page > .card { max-width: 100%; }
+  .page > .card .select { max-width: 100%; }
 }

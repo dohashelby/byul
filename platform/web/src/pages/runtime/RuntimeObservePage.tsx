@@ -1,3 +1,8 @@
+import { matchesTarget, useEnvTarget } from "../../lib/filters";
+import { useGlobalFilters, useParams } from "../../lib/url";
+import { inRange } from "../../lib/time";
+import { Stats, counts } from "../../components/Insights";
+import { COLLECTOR_STATE } from "../../lib/labels";
 import { HubbleEvents } from "./HubbleEvents";
 // 통신·행위 관측. 삭제된 runtime 대시보드 renderCollectors()·collectorSummary()·renderObservations()를 옮겼다.
 import type { ReactNode } from "react";
@@ -191,11 +196,14 @@ export function RuntimeObservePage() {
   const status = useRuntimeStatus();
   const events = useRuntimeEvents();
   const problems = useRuntimeProblems();
-  const observations = (events.data?.items ?? []).filter((e) => e.observation);
-  // Hubble은 DROPPED를 먼저 보여준다.
-  const hubbleAll = observations.filter((e) => e.source === "hubble");
-  const hubble = [...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() === "dropped"), ...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() !== "dropped")];
-  const tetragon = observations.filter((e) => e.source === "tetragon");
+  const { env, targetRef } = useEnvTarget();
+  const { range } = useGlobalFilters();
+  const [params, patch] = useParams();
+  const kind = params.get("kind");
+  const observations = (events.data?.items ?? []).filter(e =>
+    e.observation && inRange(e.source === "hubble" ? e.occurred_at ?? e.recorded_at : e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const hubble = observations.filter(e => e.source === "hubble");
+  const tetragon = observations.filter((e) => e.source === "tetragon" && (!kind || e.observation?.kind === kind));
   const item = status.data?.item;
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
@@ -203,7 +211,7 @@ export function RuntimeObservePage() {
       <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
         {sub === "collectors" && item && (
           <span className="row small muted" style={{ gap: 12 }}>
-            <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
+            <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? "–"}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? "–"}건</span>
             <span>손상 줄 {item.observations.corrupt_lines}</span>
           </span>
         )}
@@ -220,6 +228,12 @@ export function RuntimeObservePage() {
         ]}
       />
       {sub === "checks" && <RuntimeCheckScope />}
+      {sub === "collectors" && !!item?.collectors.length && <>
+        <div className="small muted">운영 전체 기준 · 수집 상태와 마지막 성공 시각을 확인하세요.</div>
+        <Stats items={counts(item.collectors, c => c.state).map(([key, count]) => ({
+          label: COLLECTOR_STATE[key]?.label ?? key, value: count + "개", tone: key === "ok" ? "green" : key === "error" ? "red" : "gray",
+        }))} />
+      </>}
       {sub === "collectors" && (
         <Query q={status}>
           {(res) =>
@@ -256,7 +270,9 @@ export function RuntimeObservePage() {
       )}
       {sub === "collectors" && <RouteAuditPanel />}
       {sub === "hubble" && <HubbleEvents />}
-      {sub === "tetragon" && (
+      {sub === "tetragon" && kind && <div className="row wrap">{kind === "process_exec" ? "프로세스" : kind === "file_access" ? "파일" : kind} 이벤트
+        <button className="btn btn-small" type="button" onClick={() => patch({kind:null,page:null})}>모든 종류 보기</button></div>}
+      {sub === "tetragon" && <Query q={events}>{() => (
         <TableCard title="프로세스·파일 이벤트 (Tetragon)">
           <table className={rt.statusTable}>
             <thead>
@@ -291,7 +307,7 @@ export function RuntimeObservePage() {
             프로세스·파일 이벤트 (Tetragon)의 Override는 차단 시도 기록입니다. 실제 EPERM 결과는 「검증 시험 (Lab)」의 L-05 결과에서 확인합니다.
           </p>
         </TableCard>
-      )}
+      )}</Query>}
     </div>
   );
 }

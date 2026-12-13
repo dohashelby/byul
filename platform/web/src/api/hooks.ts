@@ -40,7 +40,7 @@ export const usePolicyInputPreview = (document: PolicyDoc) => useQuery({
 });
 
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => getJson<Meta>("/api/meta"), refetchInterval: 30_000 });
-export const useOverview = () => useQuery({ queryKey: ["overview"], queryFn: () => getJson<Overview>("/api/overview") });
+export const useOverview = () => useQuery({ queryKey: ["overview"], queryFn: () => getJson<Overview>("/api/overview"), refetchInterval: 30_000 });
 // runtime 화면은 원래 runtime 대시보드처럼 3초마다 갱신한다.
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };
@@ -70,8 +70,8 @@ export const useRuntimeStatus = () =>
   useQuery({ queryKey: ["runtime", "status"], queryFn: () => getJson<RuntimeStatusResponse>("/api/runtime/status"), ...live });
 export const usePhaseTimeline = () =>
   useQuery({ queryKey: ["runtime", "phase-timeline"], queryFn: () => getJson<PhaseTimelineResponse>("/api/runtime/phase-timeline"), ...live });
-export const useResults = () =>
-  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results") });
+export const useResults = (refresh = false) =>
+  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results"), refetchInterval: refresh ? 30_000 : false });
 export const useResult = (id: string | null, revision: string | null, sha256: string | null) =>
   useQuery({
     queryKey: ["update", "result", id, revision, sha256],

@@ -2,7 +2,7 @@ import { useRuntimeEvents } from "../../api/hooks";
 import { Badge, OriginBadge } from "../../components/Badges";
 import { DetailPanel, KeyValue } from "../../components/DetailPanel";
 import { JsonView } from "../../components/JsonView";
-import { FilterBar, FilterSelect, Query } from "../../components/Misc";
+import { FilterBar, FilterSelect, Query, SearchField } from "../../components/Misc";
 import { Pagination, usePagination } from "../../components/Pagination";
 import { inRange } from "../../lib/time";
 import { matchesTarget, useEnvTarget } from "../../lib/filters";
@@ -36,10 +36,10 @@ export function HubbleEvents() {
   const pagination = usePagination(rows.length);
   const selected = all.find((event) => event.event_id === params.get("sel"));
   return <>
+    <div className="small muted">네트워크 목록은 발생 시각 기준입니다. 발생 시각이 없으면 기록 시각을 사용합니다.</div>
     <FilterBar>
-      <input className="input" style={{ width: "min(440px, 100%)", height: 32 }} aria-label="네트워크 검색"
-        placeholder="Pod·포트·사유 또는 이벤트 ID 검색" value={search}
-        onChange={(event) => patch({ q: event.target.value || null, sel: null })} />
+      <SearchField type="text" label="네트워크 검색" placeholder="Pod·포트·사유 또는 이벤트 ID 검색"
+        value={search} onChange={(q) => patch({ q: q || null, sel: null })} />
       <FilterSelect label="결과" value={verdict} onChange={(value) => patch({ verdict: value, sel: null })}
         options={[{ value: "dropped", label: DROPPED_LABEL }, { value: "forwarded", label: FORWARDED_LABEL }]} />
       {(search || verdict) && <button className="btn btn-small btn-ghost" onClick={() => patch({ q: null, verdict: null, sel: null })}>필터 지우기</button>}

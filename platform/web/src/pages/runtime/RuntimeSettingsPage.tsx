@@ -1,5 +1,7 @@
 // 시스템 정보와 런타임 설정·인증을 조회한다. 플랫폼 로그인은 별도로 관리한다.
 import { useMeta, useRuntimeStatus, RUNTIME_REFRESH_MS } from "../../api/hooks";
+import { Scope } from "./LiveSummary";
+import p from "../pages.module.css";
 import { KeyValue } from "../../components/DetailPanel";
 import { PageHead, Query, StateView } from "../../components/Misc";
 
@@ -11,14 +13,15 @@ export function RuntimeSettingsPage() {
   return (
     <div className="page">
       <PageHead title="설정·인증" />
+      <Scope home status={q.data?.item} updated={q.dataUpdatedAt} />
       <article id="system-info" className="card card-pad stack">
         <h3>시스템 정보</h3>
         {meta.isError ? <StateView kind="disconnected" detail="자료 출처와 연동 정보를 불러오지 못했습니다. 연결 설정을 확인하세요." /> : meta.data ? <>
           <KeyValue items={[
-            ["연동 규격", `contracts ${meta.data.contracts_version}`],
             ["런타임 연결", ({ connected: "정상", example: "예시 자료 사용", disconnected: "연결 끊김", unauthorized: "인증 실패" } as Record<string, string>)[meta.data.runtime_connection] ?? "확인 안 됨"],
+            ["연동 규격", `contracts ${meta.data.contracts_version}`],
           ]} />
-          <h4>자료 출처</h4>
+          <h4 style={{ margin: 0 }}>자료 출처</h4>
           <KeyValue items={meta.data.sources.map((source) => [
             ({ runtime: "런타임", update: "업데이트 검증", evidence: "증거", store: "정책·환경 저장소" } as Record<string, string>)[source.name] ?? source.name,
             ({ live: "서버 연결", file: "저장 파일", example: "예시 자료" } as Record<string, string>)[source.mode] ?? "확인 안 됨",
@@ -31,14 +34,14 @@ export function RuntimeSettingsPage() {
           const s = res.item;
           const userState = { not_configured: "인증 미적용", ok: "토큰 인증 적용", error: "인증 설정 오류" }[s.auth.state] ?? "확인 불가";
           return (
-            <div className="stack">
+            <div className={p.grid2}>
               <article className="card card-pad stack">
                 <h3>화면</h3>
                 <KeyValue
                   items={[
                     ["화면 모드", theme === "dark" ? "다크" : theme === "light" ? "라이트" : "운영체제 설정을 따름"],
                     ["모드 기준", theme ? "직접 선택(이 브라우저에 저장)" : "운영체제 설정을 따름"],
-                    ["자동 갱신", `${RUNTIME_REFRESH_MS / 1000}초마다(runtime 화면)`],
+                    ["자동 갱신", `운영 화면에서 ${RUNTIME_REFRESH_MS / 1000}초마다`],
                     ["런타임 주소", <span className="mono">{runtimeSource?.mode === "live" ? runtimeSource.detail : "예시 자료(연결 안 함)"}</span>],
                     ["실행 환경", s.environment ?? "기록 없음"],
                     ["실행 ID", <span className="mono">{s.run_id ?? "기록 없음"}</span>],

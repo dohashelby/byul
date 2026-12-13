@@ -77,20 +77,25 @@ export const AREAS: Area[] = [
   },
 ];
 
-const hit = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
+export const matchesNavPath = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
+
+export function isDashboardPath(pathname: string) {
+  const path = pathname.replace(/\/$/, "");
+  return path === "/dashboard" || path === "/runtime/overview";
+}
 
 /** 주소가 속한 영역. 두 영역에 걸친 화면(증거 목록)은 직전에 있던 영역을 따른다. */
 export function areaFor(pathname: string, last: AreaKey | null): AreaKey {
-  if (pathname === "/dashboard") return "runtime";
-  const owners = AREAS.filter((a) => a.groups.some((g) => g.items.some((i) => hit(pathname, i.path))));
+  if (isDashboardPath(pathname)) return "runtime";
+  const owners = AREAS.filter((a) => a.groups.some((g) => g.items.some((i) => matchesNavPath(pathname, i.path))));
   if (owners.length === 1) return owners[0].key;
   if (last && owners.some((a) => a.key === last)) return last;
   return owners[0]?.key ?? last ?? "runtime";
 }
 
 export function titleFor(pathname: string): string {
-  if (pathname === "/dashboard") return "현황";
+  if (isDashboardPath(pathname)) return "현황";
   if (pathname === "/account/password") return "비밀번호 변경";
-  for (const a of AREAS) for (const g of a.groups) for (const i of g.items) if (hit(pathname, i.path)) return i.label;
+  for (const a of AREAS) for (const g of a.groups) for (const i of g.items) if (matchesNavPath(pathname, i.path)) return i.label;
   return "byul";
 }

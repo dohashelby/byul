@@ -1,4 +1,3 @@
-/* serving-runtime 대시보드의 Shell(.app/.sidebar/.pagebar)을 그대로 옮겼다. */
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
@@ -8,42 +7,76 @@
 .sidebar {
   position: sticky;
   top: 0;
-  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--surface);
   border-right: 1px solid var(--border);
 }
-.brand {
+.sidebarHeader {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 52px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+  min-height: var(--topbar-h);
+  padding: 0 22px;
+  flex: none;
 }
-a.brand {
+.brand,
+.brandWordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   color: inherit;
 }
-a.brand:hover {
+.brand:hover {
   text-decoration: none;
-  background: var(--surface-2);
+}
+.brandMark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #608bff, #4842dc);
+  color: white;
+  font-size: 20px;
+  line-height: 1;
+}
+.brandName {
+  font-size: 21px;
+  font-weight: 820;
+  letter-spacing: -0.06em;
+}
+.brandName > span {
+  margin-left: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+.sidebarBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.menuButton {
+  display: none;
 }
 .areaSwitch {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
-  margin: 8px 8px 0;
-  padding: 2px;
-  border: 1px solid var(--border);
+  gap: 3px;
+  margin: 10px 14px 0;
+  padding: 4px;
   border-radius: var(--radius);
   background: var(--surface-2);
 }
 .areaTab {
-  padding: 4px 2px;
-  border-radius: 4px;
+  padding: 8px 2px;
+  border-radius: 7px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -55,41 +88,29 @@ a.brand:hover {
 }
 .areaTabActive {
   background: var(--surface);
-  color: var(--text);
+  color: var(--accent-ink);
   font-weight: 600;
-  box-shadow: 0 0 0 1px var(--border);
+  box-shadow: 0 1px 3px var(--border);
 }
 .areaTitle {
   display: block;
-  padding: 10px 8px 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 18px 12px 8px;
   color: var(--text);
-  font-size: 15px;
-  font-weight: 700;
-}
-.brandName {
   font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.brandTag {
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 11px;
+  font-weight: 700;
 }
 .nav {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 8px 16px;
+  scrollbar-width: thin;
+  padding: 6px 12px 16px;
 }
 .group {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin-top: 16px;
-  padding-top: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 .areaTitle + .group {
@@ -98,17 +119,18 @@ a.brand:hover {
   border-top: 0;
 }
 .groupTitle {
-  padding: 0 8px 5px;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 700;
+  padding: 0 12px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
 }
 .link {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px 6px 20px;
+  min-height: 41px;
+  padding: 9px 12px;
   border: 0;
   border-radius: var(--radius);
   background: none;
@@ -116,20 +138,23 @@ a.brand:hover {
   font: inherit;
   text-align: left;
 }
+.link > svg { flex: none; color: var(--muted); }
+.link.active > svg { color: inherit; }
 .link:hover {
   background: var(--surface-2);
   color: var(--text);
   text-decoration: none;
 }
-.active {
-  background: var(--surface-2);
-  color: var(--text);
+.link.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 .navLabel {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 1.4;
 }
 .navBadge {
   min-width: 18px;
@@ -150,25 +175,6 @@ a.brand:hover {
   padding: 8px;
   border-top: 1px solid var(--border);
 }
-.footItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  color: var(--text-2);
-}
-.footText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.navSub {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
 .main {
   min-width: 0;
 }
@@ -178,17 +184,29 @@ a.brand:hover {
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 24px;
-  background: var(--bg);
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  min-height: var(--topbar-h);
+  padding: 10px var(--gutter);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
+}
+.editorBar { position: static; }
+.pageContext {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.contextArea,
+.contextDivider {
+  color: var(--muted);
+  font-size: 13px;
 }
 .title {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
+  font-weight: 700;
 }
 .filters {
   display: flex;
@@ -199,25 +217,26 @@ a.brand:hover {
 .chip {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  font-size: 12px;
+  font-size: 13px;
 }
 .chipKey {
   padding: 0 8px;
   color: var(--muted);
   border-right: 1px solid var(--border);
 }
+.chip select option { background: var(--surface); color: var(--text); }
 .chip select,
 .chip input {
-  height: 24px;
+  height: 30px;
   padding: 0 4px 0 8px;
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
   max-width: 220px;
 }
 .chipActive {
@@ -229,13 +248,13 @@ a.brand:hover {
   border-right-color: var(--accent-2);
 }
 .chipReset {
-  height: 26px;
+  height: 32px;
   padding: 0 8px;
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--accent-ink);
-  font-size: 12px;
+  font-size: 13px;
 }
 .chipReset:hover {
   background: var(--accent-soft);
@@ -243,20 +262,22 @@ a.brand:hover {
 .right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
   margin-left: auto;
 }
 .refreshState {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .iconButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 32px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -274,6 +295,7 @@ a.brand:hover {
 @media (max-width: 800px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .sidebar {
     position: static;
@@ -281,56 +303,72 @@ a.brand:hover {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .nav {
-    display: flex;
-    flex-wrap: wrap;
+  .menuButton {
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    overflow-x: auto;
-    padding: 6px 8px;
+    gap: 7px;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-2);
+    font-weight: 650;
   }
-  .group {
-    flex-direction: row;
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-    align-items: center;
+  .menuButton[aria-expanded="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
   }
-  .areaTitle + .group {
-    padding-top: 0;
+  .sidebarBody {
+    max-height: 65dvh;
   }
-  .groupTitle {
-    display: inline;
-    padding: 0 6px;
-    white-space: nowrap;
-  }
-  .link {
-    width: auto;
-    white-space: nowrap;
-    padding-left: 8px;
-  }
-  .footer {
-    display: flex;
-    gap: 4px;
-  }
-  .navSub {
+  .sidebarBody:not(.sidebarOpen) {
     display: none;
   }
   .pagebar {
-    flex-wrap: wrap;
+    position: static;
     padding: 8px 16px;
+  }
+  .filters {
+    order: 1;
+    width: 100%;
+  }
+  .right {
+    margin-left: auto;
+  }
+  .pageContext {
+    flex: 1;
+  }
+}
+
+@media (max-width: 500px) {
+  .pagebar {
+    gap: 8px;
+  }
+  .chip select {
+    max-width: 38vw;
+  }
+  .refreshState {
+    white-space: normal;
   }
 }
 
 .user {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
 }
 .userLink {
   color: var(--muted);
 }
+.user > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sourceNotes { margin: 0 clamp(16px,3vw,40px) 28px; font-size: 14px; color: var(--text-2); }
+.sourceNotes summary { padding: 10px 0; }

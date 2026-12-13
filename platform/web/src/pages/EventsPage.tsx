@@ -11,7 +11,7 @@ import { ChartCard, EVENT_SERIES, TimeBars, eventKey, type EventKey } from "../c
 import { Short, Time, Value } from "../components/Value";
 import { CATEGORY, OUTCOME, PHASE, SOURCE, label } from "../lib/labels";
 import { countBy, matchesTarget, useEnvTarget } from "../lib/filters";
-import { bucketize, inRange } from "../lib/time";
+import { sliceRange, bucketize, inRange } from "../lib/time";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import p from "./pages.module.css";
 import { EventWindowNote } from "./runtime/EventWindowNote";
@@ -73,7 +73,8 @@ export function EventsPage() {
     () => (q.data?.items ?? []).filter((e) => inRange(e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef)),
     [q.data, range, env, targetRef],
   );
-  const rows = inScope.filter((e) => eventMatches(e, filters));
+  const observationOnly = params.get("scope") === "observation";
+  const rows = inScope.filter((e) => (!observationOnly || ["hubble", "tetragon"].includes(e.source)) && eventMatches(e, filters));
   const chart = bucketize(rows, (e) => e.recorded_at, (e) => eventKey(e.outcome), EVENT_SERIES.map((x) => x.key), range);
   const current = (q.data?.items ?? []).find((e) => e.event_id === selected) ?? null;
 
@@ -84,6 +85,7 @@ export function EventsPage() {
           <>
             <PageHead title="runtime 사건" />
             <EventWindowNote data={data} />
+            {observationOnly && <p className="small muted">관측 이벤트 · Hubble, Tetragon <button className="btn btn-small" type="button" onClick={() => patch({scope:null})}>전체 출처 보기</button></p>}
             {filters.check && <p className="small muted">관련 점검 {filters.check} · <button type="button" onClick={() => patch({ check: null })}>필터 해제</button></p>}
             <ChartCard
               title="시간별 사건"
@@ -95,7 +97,7 @@ export function EventsPage() {
                 size={chart.size}
                 series={[...EVENT_SERIES]}
                 height={150}
-                onSelectRange={(from, to) => patch({ period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() })}
+                onSelectRange={(from, to) => patch(sliceRange(range, from, to))}
               />
             </ChartCard>
             <div className={`${p.three} ${selected ? "" : p.noPanel}`}>

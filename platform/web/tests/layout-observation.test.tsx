@@ -1,6 +1,6 @@
 import { cleanup, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { useRuntimeStatus } from "../src/api/hooks";
+import { useMeta, useRuntimeStatus } from "../src/api/hooks";
 import type { Collector, RuntimeStatus } from "../src/api/types";
 import { Layout } from "../src/app/Layout";
 import { observationState } from "../src/pages/runtime/parts";
@@ -11,10 +11,12 @@ const STATUS = Object.values(
 )[0] as RuntimeStatus;
 
 function StatusReady() {
-  return useRuntimeStatus().data?.item ? <span>상태 조회 완료</span> : null;
+  const status = useRuntimeStatus();
+  const meta = useMeta();
+  return status.data?.item && meta.data ? <span>상태 조회 완료</span> : null;
 }
 
-function renderLayout(status: RuntimeStatus, path = "/runtime/overview") {
+function renderLayout(status: RuntimeStatus, path = "/runtime/requests") {
   mockApi({
     "/api/meta": { example_mode: true, sources: [{ name: "runtime", mode: "example" }], runtime_connection: "example", contracts_version: "test" },
     "/api/runtime/status": { item: status, invalid: null, source: SOURCE },
@@ -78,6 +80,16 @@ describe("관측 연결 경고", () => {
 
     expect((await screen.findByText(/^관측 불가:/)).textContent).toContain("(Tetragon)");
     expect(screen.getByText("예시 화면")).toBeTruthy();
+  });
+
+  it.each(["/runtime/overview", "/dashboard"])("대시보드 상단 배너를 숨긴다 (%s)", async (path) => {
+    const status = structuredClone(STATUS);
+    status.collectors = [{ ...status.collectors[0], source: "observation_feed_tetragon", state: "stale" }];
+    renderLayout(status, path);
+
+    await screen.findByText("상태 조회 완료");
+    expect(screen.queryByText("예시 화면")).toBeNull();
+    expect(screen.queryByText(/^관측 불가:/)).toBeNull();
   });
 
   it("수집기 상태 문구를 한국어로 표시한다", () => {

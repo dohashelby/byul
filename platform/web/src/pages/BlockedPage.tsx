@@ -3,12 +3,15 @@ import { Link, useLocation } from "react-router-dom";
 import { useRequests, useRuntimeEvents } from "../api/hooks";
 import type { RequestRow, RuntimeEvent } from "../api/types";
 import { OriginBadge } from "../components/Badges";
-import { Query } from "../components/Misc";
+import { PageHead, Query } from "../components/Misc";
 import { Pagination, usePagination } from "../components/Pagination";
 import { Time } from "../components/Value";
 import { matchesTarget, useEnvTarget } from "../lib/filters";
 import { GATEWAY_REASON } from "../lib/labels";
-import { inRange } from "../lib/time";
+import { counts, Ranking, Split } from "../components/Insights";
+import { ChartCard, TimeLine } from "../components/StackedBars";
+import { EventWindowNote } from "./runtime/EventWindowNote";
+import { inRange, bucketize, sliceRange } from "../lib/time";
 import { isTetragonBlockAttempt, isTetragonSigkill, isTetragonExecDenyAttempt } from "../lib/tetragon";
 import { carry, useGlobalFilters, useParams } from "../lib/url";
 import ui from "../components/ui.module.css";
@@ -38,15 +41,30 @@ export function BlockedPage() {
     (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef)),
   ), [requests.data, events.data, range, env, targetRef]);
 
+  const entries: (RuntimeEvent | RequestRow)[] = rows[active];
+  const trend = bucketize(entries, r => r.recorded_at, () => "count" as const, ["count"], range);
+  const reasons = counts(entries, r => "observation" in r
+    ? r.observation?.reason || r.observation?.rule_id || r.rule_ref || "사유 미기록"
+    : r.reason_code ? GATEWAY_REASON[r.reason_code] ?? r.reason_code : "사유 미기록");
   const pagination = usePagination(rows[active].length);
   const sectionClass = `card card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { sel: e.event_id })}`;
-  return <div className="page"><Query q={requests}>{() => <Query q={events}>{() => <>
+  return <div className="page"><PageHead title="차단 내역" /><Query q={requests}>{() => <Query q={events}>{() => <>
     <div className={`${ui.cardTabs} ${p.blockedTabs}`} role="tablist" aria-label="차단 내역 구역">
       {([ ["requests", "엔진에 전달되지 않은 요청", rows.requests.length], ["network", "네트워크 차단", rows.network.length], ["files", "파일 차단 시도", rows.files.length], ["execs", "실행 거부 시도", rows.execs.length] ] as const).map(([id, label, count]) =>
         <button key={id} type="button" role="tab" className={ui.cardTab} aria-selected={active === id} aria-controls={`blocked-${id}`} onClick={() => patch({ section: id, page: null })}>{label} {count}건</button>
       )}
     </div>
+    {active === "requests" ? requests.data?.truncated && <p className="notice">최근 요청 중 일부만 표시합니다.</p> : <EventWindowNote data={events.data} />}
+    {!!entries.length && <Split wide>
+      <ChartCard title="시간별 발생" total={entries.length} note={trend.untimed ? `건 · 시각 미기록 ${trend.untimed}건 제외` : "건 · 선택한 유형"}>
+        <TimeLine {...trend} keys={["count"]} label="발생" height={148}
+          onSelectRange={(from,to) => patch({...sliceRange(range,from,to), page:null})} />
+      </ChartCard>
+      <article className="card card-pad stack"><h3>주요 사유·규칙</h3>
+        <Ranking data={reasons.slice(0,5).map(([label,value]) => ({label,value,tone:"amber"}))} />
+      </article>
+    </Split>}
     {active === "requests" && <section id="blocked-requests" className={sectionClass} aria-label="엔진에 전달되지 않은 요청">
       <h2>엔진에 전달되지 않은 요청 <span className={p.blockedCount}>{rows.requests.length}건</span></h2>
       {rows.requests.length ? <table className={p.blockedTable}><thead><tr><th>시각</th><th>요청 ID</th><th>사유</th><th>자료</th></tr></thead><tbody>

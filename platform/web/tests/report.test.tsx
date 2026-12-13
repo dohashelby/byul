@@ -61,12 +61,21 @@ const report: ReportView = {
 };
 
 describe("검증 보고서 화면", () => {
-  it("보고서 자료 등급과 비공식 상태, 원본 한계 및 자동 실행 건수를 표시한다", async () => {
+  it("종합 판정 다음에 우선 확인할 점검을 두고 근거를 연결한다", () => {
+    const selected: string[] = [];
+    const { container } = renderAt("/update/results", "/update/results", <FullReport report={report} rawChecks={null} selected={null} onSelect={(id) => { if (id) selected.push(id); }} />);
+    const text = container.textContent!;
+    expect(text.indexOf("종합 보안 판정")).toBeLessThan(text.indexOf("먼저 확인할 점검"));
+    expect(text.indexOf("먼저 확인할 점검")).toBeLessThan(text.indexOf("주요 결과"));
+    fireEvent.click(screen.getByRole("button", { name: /^REQ-01 · 기준 충족 → 후보 미충족/ }));
+    expect(selected).toEqual(["REQ-01"]);
+  });
+
+  it("상단 배지 없이 원본 한계와 자동 실행 건수를 표시한다", async () => {
     mockApi({});
     const { container } = renderAt("/update/results", "/update/results", <FullReport report={report} rawChecks={null} selected="REQ-01" onSelect={() => {}} />);
-    const provenance = within(screen.getByLabelText("보고서 자료 등급과 공식 상태"));
-    expect(provenance.getByText("예시")).toBeTruthy();
-    expect(provenance.getByText("비공식 보고서")).toBeTruthy();
+    expect(screen.queryByLabelText("보고서 자료 등급과 공식 상태")).toBeNull();
+    expect(screen.queryByText("비공식 보고서")).toBeNull();
     expect(screen.getByText("정책 DRAFT: 공식 아님")).toBeTruthy();
     expect(container.textContent).toContain("자동 실행 2");
     expect(container.textContent).not.toContain("자동 측정");
@@ -307,6 +316,24 @@ describe("검증 보고서 화면", () => {
       check("REQ-04", { headline: "PASS", baseline: v2Side("PASS"), candidate: v2Side("PASS"), functional_comparison: null }),
     ],
   };
+
+  it("종합 판정에서 미입증·위반 확인을 각각 필터링하고 변화별 근거를 연다", () => {
+    let selected: string | null = null;
+    renderAt("/update/results", "/update/results", <FullReport report={v2Report} rawChecks={null} selected={null} onSelect={id => {selected = id;}} />);
+    fireEvent.click(screen.getByRole("button", {name:"PASS 미입증 1건 점검 보기"}));
+    expect(screen.getByRole("heading",{name:"점검별 판정 1 / 4건"})).toBeTruthy();
+    expect(screen.getByRole("button",{name:/^REQ-03 · PASS 미입증 ·/})).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", {name:"위반 확인 2건 점검 보기"}));
+    expect(screen.getByRole("heading",{name:"점검별 판정 2 / 4건"})).toBeTruthy();
+    expect(screen.queryByRole("button",{name:/^REQ-03 · PASS 미입증 ·/})).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:"충족 → 미충족 1건"}));
+    fireEvent.click(screen.getByRole("button", {name:/^REQ-01 · 위반 확인 ·/}));
+    expect(selected).toBe("REQ-01");
+    fireEvent.change(screen.getByRole("searchbox",{name:"점검 검색"}),{target:{value:"REQ-03"}});
+    expect(screen.getByText("조건에 맞는 점검이 없습니다.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:"필터 지우기"}));
+    expect(screen.getByRole("heading",{name:"점검별 판정 4 / 4건"})).toBeTruthy();
+  });
 
   it("binary-v2 대표 사유는 정해진 순서의 첫 태그이고, 태그 없는 FAIL은 위반 확인이다", () => {
     expect(primaryFailureReason(v2Side("FAIL", ["ABORTED", "CONDITIONS_UNMET", "NO_PASS_RULE"]))).toBe("NO_PASS_RULE");

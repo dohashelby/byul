@@ -3,14 +3,15 @@ import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
 import { Badge, EnumBadge, OriginBadge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
-import { FilterBar, FilterSelect, InvalidRows, PageHead, Query, Segmented } from "../components/Misc";
+import { FilterBar, FilterSelect, InvalidRows, PageHead, Query, SearchField, Segmented } from "../components/Misc";
 import { Time, Value } from "../components/Value";
 import { GATEWAY_REASON, REQUEST_RESULT, label } from "../lib/labels";
-import { REQUEST_SERIES } from "../components/StackedBars";
+import { counts, Ranking, Split } from "../components/Insights";
+import { ChartCard, REQUEST_SERIES, TimeLine, type RequestKey } from "../components/StackedBars";
 import { RequestDrawer } from "./runtime/RequestDrawer";
 import { ScopeBadges } from "./runtime/parts";
 import { matchesTarget, uniq, useEnvTarget } from "../lib/filters";
-import { inRange } from "../lib/time";
+import { inRange, bucketize, sliceRange } from "../lib/time";
 import { useGlobalFilters, useParams } from "../lib/url";
 
 const FILTER_KEYS = ["q", "outcome", "model", "reason", "stream", "run"] as const;
@@ -65,8 +66,8 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
     { id: "reason_code", header: "사유", cell: (r) => label(GATEWAY_REASON, r.reason_code), sort: (r) => r.reason_code },
     { id: "delivery_attempted", header: "엔진 전달", cell: (r) => r.delivery_attempted === true ? "전달" : r.delivery_attempted === false ? "미전달" : "–", sort: (r) => r.delivery_attempted },
     // platform 추가 열(기본 숨김)
-    { id: "http_status", header: "HTTP", cell: (r) => <Value v={r.http_status} />, sort: (r) => r.http_status },
-    { id: "engine_http_status", header: "엔진 HTTP", cell: (r) => <Value v={r.engine_http_status} />, sort: (r) => r.engine_http_status, hidden: true },
+    { id: "http_status", header: "HTTP", numeric: true, cell: (r) => <Value v={r.http_status} />, sort: (r) => r.http_status },
+    { id: "engine_http_status", header: "엔진 HTTP", numeric: true, cell: (r) => <Value v={r.engine_http_status} />, sort: (r) => r.engine_http_status, hidden: true },
     { id: "backend_kind", header: "백엔드", cell: (r) => <Value v={r.backend_kind} />, sort: (r) => r.backend_kind, hidden: true },
     { id: "data_origin", header: "자료 등급", cell: (r) => <OriginBadge origin={r.data_origin} detail={r.origin_detail} />, sort: (r) => r.data_origin, hidden: true },
   ];
@@ -100,6 +101,10 @@ export function RequestsPage() {
     [q.data, range, env, targetRef],
   );
   const rows = filterRequests(all, filters);
+  const keys = REQUEST_SERIES.map(s => s.key);
+  const trend = bucketize(rows, r => r.recorded_at, r => r.outcome as RequestKey, keys, range);
+  const models = counts(rows, r => r.model ?? "").slice(0, 5);
+  const outcomes = counts(rows, r => r.outcome);
 
   const persist = (next: Saved[]) => {
     setSaved(next);
@@ -130,15 +135,27 @@ export function RequestsPage() {
             <PageHead title="요청 목록">
               <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
             </PageHead>
+            {data.truncated && <div className="notice">최근 요청 중 일부만 표시합니다.</div>}
+            {!!rows.length && <Split wide>
+              <ChartCard title="시간별 요청" total={rows.length} note={trend.untimed ? `건 · 시각 미기록 ${trend.untimed}건 제외` : "건"}>
+                <TimeLine {...trend} keys={keys} height={155} onSelectRange={(from, to) => patch(sliceRange(range,from,to))} />
+                <div className="row wrap">{outcomes.map(([key,n]) =>
+                  <button type="button" className="btn btn-small" key={key} aria-pressed={filters.outcome === key}
+                    onClick={() => patch({outcome: filters.outcome === key ? null : key})}>
+                    {REQUEST_SERIES.find(item => item.key === key)?.label ?? key} {n}건
+                  </button>)}</div>
+              </ChartCard>
+              <article className="card card-pad stack">
+                <h3>모델별 요청 <span className="small muted">상위 5개</span></h3>
+                <Ranking data={models.map(([model, value]) => ({
+                  label:model || "모델 미기록", value, active:filters.model === model,
+                  select:model ? () => patch({model:filters.model === model ? null : model}) : undefined,
+                }))} />
+              </article>
+            </Split>}
             <FilterBar>
-              <input
-                className="input"
-                style={{ width: "min(360px, 100%)", height: 32 }}
-                placeholder="요청 ID 또는 모델 검색"
-                value={filters.q ?? ""}
-                onChange={(e) => patch({ q: e.target.value || null })}
-                aria-label="검색"
-              />
+              <SearchField type="text" label="검색" placeholder="요청 ID 또는 모델 검색"
+                value={filters.q ?? ""} onChange={(q) => patch({ q: q || null })} />
               <details>
                 <summary>추가 필터</summary>
                 <FilterBar>
@@ -167,7 +184,6 @@ export function RequestsPage() {
                 </button>
               )}
             </FilterBar>
-            {data.truncated && <div className="notice">최근 요청 중 일부만 표시합니다.</div>}
             <div>
               <DataTable
                 columns={columns(status.data?.item?.observation_session_id)}

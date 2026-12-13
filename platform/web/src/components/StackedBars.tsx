@@ -50,16 +50,18 @@ export function ChartCard({
 }) {
   return (
     <article className={`card ${s.chartCard}`}>
-      <h3 className={s.chartHead}>{title}</h3>
-      {tabs && (
-        <div className={s.cardTabs} role="tablist" aria-label={title}>
-          {tabs.map((t) => (
-            <button key={t.id} type="button" role="tab" className={s.cardTab} aria-selected={t.id === active} onClick={() => onTab?.(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className={s.chartHeader}>
+        <h3>{title}</h3>
+        {tabs && (
+          <div className={s.cardTabs} role="tablist" aria-label={title}>
+            {tabs.map((t) => (
+              <button key={t.id} type="button" role="tab" className={s.cardTab} aria-selected={t.id === active} onClick={() => onTab?.(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {total !== undefined && (
         <p className={s.bigNumber}>
           <span>{total}</span>
@@ -84,7 +86,7 @@ function TimeTooltip<K extends string>({ active, payload, series, size }: { acti
   return (
     <div className={s.tooltip}>
       <div style={{ marginBottom: 4, fontWeight: 600 }}>
-        {formatLocal(new Date(start).toISOString())} ~ {formatLocal(new Date(start + size).toISOString()).slice(11)}
+        {formatLocal(new Date(start).toISOString())} ~ {formatLocal(new Date(start + size).toISOString()).slice(size >= 86_400_000 ? 0 : 11)}
       </div>
       <table>
         <tbody>
@@ -130,6 +132,27 @@ function EmptyChart({ height }: { height: number }) {
 }
 
 const empty = (height: number) => <EmptyChart height={height} />;
+
+// 키보드와 터치로도 차트와 같은 구간을 열 수 있게 한다.
+function TimePicker({ data, size, onSelect }: {
+  data: {start: number; total: number}[]; size: number; onSelect?: (from: number, to: number) => void;
+}) {
+  if (!onSelect) return null;
+  const duration = size < 3_600_000 ? size / 60_000 + "분" : size < 86_400_000 ? size / 3_600_000 + "시간" : size / 86_400_000 + "일";
+  return <div className="row wrap small muted" style={{marginTop:8, justifyContent:"space-between"}}>
+    <span>{duration} 단위 · 건</span>
+    <select className="select" style={{fontSize:13, maxWidth:"100%", width:"auto", minHeight:32, height:32, paddingBlock:0}}
+      aria-label="시간 구간 선택" value="" onChange={event => {
+        if (event.target.value) {
+          const start = Number(event.target.value);
+          onSelect(start, start + size);
+        }
+      }}>
+      <option value="">시간 구간 선택</option>
+      {data.filter(d => d.total > 0).map(d => <option key={d.start} value={d.start}>{formatLocal(new Date(d.start).toISOString())} · {d.total}건</option>)}
+    </select>
+  </div>;
+}
 
 type ChartEvent = { activeLabel?: string | number; activePayload?: { payload: { start: number } }[] } | null;
 
@@ -203,6 +226,7 @@ export function TimeBars<K extends string>({
           </BarChart>
         </ResponsiveContainer>
       </div>
+      <TimePicker size={size} onSelect={onSelectRange} data={buckets.map(b => ({start:b.start, total:series.reduce((n,x) => n + b[x.key],0)}))} />
       <div style={{ marginTop: 8 }}>
         <Legend items={series.map((x) => ({ key: x.key, label: x.label, color: x.color, pattern: x.pattern }))} />
       </div>
@@ -211,11 +235,11 @@ export function TimeBars<K extends string>({
 }
 
 /** 시간대별 합계 선(면 채움). serving-runtime "시간별 요청 · 전체" 탭과 같은 모양. */
-export function TimeLine<K extends string>({ buckets, size, keys, height = 240, onSelectRange }: { buckets: Bucket<K>[]; size: number; keys: readonly K[]; height?: number; onSelectRange?: (from: number, to: number) => void }) {
+export function TimeLine<K extends string>({ buckets, size, keys, label = "요청", height = 240, onSelectRange }: { label?: string; buckets: Bucket<K>[]; size: number; keys: readonly K[]; height?: number; onSelectRange?: (from: number, to: number) => void }) {
   const data = buckets.map((b) => ({ start: b.start, label: b.label, total: keys.reduce((a, k) => a + (b[k] as number), 0) }));
   if (data.every((d) => d.total === 0)) return empty(height);
   return (
-    <div className={s.chartBox} style={{ height }}>
+    <><div className={s.chartBox} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -20 }} onClick={(e: ChartEvent) => {
           const start = e?.activePayload?.[0]?.payload?.start ?? buckets.find((b) => b.label === e?.activeLabel)?.start;
@@ -224,23 +248,25 @@ export function TimeLine<K extends string>({ buckets, size, keys, height = 240, 
           <CartesianGrid vertical={false} stroke="var(--grid)" />
           <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={{ stroke: "var(--grid)" }} minTickGap={24} />
           <YAxis allowDecimals={false} tick={AXIS} tickLine={false} axisLine={false} />
-          <Tooltip content={<TimeTooltip series={[{ key: "total", label: "요청", color: "var(--accent)" }]} size={size} />} cursor={{ stroke: "var(--border)" }} isAnimationActive={false} />
-          <Area type="monotone" dataKey="total" stroke="var(--accent)" strokeWidth={2} fill="var(--accent-soft)" fillOpacity={1} dot={false} isAnimationActive={false} />
+          <Tooltip content={<TimeTooltip series={[{ key: "total", label, color: "var(--accent)" }]} size={size} />} cursor={{ stroke: "var(--border)" }} isAnimationActive={false} />
+          <Area type="monotone" dataKey="total" stroke="var(--accent)" strokeWidth={2} fill="var(--accent-soft)" fillOpacity={1} dot={data.length === 1 ? { r: 4 } : false} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
+    <TimePicker data={data} size={size} onSelect={onSelectRange} /></>
   );
 }
 
 /** 구성 비율 도넛 (cutout 68%). 좁은 카드에서는 범례를 아래에 둔다. */
-export function Donut({ items, height = 240, compact = false }: { items: { key: string; label: string; value: number; color: string }[]; height?: number; compact?: boolean }) {
+export function Donut({ items, height = 240, compact = false, onSelectItem }: { onSelectItem?: (key: string) => void; items: { key: string; label: string; value: number; color: string }[]; height?: number; compact?: boolean }) {
+  const Legend = onSelectItem ? "button" : "span";
   if (items.every((i) => i.value === 0)) return empty(compact ? 128 : height);
   return (
     <div className={`row ${compact ? s.donutCompact : ""}`} style={{ height: compact ? undefined : height, alignItems: "center" }}>
       <div className={s.chartBox} style={{ height: compact ? 128 : height, flex: compact ? "none" : 1, width: compact ? "100%" : undefined, minWidth: 0 }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={items} dataKey="value" nameKey="label" innerRadius="68%" outerRadius="100%" startAngle={90} endAngle={-270} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
+            <Pie onClick={onSelectItem ? (_, index) => onSelectItem(items[index].key) : undefined} style={{cursor: onSelectItem ? 'pointer' : undefined}} data={items} dataKey="value" nameKey="label" innerRadius="68%" outerRadius="100%" startAngle={90} endAngle={-270} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
               {items.map((i) => (
                 <Cell key={i.key} fill={i.color} />
               ))}
@@ -260,11 +286,13 @@ export function Donut({ items, height = 240, compact = false }: { items: { key: 
       </div>
       <div className={`stack ${compact ? s.donutLegend : ""}`} style={{ gap: 6, flex: "none" }}>
         {items.map((i) => (
-          <span key={i.key} className={`small muted ${compact ? s.donutLegendItem : "nowrap"}`}>
+          <Legend key={i.key} type={onSelectItem ? "button" : undefined} onClick={onSelectItem ? () => onSelectItem(i.key) : undefined}
+            style={onSelectItem ? {background:"transparent", border:0, padding:"3px 0", textAlign:"left"} : undefined}
+            className={`small muted ${compact ? s.donutLegendItem : "nowrap"}`}>
             <span className={s.legendSwatch} style={{ background: i.color, width: compact ? 10 : 22 }} />
             {i.label}
             <span style={{ marginLeft: compact ? "auto" : 8, color: "var(--text-2)" }}>{i.value}</span>
-          </span>
+          </Legend>
         ))}
       </div>
     </div>

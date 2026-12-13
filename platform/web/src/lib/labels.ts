@@ -100,6 +100,7 @@ export const PHASE: Record<string, string> = {
 
 export const COLLECTOR_STATE: Record<string, Entry> = {
   ok: { label: "정상", tone: "accent" },
+  partial: { label: "일부 수집", tone: "warn" },
   stale: { label: "지연", tone: "warn" },
   error: { label: "오류", tone: "error" },
   disconnected: { label: "미연결", tone: "error" },

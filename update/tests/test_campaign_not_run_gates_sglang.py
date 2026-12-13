@@ -42,7 +42,6 @@ from guard.executors.kubernetes_passive_egress_policy import CILIUM_AGENT_IMAGE,
 from guard.models import DataOrigin, Environment, ExecStatus, Mode, Side, canonical_json, load_pack, sha256_hex, utcnow
 from guard.store import Store
 from guard.store.packs import put_pack
-from tests.builders import T0, policy as build_policy
 from tests.test_campaign_not_run_gates import RUN_STAND_IN_NOT_RUN, _blocked, front  # noqa: F401 - shared fixture
 from tests.test_model_preparation_integration import full_inputs
 from tools import campaign_config as campaign

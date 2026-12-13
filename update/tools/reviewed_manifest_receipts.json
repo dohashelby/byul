@@ -1710,6 +1710,11 @@
       "manifest_sha256": "b5fb53d9d3c9954269daab5e14c29f1f33a4efe98f94d72bf47c1e90933ef31b",
       "reviewed_by": "Codex / PLT-08 and REQ-20 source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-12T22:18:29+09:00"
+    },
+    {
+      "manifest_sha256": "4da57a94af1702ae34d658339fd207840b6aa3ecf99c048f569d4ad1d3d035a3",
+      "reviewed_by": "Codex / SUP-13 Kubernetes source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T11:45:15+09:00"
     }
   ]
 }

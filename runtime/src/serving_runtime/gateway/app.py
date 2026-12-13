@@ -196,6 +196,7 @@ class GatewayApp:
             self.relay_timeout_s,
             self.stream_idle_timeout_s,
             self.request_deadline_s,
+            max_connect_workers=config.max_connections,
             **relay_options,
         )
 

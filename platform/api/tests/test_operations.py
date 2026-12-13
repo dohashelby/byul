@@ -575,6 +575,9 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
             def connection_status(self):
                 return {"active": 0, "limit": 64, "rejected": 0}
 
+            def wait_for_connections(self, _timeout):
+                return True
+
             def server_close(self):
                 pass
 

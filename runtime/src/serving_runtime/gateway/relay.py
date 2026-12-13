@@ -549,8 +549,10 @@ class Relay:
         *,
         stream_liveness_interval_s: float | None = None,
         audit_digest_key: AuditDigestKey | None = None,
+        max_connect_workers: int = 64,
     ) -> None:
         self._backend = backend
+        self._connect_slots = threading.BoundedSemaphore(max_connect_workers)
         self._relay_timeout_s = relay_timeout_s
         self._stream_idle_timeout_s = stream_idle_timeout_s
         self._request_deadline_s = request_deadline_s
@@ -607,7 +609,7 @@ class Relay:
         path = "/v1/chat/completions" if route == CHAT_ROUTE else "/v1/completions"
         upstream = pod_dispatch.backend if pod_dispatch is not None else self._backend
         connection, request_path = upstream.connection(path, min(self._relay_timeout_s, remaining))
-        watchdog = DeadlineWatchdog(connection, deadline_at)
+        watchdog = DeadlineWatchdog(connection, deadline_at, connect_slots=self._connect_slots)
         watchdog.start()
         try:
             watchdog.connect()
@@ -795,7 +797,7 @@ class Relay:
         upstream = pod_dispatch.backend if pod_dispatch is not None else self._backend
         connection, request_path = upstream.connection(path, min(self._relay_timeout_s, remaining))
         deadline_at = started_at + self._request_deadline_s
-        watchdog = DeadlineWatchdog(connection, deadline_at)
+        watchdog = DeadlineWatchdog(connection, deadline_at, connect_slots=self._connect_slots)
         watchdog.start()
         response_started = False
         liveness = None

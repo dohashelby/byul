@@ -135,11 +135,11 @@ def test_request_admission_preflight_uses_same_private_store_boundary(tmp_path):
     from serving_runtime.gateway.request_records import RequestRecords
 
     path = tmp_path / "gateway_records.jsonl"
-    path.write_bytes(b"EXAMPLE")
+    path.write_bytes(b'{"request_id":"example"}\n')
     path.chmod(0o644)
     records = RequestRecords(tmp_path, "session", lambda: None, "mock")
     assert records.status()["state"] == "error"
-    assert path.read_bytes() == b"EXAMPLE" and stat.S_IMODE(path.stat().st_mode) == 0o644
+    assert path.read_bytes() == b'{"request_id":"example"}\n' and stat.S_IMODE(path.stat().st_mode) == 0o644
     path.chmod(0o600)
     records.check_store()
     assert records.status()["state"] == "ok"

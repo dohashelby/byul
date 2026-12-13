@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -18,6 +19,7 @@ from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.observation_time_index import database_path, indexed_window
 from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
+from serving_runtime.observation.store import JsonlStore
 
 
 DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024
@@ -250,25 +252,28 @@ def _scan_file_reverse(
     state: dict[str, Any],
 ) -> bool:
     """Scan one file in reverse blocks. Return True if the stream can stop early."""
-    try:
-        info = path.stat()
-        file_size = info.st_size
-    except OSError:
-        state["read_errors"] += 1
-        return False
-    if file_size == 0:
-        state["files_read"] += 1
-        return False
-
     block_size = state["block_size"]
     file_oldest: bytes | None = None
     stop_at_lower_bound = state["stop_at_lower_bound"]
-    state["files_read"] += 1
     try:
-        with path.open("rb") as handle:
-            opened = os.fstat(handle.fileno())
-            if (opened.st_ino, opened.st_size, opened.st_mtime_ns) != (info.st_ino, file_size, info.st_mtime_ns):
-                state["read_errors"] += 1
+        with ExitStack() as close:
+            if state["stable_snapshot"]:
+                handle, opened = close.enter_context(JsonlStore(path).read_snapshot())
+                info = opened
+                state["files_read"] += 1
+            else:
+                info = path.stat()
+                state["files_read"] += 1
+                if info.st_size:
+                    handle = close.enter_context(path.open("rb"))
+                    opened = os.fstat(handle.fileno())
+                    if (opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
+                        info.st_ino, info.st_size, info.st_mtime_ns
+                    ):
+                        state["read_errors"] += 1
+                        return False
+            file_size = info.st_size
+            if not file_size:
                 return False
             ranges = None if stop_at_lower_bound else overlap_ranges(
                 path, opened, state["exact_lower_dt"], state["exact_upper_dt"]
@@ -365,6 +370,7 @@ def _read_jsonl_window(
     budget: _ScanBudget,
     row_filter: Callable[[dict[str, Any]], bool] | None,
     merge_streams_by_time: bool = False,
+    stable_snapshot: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     exact_lower_dt = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
     exact_upper_dt = (end_dt + timedelta(seconds=margin_s)).astimezone(timezone.utc)
@@ -396,6 +402,7 @@ def _read_jsonl_window(
         "exact_lower_dt": exact_lower_dt,
         "exact_upper_dt": exact_upper_dt,
         "time_fields": time_fields,
+        "stable_snapshot": stable_snapshot,
     }
     nonmonotonic = False
     for stream in _discover_streams(target_path):
@@ -504,6 +511,7 @@ def read_gateway_window(
         margin_s=resolved_margin,
         budget=_ScanBudget(max_read_bytes, block_size, stop_at_lower_bound=False),
         row_filter=row_filter,
+        stable_snapshot=True,
     )
 
 
@@ -691,19 +699,12 @@ def _scan_gw_candidates_file(
     acc: dict[str, list[Any]],
     state: dict[str, Any],
 ) -> bool:
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        state["read_errors"] += 1
-        return False
-    if file_size == 0:
-        state["files_read"] += 1
-        return False
     block_size, max_read_bytes = state["block_size"], state["max_read_bytes"]
-    pos, tail, file_oldest = file_size, b"", None
-    state["files_read"] += 1
+    tail, file_oldest = b"", None
     try:
-        with path.open("rb") as handle:
+        with JsonlStore(path).read_snapshot() as (handle, info):
+            state["files_read"] += 1
+            pos = info.st_size
             while pos > 0:
                 remaining = max_read_bytes - state["bytes_read"]
                 if remaining <= 0:

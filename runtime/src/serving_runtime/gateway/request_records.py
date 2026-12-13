@@ -35,7 +35,7 @@ class RequestRecords:
     ) -> None:
         self._target_context = target_context
         self._policy_bundle = deepcopy(policy_bundle)
-        self.store = JsonlStore(Path(data_dir) / "gateway_records.jsonl", rollback_appends=True)
+        self.store = JsonlStore(Path(data_dir) / "gateway_records.jsonl", coalesce_appends=True)
         self._data_dir = str(data_dir)
         self._observation_session_id = observation_session_id
         self._policy_state = policy_state

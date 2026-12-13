@@ -12,6 +12,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from heapq import merge
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -172,14 +173,20 @@ class RecordRetention:
         unclassified = 0
         file_units: set[str] = set()
         path = self.data_dir / managed.name
-        try:
-            source = path.open("rb")
-        except FileNotFoundError:
-            positions[managed.name] = (0, None)
-            return 0, 0, file_units
-        with source:
-            identity = os.fstat(source.fileno())
-            for line_number, raw_line in enumerate(source, start=1):
+        with ExitStack() as read:
+            try:
+                source, identity = read.enter_context(JsonlStore(path).read_snapshot())
+            except FileNotFoundError:
+                positions[managed.name] = (0, None)
+                return 0, 0, file_units
+            remaining = identity.st_size
+            for line_number in count(1):
+                if not remaining:
+                    break
+                raw_line = source.readline(remaining)
+                if not raw_line:
+                    raise OSError("journal shrank during retention scan")
+                remaining -= len(raw_line)
                 try:
                     record = json.loads(raw_line.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError, RecursionError):
@@ -245,8 +252,8 @@ class RecordRetention:
                         unit.newest = timestamp
                 units[key].note(managed, record, run_id, route_scope_run)
                 file_units.add(key)
-            positions[managed.name] = (source.tell(), (identity.st_dev, identity.st_ino))
-        return unclassified, path.stat().st_size, file_units
+            positions[managed.name] = (identity.st_size, (identity.st_dev, identity.st_ino))
+        return unclassified, identity.st_size, file_units
 
     def run(self, *, now: datetime | None = None) -> dict[str, Any]:
         with self._run_lock:

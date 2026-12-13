@@ -1,14 +1,16 @@
 """Durable JSON Lines storage for MVP observations."""
 
+import fcntl
 import json
 import os
 import stat
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 import threading
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 from uuid import uuid4
 
 
@@ -57,14 +59,64 @@ class AppendRollbackError(OSError):
     """An interrupted append could not be rolled back durably."""
 
 
+@dataclass(eq=False)
+class _PendingAppend:
+    record: dict[str, Any]
+    done: bool = False
+    failure: BaseException | None = None
+
+
+class _AppendGroup:
+    """Let concurrent producers share a durable write with no batching timer."""
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._pending: list[_PendingAppend] = []
+        self._writing = False
+        self._max_pending = 16
+
+    def append(self, record: dict[str, Any], commit: Callable[[list[dict[str, Any]]], None]) -> None:
+        item = _PendingAppend(record)
+        with self._condition:
+            self._condition.wait_for(lambda: len(self._pending) < self._max_pending)
+            self._pending.append(item)
+            self._condition.wait_for(
+                lambda: item.done or (not self._writing and self._pending[0] is item)
+            )
+            if item.done:
+                if isinstance(item.failure, AppendRollbackError):
+                    raise AppendRollbackError(str(item.failure)) from item.failure
+                if item.failure is not None:
+                    raise OSError(f"durable journal write failed: {item.failure}") from item.failure
+                return
+            batch, self._pending = self._pending, []
+            self._writing = True
+            self._condition.notify_all()
+        failure = None
+        try:
+            commit([entry.record for entry in batch])
+        except BaseException as error:
+            failure = error
+            raise
+        finally:
+            with self._condition:
+                for entry in batch:
+                    entry.failure = failure
+                    entry.done = True
+                self._writing = False
+                self._condition.notify_all()
+
+
 class JsonlStore:
     """Append dictionaries as durable UTF-8 JSON Lines records."""
 
     def __init__(
-        self, path: str | Path, *, allowed_reader_gids: Collection[int] = (), rollback_appends: bool = False
+        self, path: str | Path, *, allowed_reader_gids: Collection[int] = (),
+        rollback_appends: bool = False, coalesce_appends: bool = False,
     ) -> None:
         self.path = Path(path)
-        self._rollback_appends = rollback_appends
+        self._rollback_appends = rollback_appends or coalesce_appends
+        self._append_group = _AppendGroup() if coalesce_appends else None
         self._append_uncertain = False
         self._lock = _lock_for(self.path)
         if any(type(gid) is not int or gid < 0 for gid in allowed_reader_gids):
@@ -127,9 +179,28 @@ class JsonlStore:
 
     @contextmanager
     def locked(self):
-        """Serialize a multi-journal retention transaction with in-process appends."""
+        """Serialize retention with writes. Submit coalesced appends outside this context."""
         with self._lock:
             yield
+
+    @contextmanager
+    def read_snapshot(self):
+        """Open an inode and capture a stable EOF under the writer's path lock.
+
+        Hold the descriptor until the caller finishes reading. The caller
+        must limit reads to the returned size; later appends may roll back.
+        """
+        with ExitStack() as close:
+            with self.locked():
+                source = close.enter_context(self.path.open("rb"))
+                fd = source.fileno()
+                fcntl.flock(fd, fcntl.LOCK_SH)
+                try:
+                    self._check_uncertain_marker()
+                    info = os.fstat(fd)
+                finally:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            yield source, info
 
     def check_writable(self) -> None:
         """Use the append boundary even when preflighting an empty journal."""
@@ -137,12 +208,52 @@ class JsonlStore:
             self._require_append_boundary()
             with self._open(os.O_WRONLY | os.O_APPEND, create=True):
                 pass
+            if self._rollback_appends:
+                with self.read_snapshot() as (source, info):
+                    if info.st_size:
+                        source.seek(info.st_size - 1)
+                        if source.read(1) != b"\n":
+                            self._append_uncertain = True
+                            raise AppendRollbackError("journal ends at a partial row")
+
+    def _uncertain_marker(self) -> Path:
+        return self.path.with_name(self.path.name + ".append-uncertain")
+
+    def _check_uncertain_marker(self) -> None:
+        try:
+            self._uncertain_marker().lstat()
+        except FileNotFoundError:
+            return
+        raise AppendRollbackError("journal has an unreconciled append boundary")
+
+    def _mark_uncertain_boundary(self) -> None:
+        self._append_uncertain = True
+        marker = self._uncertain_marker()
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            directory = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError:
+            # The process remains fail-closed even if the damaged volume cannot persist the marker.
+            pass
 
     def _require_append_boundary(self) -> None:
         if self._append_uncertain:
             raise AppendRollbackError("journal append boundary is uncertain")
+        if self._rollback_appends:
+            self._check_uncertain_marker()
 
     def append(self, record: dict[str, Any]) -> None:
+        if self._append_group is not None:
+            self._append_group.append(record, self.append_batch)
+            return
         if self._rollback_appends:
             self.append_batch([record])
             return
@@ -162,6 +273,8 @@ class JsonlStore:
 
     def _write_batch(self, output, data: list[bytes]) -> None:
         fd = output.fileno()
+        if self._rollback_appends:
+            fcntl.flock(fd, fcntl.LOCK_EX)
         start = os.fstat(fd).st_size
         try:
             for row in data:
@@ -174,7 +287,7 @@ class JsonlStore:
                 os.fsync(fd)
             except OSError as rollback_error:
                 if self._rollback_appends:
-                    self._append_uncertain = True
+                    self._mark_uncertain_boundary()
                     raise AppendRollbackError("journal append rollback failed") from rollback_error
                 raise
             raise

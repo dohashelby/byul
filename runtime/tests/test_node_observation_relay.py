@@ -1276,6 +1276,47 @@ def test_stable_agent_replacement_resumes_collection_from_saved_offset(origin, d
     assert relay.state["reconnect_count"] == 1
 
 
+def test_reconnect_keeps_transport_gap_open_while_saved_offset_backlog_remains(origin, dirs, monkeypatch):
+    clock = Clock()
+    relay = make(origin, dirs, clock)
+    origin.record(1)
+    assert relay.run_once()["ok"]
+    origin.down = "AGENT_NOT_FOUND"
+    clock.advance(2)
+    assert relay.run_once()["transport_failed"]
+    gap_id = relay.state["gaps"][0]["gap_id"]
+
+    origin.down = None
+    origin.record(6)
+    # Bound only the management stream's read size; heartbeat reads remain whole.
+    real_fetch = relay.fetch
+    one_line = str(max(map(len, Path(origin.access).read_bytes().splitlines(keepends=True))))
+
+    def bounded_fetch(args):
+        if args[:3] == ["read", *relay_mod.MANAGEMENT_STREAM]:
+            args = [*args[:4], one_line, *args[5:]]
+        return real_fetch(args)
+
+    relay.fetch = bounded_fetch
+    monkeypatch.setattr(relay_mod, "MAX_CHUNKS", 1)
+    clock.advance(2)
+    recovered = relay.run_once()
+    assert recovered["transport_failed"] is False
+    assert out(dirs).read_bytes() != Path(origin.access).read_bytes()
+    assert relay.state["gaps"][0]["gap_id"] == gap_id
+    assert relay.state["reconnect_count"] == 0
+
+    for _ in range(20):
+        if not relay.state["gaps"]:
+            break
+        clock.advance(2)
+        relay.run_once()
+    assert relay.state["gaps"] == []
+    assert relay.state["last_gap"]["gap_id"] == gap_id
+    assert relay.state["reconnect_count"] == 1
+    assert out(dirs).read_bytes() == Path(origin.access).read_bytes()
+
+
 # --- command line ----------------------------------------------------------------------------
 
 def run_main(argv, **kwargs):

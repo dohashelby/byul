@@ -382,26 +382,28 @@ class Relay(GapLogMixin):
             stream.update(inode=live_answer["inode"], offset=0, head_b64="")
         return "switched"
 
-    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> None:
+    def _pull_stream(self, key: str, now: datetime, written: dict[str, int]) -> bool:
         group, name = key.split("/", 1)
         live = self._directory(group) / name
         stream = self._stream(key)
         for _ in range(MAX_RESTARTS):
             try:
-                status, _used, _tail = self._read_into(key, name, now, written, MAX_CHUNKS)
+                status, _used, tail = self._read_into(key, name, now, written, MAX_CHUNKS)
             except _Changed as change:
                 follows = group == "engine_audit" and change.cause == "source_replaced"
                 outcome = self._follow_rotation(key, change.answer, now, written) if follows else None
                 if outcome == "partial":
-                    return
+                    return False
                 if outcome is None:
                     self._new_segment(key, live, stream, change.cause, change.answer, now)
                 continue
             if status == "absent" and stream["inode"] is not None:
-                if group == "engine_audit" and self._follow_rotation(key, None, now, written) is not None:
-                    return
+                outcome = self._follow_rotation(key, None, now, written) if group == "engine_audit" else None
+                if outcome is not None:
+                    return outcome == "switched"
                 self._new_segment(key, live, stream, "source_removed", None, now)
-            return
+            return status == "absent" or (status == "eof" and tail == 0)
+        return False
 
     def _audit_keys(self) -> list[str]:
         """Stream keys to append (only `.jsonl`); the slot file names seen in the same listing are kept for `_pull_slots`."""
@@ -542,12 +544,13 @@ class Relay(GapLogMixin):
         written: dict[str, int] = {}
         heartbeat: tuple[dict, float] | None = None
         transport_failed = False
+        caught_up = True
         try:
             heartbeat = self._origin_heartbeat()
             keys = ["/".join(MANAGEMENT_STREAM)] + (self._audit_keys() if self.audit_dir is not None else [])
             for key in keys:
                 try:
-                    self._pull_stream(key, now, written)
+                    caught_up = self._pull_stream(key, now, written) and caught_up
                 except OutputUnsafe:
                     failures.append("OUTPUT_UNSAFE")
         except PullFailure as failure:
@@ -556,7 +559,9 @@ class Relay(GapLogMixin):
             self._transport_failed(failure.code, now)
         refreshed = False
         if not failures:
-            self._transport_recovered(now)
+            # A reachable Pod can still be several bounded reads behind its saved offsets.
+            if caught_up and not self._listing_cut:
+                self._transport_recovered(now)
             self.state["last_ok_at"] = _iso(now)
             if heartbeat is not None and -2.0 <= heartbeat[1] <= STALE_AFTER_S:
                 try:

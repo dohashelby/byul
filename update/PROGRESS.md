@@ -1,3 +1,40 @@
+## 2026-12-13 — SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측 개방(NOT_RUN·ABORTED 0 목표)
+
+- 한 일:
+  - 사용자 지시(DECISIONS 2026-12-13)로 vLLM 조치를 SGLang에 옮겼다.
+  - 판본 데이터 `adapters/assets/sglang_release_profiles.json`:
+    - amd64 manifest digest, 빌드 커밋
+    - 기동 인자 이름표, `/ready` probe
+    - 요청 로그·응답 저장 인자, 설치 패키지 위치
+    - `stock_campaign`(열 실행기, 엔진 기록 부재 선언)
+  - core `SglangProvider`가 판본 행으로 실행기를 연다. 지원표 `sglang-stock-campaign-http/1`에는 HTTP 정상 절차 기능만 넣었다. 확장 provider는 이를 상속한다.
+  - 점검 묶음별로 엔진 기록 없이 COMPLETED로 끝나는 경로를 만들었다. 미시도 단계는 원인 코드로 남긴다.
+    - LIF-07·10·12·14, REQ-12: 정상 1-token 요청만 보낸다. close·cancel·`/start_profile`은 보내지 않는다.
+    - REQ-17·18: 새 HTTP 정상 진입점 `normal_prefix_timing_only`·`normal_standalone_limits_only`.
+    - REQ-19: 기존 진입점을 쓴다.
+    - REQ-20: 부트 prefix 결속과 정상 요청만 한다.
+    - LIF-01·SUP-05·07·09·11·12: 소유 Pod 시작·Ready와 부트 prefix를 결속한다. 소스 계약 부재를 gap으로 남긴다.
+    - SUP-10: distribution 목록을 읽는다.
+    - LIF-04: 정상 경로 관문을 `stream_buffer`로 바꿨다.
+    - OBS-02: 판본 readiness 경로를 쓴다.
+    - OBS-04·05: usage 프로필을 provider 계약으로 옮겼다. SGLang은 미수집 gap이다.
+    - PLT-06: 정책 표지가 관측되지 않은 것을 관측으로 기록한다.
+    - REQ-06: SGLang 저장 응답 계약을 core로 옮겼다. 오버레이 없는 기본 대상 입장을 허용한다.
+  - 앞단:
+    - `campaign_local_run.sh --pair 0.5.22,0.5.23 --engine sglang`
+    - 판본 행으로 기동한다. guard 센서·startup trace·callback 세션·공급 창은 없다.
+    - 승인 chat template을 쓴다.
+    - Gateway backend는 sglang이다.
+  - 시험 추가:
+    - SGLang NOT_RUN 관문 시험 `tests/test_campaign_not_run_gates_sglang.py`(기대 집합 비움)
+    - 묶음별 단위 시험 `test_sglang_stock_*.py`
+    - 앞단 시험 `test_campaign_sglang.py`
+  - `reviewed-source.json`은 셸(git ls-files·shasum·jq)로 다시 만들었다. 기존 목록을 바이트 그대로 재현하는지 먼저 확인했고, 새 목록은 e52ebb8c…이며 검토 기록 1건을 더했다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다.
+- 다음 단계: CI 수정 → AWS SGLang 쌍 실측 → ABORTED 원인 수정 반복.
+- 막힌 것:
+  - VE-NURI SUP-04 승인 이미지·entrypoint에 SGLang 값이 없다. 그래서 SUP-04는 정책 범위 FAIL이 예상된다. 사용자 결정이 필요하다(0.32·0.33 때의 7번째 개정과 같은 질문).
+
 ## 2026-12-13 — PR #329를 main(#327 포함)에 맞춰 병합: REQ-20 출력 소비 관측은 #329 구현 유지
 
 - 한 일:

@@ -1845,6 +1845,11 @@
       "manifest_sha256": "cf78f31e5bf0e8efad31642f5f46d6179af6af19a45df727bd90055439028835",
       "reviewed_by": "Claude / #329·main 병합 해시 합침(양쪽 검토본 항목만) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-12T15:58:39+00:00"
+    },
+    {
+      "manifest_sha256": "e52ebb8c31513152300d77c49217d17e377aecaf00643f6a2607fe07532d20aa",
+      "reviewed_by": "Claude / SGLang 0.5.22→0.5.23 기본 대상 일괄 실측 개방 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T06:25:36+00:00"
     }
   ]
 }

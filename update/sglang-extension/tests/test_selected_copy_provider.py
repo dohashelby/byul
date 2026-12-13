@@ -13,5 +13,7 @@ def test_selected_copy_reader_provider_and_recipe():
         names = {path.name for path in provider.execution_recipe_files(factory)}
         assert "copy_action_files.py" in names
         assert "copy_action_originals.py" in names
+        assert "copy_action_authority.py" in names
+        assert "origin_authentication.py" in names
     assert provider.executor("required_event_record", "sglang-owned-copy-action-files-v1", "0.5.21") is None
     assert provider.executor("role_route", "sglang-owned-copy-action-files-v1", "0.5.23") is None

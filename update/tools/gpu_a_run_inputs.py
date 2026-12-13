@@ -349,8 +349,16 @@ def target(env, render, namespace, engine_pod, probe_pod, *, context, api_model=
             raise ValueError('RUN_INPUTS_CHAT_TEMPLATE_MISMATCH')
         value['engine']['command'] = list(container['command'])
         value['observed_version'] = env.engine.version
+        # A release-row render spells the engine window option as its row does (SGLang `--context-length`).
+        window = '--max-model-len'
+        if 'engine' in render:
+            names = ((_release_row(render['engine'], render.get('engine_version')) or {}).get('launch') or {}).get(
+                'argument_names') or {}
+            window = names.get('max_model_len')
+            if type(window) is not str or window not in container['args']:
+                raise ValueError('RUN_INPUTS_RENDERED_LAUNCH_MISMATCH')
         value['comparison_config'] = {'launch': {'argv': list(container['args']), 'chat_template': identity,
-            'max_model_len': int(container['args'][container['args'].index('--max-model-len') + 1])}}
+            'max_model_len': int(container['args'][container['args'].index(window) + 1])}}
     if 'normal_tp2' in render:
         value['engine']['command'] = list(render['launch']['command'])
         value.setdefault('comparison_config', {}).setdefault('launch', {}).update(

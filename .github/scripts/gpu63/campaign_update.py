@@ -44,10 +44,11 @@ SGLang에도"): the engine name selects the provider whose release rows (`get_pr
 name the pair; a row carrying `stock_campaign` (SGLang) boots the row's stock launch only
 (`prepare_stock_side`, `stock.render_stock_side`): uid 2000, read-only `/models`, `/cache` with the row's cache
 directories, `/ready` probes, the row's request logging (OBS-09) and `--enable-response-store` (REQ-06)
-arguments on both versions, and no guard sensor, overlay, `--middleware`, startup trace, engine-callback
-session or supply window. The ENV and target name the engine (`sglang`), the lab Gateway runs the `sglang`
-backend; OBS-11 collection and the PLT-07 Cilium pin are the same as on vLLM. guard's executors read the
-release's declared engine-record absences themselves.
+arguments and the enterprise-approved guard chat template (REQ-07·SUP-03, as on vLLM) on both versions, and
+no guard sensor, overlay, `--middleware`, startup trace, engine-callback session or supply window. The ENV
+and target name the engine (`sglang`), the lab Gateway runs the `sglang` backend; OBS-11 collection and the
+PLT-07 Cilium pin are the same as on vLLM. guard's executors read the release's declared engine-record
+absences themselves.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
@@ -418,17 +419,20 @@ def prepare_stock_side(stock, root, side, release, model_root, *, collection_pro
     `--middleware`, no startup trace and no engine-callback session, so the target carries no
     `guard_sensor_overlay` (its schema has no empty overlay; absent means none) and no `guard_overlay_code`.
     The launch is the row's stock launch plus the campaign's request logging (OBS-09) and stored Responses
-    (REQ-06) additions spelled by the same row, identical on both versions. The PLT-09 lab receivers and
-    the lab Gateway share the namespace as on vLLM; the engine's PLT-09 sender files go into its own stock
-    `/cache` (`STOCK_RECORD_DIR`, written by `boot`) instead of an added mount.
+    (REQ-06) additions spelled by the same row, identical on both versions, and the enterprise-approved guard
+    chat template exactly as on vLLM (REQ-07·SUP-03: read-only file mount and `--chat-template <path>`; the
+    engine-neutral asset is written by `install_approved_template`). The PLT-09 lab receivers and the lab
+    Gateway share the namespace as on vLLM; the engine's PLT-09 sender files go into its own stock `/cache`
+    (`STOCK_RECORD_DIR`, written by `boot`) instead of an added mount.
     """
     folder = _owned_directory(root / side, 0o755)
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
-                                                           collection_probe=collection_probe, request_logging=True,
-                                                           responses_store=True)
+                                                           collection_probe=collection_probe, approved_template=True,
+                                                           request_logging=True, responses_store=True)
     if metadata.get("release_launch") is None:
         raise ValueError("CAMPAIGN_STOCK_RELEASE_RENDER_REQUIRED")
+    install_approved_template(metadata["chat_template"])
     record_dirs = record_transport_assets(stock, folder)
     # The PLT-09 lab receivers and the lab Gateway share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})

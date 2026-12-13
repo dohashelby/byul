@@ -17,11 +17,12 @@ from collector_rbac import read_kubernetes
 
 MARK = "# managed-by: byul-customer-collector/1\n"
 UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
-         "byul-customer-identities.service", "byul-customer-engine-receipts.service")
+         "byul-customer-identities.service", "byul-customer-engine-receipts.service",
+         "byul-customer-tetragon-status.service")
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
-OPTIONAL_FIELDS = {"engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
+OPTIONAL_FIELDS = {"engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector", "sensor_namespace"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -33,6 +34,9 @@ def settings(path: Path) -> dict:
         raise ValueError("collector settings fields differ from the template")
     if doc.get("engine_kind", "vllm") not in ("vllm", "sglang"):
         raise ValueError("engine_kind must be vllm or sglang")
+    sensor = doc.get("sensor_namespace", "kube-system")
+    if not isinstance(sensor, str) or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", sensor):
+        raise ValueError("sensor_namespace must be a Kubernetes namespace")
     interval = doc.get("identity_poll_seconds", 2)
     if type(interval) is not int or not 1 <= interval <= 10:
         raise ValueError("identity_poll_seconds must be an integer from 1 to 10")
@@ -112,6 +116,21 @@ def render(cfg: dict) -> dict[str, str]:
         receipts.extend(["--container", cfg["engine_container"]])
     receipts.extend(["--output", output + "/engine-receipts/engine-receipts.json", "--watch"])
     result[UNITS[3]] = unit(receipts, cfg, "Engine request receipts")
+    snapshot_directory = output + "/tetragon-status"
+    snapshot = snapshot_directory + "/tetragon-state.json"
+    watch = common + ["tools.tetragon_status", "--watch", "--context", context,
+                      "--engine-namespace", ns, "--engine-selector", cfg["engine_selector"],
+                      "--sensor-namespace", cfg.get("sensor_namespace", "kube-system"),
+                      "--output", "%t/byul-customer-tetragon-status/private.json",
+                      "--evidence-dir", "%t/byul-customer-tetragon-status/evidence",
+                      "--public-output", snapshot, "--reader-group", group]
+    for policy in cfg["policies"]:
+        watch.extend(["--require-policy", policy])
+    template = Path(__file__).with_name(UNITS[4] + ".in").read_text(encoding="utf-8")
+    result[UNITS[4]] = MARK + template.format(
+        working_directory=root, kubeconfig=cfg["kubeconfig"], snapshot=snapshot,
+        command=" ".join(watch), reader_gid=group, snapshot_directory=snapshot_directory,
+    )
     return result
 
 

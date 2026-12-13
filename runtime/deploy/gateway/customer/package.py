@@ -22,6 +22,10 @@ EXTRA = (
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
     Path("runtime/tools/tetragon_observation_io.py"),
+    Path("runtime/tools/tetragon_status.py"),
+    Path("runtime/tools/tetragon_capability.py"),
+    Path("runtime/tools/tetragon_node_scope.py"),
+    Path("runtime/tools/tetragon_public.py"),
 )
 DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools|raw)(?:$|[._-])", re.I)
 NONCUSTOMER_TOOLS = {
@@ -29,9 +33,10 @@ NONCUSTOMER_TOOLS = {
     "runtime/tools/tetragon_exec_trial.py",
     "runtime/tools/tetragon_trial.py",
     "runtime/tools/trial_cli.py",
+    "platform/api/src/byul_platform/demo.py",
 }
 ROOT_SOURCES = (
-    "INSTALL.md", "render_engine_audit_patch.py",
+    "INSTALL.md", "render_engine_audit_patch.py", "byul-customer-tetragon-status.service.in",
     "check_install.py", "collector.example.json", "collector_rbac.py", "collector_token_mirror.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 
@@ -169,6 +174,7 @@ def archive_customer(folder, destination):
                         info = archive.gettarinfo(str(path), f"{folder.name}/{name}")
                         if not info.isfile() or path.resolve() != path.absolute():
                             raise ValueError("customer archive entries must be regular files")
+                        info.mode = 0o644
                         info.uid = info.gid = info.mtime = 0
                         info.uname = info.gname = ""
                         with path.open("rb") as stream:

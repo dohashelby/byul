@@ -171,7 +171,8 @@ def render(values):
         "target_pod_snapshot": OBSERVATION + "/target-pods.json",
         "engine_receipts_path": OBSERVATION + "/engine-receipts/engine-receipts.json",
         "engine_audit_dir": OBSERVATION + "/engine-audit",
-        "tetragon_identities_path": OBSERVATION + "/tetragon-identities.json", **capacity,
+        "tetragon_identities_path": OBSERVATION + "/tetragon-identities.json",
+        "tetragon_state_path": OBSERVATION + "/tetragon-status/tetragon-state.json", **capacity,
     }
     volumes = [
         _directory("bundles", values["bundle_root"]),

@@ -142,3 +142,30 @@ def test_reinstall_restarts_collectors_with_new_gateway_session(tmp_path, monkey
         ("systemctl", "--user", "enable", *installer.UNITS),
         ("systemctl", "--user", "restart", *installer.UNITS),
     ]
+
+
+def test_status_writer_uses_the_same_sensor_credential_and_gateway_volume(monkeypatch):
+    monkeypatch.syspath_prepend(str(CUSTOMER))
+    import render
+
+    values = json.loads((CUSTOMER / "customer.example.json").read_text())
+    manifest = render.render(values)
+    config_map = next(item for item in manifest if item["kind"] == "ConfigMap")
+    gateway_config = tomllib.loads(config_map["data"]["node.toml"])
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    cfg.update(output_dir=values["observation_host_path"], sensor_namespace="sensor-system")
+    status = installer.render(cfg)[installer.UNITS[4]]
+    assert "WantedBy=default.target" in status
+    assert "Restart=on-failure" in status
+    assert f"Environment=KUBECONFIG={cfg['kubeconfig']}" in status
+    assert "--sensor-namespace sensor-system" in status
+    assert f"--engine-namespace {cfg['namespace']}" in status
+    assert f"--engine-selector {cfg['engine_selector']}" in status
+    assert "--require-policy approved-tracing-policy" in status
+    public = cfg["output_dir"] + "/tetragon-status/tetragon-state.json"
+    assert "--public-output " + public in status
+    assert "ExecStopPost=/usr/bin/rm -f -- " + public in status
+    assert "ExecStartPre=/usr/bin/install -d -m 2750 -g 10010" in status
+    assert gateway_config["tetragon_state_path"] == public.replace(
+        cfg["output_dir"], installer.GATEWAY_OBSERVATION_DIR, 1,
+    )

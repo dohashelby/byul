@@ -199,6 +199,7 @@ def check(args, url, token, deadline):
     if not isinstance(collectors, list) or any(not isinstance(row, dict) for row in collectors):
         raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", "/api/collectors")
 
+    tetragon = _api(url, token, "/api/tetragon-status", timeout(10))
     now = datetime.now(timezone.utc)
     pods = ready_pods(_read(args.observation_dir / "target-pods.json"), args.context, now)
     receipt = EngineReceipts(args.observation_dir / "engine-receipts/engine-receipts.json",
@@ -208,8 +209,12 @@ def check(args, url, token, deadline):
                                capture_output=True, timeout=timeout(5), check=False).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         relay = False
-    return evaluate(collectors, receipt, _read(args.observation_dir / "tetragon-identities.json"),
-                    pods, status, _read(args.relay_state), relay, args.context, now)
+    checks = evaluate(collectors, receipt, _read(args.observation_dir / "tetragon-identities.json"),
+                      pods, status, _read(args.relay_state), relay, args.context, now)
+    checks["tetragon_policy_status"] = (
+        tetragon.get("fresh") is True and tetragon.get("state") == "ok" and tetragon.get("context") == args.context
+    )
+    return checks
 
 
 if __name__ == "__main__":

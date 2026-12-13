@@ -11,7 +11,7 @@ from pathlib import Path
 import time
 
 from tools.tetragon_capability import classify_capabilities
-from tools.tetragon_trial import atomic_json, run
+from tools.tetragon_observation_io import atomic_json, run
 from tools.tetragon_public import public_snapshot
 from tools.tetragon_node_scope import node_readiness, engine_nodes
 from tools.k8s_observation_feed import check_reader_group
@@ -53,7 +53,8 @@ def method_from_spec(policy):
 class StatusCollector:
     def __init__(
         self, context, output, evidence_dir, *, runner=run, recovery=None, reader_gid=None, public_output=None,
-        engine_namespace=None,
+        engine_namespace=None, engine_selector="app=serving-engine", sensor_namespace="kube-system",
+        required_policies=(),
     ):
         check_reader_group(reader_gid)
         self.reader_gid = reader_gid
@@ -64,13 +65,16 @@ class StatusCollector:
         self.recovery = recovery
         self.public_output = Path(public_output) if public_output is not None else None
         self.engine_namespace = engine_namespace or os.environ.get("BYUL_ENGINE_NAMESPACE")
+        self.engine_selector = engine_selector
+        self.sensor_namespace = sensor_namespace
+        self.required_policies = set(required_policies)
         self.capabilities = []
         self.capabilities_at = 0.0
         self.spec_fingerprint = None
         self.spec_changed_at = 0.0
 
-    def kube(self, *args, namespace="kube-system"):
-        return self.run(["kubectl", "--context", self.context, "-n", namespace, *args])
+    def kube(self, *args):
+        return self.run(["kubectl", "--context", self.context, "-n", self.sensor_namespace, *args])
 
     def node_read(self, pod, *args):
         result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
@@ -94,7 +98,9 @@ class StatusCollector:
             ready_nodes = node_readiness(self.run, self.context)
             if not self.engine_namespace:
                 raise ValueError("engine namespace is not configured")
-            targets = engine_nodes(self.run, self.context, self.engine_namespace)
+            targets = engine_nodes(self.run, self.context, self.engine_namespace, self.engine_selector)
+            if self.required_policies and not targets:
+                raise ValueError("engine nodes are missing")
             pods = self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json")
             if pods.returncode:
                 raise ValueError("Tetragon pods could not be queried")
@@ -230,6 +236,13 @@ class StatusCollector:
                     capabilities.append({"node": node, "checked_at": result["generated_at"], **capability})
             if targets - available_nodes:
                 raise ValueError("engine node Tetragon policy query is unavailable")
+            loaded = {
+                (p["node"], p["name"]) for p in result["policies"]
+                if p["namespace"] == self.engine_namespace and p["state"] == "enabled"
+                and p["mode"] != "unknown" and p["load_error"] is None
+            }
+            if any((node, name) not in loaded for node in targets for name in self.required_policies):
+                raise ValueError("approved Tetragon policy is not loaded on an engine node")
             if refresh:
                 self.capabilities = capabilities
                 self.capabilities_at = time.monotonic()
@@ -294,6 +307,10 @@ def main():
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--reader-group", type=int)
+    parser.add_argument("--engine-namespace")
+    parser.add_argument("--engine-selector", default="app=serving-engine")
+    parser.add_argument("--sensor-namespace", default="kube-system")
+    parser.add_argument("--require-policy", action="append", default=[])
     parser.add_argument("--interval", type=float, default=5)
     parser.add_argument(
         "--capture-baseline", type=Path, help="현재 정책 spec·모드를 기대값 파일로 저장; 원격 변경 없음"
@@ -331,6 +348,10 @@ def main():
         recovery=recovery,
         public_output=args.public_output,
         reader_gid=args.reader_group,
+        engine_namespace=args.engine_namespace,
+        engine_selector=args.engine_selector,
+        sensor_namespace=args.sensor_namespace,
+        required_policies=args.require_policy,
     )
     while True:
         result = collector.collect()

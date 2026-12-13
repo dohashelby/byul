@@ -156,14 +156,16 @@ WHEEL_NAME=serving_runtime-0.0.0.dev0-py3-none-any.whl
 BYUL_INSTALL_STAGE=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-install.XXXXXXXX')
 scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
   "$RELEASE/install_relay.py" "$RELEASE/collector_rbac.py" "$RELEASE/collector_token_mirror.py" \
-  "$RELEASE/check_install.py" "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
+  "$RELEASE/check_install.py" "$RELEASE/byul-customer-tetragon-status.service.in" \
+  "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
 ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
   sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/check_install.py' /opt/byul/ && \
-  sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/collector_token_mirror.py' /opt/byul/ && \
+  sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/collector_token_mirror.py' '$BYUL_INSTALL_STAGE/byul-customer-tetragon-status.service.in' /opt/byul/ && \
   rm '$BYUL_INSTALL_STAGE/$WHEEL_NAME' '$BYUL_INSTALL_STAGE/install_collectors.py' \
      '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/collector_rbac.py' \
-     '$BYUL_INSTALL_STAGE/collector_token_mirror.py' '$BYUL_INSTALL_STAGE/check_install.py' && \
+     '$BYUL_INSTALL_STAGE/collector_token_mirror.py' '$BYUL_INSTALL_STAGE/check_install.py' \
+     '$BYUL_INSTALL_STAGE/byul-customer-tetragon-status.service.in' && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
@@ -409,6 +411,18 @@ ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secur
 ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
+### Tetragon 정책 상태 서비스
+
+설치기는 `byul-customer-tetragon-status.service`를 수집기 계정의 사용자 systemd에 등록하고 시작한다. `loginctl enable-linger`를 유지하면 로그인 없이 재부팅 시 시작한다. 센서나 토큰 준비가 지연되면 작성기는 오류 상태를 기록하며 다음 주기에 다시 조회한다. 이벤트·신원 수집과 동일한 회전 kubeconfig와 엔진 namespace·selector를 사용한다. 센서 namespace가 `kube-system`과 다르면 수집기 설정의 `sensor_namespace`에 RBAC에서 승인한 값을 넣는다. 재부팅 뒤 센서 Pod 이름이 교체돼 exec가 거부되면 7단계의 승인 RBAC를 현재 Pod 이름으로 갱신한다.
+
+Gateway는 읽기 전용 관측 볼륨에서 `tetragon-status/tetragon-state.json`을 읽는다. 목록에는 현재 엔진 노드의 승인 정책 로드 결과가 포함된다. 서비스 정지·재시작 시 이전 공개 파일을 지우며, 작성기가 멈춰 파일이 남는 경우 Gateway는 20초가 지난 표본을 만료로 판정한다. 정책 상태와 이벤트 수집 상태는 설치 점검에서 각각 통과해야 한다. 정책 조회 성공만으로 운영 복구를 판정하지 않으며, 복구용 기준과 증거가 별도 설정되지 않은 설치에서는 복구 상태 미설정이 표시된다.
+
+기존 설치를 갱신할 때는 4단계에서 새 runtime 파일·설치기·유닛 템플릿을 배치하고, 기존 설정과 승인 묶음으로 5단계 Gateway manifest를 다시 렌더해 적용한다. 7단계 수집기 설정과 회전 kubeconfig를 보존하고 설치기의 `install` 명령을 다시 실행한다. 플랫폼 계정은 아래 재설치 절차에 따라 보존한다. 이벤트·신원 수집기와 함께 상태 서비스가 `enabled`·`active`인지 확인한다.
+
+```sh
+ssh "$GW_NODE_SSH" "sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' systemctl --user is-enabled byul-customer-tetragon-status.service && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' systemctl --user is-active byul-customer-tetragon-status.service"
+```
+
 ## 7-1. 대상 수집 확인과 Cilium 정책 적용
 
 대상 Pod 수집이 준비된 뒤 Cilium과 Tetragon 정책을 대조한다. Cilium 적용 검증에는 현재 대상의 정상 추론이 포함된다. 새 설치에서는 대상 수집을 먼저 기동해야 Gateway가 지정 포트의 Ready 엔진 Pod에 요청을 전달할 수 있다.
@@ -458,7 +472,7 @@ fi
 
 ## 7-2. 설치 후 점검과 원복
 
-Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백, 보관 수집기의 hold 적용 상태를 함께 확인한다.
+Gateway 노드에서 운영 포트를 로컬로 연결한다. 승인된 정상 추론 요청이 성공하면 반환된 Gateway 요청 ID를 준비하고 수신증 수집 뒤 즉시 설치 점검을 실행한다. Gateway 노드에서 읽을 조회 토큰 파일을 0600 보호 경로에 둔다. 아래 명령은 그 노드에서 relay의 0600 상태 파일을 읽을 수 있도록 sudo로 실행한다. 현재 대상 Pod의 감사, 이 요청의 새 수신증, 현재 Gateway 세션의 시계 표본, 최근 성공한 중계 주기와 열린 공백, 보관 수집기의 hold 적용 상태를 함께 확인한다. `tetragon_policy_status`는 같은 Kubernetes context의 최신 정책 상태가 정상일 때 통과한다.
 
 `gateway_api: false`이면 `code`와 `endpoint`를 먼저 확인한다. 연결 실패는 로컬 운영 포트 연결·TLS 신뢰를, HTTP 401·403은 조회 자격과 Gateway의 읽기 역할을, 응답 형식 오류는 패키지 판본과 실제 조회 대상을 대조한다. 연결 실패, 일시 HTTP 오류와 아직 준비되지 않은 수집 상태는 같은 요청 ID로 최대 45초 확인한다. `BYUL_INSTALL_CHECK_WAIT_SECONDS`로 조절한다. 확인 중 정상으로 바뀐 뒤의 상태만 합격으로 기록하며, 자격·응답 형식 오류에서는 즉시 설치 인수를 보류한다.
 

@@ -104,17 +104,18 @@ export function StateView({ kind, detail }: { kind: "empty" | "disconnected" | "
   const text: Record<typeof kind, [string, string]> = {
     loading: ["불러오는 중", ""],
     empty: ["데이터 없음", "선택 기간·필터에 해당하는 항목이 없습니다."],
-    disconnected: ["런타임 연결 단절", "런타임 조회 API 연결 상태와 RUNTIME_BASE_URL을 확인하세요."],
-    unauthorized: ["런타임 인증 거부", "조회 토큰이 거부됐습니다. RUNTIME_VIEWER_TOKEN을 확인하세요."],
+    disconnected: ["런타임 연결 단절", "연결 상태를 확인하고 다시 시도하세요. 계속되면 관리자에게 런타임 주소 확인을 요청하세요."],
+    unauthorized: ["런타임 인증 거부", "관리자에게 런타임 조회 권한 확인을 요청하세요."],
     forbidden: ["권한 없음", "현재 계정으로 이 자료에 접근할 수 없습니다."],
-    invalid: ["형식 오류", "수신 자료의 계약 스키마 검증 실패. 원본을 확인하세요."],
-    not_found: ["항목 미발견", "해당 항목의 조회 결과가 없습니다."],
-    error: ["API 오류", "플랫폼 API 요청 실패. 연결 상태를 확인하세요."],
+    invalid: ["형식 오류", "받은 자료가 예상 형식과 다릅니다. 원본을 확인하세요."],
+    not_found: ["항목을 찾을 수 없습니다", "선택한 항목과 판본을 확인하세요."],
+    error: ["API 오류", "연결 상태를 확인하고 다시 시도하세요."],
   };
   const [title, body] = text[kind];
   const isError = kind !== "empty" && kind !== "loading";
   return (
-    <div className={`${s.state} ${isError ? s.stateError : ""}`} role={isError ? "alert" : undefined}>
+    <div className={`${s.state} ${isError ? s.stateError : ""}`} role={isError ? "alert" : kind === "loading" ? "status" : undefined} aria-busy={kind === "loading"}>
+      {kind === "loading" && <span className={s.skeleton} aria-hidden/>}
       <div className={s.stateTitle}>{title}</div>
       {body && <div className="small">{body}</div>}
       {detail && <div className="small muted">{detail}</div>}
@@ -137,7 +138,11 @@ export function Query<T>({ q, children }: { q: UseQueryResult<T>; children: (dat
   if (q.isPending) return <StateView kind="loading" />;
   if (q.isError) {
     const e = q.error;
-    return <StateView kind={errorKind(e)} detail={e instanceof ApiError ? `${e.code}: ${e.message}` : String(e)} />;
+    return <StateView kind={errorKind(e)} detail={<div className="stack">
+      <span>{e instanceof ApiError ? e.message : String(e)}</span>
+      {(errorKind(e) === "error" || errorKind(e) === "disconnected") && <button type="button" className="btn btn-small" disabled={q.isFetching} onClick={() => void q.refetch()}>다시 시도</button>}
+      {e instanceof ApiError && <details><summary>오류 코드</summary><code>{e.code}</code></details>}
+    </div>} />;
   }
   return <>{children(q.data as T)}</>;
 }

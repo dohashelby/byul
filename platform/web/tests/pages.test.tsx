@@ -54,6 +54,29 @@ describe("사건 로그", () => {
     expect(screen.getByRole("table").querySelectorAll("tbody tr")).toHaveLength(2);
   });
 
+  it("Tetragon은 발생 시각과 대상, 종류를 함께 적용하고 원장으로 연결한다", async () => {
+    const sample = EVENTS.find(e => e.source === "tetragon")!;
+    const at = "2026-12-10T00:00:10Z";
+    const earlier = "2026-12-09T23:59:59Z";
+    const row = (id: string, kind: "process_exit" | "file_access", target = "one", time = at) =>
+      ({ ...sample, event_id: id, occurred_at: time, recorded_at: at, target_ref: target,
+        observation: { ...sample.observation!, kind, phases: [] } });
+    const items = [row("selected", "process_exit"), row("different", "process_exit", "two"),
+      row("before", "process_exit", "one", earlier), row("file", "file_access")];
+    mockApi({ "/api/runtime/events": { items, invalid: [], source: SOURCE, truncated: false } });
+    const period = "period=custom&from=2026-12-10T00:00:00Z&to=2026-12-10T00:01:00Z";
+    renderAt(`/runtime/observe/tetragon?${period}&target=one&kind=process`, "/runtime/observe/:sub", <RuntimeObservePage />);
+    const table = await screen.findByRole("table", { name: "프로세스·파일 이벤트 (Tetragon)" });
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
+    const url = () => new URL(within(table).getByRole("link").getAttribute("href")!, "http://localhost");
+    expect(url().pathname).toBe("/runtime/events");
+    expect(url().searchParams.get("target")).toBe("one");
+    expect(url().searchParams.get("sel")).toBe("selected");
+    expect(url().searchParams.get("period")).toBe("custom");
+    fireEvent.change(screen.getByRole("combobox", { name: "이벤트 종류" }), { target: { value: "file_access" } });
+    expect(url().searchParams.get("sel")).toBe("file");
+  });
+
   it("Gateway Pod의 의심 실행을 Tetragon 탐지 행으로 표시한다", async () => {
     const sample = EVENTS.find((e) => e.source === "tetragon")!;
     const suspect: RuntimeEvent = {

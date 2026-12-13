@@ -1,6 +1,7 @@
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
+import { CopyValue } from "../../components/Value";
 // 시스템 정보와 런타임 설정·인증을 조회한다. 플랫폼 로그인은 별도로 관리한다.
 import { useMeta, useRuntimeStatus, RUNTIME_REFRESH_MS } from "../../api/hooks";
 import { Scope } from "./LiveSummary";
@@ -47,23 +48,23 @@ export function RuntimeSettingsPage() {
                     ["자동 갱신", `운영 화면에서 ${RUNTIME_REFRESH_MS / 1000}초마다`],
                     ["런타임 주소", <span className="mono">{runtimeSource?.mode === "live" ? runtimeSource.detail : "예시 자료(연결 안 함)"}</span>],
                     ["실행 환경", s.environment ?? "기록 없음"],
-                    ["실행 ID", <span className="mono">{s.run_id ?? "기록 없음"}</span>],
+                    ["실행 ID", s.run_id ? <CopyValue value={s.run_id} label="실행 ID" /> : "기록 없음"],
                   ]}
                 />
-                <p className="notice">이 화면은 읽기 전용입니다. 정책·수집 설정은 Gateway 실행 옵션과 관리 경로의 파일에서 바꿉니다.</p>
+                <p className="notice">읽기 전용입니다. 정책과 수집 설정은 Gateway 실행 옵션과 설정 파일에서 변경하세요.</p>
               </article>
               <article className="card card-pad stack">
                 <h3>인증</h3>
                 <KeyValue
                   items={[
-                    ["API 인증", <span style={s.auth.state !== "ok" ? { color: "var(--error)" } : undefined}>{userState}</span>],
+                    ["API 인증", <span style={{color: s.auth.state === "ok" ? "var(--success)" : s.auth.state === "error" ? "var(--error)" : "var(--warn)"}}>{userState}</span>],
                     ["방식", s.auth.method ?? "미설정"],
                     ["등록 주체 수", s.auth.state === "ok" ? `${s.auth.principal_count ?? 0}명` : "미설정"],
                     ["보호 경로", s.auth.protected_routes.length ? s.auth.protected_routes.join(", ") : "없음"],
                     ["조회 토큰", <Technical title="서버에서 관리">플랫폼 서버가 환경변수 RUNTIME_VIEWER_TOKEN으로 보냅니다.</Technical>],
                   ]}
                 />
-                <p className="notice">플랫폼 로그인과 런타임 조회 인증은 별도로 설정합니다. 조회 인증 정보는 플랫폼 서버에서 관리합니다.</p>
+                <p className="notice">플랫폼 로그인과 런타임 조회 인증은 별도로 설정합니다.</p>
               </article>
             </div>
           );

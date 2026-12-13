@@ -1,6 +1,8 @@
+import { RunConsole } from "../components/spatial/UpdateConsole";
+import { useSpatialMode } from "../components/spatial/Stage";
 import { useEffect, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision } from "../api/hooks";
 import { useExecuteUpdate, usePrepareUpdate, useUpdateExecutionSettings, useUpdateRun, useUpdateRuns,
   type UpdatePreparation, type UpdateRun, type UpdateRunRequest } from "../api/updateExecution";
@@ -97,12 +99,18 @@ function TargetPreview({ baseline, candidate, compare, policy }: {
     ["배치 방식", (r: EnvironmentRevision) => r.document.deployment?.kind],
     ["GPU 수", (r: EnvironmentRevision) => r.document.target.runtime?.gpu_count],
   ] as const;
+  const [diffOnly, setDiffOnly] = useState(false);
+  const differences = fields.filter(([,read]) => baseline && candidate && (read(baseline) ?? null) !== (read(candidate) ?? null));
+  const showDiff = compare && baseline && candidate && differences.length > 0;
+  useEffect(() => setDiffOnly(false), [baseline?.meta.doc_id, baseline?.meta.revision, candidate?.meta.doc_id, candidate?.meta.revision, compare]);
   return <div className={s.preview}>
     <div className="row wrap"><h3 className="grow">{compare ? "선택한 판본 비교" : "선택한 환경"}</h3>
+      {showDiff && <button type="button" className="btn btn-small" aria-pressed={diffOnly}
+        onClick={() => setDiffOnly(!diffOnly)}>{diffOnly ? "전체 항목 보기" : `차이 ${differences.length}개만 보기`}</button>}
       <span className="small muted">{policy.id && policy.revision ? `${policy.id} · 정책 판본 ${policy.revision}` : "정책 미선택"}</span>
     </div>
     <table><thead><tr><th>항목</th><th>{compare ? "기준" : "현재 선택"}</th>{compare && <th>후보</th>}</tr></thead>
-      <tbody>{fields.map(([title, read]) => {
+      <tbody>{(showDiff && diffOnly ? differences : fields).map(([title, read]) => {
         const left = baseline && read(baseline);
         const right = candidate && read(candidate);
         const different = compare && baseline && candidate && left !== right && (left != null || right != null);
@@ -115,6 +123,9 @@ function TargetPreview({ baseline, candidate, compare, policy }: {
 }
 
 export function UpdateExecutionPage() {
+  const view = useSpatialMode("update");
+  const navigate = useNavigate();
+  const [followRun,setFollowRun] = useState<string | null>(null);
   const settings = useUpdateExecutionSettings();
   const runs = useUpdateRuns();
   const [params, patch] = useParams();
@@ -169,6 +180,17 @@ export function UpdateExecutionPage() {
   const canPrepare = allowed && !busy && !!selection && !!policy.data && !!environment.data && (form.mode !== "update" || !!candidate.data) && !bindingMismatch && !sameSides;
   const canRun = allowed && !busy && run?.status === "ready" && sameInputs;
 
+  const steps = executionSteps(sameInputs ? run : undefined, !!selection, prepare.isPending, execute.isPending);
+  useEffect(() => {
+    // Follow only comparisons explicitly started here, never a restored run or an ambiguous reference.
+    if (!followRun) return;
+    if (selectedId !== followRun || !view.enabled || !sameInputs) { setFollowRun(null); return; }
+    if (run?.id === followRun && run.status === "completed" && run.report_refs?.length === 1) {
+      setFollowRun(null);
+      navigate("/update/results" + reportSearch(run.report_refs[0]));
+    }
+  }, [followRun, selectedId, view.enabled, sameInputs, run, navigate]);
+
   async function check(event: FormEvent) {
     event.preventDefault();
     if (!selection || !canPrepare) return;
@@ -186,17 +208,20 @@ export function UpdateExecutionPage() {
   async function start() {
     if (!run || !canRun) return;
     setMessage(null);
-    try { await execute.mutateAsync(run.id); }
+    try { await execute.mutateAsync(run.id); if (view.enabled && form.mode === "update") setFollowRun(run.id); }
     catch (error) { setMessage(error instanceof Error ? error.message : "검증을 시작하지 못했습니다"); }
   }
 
   return <div className="page">
-    <PageHead title="검증 실행"><Link className="btn" to="/update/results">검증 결과 보기</Link></PageHead>
-    <p className="notice small">플랫폼에 등록한 환경과 정책의 판본을 선택하세요. 준비 점검 후 검증을 실행하며, 화면을 이동해도 계속됩니다.</p>
+    <PageHead title="검증 실행">{view.toggle}<Link className="btn" to="/update/results">검증 결과 보기</Link></PageHead>
+    <p className="notice small">환경과 정책 판본을 선택해 준비 점검을 시작하세요. 실행한 검증은 화면을 이동해도 계속됩니다.</p>
     <Query q={settings}>{(config) => <>
       {!config.available && <div className={s.notice} role="alert">{config.unavailable_reason}</div>}
       {!config.can_execute && <div className={s.notice}>관리자 계정으로 검증을 실행할 수 있습니다. 실행 기록은 조회할 수 있습니다.</div>}
-      <Steps label="검증 진행 단계" items={executionSteps(sameInputs ? run : undefined, !!selection, prepare.isPending, execute.isPending)} />
+      {view.enabled ? <RunConsole policy={policy.data && policy.data.document.policy_id+" · "+policy.data.document.policy_version} baseline={environment.data} candidate={candidate.data} compare={form.mode === "update"} steps={steps}>
+        {sameInputs && run?.started_at && <small>실행 기록 <Elapsed run={run}/></small>}
+        {sameInputs && run && <ReportLinks run={run} label="결과 열기"/>}
+      </RunConsole> : <Steps label="검증 진행 단계" items={steps} />}
       <div className={s.workspace}>
         <form className="card card-pad stack" onSubmit={check} aria-label="검증 입력">
           <div className={s.sectionTitle}><span className={s.number}>1</span><h3>검증 대상 선택</h3></div>

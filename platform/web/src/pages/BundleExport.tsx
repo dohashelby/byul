@@ -1,5 +1,5 @@
 import { BundleApplyRequest } from "./RuntimeOperations";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision } from "../api/hooks";
 import type { RevisionMeta } from "../api/types";
 import { csrfHeaders } from "../api/auth";
@@ -27,29 +27,19 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     ?? null;
   const policy = usePolicyRevision(policyId, policyRevision);
   const envs = useDocList("environments");
-  const [envId, setEnvId] = useState("");
+  // Resolve the environment and revision together. A list response may arrive in
+  // the same render as a policy pointing to another environment's revision.
+  const [override, setOverride] = useState<{ id: string; revision: number | null } | null>(null);
+  const selection = override ?? policy.data?.document.environment_ref;
+  const envId = selection?.id ?? (policy.data ? envs.data?.items[0]?.doc_id : undefined) ?? "";
   const envRevisions = useDocRevisions("environments", envId || null);
-  const [envRevision, setEnvRevision] = useState<number | null>(null);
+  const envRevision = selection?.revision ?? envRevisions.data?.items.at(-1)?.revision ?? null;
   const environment = useEnvironmentRevision(envId || null, envRevision);
   const [bundleId, setBundleId] = useState("");
   const bundleIdHelp = useId();
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ path: string; message: string }[]>([]);
   const [result, setResult] = useState<Metadata | null>(null);
-
-  useEffect(() => {
-    const ref = policy.data?.document.environment_ref;
-    if (ref?.id) {
-      setEnvId(ref.id);
-      setEnvRevision(ref.revision);
-    }
-  }, [policy.data]);
-  useEffect(() => {
-    if (!envId && envs.data?.items.length) setEnvId(envs.data.items[0].doc_id);
-  }, [envId, envs.data]);
-  useEffect(() => {
-    if (envRevision == null && envRevisions.data?.items.length) setEnvRevision(envRevisions.data.items.at(-1)!.revision);
-  }, [envRevision, envRevisions.data]);
 
   const confirmed = policy.data?.meta.status === "CONFIRMED";
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
@@ -94,13 +84,29 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
     {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
     <div className="row wrap">
-      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} onChange={(e) => setSelectedPolicyRevision(Number(e.target.value))}>
+      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} disabled={pending}
+        onChange={(e) => {
+          setSelectedPolicyRevision(Number(e.target.value));
+          setOverride(null);
+          setResult(null);
+          setErrors([]);
+        }}>
         {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {DOC_STATUS[r.status]?.label ?? r.status}</option>)}
       </select></label>
-      <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} onChange={(e) => { setEnvId(e.target.value); setEnvRevision(null); }}>
+      <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} disabled={pending}
+        onChange={(e) => {
+          setOverride({ id: e.target.value, revision: null });
+          setResult(null);
+          setErrors([]);
+        }}>
         {(envs.data?.items ?? []).map((r) => <option key={r.doc_id} value={r.doc_id}>{r.doc_id}</option>)}
       </select></label>
-      <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} onChange={(e) => setEnvRevision(Number(e.target.value))}>
+      <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} disabled={pending}
+        onChange={(e) => {
+          setOverride({ id: envId, revision: Number(e.target.value) });
+          setResult(null);
+          setErrors([]);
+        }}>
         {(envRevisions.data?.items ?? []).map((r) => <option key={r.revision} value={r.revision}>{r.revision}</option>)}
       </select></label>
     </div>

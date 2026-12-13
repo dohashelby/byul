@@ -4,9 +4,9 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 6px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-1);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: 12px;
@@ -206,6 +206,7 @@ button.metric:hover {
   font-variant-numeric: tabular-nums;
   width: 100%;
   border-collapse: collapse;
+  line-height: 1.5;
 }
 .miniTable th,
 .miniTable td {
@@ -227,7 +228,7 @@ button.metric:hover {
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-3);
   background: var(--surface);
 }
 .table {
@@ -237,7 +238,7 @@ button.metric:hover {
   border-collapse: collapse;
 }
 .table th {
-  padding: 13px 16px;
+  padding: 10px 16px;
   text-align: left;
   white-space: nowrap;
   color: var(--muted);
@@ -254,7 +255,7 @@ button.metric:hover {
   font: inherit;
 }
 .table td {
-  padding: 13px 16px;
+  padding: 10px 16px;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--grid);
@@ -344,7 +345,8 @@ button.metric:hover {
   right: 0;
   bottom: 0;
   z-index: 10;
-  width: min(520px, 100%);
+  width: min(var(--panel-w), 100%);
+  box-shadow: var(--shadow-raised);
   border-radius: 0;
   border-width: 0 0 0 1px;
   animation: slideIn 0.18s ease;
@@ -781,3 +783,47 @@ button.barRow .barLabel { font-size: 13px; }
   .tab:hover {background:var(--surface-2)}
   .jsonFold {max-width:100%; overflow:auto}
 }
+.badge[title="PASS"],.badge[title="ok"],.badge[title="FIXED"] {background:var(--success-soft);color:var(--success);border-color:transparent}
+.table .badge:is(.neutral,.muted) { background:transparent; border-color:transparent; padding-inline:0; }
+.table td {height:var(--row-h)}
+.table th button {display:inline-flex;gap:4px;align-items:center;min-height:24px}
+.table th button:hover, .table th[aria-sort] button {color:var(--accent-ink)}
+.table tr:focus-visible {outline-offset:-2px; background:var(--row-hover)}
+.table tbody tr.selected {box-shadow:inset 3px 0 var(--accent)}
+.tableWrap {scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.tableWrap:focus-visible {outline-offset:2px}
+.table .num {text-align:right}
+.colMenuList {border-radius:var(--radius-popover);box-shadow:var(--shadow-raised);max-height:min(48dvh,420px);overflow:auto}
+.colMenuList label {min-height:36px}
+.panelHead {gap:12px}
+.drawer .panelBody {padding:20px 24px;scrollbar-width:thin;overscroll-behavior:contain}
+.drawer .panelTitle {font-size:19px}
+.drawer .tabs {padding:0 12px;gap:8px;flex-wrap:nowrap;scrollbar-width:thin;overflow-x:auto}
+.drawer .tab {margin-bottom:0;padding-inline:8px;min-height:44px;white-space:nowrap}
+.drawer .tab:focus-visible,.panelBody:focus-visible {outline-offset:-3px}
+.panel .kv dd {overflow-wrap:anywhere}
+.skeleton {height:44px;width:min(100%,320px);background:linear-gradient(var(--grid),var(--grid)) 0 0/55% 12px no-repeat,linear-gradient(var(--grid),var(--grid)) 0 24px/100% 10px no-repeat;animation:loading 1s ease-in-out infinite alternate}
+@keyframes loading {to{opacity:.38}}
+.filterBar .search,.filterBar .filterField {min-height:var(--field-h);border-radius:var(--radius);}
+.filterBar .segment {border-radius:var(--radius);min-height:36px}
+.filterBar > details > summary {color:var(--accent-ink);font-size:14px}
+.filterBar > details[open] {flex:1 0 100%}
+.filterBar > details[open] > div {padding:8px 0}
+@media(max-width:650px){
+  .table td,.table th {padding:8px 12px;font-size:13px}
+  .tableWrap {border-radius:var(--radius)}
+  .table td {max-width:230px}
+  .drawer .panelBody {padding:16px}
+  .filterBar .search {width:100%;max-width:none}
+  .filterBar .filterField {max-width:100%}
+  .filterBar .filterField select {min-width:0}
+}
+.copyValue {display:inline-flex;align-items:center;max-width:100%;flex-wrap:wrap;gap:4px;vertical-align:middle}
+.copyValue > span:first-child {overflow-wrap:anywhere;user-select:all;white-space:normal;min-width:0}
+.copyValue button {display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--muted);background:transparent;border:0;cursor:pointer}
+.copyValue button:hover,.copyValue button:focus-visible {background:var(--grid);color:var(--accent)}
+.copyValue [role=status] {font-size:12px;font-family:var(--font-sans)}
+.copyValue [role=status]:empty {position:absolute}
+.panelHead > div {min-width:0;overflow-wrap:anywhere}
+.tabs {overflow-x:auto;overflow-y:hidden}
+.tab {flex:none}

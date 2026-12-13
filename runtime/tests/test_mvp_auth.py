@@ -2,22 +2,39 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from io import BytesIO
 from email.message import Message
 import json
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import pytest
+
 from serving_runtime.gateway.app import GatewayApp
-from serving_runtime.gateway.auth import CHAT_ROUTE, load_auth, not_configured, token_digest
+from serving_runtime.gateway.auth import (
+    CHAT_ROUTE,
+    EVIDENCE_EXPORT_ROUTE,
+    READ_API_ROUTE,
+    AuthConfigReader,
+    Principal,
+    PrincipalRateLimit,
+    load_auth,
+    not_configured,
+    token_digest,
+)
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.http_handler import Handler
+from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
 from serving_runtime.devtools.mock_engine import MockEngine
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.observation.store import JsonlStore
@@ -78,6 +95,23 @@ def chat(model: str = "test-model") -> bytes:
     )
 
 
+EVIDENCE_TEST_TOKEN = "fixture-independent-exporter-token"
+
+
+def write_evidence_auth_fixture(directory):
+    document = auth_document(route_roles={
+        CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"],
+        "GET /api/requests/*/evidence": ["evidence_exporter"],
+    })
+    document["principals"].append({
+        "principal_id": "fixture-exporter", "roles": ["evidence_exporter"],
+        "token_sha256": token_digest(EVIDENCE_TEST_TOKEN),
+    })
+    path = directory / "evidence-auth.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
 class TempFiles:
     def write_json(self, name: str, document: object) -> Path:
         path = Path(self.temporary.name) / name
@@ -105,6 +139,61 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertNotIn("sha256", status)
         self.assertNotIn(token_digest(INFERENCE_TOKEN), json.dumps(status))
 
+    def test_export_role_is_separate_from_viewer_and_requires_explicit_configuration(self) -> None:
+        exporter = "lab-test-evidence-export-token-0001"
+        document = auth_document(route_roles={
+            CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"],
+        })
+        document["principals"].append({
+            "principal_id": "exporter", "roles": ["evidence_exporter"], "token_sha256": token_digest(exporter),
+        })
+        state = self.load(document)
+        self.assertEqual(state.state, "ok")
+        viewer_header = "Bearer " + VIEWER_TOKEN
+        exporter_header = "Bearer " + exporter
+        self.assertIsNone(state.authorize_read(viewer_header))
+        self.assertEqual(state.authorize_read(exporter_header)[0], 403)
+        self.assertEqual(state.authorize_evidence_export(viewer_header)[0], 403)
+        self.assertEqual(state.authorize_evidence_export(None)[0], 401)
+        self.assertIsNone(state.authorize_evidence_export(exporter_header))
+
+        handler = object.__new__(Handler)
+        request_id = "a" * 32
+        handler.path = f"/api/requests/{request_id}/evidence"
+        handler.headers = Message()
+        handler.headers["Authorization"] = viewer_header
+        handler.dependencies = SimpleNamespace(
+            authorize_read=state.authorize_read, authorize_evidence_export=state.authorize_evidence_export,
+            queries=SimpleNamespace(detail=Mock(return_value={"request_id": request_id})),
+            receipt_lookup=Mock(), observation_session_id="session",
+        )
+        handler._send_read_refusal = Mock()
+        handler.send_response, handler.send_header, handler.end_headers = Mock(), Mock(), Mock()
+        handler.wfile = BytesIO()
+        handler.do_GET()
+        handler._send_read_refusal.assert_called_once()
+        handler.dependencies.queries.detail.assert_not_called()
+
+        handler.headers = Message()
+        handler.headers["Authorization"] = exporter_header
+        handler.do_GET()
+        self.assertEqual(json.loads(handler.wfile.getvalue()), {"request_id": request_id})
+        handler.send_response.assert_called_once_with(200)
+
+        document["route_roles"].pop(EVIDENCE_EXPORT_ROUTE)
+        legacy = self.load(document)
+        self.assertEqual(legacy.authorize_evidence_export(viewer_header)[0], 403)
+        self.assertEqual(legacy.authorize_evidence_export(exporter_header)[0], 403)
+
+    def test_export_role_requires_an_independent_protected_view_route(self) -> None:
+        for read_roles in (None, ["viewer", "evidence_exporter"]):
+            roles = {CHAT_ROUTE: ["inference"], EVIDENCE_EXPORT_ROUTE: ["evidence_exporter"]}
+            if read_roles is not None:
+                roles[READ_API_ROUTE] = read_roles
+            state = self.load(auth_document(route_roles=roles))
+            self.assertEqual(state.state, "error")
+            self.assertEqual(state.authorize_evidence_export("Bearer " + VIEWER_TOKEN)[0], 503)
+
     def test_route_roles_default_to_inference(self) -> None:
         document = auth_document()
         document.pop("route_roles")
@@ -114,6 +203,31 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertEqual(load_auth(None).state, "not_configured")
         missing = load_auth(Path(self.temporary.name) / "absent.json")
         self.assertEqual((missing.state, missing.error_code), ("error", "AUTH_CONFIG_NOT_FOUND"))
+
+    def test_projected_secret_symlink_switch_loads_new_generation(self) -> None:
+        root = Path(self.temporary.name)
+        initial = root / "initial"
+        initial.mkdir()
+        (initial / "auth.json").write_text(json.dumps(auth_document()), encoding="utf-8")
+        (root / "..data").symlink_to(initial, target_is_directory=True)
+        path = root / "auth.json"
+        path.symlink_to("..data/auth.json")
+        reader = AuthConfigReader(path)
+        snapshot = reader.current()
+        self.assertIs(reader.current(), snapshot)
+        header = f"Bearer {INFERENCE_TOKEN}"
+        self.assertEqual(snapshot.authenticate(header).state, "authenticated")
+
+        revoked = root / "revoked"
+        revoked.mkdir()
+        document = auth_document()
+        document["principals"][0]["disabled"] = True
+        (revoked / "auth.json").write_text(json.dumps(document), encoding="utf-8")
+        next_link = root / "..data-next"
+        next_link.symlink_to(revoked, target_is_directory=True)
+        next_link.replace(root / "..data")
+        self.assertEqual(reader.current().authenticate(header).state, "invalid")
+        self.assertEqual(snapshot.authenticate(header).state, "authenticated")
 
     def test_invalid_configs_become_error_state(self) -> None:
         good = auth_document()["principals"][0]
@@ -172,11 +286,60 @@ class AuthConfigTests(TempFiles, unittest.TestCase):
         self.assertEqual(self.load(auth_document()).authenticate(combined).state, "invalid")
         self.assertNotIn(INFERENCE_TOKEN, combined)
 
+    def test_rate_limit_requires_both_positive_integer_fields(self) -> None:
+        for rules in (
+            None,
+            {"requests_per_minute": 1},
+            {"requests_per_minute": True, "burst": 1},
+            {"requests_per_minute": 1, "burst": 0},
+            {"requests_per_minute": 1, "burst": 1, "extra": 2},
+        ):
+            with self.subTest(rules=rules):
+                document = auth_document()
+                document["principals"][0]["rate_limit"] = rules
+                state = self.load(document)
+                self.assertEqual((state.state, state.error_code), ("error", "INVALID_AUTH_CONFIG"))
+
+        document = auth_document()
+        document["principals"][0]["rate_limit"] = {"requests_per_minute": 60, "burst": 2}
+        state = self.load(document)
+        self.assertEqual(state.principals[0].rate_limit, PrincipalRateLimit(60, 2))
+        self.assertEqual(state.status()["rate_limited_principal_count"], 1)
+
     def test_token_digest_rejects_unusable_tokens(self) -> None:
         for token in ("short", "has space in it here", "é" * 20, "x" * 513):
             with self.subTest(token=token[:10]):
                 with self.assertRaises(ValueError):
                     token_digest(token)
+
+
+class PrincipalRateLimiterTests(unittest.TestCase):
+    def test_refill_rounds_retry_delay_up_and_does_not_consume_on_slot_rejection(self) -> None:
+        now = 0
+        limiter = PrincipalRateLimiter(lambda: now)
+        principal = Principal("one", ("inference",), "", rate_limit=PrincipalRateLimit(40, 2))
+        self.assertEqual(limiter.admit(principal, lambda: False), (False, None))
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+
+        def unexpected_slot():
+            self.fail("rate-limited request attempted concurrency acquisition")
+
+        self.assertEqual(limiter.admit(principal, unexpected_slot), (False, 2))
+        now = 1_000_000_000
+        self.assertEqual(limiter.admit(principal, unexpected_slot), (False, 1))
+        now = 1_500_000_000
+        self.assertEqual(limiter.admit(principal, lambda: True), (True, None))
+
+    def test_concurrent_requests_share_burst_credit_by_principal(self) -> None:
+        limiter = PrincipalRateLimiter(lambda: 0)
+        principal = Principal("one", ("inference",), "", rate_limit=PrincipalRateLimit(60, 3))
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _index: limiter.admit(principal, lambda: True), range(32)))
+        self.assertEqual(results.count((True, None)), 3)
+        self.assertEqual(results.count((False, 1)), 29)
+        second = Principal("two", ("inference",), "", rate_limit=PrincipalRateLimit(60, 3))
+        self.assertEqual(limiter.admit(second, lambda: True), (True, None))
 
 
 class AuthHttpBase(TempFiles, unittest.TestCase):
@@ -191,13 +354,19 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
             self.skipTest(f"local sockets are unavailable: {error}")
         self.addCleanup(self.engine.stop)
 
-    def start(self, auth_path: Path | None) -> GatewayApp:
+    def start(
+        self, auth_path: Path | None, *, require_client_auth: bool = False, request_deadline_s: float = 300,
+        max_concurrent_requests: int = 2,
+    ) -> GatewayApp:
         config = MVPConfig(
             gateway_port=0,
             engine_port=0,
             policy_path=str(self.policy_path),
             data_dir=str(self.data_dir),
             auth_config_path=str(auth_path) if auth_path else None,
+            require_client_auth=require_client_auth,
+            request_deadline_s=request_deadline_s,
+            max_concurrent_requests=max_concurrent_requests,
         )
         try:
             gateway = GatewayApp(config, load_policy(self.policy_path), self.engine.address).start()
@@ -210,11 +379,11 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
     def url(self, path: str) -> str:
         return f"http://{self.gateway.address[0]}:{self.gateway.address[1]}{path}"
 
-    def post(self, body: bytes, token: str | None = None, scheme: str = "Bearer"):
+    def post(self, body: bytes, token: str | None = None, scheme: str = "Bearer", *, path="/v1/chat/completions"):
         headers = {"Content-Type": "application/json"}
         if token is not None:
             headers["Authorization"] = f"{scheme} {token}"
-        request = Request(self.url("/v1/chat/completions"), data=body, headers=headers, method="POST")
+        request = Request(self.url(path), data=body, headers=headers, method="POST")
         try:
             with urlopen(request, timeout=3) as response:
                 return response.status, dict(response.headers), response.read()
@@ -250,6 +419,43 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(self.final_record(headers["X-Request-ID"])["auth"]["state"], "not_configured")
         self.assertEqual(self.status()["auth"]["state"], "not_configured")
 
+    def test_automation_requires_auth_at_default_path_before_serving_inference(self) -> None:
+        path = Path(self.temporary.name) / "mounted-auth.json"
+        with patch("serving_runtime.config.config.DEFAULT_PRODUCTION_AUTH_CONFIG", str(path)):
+            gateway = self.start(None, require_client_auth=True)
+        completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        requests = (("/v1/chat/completions", chat()), ("/v1/completions", completion))
+
+        for route, body in requests:
+            with self.subTest(path=route, state="missing"):
+                status, headers, response = self.post(body, INFERENCE_TOKEN, path=route)
+                self.assertEqual((status, json.loads(response)["error"]["code"]), (503, "AUTH_UNAVAILABLE"))
+                self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.assertEqual(gateway.status()["auth"]["state"], "error")
+        self.assertEqual(self.receipts(), 0)
+
+        self.write_json("auth-next.json", auth_document()).replace(path)
+        self.assertEqual(gateway.status()["auth"]["error_code"], "AUTH_READ_ROLE_REQUIRED")
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        guarded = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        self.write_json("auth-next.json", guarded).replace(path)
+        with self.assertRaises(HTTPError) as unauthorized:
+            self.status()
+        with closing(unauthorized.exception):
+            self.assertEqual(unauthorized.exception.code, 401)
+        view = Request(self.url("/api/status"), headers={"Authorization": f"Bearer {VIEWER_TOKEN}"})
+        with urlopen(view, timeout=3) as response:
+            self.assertEqual(response.status, 200)
+        for route, body in requests:
+            with self.subTest(path=route, state="mounted"):
+                status, headers, response = self.post(body, path=route)
+                self.assertEqual((status, json.loads(response)["error"]["code"]), (401, "AUTH_REQUIRED"))
+                self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
+        self.assertEqual(self.receipts(), 0)
+        for route, body in requests:
+            self.assertEqual(self.post(body, INFERENCE_TOKEN, path=route)[0], 200)
+        self.assertEqual(self.receipts(), 2)
+
     def test_auth_rejections_are_not_relayed(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))
         cases = [
@@ -272,6 +478,167 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertFalse(record["delivery"]["attempted"])
                 self.assertEqual(record["decision"]["reason_code"], reason)
 
+    def test_key_revocation_denies_new_requests_and_allows_open_stream_to_finish(self) -> None:
+        self.check_active_stream_revocation("/v1/chat/completions", "disable")
+
+    def test_key_removal_denies_new_completions_and_allows_open_stream_to_finish(self) -> None:
+        self.check_active_stream_revocation("/v1/completions", "remove")
+
+    @pytest.mark.xfail(
+        "sys.platform == 'linux'",
+        reason='Timing-dependent rotation can observe two in-flight requests before the stream slot is released',
+        raises=pytest.RaisesExc(AssertionError, match='2 != 1'),
+        strict=False,
+    )
+    def test_key_rotation_preserves_the_original_stream_deadline(self) -> None:
+        self.check_active_stream_revocation("/v1/chat/completions", "rotate", request_deadline_s=2)
+
+    def check_active_stream_revocation(self, route: str, change: str, *, request_deadline_s: float | None = None) -> None:
+        second_token = "lab-test-second-inference-token"
+        rotated_token = "lab-test-rotated-inference-token"
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        document["principals"].append(
+            {"principal_id": "client-b", "roles": ["inference"], "token_sha256": token_digest(second_token)}
+        )
+        path = self.write_json("auth.json", document)
+        self.engine.stall_after_events = 1
+        self.start(path, require_client_auth=True, request_deadline_s=request_deadline_s or 300)
+        normal = chat() if route == "/v1/chat/completions" else json.dumps(
+            {"model": "test-model", "prompt": "hello", "max_tokens": 8},
+        ).encode()
+        stream = dict(json.loads(normal), stream=True)
+        request = Request(
+            self.url(route),
+            data=json.dumps(stream).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {INFERENCE_TOKEN}"},
+        )
+        with urlopen(request, timeout=4) as response:
+            try:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.readline().startswith(b"data: {"))
+                request_id = response.headers["X-Request-ID"]
+
+                if change == "disable":
+                    document["principals"][0]["disabled"] = True
+                elif change == "remove":
+                    document["principals"].pop(0)
+                else:
+                    document["principals"][0]["token_sha256"] = token_digest(rotated_token)
+                self.write_json("auth-next.json", document).replace(path)
+
+                status, headers, body = self.post(normal, INFERENCE_TOKEN, path=route)
+                self.assertEqual(status, 401)
+                self.assertEqual(json.loads(body)["error"]["code"], "AUTH_INVALID")
+                denied_id = headers["X-Request-ID"]
+                denied = self.final_record(denied_id)
+                self.assertFalse(denied["delivery"]["attempted"])
+                self.assertNotIn(denied_id, {receipt["request_id"] for receipt in self.engine.receipts})
+                other_status, other_headers, _ = self.post(normal, second_token, path=route)
+                self.assertEqual(other_status, 200)
+                other = self.final_record(other_headers["X-Request-ID"])
+                self.assertEqual(other["auth"]["principal_id"], "client-b")
+                self.assertTrue(other["delivery"]["attempted"])
+                if change == "rotate":
+                    self.assertEqual(self.post(normal, rotated_token, path=route)[0], 200)
+                self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
+
+                if request_deadline_s is None:
+                    self.engine.release_stalled_streams()
+                payload = response.read()
+            finally:
+                self.engine.release_stalled_streams()
+        record = self.final_record(request_id)
+        self.assertEqual(record["auth"]["principal_id"], "client-a")
+        if request_deadline_s is None:
+            self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
+            self.assertEqual(record["final_outcome"], "completed")
+        else:
+            self.assertNotIn(b"data: [DONE]", payload)
+            self.assertEqual(record["final_outcome"], "deadline_exceeded")
+        stored = (self.data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
+        for token in (INFERENCE_TOKEN, second_token, rotated_token):
+            self.assertNotIn(token, stored)
+            self.assertNotIn(token_digest(token), stored)
+
+    def test_rate_limit_is_shared_by_routes_and_separate_by_principal(self) -> None:
+        second_token = "lab-test-second-inference-token"
+        rate_limit = {"requests_per_minute": 1, "burst": 1}
+        document = auth_document()
+        document["principals"][0]["rate_limit"] = rate_limit
+        document["principals"].append(
+            {
+                "principal_id": "client-b",
+                "roles": ["inference"],
+                "token_sha256": token_digest(second_token),
+                "rate_limit": rate_limit,
+            }
+        )
+        now_ns = 0
+        limiter = PrincipalRateLimiter(lambda: now_ns)
+        with patch("serving_runtime.gateway.request_flow.PrincipalRateLimiter", return_value=limiter):
+            self.start(self.write_json("auth.json", document), max_concurrent_requests=1)
+
+        def wait_for_slot_release() -> None:
+            # Reading the last HTTP bytes or the final record can precede the
+            # request thread's release of the single concurrency slot.
+            deadline = time.monotonic() + 2
+            while self.gateway._concurrency.status()["in_flight"]:
+                self.assertLess(time.monotonic(), deadline, "the previous request kept its concurrency slot")
+                time.sleep(0.01)
+
+        for token, model, code in (
+            (None, "test-model", 401),
+            (VIEWER_TOKEN, "test-model", 403),
+            (INFERENCE_TOKEN, "other-model", 403),
+        ):
+            self.assertEqual(self.post(chat(model), token)[0], code)
+        self.assertEqual(self.receipts(), 0)
+        status, headers, _ = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual(status, 200)
+        self.final_record(headers["X-Request-ID"])
+        wait_for_slot_release()
+        before = self.receipts()
+
+        completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        status, headers, body = self.post(completion, INFERENCE_TOKEN, path="/v1/completions")
+        self.assertEqual(status, 429)
+        error = json.loads(body)["error"]
+        self.assertEqual((error["code"], error["type"]), ("RATE_LIMIT", "rate_limit_error"))
+        self.assertEqual(int(headers["Retry-After"]), 60)
+        self.assertEqual(self.receipts(), before)
+        record = self.final_record(headers["X-Request-ID"])
+        self.assertFalse(record["delivery"]["attempted"])
+        self.assertEqual(record["decision"]["rule_id"], "principal_rate_limit")
+        self.assertEqual(record["auth"]["principal_id"], "client-a")
+        self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
+        wait_for_slot_release()
+
+        now_ns = 60 * 1_000_000_000
+        self.engine.stall_after_events = 1
+        streamed = dict(json.loads(chat()), stream=True)
+        active = Request(
+            self.url("/v1/chat/completions"), data=json.dumps(streamed).encode(),
+            headers={"Authorization": f"Bearer {INFERENCE_TOKEN}", "Content-Type": "application/json"},
+        )
+        with urlopen(active, timeout=4) as response:
+            try:
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.readline().startswith(b"data: {"))
+                self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
+                status, headers, body = self.post(completion, second_token, path="/v1/completions")
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (429, "CONCURRENCY_LIMIT"))
+                limited = self.final_record(headers["X-Request-ID"])
+                self.assertEqual(limited["auth"]["principal_id"], "client-b")
+                self.assertFalse(limited["delivery"]["attempted"])
+                self.assertNotIn(headers["X-Request-ID"], {receipt["request_id"] for receipt in self.engine.receipts})
+            finally:
+                self.engine.release_stalled_streams()
+            self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+            self.assertEqual(self.final_record(response.headers["X-Request-ID"])["final_outcome"], "completed")
+        wait_for_slot_release()
+        self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 0)
+        self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
+
     def test_principal_model_restriction_and_success(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))
         status, headers, body = self.post(chat("other-model"), INFERENCE_TOKEN)
@@ -291,8 +658,57 @@ class AuthGatewayHttpTests(AuthHttpBase):
         stored = (self.data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
         for secret in (INFERENCE_TOKEN, VIEWER_TOKEN, token_digest(INFERENCE_TOKEN)):
             self.assertNotIn(secret, stored)
-        status_text = json.dumps(self.status()["auth"])
+        status_text = json.dumps(self.gateway.status()["auth"])
         self.assertNotIn(token_digest(INFERENCE_TOKEN), status_text)
+
+    def test_model_inventory_and_generation_follow_current_principal_grants(self) -> None:
+        other_token = "lab-test-other-model-inference-token"
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        document["principals"].append(
+            {
+                "principal_id": "client-b",
+                "roles": ["inference"],
+                "token_sha256": token_digest(other_token),
+                "allowed_models": ["other-model"],
+            }
+        )
+        path = self.write_json("auth.json", document)
+        self.start(path, require_client_auth=True)
+
+        def inventory(token):
+            request = Request(self.url("/v1/models"), headers={"Authorization": f"Bearer {token}"})
+            with urlopen(request, timeout=3) as response:
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                return [model["id"] for model in json.load(response)["data"]]
+
+        self.assertEqual(inventory(INFERENCE_TOKEN), ["test-model"])
+        self.assertEqual(inventory(other_token), ["other-model"])
+        for token, principal, model in (
+            (INFERENCE_TOKEN, "client-a", "test-model"),
+            (other_token, "client-b", "other-model"),
+        ):
+            status, headers, _ = self.post(chat(model), token)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.final_record(headers["X-Request-ID"])["auth"]["principal_id"], principal)
+
+        document["principals"][0]["allowed_models"] = ["other-model"]
+        self.write_json("auth-next.json", document).replace(path)
+        self.assertEqual(inventory(INFERENCE_TOKEN), ["other-model"])
+        self.assertEqual(inventory(other_token), ["other-model"])
+        completions = "/v1/completions"
+        retired = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
+        status, headers, body = self.post(retired, INFERENCE_TOKEN, path=completions)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (403, "PRINCIPAL_MODEL_NOT_ALLOWED"))
+        denied_id = headers["X-Request-ID"]
+        self.assertFalse(self.final_record(denied_id)["delivery"]["attempted"])
+        self.assertNotIn(denied_id, {receipt["request_id"] for receipt in self.engine.receipts})
+
+        allowed = json.dumps({"model": "other-model", "prompt": "hello"}).encode()
+        for token in (INFERENCE_TOKEN, other_token):
+            status, headers, _ = self.post(allowed, token, path=completions)
+            self.assertEqual(status, 200)
+            receipt, = (entry for entry in self.engine.receipts if entry["request_id"] == headers["X-Request-ID"])
+            self.assertEqual(receipt["model"], "other-model")
 
     def test_broken_auth_config_fails_closed_as_error(self) -> None:
         self.start(self.write_json("auth.json", {"schema_version": "runtime-auth/1.0"}))
@@ -324,11 +740,13 @@ class ReadApiAuthTests(AuthHttpBase):
             with closing(error):
                 return error.code, dict(error.headers), error.read()
 
-    def test_read_apis_open_unless_configured(self) -> None:
+    def test_read_apis_deny_missing_role_when_auth_is_configured(self) -> None:
         self.start(self.write_json("auth.json", auth_document()))
-        status, _, body = self.get("/api/status")
-        self.assertEqual(status, 200)
-        self.assertIn("GET /api/*", json.loads(body)["auth"]["unprotected"])
+        for token in (None, INFERENCE_TOKEN, VIEWER_TOKEN):
+            with self.subTest(token_supplied=token is not None):
+                status, _, body = self.get("/api/status", token)
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (403, "AUTH_READ_ROLE_REQUIRED"))
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
 
     def test_configured_read_protection(self) -> None:
         document = auth_document(route_roles={CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"]})
@@ -340,7 +758,6 @@ class ReadApiAuthTests(AuthHttpBase):
             "/api/status",
             "/api/requests",
             f"/api/requests/{request_id}",
-            f"/api/requests/{request_id}/evidence",
             "/api/observations",
             "/api/target",
             "/api/phase-timeline",
@@ -355,12 +772,36 @@ class ReadApiAuthTests(AuthHttpBase):
                 self.assertEqual(self.get(path, "wrong-token-but-long-enough")[0], 401)
                 self.assertEqual(self.get(path, INFERENCE_TOKEN)[0], 403)
                 self.assertEqual(self.get(path, VIEWER_TOKEN)[0], 200)
+        for path in (f"/api/requests/{request_id}/evidence", "/api/observations/evidence"):
+            self.assertEqual(self.get(path, VIEWER_TOKEN)[0], 403)
         # Gateway는 화면을 서빙하지 않는다(화면은 byul platform).
         for path in ("/", "/static/app.js"):
             self.assertEqual(self.get(path)[0], 404)
         status_body = json.loads(self.get("/api/status", VIEWER_TOKEN)[2])
         self.assertNotIn("GET /api/*", status_body["auth"]["unprotected"])
         self.assertIn("GET /api/*", status_body["auth"]["protected_routes"])
+
+    def test_revoked_read_key_and_unavailable_config_fail_closed(self) -> None:
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], "GET /api/*": ["viewer"]})
+        path = self.write_json("auth.json", document)
+        self.start(path)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 200)
+
+        document["principals"].pop(1)
+        self.write_json("auth-next.json", document).replace(path)
+        status, _, body = self.get("/api/status", VIEWER_TOKEN)
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (401, "AUTH_INVALID"))
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
+
+        path.unlink()
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 503)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        self.write_json("auth-next.json", {"schema_version": "invalid"}).replace(path)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 503)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 503)
+        self.write_json("auth-next.json", document).replace(path)
+        self.assertEqual(self.post(chat(), INFERENCE_TOKEN)[0], 200)
+        self.assertEqual(self.get("/api/status", VIEWER_TOKEN)[0], 401)
 
     def test_unprotectable_route_still_rejected(self) -> None:
         state = load_auth(

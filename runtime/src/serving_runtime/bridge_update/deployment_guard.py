@@ -28,24 +28,57 @@ def _read(path):
     return _strict_json(Path(path).read_bytes(), path)
 
 
+_BODY_EXECUTOR = "gateway_body_boundary"
+_BODY_PROFILE = "gateway-http-body-boundary-v1"
+_BODY_LIMIT = "gateway_http_body_max_bytes"
+
+
+def _verify_body_binding(raw, executor, bundle, target_file, policy_file, limit, canonical_json):
+    """Bind the observed Gateway deployment to the exact policy being promoted."""
+    error = "UPDATE Gateway body evidence does not match the approved deployment"
+    if len(raw) > 65536 or type(limit) is not int:
+        raise ValueError(error)
+    artifact = _strict_json(raw, "Gateway body evidence")
+    config = artifact.get("execution_config") if isinstance(artifact, dict) else None
+    if not isinstance(config, dict) or not isinstance(config.get("scope"), dict):
+        raise ValueError(error)
+    scope = config["scope"]
+    pods = scope.get("expected_engine_pod_uids")
+    if (
+        artifact.get("scope") is not True
+        or artifact.get("profile") != _BODY_PROFILE
+        or artifact.get(_BODY_LIMIT) != limit
+        or config != {"profile": _BODY_PROFILE, _BODY_LIMIT: limit, "scope": {
+            "bundle_id": bundle.bundle_id, "bundle_sha256": bundle.sha256,
+            "policy_sha256": policy_file.sha256, "target_id": bundle.target_ref, "target_sha256": target_file.sha256,
+            "expected_engine_pod_uids": pods,
+        }}
+        or not isinstance(pods, list) or not pods
+        or hashlib.sha256(canonical_json(config)).hexdigest() != executor.config_sha256
+    ):
+        raise ValueError(error)
+
+
 def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, now: datetime | None = None) -> dict:
     # Reuse UPDATE object validation and canonical Ref/hash semantics only in
     # this opt-in adapter; the dependency-free LAB runtime stays available.
     try:
-        from guard.models.objects import Result, Evidence, Environment, Plan
-        from guard.models.base import Ref
+        from guard.models.objects import Result, Evidence, Environment, Plan, Policy
+        from guard.models.base import Ref, weakest_origin
+        from guard.models.checkdef import load_pack
+        from guard.models.hashing import canonical_json
     except ImportError as error:
         raise ValueError("deployment guard requires the existing BYUL UPDATE package") from error
     checked = now or datetime.now(timezone.utc)
     if checked.tzinfo is None or checked.utcoffset() is None:
         raise ValueError("guard now must include timezone")
-    guard = _fields(
-        _read(guard_path),
-        {"schema_version", "approvals_path", "pack_ref", "required_checks", "max_evidence_age_s", "records"},
-        "guard",
-    )
-    if guard["schema_version"] != "runtime-deployment-guard/1.0":
+    guard = _read(guard_path)
+    schema = guard.get("schema_version") if isinstance(guard, dict) else None
+    if schema not in ("runtime-deployment-guard/1.0", "runtime-deployment-guard/1.1"):
         raise ValueError("unsupported deployment guard schema")
+    bound_pack = schema == "runtime-deployment-guard/1.1"
+    guard_fields = {"schema_version", "approvals_path", "pack_ref", "required_checks", "max_evidence_age_s", "records"}
+    _fields(guard, guard_fields | ({"pack_path"} if bound_pack else set()), "guard")
     age = guard["max_evidence_age_s"]
     if type(age) is not int or age <= 0:
         raise ValueError("max_evidence_age_s must be a positive integer")
@@ -103,7 +136,7 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             "revoked",
             "checks",
             "artifact_root",
-        },
+        } | ({"update_policy_path"} if bound_pack else set()),
         "record",
     )
     if record["revoked"] is not False:
@@ -139,6 +172,36 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             raise ValueError("UPDATE evidence object hash mismatch")
         return value
 
+    definitions = {}
+    update_policy = None
+    if bound_pack:
+        pack_path = guard["pack_path"]
+        if not isinstance(pack_path, str) or not Path(pack_path).is_absolute():
+            raise ValueError("pack_path must be absolute")
+        pack = load_pack(Path(pack_path))
+        if pack.ref() != pack_ref or not pack.reviewed or target.get("engine", {}).get("kind") not in pack.manifest.engines:
+            raise ValueError("reviewed UPDATE pack does not match the approved pack and engine")
+        for framework_id, internal_id in requirements.items():
+            definition = pack.checks.get(internal_id)
+            if (
+                definition is None or definition.id != internal_id or definition.retired
+                or definition.framework_id != framework_id or not definition.executor or definition.judge is None
+            ):
+                raise ValueError(f"{framework_id}: active UPDATE executor and judge definition required")
+            definitions[framework_id] = definition
+        update_policy = load_object(record["update_policy_path"], Policy)
+        if (
+            str(update_policy.status) != "CONFIRMED"
+            or str(update_policy.data_origin) == "EXAMPLE"
+            or update_policy.pack != pack_ref
+            or not update_policy.confirmed_by or update_policy.confirmed_at is None
+            or update_policy.confirmed_at.utcoffset() is None or update_policy.confirmed_at > checked
+            or (update_policy.valid_from is not None and checked < update_policy.valid_from)
+            or (update_policy.valid_until is not None and checked >= update_policy.valid_until)
+            or update_policy.source_document_sha256 != bundle.policy_ref["sha256"]
+        ):
+            raise ValueError("UPDATE policy does not match the approved bundle source and validity")
+
     for framework_id, internal_id in requirements.items():
         source = _fields(
             checks[framework_id],
@@ -172,12 +235,19 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or evidence.execution.executor.name != items[0].executor
         ):
             raise ValueError(f"{framework_id}: selected executable plan item missing")
+        # UPDATE preserves the declared policy origin on the aggregate result.
+        # A bound result must still represent measured execution and verification.
+        expected_origin = (
+            weakest_origin([evidence.data_origin, update_policy.data_origin, plan.data_origin])
+            if update_policy is not None else "MEASURED"
+        )
         if (
             str(result.verdicts.security) != "PASS"
             or result.missing_observations
             or result.exception is not None
             or str(result.verification_level) != "MEASURED"
-            or str(result.data_origin) != "MEASURED"
+            or str(result.data_origin) not in {"MEASURED", "DECLARED"}
+            or result.data_origin != expected_origin
             or str(evidence.data_origin) != "MEASURED"
             or str(evidence.execution.status) != "COMPLETED"
             or evidence.execution.operator is not None
@@ -205,6 +275,30 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or environment.model.inventory_sha256 != record["model_inventory_sha256"]
         ):
             raise ValueError(f"{framework_id}: tested engine/model/version mismatch")
+        if update_policy is not None:
+            definition = definitions[framework_id]
+            audit = str(plan.mode) == "audit"
+            side = "single" if audit else "candidate"
+            environments = plan.inputs.environments
+            if (
+                plan.inputs.policy != update_policy.ref() or str(result.side) != side
+                or len(environments) != (1 if audit else 2) or evidence.environment != environments[-1]
+                or result.evaluation_mode == "carryover"
+            ):
+                raise ValueError(f"{framework_id}: UPDATE evidence belongs to a different policy or deployment side")
+            if (
+                items[0].check_revision != definition.revision or items[0].executor != definition.executor
+                or result.judge.name != definition.judge.plugin
+                or result.judge.params_sha256 != hashlib.sha256(canonical_json(definition.judge.params)).hexdigest()
+            ):
+                raise ValueError(f"{framework_id}: executed UPDATE definition does not match pinned pack")
+        body_check = items[0].executor == _BODY_EXECUTOR
+        if body_check and (
+            update_policy is None
+            or update_policy.values.get(internal_id) != {_BODY_LIMIT: policy.get("max_body_bytes")}
+        ):
+            raise ValueError(f"{framework_id}: UPDATE limit differs from the approved Gateway limit")
+        body_artifacts = 0
         for artifact in evidence.artifacts:
             relative = Path(artifact.path)
             if relative.is_absolute() or ".." in relative.parts:
@@ -215,6 +309,14 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             raw = path.read_bytes()
             if len(raw) != artifact.bytes or hashlib.sha256(raw).hexdigest() != artifact.sha256:
                 raise ValueError("required evidence artifact missing or changed")
+            if body_check and artifact.collector == _BODY_PROFILE:
+                _verify_body_binding(
+                    raw, evidence.execution.executor, bundle, target_file, policy_file,
+                    policy.get("max_body_bytes"), canonical_json,
+                )
+                body_artifacts += 1
+        if body_check and body_artifacts != 1:
+            raise ValueError(f"{framework_id}: exactly one bound Gateway body artifact is required")
         checked_refs[framework_id] = result.ref().model_dump(mode="json")
     return {
         "state": "verified",
@@ -224,4 +326,5 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
         "pack_ref": pack_ref.model_dump(mode="json"),
         "results": checked_refs,
         "approval": approval.status(),
+        **({"update_policy_ref": update_policy.ref().model_dump(mode="json")} if update_policy is not None else {}),
     }

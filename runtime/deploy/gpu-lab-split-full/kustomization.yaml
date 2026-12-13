@@ -1,0 +1,19 @@
+# Complete path of the Gateway/engine split (G6~G10): the minimum path in ../gpu-lab-split plus
+# the observation inputs that the control-node relay (tools/node_observation_relay.py,
+# deploy/agent/serving-runtime-node-relay.service.example) now fills with copies of
+# the engine node's files. Render only with:  kubectl kustomize deploy/gpu-lab-split-full
+# Prepare first (gpu-lab-split/README.md): the relay running on the control node, and these
+# control-node directories owned by 10000 (mode 0750): runtime/management-access,
+# runtime/asset-report, observation/gpu-status. The approved asset manifest stays in
+# verification/approved, as in the base.
+# The image replacement of ../gpu-lab-split/kustomization.yaml already applies to everything it
+# renders, so nothing is repeated here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: serving-lab
+resources:
+  - ../gpu-lab-split
+patches:
+  - target: {kind: Deployment, name: serving-gateway}
+    path: gateway-args.patch.yaml
+  - path: gateway-mounts.patch.yaml

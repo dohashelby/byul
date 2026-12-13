@@ -33,26 +33,34 @@ const enc = encodeURIComponent;
 
 export const useInputCatalog = () => useQuery({ queryKey: ["inputs", "catalog"], queryFn: () => getJson<InputCatalog>("/api/inputs/catalog") });
 
-export const usePolicyInputPreview = (document: PolicyDoc) => useQuery({
+export const usePolicyInputPreview = (document: PolicyDoc, enabled = true) => useQuery({
+  enabled,
   queryKey: ["inputs", "policy-preview", document],
   queryFn: () => postJson<PolicyInputPreview>("/api/inputs/policy-preview", { document }),
   placeholderData: undefined,
 });
 
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => getJson<Meta>("/api/meta"), refetchInterval: 30_000 });
-export const useOverview = () => useQuery({ queryKey: ["overview"], queryFn: () => getJson<Overview>("/api/overview") });
+export const useOverview = (environment?: string | null) => useQuery({ queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
 // runtime 화면은 원래 runtime 대시보드처럼 3초마다 갱신한다.
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };
 
-export const useRuntimeEvents = () =>
-  useQuery({ queryKey: ["runtime", "events"], queryFn: () => getJson<RuntimeEventList>("/api/runtime/events"), ...live });
+export const useRuntimeEvents = (enabled = true) =>
+  useQuery({ queryKey: ["runtime", "events"], queryFn: () => getJson<RuntimeEventList>("/api/runtime/events"), ...live, enabled });
 export const useRuntimeChecks = () =>
   useQuery({ queryKey: ["runtime", "checks"], queryFn: () => getJson<RuntimeCheckCoverage>("/api/runtime/checks"), ...live });
 export const useRequests = () =>
   useQuery({ queryKey: ["runtime", "requests"], queryFn: () => getJson<RequestList>("/api/runtime/requests"), ...live });
 export const useLabReport = () =>
   useQuery({ queryKey: ["runtime", "lab-report"], queryFn: () => getJson<LabReportResponse>("/api/runtime/lab-report"), ...live });
+// 고객 Gateway는 항상 not_configured를 반환한다. 보고서가 아직 없거나 읽히지
+// 않아도 live Lab 소스가 설정되어 있으면 확인할 메뉴가 필요하다.
+export function hasLabReportSource(data: LabReportResponse | undefined): boolean {
+  const state = data?.item?.state;
+  return data?.source.mode === "live" && (state === "ok" || state === "missing" || state === "error");
+}
+
 export const useTetragonStatus = () =>
   useQuery({ queryKey: ["runtime", "tetragon-status"], queryFn: () => getJson<TetragonStatusResponse>("/api/runtime/tetragon-status"), ...live });
 export const useGpuStatus = () =>
@@ -70,8 +78,8 @@ export const useRuntimeStatus = () =>
   useQuery({ queryKey: ["runtime", "status"], queryFn: () => getJson<RuntimeStatusResponse>("/api/runtime/status"), ...live });
 export const usePhaseTimeline = () =>
   useQuery({ queryKey: ["runtime", "phase-timeline"], queryFn: () => getJson<PhaseTimelineResponse>("/api/runtime/phase-timeline"), ...live });
-export const useResults = () =>
-  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results") });
+export const useResults = (refresh = false) =>
+  useQuery({ queryKey: ["update", "results"], queryFn: () => getJson<VerificationList>("/api/update/results"), refetchInterval: refresh ? 30_000 : false });
 export const useResult = (id: string | null, revision: string | null, sha256: string | null) =>
   useQuery({
     queryKey: ["update", "result", id, revision, sha256],
@@ -127,7 +135,8 @@ export function useSaveEnvironment() {
 export function useSavePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (doc: PolicyDoc) => postJson<PolicySaved>("/api/policies", doc),
+    mutationFn: ({ approval: _approval, ...draft }: PolicyDoc) =>
+      postJson<PolicySaved>("/api/policies", draft),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }
@@ -135,7 +144,7 @@ export function useSavePolicy() {
 export function useConfirmPolicy(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { revision: number; approved_by: string }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
+    mutationFn: (body: { revision: number; allow_unverified_update: boolean }) => postJson<PolicySaved>(`/api/policies/${enc(id)}/confirm`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }

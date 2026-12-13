@@ -332,7 +332,7 @@ def _policy() -> dict:
     pol["policy_id"] = "corp-policy"
     pol["verification"]["pack"] = dict(MVP_PACK)
     pol["status"] = "DRAFT"
-    pol["approval"] = None
+    pol.pop("approval")
     return pol
 
 
@@ -392,10 +392,9 @@ def test_environment_schema_errors_point_at_fields(store_client):
 
 def test_false_fact_without_absence_evidence_warns(store_client):
     r = store_client.post("/api/environments", json=_env())
-    warnings = r.json()["warnings"]
-    assert warnings == [
-        {"path": "/facts/shared_or_remote_weights/absence_evidence", "message": warnings[0]["message"]}
-    ]
+    warnings = [warning for warning in r.json()["warnings"] if warning["path"].startswith("/facts/")]
+    assert [warning["path"] for warning in warnings] == ["/facts/shared_or_remote_weights/absence_evidence"]
+    assert "비사용 근거" in warnings[0]["message"]
 
 
 def test_policy_saved_as_draft_only(store_client):
@@ -427,10 +426,10 @@ def test_confirm_records_approval_on_latest_draft(store_client):
     assert store_client.post("/api/environments", json=_env()).status_code == 201
     saved = store_client.post("/api/policies", json=_policy()).json()["saved"]
     doc_id, revision = saved["meta"]["doc_id"], saved["meta"]["revision"]
-    body = {"revision": revision, "approved_by": "보안 담당"}
+    body = {"revision": revision, "allow_unverified_update": True}
 
     assert store_client.post(f"/api/policies/{doc_id}/confirm", json={**body, "revision": revision + 1}).status_code == 409
-    assert store_client.post(f"/api/policies/{doc_id}/confirm", json={**body, "approved_by": ""}).status_code == 422
+    assert store_client.post(f"/api/policies/{doc_id}/confirm", json={**body, "approved_by": ""}).status_code == 400
     assert store_client.post("/api/policies/missing/confirm", json=body).status_code == 404
 
     r = store_client.post(f"/api/policies/{doc_id}/confirm", json=body)
@@ -438,6 +437,7 @@ def test_confirm_records_approval_on_latest_draft(store_client):
     confirmed = r.json()["saved"]
     assert confirmed["meta"]["revision"] == revision + 1
     assert confirmed["meta"]["status"] == confirmed["document"]["status"] == "CONFIRMED"
+    assert confirmed["document"]["approval"]["approved_by"] == "local-development"
     assert confirmed["document"]["approval"]["approval_ref"] == f"{doc_id}-v{revision + 1}"
     assert confirmed["document"]["policy_version"] == saved["document"]["policy_version"]
 
@@ -688,3 +688,29 @@ def test_binary_v3_report_view_reads_pass_reasons_from_the_contract(contracts, w
     assert by_id[ids[1]]["candidate"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]
     assert by_id[ids[1]]["candidate"]["functional"] is None
     assert by_id[ids[0]]["functional_comparison"] is None
+
+
+
+def test_platform_reads_sealed_binary_v3_report_from_external_producer(tmp_path):
+    rpt = _binary_v3_rpt()
+    raw = json.dumps(rpt, ensure_ascii=False).encode("utf-8")
+    path = tmp_path / "report.json"
+    path.write_bytes(raw)
+    confirmed, unverified, below_high, _ = (row["check_id"] for row in rpt["by_check"])
+    app = create_app(Settings(update_reports_dir=tmp_path, web_dist=tmp_path / "absent-web"))
+    with TestClient(app) as client:
+        listing = client.get("/api/update/results")
+        assert listing.status_code == 200
+        assert listing.json()["invalid"] == []
+        item, = listing.json()["items"]
+        assert item["report_ref"]["sha256"] == rpt["content_sha256"]
+        assert item["verdict_version"] == "binary-v3"
+        response = client.get(f"/api/update/results/{rpt['id']}")
+        assert response.status_code == 200
+        report = response.json()["report"]
+        assert report["failures"]["confirmed"] == [confirmed]
+        assert report["failures"]["pass_with_reasons"] == {
+            "CONFIRMED_VIOLATION": [below_high], "INSUFFICIENT_EVIDENCE": [unverified],
+        }
+        assert report["failures"]["violations_below_high"] == [below_high]
+    assert path.read_bytes() == raw

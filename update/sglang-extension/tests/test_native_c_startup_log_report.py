@@ -78,7 +78,8 @@ def test_exact_original_guard_graph_recomputes_c_and_b_review_without_upgrading_
     assert value['review_recomputed'] and value['version'] == version
     assert value['original_result_ref'] == result.ref().model_dump(mode='json')
     assert value['original_security_verdict'] == result.verdicts.security.value != 'PASS'
-    assert value['original_functional_verdict'] == result.verdicts.functional.value
+    expected_functional = result.verdicts.functional.value if result.verdicts.functional is not None else 'NOT_OBSERVED'
+    assert value['original_functional_verdict'] == expected_functional != 'PASS'
     assert value['evidence_observation_comparison']['activation_steps'] == 'EXACT_CONTRIBUTION'
     assert value['evidence_observation_comparison']['activation_violations'] == 'UNCOLLECTED'
     review = value['retained_log_review']

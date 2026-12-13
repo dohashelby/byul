@@ -1845,6 +1845,21 @@
       "manifest_sha256": "cf78f31e5bf0e8efad31642f5f46d6179af6af19a45df727bd90055439028835",
       "reviewed_by": "Claude / #329·main 병합 해시 합침(양쪽 검토본 항목만) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-12T15:58:39+00:00"
+    },
+    {
+      "manifest_sha256": "63ebfd1c7cff751ece2653f5e1f807746a10bd58dc87c0a0db539485544e8432",
+      "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-26T15:04:23Z"
+    },
+    {
+      "manifest_sha256": "e8a76e14c8b23611ab2d8c6acd492598845aa89704efe90a2021ce69bdf483b7",
+      "reviewed_by": "Codex / 512081ac + e2b0bc99 REQ-22 merge inventory review / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T01:25:25+09:00"
+    },
+    {
+      "manifest_sha256": "a1571a3e249c40cf2ad3b5fa3f893d55656159eab5cca2f138ea23b1f9a42501",
+      "reviewed_by": "Claude / #329·main(9c1dd3fa) 병합 해시 합침(양쪽 검토본 항목만) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T15:31:15+00:00"
     }
   ]
 }

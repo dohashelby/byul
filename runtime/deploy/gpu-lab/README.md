@@ -26,7 +26,7 @@ sudo /opt/byul/runtime/.venv/bin/python -B -m labtools.gpu_lab_gateway_preflight
 3. **폐기 목록:** `approved/revocations.json`을 사람이 검토·게시한다(빈 목록도 명시 승인). **새 배포 인자에서 파일 없음/읽기 오류는 기존 fail-closed 동작으로 추론 503을 만든다.** 운영 재배포 전에 게시하고, 유지보수용 시험 경로에서 파일 없음·읽기 오류·유효한 빈 목록이 화면에 서로 다르게 표시되는지 확인한다. 목록 변경 후 Gateway 재시작이 필요하다.
 4. **환경:** `labtools.aws_environment_candidate`는 ubuntu로 실행한다. root:serving-bundles·2750 묶음은 serving-observe만 가진 ubuntu가 읽지 못하므로 운영자가 sudo 읽기만으로 같은 current 세대의 target/Gateway policy를 전용 0700 폴더·0400 사본으로 준비한다. [후보 생성 명령](../../docs/업데이트검증_후보와승인.md#후보-생성-runtime-디렉터리에서)을 따른다. 도구 전체를 sudo로 실행하면 ubuntu kubeconfig와 달라질 수 있으므로 피한다. 고정 이유코드·입력이름으로 권한/누락/JSON 실패를 구분하고 환경 후보 성공 후 declaration을 실행한다. 단일 Ready 엔진의 imageID digest, 해당 노드 커널·GPU/드라이버·Tetragon/Cilium 판본을 후보에서 대조한다. 권한 실패·다중 대상은 ‘미확인+이유’이며 선언 digest로 대체하지 않는다. 계약에 자리가 없는 커널/에이전트 판본은 동반 관측 자료에 둔다. 필수 미확인 필드가 생략된 환경 후보는 `import_ready: false`이므로 source commit·모델 출처 revision·사실·승인 intent를 사람이 완성하고 **기존 계약 검증 → 환경/정책 새 판본 → 묶음 내보내기**까지 확인한다. `null` 허용 여부는 다음 회차 결정 사항이며 자동 입력하지 않는다.
 
-5. **외부 규칙 최초 적용:** 승인·검증된 current 묶음과 Gateway 활성 상태를 먼저 확인한 뒤 [외부 규칙 처음 적용·동기화](../../docs/외부규칙_최초적용.md)에 따라 `enforcement.apply`를 요청하고 별도 approver 승인을 받는다. 기본 dry-run 결과를 검토한 뒤 새 요청을 실행한다. Tetragon은 monitor로만 만들며 Cilium 실제 적용은 기본 꺼짐이다. 외부 정책 spec이 바뀌면 수집 상태·baseline·모니터 창·시험 근거를 다시 확인하고, 그 다음 기존 readiness와 `tetragon.mode`로 차단 전환한다. `unknown`은 재실행하지 말고 실제 객체·Gateway·복원을 먼저 확인한다.
+5. **외부 규칙 최초 적용:** 승인·검증된 current 묶음과 Gateway 활성 상태를 먼저 확인한 뒤 [외부 규칙 처음 적용·동기화](../../docs/외부규칙_최초적용.md)에 따라 `enforcement.apply`를 요청하고 별도 approver 승인을 받는다. 기본 dry-run 결과를 검토한 뒤 새 요청을 실행한다. Tetragon은 monitor로만 만들며 Cilium 실제 적용은 기본 꺼짐이다. 외부 정책 spec이 바뀌면 수집 상태·baseline·모니터 창을 다시 확인한다. Tetragon 정책은 관측 모드로 배포하고 Cilium으로 통신 정책을 적용한다. `unknown`은 재실행하지 말고 실제 객체·Gateway·복원을 먼저 확인한다.
 
 Gateway의 새 mount는 모두 readOnly이고 후보 폴더는 마운트하지 않는다. 설치기는 승인본·빈 폐기 목록을 만들지 않는다. 승인 도구가 명시 0640 원자 저장하며, 설치 후 그룹/모드와 Gateway 읽기·쓰기 거부를 확인한다. SGLang은 같은 Gateway 설정을 상속한다.
 
@@ -208,6 +208,12 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ```
    selector는 `app in (serving-engine,byul-tetragon-proof,byul-tetragon-sentinel)`이다. 호스트 계정에는 serving-lab Pod·namespaced 정책 조회, kube-system Tetragon Pod 조회·exec 권한이 필요하다. Gateway는 보조 그룹 10010으로 `--tetragon-identities /srv/serving/observation/tetragon-identities.json`을 읽는다. SGLang도 같은 식별 서비스를 사용한다.
 
+   E1에서는 식별 스냅샷의 `node_coverage`에서 선택된 실행 중 컨테이너 수, 프로세스를 확인한 컨테이너 수, 관측 프로세스 수와 Tetragon Pod UID를 노드별로 확인한다. 프로세스 수 `0`은 그 노드의 스캔에서 일치한 프로세스를 찾지 못한 결과이고, `null`은 스캔 결과를 얻지 못한 상태다. 스냅샷 전체가 `error`이면 노드별 수치는 장애 진단에만 사용한다. 이벤트 스트림 상태는 별도로 `tetragon.heartbeat.json`의 `processes`와 `open_gap`에서 확인한다.
+
+   E1 귀속 시험에서 노드 시각을 대조하려면 Gateway가 실행 중인 Linux 노드에서 기존 식별 서비스에 `--clock-gateway-pod <현재 Gateway Pod 이름> --clock-gateway-session-id <현재 관측 세션 ID>`를 함께 추가한다. 세션 ID는 그 Pod의 인증된 `/api/status`에서 `observation_session_id`로 확인한다. 시각 표본이 저장된 노드는 `clock_sample: true`로 표시된다. 초 단위 센서 시계에서 사건 구간을 충분히 좁히지 못하면 시각 표본 없이 프로세스 자료만 남을 수 있다. 같은 `tetragon-identities.json`을 쓰는 추가 수집기를 실행하지 않는다. Gateway가 재시작하면 현재 Pod와 세션 ID를 다시 확인한다.
+
+   식별 서비스는 Gateway 노드의 부팅 ID와 Gateway Pod·컨테이너 세대를 확인하고, 엔진 노드마다 기존 Tetragon 에이전트를 통해 프로세스 식별 조회 전후의 시각과 가동 시간을 읽는다. `clock_samples`에는 두 시각 읽기의 원자료, 오차 범위와 SHA-256이 들어간다. 시험 근거는 해당 회차에 파일이 갱신되기 전에 별도 증거 폴더로 복사한다. 노드·Gateway 시계가 연속적으로 움직인다는 전제에서 두 읽기 사이의 사건에만 범위를 적용한다. 표본 범위 밖 사건, 수집 시점까지 일치하는 표본을 읽지 못한 사건, 세션 불일치는 귀속을 `unknown`으로 남긴다.
+
    AWS sentinel은 아래 Gateway 이미지와 같은 태그를 사용하며 `imagePullPolicy: Never`, command `/usr/local/bin/python3.12`로 실행한다. 정책은 기존 로컬 후보 `~/.local/state/serving-runtime/tetragon-monitoring/runtime-tg-health-01-sentinel-v2.json`에서 복사했다. 이번 수정 환경에서는 kind API 소켓 접근이 거부되어 현재 live 정책과의 직접 대조는 미확인이다. `TG-HEALTH-01`의 가짜 파일 읽기·Post 전용 범위를 검토한 뒤 배포한다. Tetragon CRD가 먼저 설치되어 있어야 하며 정책은 `runtime-tg-health-01-sentinel-v2`라는 별도 이름을 사용한다. 운영 스트림을 `tools.tetragon_stream`으로 수집한다면 이 정책 이름도 `--policy`에 포함하고, 기대 정책 baseline은 사람이 검토해 갱신한다. 정책 설치만으로 감시 정상이나 복구 완료로 판정하지 않는다.
 
    플랫폼의 `BYUL_OPERATION_MONITOR_SECONDS`는 운영 기본 86400초다. LAB에서만 플랫폼 환경에 `BYUL_OPERATION_MONITOR_SECONDS=60`을 주고 에이전트에도 `--monitor-seconds 60`을 지정한다. 에이전트는 자체 최소 기간과 플랫폼 기간 중 큰 값을 사용하므로 한쪽만 줄이면 60초 창으로 통과하지 않는다.
@@ -222,7 +228,7 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ssh ubuntu@<host> 'sudo ctr -n k8s.io images import -' < serving-gateway-<tag>.tar
    ```
    매니페스트는 `serving-gateway:<tag>` + `imagePullPolicy: Never`로 참조한다(레지스트리 digest가 없어 tag 참조). 이 실행에서 `docker inspect Id`와 서버의 `sudo ctr -n k8s.io images ls` digest는 manifest digest였고, Pod의 `imageID`는 다른 config digest였다. `ctr images ls` digest는 빌드 기록의 manifest digest와 대조한다. tar의 `manifest.json`에서 `Config` 파일명을 읽어 `tar -xOf serving-gateway-<tag>.tar <Config 파일명> | sha256sum`으로 config digest를 구하고, 이를 `kubectl get pod -o jsonpath='{..imageID}'`의 `sha256:…`와 대조한다. 두 digest를 직접 같다고 판정하지 않는다. `REPLACE_GATEWAY_TAG`를 `<tag>`로 바꾼다.
-4. **인증 Secret** — `kubectl --context byul-aws-lab -n serving-lab create secret generic serving-gateway-auth --from-file=auth.json`(토큰 해시만 든 `runtime-auth/1.0`).
+4. **인증 Secret** — 새 추론 토큰의 해시를 담은 `runtime-auth/1.0` 파일을 준비한다. `kubectl --context byul-aws-lab -n serving-lab create secret generic serving-gateway-auth --from-file=auth.json`으로 설치 namespace에 넣는다. 배포는 추론 인증을 켜고 Secret을 읽기 전용 디렉터리로 마운트한다. 위 매니페스트와 같은 소스 판본의 Gateway 이미지를 사용한다. 적용 뒤 같은 정상 입력에서 토큰 생략은 401, 승인된 토큰은 200이며 401 요청은 엔진에 전달되지 않는지 확인한다. 인증 파일을 읽지 못하면 503이다.
 5. **적용** — 위 12회차 순서대로 폴더·실제 모델 경로를 확인하고 승인본을 게시한 뒤 실행한다. `MODEL_HOST_PATH`는 최종 Gateway 서버 사본과 같은 확인값이어야 한다. 점검 실패 시 아래 적용을 진행하지 않는다.
    ```bash
    sudo /opt/byul/runtime/.venv/bin/python -B -m labtools.gpu_lab_gateway_preflight \
@@ -292,3 +298,26 @@ serving-runtime enforce render --intent deploy/gpu-lab/intent.aws-lab.json --out
 ## Tetragon 운영 연결 갱신
 
 scoped stream·kernel identity·sentinel·사전 baseline·status의 설치 순서는 [TETRAGON_ACTIVATION.md](TETRAGON_ACTIVATION.md)를 따른다. 기존 host feed unit은 Hubble 전용으로 갱신됐으며, Tetragon 수집은 생성된 scoped stream unit으로 시작한다. 로컬 준비 상태와 서울 실환경 인수는 해당 문서에서 구분한다.
+
+### JSON 내보내기 범위
+
+Tetragon Helm의 JSON 내보내기에서 `PROCESS_EXEC`와 `PROCESS_EXIT`는 엔진 Pod 공통
+라벨 `app=serving-engine`으로 선택한다. 환경별 네임스페이스가 달라도 같은 라벨을
+사용한다. Pod 정보가 없는 사건은 이 조건에 매치되지 않으며, kprobe는 별도의 정책명
+조건을 사용한다. 이 값의 적용 범위는 JSON 내보내기다. [Tetragon 이벤트 필터](https://tetragon.io/docs/concepts/events/#export-filtering)
+
+`KUBE_CONTEXT`에 대상 클러스터의 context를 지정한 뒤, 현재 배포된 ConfigMap에서
+allowlist와 denylist를 읽는다.
+
+```bash
+kubectl --context "${KUBE_CONTEXT:?}" -n kube-system get configmap tetragon-config -o go-template='{{index .data "export-allowlist"}}{{"\n---\n"}}{{index .data "export-denylist"}}{{"\n"}}'
+```
+
+기존 Tetragon Helm 릴리스에 값을 반영할 때는 `runtime/`에서 실행한다.
+
+```bash
+helm upgrade tetragon cilium/tetragon --kube-context "${KUBE_CONTEXT:?}" -n kube-system --version 1.7.1 --reuse-values -f deploy/lab/tetragon-values.yaml
+```
+
+17-3은 실행 사건을 Tetragon에서 확인한다. 접속 시도는 감사 훅의 요청 기록과 Hubble의
+차단 기록을 대조해 확인한다.

@@ -96,7 +96,7 @@ it("상단에 계정·역할·로그아웃과 기본 비밀번호 경고를 보�
     </QueryClientProvider>,
   );
   await screen.findByText("admin · 관리자");
-  expect(screen.getByText(/기본 비밀번호\(admin\) 사용 중/)).toBeTruthy();
+  expect(screen.getByText(/기본 비밀번호 사용 중/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "비밀번호 변경" }).getAttribute("href")).toBe("/account/password");
   fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
   await waitFor(() => expect(calls.some(c => c.url === "/api/auth/logout" && c.headers["X-CSRF-Token"] === "c")).toBe(true));

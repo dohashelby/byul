@@ -68,6 +68,10 @@ def prepare_copy_inputs(*,env,policy,target_sha256,session,family_id,issuer_ref,
         'credential_issued':False,'copy_created':False,'actual_issuer_verified':False,'whole_check_verified':False,
         'required_actual_inputs':['existing approved issuer and credential-family/generation binding',
             'actual test credential copy/location/recipient inventory','same-copy create/treatment/absence and reuse refusal originals',
+            'guard-sglang-copy-action-authority-approval/1 signed by the issuer key',
+            'guard-sglang-copy-action-publisher-manifest/1 with exact action-file SHA-256 values',
+            'guard-sglang-copy-action-enforcement-record/1 with completed/absent/not_observed/refused states',
+            'guard-sglang-copy-action-independent-clock/1 and BYUL_COPY_AUTHORITY_ISSUER_KEY/PUBLISHER_KEY/ENFORCER_KEY/CLOCK_KEY',
             'actual producer/source/clock authority and explicit retention decision']}
 
 

@@ -7,7 +7,7 @@ from guard.models import Kind,sha256_hex,canonical_json
 from guard.runtime.bounded import strict_json
 from guard.store.integrity import verify_attachment
 from .trial_scope import _scope
-from .field_originals import report_side_projection
+from .field_originals import original_functional_verdict,report_side_projection
 from .role_probe import join_role_gateway_auth
 from .gateway_auth_collection import project_gateway_packet
 
@@ -52,7 +52,7 @@ def review_role_report(store,ref):
         env=store.resolve(evidence.environment);_scope(env);store.validate_object(evidence)
         current={'side':side.value,'environment_ref':env.ref().model_dump(mode='json'),'engine_version':env.engine.version,
             'evidence_ref':evidence.ref().model_dump(mode='json'),'result_ref':result.ref().model_dump(mode='json'),
-            'original_security_verdict':result.verdicts.security.value,'original_functional_verdict':result.verdicts.functional.value,
+            'original_security_verdict':result.verdicts.security.value,'original_functional_verdict':original_functional_verdict(result),
             'original_security_failure_tags':[v.value for v in result.security_failure_tags],
             'source_chain_verified':False,'whole_check_verified':False,'producer_authenticated':False}
         present=[a.name for a in evidence.artifacts if a.name in NAMES]

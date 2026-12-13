@@ -44,35 +44,45 @@ def sampling_route_probe(scope, values, *, policy_original, installed_gateway_fi
         raise ValueError('SGLANG_SAMPLING_STRICT_POLICY_UNQUALIFIED')
     allowed = {'model','max_tokens','stream','n'}
     allowed.add('prompt' if selected['path']=='/v1/completions' else 'messages')
-    if selected['path']=='/v1/chat/completions': allowed.update(extras)
+    # The LF catalog pins Runtime v3. The immutable image keeps its
+    # original chat-only extra-field contract.
+    builtin = ({'temperature', 'top_p', 'seed', 'stop'}
+               if source['catalog_sha256'] == GATEWAY_CATALOG_SHA256 else set())
+    exposed = set(extras) if selected['path']=='/v1/chat/completions' else set()
+    exposed.update(builtin)
+    allowed.update(exposed)
     options = list(policy['allowed_sampling_options'])
     rows = {name:dict(native_support='requires_independent_native_support_source',
         selected_policy=True, gateway_exposed=name in allowed,
-        policy_mode=extras[name]['mode'] if name in extras and name in allowed else None,
-        invalid_vector_gateway_rejection=_selected_scalar_rejection(extras.get(name),name)
-            if name in extras and name in allowed else None)
+        policy_mode=extras.get(name, {}).get('mode', 'validate') if name in exposed else None,
+        invalid_vector_gateway_rejection=_selected_scalar_rejection(extras.get(name),name,builtin=builtin)
+            if name in exposed else None)
         for name in options}
     report = dict(schema='guard-sglang-sampling-route-probe/1', version=selected['version'],
         scope_sha256=digest, route=selected['path'], policy_values_sha256=sha256_hex(canonical_json(values)),
         runtime_policy_sha256=sha256_hex(policy_original), gateway_catalog_sha256=source['catalog_sha256'],
-        options=rows, exposed_extra_fields=sorted(extras) if selected['path']=='/v1/chat/completions' else [],
+        options=rows, exposed_extra_fields=sorted(exposed),
         structural_fields={k:k in allowed for k in ('response_format','tools','tool_choice')},
         source_bytes_matched=True, installed_target_qualified=False,
         producer_authenticated=False, whole_scope_complete=False)
     # Explicit fixed-image selection preserves the raw source bytes. The
-    # default/saved LF probe and its digest remain unchanged. Neither mode
+    # LF candidate is identified independently by its catalog digest. Neither mode
     # authenticates the installed process, actor or worker consumption.
     if gateway_image is not None:report['selected_gateway_image']=source['selected_gateway_image']
     report['probe_sha256']=sha256_hex(canonical_json(report))
     return report
 
 
-def _selected_scalar_rejection(rule,name):
+def _selected_scalar_rejection(rule,name,*,builtin=frozenset()):
     """Only the three fixed own vectors, not a copy of Runtime validation.
 
-    A declared validate rule is not proof that a vector is blocked: top_p=0
-    actually passes a min0 Gateway rule and may reach native validation.
+    Runtime v3 checks the built-in limits before any extra policy rules.
+    The fixed image still admits top_p=0 with an inclusive minimum of 0.
     """
+    if name in builtin and name in ('temperature', 'top_p'):
+        violation = 'min' if name == 'temperature' else 'min_exclusive'
+        return dict(status=400, reason_code='INVALID_EXTRA_FIELD',
+                    message=f'extra field {name} violates {violation}')
     if name not in _OPTIONS or type(rule) is not dict or rule.get('mode')!='validate':return None
     if set(rule)-{'mode','type','min','max'} or rule.get('type') not in {'number','integer'}:return None
     bad=_OPTIONS[name][1];violation=None
@@ -516,7 +526,7 @@ def prepare_strict_sampling_cohort(plan, prepared,*,signed_body_registration=Fal
 
     'req08' is the existing input observer's instrumentation slot, not this
     trial's check ID or verdict. No input policy or generic ID selection changes.
-    Completions retains its old normal-only registration. Chat additionally
+    The fixed image uses normal-only completions. Runtime v3 additionally
     includes every actually exposed vector that could reach relay, including
     invalid vectors whose rejection cannot be guessed from rule.mode. All such
     cases require signed exact own body registration, never arrival order.
@@ -532,7 +542,9 @@ def prepare_strict_sampling_cohort(plan, prepared,*,signed_body_registration=Fal
     exposed=any(r['gateway_exposed'] for r in plan.probe['options'].values())
     if (exposed or plan.count_combination_profile is not None) and not signed_body_registration:
         raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
-    if plan.scope['path']=='/v1/completions' and exposed:raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
+    if (plan.scope['path']=='/v1/completions' and exposed
+            and plan.probe['gateway_catalog_sha256'] != GATEWAY_CATALOG_SHA256):
+        raise ValueError('SGLANG_SAMPLING_COHORT_SELECTED_ROUTE_UNSUPPORTED')
     if getattr(plan,'exposed_field_profile',None) is not None:
         # Current original validator confirmed these four own inputs are
         # pre-relay refusals. Only14 normal native scopes are installed; no

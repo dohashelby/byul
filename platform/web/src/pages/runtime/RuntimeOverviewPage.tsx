@@ -1,10 +1,13 @@
+import { RuntimeIndicator, RuntimeWarning } from "./ui/RuntimeIndicator";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 // runtime 현황. 삭제된 runtime 대시보드의 "현황" 화면(renderStatus·renderSummary·renderCharts·renderObservations)을 그대로 옮겼다.
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useGpuStatus, useRequestSummary, useRequests, useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { RuntimeStatus } from "../../api/types";
 import { KeyValue } from "../../components/DetailPanel";
-import { Dot, Query, StateView, WarningBox, ui } from "../../components/Misc";
+import { Dot, ui } from "../../components/Misc";
 import { ChartCard, Donut, HBars, REQUEST_SERIES, TimeBars, TimeLine, type RequestKey } from "../../components/StackedBars";
 import { Value } from "../../components/Value";
 import { APPROVAL_DETAIL, ENGINE_NAME } from "../../lib/labels";
@@ -43,9 +46,9 @@ export function ScopeChips({ status, observeEnv }: { status: RuntimeStatus; obse
         <span className={rt.scopeKey}>관측 환경</span>
         <span className={rt.scopeValue}>{observeEnv ?? "미연결"}</span>
       </span>
-      <span className={ui.badge} style={external && !status.backend.healthy ? { color: "var(--error)", background: "var(--error-soft)" } : undefined}>
+      <RuntimeIndicator tone={external && !status.backend.healthy ? "error" : "plain"}>
         {external ? `외부 ${name} 모드 · ${status.backend.healthy ? "연결 정상" : "연결 장애"} · GPU 검증 시험(S3B) 이전` : "모의 엔진"}
-      </span>
+      </RuntimeIndicator>
     </div>
   );
 }
@@ -85,7 +88,7 @@ export function RuntimeOverviewPage() {
   const ruleRows: [string, number][] = [...(dropped ? ([["Hubble DROPPED", dropped]] as [string, number][]) : []), ...[...rules.entries()].sort((a, b) => b[1] - a[1])];
 
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <Query q={statusQ}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;
@@ -159,7 +162,7 @@ export function RuntimeOverviewPage() {
           const storeRows: Row[] = [
             ["경로", store.data_dir, { mono: true }],
             ["상태", { ok: "정상", error: "오류", unknown: "미확인" }[store.state], { problem: store.state === "error" }],
-            ["손상 줄", `Gateway ${store.corrupt_lines.gateway} · 엔진 ${store.corrupt_lines.engine}`, { problem: corruptTotal > 0 }],
+            ["읽지 못한 기록", `Gateway ${store.corrupt_lines.gateway} · 엔진 ${store.corrupt_lines.engine}`, { problem: corruptTotal > 0 }],
             [summary?.counts_lower_bound ? "최근 조회 범위 요청" : "전체 요청", `${requestCountPrefix}${summary?.total ?? "–"}`],
             ...(store.last_error ? ([["마지막 오류", `${formatTime(store.last_error_at)} ${store.last_error}`, { problem: true }]] as Row[]) : []),
             ...(["gateway", "engine"] as const)
@@ -296,16 +299,16 @@ export function RuntimeOverviewPage() {
               </div>
 
               {pol.test_only && (
-                <WarningBox>
+                <RuntimeWarning>
                   시험 전용 프로필({pol.profile}): 검사하지 않고 엔진에 전달하는 필드 {pol.passthrough_fields.length}개
                   {pol.passthrough_fields.length ? ` (${pol.passthrough_fields.join(", ")})` : ""} · 검사 후 전달 <Value v={pol.validate_count} />개 · 허용 n 최대 {pol.max_n ?? 1}. 승인된 운영 정책이
                   아닙니다.
-                </WarningBox>
+                </RuntimeWarning>
               )}
               {s.revalidation.open_count > 0 && (
-                <WarningBox>
-                  재검증 요청 {s.revalidation.open_count}건 · 현재 근거 {s.revalidation.current_condition_count}건 · 자동 승인·해제 대상 제외
-                </WarningBox>
+                <RuntimeWarning>
+                  재검증 요청 {s.revalidation.open_count}건 · 근거 남음 {s.revalidation.current_condition_count}건 · 자동 승인·해제 대상 제외
+                </RuntimeWarning>
               )}
 
               <h2 className={ui.blockTitle}>구성요소 상태</h2>

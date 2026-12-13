@@ -22,16 +22,28 @@ def test_route_audit_reads_bounded_separate_journal_and_preserves_failures(tmp_p
     def init(self, base_url, token, **kwargs):
         original(self, base_url, token, transport=httpx.MockTransport(transport))
     monkeypatch.setattr(RuntimeClient, "__init__", init)
-    app = create_app(Settings(runtime_base_url="http://runtime.invalid", runtime_viewer_token="private-viewer", platform_data_dir=tmp_path / "platform"))
+    app = create_app(Settings(runtime_base_url="http://runtime.invalid", runtime_viewer_token="private-viewer",
+                              platform_data_dir=tmp_path / "platform", login_enabled=True))
+    from test_auth import login
     with TestClient(app) as client:
+        accounts = app.state.auth.accounts
+        viewer_password = accounts.create("test-viewer", "viewer")
+        exporter_password = accounts.create("test-exporter", "evidence_exporter")
+        login(client, "test-viewer", viewer_password)
         document = client.get("/api/runtime/route-audit?limit=1").json()
         assert document["state"] == "ok"
         assert document["item"]["status"]["overflow_count"] == 1
+        assert document["item"]["items"] == []
+        assert document["source"]["detail"] is None
+        assert client.get("/api/evidence").status_code == 403
+        login(client, "test-exporter", exporter_password)
+        assert client.get("/api/evidence").status_code == 200
+        document = client.get("/api/runtime/route-audit?limit=1").json()
         assert document["item"]["items"][0]["path"] == "/unsupported"
         assert document["item"]["items"][0]["actor"]["state"] == "unattributed"
         assert "private-viewer" not in str(document)
         assert client.get("/api/runtime/route-audit?limit=201").status_code == 422
-    assert calls == [("GET", "/api/route-rejections", "limit=1", "Bearer private-viewer")]
+    assert calls == [("GET", "/api/route-rejections", "limit=1", "Bearer private-viewer")] * 2
 
 
 def test_unconfigured_audit_is_explicit_not_empty_success(tmp_path):

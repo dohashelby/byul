@@ -21,7 +21,8 @@ def setup(tmp_path,version='0.5.23'):
     from serving_runtime.policy.policy import load_policy
     from serving_runtime.gateway.request_records import RequestRecords
     from serving_runtime.gateway.validator import validate_request
-    from serving_runtime.gateway.request_flow import RequestFlow
+    from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow, _PreparedRequest
+    from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
     plan,expected,old,caps,path=trial(tmp_path,version)
     state=load_policy(tmp_path/'owned-runtime-policy.json')
     scopes=scope_set(plan.scope);key=b'x'*32
@@ -40,6 +41,8 @@ def setup(tmp_path,version='0.5.23'):
     records=SglangOwnedPermitRecords(original,scopes=scopes,key=key,expected={**expected,'model_alias':'owned-model'},
         publish=publish,source_receipt_sha256='a'*64,case_binding=binding)
     flow=object.__new__(RequestFlow);flow._records=records
+    flow._concurrency=ConcurrencyLimiter(1)
+    flow._principal_rates=PrincipalRateLimiter()
     flow._relay=SimpleNamespace(request_deadline_s=5)
     flow._backend=SimpleNamespace(mapped_model=lambda alias:alias)
     flow._engine_client=SimpleNamespace(count_input_tokens=lambda *a,**kw:1,receipt_not_queried=lambda:'not_queried')
@@ -52,7 +55,7 @@ def setup(tmp_path,version='0.5.23'):
         assert decision.result=='ALLOWED'
         original.clear_context('POST '+plan.scope['path']);original.bind_context(state)
         original.set_auth(dict(state='authenticated',principal_id='EXAMPLE-owned-actor',roles=['EXAMPLE']))
-        prepared=SimpleNamespace(policy_snapshot=state,decision=decision,document=document,stream=False,cache_salt=None)
+        prepared=_PreparedRequest(policy_snapshot=state,decision=decision,document=document,stream=False,cache_salt=None)
         call=SimpleNamespace(response=response,request_id=rid,request_kind='chat' if 'messages' in document else 'completions')
         assert flow._start_request(call,prepared,time.monotonic()) is True
         order.append(('original-relay',rid))

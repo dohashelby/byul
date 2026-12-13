@@ -1,7 +1,7 @@
 # SGLang 44점검 인수인계서 (2026-12-13)
 
 이 문서는 다음 담당자가 **현재 어디까지 왔고, 무엇이 남았고, 어떻게 재현하는지**를 한 번에 이해하도록 만든 인수인계서다.
-기준 시각: 2026-12-13, `origin/main` `2f30dcc8`.
+기준 시각: 2026-12-13, `origin/main` `295b1e89`.
 
 ---
 
@@ -48,7 +48,7 @@
 | `implementation_ready` | 구현 코드 + 직접 시험 | 코드 완료 74행은 ready |
 | `producer_bootstrap_ready` | producer가 실제 bootstrap/설치 경로에 결속 | 대부분 partial |
 | `test_input_preparer_ready` | 실제 필드 입력으로 시험 입력 생성 | partial/missing |
-| `collector_and_judge_ready` | 수집기·판정기 계약 + 시험 | 코드 완료 행은 ready |
+| `collector_and_judge_ready` | 수집기·판정기 계약 + 시험 + 증거 Ref | **partial** (`evidence_ref_pending`, 70행) |
 | `direct_validation_passed` | Linux CI/직접 검증 | CI 커버리지 공백으로 partial |
 | `integration_verified` | main 병합 + CI | **35점검 ready** |
 | `applicability_probe_ready` | 0.5.22/0.5.23 실제 적용성 | 대부분 missing |
@@ -94,10 +94,8 @@
 
 ## 6. 병합 결과
 
-- 8점검·16행이 모두 `2f30dcc8`에 병합됐다.
-- 병합 순서: #345 → #346 → #347 → #348 → #349 → #350.
-- `97d3e5ed` 기준 순차 병합에서 충돌 0, 병합 후 계약 키 중복 0을 확인했다.
-- #344(인수인계 자료)만 남아 있다.
+- 8점검·16행이 모두 `295b1e89`까지 병합됐다. #344(인수인계)도 병합됐다.
+- r88이 생성됐다(`9aa64524…`). 단, 7.5의 6개 단계 보정이 남아 있다.
 
 | 브랜치 | 점검 | 병합 커밋 |
 |---|---|---|
@@ -153,6 +151,19 @@ main의 소스 변경으로 extension `UPSTREAM_SOURCE` 5개가 stale이었다. 
 - `kubernetes_http.py`는 건드리지 않았다(#341과 분리).
 - `role_route` wrapper의 `functional_roles` 전달은 향후 REQ-03 config에 역할 매핑을 넣을 때 보완 필요.
 - REQ-01/REQ-11은 provenance 정합성만 확인했고, 실제 엔진 실행은 하지 않았다.
+
+### 7.5 r88 보정 필요 (2026-12-13)
+
+Codex가 생성한 r88(`9aa64524…`)은 매니페스트를 그대로 반영해 아래 6개 단계를 `partial`로 내렸다. r87에서 이미 ready였고 무효화 사유가 없으므로 **r87 references를 유지해 ready로 복원**해야 한다.
+
+| 점검 | 판본 | 단계 |
+|---|---|---|
+| PLT-12 | 0.5.22, 0.5.23 | `test_input_preparer_ready` |
+| SUP-08 | 0.5.22, 0.5.23 | `test_input_preparer_ready` |
+| SUP-12 | 0.5.22, 0.5.23 | `direct_validation_passed` |
+
+보정 후 ready 수: 시험 입력 2→**6**, 직접 검증 10→**12**. `code_ready`/`whole_check`는 0/88 유지.
+매니페스트 JSON도 이 6개를 `carry_forward_r87`로 표시했고, 70개 `collector_and_judge_ready`는 `evidence_ref_pending`으로 내렸다.
 
 ---
 

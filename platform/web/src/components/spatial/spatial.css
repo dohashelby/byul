@@ -84,25 +84,25 @@
   --signal: var(--muted);
 }
 [data-theme="dark"] .sp-console {
-  --sp-base: #07111f;
-  --sp-halo: #19416c;
-  --sp-grid: #5593d833;
-  --surface: #0d1b2d;
-  --surface-2: #13243a;
+  --sp-base: #080f1c;
+  --sp-halo: #17345c;
+  --sp-grid: #5593d822;
+  --surface: #101b2d;
+  --surface-2: #162339;
   --border: #233a55;
   --muted: #a2b4cd;
   --text: #f3f7ff;
-  --accent: #57b8ff;
-  --warn: #ffb454;
-  --error: #ff6b72;
-  --success: #36d6ac;
+  --accent: #70aeff;
+  --warn: #f4b860;
+  --error: #f36b7f;
+  --success: #34d6ab;
   --signal: var(--accent);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .sp-console {
-    --sp-base: #07111f;
-    --sp-halo: #19416c;
-    --sp-grid: #5593d833;
+    --sp-base: #080f1c;
+    --sp-halo: #17345c;
+    --sp-grid: #5593d822;
   }
 }
 .sp-console button:hover,
@@ -347,28 +347,6 @@
   font-size: 12px;
   word-break: keep-all;
 }
-.sp-stage .sp-engine {
-  font-size: 14px;
-}
-.sp-stage .sp-policy {
-  left: 20%;
-  top: 9%;
-  max-width: 28%;
-}
-.sp-stage .sp-gateway {
-  left: 16%;
-  top: 89%;
-  max-width: 31%;
-}
-.sp-stage .sp-observe {
-  left: 84%;
-  top: 82%;
-  max-width: 29%;
-}
-.sp-stage .sp-gpu {
-  top: 94%;
-  max-width: 39%;
-}
 .sp-stage .sp-tools {
   height: 51px;
   flex-shrink: 0;
@@ -384,7 +362,7 @@
   width: 16px;
   height: 16px;
 }
-.sp-tools button:nth-last-child(2) {
+.sp-tools button:nth-last-child(4) {
   color: var(--accent-ink);
   background: var(--surface);
   padding-inline: 11px;
@@ -528,23 +506,6 @@
     padding: 4px 5px;
     gap: 4px;
   }
-  .sp-stage .sp-engine {
-    max-width: 64%;
-    font-size: 12px;
-    top: 8%;
-  }
-  .sp-stage .sp-policy {
-    left: 17%;
-    top: 13%;
-    max-width: 29%;
-  }
-  .sp-stage .sp-observe {
-    top: 82%;
-  }
-  .sp-stage .sp-gateway {
-    top: 87%;
-    left: 17%;
-  }
   .sp-stage .sp-tools {
     gap: 0;
   }
@@ -619,7 +580,7 @@
 }
 .sp-pair .sp-tag.sp-side {
   width: max-content;
-  top: 10%;
+  top: 8%;
   max-width: 43%;
   gap: 8px;
   flex-wrap: wrap;
@@ -630,22 +591,10 @@
   color: var(--accent-ink);
 }
 .sp-tag.sp-left {
-  left: 25%;
+  left: 21.8%;
 }
 .sp-tag.sp-right {
-  left: 75%;
-}
-.sp-pair .sp-middle {
-  position: absolute;
-  top: 52%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: var(--accent-ink);
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  pointer-events: none;
-  font-size: 13px;
+  left: 78.2%;
 }
 .sp-counts {
   display: grid;
@@ -653,7 +602,7 @@
   gap: 6px;
   padding: 8px 0 12px;
 }
-.sp-counts span {
+.sp-counts button {
   display: grid;
   border-radius: 10px;
   padding: 8px 10px;
@@ -696,18 +645,53 @@
   grid-template-columns: 19px 1fr auto;
 }
 .sp-priority {
-  width:100%; display:flex; gap:8px 16px; align-items:center; flex-wrap:wrap;
-  padding:12px 20px; text-align:left; color:var(--text); border:0;
-  border-bottom:1px solid var(--border); background:var(--surface-2); font-size:14px;
+  width: 100%;
+  display: flex;
+  gap: 8px 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  text-align: left;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 14px;
 }
-.sp-priority b {color:var(--warn)}
-.sp-priority span {overflow-wrap:anywhere; flex:1 1 240px}
-.sp-priority small {display:block;color:var(--text-2);margin-top:3px;font-size:14px}
-.sp-settings output {font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
-.sp-priority strong {display:inline-flex;align-items:center;gap:4px;color:var(--accent-ink)}
-.sp-priority:hover {background:var(--accent-soft)}
-.sp-priority:focus-visible,.sp-console :focus-visible {outline-offset:-3px}
-.sp-busy .sp-scene {border-bottom:2px solid var(--accent)}
+.sp-priority b {
+  color: var(--warn);
+}
+.sp-priority span {
+  overflow-wrap: anywhere;
+  flex: 1 1 240px;
+}
+.sp-priority small {
+  display: block;
+  color: var(--text-2);
+  margin-top: 3px;
+  font-size: 14px;
+}
+.sp-settings output {
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.sp-priority strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-ink);
+}
+.sp-priority:hover {
+  background: var(--accent-soft);
+}
+.sp-priority:focus-visible,
+.sp-console :focus-visible {
+  outline-offset: -3px;
+}
+.sp-busy .sp-scene {
+  border-bottom: 2px solid var(--accent);
+}
 @container (max-width:760px) {
   .sp-console .sp-pair {
     grid-template-columns: 1fr;
@@ -721,22 +705,6 @@
     gap: 3px;
     top: 13%;
     padding: 6px;
-  }
-  .sp-pair .sp-middle {
-    font-size: 11px;
-    gap: 0;
-  }
-  .sp-pair .sp-middle b {
-    position: absolute;
-    width: max-content;
-    top: clamp(72px, 21cqw, 138px);
-  }
-  .sp-pair .sp-middle svg {
-    width: 16px;
-  }
-  .sp-run .sp-tag.sp-right {
-    left: 70%;
-    max-width: 31%;
   }
   .sp-pair .sp-rail {
     max-height: 390px;
@@ -783,9 +751,6 @@
   .sp-kpis a:nth-child(3) {
     padding-right: 28px;
   }
-  .sp-run .sp-tag.sp-right {
-    top: 16%;
-  }
   .sp-rail .sp-row {
     font-size: 14px;
     min-height: 42px;
@@ -818,28 +783,473 @@
     -webkit-box-orient: vertical;
   }
 }
-@container (max-width:570px) {
-  .sp-stage .sp-policy {
-    top: 16%;
-    max-width: 27%;
+@container (max-width:520px) {
+  .sp-priority {
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    padding: 12px 16px;
   }
-  .sp-stage .sp-gateway {
-    left: 19%;
-    max-width: 36%;
+  .sp-priority span {
+    order: 3;
+    flex-basis: 100%;
   }
-  .sp-stage .sp-gateway span,
-  .sp-stage .sp-observe span {
-    white-space: normal;
-    text-overflow: clip;
+  .sp-caption {
+    padding: 14px 16px;
+    gap: 6px 10px;
   }
-  .sp-stage .sp-gpu {
-    max-width: 48%;
+  .sp-caption small {
+    flex-basis: 100%;
+    font-size: 12px;
+  }
+  .sp-settings output {
+    font-size: 12px;
   }
 }
-@container (max-width:520px) {
-  .sp-priority {justify-content:space-between;gap:8px;text-align:left;padding:12px 16px}
-  .sp-priority span {order:3;flex-basis:100%}
-  .sp-caption {padding:14px 16px;gap:6px 10px}
-  .sp-caption small {flex-basis:100%;font-size:12px}
-  .sp-settings output {font-size:12px}
+
+/* Fixed logical bays keep controls and module titles stable during orbit and zoom. */
+@container (min-width:876px) {
+  .sp-grid {
+    grid-template-columns: 20% minmax(0, 1fr) 22%;
+  }
+  .sp-grid > * {
+    grid-column: span 1;
+  }
+  .sp-grid .sp-rail {
+    padding: clamp(12px, 1.48cqw, 26px);
+  }
+  .sp-grid .sp-scene {
+    min-height: clamp(426px, 39cqw, 600px);
+  }
+}
+.sp-stage {
+  container: scene / inline-size;
+}
+.sp-stage .sp-scene {
+  background: radial-gradient(ellipse at 50% 51%, var(--sp-halo), var(--sp-base) 78%);
+}
+.sp-runtime .sp-tag {
+  font-size: clamp(12px, 1.84cqw, 15px);
+  max-width: 27%;
+  border-radius: 8px;
+  line-height: 1.25;
+  min-height: 27px;
+  padding: 6px 8px;
+  color: var(--text);
+}
+.sp-runtime .sp-tag.sp-engine {
+  top: 8%;
+  max-width: 40%;
+  font-size: clamp(14px, 2.35cqw, 20px);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 7px 13px;
+  gap: 3px 7px;
+}
+.sp-engine small {
+  grid-column: 1/-1;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-runtime .sp-policy {
+  left: 14.6%;
+  top: 8%;
+}
+.sp-runtime .sp-gateway {
+  left: 14.6%;
+  top: 43%;
+}
+.sp-runtime .sp-stop {
+  left: 14.6%;
+  top: 85%;
+  color: var(--signal);
+}
+.sp-runtime .sp-network {
+  left: 85.5%;
+  top: 6%;
+}
+.sp-runtime .sp-process {
+  left: 85.5%;
+  top: 34%;
+}
+.sp-runtime .sp-file {
+  left: 85.5%;
+  top: 62%;
+}
+.sp-runtime .sp-proof {
+  left: 37.6%;
+  top: 95%;
+  max-width: 24%;
+}
+.sp-runtime .sp-recheck {
+  left: 62.4%;
+  top: 95%;
+  max-width: 24%;
+}
+.sp-console .sp-next {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.sp-console .sp-notice,
+.sp-legend b {
+  color: var(--warn);
+}
+.sp-detail h3 {
+  padding-right: 32px;
+}
+.sp-detail .btn {
+  white-space: normal;
+}
+.sp-tag[aria-pressed="true"],
+.sp-stage .sp-tag:hover {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.sp-tag[aria-pressed="true"] {
+  background: var(--surface);
+}
+.sp-stage .sp-tools {
+  height: auto;
+  min-height: 51px;
+  flex-wrap: wrap;
+  padding: 6px 3px;
+}
+.sp-tools button {
+  min-height: 34px;
+}
+.sp-stage .sp-renderer {
+  right: 5px;
+  top: 2px;
+  bottom: auto;
+  font-size: 10px;
+}
+.sp-settings {
+  background: var(--surface);
+  justify-content: center;
+}
+.sp-settings label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sp-settings output {
+  text-align: center;
+}
+
+.sp-legend span:last-child {
+  margin-left: auto;
+}
+.sp-stage .sp-middle {
+  position: absolute;
+  left: 50%;
+  top: 70%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  line-height: 1.4;
+  color: var(--text);
+  max-width: 31%;
+  padding: 5px 10px;
+  background: var(--surface);
+  box-shadow: 0 4px 12px #092d5314;
+}
+.sp-stage .sp-middle span {
+  color: var(--accent-ink);
+  font-size: 13px;
+}
+.sp-pair .sp-scene {
+  min-height: clamp(350px, 56cqw, 500px);
+}
+.sp-run .sp-scene {
+  min-height: clamp(280px, 49cqw, 410px);
+}
+.sp-pair .sp-tag.sp-side {
+  max-width: 39%;
+  top: 9%;
+}
+.sp-pair .sp-tag.sp-side[data-tone="warn"] {
+  color: var(--warn);
+}
+.sp-pair .sp-rail {
+  max-height: clamp(415px, 39cqw, 600px);
+}
+.sp-pair .sp-counts button {
+  display: flex;
+  gap: 4px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 9px;
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.sp-counts button:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+.sp-counts button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.sp-counts b {
+  font-size: 17px;
+}
+.sp-version {
+  display: grid;
+  gap: 5px;
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.sp-version span[data-tone="warn"] {
+  color: var(--warn);
+}
+.sp-code {
+  display: inline-block;
+  min-width: 30px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sp-bridge {
+  gap: 12px;
+  padding: 12px 20px;
+}
+.sp-bridge a {
+  font-weight: 600;
+}
+.sp-full .sp-stage .sp-scene {
+  flex: 1;
+}
+.sp-full .sp-rail {
+  max-height: 78dvh;
+  overflow: auto;
+}
+@container scene (max-width:580px) {
+  .sp-runtime .sp-tag {
+    gap: 4px;
+    padding: 5px 6px;
+  }
+  .sp-stage .sp-tools {
+    gap: 0;
+  }
+  .sp-stage .sp-tools button {
+    padding: 6px;
+    min-width: 30px;
+  }
+  .sp-stage .sp-middle {
+    padding: 4px 6px;
+    top: 70%;
+    font-size: 12px;
+  }
+  .sp-pair .sp-scene {
+    min-height: 285px;
+  }
+  .sp-stage .sp-tag.sp-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 5px;
+    gap: 2px;
+    top: 11%;
+    font-size: 12px;
+  }
+}
+@container scene (max-width:479px) {
+  .sp-runtime .sp-scene {
+    min-height: 288px;
+  }
+  .sp-runtime .sp-tag.sp-engine {
+    max-width: 84%;
+    top: 11%;
+  }
+  .sp-runtime .sp-tag:not(.sp-engine):not(.sp-gateway):not(.sp-policy) {
+    display: none;
+  }
+  .sp-runtime .sp-tag.sp-gateway,
+  .sp-runtime .sp-tag.sp-policy {
+    left: 17%;
+    top: 89%;
+    max-width: 33%;
+    font-size: 12px;
+  }
+  .sp-runtime .sp-tag.sp-policy {
+    left: 83%;
+  }
+  .sp-pair .sp-tag.sp-side {
+    max-width: 42%;
+  }
+}
+@container (max-width:570px) {
+  .sp-grid > .sp-right {
+    grid-row: 2;
+    border-bottom: 1px solid var(--border);
+  }
+  .sp-grid > .sp-right .sp-row {
+    grid-template-columns: 20px 1fr auto;
+  }
+  .sp-runtime .sp-legend span:last-child {
+    display: none;
+  }
+  .sp-caption {
+    padding-right: 44px;
+  }
+  .sp-code {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-stage[data-motion="auto"] [data-flash="true"],
+  .sp-grid:has(.sp-stage[data-motion="auto"]) .sp-row[data-flash="true"] {
+    animation: byul-event 0.92s ease-out;
+  }
+  @keyframes byul-event {
+    from {
+      box-shadow:
+        0 0 0 2px var(--signal),
+        0 0 18px var(--signal);
+    }
+  }
+}
+
+.sp-stage .sp-tools button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.sp-stage .sp-isolated {
+  max-width: 80%;
+  width: max-content;
+  color: var(--text);
+}
+.sp-runtime .sp-rail h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sp-rail h3 .sp-small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.sp-runtime .sp-spark {
+  display: block;
+  width: 100%;
+  height: 32px;
+  margin-top: 13px;
+}
+.sp-spark path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  vector-effect: non-scaling-stroke;
+}
+.sp-spark path:first-child {
+  fill: var(--accent);
+  opacity: 0.1;
+  stroke: none;
+}
+.sp-runtime .sp-rail .sp-section {
+  margin: 13px 0 3px;
+}
+.sp-console .sp-row strong {
+  overflow-wrap: anywhere;
+}
+.sp-rail .sp-row > span {
+  min-width: 0;
+}
+.sp-stage .sp-tools button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--surface-2);
+}
+.sp-stage .sp-tools button {
+  flex: none;
+}
+.sp-console .sp-rail .sp-code {
+  font-size: 12px;
+}
+@container scene (max-width:360px) {
+  .sp-stage .sp-tools button {
+    min-width: 28px;
+    padding: 6px 5px;
+  }
+  .sp-stage .sp-tools button:nth-last-child(4) {
+    padding-inline: 6px;
+  }
+}
+
+.sp-domains {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 1.4%;
+  display: flex;
+  gap: 6px;
+  max-width: 98%;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+}
+.sp-scene .sp-domains button {
+  flex: none;
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  min-width: clamp(52px, 12cqw, 96px);
+  min-height: 43px;
+  padding: 4px 8px;
+  line-height: 1.25;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.sp-domains span {
+  display: flex;
+  justify-content: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sp-domains i {
+  color: var(--signal);
+  font-style: normal;
+}
+.sp-domains button:is(:hover, [aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent-ink);
+}
+.sp-report .sp-stage .sp-scene {
+  min-height: clamp(392px, 60cqw, 560px);
+}
+.sp-report .sp-stage .sp-middle {
+  top: 69%;
+}
+.sp-rail .sp-sub {
+  display: block;
+  margin: 4px 0 2px;
+  font-size: 12px;
+}
+@container scene (max-width:580px) {
+  .sp-report .sp-stage .sp-scene {
+    min-height: 320px;
+  }
+  .sp-domains {
+    gap: 4px;
+  }
+  .sp-scene .sp-domains button {
+    padding: 5px;
+    min-width: clamp(46px, 17cqw, 74px);
+    font-size: 12px;
+  }
+  .sp-domains span {
+    gap: 5px;
+    font-size: 11px;
+  }
+  .sp-report .sp-stage .sp-middle {
+    top: 71%;
+    line-height: 1.3;
+  }
 }

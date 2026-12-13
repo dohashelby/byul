@@ -1,9 +1,29 @@
 export type Signal = "blue" | "ok" | "warn" | "bad" | "off";
 export type Part = { id: string; title: string; value: string; tone: Signal; note?: string };
-export type Rack = Part & { slot: "core" | "left" | "right" | "policy" | "gateway" | "observe" | "gpu"; blades: Part[] };
-export type Layout = { racks: Rack[]; delivery?: boolean; policy?: boolean };
+export type Slot =
+  | "core"
+  | "left"
+  | "right"
+  | "policy"
+  | "gateway"
+  | "network"
+  | "process"
+  | "file"
+  | "evidence"
+  | "revalidation"
+  | "validation"
+  | "gpu";
+export type Rack = Part & { slot: Slot; blades: Part[] };
+export type Layout = {
+  isolate?: string;
+  racks: Rack[];
+  delivery?: boolean;
+  policy?: boolean;
+  stopped?: boolean;
+  pulse?: string[];
+};
 export type View = { yaw: number; zoom: number; spread: number; focus: number };
-export type Body = Rack & { x: number; y: number; size: number; gap: number; faded: boolean };
+export type Body = Rack & { x: number; y: number; size: number; gap: number; faded: boolean; height: number };
 export type Frame = {
   bodies: Body[];
   width: number;
@@ -13,74 +33,81 @@ export type Frame = {
   yaw: number;
   active: string;
   hover: string;
+  pulse?: string[];
 };
-export type Painter = { stats?: () => string; paint: (frame: Frame) => void; hit: (x: number, y: number) => string; dispose: () => void };
+export type Painter = {
+  stats?: () => string;
+  paint: (frame: Frame) => void;
+  hit: (x: number, y: number) => string;
+  dispose: () => void;
+};
 export const elevation = (Math.PI * 32) / 180;
-export const ink = { blue: "#58bcff", ok: "#36e2bc", warn: "#ffb454", bad: "#ff6376", off: "#869cb5" };
+export const ink = { blue: "#56baff", ok: "#34d6ab", warn: "#f4b860", bad: "#f36b7f", off: "#8da4c1" };
 export const owns = (rack: Rack, id: string) => rack.id === id || rack.blades.some((b) => b.id === id);
 export const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi));
+export const isEngine = (slot: Slot) => slot === "core" || slot === "left" || slot === "right";
 
-// Orthographic screen-space anchors shared by WebGL, the fallback and HTML labels.
-// Blades are ordered from the base up. A GPU row exists only for collected devices.
-export function place({ racks }: Layout, width: number, height: number, v: View, active: string): Body[] {
-  const gpuCount = racks.filter((r) => r.slot === "gpu").length;
-  let index = 0;
-  return racks.map((r) => {
+// Screen-space bays reserve room for labels. Only the hardware rotates within a bay.
+// Dimensions are fractions of the stage. The height of each engine follows its real layers.
+const bays = {
+  policy: [0.146, 0.26, 0.066, 1.62],
+  gateway: [0.146, 0.59, 0.081, 1.67],
+  network: [0.855, 0.204, 0.06, 1.24],
+  process: [0.855, 0.482, 0.058, 1.38],
+  file: [0.855, 0.756, 0.058, 1.32],
+  evidence: [0.376, 0.827, 0.048, 1.3],
+  revalidation: [0.624, 0.827, 0.048, 1.3],
+  validation: [0.5, 0.5, 0.068, 1.63],
+} as const;
+export function place({ racks, isolate }: Layout, width: number, height: number, v: View, active: string): Body[] {
+  const runtime = racks.some((r) => r.slot === "gateway");
+  const compact = width < 480 && runtime;
+  const bodies: Body[] = [];
+  const hasSelection = !!active && racks.some((r) => owns(r, active));
+  const isolated = isolate && racks.find((r) => owns(r, isolate) && r.slot !== "gpu");
+  for (const r of racks) {
+    if (isolated && isolated !== r) continue;
+    // Device records share a single resource tier, even on multi-GPU hosts.
+    if (r.slot === "gpu" || (!isolated && compact && !["core", "gateway", "policy"].includes(r.slot))) continue;
     const paired = r.slot === "left" || r.slot === "right";
-    const chosen =
-      r.id === active ||
-      (r.slot === "observe" && owns(r, active)) ||
-      (r.slot === "gpu" && active === "resource") ||
-      (r.slot === "core" && active === "assets") ||
-      ((r.slot === "left" || r.slot === "right" || racks.length === 1) && owns(r, active));
-    const runtime = r.slot === "core" && racks.length > 1;
-    const gap = 0.284 + (["core", "left", "right"].includes(r.slot) ? v.spread * 0.32 : 0);
-    const tall = 0.33 + gap * r.blades.length;
-    const limit = (height * 0.73) / (tall + 1.6);
-    let x = 0.5,
-      y = 0.52,
-      size = Math.min(width * 0.19, limit);
-    switch (r.slot) {
-      case "core":
-        if (runtime) {
-          size = Math.min(width * 0.108, limit * 0.91);
-          y = gpuCount ? 0.46 : 0.5;
-        }
-        break;
-      case "left":
-      case "right":
-        x = r.slot === "left" ? 0.252 : 0.748;
-        size = Math.min(width * 0.126, limit);
-        break;
-      case "policy":
-        x = 0.215;
-        y = 0.26;
-        size = Math.min(width * 0.057, height * 0.089);
-        break;
-      case "gateway":
-        x = 0.158;
-        y = 0.646;
-        size = Math.min(width * 0.076, height * 0.126);
-        break;
-      case "observe":
-        x = 0.845;
-        y = 0.555;
-        size = Math.min(width * 0.079, height * 0.129);
-        break;
-      case "gpu":
-        x = 0.5 + ((index++ + 0.5) / gpuCount - 0.5) * 0.5;
-        y = 0.852;
-        size = Math.min((width * 0.147) / gpuCount, height * 0.058);
-        break;
+    const chosen = owns(r, active);
+    const gap = 0.31 + v.spread * 0.35;
+    let x: number, y: number, size: number, tall: number;
+    if (r.slot === "left" || r.slot === "right" || r.slot === "core") {
+      tall = 0.66 + gap * r.blades.length;
+      x = paired ? (r.slot === "left" ? 0.218 : 0.782) : 0.5;
+      y = runtime ? (compact ? 0.495 : 0.441) : 0.497;
+      const maxWidth = paired ? 0.113 : compact ? 0.171 : runtime ? 0.125 : 0.19;
+      const maxHeight = runtime ? 0.505 : 0.568;
+      const scale = v.zoom * (1 + (paired ? 0.02 : chosen ? 0.05 : 0) * v.focus);
+      size = Math.min(
+        width * maxWidth * scale,
+        (height * maxHeight * Math.min(scale, 1.1)) / (tall * Math.cos(elevation) + 1.46),
+      );
+    } else {
+      const [u, d, ratio, h] = bays[r.slot];
+      x = compact ? (r.slot === "gateway" ? 0.15 : 0.85) : u;
+      y = compact ? 0.68 : d;
+      tall = h;
+      size = Math.min(
+        width * ratio,
+        height * (r.slot === "validation" ? 0.164 : 0.21 / (h * Math.cos(elevation) + 1.34)),
+      );
+      size *= (1 + (v.zoom - 1) * 0.48) * (chosen ? 1 + 0.09 * v.focus : 1);
     }
-    size *= v.zoom * (1 + (paired ? 0.035 : chosen ? 0.1 : -0.045) * v.focus);
-    return {
+    if (isolated) {
+      x = y = 0.5;
+      size = Math.min(width * 0.25, (height * 0.7) / (tall * Math.cos(elevation) + 1.46)) * v.zoom;
+    }
+    bodies.push({
       ...r,
-      x: width * (x + (chosen && !paired ? (0.5 - x) * v.focus * 0.09 : 0)),
-      y: y * height + tall * size * 0.5,
-      gap,
+      x: width * x,
+      y: height * y + (tall * size * Math.cos(elevation)) / 2,
       size,
-      faded: !!active && !chosen,
-    };
-  });
+      height: tall,
+      gap,
+      faded: hasSelection && !chosen,
+    });
+  }
+  return bodies;
 }

@@ -218,7 +218,7 @@ export function UpdateExecutionPage() {
     <Query q={settings}>{(config) => <>
       {!config.available && <div className={s.notice} role="alert">{config.unavailable_reason}</div>}
       {!config.can_execute && <div className={s.notice}>관리자 계정으로 검증을 실행할 수 있습니다. 실행 기록은 조회할 수 있습니다.</div>}
-      {view.enabled ? <RunConsole baseline={environment.data} candidate={candidate.data} compare={form.mode === "update"} steps={steps}>
+      {view.enabled ? <RunConsole policy={policy.data && policy.data.document.policy_id+" · "+policy.data.document.policy_version} baseline={environment.data} candidate={candidate.data} compare={form.mode === "update"} steps={steps}>
         {sameInputs && run?.started_at && <small>실행 기록 <Elapsed run={run}/></small>}
         {sameInputs && run && <ReportLinks run={run} label="결과 열기"/>}
       </RunConsole> : <Steps label="검증 진행 단계" items={steps} />}

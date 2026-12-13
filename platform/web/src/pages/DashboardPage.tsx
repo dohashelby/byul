@@ -1,3 +1,5 @@
+import { reportSearch } from "../lib/reportRef";
+import { verification } from "../components/spatial/protection";
 import { RuntimeConsole } from "../components/spatial/RuntimeConsole";
 import { useSpatialMode } from "../components/spatial/Stage";
 import { useState } from "react";
@@ -36,6 +38,7 @@ export function DashboardPage() {
   const accessDenied = [overview.error, requests.error, events.error].some((error) => errorKind(error) === "forbidden");
   const observedStatus = o?.status?.item;
   const status = scopeReady && (!view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget) ? observedStatus : null;
+  const binding = verification(overview.isError ? null : status);
   const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
   const scopedEvents = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
   const eventFilters = eventFilterValues(view.params);
@@ -123,10 +126,10 @@ export function DashboardPage() {
       <section className={m.status} aria-label="통제·관측 현황" data-runtime-align="status">
         <div>보호 상태 <ProtectionBadge state={control.length ? "error" : attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"} /></div>
         <div>대상 <Link to={link("/runtime/target")}>{engineText(status)}</Link><span>{healthText(status)}</span></div>
-        <div className={m.policy}>정책 <Link title={status?.policy.policy_ref?.policy_version ?? undefined} to={link("/runtime/policy")}>{profile ?? (status?.policy.loaded ? "적용됨" : "미수집")}
+        <div className={m.policy}>정책 <Link title={status?.policy.policy_ref?.policy_version ?? undefined} to={link("/runtime/policy")}>{!status ? "미수집" : !status.policy.loaded ? "미적용" : !status.policy.gateway_active ? "통제 꺼짐" : profile ?? "적용됨"}
           {status?.policy.policy_ref?.policy_version && ` · v${status.policy.policy_ref.policy_version.replace(/^(\d+)-.+$/, "$1")}`}</Link></div>
         <div>수집기 <Link to={link("/runtime/observe/collectors")} aria-label="수집 상태 보기">{collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}</Link></div>
-        <div>최신 검증 <Link to={link("/update/results")}>{o?.update_verification_label ?? (o?.latest_verification ? "결과 있음" : "미수집")}</Link></div>
+        <div>검증 판본 <Link to={binding.linked ? "/update/results" + reportSearch(binding.linked) : link("/update/results")}>{o?.verification_error ? "조회 실패" : binding.linked ? binding.label : o?.update_verification_label ?? binding.label}</Link></div>
         {control.length > 0 && <details className={s.statusDetails} data-tone="alert">
           <summary>통제 장애 {control.length}</summary>
           <ul>{control.map(([message, path]) => <li key={message}><Link to={link(path)}>{message}</Link></li>)}</ul>
@@ -146,6 +149,10 @@ export function DashboardPage() {
       </section>
 
       {mode.enabled && <RuntimeConsole active={part} select={setPart} href={link}
+        samples={requestChart.buckets.map(b=>b.total)} limited={!!truncated || !!limitedEvents}
+        scope={JSON.stringify([view.env, view.selectedTarget, view.params.get("period"), view.params.get("from"), view.params.get("to"), eventFilters])}
+        failed={requests.isError || events.isError || overview.isError || !!o?.status_error}
+        verificationError={!!o?.verification_error} pending={overview.isError ? null : pending}
         status={overview.isError ? undefined : status}
         requests={requests.isSuccess && scopeReady ? qrows : undefined}
         events={events.isSuccess && scopeReady ? erows : undefined}

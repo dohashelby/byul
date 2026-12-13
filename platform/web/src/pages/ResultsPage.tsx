@@ -2,7 +2,7 @@ import { formatLocal } from "../lib/time";
 import { useState } from "react";
 import { ReportConsole } from "../components/spatial/UpdateConsole";
 import { useSpatialMode } from "../components/spatial/Stage";
-import { useResult, useResults } from "../api/hooks";
+import { useOverview, useResult, useResults } from "../api/hooks";
 import type { VerificationResult } from "../api/types";
 import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
 import { MODE, label } from "../lib/labels";
@@ -74,8 +74,9 @@ function Report({ id, revision, sha256, selected, onSelect, spatial }: { spatial
   sha256: string | null; selected: string | null; onSelect: (id: string | null) => void }) {
   const [area,setArea] = useState("");
   const q = useResult(id, revision, sha256);
+  const overview = useOverview(null);
   return <Query q={q}>{(d) => <>
-    {spatial && <ReportConsole report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
+    {spatial && <ReportConsole overview={overview.data} overviewError={overview.isError} reference={d.item?.report_ref} report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
     <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />
   </>}</Query>;
 }

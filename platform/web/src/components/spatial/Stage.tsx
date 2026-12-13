@@ -1,5 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Box, ChevronLeft, ChevronRight, Layers, Maximize, Minimize, RotateCcw, Settings2, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  Box,
+  Focus,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Maximize,
+  Minimize,
+  RotateCcw,
+  Settings2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { clamp, owns, place, type Frame, type Layout, type Painter, type View } from "./model";
 import { floor, schematic } from "./schematic";
 import "./spatial.css";
@@ -37,7 +49,15 @@ export function useSpatialMode(area: string) {
   };
 }
 
-export function Console({ children, close, className = "" }: { children: ReactNode; close?: () => void; className?: string }) {
+export function Console({
+  children,
+  close,
+  className = "",
+}: {
+  children: ReactNode;
+  close?: () => void;
+  className?: string;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   useEffect(() => {
@@ -108,20 +128,32 @@ export function Stage(props: Props) {
   const [renderer, setRenderer] = useState("준비 중"),
     [quality, setQuality] = useState("auto");
   const [split, setSplit] = useState(false),
-    [settings, setSettings] = useState(false);
+    [settings, setSettings] = useState(false),
+    [labels, setLabels] = useState(true),
+    [isolated, isolate] = useState(""),
+    [motionOff, setMotionOff] = useState(false);
+  const motionDisabled = useRef(false);
   const sample = useRef<{ start: number; count: number; totalMs: number } | null>(null);
   const [speed, setSpeed] = useState("");
+  const selected = layout.racks.find((r) => owns(r, active));
+  const focused = !!selected && !!active && isolated === active;
   const info = layout.racks.flatMap((r) => [r, ...r.blades]).find((p) => p.id === hover);
   const signature = JSON.stringify([
-    layout.racks.map((r) => [r.slot, r.tone, r.blades.map((b) => b.tone)]),
+    layout.racks.map((r) => [r.id, r.slot, r.tone, r.blades.map((b) => [b.id, b.tone])]),
+    layout.stopped,
+    layout.pulse,
+    motionOff,
+    focused,
     layout.delivery,
     layout.policy,
     active,
   ]);
   useLayoutEffect(() => {
-    ref.current = props;
+    ref.current = focused ? { ...props, layout: { ...layout, isolate: active } } : props;
+    motionDisabled.current = motionOff;
   });
   useEffect(() => {
+    if (!active || isolated !== active) isolate("");
     target.current.focus = active ? 1 : 0;
     redraw.current();
   }, [signature, active]);
@@ -148,14 +180,22 @@ export function Stage(props: Props) {
         height = host.clientHeight;
       if (!width || !height) return;
       const { layout, active } = ref.current;
+      const quiet = motionDisabled.current || motion.matches;
       let animate = false;
       const trial = sample.current;
       if (trial) {
         if (!trial.start) trial.start = time;
         const elapsed = time - trial.start;
         if (elapsed >= 2000) {
-          setSpeed([((trial.count * 1000) / elapsed).toFixed(1) + " FPS",
-            "그리기 호출 평균 " + (trial.totalMs / trial.count).toFixed(2) + " ms", draw.stats?.()].filter(Boolean).join(" · "));
+          setSpeed(
+            [
+              ((trial.count * 1000) / elapsed).toFixed(1) + " FPS",
+              "그리기 호출 평균 " + (trial.totalMs / trial.count).toFixed(2) + " ms",
+              draw.stats?.(),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          );
           sample.current = null;
         } else {
           trial.count++;
@@ -164,7 +204,7 @@ export function Stage(props: Props) {
       }
       for (const k of Object.keys(current) as (keyof View)[]) {
         const diff = target.current[k] - current[k];
-        if (motion.matches || Math.abs(diff) < 0.001) current[k] = target.current[k];
+        if (quiet || Math.abs(diff) < 0.001) current[k] = target.current[k];
         else {
           current[k] += diff * (drag.current?.moved ? 0.55 : 0.2);
           animate = true;
@@ -172,7 +212,7 @@ export function Stage(props: Props) {
       }
       const scene = {
         ...current,
-        yaw: current.yaw + (sample.current && !motion.matches ? 0.45 * Math.sin(((time - trial!.start) * Math.PI) / 1000) : 0),
+        yaw: current.yaw + (sample.current && !quiet ? 0.45 * Math.sin(((time - trial!.start) * Math.PI) / 1000) : 0),
       };
       const light = (document.documentElement.dataset.theme ?? (theme.matches ? "dark" : "light")) === "light";
       const dpr = quality === "low" ? 1 : Math.min(devicePixelRatio || 1, width < 500 ? 1.35 : 1.75);
@@ -185,10 +225,22 @@ export function Stage(props: Props) {
         yaw: scene.yaw,
         active,
         hover: hoverId.current,
+        pulse: quiet ? undefined : layout.pulse,
       };
       const beforePaint = trial ? performance.now() : 0;
+      if (!under.getContext("2d")) {
+        draw.dispose();
+        draw = undefined;
+        setRenderer("목록 보기");
+        return;
+      }
       floor(under, frame, layout);
-      draw.paint(frame);
+      try {
+        draw.paint(frame);
+      } catch (error) {
+        if (!draw.stats) throw error;
+        return fallback();
+      }
       if (trial && sample.current) trial.totalMs += performance.now() - beforePaint;
       if (animate) schedule();
     };
@@ -200,7 +252,7 @@ export function Stage(props: Props) {
       const id = draw?.hit(x, y) ?? "";
       const rack = ref.current.layout.racks.find((r) => owns(r, id));
       if (!rack) return "";
-      if (!target.current.spread && rack.slot === "core" && ref.current.layout.racks.length > 1) return rack.id;
+      if (!target.current.spread && rack.slot === "core" && rack.id === "engine") return rack.id;
       return id;
     };
     function fallback() {
@@ -212,6 +264,11 @@ export function Stage(props: Props) {
       canvas.remove();
       canvas = document.createElement("canvas");
       host.append(canvas);
+      if (typeof CanvasRenderingContext2D !== "undefined" && (!canvas.getContext("2d") || !under.getContext("2d"))) {
+        draw = undefined;
+        setRenderer("목록 보기");
+        return;
+      }
       draw = schematic(canvas);
       setRenderer(quality === "flat" ? "2D" : "2D 대체");
       schedule();
@@ -259,6 +316,7 @@ export function Stage(props: Props) {
     window.addEventListener("resize", wake);
     const colors = new MutationObserver(schedule);
     colors.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    motion.addEventListener("change", schedule);
     theme.addEventListener("change", schedule);
     document.addEventListener("visibilitychange", wake);
     void start();
@@ -269,6 +327,7 @@ export function Stage(props: Props) {
       observer?.disconnect();
       colors.disconnect();
       window.removeEventListener("resize", wake);
+      motion.removeEventListener("change", schedule);
       theme.removeEventListener("change", schedule);
       document.removeEventListener("visibilitychange", wake);
       canvas.removeEventListener("webglcontextlost", fallback);
@@ -277,13 +336,13 @@ export function Stage(props: Props) {
     };
   }, [quality]);
   const hoverFrame = useRef(0);
-  const cursor = useRef({clientX: 0, clientY: 0});
+  const cursor = useRef({ clientX: 0, clientY: 0 });
   function stopHover() {
     cancelAnimationFrame(hoverFrame.current);
     hoverFrame.current = 0;
   }
   useEffect(() => stopHover, []);
-  function point(e: {clientX: number; clientY: number}) {
+  function point(e: { clientX: number; clientY: number }) {
     const box = wrap.current!.getBoundingClientRect();
     return pick.current(e.clientX - box.left, e.clientY - box.top);
   }
@@ -306,6 +365,7 @@ export function Stage(props: Props) {
   }
   function reset() {
     select("");
+    isolate("");
     setSplit(false);
     change(initial);
   }
@@ -314,7 +374,12 @@ export function Stage(props: Props) {
     setSplit(!split);
   }
   return (
-    <div className={"sp-stage" + (busy ? " sp-busy" : "")} role="group" aria-label={title}>
+    <div
+      data-motion={motionOff ? "off" : "auto"}
+      className={"sp-stage" + (busy ? " sp-busy" : "")}
+      role="group"
+      aria-label={title}
+    >
       <div className="sp-scene">
         <canvas className="sp-floor" ref={base} aria-hidden />
         <div
@@ -332,10 +397,11 @@ export function Stage(props: Props) {
             if (!d) {
               if (e.pointerType === "mouse") {
                 cursor.current = { clientX: e.clientX, clientY: e.clientY };
-                if (!hoverFrame.current) hoverFrame.current = requestAnimationFrame(() => {
-                  hoverFrame.current = 0;
-                  if (wrap.current) highlight(point(cursor.current));
-                });
+                if (!hoverFrame.current)
+                  hoverFrame.current = requestAnimationFrame(() => {
+                    hoverFrame.current = 0;
+                    if (wrap.current) highlight(point(cursor.current));
+                  });
               }
               return;
             }
@@ -354,10 +420,14 @@ export function Stage(props: Props) {
           onPointerCancel={() => {
             drag.current = null;
           }}
-          onPointerLeave={() => { stopHover(); highlight(""); }}
+          onPointerLeave={() => {
+            stopHover();
+            highlight("");
+          }}
         />
-        {children}
-        {info && (
+        {labels && !focused && children}
+        {focused && labels && <span className="sp-tag sp-isolated">{selected?.title} · 집중 보기</span>}
+        {info && !settings && (
           <div className="sp-tip" role="tooltip">
             <b>{info.title}</b> · {info.value}
             {info.note && <small>{info.note}</small>}
@@ -387,6 +457,25 @@ export function Stage(props: Props) {
         </button>
         <button
           type="button"
+          title="선택한 구성 요소 집중 보기"
+          aria-label="선택 집중"
+          disabled={!selected}
+          aria-pressed={focused}
+          onClick={() => isolate(focused ? "" : active)}
+        >
+          <Focus />
+        </button>
+        <button
+          type="button"
+          aria-label="논리 구성도"
+          title="3D · 2D 구성도 전환"
+          aria-pressed={quality === "flat"}
+          onClick={() => setQuality(quality === "flat" ? "auto" : "flat")}
+        >
+          {quality === "flat" ? "3D" : "2D"}
+        </button>
+        <button
+          type="button"
           title="렌더링 설정"
           aria-label="렌더링 설정"
           aria-expanded={settings}
@@ -404,6 +493,12 @@ export function Stage(props: Props) {
               <option value="low">저사양</option>
               <option value="flat">2D 구성도</option>
             </select>
+          </label>
+          <label>
+            <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> 라벨 표시
+          </label>
+          <label>
+            <input type="checkbox" checked={!motionOff} onChange={(e) => setMotionOff(!e.target.checked)} /> 모션 허용
           </label>
           <button
             className="btn"

@@ -1,3 +1,4 @@
+import { reportSearch } from "../../../lib/reportRef";
 import { Link } from "react-router-dom";
 import type { RuntimeStatus, Overview, GpuStatusResponse } from "../../../api/types";
 import { OriginBadge, VerdictBadge } from "./RuntimeIndicator";
@@ -57,7 +58,7 @@ export function Verification({ overview, link }: { overview: Overview; link: (pa
     {overview.verification_error && <p role="status">{overview.verification_error.message}</p>}
     {overview.update_verification_label && <p role="status">{overview.update_verification_label}</p>}
     {verification && <MetricCard title="최신 검증 결과" dot="ok" label="업데이트 검증 결과 보기">
-      <Link to={link("/update/results")}>{AREAS.map((a) => <div key={a}>{AREA[a]} <VerdictBadge verdict={verification.summary.by_area[a]?.security ?? null} /></div>)}</Link>
+      <Link to={verification.report_ref ? "/update/results"+reportSearch(verification.report_ref) : link("/update/results")}>{AREAS.map((a) => <div key={a}>{AREA[a]} <VerdictBadge verdict={verification.summary.by_area[a]?.security ?? null} /></div>)}</Link>
       <OriginBadge origin={verification.data_origin} />
     </MetricCard>}
     <Link to={link("/runtime/revalidation")}>재검증 요청 보기</Link>

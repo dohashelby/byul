@@ -36,7 +36,7 @@ import { DEPLOYMENT_KIND, ENGINE_NAME, FACT_LABEL } from "../lib/labels";
 import { packFields, versionFieldVisible, versionProfile } from "../lib/inputPreparation";
 import p from "./pages.module.css";
 import { InputNavigation, PreparationGroup, StateCard } from "../components/InputEditor";
-import { formatAnswer, hasConfirmedAnswer, inputIssueGroup, openInputSection } from "../lib/inputUx";
+import { openInputSection, explainInputIssue, formatAnswer, hasConfirmedAnswer, inputIssueGroup } from "../lib/inputUx";
 
 export const REGISTERED_FACTS = Object.keys(FACT_LABEL);
 
@@ -350,6 +350,36 @@ function cardProgress(cond: EnvCondition, doc: EnvironmentDoc, profile: Profile 
   return [d + asked.filter((n) => doc.facts?.[n]?.value != null).length + contract.filter((v) => v != null).length, t + asked.length + contract.length];
 }
 
+export function environmentProgress(doc: EnvironmentDoc, catalog?: InputCatalog) {
+  const profile = profileOf(doc);
+  const hidden = versionProfile(catalog, doc)?.hidden_fields ?? [];
+  const remaining: { label: string; path: string }[] = [];
+  const contract = [
+    ["engine", "/target/engine/name", "엔진"], ["engine", "/target/engine/version", "버전"],
+    ["engine", "/target/engine/image_digest", "이미지 digest"], ["supply", "/target/model/id", "API 모델명"],
+    ["supply", "/target/model/revision", "모델 판본"], ["placement", "/target/runtime/gpu_count", "GPU 수"],
+    ["placement", "/target/runtime/gpu_model", "GPU 모델"], ["host", "/deployment/kind", "배치 종류"],
+  ];
+  const others = conditionValues(profile);
+  const groups = ENV_CONDITIONS.map(c => {
+    const [done, total] = cardProgress(c, doc, profile, hidden);
+    for (const [key, path, label] of contract) {
+      if (key === c.key && !getIn(doc, path) && getIn(doc, path) !== 0) remaining.push({ label, path });
+    }
+    const values = profile?.conditions[c.key]?.values ?? {};
+    for (const f of c.fields) {
+      if (f.key !== "echo_logprobs" && versionFieldVisible(hidden, c.key, f.key) && visible(f, values, others) && !hasConfirmedAnswer(values[f.key]))
+        remaining.push({ label: f.label, path: `/framework_profile/conditions/${c.key}/values/${f.key}` });
+    }
+    for (const name of CONDITION_FACTS[c.key] ?? []) {
+      if (!DERIVED_FACTS[name] && !FIXED_FACTS[name] && doc.facts?.[name]?.value == null)
+        remaining.push({ label: FACT_LABEL[name] ?? name, path: `/facts/${name}` });
+    }
+    return { id: `env-${c.key}`, title: c.title, state: `${done}/${total}`, progress: [done, total] as [number, number] };
+  });
+  return { groups, remaining, done: groups.reduce((n, g) => n + g.progress[0], 0), total: groups.reduce((n, g) => n + g.progress[1], 0) };
+}
+
 type EnvEdit = { ctx: FormCtx; doc: EnvironmentDoc; profile: Profile | null; apply: (fn: (d: EnvironmentDoc) => EnvironmentDoc) => void; snapshot: string | null; hiddenFields: string[]; catalog?: InputCatalog };
 
 export function EnvironmentForm(props: FormProps<EnvironmentDoc>) {
@@ -370,73 +400,64 @@ export function EnvironmentForm(props: FormProps<EnvironmentDoc>) {
     };
   }, [doc]);
 
-  const condDone = ENV_CONDITIONS.reduce(
-    (acc, c) => {
-      const [d, t] = cardProgress(c, doc, profile, selectedProfile?.hidden_fields ?? []);
-      return [acc[0] + d, acc[1] + t];
-    },
-    [0, 0],
-  );
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  useEffect(() => {
+    if (props.issues.length) setOnlyMissing(false);
+  }, [props.issues.length]);
+  const progress = environmentProgress(doc, catalog);
   const edit: EnvEdit = { ctx, doc, profile, apply, snapshot, hiddenFields: selectedProfile?.hidden_fields ?? [], catalog };
 
   return (
     <div className={`${p.inputForm} stack`}>
-      <nav className={p.toc} aria-label="입력 구역">
-        <a href="#env-basic">기본·프로필</a>
-        <a href="#env-conditions">
-          12개 환경 조건 <Progress done={condDone[0]} total={condDone[1]} />
-        </a>
-      </nav>
-
-      <div className={p.formOverview}><strong>확정한 세부 입력 <Progress done={condDone[0]} total={condDone[1]} /></strong><span>확인 필요는 미완료 · 실행 준비와 별도</span></div>
-
-      <section id="env-basic" className="card card-pad stack">
-        <h2>기본 정보·프로필</h2>
-        <div className="small muted">
-          판본 번호와 생성 시각은 저장할 때 서버가 정합니다. <span className={p.req}>표시</span>는 필수 입력입니다.
-        </div>
-        <div className={p.formGrid}>
-          {props.isNew ? <TextField ctx={ctx} path="/environment_id" label="환경 ID" required /> : <ReadOnly label="환경 ID" value={doc.environment_id} />}
-          <ReadOnly label="현재 판본" value={String(doc.revision)} />
-          <TextField ctx={ctx} path="/target/target_ref" label="대상 ID (target_ref)" hint="정책의 target_id와 같은 값" required />
-        </div>
-        <Note>기준·후보 역할은 비교 실행 설정에서 선택합니다. 기존 입력 상태와 출처는 그대로 보존합니다.</Note>
-        <div className="small muted" role="status">
-          {selectedProfile ? `판본 지원 프로파일: ${selectedProfile.profiles.join(", ")}. 등록된 기능 범위만 확인되며 모든 시험 지원을 뜻하지 않습니다.` : "판본별 지원 정보 미확인 — 공통 필드를 유지합니다."}
-          {catalogQuery.isError && " 지원 정보를 불러오지 못했습니다."}
-        </div>
-        <FieldMessages ctx={ctx} path="/framework_profile" exact />
-      </section>
-
-      <InputNavigation label="환경 구역 바로가기" items={ENV_CONDITIONS.map((c) => {
-        const [done, total] = cardProgress(c, doc, profile, selectedProfile?.hidden_fields ?? []);
-        return { id: `env-${c.key}`, title: c.title, state: `${done}/${total}` };
-      })} />
-      <ConditionsSection edit={edit} />
+      <InputNavigation label="환경 구역 바로가기" done={progress.done} total={progress.total}
+        summary={[doc.environment_id, ENGINE_NAME[doc.target.engine.name] ?? doc.target.engine.name, doc.target.engine.version].filter(Boolean).join(" · ")}
+        missing={progress.remaining} issues={ctx.issues.length}
+        onNavigate={() => setOnlyMissing(false)}
+        items={[{ id: "env-basic", title: "기본 정보" }, ...progress.groups]} />
+      <div className={p.inputContent}>
+        <section id="env-basic" className="card card-pad stack">
+          <div className={p.editorSectionTitle}>
+            <h2>기본 정보</h2>
+            {props.isNew ? <span className="small muted">저장 시 판본 1 생성</span> : <span className={p.progress}>판본 {doc.revision}</span>}
+          </div>
+          <p className="notice">검증할 환경과 대상 엔진을 지정하세요. <span className={p.requiredNote}>* 필수</span></p>
+          <div className={p.formGrid}>
+            {props.isNew
+              ? <TextField ctx={ctx} path="/environment_id" label="환경 ID" placeholder="예) production-seoul" hint="저장 후에는 변경할 수 없어요." required />
+              : <ReadOnly label="환경 ID" value={doc.environment_id} />}
+            <TextField ctx={ctx} path="/target/target_ref" label="대상 ID (target_ref)" placeholder="예) inference-01" hint="정책에 연결할 대상의 ID를 입력하세요." required />
+            <SelectField ctx={ctx} path="/target/engine/name" label="엔진" options={Object.entries(ENGINE_NAME).map(([value, label]) => ({ value, label }))} required />
+            <TextField ctx={ctx} path="/target/engine/version" label="버전" nullable suggestions={catalog?.versions.filter((v) => v.engine === doc.target.engine.name).map((v) => v.version)} placeholder="버전 선택 또는 직접 입력" hint="비워 두면 버전을 미확인으로 저장해요." />
+          </div>
+          {doc.target.engine.name && <div className="small muted" role="status">
+            {selectedProfile ? `판본 지원 프로파일: ${selectedProfile.profiles.join(", ")}. 등록된 기능 범위만 확인됩니다.` : "판본별 지원 정보 미확인 — 공통 필드를 유지합니다."}
+            {catalogQuery.isError && " 지원 정보를 불러오지 못했습니다."}
+          </div>}
+          <FieldMessages ctx={ctx} path="/framework_profile" exact />
+        </section>
+        <ConditionsSection edit={edit} onlyMissing={onlyMissing} setOnlyMissing={setOnlyMissing} />
+      </div>
     </div>
   );
 }
 
 /** 조건 카드 안에 그리는 계약 필드(target·deployment). 다른 구역에서 다시 묻지 않는다. */
-function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCtx; doc: EnvironmentDoc; catalog?: InputCatalog }) {
+function ContractFields({ cond, ctx, doc }: { cond: string; ctx: FormCtx; doc: EnvironmentDoc }) {
   switch (cond) {
     case "engine": {
-      const name = doc.target.engine.name;
       return (
         <div className={p.formGrid}>
-          <SelectField ctx={ctx} path="/target/engine/name" label="엔진" options={Object.entries(ENGINE_NAME).map(([value, label]) => ({ value, label }))} required />
           <SelectField ctx={ctx} path="/target/engine/runtime_kind" label="실행 엔진 종류" options={["vllm", "sglang", "mock"].map((value) => ({ value, label: value }))} />
-          <TextField ctx={ctx} path="/target/engine/version" label="버전" nullable required suggestions={catalog?.versions.filter((v) => v.engine === name).map((v) => v.version)} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
-          <TextField ctx={ctx} path="/target/engine/image_digest" label="이미지 digest" nullable required placeholder="sha256:… (모르면 비워 둠)" />
-          <TextField ctx={ctx} path="/target/engine/source_commit" label="소스 커밋" nullable placeholder="7~40자리 hex (모르면 비워 둠)" />
+          <TextField ctx={ctx} path="/target/engine/image_digest" label="이미지 digest" nullable placeholder="sha256:…" hint="sha256: 뒤에 소문자 16진수 64자" />
+          <TextField ctx={ctx} path="/target/engine/source_commit" label="소스 커밋" nullable hint="소문자 16진수 7~40자" />
         </div>
       );
     }
     case "supply":
       return (
         <div className={p.formGrid}>
-          <TextField ctx={ctx} path="/target/model/id" label="API 모델명" hint="요청의 model 값과 일치하는 이름" nullable required />
-          <TextField ctx={ctx} path="/target/model/revision" label="모델 판본" nullable required />
+          <TextField ctx={ctx} path="/target/model/id" label="API 모델명" hint="요청의 model 값과 일치하는 이름" nullable />
+          <TextField ctx={ctx} path="/target/model/revision" label="모델 판본" nullable />
           {doc.target.model.inventory_sha256 && <ReadOnly label="snapshot 목록 해시" value={doc.target.model.inventory_sha256} />}
           <TextField ctx={ctx} path="/target/model/tokenizer_revision" label="토크나이저 판본" nullable />
         </div>
@@ -446,8 +467,8 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
         <div className={p.formGrid}>
           <NumberField ctx={ctx} path="/target/runtime/nodes" label="노드 수" optional />
           <NumberField ctx={ctx} path="/target/runtime/tp_groups" label="TP 그룹 수" optional />
-          <NumberField ctx={ctx} path="/target/runtime/gpu_count" label="GPU 수" nullable required />
-          <TextField ctx={ctx} path="/target/runtime/gpu_model" label="GPU 모델" nullable required suggestions={GPU_MODELS} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
+          <NumberField ctx={ctx} path="/target/runtime/gpu_count" label="GPU 수" nullable />
+          <TextField ctx={ctx} path="/target/runtime/gpu_model" label="GPU 모델" nullable suggestions={GPU_MODELS} placeholder="목록에서 고르거나 입력 (모르면 비워 둠)" />
           <TextField ctx={ctx} path="/target/runtime/driver" label="드라이버" nullable />
         </div>
       );
@@ -455,7 +476,7 @@ function ContractFields({ cond, ctx, doc, catalog }: { cond: string; ctx: FormCt
       const deployment = doc.deployment;
       return (
         <div className="stack" style={{ gap: 10 }}>
-          <div className={p.qField}>
+          <div className={p.qField} data-field-path="/deployment">
             <div className={p.qLabel}>
               <span className={p.req}>배치 종류</span>
             </div>
@@ -544,7 +565,7 @@ function FactRow({ name, entry, edit }: { name: string; entry: CondEntry | undef
   const claim = profile?.absence_claims[name];
   const answered = rule ? entry?.values[rule.key] !== undefined : false;
   return (
-    <div className={p.factRow}>
+    <div className={p.factRow} data-field-path={base}>
       <div className={p.factHead}>
         <div>
           <strong>{FACT_LABEL[name]}</strong> <span className="mono muted small">{name}</span>
@@ -553,7 +574,7 @@ function FactRow({ name, entry, edit }: { name: string; entry: CondEntry | undef
           </div>
         </div>
         {fixed || rule ? (
-          <span className={p.factDerived}>{FACT_VALUE_LABEL(fixed ? fixed.value : fact?.value)}</span>
+          <span className={p.factDerived}>{fixed ? "기본값 · " : ""}{FACT_VALUE_LABEL(fixed ? fixed.value : fact?.value)}</span>
         ) : (
           <Segmented
             label={FACT_LABEL[name]}
@@ -725,8 +746,9 @@ function toLocal(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function ConditionsSection({ edit }: { edit: EnvEdit }) {
-  const [onlyMissing, setOnlyMissing] = useState(false);
+function ConditionsSection({ edit, onlyMissing, setOnlyMissing }: {
+  edit: EnvEdit; onlyMissing: boolean; setOnlyMissing: (value: boolean) => void;
+}) {
   return (
     <section id="env-conditions" className="card card-pad stack">
       <div className="row wrap" style={{ justifyContent: "space-between" }}>
@@ -737,10 +759,7 @@ function ConditionsSection({ edit }: { edit: EnvEdit }) {
           미입력이 남은 조건만
         </label>
       </div>
-      <div className="small muted">
-        실제 배포값을 입력합니다(허용 기준은 정책 문서). 엔진·모델·실행 자원·배치 값과 기능 사용 여부(facts)도 해당 조건 안에서 한 번만 묻습니다. 모르는 값은 '모름'으로 두면
-        해당 점검이 미정으로 남고 자동 제외되지 않습니다. 기능 '사용 안 함'은 실제 비활성·비노출을 확인한 근거가 있어야 인정되며, 근거가 있어도 비적용 '후보'일 뿐입니다.
-      </div>
+      <p className="notice small">실제 배포값을 입력하세요. 모르는 값은 ‘모름’으로 두면 미확인 상태로 남습니다. ‘사용 안 함’은 근거를 입력해야 비적용 후보가 됩니다.</p>
       {ENV_CONDITIONS.map((cond) => {
         const [done, total] = cardProgress(cond, edit.doc, edit.profile, edit.hiddenFields);
         if (onlyMissing && done === total) return null;
@@ -761,8 +780,7 @@ function ConditionCard({ cond, done, total, edit }: { cond: EnvCondition; done: 
   const own = issuesAt(ctx.issues, path);
   const related = [...(CONDITION_PATHS[cond.key] ?? []), ...facts.flatMap((n) => [`/facts/${n}`, `/framework_profile/absence_claims/${n}`])];
   const hasError = own.length > 0 || related.some((r) => issuesAt(ctx.issues, r).length > 0);
-  // 엔진 이름은 필수라 비어 있으면 처음부터 펼친다. 값을 고른 뒤에도 사용자가 접기 전에는 닫지 않는다.
-  const [open, setOpen] = useState(() => hasError || (cond.key === "engine" && !doc.target.engine.name));
+  const [open, setOpen] = useState(hasError);
   useEffect(() => {
     if (hasError) setOpen(true);
   }, [hasError]);
@@ -770,7 +788,7 @@ function ConditionCard({ cond, done, total, edit }: { cond: EnvCondition; done: 
     <details id={`env-${cond.key}`} data-editor-card data-field-path={path} className={p.fold} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className={p.foldHead}>
         <span className={p.foldNo}>{cond.no}</span>
-        <span className={p.foldTitle}>{cond.title}<small className={p.foldSummary}>{cond.key === "engine" ? `${doc.target.engine.name || "엔진 미선택"} · ${doc.target.engine.version || "판본 미확인"}` : cond.key === "supply" ? doc.target.model.id || "모델 미입력" : cond.fields.filter((f) => values[f.key] !== undefined && f.key !== "echo_logprobs").slice(0, 2).map((f) => `${f.label}: ${formatAnswer(values[f.key])}`).join(" · ") || "아직 작성한 세부 입력이 없습니다"}</small></span>
+        <span className={p.foldTitle}>{cond.title}<small className={p.foldSummary}>{cond.key === "engine" ? `${doc.target.engine.name || "엔진 미선택"} · ${doc.target.engine.version || "판본 미확인"}` : cond.key === "supply" ? doc.target.model.id || "모델 미입력" : cond.fields.filter((f) => values[f.key] !== undefined && f.key !== "echo_logprobs").slice(0, 2).map((f) => `${f.label}: ${formatAnswer(values[f.key])}`).join(" · ") || "미입력"}</small></span>
         <Progress done={done} total={total} />
       </summary>
       <div className={p.foldBody}>
@@ -779,7 +797,7 @@ function ConditionCard({ cond, done, total, edit }: { cond: EnvCondition; done: 
             {cond.elsewhere && <div>{cond.elsewhere}</div>}
           </Note></details>
         )}
-        <ContractFields cond={cond.key} ctx={ctx} doc={doc} catalog={edit.catalog} />
+        <ContractFields cond={cond.key} ctx={ctx} doc={doc} />
         {cond.key === "features" && values.echo_logprobs !== undefined && <Note>이전 입력 반환·logprobs 통합 답변: {FACT_VALUE_LABEL(values.echo_logprobs)}. 원본만 보존하며 세 기능의 개별 답변으로 추정하지 않습니다.</Note>}
         <div className={p.qGrid}>
           {cond.fields
@@ -851,7 +869,7 @@ function PolicyPreparation({ catalog, preview, failed, pending, onRetry }: { cat
     <div className="small muted" role="status">{!catalog?.available ? catalog?.reason ?? "Pack 준비 상태 미확인" : pending ? "현재 입력 확인 중" : "Pack 정의를 확인했습니다. 입력 완료와 실제 시험 준비·판정은 별도입니다."}</div>
     {failed && <div className="row wrap"><span className={p.fieldWarn}>입력 연결 정보를 불러오지 못했습니다. 작성한 값은 유지됩니다.</span><button type="button" className="btn btn-small" onClick={onRetry}>연결 정보 다시 확인</button></div>}
     <div className={p.stateGrid}>
-      <StateCard label="01 · 정책 요구값" title={preview ? `${preview.connected.length}개 카드값 연결` : "입력값 확인 중"}>
+      <StateCard label="01 · 정책 요구값" title={preview ? `${preview.connected.length}개 카드값 연결` : pending ? "입력값 확인 중" : "입력 대기"}>
         {preview ? <details className={p.inlineHelp}><summary>실행에 전달할 기준 보기</summary><pre>{JSON.stringify(preview.document.verification.values, null, 2)}</pre></details> : "입력 형식 확인 후 연결값을 표시합니다."}
       </StateCard>
       <StateCard label="02 · 현재 적용 설정" title="실제 설정 미확인">이 화면에서 실제 적용 설정을 확인하지 않았습니다.</StateCard>
@@ -906,17 +924,12 @@ const GATEWAY_PATHS: Record<string, string[]> = {
 };
 
 function GatewayFields({ req, ctx }: { req: string; ctx: FormCtx }) {
-  if (req === "1.2") {
-    return (
-      <div className={p.formGrid}>
-        <ListField ctx={ctx} path="/runtime/gateway/allowed_models" label="허용 모델" required />
-      </div>
-    );
-  }
+  if (req === "1.2") return <a className="small" href="#pol-models">기본 정보에서 허용 모델 수정</a>;
   if (req !== "3.1") return null;
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className={p.formGrid}>
+        <span className="small muted" style={{ gridColumn: "1 / -1" }}>기본값은 출력 토큰과 최대 출력 토큰 각각 128, 최대 본문 65,536바이트입니다.</span>
         <NumberField ctx={ctx} path="/runtime/gateway/output_default_tokens" label="기본 출력 토큰" />
         <NumberField ctx={ctx} path="/runtime/gateway/output_max_tokens" label="최대 출력 토큰" required />
         <NumberField ctx={ctx} path="/runtime/gateway/max_body_bytes" label="최대 본문 바이트" />
@@ -1050,7 +1063,7 @@ function ExtraFieldsEditor({ ctx }: { ctx: FormCtx }) {
   );
 }
 
-export function PolicyForm(props: FormProps<PolicyDoc>) {
+export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean}) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const setDoc = (d: PolicyDoc) => props.setDoc(normalizePolicy(d));
   const ctx = useCtx({ ...props, setDoc });
@@ -1062,8 +1075,17 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
   const envAnswers = { ...conditionValues(baseEnv ? profileOf(baseEnv) : null), facts: Object.fromEntries(Object.entries(baseEnv?.facts ?? {}).map(([k, f]) => [k, f?.value])) };
   const catalogQuery = useInputCatalog();
   const catalog = catalogQuery.data;
-  const preview = usePolicyInputPreview(doc);
-  ctx.issues = [...ctx.issues, ...(preview.data?.errors ?? []).filter((e) => !ctx.issues.some((old) => old.path === e.path))];
+  const previewReady = !props.isNew || Boolean(doc.policy_id.trim() && doc.target_ref.trim() && doc.validity.valid_from);
+  const preview = usePolicyInputPreview(doc, (props.canPreview ?? true) && previewReady);
+  // 새 초안의 빈 필드는 먼저 필수 표시로 안내한다. 저장 응답의 오류는 항상 표시한다.
+  const previewErrors = (preview.data?.errors ?? []).filter(({ path }) => {
+    if (!props.isNew) return true;
+    if (path === "/policy_id") return !!doc.policy_id;
+    if (path === "/target_ref") return !!doc.target_ref;
+    if (path === "/runtime/gateway/allowed_models") return !!doc.runtime.gateway.allowed_models.length;
+    return true;
+  }).map(explainInputIssue);
+  ctx.issues = [...ctx.issues, ...previewErrors.filter((e) => !ctx.issues.some((old) => old.path === e.path))];
   const policyRevs = useDocRevisions("policies", props.isNew ? null : doc.policy_id);
   const confirmedRev = policyRevs.data?.items.filter((r) => r.status === "CONFIRMED").at(-1)?.revision ?? null;
   const previous = usePolicyRevision(props.isNew ? null : doc.policy_id, confirmedRev).data?.document;
@@ -1075,21 +1097,24 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
     const prior = priorFv?.requirements[id] ?? (Object.keys(direct).length ? { ...emptyReq(), values: direct } : undefined);
     return [id, prior ? { ...prior, decision: "keep" } : { ...emptyReq(), decision: "keep" }];
   })) } : null;
-  useEffect(() => {
-    if (props.isNew && catalog && !doc.verification.pack.id) ctx.set("/verification/pack", catalog.pack);
-  }, [catalog, props.isNew, doc.verification.pack.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const setFv = (fn: (v: FrameworkValues) => FrameworkValues) => setDoc({ ...doc, framework_values: fn(fv ?? emptyValues()) } as PolicyDoc);
   const [filter, setFilter] = useState<"all" | "undecided" | "measure">("all");
 
-  // 대상 ID는 기준 환경을 따르고, 허용 모델이 비어 있으면 환경의 모델로 시작한다.
   useEffect(() => {
-    if (!baseEnv) return;
-    const ref = baseEnv.target.target_ref;
-    const model = doc.runtime.gateway.allowed_models.length ? null : baseEnv.target.model.id;
-    if (doc.target_ref === ref && !model) return;
-    const next = { ...doc, target_ref: ref };
-    setDoc(model ? setIn(next, "/runtime/gateway/allowed_models", [model]) : next);
-  }, [baseEnv]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (props.issues.length) setFilter("all");
+  }, [props.issues.length]);
+
+  // 캐시에서 환경과 Pack이 함께 로드될 때도 한 번에 적용한다.
+  useEffect(() => {
+    let next = doc;
+    if (props.isNew && catalog && !doc.verification.pack.id) next = setIn(next, "/verification/pack", catalog.pack);
+    if (baseEnv) {
+      const model = baseEnv.target.model.id;
+      if (doc.target_ref !== baseEnv.target.target_ref) next = { ...next, target_ref: baseEnv.target.target_ref };
+      if (model && !doc.runtime.gateway.allowed_models.length) next = setIn(next, "/runtime/gateway/allowed_models", [model]);
+    }
+    if (next !== doc) setDoc(next);
+  }, [baseEnv, catalog?.pack.id, props.isNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const active = useMemo(() => ALL_REQUIREMENTS.filter((r) => !r.fixed), []);
   const totals = useMemo(
@@ -1104,6 +1129,20 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
       ),
     [active, fv, catalog, doc, baseEnv],
   );
+  const groups = SECURITY_FUNCTIONS.map(fn => {
+    const items = fn.requirements.map(r => {
+      const answer = fv?.requirements[r.id];
+      const [done, total] = reqProgress(r, answer, envAnswers, catalog, doc);
+      const complete = done === total && decisionComplete(answer);
+      const measuredLater = Object.values(answer?.numbers ?? {}).some(n => n.status === "after_measurement");
+      const state = r.fixed ? "기본 설정" : measuredLater ? "측정 후 결정" : !answer?.decision ? "미입력"
+        : answer.decision === "needs_confirmation" ? "확인 필요" : DECISION_LABEL[answer.decision] ?? "미입력";
+      return { r, state, complete };
+    });
+    const countable = items.filter(x => !x.r.fixed);
+    const done = countable.filter(x => x.complete).length;
+    return { fn, items, done, total: countable.length };
+  });
   // 근거 칸은 문서에 하나다. 계약의 요구별 basis에 같은 값을 넣어 저장한다.
   const entries = Object.values(fv?.requirements ?? {});
   const basis = entries.find((e) => e.basis)?.basis ?? null;
@@ -1112,214 +1151,242 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
 
   return (
     <div className={`${p.inputForm} stack`}>
-      <nav className={p.toc} aria-label="입력 구역">
-        <a href="#pol-basic">기본·유효 기간</a>
-        <a href="#pol-approval">승인 조건</a>
-        <a href="#pol-reqs">
-          보호 요구 <Progress done={totals.decided} total={active.length} />
-        </a>
-        <a href="#pol-advanced" onClick={(event) => { event.preventDefault(); setAdvancedOpen(true); openInputSection("pol-advanced"); }}>고급(JSON)</a>
-      </nav>
-
-      <div className={p.formOverview}><strong>입력 확정 {totals.decided}/{active.length}</strong><span>확인 필요·측정 후 결정은 미완료 · 승인·시험과 별도</span></div>
-
-      <section id="pol-basic" className="card card-pad stack">
-        <h2>기본 정보·유효 기간</h2>
-        <div className="small muted">
-          {props.isNew ? "판본은 1부터 시작하고 저장할 때마다 자동으로 올라갑니다." : `현재 판본 ${doc.policy_version}. 저장하면 다음 판본의 초안(DRAFT)이 됩니다.`} <span className={p.req}>표시</span>는 필수 입력입니다.
-        </div>
-        <div className={p.formGrid}>
-          {props.isNew ? <TextField ctx={ctx} path="/policy_id" label="정책 ID" required /> : <ReadOnly label="정책 ID" value={doc.policy_id} />}
-          <ReadOnly label="사용 Pack (백엔드 지정)" value={`${doc.verification.pack.id || catalog?.pack.id || "확인 중"}@${doc.verification.pack.id ? doc.verification.pack.revision : catalog?.pack.revision ?? "미확인"}`} />
-          <label className={p.field}>
-            기준 환경
-            <select
-              className="select"
-              value={envId ?? ""}
-              onChange={(e) => {
-                const item = envs.data?.items.find((x) => x.doc_id === e.target.value);
-                ctx.set("/environment_ref", item ? { id: item.doc_id, revision: item.revision, sha256: item.sha256 } : null);
-              }}
-            >
-              <option value="">없음 (null)</option>
-              {envs.data?.items.map((x) => (
-                <option key={x.doc_id} value={x.doc_id}>
-                  {x.doc_id}
-                </option>
-              ))}
-            </select>
-            <FieldMessages ctx={ctx} path="/environment_ref" />
-          </label>
-          {doc.environment_ref ? <ReadOnly label="대상 ID (기준 환경)" value={doc.target_ref} /> : <TextField ctx={ctx} path="/target_ref" label="대상 ID (target_ref)" required />}
-          {doc.environment_ref && (envRevs.data?.items.length ?? 0) > 1 && (
-            <label className={p.field}>
-              환경 판본
+      <InputNavigation label="정책 구역 바로가기" done={totals.decided} total={active.length}
+        summary={[`${doc.policy_id || "새 정책"} · 버전 ${doc.policy_version}`, doc.environment_ref && `${envId} 판본 ${doc.environment_ref.revision}`].filter(Boolean).join(" / ")}
+        issues={ctx.issues.length}
+        onNavigate={(id) => { setFilter("all"); if (id === "pol-advanced") setAdvancedOpen(true); }}
+        items={[
+          { id: "pol-basic", title: "기본 정보·유효 기간" },
+          { id: "pol-approval", title: "승인 조건" },
+          { id: "pol-reqs", title: "보호 요구", state: `${totals.decided}/${active.length}` },
+          ...groups.map(({ fn, done, total }) => ({ id: `pol-function-${fn.no}`, title: fn.title, state: `${done}/${total}`, progress: [done, total] as [number, number] })),
+          { id: "pol-preparation", title: "입력 연결·준비 상태" },
+          { id: "pol-advanced", title: "고급(JSON)" },
+        ]} />
+      <div className={p.inputContent}>
+        <section id="pol-basic" className="card card-pad stack">
+          <h2>기본 정보·유효 기간</h2>
+          <div className="small muted">
+            {props.isNew ? "저장하면 판본 1이 생성됩니다." : `현재 판본 ${doc.policy_version} · 저장하면 다음 판본의 초안이 생성됩니다.`} <span className={p.requiredNote}>* 필수</span>
+          </div>
+          <div className={p.formGrid}>
+            {props.isNew ? <TextField ctx={ctx} path="/policy_id" label="정책 ID" placeholder="예) service-policy" hint="저장 후에는 변경할 수 없어요." required /> : <ReadOnly label="정책 ID" value={doc.policy_id} />}
+            <ReadOnly label="사용 Pack (백엔드 지정)" value={`${doc.verification.pack.id || catalog?.pack.id || "확인 중"}@${doc.verification.pack.id ? doc.verification.pack.revision : catalog?.pack.revision ?? "미확인"}`} />
+            <label className={p.field} data-field-path="/environment_ref">
+              기준 환경
               <select
                 className="select"
-                value={doc.environment_ref.revision}
+                value={envId ?? ""}
                 onChange={(e) => {
-                  const r = envRevs.data?.items.find((x) => x.revision === Number(e.target.value));
-                  if (r) ctx.set("/environment_ref", { id: r.doc_id, revision: r.revision, sha256: r.sha256 });
+                  const item = envs.data?.items.find((x) => x.doc_id === e.target.value);
+                  ctx.set("/environment_ref", item ? { id: item.doc_id, revision: item.revision, sha256: item.sha256 } : null);
                 }}
               >
-                {envRevs.data?.items.map((r) => (
-                  <option key={r.revision} value={r.revision}>
-                    판본 {r.revision}
+                <option value="">환경 선택 또는 대상 직접 입력</option>
+                {envs.data?.items.map((x) => (
+                  <option key={x.doc_id} value={x.doc_id}>
+                    {x.doc_id}
                   </option>
                 ))}
               </select>
+              <FieldMessages ctx={ctx} path="/environment_ref" />
             </label>
-          )}
-          <DateTimeField ctx={ctx} path="/validity/valid_from" label="유효 시작" required />
-          <DateTimeField ctx={ctx} path="/validity/valid_until" label="유효 끝" />
-        </div>
-      </section>
-
-      <PolicyPreparation catalog={catalog} preview={preview.data} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); void preview.refetch(); }} />
-
-      <section id="pol-approval" className="card card-pad stack">
-        <h2>승인 조건</h2>
-        <div className="small muted">여기에는 무엇을 어떤 조건으로 승인하는지 적습니다. 승인자는 저장한 뒤 아래 '판본 승인'에서 기록합니다. 서명이 아닙니다.</div>
-        <div className={p.qGrid}>
-          <div className={p.qField}>
-            <div className={p.qLabel}>
-              <span className={p.req}>승인 결정</span>
+            {doc.environment_ref ? <ReadOnly label="대상 ID (기준 환경)" value={doc.target_ref} /> : <TextField ctx={ctx} path="/target_ref" label="대상 ID (target_ref)" required />}
+            {doc.environment_ref && (envRevs.data?.items.length ?? 0) > 1 && (
+              <label className={p.field}>
+                환경 판본
+                <select
+                  className="select"
+                  value={doc.environment_ref.revision}
+                  onChange={(e) => {
+                    const r = envRevs.data?.items.find((x) => x.revision === Number(e.target.value));
+                    if (r) ctx.set("/environment_ref", { id: r.doc_id, revision: r.revision, sha256: r.sha256 });
+                  }}
+                >
+                  {envRevs.data?.items.map((r) => (
+                    <option key={r.revision} value={r.revision}>
+                      판본 {r.revision}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div id="pol-models">
+              <ListField ctx={ctx} path="/runtime/gateway/allowed_models" label="허용 모델" required />
             </div>
+            <DateTimeField ctx={ctx} path="/validity/valid_from" label="유효 시작" />
+            <DateTimeField ctx={ctx} path="/validity/valid_until" label="유효 끝" />
+            <p className="notice" style={{ gridColumn: "1 / -1" }}>유효 기간은 초안에서 비워 둘 수 있습니다. 승인 전에 시작 시각을 확인하세요.</p>
+          </div>
+        </section>
+
+        <section className="card card-pad stack" aria-label="보호 요구 입력 현황">
+          <div className="row wrap"><h2 className="grow">보호 요구 입력 현황</h2><span className="small muted">입력 대상 {active.length}개 · 기본 설정 {ALL_REQUIREMENTS.length - active.length}개</span></div>
+          <div className={p.progressSummary}>
+            <div><strong>{totals.decided}</strong>입력 확정</div>
+            <div><strong>{active.length - totals.decided}</strong>보완 필요</div>
+            <div><strong>{totals.measure}</strong>측정 후 결정할 수치</div>
+          </div>
+          <div className={p.policyMatrix}>
+            {groups.map(({fn, items, done, total}) => <div key={fn.no}>
+              <span>{fn.title} <small>{done}/{total}</small></span>
+              <div>{items.map(({ r, state, complete }) => <button type="button" key={r.id}
+                title={r.title} aria-label={`${r.id} ${r.title} · ${state}${!r.fixed && !complete ? " · 보완 필요" : ""}`}
+                data-ready={complete} data-state={state}
+                onClick={() => { setFilter("all"); requestAnimationFrame(() => openInputSection(`req-${r.id}`)); }}>
+                {r.id} <small>{state}</small>
+              </button>)}</div>
+            </div>)}
+          </div>
+          <p className="small muted">번호를 누르면 설정으로 이동합니다. 입력 현황과 승인·실행 상태는 별도로 확인하세요.</p>
+        </section>
+
+        <section id="pol-approval" data-field-path="/framework_values/approval_terms" className="card card-pad stack">
+          <h2>승인 조건</h2>
+          <div className="small muted">승인할 범위와 조건을 입력하세요. 승인자는 저장 후 ‘판본 승인’에서 기록합니다.</div>
+          <div className={p.qGrid}>
+            <div className={p.qField}>
+              <div className={p.qLabel}>
+                <span className={p.req}>승인 결정</span>
+              </div>
+              <Segmented
+                label="승인 결정"
+                value={fv?.approval_terms.decision ?? undefined}
+                onChange={(v) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, decision: (v ?? null) as string | null } }))}
+                options={[
+                  { value: "adopted", label: "채택" },
+                  { value: "conditional", label: "조건부 채택" },
+                  { value: "rejected", label: "거부" },
+                ]}
+              />
+            </div>
+            <label className={p.field} data-field-path="/framework_values/approval_terms/scope">
+              <span className={p.req}>승인 범위</span>
+              <textarea
+                className="input"
+                rows={3}
+                aria-required
+                value={fv?.approval_terms.scope ?? ""}
+                placeholder="예: 운영 서비스 A의 현재 환경, 보호 요구 전체"
+                onChange={(e) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, scope: e.target.value || null } }))}
+              />
+            </label>
+            <label className={p.field}>
+              <span className={changed ? p.req : undefined}>근거 문서</span>
+              <input
+                className="input"
+                aria-required={changed}
+                value={basis ?? ""}
+                disabled={!entries.length}
+                placeholder={entries.length ? "예: 보안정책 v3 §4" : "보호 요구를 하나 이상 결정하면 입력할 수 있습니다"}
+                onChange={(e) => {
+                  const value = e.target.value || null;
+                  setFv((x) => ({ ...x, requirements: Object.fromEntries(Object.entries(x.requirements).map(([k, v]) => [k, v.decision === "change" ? { ...v, basis: value } : v])) }));
+                }}
+              />
+            </label>
+            {fv?.approval_terms.decision === "conditional" && (
+              <label className={p.field} data-field-path="/framework_values/approval_terms/conditions" style={{ gridColumn: "1 / -1" }}>
+                <span className={p.req}>승인 조건</span>
+                <textarea
+                  className="input"
+                  aria-required
+                  rows={2}
+                  value={fv.approval_terms.conditions ?? ""}
+                  placeholder="조건부 채택의 조건과 기한"
+                  onChange={(e) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, conditions: e.target.value || null } }))}
+                />
+              </label>
+            )}
+          </div>
+          <FieldMessages ctx={ctx} path="/framework_values/approval_terms" />
+        </section>
+
+        <section id="pol-reqs" className="card card-pad stack">
+          <div className="row wrap" style={{ justifyContent: "space-between" }}>
+            <h2>보호 요구별 승인 기준</h2>
+            <div className={p.inputToolbar}>{[false, true].map((open) => <button key={String(open)} type="button" className="btn btn-small" onClick={(e) => e.currentTarget.closest("section")?.querySelectorAll<HTMLDetailsElement>("details[data-editor-card]").forEach((node) => { node.open = open; })}>{open ? "전체 펼치기" : "전체 접기"}</button>)}</div>
             <Segmented
-              label="승인 결정"
-              value={fv?.approval_terms.decision ?? undefined}
-              onChange={(v) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, decision: (v ?? null) as string | null } }))}
+              label="보기"
+              value={filter}
+              onChange={(v) => setFilter((v ?? "all") as typeof filter)}
               options={[
-                { value: "adopted", label: "채택" },
-                { value: "conditional", label: "조건부 채택" },
-                { value: "rejected", label: "거부" },
+                { value: "all", label: "전체" },
+                { value: "undecided", label: "보완 필요한 요구" },
+                { value: "measure", label: "측정 후 결정 수치" },
               ]}
             />
           </div>
-          <label className={p.field}>
-            <span className={p.req}>승인 범위</span>
-            <input
-              className="input"
-              aria-required
-              value={fv?.approval_terms.scope ?? ""}
-              placeholder="예: 운영 서비스 A의 현재 환경, 보호 요구 전체"
-              onChange={(e) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, scope: e.target.value || null } }))}
-            />
-          </label>
-          <label className={p.field}>
-            <span className={changed ? p.req : undefined}>근거 문서</span>
-            <input
-              className="input"
-              aria-required={changed}
-              value={basis ?? ""}
-              disabled={!entries.length}
-              placeholder={entries.length ? "예: 보안정책 v3 §4" : "보호 요구를 하나 이상 결정하면 입력할 수 있습니다"}
-              onChange={(e) => {
-                const value = e.target.value || null;
-                setFv((x) => ({ ...x, requirements: Object.fromEntries(Object.entries(x.requirements).map(([k, v]) => [k, v.decision === "change" ? { ...v, basis: value } : v])) }));
-              }}
-            />
-          </label>
-          {fv?.approval_terms.decision === "conditional" && (
-            <label className={p.field} style={{ gridColumn: "1 / -1" }}>
-              <span className={p.req}>승인 조건</span>
-              <textarea
-                className="input"
-                aria-required
-                rows={2}
-                value={fv.approval_terms.conditions ?? ""}
-                placeholder="조건부 채택의 조건과 기한"
-                onChange={(e) => setFv((x) => ({ ...x, approval_terms: { ...x.approval_terms, conditions: e.target.value || null } }))}
-              />
-            </label>
-          )}
-        </div>
-        <FieldMessages ctx={ctx} path="/framework_values/approval_terms" />
-      </section>
-
-      <InputNavigation label="정책 구역 바로가기" items={SECURITY_FUNCTIONS.map((fn) => ({ id: `pol-function-${fn.no}`, title: fn.title }))} />
-
-      <section id="pol-reqs" className="card card-pad stack">
-        <div className="row wrap" style={{ justifyContent: "space-between" }}>
-          <h2>보호 요구별 승인 기준</h2>
-          <div className={p.inputToolbar}>{[false, true].map((open) => <button key={String(open)} type="button" className="btn btn-small" onClick={(e) => e.currentTarget.closest("section")?.querySelectorAll<HTMLDetailsElement>("details[data-editor-card]").forEach((node) => { node.open = open; })}>{open ? "전체 펼치기" : "전체 접기"}</button>)}</div>
-          <Segmented
-            label="보기"
-            value={filter}
-            onChange={(v) => setFilter((v ?? "all") as typeof filter)}
-            options={[
-              { value: "all", label: "전체" },
-              { value: "undecided", label: "보완 필요한 요구" },
-              { value: "measure", label: "측정 후 결정 수치" },
-            ]}
-          />
-        </div>
-        <div className="small muted">
-          {props.isNew ? (
-            <>
-              요구마다 <b>새로 정함</b>·<b>확인 필요</b> 중에서 고릅니다. 구체적인 값은 새로 정함을 고르면 나타납니다.
-            </>
-          ) : (
-            <>
-              요구마다 기존 승인 정책을 <b>유지</b>·<b>변경</b>·<b>확인 필요</b> 중에서 고릅니다. 구체적인 값은 변경을 고르면 나타납니다.
-            </>
-          )} 수치는 확정·측정 후 결정·미정 상태로 남기고, 근거 없는 숫자를 채우지 않습니다. 입력 확정 {totals.decided}/{active.length} · 측정 후 결정 수치 {totals.measure}개
-        </div>
-        {SECURITY_FUNCTIONS.map((fn) => {
-          const reqs = fn.requirements.filter((r) => {
-            const e = fv?.requirements[r.id];
-            if (filter === "undecided") { const [done, total] = reqProgress(r, e, envAnswers, catalog, doc); return !r.fixed && (!decisionComplete(e) || done !== total); }
-            if (filter === "measure") return Object.values(e?.numbers ?? {}).some((x) => x.status === "after_measurement");
-            return true;
-          });
-          if (!reqs.length) return null;
-          const countable = fn.requirements.filter((r) => !r.fixed);
-          const decided = countable.filter((r) => { const [done, total] = reqProgress(r, fv?.requirements[r.id], envAnswers, catalog, doc); return decisionComplete(fv?.requirements[r.id]) && done === total; }).length;
-          return (
-            <div key={fn.no} id={`pol-function-${fn.no}`} className="stack" style={{ gap: 8 }}>
-              <div className={p.fnHead}>
-                <span>
-                  {fn.no}. {fn.title}
-                </span>
-                <Progress done={decided} total={countable.length} />
-              </div>
-              {reqs.map((r) => (
-                <RequirementCard
-                  key={r.id}
-                  req={r}
-                  entry={fv?.requirements[r.id]}
-                  ctx={ctx}
-                  isNew={props.isNew}
-                  emptyModels={!doc.runtime.gateway.allowed_models.length}
-                  envAnswers={envAnswers}
-                  catalog={catalog}
-                  priorRef={previous && confirmedRev ? { id: previous.policy_id, revision: confirmedRev, sha256: policyRevs.data?.items.find((r) => r.revision === confirmedRev)?.sha256 ?? "" } : undefined}
-                  onChange={(next) => setFv((x) => ({ ...x, requirements: putKey(x.requirements, r.id, next && next.basis === null ? { ...next, basis } : next) as FrameworkValues["requirements"] }))}
-                />
-              ))}
-            </div>
-          );
-        })}
-      </section>
-
-      <details id="pol-advanced" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className={`card card-pad ${p.fold}`}>
-        <summary className={p.foldHead}>
-          <span className={p.foldTitle}>고급 — 검증 팩·집행 의도·exec 예외 (JSON)</span>
-        </summary>
-        <div className={`${p.foldBody} stack`}>
-          <div className="small muted">검증 정책 고유 필드와 집행 의도 원문입니다. 예외는 판정을 바꾸지 않고 '예외 승인됨'으로만 표시됩니다.</div>
-          <div className={p.formGrid}>
-            <FieldMessages ctx={ctx} path="/verification/pack" />
-            <ListField ctx={ctx} path="/verification/scope/include" label="범위 포함" />
-            <ListField ctx={ctx} path="/verification/scope/exclude" label="범위 제외" />
-            <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }, { value: "zeroday-lab", label: "시험용 (zeroday-lab)" }]} />
-            <JsonField ctx={ctx} path="/verification/values" label="점검별 정책 값 (check_id → 값)" rows={6} />
-            <JsonField ctx={ctx} path="/verification/exceptions" label="예외 목록" rows={4} />
-            <JsonField ctx={ctx} path="/runtime/enforcement" label="집행 의도" rows={8} hint="집행 의도 원본 JSON을 입력합니다. 쓰지 않으면 null로 둡니다." />
-            <JsonField ctx={ctx} path="/runtime/exec_exceptions" label="exec 예외" rows={4} />
+          <div className="small muted">
+            {props.isNew ? (
+              <>
+                요구마다 <b>새로 정함</b>·<b>확인 필요</b> 중에서 고릅니다. 구체적인 값은 새로 정함을 고르면 나타납니다.
+              </>
+            ) : (
+              <>
+                요구마다 기존 승인 정책을 <b>유지</b>·<b>변경</b>·<b>확인 필요</b> 중에서 고릅니다. 구체적인 값은 변경을 고르면 나타납니다.
+              </>
+            )} 수치는 확정·측정 후 결정·미정 상태로 남기고, 근거 없는 숫자를 채우지 않습니다. 입력 확정 {totals.decided}/{active.length} · 측정 후 결정 수치 {totals.measure}개
           </div>
-        </div>
-      </details>
+          {SECURITY_FUNCTIONS.map((fn) => {
+            const reqs = fn.requirements.filter((r) => {
+              const e = fv?.requirements[r.id];
+              if (filter === "undecided") { const [done, total] = reqProgress(r, e, envAnswers, catalog, doc); return !r.fixed && (!decisionComplete(e) || done !== total); }
+              if (filter === "measure") return Object.values(e?.numbers ?? {}).some((x) => x.status === "after_measurement");
+              return true;
+            });
+            if (!reqs.length) return null;
+            const countable = fn.requirements.filter((r) => !r.fixed);
+            const decided = countable.filter((r) => { const [done, total] = reqProgress(r, fv?.requirements[r.id], envAnswers, catalog, doc); return decisionComplete(fv?.requirements[r.id]) && done === total; }).length;
+            return (
+              <div key={fn.no} id={`pol-function-${fn.no}`} className="stack" style={{ gap: 8 }}>
+                <div className={p.fnHead}>
+                  <span>
+                    {fn.no}. {fn.title}
+                  </span>
+                  <Progress done={decided} total={countable.length} />
+                </div>
+                {reqs.map((r) => (
+                  <RequirementCard
+                    key={r.id}
+                    req={r}
+                    entry={fv?.requirements[r.id]}
+                    ctx={ctx}
+                    isNew={props.isNew}
+                    emptyModels={!doc.runtime.gateway.allowed_models.length}
+                    envAnswers={envAnswers}
+                    catalog={catalog}
+                    priorRef={previous && confirmedRev ? { id: previous.policy_id, revision: confirmedRev, sha256: policyRevs.data?.items.find((r) => r.revision === confirmedRev)?.sha256 ?? "" } : undefined}
+                    onChange={(next) => setFv((x) => ({ ...x, requirements: putKey(x.requirements, r.id, next && next.basis === null ? { ...next, basis } : next) as FrameworkValues["requirements"] }))}
+                  />
+                ))}
+              </div>
+            );
+          })}
+        </section>
+
+        {props.canPreview !== false && !previewReady && <p className="muted">정책 ID, 대상 ID, 유효 시작을 입력하면 정책 요구값 연결을 확인합니다.</p>}
+        {props.canPreview !== false && <PolicyPreparation catalog={catalog} preview={preview.data && { ...preview.data, errors: previewErrors }} failed={catalogQuery.isError || preview.isError} pending={preview.isFetching} onRetry={() => { void catalogQuery.refetch(); if (previewReady) void preview.refetch(); }} />}
+
+        <details id="pol-advanced" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className={`card card-pad ${p.fold}`}>
+          <summary className={p.foldHead}>
+            <span className={p.foldTitle}>고급 — 검증 팩·집행 의도·exec 예외 (JSON)</span>
+          </summary>
+          <div className={`${p.foldBody} stack`}>
+            <div className="small muted">검증 정책 고유 필드와 집행 의도 원문입니다. 예외는 판정을 바꾸지 않고 '예외 승인됨'으로만 표시됩니다.</div>
+            <div className={p.formGrid}>
+              <FieldMessages ctx={ctx} path="/verification/pack" />
+              <ListField ctx={ctx} path="/verification/scope/include" label="범위 포함" />
+              <ListField ctx={ctx} path="/verification/scope/exclude" label="범위 제외" />
+              <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }, { value: "zeroday-lab", label: "시험용 (zeroday-lab)" }]} />
+              <JsonField ctx={ctx} path="/verification/values" label="점검별 정책 값 (check_id → 값)" rows={6} />
+              <JsonField ctx={ctx} path="/verification/exceptions" label="예외 목록" rows={4} />
+              <JsonField ctx={ctx} path="/runtime/enforcement" label="집행 의도" rows={8} hint="집행 의도 원본 JSON을 입력합니다. 쓰지 않으면 null로 둡니다." />
+              <JsonField ctx={ctx} path="/runtime/exec_exceptions" label="exec 예외" rows={4} />
+            </div>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }
@@ -1337,7 +1404,7 @@ function RequirementCard({ req, entry, ctx, isNew, emptyModels, envAnswers, cata
   const path = `/framework_values/requirements/${req.id}`;
   const errs = issuesAt(ctx.issues, path);
   const hasError = errs.length > 0 || (GATEWAY_PATHS[req.id] ?? []).some((k) => issuesAt(ctx.issues, `/runtime/gateway/${k}`).length > 0);
-  // 허용 모델은 필수라 비어 있으면 처음부터 펼친다.
+  // 모델 목록이 비어 있으면 해당 보호 요구도 바로 확인할 수 있게 한다.
   const [open, setOpen] = useState(() => hasError || (req.id === "1.2" && emptyModels));
   useEffect(() => {
     if (hasError) setOpen(true);

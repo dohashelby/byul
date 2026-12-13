@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { changePassword, login, ROLE_NAMES, type AuthUser } from "../api/auth";
+import { Brand, ThemeToggle } from "../app/Layout";
 import s from "./LoginPage.module.css";
 
 /** 로그인 화면. 회원가입·비밀번호 찾기 없음(관리자가 계정을 발급). */
@@ -18,19 +19,18 @@ export function LoginPage({ message }: { message?: string }) {
 
   return (
     <div className={s.wrap}>
-      <form className={`card ${s.box}`} onSubmit={submit} aria-label="로그인">
-        <div className={s.brand}>
-          <span className={s.brandName}>byul</span>
-          <span className={s.brandTag}>PLATFORM</span>
-        </div>
+      <form className={`card ${s.box}`} onSubmit={submit} aria-label="로그인" aria-busy={pending}>
+        <div className={s.brand}><Brand /><ThemeToggle /></div>
+        <h1 className={s.title}>로그인</h1>
+        <p className={s.hint}>환경과 정책을 관리하고 검증 결과와 운영 상태를 확인하세요.</p>
         {message && !error && <p className={s.note} role="status">{message}</p>}
         <label className={s.field}>
           아이디
-          <input className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+          <input className="input" required autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
         </label>
         <label className={s.field}>
           비밀번호
-          <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input className="input" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error && <p className={s.error} role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={pending || !username.trim() || !password}>

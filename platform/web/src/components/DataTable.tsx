@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMatch } from "react-router-dom";
 import { Pagination, usePagination } from "./Pagination";
 import s from "./ui.module.css";
 
@@ -9,6 +10,7 @@ export type Column<T> = {
   /** 정렬 값. 없으면 이 열은 정렬하지 않는다. null은 항상 뒤로 간다. */
   sort?: (row: T) => string | number | boolean | null | undefined;
   hidden?: boolean;
+  numeric?: boolean;
 };
 
 type Props<T> = {
@@ -22,6 +24,7 @@ type Props<T> = {
   storageKey?: string;
   empty?: ReactNode;
   toolbar?: ReactNode;
+  rowDetail?: (row: T) => ReactNode;
 };
 
 function readHidden(key: string | undefined, fallback: string[]): string[] {
@@ -46,13 +49,16 @@ export function DataTable<T>({
   storageKey,
   empty,
   toolbar,
+  rowDetail,
 }: Props<T>) {
   const [sort, setSort] = useState(initialSort ?? null);
   const [hidden, setHidden] = useState<string[]>(() =>
     readHidden(storageKey, columns.filter((c) => c.hidden).map((c) => c.id)),
   );
   const [menu, setMenu] = useState(false);
+  const updateScreen = useMatch("/update/*");
   const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -102,9 +108,15 @@ export function DataTable<T>({
     <div className="stack" style={{ gap: 8, minWidth: 0 }}>
       <div className="row">
         <div className="grow row wrap">{toolbar}</div>
-        <div className={s.colMenu} ref={menuRef}>
-          <button className="btn btn-small" type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
-            열 {shown.length}/{columns.length}
+        <div className={s.colMenu} ref={menuRef} onKeyDown={(event) => {
+          if (event.key === "Escape" && menu) {
+            event.stopPropagation();
+            setMenu(false);
+            toggleRef.current?.focus();
+          }
+        }}>
+          <button ref={toggleRef} className="btn btn-small" type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
+            {updateScreen ? `열 ${shown.length}/${columns.length}` : "열 선택"}
           </button>
           {menu && (
             <div className={s.colMenuList} role="menu">
@@ -127,7 +139,7 @@ export function DataTable<T>({
           <thead>
             <tr>
               {shown.map((c) => (
-                <th key={c.id} aria-sort={sort?.id === c.id ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+                <th key={c.id} className={c.numeric ? s.num : undefined} aria-sort={sort?.id === c.id ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
                   {c.sort ? (
                     <button type="button" onClick={() => toggleSort(c)}>
                       {c.header}
@@ -148,18 +160,30 @@ export function DataTable<T>({
             ) : (
               visible.map((row) => {
                 const key = rowKey(row);
+                const detail = rowDetail?.(row);
                 return (
+                  <Fragment key={key}>
                   <tr
-                    key={key}
                     className={selectedKey === key ? s.selected : undefined}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    onClick={onRowClick ? (e) => {
+                      if (e.target instanceof Element && e.target.closest("a,button,input,select,textarea,summary")) return;
+                      onRowClick(row);
+                    } : undefined}
                     tabIndex={onRowClick ? 0 : undefined}
-                    onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(row) : undefined}
+                    onKeyDown={onRowClick ? (e) => {
+                      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                      e.preventDefault();
+                      onRowClick(row);
+                    } : undefined}
                   >
                     {shown.map((c) => (
-                      <td key={c.id}>{c.cell(row)}</td>
+                      <td key={c.id} className={c.numeric ? s.num : undefined}>{c.cell(row)}</td>
                     ))}
                   </tr>
+                    {detail != null && <tr data-row-detail="">
+                      <td colSpan={shown.length || 1}>{detail}</td>
+                    </tr>}
+                  </Fragment>
                 );
               })
             )}

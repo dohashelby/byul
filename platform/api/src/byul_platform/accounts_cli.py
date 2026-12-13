@@ -2,11 +2,11 @@
 
 Temporary passwords are written to a new 0600 file and never printed.
 Examples:
-  python -m byul_platform.accounts_cli list
-  python -m byul_platform.accounts_cli create --id op1 --role runtime_operator --password-file /root/op1.pw
-  python -m byul_platform.accounts_cli disable --id op1
-  python -m byul_platform.accounts_cli set-role --id op1 --role approver
-  python -m byul_platform.accounts_cli reset-password --id op1 --password-file /root/op1.pw
+  python -m byul_platform.accounts_cli --accounts-file "$BYUL_ACCOUNTS_FILE" list
+  python -m byul_platform.accounts_cli --accounts-file "$BYUL_ACCOUNTS_FILE" create --id op1 --role runtime_operator --password-file "$BYUL_PASSWORD_DIR/op1.pw"
+  python -m byul_platform.accounts_cli --accounts-file "$BYUL_ACCOUNTS_FILE" disable --id op1
+  python -m byul_platform.accounts_cli --accounts-file "$BYUL_ACCOUNTS_FILE" set-role --id op1 --role approver
+  python -m byul_platform.accounts_cli --accounts-file "$BYUL_ACCOUNTS_FILE" reset-password --id op1 --password-file "$BYUL_PASSWORD_DIR/op1.pw"
 """
 from __future__ import annotations
 

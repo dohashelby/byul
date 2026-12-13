@@ -25,6 +25,7 @@
     "comparisons"
   ],
   "properties": {
+    "update_verification": {"$ref": "policy.schema.json#/properties/update_verification"},
     "schema_version": {
       "const": "byul-runtime-status/0.2"
     },
@@ -650,6 +651,7 @@
               "never",
               "ok",
               "partial",
+              "degraded",
               "stale",
               "error"
             ]
@@ -699,6 +701,9 @@
               },
               {
                 "$ref": "#/$defs/native_receipt_detail"
+              },
+              {
+                "$ref": "#/$defs/engine_audit_health_detail"
               },
               {
                 "$ref": "#/$defs/feed_detail"
@@ -939,6 +944,37 @@
         "reason": {
           "type": "string"
         }
+      }
+    },
+    "engine_audit_health_detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "dropped_spans", "active_writers"],
+      "properties": {
+        "kind": { "const": "engine_audit_health" },
+        "dropped_spans": { "type": ["integer", "null"], "minimum": 0 },
+        "kv_prefix_omitted": { "type": "integer", "minimum": 0 },
+        "kv_resource_omitted": { "type": "integer", "minimum": 0 },
+        "kv_hook_errors": { "type": "integer", "minimum": 0 },
+        "kv_hook_install_errors": { "type": "integer", "minimum": 0 },
+        "sglang_hook_errors": { "type": "integer", "minimum": 0 },
+        "vllm_hook_errors": { "type": "integer", "minimum": 0 },
+        "active_writers": { "type": "integer", "minimum": 0 },
+        "audit_storage_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "rotation_profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["max_bytes", "backup_count"],
+            "properties": {
+              "max_bytes": { "type": "integer", "minimum": 1 },
+              "backup_count": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "unapproved_import_count": { "type": ["integer", "null"], "minimum": 0 },
+        "import_coverage_complete": { "type": ["boolean", "null"] }
       }
     },
     "native_receipt_detail": {
@@ -1414,6 +1450,7 @@
             "null"
           ]
         },
+        "current_bytes": { "type": ["integer", "null"], "minimum": 0 },
         "over_size_limit": {
           "type": "boolean"
         },
@@ -1507,6 +1544,14 @@
       "properties": {
         "kind": {
           "const": "metrics"
+        },
+        "kv_cache_usage_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "kv_cache_usage_unavailable": {
+          "enum": ["type_not_declared", "multiple_samples"]
         },
         "fields": {
           "type": "array",
@@ -1789,6 +1834,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "dependency_changes": {
+                "type": "array",
+                "items": {"type": "string"}
               }
             }
           }

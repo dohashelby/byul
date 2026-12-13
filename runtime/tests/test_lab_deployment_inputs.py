@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.lab_report import LabReportSource, REPORT_SCHEMA
 from serving_runtime.gateway.management_listener import ManagementListenerConfig
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
@@ -194,6 +195,22 @@ def test_gateway_readiness_waits_for_the_configured_listener_without_auth_creden
     assert probe["periodSeconds"] == probe["timeoutSeconds"] == probe["failureThreshold"] == 1
     assert "httpGet" not in probe and "tcpSocket" not in probe
     assert "livenessProbe" not in gateway
+
+
+def test_shipped_gateway_requires_inference_auth_from_mandatory_secret():
+    document = yaml.safe_load((ROOT / "deploy/gpu-lab/gateway.yaml").read_text())
+    pod = document["spec"]["template"]["spec"]
+    gateway = next(container for container in pod["containers"] if container["name"] == "gateway")
+    assert gateway["args"][0] == "serve"
+    assert "--policy-bundle" in gateway["args"]
+    assert "--require-client-auth" in gateway["args"]
+    assert "--auth-config" not in gateway["args"]
+    mount = next(mount for mount in gateway["volumeMounts"] if mount["name"] == "auth")
+    assert mount["readOnly"] is True
+    assert "subPath" not in mount
+    assert MVPConfig(require_client_auth=True).effective_auth_config_path == f'{mount["mountPath"]}/auth.json'
+    secret = next(volume["secret"] for volume in pod["volumes"] if volume["name"] == "auth")
+    assert secret == {"secretName": "serving-gateway-auth", "optional": False}
 
 
 def test_gateway_loopback_probe_fails_before_listen_and_succeeds_after_listen():

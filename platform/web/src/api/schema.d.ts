@@ -582,7 +582,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Policy
-         * @description 저장된 최신 DRAFT 판본을 내용 그대로 CONFIRMED 새 판본으로 남긴다. 승인 기록은 자기 신고다.
+         * @description 저장된 최신 DRAFT를 승인 세션 계정에 연결한 CONFIRMED 판본으로 남긴다.
          */
         post: operations["confirm_policy_api_policies__doc_id__confirm_post"];
         delete?: never;
@@ -843,11 +843,6 @@ export interface components {
             environment_id: string;
             /** Environment Revision */
             environment_revision: number;
-            /**
-             * Requested By Role
-             * @enum {string}
-             */
-            requested_by_role: "runtime_operator" | "policy_operator";
             /** Server Values Override */
             server_values_override?: {
                 [key: string]: unknown;
@@ -1321,6 +1316,9 @@ export interface components {
             status_error?: components["schemas"]["ErrorBody"] | null;
             /** Latest Verification */
             latest_verification: components["schemas"]["VerificationResult"] | null;
+            verification_error?: components["schemas"]["ErrorBody"] | null;
+            /** Update Verification Label */
+            update_verification_label?: string | null;
             /** Open Revalidation */
             open_revalidation: number | null;
             revalidation_error?: components["schemas"]["ErrorBody"] | null;
@@ -1380,8 +1378,11 @@ export interface components {
         PolicyConfirm: {
             /** Revision */
             revision: number;
-            /** Approved By */
-            approved_by: string;
+            /**
+             * Allow Unverified Update
+             * @default false
+             */
+            allow_unverified_update: boolean;
         };
         /** PolicyInputPreview */
         PolicyInputPreview: {
@@ -1591,6 +1592,12 @@ export interface components {
             unverified_by_reason: {
                 [key: string]: string[];
             };
+            /** Pass With Reasons */
+            pass_with_reasons: {
+                [key: string]: string[];
+            };
+            /** Violations Below High */
+            violations_below_high: string[];
         };
         /** ReportFinding */
         ReportFinding: {
@@ -1659,6 +1666,8 @@ export interface components {
             reasons: string[];
             /** Security Failure Tags */
             security_failure_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
+            /** Security Reason Tags */
+            security_reason_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
             /** Result Sha256 */
             result_sha256?: string | null;
             /** Execution Status */
@@ -1747,7 +1756,7 @@ export interface components {
             /** Security Verdict Version */
             security_verdict_version?: "binary-v1" | null;
             /** Verdict Version */
-            verdict_version: "binary-v2" | null;
+            verdict_version: ("binary-v2" | "binary-v3") | null;
         };
         /** RequestCounts */
         RequestCounts: {
@@ -1778,6 +1787,17 @@ export interface components {
             detail_invalid?: components["schemas"]["InvalidItem"] | null;
             /** Evidence */
             evidence?: components["schemas"]["EvidenceItem"][];
+            /**
+             * Detail Level
+             * @default summary
+             * @enum {string}
+             */
+            detail_level: "summary" | "evidence";
+            /**
+             * Can Export Evidence
+             * @default true
+             */
+            can_export_evidence: boolean;
             source: components["schemas"]["SourceInfo"];
         };
         /** RequestList */
@@ -1877,7 +1897,7 @@ export interface components {
              */
             code: "OK" | "DRY_RUN" | "STATE_CHANGED" | "VALIDATION_FAILED" | "HASH_MISMATCH" | "APPROVAL_REQUIRED" | "TARGET_MISMATCH" | "SAFETY_REJECTED" | "EXECUTION_FAILED" | "ROLLED_BACK" | "STATUS_UNKNOWN" | "LEASE_EXPIRED";
             /** Reason Code */
-            reason_code?: ("BUNDLE_ROLES_MISSING" | "BUNDLE_INVALID" | "CURRENT_LINK_INVALID" | "STATUS_UNREACHABLE" | "STATUS_MISMATCH") | null;
+            reason_code?: ("BUNDLE_ROLES_MISSING" | "BUNDLE_INVALID" | "CURRENT_LINK_INVALID" | "STATUS_UNREACHABLE" | "STATUS_MISMATCH" | "TETRAGON_OBSERVATION_ONLY") | null;
             /**
              * Started At
              * Format: date-time
@@ -2957,6 +2977,44 @@ export interface components {
                     revision?: string | null;
                     tokenizer_revision?: string | null;
                     enable_multimodal?: boolean | null;
+                    enable_lora?: boolean | null;
+                    lora_modules_configured?: boolean | null;
+                    lora_target_modules_configured?: boolean | null;
+                    enable_auto_tool_choice?: boolean | null;
+                    tool_call_parser_configured?: boolean | null;
+                    tool_parser_plugin_configured?: boolean | null;
+                    trust_request_chat_template?: boolean | null;
+                    language_model_only?: boolean | null;
+                    enable_mm_embeds?: boolean | null;
+                    allowed_local_media_path_configured?: boolean | null;
+                    allowed_media_domains_configured?: boolean | null;
+                    vllm_allow_runtime_lora_updating?: boolean | null;
+                    vllm_media_url_allow_redirects?: boolean | null;
+                    byul_audit_resource_usage?: boolean | null;
+                    byul_audit_lab_inject?: boolean | null;
+                    byul_engine_dependency_sha256?: string;
+                    byul_engine_dependency_inventory?: {
+                        installed_packages: components["schemas"]["Environment_dependency_packages"];
+                        loaded_packages: components["schemas"]["Environment_dependency_packages"];
+                        loaded_modules: string[];
+                    };
+                    byul_audit_lab_wheel_sha256?: string | null;
+                    byul_audit_plugin_sha256?: string | null;
+                    /** @enum {unknown} */
+                    vllm_plugins_mode?: "default" | "disabled" | "allowlisted" | null;
+                    vllm_plugins_allowlist?: string[] | null;
+                    /** @enum {unknown} */
+                    tool_server_mode?: "disabled" | "demo" | "configured" | null;
+                    vllm_max_n_sequences?: number | null;
+                    media_url_max_file_size_mb?: number | null;
+                    limit_mm_per_prompt?: {
+                        [key: string]: number | {
+                            count: number;
+                            num_frames?: number;
+                            width?: number;
+                            height?: number;
+                        };
+                    } | null;
                 };
                 engine_container?: string | null;
                 /** @enum {unknown} */
@@ -2977,6 +3035,10 @@ export interface components {
             /** @description 선택. 프레임워크 12개 환경 조건·환경 역할·확인 상태·구조화된 비사용 근거. 없거나 null이면 기존 소비자 동작과 같다. */
             framework_profile?: components["schemas"]["FrameworkInput_framework_profile"];
         } & unknown;
+        Environment_dependency_packages: {
+            name: string;
+            version: string;
+        }[];
         Environment_labels: {
             [key: string]: string;
         };
@@ -3155,6 +3217,22 @@ export interface components {
             environment_ref: components["schemas"]["Common_doc_ref"] | null;
             validity: components["schemas"]["Common_validity"];
             approval: components["schemas"]["Common_approval"] | null;
+            update_verification?: {
+                /** @enum {unknown} */
+                state: "report_found" | "unverified_allowed";
+                engine: {
+                    name: string | null;
+                    version: string | null;
+                    image_digest: string | null;
+                };
+                report_ref: null | {
+                    /** @constant */
+                    kind: "RPT";
+                    id: components["schemas"]["Common_local_id"];
+                    revision: number;
+                    sha256: components["schemas"]["Common_sha256"];
+                };
+            };
             /** @description serving-guard POL 고유 필드와 같다(SPEC §4.2). */
             verification: {
                 pack: {
@@ -3428,6 +3506,50 @@ export interface components {
                     input_tokens: number | null;
                     limit: number | null;
                 };
+                /** @description agent 프로필에서 허용된 도구 정의 요약(이름·개수·크기·tool_choice 모드만, 설명·파라미터 본문 제외). */
+                tools?: {
+                    names: string[];
+                    count: number;
+                    definition_bytes: number;
+                    /** @enum {unknown} */
+                    tool_choice: "none" | "named" | "required" | "auto" | null;
+                } | null;
+                /** @description 요청 messages 중 role=tool 메시지 개수와 각 본문 크기·HMAC-SHA256(본문 제외, 키 없으면 해시 생략 및 digest_status 표시). */
+                tool_messages?: {
+                    count: number;
+                    /** @enum {unknown} */
+                    digest_status?: "hmac_sha256" | "key_missing" | "key_too_short" | "key_invalid";
+                    items: {
+                        bytes: number;
+                        hmac_sha256?: string;
+                        sha256?: string;
+                    }[];
+                } | null;
+                /** @description 입력 메시지 내 도구 호출 표식 포함 여부(파서별 설정 표식 기준, 표시만 하고 거부하지 않음). */
+                tool_call_markers?: {
+                    detected: boolean;
+                    parser: string | null;
+                    matched_markers: string[];
+                } | null;
+                /** @description agent 프로필에서 허용된 json_schema 요약(정규화 SHA-256·크기·깊이·속성 수·모드만, 스키마 본문 제외). */
+                structured_output?: {
+                    sha256: string | null;
+                    bytes: number;
+                    depth: number;
+                    properties: number;
+                    /** @enum {unknown} */
+                    mode: "limits" | "registered";
+                } | null;
+                /** @description 엔진 scheduling_policy=priority 기준선에서 Gateway가 계산해 주입한 요청 우선순위 요약. */
+                priority?: {
+                    value: number;
+                    /** @enum {unknown} */
+                    service_class: "interactive" | "standard" | "batch";
+                    class_base: number;
+                    usage_penalty: number;
+                    aging_bonus: number;
+                    waited_ms: number;
+                } | null;
             };
             auth: {
                 state: string | null;
@@ -3445,6 +3567,95 @@ export interface components {
                 backend_receipt: string | null;
                 response: string | null;
                 error_code: string | null;
+                /** @description 직접 연결한 엔진 Pod에서 HTTP 응답을 확인한 전달 기록. */
+                backend_pod?: {
+                    /** @constant */
+                    source: "direct_pod";
+                    namespace: string;
+                    pod_name: string;
+                    pod_uid: string;
+                    node: string;
+                };
+                /** @description 엔진 응답에서 관측된 tool_calls 함수 이름·허용 목록 외 호출 표시·호출별 인자 크기 및 HMAC-SHA256(인자 본문 제외). */
+                response_tool_calls?: {
+                    names: string[];
+                    unallowed_names: string[];
+                    unallowed_detected: boolean;
+                    /** @enum {unknown} */
+                    digest_status?: "hmac_sha256" | "key_missing" | "key_too_short" | "key_invalid";
+                    truncated?: boolean;
+                    calls?: {
+                        name: string;
+                        arguments_bytes: number;
+                        arguments_hmac_sha256?: string;
+                        arguments_sha256?: string;
+                    }[];
+                } | null;
+            };
+            termination_observation?: {
+                gateway_outcome: string | null;
+                /** @enum {unknown} */
+                client_disconnect: "observed" | "not_observed" | "unknown";
+                /** @enum {unknown} */
+                engine_termination: "verified" | "unconfirmed";
+                /** @enum {unknown} */
+                worker_gpu_release: "verified" | "unconfirmed";
+                /** @enum {unknown} */
+                evidence_kind: "source_qualified_native_history" | "source_qualified_native_checkpoint" | null;
+                projection_sha256: string | null;
+            };
+            /** @description 같은 Pod UID·노드 및 측정한 시각 범위와 일치한 사건 후보. */
+            tetragon_attribution?: {
+                /** @enum {unknown} */
+                state: "candidate" | "unknown";
+                /** @enum {unknown} */
+                gateway_window: "read" | "incomplete" | "unavailable";
+                /** @enum {unknown} */
+                observation_window: "read" | "incomplete" | "unavailable";
+                truncated: boolean;
+                reasons?: string[];
+                coverage?: {
+                    gateway: components["schemas"]["RuntimeRequestDetail_attribution_coverage"];
+                    observation: components["schemas"]["RuntimeRequestDetail_attribution_coverage"];
+                };
+                entries: {
+                    event_id: string;
+                    /** Format: date-time */
+                    observed_at: string;
+                    /** @constant */
+                    actor_state: "confirmed";
+                    /** @constant */
+                    request_state: "candidate";
+                    /** @constant */
+                    basis: "same_pod_node_and_gateway_interval";
+                    candidate_count: number;
+                    /** @constant */
+                    reason?: "time_overlap";
+                    counts?: components["schemas"]["RuntimeRequestDetail_attribution_counts"];
+                    clock: {
+                        /** @constant */
+                        state: "bounded";
+                        evidence_sha256: string;
+                        /** Format: date-time */
+                        gateway_earliest_at: string;
+                        /** Format: date-time */
+                        gateway_latest_at: string;
+                        gateway_observation_session_id: string;
+                    };
+                    /** @description 단독 진행 판정. sole_in_flight는 같은 Pod·세션에서 그 시각에 진행 중이던 요청이 이 요청뿐이라는 배제 판정이며 인과 확정이 아니다. */
+                    exclusivity?: {
+                        /** @enum {unknown} */
+                        state: "sole_in_flight" | "not_sole" | "unknown";
+                        reasons: string[];
+                        caveats?: string[];
+                    };
+                    partial_overlap_count?: number;
+                    /** @enum {unknown} */
+                    clock_derivation?: "direct" | "intersection" | "bridged";
+                    attribution_evidence?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_evidence"];
+                    /** @constant */
+                    clock_late_bound?: true;
+                }[];
             };
             stream: boolean | null;
             http_start_status: number | null;
@@ -3489,11 +3700,111 @@ export interface components {
                 engine_receipts: Record<string, never>[];
             };
         };
+        RuntimeRequestDetail_plugin_attribution_evidence: {
+            /** @enum {unknown} */
+            tier: "plugin_matched" | "plugin_candidates" | "time_window_only" | "insufficient_coverage";
+            /** @enum {unknown} */
+            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record";
+            plugin_match: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"] | null;
+            plugin_matches: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"][];
+            coverage?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_coverage"];
+        };
+        /** @description Runtime audit-window and relay coverage metadata. */
+        RuntimeRequestDetail_plugin_attribution_coverage: {
+            /** @constant */
+            state?: "degraded";
+            bytes_read?: number;
+            page_bytes?: number;
+            max_read_bytes?: number;
+            byte_limit_hit?: boolean;
+            truncated?: boolean;
+            corrupt_lines?: number;
+            stop_at_lower_bound?: boolean;
+            nonmonotonic_timestamps?: boolean;
+            read_errors?: number;
+            files_read?: number;
+            oldest_record_wall?: components["schemas"]["Common_nullable_timestamp"];
+            record_count?: number;
+            rows_read?: number;
+            max_read_rows?: number;
+            row_limit_hit?: boolean;
+            read_pages?: number;
+            truncation_reasons?: ("audit_byte_limit" | "audit_row_limit")[];
+            /** @enum {unknown} */
+            relay_gap_status?: "absent" | "present" | "read_error";
+            relay_gap_overlap?: boolean;
+            relay_gap_global?: boolean;
+            relay_gap_pids?: number[];
+            relay_gaps?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_relay_gap"][];
+            relay_gap_corrupt_lines?: number;
+            dropped_span_reports?: number;
+            observation_window_incomplete?: boolean;
+            gateway_window_incomplete?: boolean;
+        };
+        RuntimeRequestDetail_plugin_attribution_relay_gap: {
+            gap_id: string;
+            stream: string | null;
+            cause: string | null;
+            /** @enum {unknown} */
+            scope: "all" | "pid";
+            pid: number | null;
+            /** Format: date-time */
+            opened_at?: string;
+            closed_at?: components["schemas"]["Common_nullable_timestamp"];
+        };
+        RuntimeRequestDetail_plugin_attribution_match: {
+            request_id: string;
+            upstream_request_id: string | null;
+            /** @enum {unknown} */
+            source: "sys_audit" | "sync_stage_slot";
+            audit_event?: string | null;
+            stage?: string | null;
+            /** @constant */
+            slot_state?: "entered";
+            pid?: number | null;
+            tid?: number | null;
+            wall?: components["schemas"]["Common_nullable_timestamp"];
+            entered_wall?: components["schemas"]["Common_nullable_timestamp"];
+            plugin_sha256?: string | null;
+        };
+        RuntimeRequestDetail_attribution_counts: {
+            gateway_interval_count: number;
+            same_pod_node_count: number;
+            same_session_count: number;
+            time_overlap_count: number;
+            limited_to_read_window: boolean;
+        };
+        RuntimeRequestDetail_attribution_coverage: {
+            /** @enum {unknown} */
+            state: "incomplete" | "unavailable";
+            read: {
+                /** @enum {unknown} */
+                file_state?: "read" | "missing";
+                file_bytes?: number | null;
+                read_start_offset?: number | null;
+                read_end_offset?: number | null;
+                byte_limit_hit?: boolean;
+                record_limit_hit?: boolean;
+                incomplete_final_line?: boolean;
+                corrupt_record_count?: number;
+                retained_record_count?: number;
+            } | null;
+            retained_time_range: {
+                earliest_at: components["schemas"]["Common_nullable_timestamp"];
+                latest_at: components["schemas"]["Common_nullable_timestamp"];
+            };
+            /** @enum {unknown} */
+            journal_order: "nondecreasing" | "nonmonotonic" | "unknown";
+            /** @constant */
+            continuity: "unverified";
+            reasons: string[];
+        };
         /**
          * 런타임 상태 스냅샷 (runtime → platform)
          * @description runtime 조회 API(/api/status·/api/policy·/api/collectors·/api/target·/api/summary·/api/revalidation·/api/observations)를 읽은 시점의 합성값. 적용 설정은 동작 성공이 아니고, 미확인을 정상으로 바꾸지 않는다. 0.2부터 runtime 자체 대시보드(2026-10-25 삭제)가 보여주던 항목을 모두 담는다. 비밀값(토큰·자격정보 내용)은 없다.
          */
         RuntimeStatus: {
+            update_verification?: components["schemas"]["Policy"];
             /** @constant */
             schema_version: "byul-runtime-status/0.2";
             generated_at: components["schemas"]["Common_timestamp"];
@@ -3621,7 +3932,7 @@ export interface components {
             collectors: {
                 source: string;
                 /** @enum {unknown} */
-                state: "disconnected" | "never" | "ok" | "partial" | "stale" | "error";
+                state: "disconnected" | "never" | "ok" | "partial" | "degraded" | "stale" | "error";
                 last_success_at: components["schemas"]["Common_nullable_timestamp"];
                 last_attempt_at: components["schemas"]["Common_nullable_timestamp"];
                 last_error: string | null;
@@ -3630,7 +3941,7 @@ export interface components {
                 data_origin: components["schemas"]["Common_data_origin"] | null;
                 origin_detail: components["schemas"]["Common_origin_detail"];
                 /** @description 수집원별 요약. 해당 없는 수집원은 null. */
-                detail: null | components["schemas"]["RuntimeStatus_native_receipt_detail"] | components["schemas"]["RuntimeStatus_feed_detail"] | components["schemas"]["RuntimeStatus_retention_detail"] | components["schemas"]["RuntimeStatus_metrics_detail"] | components["schemas"]["RuntimeStatus_asset_detail"] | components["schemas"]["RuntimeStatus_cilium_detail"];
+                detail: null | components["schemas"]["RuntimeStatus_native_receipt_detail"] | components["schemas"]["RuntimeStatus_engine_audit_health_detail"] | components["schemas"]["RuntimeStatus_feed_detail"] | components["schemas"]["RuntimeStatus_retention_detail"] | components["schemas"]["RuntimeStatus_metrics_detail"] | components["schemas"]["RuntimeStatus_asset_detail"] | components["schemas"]["RuntimeStatus_cilium_detail"];
             }[];
             store: {
                 /** @enum {unknown} */
@@ -3688,6 +3999,25 @@ export interface components {
             source: string;
             line: number | null;
             reason: string;
+        };
+        RuntimeStatus_engine_audit_health_detail: {
+            /** @constant */
+            kind: "engine_audit_health";
+            dropped_spans: number | null;
+            kv_prefix_omitted?: number;
+            kv_resource_omitted?: number;
+            kv_hook_errors?: number;
+            kv_hook_install_errors?: number;
+            sglang_hook_errors?: number;
+            vllm_hook_errors?: number;
+            active_writers: number;
+            audit_storage_bytes?: number | null;
+            rotation_profiles?: {
+                max_bytes: number;
+                backup_count: number;
+            }[];
+            unapproved_import_count?: number | null;
+            import_coverage_complete?: boolean | null;
         };
         /** @description Native observer의 reader liveness와 source recorder 상태를 분리한다. 봉인 자료는 과거 요청 근거이며 향후 감시 가능성을 뜻하지 않는다. */
         RuntimeStatus_native_receipt_detail: {
@@ -3794,6 +4124,7 @@ export interface components {
             max_age_days: number | null;
             max_bytes: number | null;
             total_bytes: number | null;
+            current_bytes?: number | null;
             over_size_limit: boolean;
             removable_lines: number;
             holds_state: string | null;
@@ -3814,6 +4145,9 @@ export interface components {
         RuntimeStatus_metrics_detail: {
             /** @constant */
             kind: "metrics";
+            kv_cache_usage_percent?: number;
+            /** @enum {unknown} */
+            kv_cache_usage_unavailable?: "type_not_declared" | "multiple_samples";
             fields: {
                 name: string;
                 state: string;
@@ -3867,6 +4201,7 @@ export interface components {
                 state: string;
                 observed_at: string | null;
                 note: string | null;
+                dependency_changes?: string[];
             }[];
             notes: string[];
         };
@@ -3882,6 +4217,11 @@ export interface components {
              * @constant
              */
             security_verdict_version?: "binary-v1";
+            /**
+             * @description 선택. 원본 RPT의 guard 판정 판본(RPT.verdict_version). 없으면 이전 판정(보안·기능·성능 축, UNKNOWN 가능)이다. binary-v2: 보안 판정 하나, PASS/FAIL만, FAIL은 사유 태그로 위반 확인과 PASS 미입증을 가른다. binary-v3: 영향도 HIGH 점검의 위반 확인만 FAIL이고 나머지는 모두 PASS이며 PASS에도 사유 태그(sides.<side>.security_reason_tags)를 남긴다. 둘 다 기능·성능 축은 null이고 functional_comparison도 null이다. security_verdict_version은 binary-v1 그대로다.
+             * @enum {unknown}
+             */
+            verdict_version?: "binary-v2" | "binary-v3";
             report_ref: components["schemas"]["Common_object_ref"];
             /** @enum {unknown} */
             mode: "audit" | "update";
@@ -3952,10 +4292,12 @@ export interface components {
                         verification_level: components["schemas"]["Common_data_origin"] | null;
                         /** @description 선택. 이 쪽(baseline·candidate·single)에만 있는 공백. 예: 기준 판본은 지원되고 후보 판본만 ENGINE_VERSION_UNSUPPORTED. 점검 행의 gaps는 모든 쪽의 합이다. */
                         gaps?: components["schemas"]["VerificationResult_gap"][];
-                        /** @description 선택. 이 쪽의 보안·기능·성능 중 FAIL·UNKNOWN 축이 있을 때 판정(RES)이 남긴 이유 원문. PASS·NOT_APPLICABLE 축의 이유는 뺀다. 없으면 생략한다. */
+                        /** @description 선택. 판정(RES)이 남긴 이 쪽의 이유 원문. 이전 판정·binary-v2: FAIL·UNKNOWN 축이 있을 때만 담고 PASS·NOT_APPLICABLE 축의 이유는 뺀다. binary-v3: 보안 FAIL과 사유 태그가 있는 보안 PASS(security_reason_tags가 있는 쪽)의 이유를 담는다. 사유 없는 PASS의 이유는 뺀다. 없으면 생략한다. */
                         reasons?: string[];
-                        /** @description 선택. 원본 RPT가 기록한 이 쪽의 보안 미충족 사유 코드. */
+                        /** @description 선택. 원본 RPT가 기록한 이 쪽의 보안 FAIL 사유 코드. binary-v2: CONFIRMED_VIOLATION이 있으면 위반 확인, 없으면 PASS 미입증. binary-v3: FAIL에만 있고 항상 CONFIRMED_VIOLATION을 포함한다(영향도 HIGH 위반 확인). binary-v3 PASS의 사유는 security_reason_tags에 있다. */
                         security_failure_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
+                        /** @description 선택. binary-v3 원본 RPT가 기록한 이 쪽의 판정 사유 코드(RPT SideResult.security_reason_tags). PASS·FAIL 모두에 붙는다. FAIL이면 security_failure_tags와 같고(항상 CONFIRMED_VIOLATION 포함), PASS이면 위반 미관측의 사유(증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패) 또는 영향도 HIGH 아래 점검의 위반 확인(CONFIRMED_VIOLATION)이다. 비어 있으면 생략하며, 생략된 binary-v3 PASS는 사유 없이 검증된 PASS다. 이전 판정 판본 문서에는 없다. */
+                        security_reason_tags?: ("CONFIRMED_VIOLATION" | "CONDITIONS_UNMET" | "INSUFFICIENT_EVIDENCE" | "NOT_RUN" | "ABORTED" | "NO_PASS_RULE")[];
                     };
                 };
                 comparison: components["schemas"]["VerificationResult_comparison"] | null;
@@ -4010,7 +4352,7 @@ export interface components {
         VerificationResult_gap: "NO_EXECUTOR" | "NO_POLICY_VALUE" | "NO_FIXTURE" | "NO_ENV_FACT" | "ADAPTER_UNSUPPORTED" | "ENGINE_VERSION_UNSUPPORTED";
         VerificationResult_axis_summary: {
             security: components["schemas"]["Common_verdict"];
-            /** @description 점검 목록 완결 여부. 거짓이면 집계 PASS가 될 수 없다(SPEC INV-13). RPT에 없으면 null. */
+            /** @description 점검 목록 완결 여부(SPEC INV-13). 집계에 주는 의미는 판정 판본에 따른다. 이전 판정: 거짓이면 집계 PASS가 될 수 없다. binary-v2: 거짓이면 집계는 FAIL(PASS 미입증)이다. binary-v3: 위반 확인 FAIL이 없으면 거짓이어도 집계는 PASS이고, 목록 미완결은 이 값(false)과 limitations로만 보인다. RPT에 없으면 null. */
             inventory_complete: boolean | null;
         };
         /** @description inputs_manifest 항목. object_ref와 같되 팩(PACK)도 담는다. */
@@ -4041,6 +4383,86 @@ export interface components {
             data_origin: components["schemas"]["Common_data_origin"];
             /** @description 이 증거를 쓴 객체·사건. guard EVD 참조나 runtime event_id. */
             refs?: string[];
+        };
+        /**
+         * Policy draft input
+         * @description 통합 플랫폼에서 입력하는 정책 하나. verification은 update의 POL 객체로, runtime은 정책 번들(policy-bundle)로 변환해 쓴다. 한 문서가 두 프로젝트의 정책을 함께 가져야 '이 정책으로 시험했고 이 정책으로 차단했다'를 같은 policy_ref로 이을 수 있다.
+         */
+        PolicyDraft: {
+            /** @constant */
+            schema_version: "byul-policy/0.1";
+            policy_id: components["schemas"]["Common_local_id"];
+            policy_version: string;
+            created_at: components["schemas"]["Common_timestamp"];
+            data_origin: components["schemas"]["Common_data_origin"];
+            /** @enum {unknown} */
+            status: "DRAFT" | "CONFIRMED";
+            target_ref: components["schemas"]["Common_local_id"];
+            /** @description 이 정책을 정할 때 기준으로 삼은 환경 판본. */
+            environment_ref: components["schemas"]["Common_doc_ref"] | null;
+            validity: components["schemas"]["Common_validity"];
+            update_verification?: {
+                /** @enum {unknown} */
+                state: "report_found" | "unverified_allowed";
+                engine: {
+                    name: string | null;
+                    version: string | null;
+                    image_digest: string | null;
+                };
+                report_ref: null | {
+                    /** @constant */
+                    kind: "RPT";
+                    id: components["schemas"]["Common_local_id"];
+                    revision: number;
+                    sha256: components["schemas"]["Common_sha256"];
+                };
+            };
+            /** @description serving-guard POL 고유 필드와 같다(SPEC §4.2). */
+            verification: {
+                pack: {
+                    id: string;
+                    revision: number;
+                };
+                /** @description 점검별 정책 값. 키는 check_id, 값은 그 점검 CheckDef.policy_params를 채운다. */
+                values: {
+                    [key: string]: Record<string, never>;
+                };
+                scope: {
+                    include: string[];
+                    exclude: string[];
+                };
+                /** @description 판정을 바꾸지 않는다. 보고서에 '예외 승인됨'을 따로 표시할 뿐이다. */
+                exceptions: {
+                    check_id: components["schemas"]["Common_check_id"];
+                    reason: string;
+                    approved_by: string | null;
+                    approved_at: components["schemas"]["Common_nullable_timestamp"];
+                    expires_at: components["schemas"]["Common_nullable_timestamp"];
+                }[];
+            };
+            runtime: {
+                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                gateway: {
+                    allowed_models: string[];
+                    output_default_tokens: number;
+                    output_max_tokens: number;
+                    max_body_bytes: number;
+                    max_context_tokens?: number | null;
+                    profile?: string;
+                    max_n?: number;
+                    extra_fields?: Record<string, never>;
+                };
+                /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
+                enforcement: null | {
+                    /** @enum {unknown} */
+                    intent_schema: "runtime-enforcement-intent/1.0" | "runtime-enforcement-intent/1.1";
+                    intent: Record<string, never>;
+                };
+                /** @description runtime-exec-exceptions/1.0의 exceptions 배열 항목을 그대로 담는다. */
+                exec_exceptions: Record<string, never>[];
+            };
+            /** @description 선택. 프레임워크 36개 보호 요구별 승인 기준값(유지·변경·확인 요청, 수치의 단위·범위·상태)과 승인 조건. 없거나 null이면 기존 소비자 동작과 같다. */
+            framework_values?: components["schemas"]["FrameworkInput_framework_values"];
         };
     };
     responses: never;
@@ -4073,7 +4495,9 @@ export interface operations {
     };
     overview_api_overview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                environment_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4087,6 +4511,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4860,9 +5293,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["PolicyDraft"];
             };
         };
         responses: {
@@ -4874,6 +5305,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PolicySaved"];
                 };
+            };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unprocessable Entity */
             422: {
@@ -5007,6 +5445,20 @@ export interface operations {
                     "application/json": components["schemas"]["PolicySaved"];
                 };
             };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Role forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -5018,6 +5470,15 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveRejected"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5051,6 +5512,20 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Session-owned identity supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Role forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

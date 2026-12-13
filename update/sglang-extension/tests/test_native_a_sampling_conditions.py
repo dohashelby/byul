@@ -31,6 +31,14 @@ def declared(tmp_path,version='0.5.23',*,expose_min=True):
     raw=canonical_json(doc)
     plan=SglangReuseASamplingPlan(base.scope,base.values,model_alias='owned-model',policy_original=raw,
         installed_gateway_files=source_files(),include_count_and_combination=True)
+    if expose_min:
+        # Synthetic reducer input only. V3 exposes seed/stop even when the
+        # policy omits them. Keep that real negative case separate below.
+        assert set(plan.probe['exposed_extra_fields']) == {'temperature','top_p','min_tokens','seed','stop'}
+        plan.probe = {**plan.probe, 'exposed_extra_fields': sorted(doc['extra_fields']),
+                      'source_bytes_matched': False, 'schema': 'EXAMPLE-selected-only-reducer'}
+        del plan.probe['probe_sha256']
+        plan.probe['probe_sha256'] = sha256_hex(canonical_json(plan.probe))
     expected={**expected,'runtime_policy_sha256':sha256_hex(raw)}
     review=plan.public();review.update(trials=[],collection_error=None,normal_source_consumption={},health={})
     review['collection']=dict(attempted=True,collected_cases=list(plan.cases),errors={},native_capture_reviewed=True,

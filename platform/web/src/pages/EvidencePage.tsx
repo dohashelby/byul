@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useEvidence } from "../api/hooks";
 import { OriginBadge } from "../components/Badges";
+import { DetailPanel, KeyValue } from "../components/DetailPanel";
+import { JsonView } from "../components/JsonView";
+import { Ranking, counts } from "../components/Insights";
 import { DataTable } from "../components/DataTable";
-import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
+import { InvalidRows, PageHead, Query, SearchField, StateView } from "../components/Misc";
 import { Short, Time, Value } from "../components/Value";
 import { carry } from "../lib/url";
 
@@ -12,14 +16,36 @@ export function EvidencePage() {
   const evidenceId = params.get("evidence_id");
   const sha256 = params.get("sha256");
   const ref = params.get("ref");
+  const [search, setSearch] = useState("");
+  const keyword = search.trim().toLowerCase();
+  const matches = (q.data?.items ?? []).filter(({ item, producer }) =>
+    (!evidenceId || item.evidence_id === evidenceId) && (!sha256 || item.sha256 === sha256) && (!ref || item.refs?.includes(ref))
+    && (!keyword || [item.evidence_id, item.source, producer, item.collector.name, item.sha256].some((value) => value?.toLowerCase().includes(keyword))),
+  );
+  const [source, setSource] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const keyOf = (e: typeof matches[number]) => JSON.stringify([e.index_path, e.item.evidence_id, e.item.sha256]);
+  const rows = matches.filter(e => !source || e.item.source === source);
+  const current = q.data?.items.find(e => keyOf(e) === selected);
   return (
     <div className="page">
       <PageHead title="증거 목록" />
       <Query q={q}>
         {(data) => (
           <>
-            {(evidenceId || ref) && <p className="small muted">증거 참조 {evidenceId ?? ref}{sha256 ? ` · SHA-256 ${sha256}` : ""} · <Link to="/evidence">전체 보기</Link></p>}
+            {(evidenceId || sha256 || ref) && <p className="small muted">증거 참조 {evidenceId ?? ref}{sha256 ? ` · SHA-256 ${sha256}` : ""} · <Link to="/evidence" onClick={() => { setSearch(""); setSource(""); }}>전체 보기</Link></p>}
+            {!!matches.length && <section className="card card-pad stack">
+              <div className="row wrap"><h3 className="grow">출처별 증거 <span className="small muted">{matches.length}건</span></h3>
+                <span className="small muted">목록에 등록된 자료 기준</span>
+              </div>
+              <Ranking data={counts(matches,e => e.item.source).map(([label,value]) => ({label,value,active:label === source,select:() => setSource(source === label ? "" : label)}))} />
+            </section>}
             <DataTable
+              toolbar={<>
+                <SearchField label="증거 검색" placeholder="증거 ID, 출처, 수집기 또는 해시 검색" value={search} onChange={setSearch} />
+                {source && <button type="button" className="btn btn-small" onClick={() => setSource("")}>{source} 해제 ×</button>}
+                <span className="small muted" role="status">{rows.length}건</span>
+              </>}
               columns={[
                 { id: "collected_at", header: "수집 시각", cell: (e) => <Time iso={e.item.collected_at} />, sort: (e) => e.item.collected_at },
                 { id: "evidence_id", header: "증거 ID", cell: (e) => <span className="mono">{e.item.evidence_id}</span>, sort: (e) => e.item.evidence_id },
@@ -27,7 +53,7 @@ export function EvidencePage() {
                 { id: "source", header: "출처", cell: (e) => e.item.source, sort: (e) => e.item.source },
                 { id: "path", header: "경로", cell: (e) => <span className="mono">{e.item.path}</span> },
                 { id: "media", header: "형식", cell: (e) => e.item.media_type },
-                { id: "bytes", header: "크기(B)", cell: (e) => e.item.bytes, sort: (e) => e.item.bytes },
+                { id: "bytes", header: "크기(B)", numeric: true, cell: (e) => e.item.bytes, sort: (e) => e.item.bytes },
                 { id: "sha", header: "SHA-256", cell: (e) => <Short value={e.item.sha256} /> },
                 { id: "collector", header: "수집기", cell: (e) => <span className="mono">{`${e.item.collector.name} ${e.item.collector.version ?? "–"}`}</span> },
                 {
@@ -67,12 +93,24 @@ export function EvidencePage() {
                 { id: "origin", header: "자료 등급", cell: (e) => <OriginBadge origin={e.item.data_origin} /> },
                 { id: "index", header: "목록 파일", cell: (e) => <Value v={e.index_path} mono />, hidden: true },
               ]}
-              rows={data.items.filter((e) => (!evidenceId || e.item.evidence_id === evidenceId) && (!sha256 || e.item.sha256 === sha256) && (!ref || e.item.refs?.includes(ref)))}
-              rowKey={(e) => `${e.index_path}:${e.item.evidence_id}`}
+              rows={rows}
+              rowKey={keyOf} selectedKey={selected} onRowClick={e => setSelected(keyOf(e))}
               initialSort={{ id: "collected_at", dir: "desc" }}
               storageKey="evidence"
-              empty={<StateView kind="empty" detail="증거 목록이 비어 있습니다." />}
+              empty={<StateView kind="empty" detail={keyword ? "검색 결과가 없습니다. 다른 ID나 출처를 입력하세요." : "증거 목록이 비어 있습니다."} />}
             />
+            {current && <DetailPanel title="증거 상세" subtitle={current.item.evidence_id} onClose={() => setSelected(null)}
+              tabs={[
+                {id:"about",label:"수집 정보",content:<KeyValue items={[
+                  ["출처", current.item.source], ["생산", current.producer], ["수집기", current.item.collector.name],
+                  ["수집 시각", <Time iso={current.item.collected_at} />], ["형식",current.item.media_type],
+                  ["SHA-256",<span className="mono">{current.item.sha256}</span>],["경로", <span className="mono">{current.item.path}</span>],
+                  ["참조", current.item.refs?.length ? <div className="stack">{current.item.refs.map(ref => ref.startsWith("req:")
+                    ? <Link key={ref} to={"/runtime/requests" + carry(params,{sel:ref.slice(4)})}>{ref}</Link>
+                    : <span key={ref} className="mono">{ref}</span>)}</div> : "기록 없음"],
+                ]} />},
+                {id:"raw",label:"원본 메타데이터",content:<JsonView value={current} />},
+              ]} />}
             <InvalidRows items={data.invalid} what="증거 목록 항목" />
             <p className="small muted">해시는 내용 일치 확인용이며 저장 관리자까지 포함한 변조 방지가 아닙니다.</p>
           </>

@@ -1,0 +1,22 @@
+# Control-node copies the Gateway reads in the complete path, read-only. The
+# management-access folder has the same path and name as the engine-node original
+# the minimum path removed; here it holds the relay's copy. The GPU snapshot lives
+# under the observation mount the Gateway already has. The model folder is not
+# mounted: the asset check runs on the engine node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          volumeMounts:
+            - {name: management-access, mountPath: /srv/serving/runtime/management-access, readOnly: true}
+            - {name: asset-report, mountPath: /srv/serving/runtime/asset-report, readOnly: true}
+      volumes:
+        - name: management-access
+          hostPath: {path: /srv/serving/runtime/management-access, type: Directory}
+        - name: asset-report
+          hostPath: {path: /srv/serving/runtime/asset-report, type: Directory}

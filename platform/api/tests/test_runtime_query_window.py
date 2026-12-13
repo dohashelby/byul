@@ -32,18 +32,28 @@ def test_detail_and_evidence_invalidate_only_affected_uuid():
 
 
 def test_routes_report_one_limited_query_with_runtime_source_still_available(tmp_path):
-    client=RuntimeClient('http://runtime.test',None,transport=httpx.MockTransport(transport));source=LiveRuntimeSource(client,'http://runtime.test')
-    app=create_app(Settings(runtime_base_url='http://runtime.test',platform_data_dir=tmp_path/'data',web_dist=tmp_path/'no-web'))
-    app.state.byul.runtime=source
+    from test_auth import login
+
+    client = RuntimeClient("http://runtime.test", "fixture-viewer", transport=httpx.MockTransport(transport))
+    exporter = RuntimeClient("http://runtime.test", "fixture-exporter", transport=httpx.MockTransport(transport))
+    source = LiveRuntimeSource(client, "http://runtime.test", evidence_client=exporter, protect_evidence_export=True)
+    app = create_app(Settings(platform_data_dir=tmp_path/"data", web_dist=tmp_path/"no-web",
+                              runtime_base_url="http://runtime.test", login_enabled=True,
+                              runtime_viewer_token="fixture-viewer", runtime_evidence_export_token="fixture-exporter"))
+    app.state.byul.runtime = source
     try:
         with TestClient(app) as api:
-            for suffix in ('','/evidence'):
-                response=api.get(f'/api/runtime/requests/{A}'+suffix)
-                assert response.status_code==503
-                detail=response.json()['detail']
-                assert detail['code']=='REQUEST_WINDOW_INCOMPLETE' and detail['source_available'] is True
-                assert detail['request_id']==A and 'untrusted backend detail' not in response.text
-    finally:client.close()
+            accounts = app.state.auth.accounts
+            login(api, "window-exporter", accounts.create("window-exporter", "evidence_exporter"))
+            for suffix in ("", "/evidence"):
+                response = api.get(f"/api/runtime/requests/{A}"+suffix)
+                assert response.status_code == 503
+                detail = response.json()["detail"]
+                assert detail["code"] == "REQUEST_WINDOW_INCOMPLETE" and detail["source_available"] is True
+                assert detail["request_id"] == A and "untrusted backend detail" not in response.text
+    finally:
+        client.close()
+        exporter.close()
 
 
 def test_one_incomplete_detail_does_not_abort_current_request_list_or_other_cached_uuid():

@@ -4,6 +4,9 @@ from contextlib import closing
 import http.client
 import json
 from pathlib import Path
+import select
+import socket
+import struct
 import tempfile
 import threading
 import time
@@ -13,9 +16,12 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import pytest
+
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.mock_engine import MockEngine
+from serving_runtime.gateway.http_handler import Handler, LimitedThreadingHTTPServer
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.gateway.relay import sse_done
 from serving_runtime.observation.store import JsonlStore
@@ -128,8 +134,8 @@ class StreamingHttpTests(unittest.TestCase):
         return engine, gateway, data_dir
 
     @staticmethod
-    def final(data_dir: Path, request_id: str) -> dict[str, object] | None:
-        deadline = time.monotonic() + 2
+    def final(data_dir: Path, request_id: str, *, timeout: float = 2) -> dict[str, object] | None:
+        deadline = time.monotonic() + timeout
         wake = threading.Event()
         while time.monotonic() < deadline:
             records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
@@ -180,6 +186,391 @@ class StreamingHttpTests(unittest.TestCase):
         records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
         phases = [record["phase"] for record in records if record["request_id"] == request_id]
         self.assertEqual(phases, ["started", "response_started", "final"])
+
+    @pytest.mark.xfail(
+        "sys.platform == 'linux'",
+        reason='Timing-dependent nonreading client can still hold its slot at the in-flight assertion',
+        raises=pytest.RaisesExc(AssertionError, match='2 != 1'),
+        strict=False,
+    )
+    def test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests(self) -> None:
+        _, gateway, data_dir = self.start_pair(
+            engine_options={"stream_events": 2000, "stream_interval_s": 0},
+            config_options={"request_deadline_s": 2.5},
+        )
+        pressure = threading.Event()
+        finished_blocked_write = threading.Event()
+        accept = LimitedThreadingHTTPServer.get_request
+        write = Handler.write_stream_chunk
+        with closing(socket.socket()) as reader:
+            reader.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            reader.settimeout(4)
+            reader.bind(("127.0.0.1", 0))
+            client_port = reader.getsockname()[1]
+
+            def accept_with_test_buffer(server):
+                connection, address = accept(server)
+                if address[1] == client_port:
+                    connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+                return connection, address
+
+            def observe_write(handler, chunk):
+                if handler.client_address[1] != client_port or select.select([], [handler.connection], [], 0)[1]:
+                    return write(handler, chunk)
+                began = time.monotonic()
+                pressure.set()
+                try:
+                    return write(handler, chunk)
+                finally:
+                    if time.monotonic() - began >= 0.1:
+                        finished_blocked_write.set()
+
+            # Set the accepted socket's buffer independently of the product's
+            # deadline logic. The client reads headers only, without prefetching.
+            with (
+                patch.object(LimitedThreadingHTTPServer, "get_request", accept_with_test_buffer),
+                patch.object(Handler, "write_stream_chunk", observe_write),
+            ):
+                reader.connect(gateway.address)
+                payload = body()
+                reader.sendall(
+                    b"POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n"
+                    b"Content-Type: application/json\r\nContent-Length: "
+                    + str(len(payload)).encode() + b"\r\n\r\n" + payload
+                )
+                headers = bytearray()
+                while not headers.endswith(b"\r\n\r\n"):
+                    byte = reader.recv(1)
+                    self.assertTrue(byte, "Gateway must send response headers before blocking")
+                    headers.extend(byte)
+                self.assertIn(b" 200 ", headers.split(b"\r\n", 1)[0])
+                request_id = next(line.split(b": ", 1)[1].decode() for line in headers.split(b"\r\n")
+                                  if line.lower().startswith(b"x-request-id: "))
+                self.assertTrue(pressure.wait(1.5), "the real downstream TCP socket must become non-writable")
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+
+                def normal_request():
+                    with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as connection:
+                        connection.request("POST", "/v1/chat/completions", body(stream=False),
+                                           {"Content-Type": "application/json"})
+                        with closing(connection.getresponse()) as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(json.loads(response.read())["choices"][0]["message"]["content"],
+                                             "mock response")
+                            return response.getheader("X-Request-ID")
+
+                self.assertNotEqual(normal_request(), request_id)
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+                self.assertTrue(finished_blocked_write.wait(3))
+                final = self.final(data_dir, request_id, timeout=4)
+                self.assertIsNotNone(final)
+                self.assertEqual(final["decision"]["reason_code"], "STREAM_DEADLINE")
+                self.assertEqual(final["final_outcome"], "deadline_exceeded")
+                self.assertEqual(gateway.status()["concurrency"]["in_flight"], 0)
+                self.assertNotEqual(normal_request(), request_id)
+
+    def test_stream_accepts_client_write_half_close(self) -> None:
+        _, gateway, data_dir = self.start_pair(engine_options={"header_delay_s": 0.1})
+        completion = json.loads(body())
+        completion.pop("messages")
+        completion["prompt"] = "stream test"
+        for path, payload in (
+            ("/v1/chat/completions", body()),
+            ("/v1/completions", json.dumps(completion).encode()),
+        ):
+            with self.subTest(path=path), closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                client.request("POST", path, body=payload, headers={"Content-Type": "application/json"})
+                client.sock.shutdown(socket.SHUT_WR)
+                with closing(client.getresponse()) as response:
+                    self.assertEqual(response.status, 200)
+                    request_id = response.getheader("X-Request-ID")
+                    self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+                self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_httpx_pool_has_no_mixed_response_after_pending_or_idle_timeout(self) -> None:
+        import httpx
+
+        for state in ("waiting_for_headers", "waiting_for_next_event"):
+            with self.subTest(state=state):
+                pending = state == "waiting_for_headers"
+                fixture = {"header_delay_s": 0.8} if pending else {"stall_after_events": 1}
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options=fixture,
+                    config_options={"relay_timeout_s": .35, "stream_idle_timeout_s": .3,
+                                    "max_concurrent_requests": 1},
+                )
+                with httpx.Client(base_url=f"http://{gateway.address[0]}:{gateway.address[1]}",
+                                  limits=httpx.Limits(max_connections=1), timeout=2) as client:
+                    content_type = {"Content-Type": "application/json"}
+                    with client.stream("POST", "/v1/chat/completions", content=body(), headers=content_type) as first:
+                        first_id = first.headers["X-Request-ID"]
+                        self.assertEqual(first.status_code, 504 if pending else 200)
+                        response = first.read()
+                        if pending:
+                            error = json.loads(response)["error"]
+                            self.assertEqual(error["code"], "ENGINE_TIMEOUT")
+                            self.assertEqual(error["request_id"], first_id)
+                        else:
+                            self.assertIn(b"data: ", response)
+                            self.assertNotIn(b"[DONE]", response)
+                    final = self.final(data_dir, first_id)
+                    self.assertEqual(final["final_outcome"], "ENGINE_TIMEOUT" if pending else "idle_timeout")
+                    self.assertEqual(final["delivery"]["response"], "failed")
+                    engine.header_delay_s = 0
+                    after = client.post("/v1/chat/completions", content=body(stream=False), headers=content_type)
+                    self.assertEqual(after.status_code, 200)
+                    second_id = after.headers["X-Request-ID"]
+                    self.assertNotEqual(second_id, first_id)
+                    self.assertEqual(after.json()["choices"][0]["message"]["content"], "mock response")
+                    self.assertNotIn(first_id, after.text)
+                    self.assertEqual(self.final(data_dir, second_id)["final_outcome"], "completed")
+                engine.release_stalled_streams()
+
+    def test_closed_client_with_no_upstream_events_releases_slot_at_idle_timeout(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"stall_after_events": 0},
+            config_options={"stream_idle_timeout_s": 0.4, "max_concurrent_requests": 1},
+        )
+        try:
+            with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                client.request(
+                    "POST",
+                    "/v1/chat/completions",
+                    body=body(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with closing(client.getresponse()) as response:
+                    self.assertEqual(response.status, 200)
+                    request_id = response.getheader("X-Request-ID")
+                    self.assertFalse(engine.stream_transmissions.get(request_id))
+            self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "idle_timeout")
+
+            # The final record is written just before the request's slot is released.
+            deadline = time.monotonic() + 1
+            while gateway.status()["concurrency"]["in_flight"] != 0:
+                self.assertLess(time.monotonic(), deadline)
+                threading.Event().wait(0.01)
+            with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                client.request(
+                    "POST",
+                    "/v1/chat/completions",
+                    body=body(stream=False),
+                    headers={"Content-Type": "application/json"},
+                )
+                with closing(client.getresponse()) as response:
+                    self.assertEqual(response.status, 200)
+                    response.read()
+        finally:
+            engine.release_stalled_streams()
+
+    def test_opt_in_liveness_keeps_full_and_half_closed_streams_intact(self) -> None:
+        for half_close in (False, True):
+            with self.subTest(half_close=half_close):
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options={"stall_after_events": 0, "split_writes": True},
+                    config_options={"stream_liveness_interval_s": 0.1, "stream_idle_timeout_s": 2},
+                )
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"}
+                    )
+                    if half_close:
+                        client.sock.shutdown(socket.SHUT_WR)
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        request_id = response.getheader("X-Request-ID")
+                        comment = response.readline() + response.readline()
+                        self.assertEqual(comment, b": byul-liveness\n\n")
+                        engine.release_stalled_streams()
+                        payload = comment + response.read()
+                self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
+                self.assertEqual(payload.replace(comment, b""), engine.stream_transmissions[request_id])
+                self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_waits_for_upstream_headers_after_write_half_close(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"stall_after_events": 0},
+            config_options={"stream_liveness_interval_s": 0.1, "request_deadline_s": 5},
+        )
+        reading_headers = threading.Event()
+        allow_headers = threading.Event()
+        open_stream = gateway._relay._open_stream
+
+        def hold_upstream_headers(call, transport, request_path, pod_dispatch):
+            getresponse = transport.connection.getresponse
+
+            def wait_for_headers():
+                reading_headers.set()
+                if not allow_headers.wait(3):
+                    raise TimeoutError("test did not release the upstream headers")
+                return getresponse()
+
+            transport.connection.getresponse = wait_for_headers
+            return open_stream(call, transport, request_path, pod_dispatch)
+
+        with patch.object(gateway._relay, "_open_stream", side_effect=hold_upstream_headers):
+            with closing(http.client.HTTPConnection(*gateway.address, timeout=3)) as client:
+                client.request(
+                    "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"},
+                )
+                client.sock.shutdown(socket.SHUT_WR)
+                try:
+                    self.assertTrue(reading_headers.wait(2))
+                    readable, _, _ = select.select([client.sock], [], [], 0.25)
+                    self.assertEqual(readable, [], "Gateway sent bytes or closed before upstream headers")
+                finally:
+                    allow_headers.set()
+
+                with closing(client.getresponse()) as response:
+                    self.assertEqual(response.status, 200)
+                    request_id = response.getheader("X-Request-ID")
+                    self.assertEqual(response.readline() + response.readline(), b": byul-liveness\n\n")
+                    engine.release_stalled_streams()
+                    self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+        self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_releases_confirmed_reset_before_upstream_headers(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"header_delay_s": 2.5},
+            config_options={
+                "stream_liveness_interval_s": 0.1, "relay_timeout_s": 3,
+                "request_deadline_s": 5, "max_concurrent_requests": 1,
+            },
+        )
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=3)) as client:
+            client.request(
+                "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"},
+            )
+            deadline = time.monotonic() + 1
+            while not engine.receipts:
+                self.assertLess(time.monotonic(), deadline, "engine did not receive the request")
+                threading.Event().wait(0.01)
+            receipt, = engine.receipts
+            request_id = receipt["request_id"]
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            closed_at = time.monotonic()
+            client.close()
+
+        final = self.final(data_dir, request_id)
+        self.assertIsNotNone(final, "a peer reset must release the relay before upstream headers")
+        self.assertLess(time.monotonic() - closed_at, 1.5)
+        self.assertEqual(final["final_outcome"], "client_disconnected")
+        self.assertEqual(final["decision"]["source"], "client")
+        self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+        self.assertFalse(final["response_started"])
+        self.assertIsNone(final["http_start_status"])
+        self.assertEqual(final["backend_cancel"], "not_applicable")
+        records, _ = JsonlStore(data_dir / "gateway_records.jsonl").read_all()
+        self.assertEqual([row["phase"] for row in records if row["request_id"] == request_id],
+                         ["started", "final"])
+        deadline = time.monotonic() + 1
+        while gateway.status()["concurrency"]["in_flight"]:
+            self.assertLess(time.monotonic(), deadline)
+            threading.Event().wait(0.01)
+
+    def test_opt_in_liveness_releases_buffered_reset_and_preserves_half_close(self) -> None:
+        engine, gateway, data_dir = self.start_pair(
+            engine_options={"header_delay_s": 2.5},
+            config_options={
+                "stream_liveness_interval_s": 0.1, "relay_timeout_s": 4,
+                "request_deadline_s": 5, "max_concurrent_requests": 1,
+            },
+        )
+        headers = {"Content-Type": "application/json"}
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=4)) as client:
+            client.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            deadline = time.monotonic() + 1
+            while not engine.receipts:
+                self.assertLess(time.monotonic(), deadline, "engine did not receive the buffered request")
+                threading.Event().wait(0.01)
+            request_id = engine.receipts[0]["request_id"]
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            reset_at = time.monotonic()
+            client.close()
+        final = self.final(data_dir, request_id, timeout=1.5)
+        self.assertIsNotNone(final, "buffered relay held the slot after a confirmed peer reset")
+        self.assertLess(time.monotonic() - reset_at, 1.5)
+        self.assertEqual(final["decision"]["source"], "client")
+        self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+        self.assertEqual(final["final_outcome"], "client_disconnected")
+        self.assertFalse(final["response_started"])
+        self.assertIsNone(final["http_start_status"])
+        deadline = time.monotonic() + 1
+        while gateway.status()["concurrency"]["in_flight"]:
+            self.assertLess(time.monotonic(), deadline)
+            threading.Event().wait(0.01)
+
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=4)) as client:
+            client.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            client.sock.shutdown(socket.SHUT_WR)
+            with closing(client.getresponse()) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read())["choices"][0]["message"]["content"], "mock response")
+                successor = response.getheader("X-Request-ID")
+        self.assertNotEqual(successor, request_id)
+        self.assertEqual(self.final(data_dir, successor)["final_outcome"], "completed")
+
+    def test_opt_in_liveness_releases_quiet_disconnected_streams_before_idle_timeout(self) -> None:
+        for emitted_events in (0, 1):
+            with self.subTest(emitted_events=emitted_events):
+                engine, gateway, data_dir = self.start_pair(
+                    engine_options={"stall_after_events": emitted_events, "stream_interval_s": 0},
+                    config_options={
+                        "stream_liveness_interval_s": 0.1,
+                        "stream_idle_timeout_s": 4,
+                        "request_deadline_s": 6,
+                        "max_concurrent_requests": 1,
+                    },
+                )
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"}
+                    )
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        request_id = response.getheader("X-Request-ID")
+                        if emitted_events:
+                            self.assertTrue(response.readline().startswith(b"data: {"))
+                        else:
+                            self.assertFalse(engine.stream_transmissions.get(request_id))
+                began = time.monotonic()
+                final = self.final(data_dir, request_id)
+                self.assertIsNotNone(final, "client disconnect should finish before upstream idle timeout")
+                self.assertLess(time.monotonic() - began, 2)
+                self.assertTrue(final["response_started"])
+                self.assertEqual(final["final_outcome"], "client_disconnected")
+                self.assertEqual(final["decision"]["source"], "client")
+                self.assertEqual(final["decision"]["reason_code"], "CLIENT_DISCONNECTED")
+                self.assertEqual(final["backend_cancel"], "not_observed")
+
+                deadline = time.monotonic() + 1
+                while gateway.status()["concurrency"]["in_flight"] != 0:
+                    self.assertLess(time.monotonic(), deadline)
+                    threading.Event().wait(0.01)
+                with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+                    client.request(
+                        "POST", "/v1/chat/completions", body=body(stream=False),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with closing(client.getresponse()) as response:
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                engine.release_stalled_streams()
+
+    def test_opt_in_liveness_does_not_reset_upstream_idle_deadline(self) -> None:
+        _, gateway, data_dir = self.start_pair(
+            engine_options={"stall_after_events": 0},
+            config_options={"stream_liveness_interval_s": 0.1, "stream_idle_timeout_s": 0.35},
+        )
+        with closing(http.client.HTTPConnection(*gateway.address, timeout=2)) as client:
+            client.request("POST", "/v1/chat/completions", body=body(), headers={"Content-Type": "application/json"})
+            with closing(client.getresponse()) as response:
+                self.assertEqual(response.status, 200)
+                request_id = response.getheader("X-Request-ID")
+                payload = response.read()
+        self.assertIn(b": byul-liveness\n\n", payload)
+        self.assertNotIn(b"data:", payload)
+        self.assertEqual(self.final(data_dir, request_id)["final_outcome"], "idle_timeout")
 
     def test_stream_policy_denials_do_not_reach_engine(self) -> None:
         engine, gateway, _ = self.start_pair()

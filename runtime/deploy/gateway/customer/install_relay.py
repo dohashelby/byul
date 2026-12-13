@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Install or remove the customer control-node engine observation relay unit."""
+
+import argparse
+from contextlib import redirect_stdout
+from io import StringIO
+import grp
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import time
+from tempfile import TemporaryDirectory
+
+from collector_rbac import issue, read_kubernetes, relay_binding
+
+
+MARK = "# managed-by: byul-customer-relay/1\n"
+UNIT = Path("/etc/systemd/system/byul-customer-relay.service")
+REQUIRED = {"python", "runtime_root", "kubeconfig", "context", "namespace", "engine_node",
+            "management_dir", "audit_dir", "state_dir", "approved_dir",
+            "asset_report_dir", "gpu_dir"}
+SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
+
+
+def settings(path):
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict) or set(value) != REQUIRED:
+        raise ValueError("relay settings fields differ from template")
+    for key, item in value.items():
+        if not isinstance(item, str) or not SAFE.fullmatch(item):
+            raise ValueError(f"unsafe {key}")
+        if key.endswith(("_dir", "_root")) or key in ("python", "kubeconfig"):
+            if not Path(item).is_absolute() or ".." in Path(item).parts:
+                raise ValueError(f"{key} must be an absolute canonical path")
+    return value
+
+
+def render(cfg):
+    command = [cfg["python"], "-B", "-m", "tools.node_observation_relay", "run",
+               "--context", cfg["context"], "--namespace", cfg["namespace"],
+               "--node", cfg["engine_node"],
+               "--management-dir", cfg["management_dir"],
+               "--audit-dir", cfg["audit_dir"], "--state-dir", cfg["state_dir"],
+               "--interval", "2",
+               "--asset-manifest", cfg["approved_dir"] + "/asset-manifest.json",
+               "--asset-report", cfg["asset_report_dir"] + "/asset-report.json",
+               "--asset-interval", "60",
+               "--gpu-state", cfg["gpu_dir"] + "/gpu-state.json",
+               "--gpu-interval", "5"]
+    writable = " ".join(cfg[key] for key in ("management_dir", "audit_dir", "state_dir",
+                                            "asset_report_dir", "gpu_dir"))
+    return (MARK + "[Unit]\nDescription=BYUL customer control-node relay\n"
+            "After=network-online.target\nWants=network-online.target\n"
+            "[Service]\nType=simple\nUser=10000\nGroup=10000\nSupplementaryGroups=10010\nUMask=0027\n"
+            f"Environment=KUBECONFIG={cfg['kubeconfig']}\n"
+            f"Environment=PYTHONPATH={cfg['runtime_root']}/src\n"
+            "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n"
+            "Environment=KUBECTL_REMOTE_COMMAND_WEBSOCKETS=false\n"
+            f"WorkingDirectory={cfg['runtime_root']}\nExecStart={' '.join(command)}\n"
+            "Restart=on-failure\nRestartSec=10\nPrivateTmp=true\n"
+            "ProtectSystem=strict\nProtectHome=true\n"
+            f"ReadWritePaths={writable}\nReadOnlyPaths={cfg['approved_dir']}\n"
+            "NoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")
+
+
+def verify_relay_identity():
+    try:
+        user = pwd.getpwuid(10000)
+        groups = grp.getgrgid(10000), grp.getgrgid(10010)
+    except KeyError as error:
+        raise PermissionError("reserved BYUL relay user or group is missing") from error
+    if (
+        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", 10000, "/usr/sbin/nologin")
+        or tuple(group.gr_name for group in groups) != ("byul-runtime", "byul-observe")
+    ):
+        raise PermissionError("relay identity conflicts with the reserved BYUL user or group")
+
+
+def provision_credential(cfg):
+    verify_relay_identity()
+    path = Path(cfg["kubeconfig"])
+    if path.exists() or path.is_symlink():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != 10000:
+            raise PermissionError("relay kubeconfig must be a 0600 regular file owned by the relay UID")
+
+    context, namespace = cfg["context"], cfg["namespace"]
+    kubectl = ["kubectl", "--context", context, "-n", namespace]
+    deadline = time.monotonic() + 30
+    while True:
+        result = read_kubernetes(
+            [*kubectl, "get", "pods", "-l", "app=byul-node-agent",
+             "--field-selector", f"spec.nodeName={cfg['engine_node']}", "-o", "json"],
+            deadline=deadline,
+        )
+        ready = [
+            pod["metadata"]["name"] for pod in json.loads(result.stdout)["items"]
+            if pod["spec"]["nodeName"] == cfg["engine_node"] and pod["status"]["phase"] == "Running"
+            and not pod["metadata"].get("deletionTimestamp")
+            and any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
+        ]
+        if len(ready) == 1:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("expected exactly one ready engine-node agent")
+        time.sleep(min(1, remaining / 2))
+    args = argparse.Namespace(namespace=namespace, service_account="byul-relay", agent_pod=ready, context=context)
+    manifest = json.dumps(relay_binding(args))
+    for options in (["--dry-run=server"], []):
+        subprocess.run([*kubectl, "apply", *options, "-f", "-"], input=manifest, text=True, check=True, timeout=30)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".byul-relay-", dir=path.parent) as directory:
+        args.output = Path(directory) / "credential"
+        with redirect_stdout(StringIO()):
+            issue(args)
+        relay_kubectl = [*kubectl, "--kubeconfig", str(args.output)]
+        listing = read_kubernetes([*relay_kubectl, "get", "pods", "-o", "json"])
+        pod_names = {pod["metadata"]["name"] for pod in json.loads(listing.stdout)["items"]}
+        if ready[0] not in pod_names:
+            raise PermissionError("the selected relay Pod changed during installation")
+        permissions = [(f"pods/{ready[0]}", "yes"), ("pods", "no")]
+        permissions.extend((f"pods/{name}", "no") for name in sorted(pod_names - {ready[0]}))
+        for resource, expected in permissions:
+            permission = read_kubernetes(
+                [*relay_kubectl, "auth", "can-i", "create", resource, "--subresource=exec"],
+                check=False,
+            )
+            if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):
+                raise PermissionError("relay credential does not match the named Pod authorization")
+        os.chown(args.output, 10000, 10000)
+        os.replace(args.output, path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "remove"))
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    cfg = settings(args.config)
+    if UNIT.exists() and not UNIT.read_text().startswith(MARK):
+        raise PermissionError("unmanaged relay unit exists")
+    if args.dry_run:
+        print(("would write" if args.action == "install" else "would remove") + f" {UNIT}")
+        return
+    if args.action == "install":
+        provision_credential(cfg)
+        UNIT.write_text(render(cfg))
+        UNIT.chmod(0o644)
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        subprocess.run(["systemctl", "enable", UNIT.name], check=True)
+        subprocess.run(["systemctl", "restart", UNIT.name], check=True)
+    elif UNIT.exists():
+        subprocess.run(["systemctl", "disable", "--now", UNIT.name], check=True)
+        UNIT.unlink()
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+
+if __name__ == "__main__":
+    main()

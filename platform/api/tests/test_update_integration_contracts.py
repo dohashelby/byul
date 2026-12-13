@@ -231,6 +231,8 @@ def test_current_guard_generated_rpt_obeys_platform_contract_without_rejudging(t
     assert contracts.errors("verification-result", converted) == []
     assert rpt == before and report.hash_ok()
     assert converted["report_ref"] == report.ref().model_dump(mode="json")
+    assert converted.get("verdict_version") == rpt.get("verdict_version")
+    assert all("security_reason_tags" not in side for c in converted["checks"] for side in c["sides"].values())
     assert converted["official"] is False and converted["data_origin"] == "EXAMPLE"
     assert converted["pack"]["revision"] == current_pack.ref().revision
     assert converted["byul_policy_ref"] is None

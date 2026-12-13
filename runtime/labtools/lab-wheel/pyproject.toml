@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "byul-runtime-lab-audit"
+version = "0.0.0.dev0"
+description = "BYUL engine-audit fixtures for the isolated LAB deployment"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["byul_runtime_lab*"]
+namespaces = false

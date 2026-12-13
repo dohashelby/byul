@@ -10,6 +10,7 @@ wholesale.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import json
@@ -19,6 +20,8 @@ from pathlib import Path
 import re
 import threading
 from typing import Any
+
+from serving_runtime.observation.identity_scope import identity_scope_ref
 
 from .intent import PHASES, EnforcementIntent, IntentError, _reject_constant, _unique_object
 
@@ -466,6 +469,29 @@ class _ReloadingFile:
         return self.value
 
 
+def phase_evidence_trust(record: Mapping[str, Any]) -> str:
+    """Describe the phase evidence independently of the observation verdict."""
+    phases = record.get("phase")
+    bases = record.get("phase_basis")
+    trusted_phases = record.get("phase_trusted")
+    if (
+        record.get("phase_source_error") is not None
+        or record.get("phase_timeline_fresh") is False
+        or record.get("reason") == "collector_unavailable"
+        or not isinstance(phases, list)
+        or len(phases) != 1
+        or phases[0] not in TIMELINE_PHASES
+        or not isinstance(bases, list)
+        or any(not isinstance(basis, str) or basis not in BASES for basis in bases)
+    ):
+        return "unknown"
+    if trusted_phases == phases and any(basis in bases for basis in TRUSTED_BASES):
+        return "trusted"
+    if bases == ["engine_signal"] and trusted_phases == []:
+        return "unverified"
+    return "unknown"
+
+
 class ExecPolicy:
     def __init__(
         self,
@@ -488,6 +514,7 @@ class ExecPolicy:
             "phase_basis": [],
             "phase_trusted": [],
             "phase_source_error": None,
+            "phase_evidence_trust": "unknown",
             "exec_verdict": "suspect_binary",
             "exception_id": None,
             "exception_kind": None,
@@ -528,6 +555,7 @@ class ExecPolicy:
         image: str | None,
         observed_at: str,
         pod_uid: str | None = None,
+        scope_ref: str | None = None,
     ) -> dict[str, Any]:
         # Tetragon supplies the execve argument. Compare it exactly: lexical
         # normalization could turn an attacker-controlled path into an allowlisted one.
@@ -557,6 +585,14 @@ class ExecPolicy:
                     else "pod_uid_mismatch"
                 ),
             )
+        elif collector is not None:
+            collector_scope = identity_scope_ref(
+                collector.get("context"), collector.get("namespace"), collector["pod_uid"], collector.get("container_id")
+            )
+            if collector_scope is None or scope_ref is None:
+                timeline, timeline_error = (), "container_scope_unavailable"
+            elif scope_ref != collector_scope:
+                timeline, timeline_error = (), "container_scope_mismatch"
         entries = [entry for entry in timeline if at is not None and entry.active(at)]
         active = sorted({entry.phase for entry in entries})
         bases = sorted({entry.basis for entry in entries})
@@ -648,7 +684,7 @@ class ExecPolicy:
         rule_refs = ["SP3-EXEC"]
         if from_cache:
             rule_refs.append("CACHE-03")
-        return {
+        result = {
             "phase": active or ["unknown"],
             "phase_basis": bases,
             "phase_trusted": trusted,
@@ -666,6 +702,8 @@ class ExecPolicy:
             "image_digest": image,
             "rule_refs": rule_refs,
         }
+        result["phase_evidence_trust"] = phase_evidence_trust(result)
+        return result
 
     @staticmethod
     def _collector_stale(collector: dict[str, Any] | None) -> bool:

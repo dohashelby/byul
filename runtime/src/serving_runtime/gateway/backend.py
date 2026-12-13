@@ -10,10 +10,11 @@ import os
 from pathlib import Path
 import re
 import ssl
-import stat
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+from serving_runtime.common.checked_file import read_backend_credential
+from serving_runtime.common.request_ids import upstream_request_id as upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE
 from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
 
@@ -48,13 +49,6 @@ _SAMPLE = re.compile(
     r"(?P<value>[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[-+]Inf|NaN)"
     r"(?:\s+[0-9]+)?$"
 )
-
-
-def upstream_request_id(kind: str, request_id: str) -> str:
-    """Use the existing UPDATE callback tag contract for vLLM native IDs."""
-    if kind == "vllm" and re.fullmatch(r"[0-9a-f]{32}", request_id):
-        return "byul-cb-" + request_id
-    return request_id
 
 
 def is_valid_credential_value(value: str) -> bool:
@@ -278,7 +272,6 @@ def _read_credential(
     value = _require_object(credential, field_name)
     if set(value) not in ({"env"}, {"file"}):
         raise ValueError(f"{field_name} must contain exactly one of env or file")
-    insecure = False
     secret: str | None = None
     if "env" in value:
         name = value["env"]
@@ -295,11 +288,10 @@ def _read_credential(
         if not path.is_absolute():
             path = config_dir / path
         try:
-            mode = stat.S_IMODE(path.stat().st_mode)
-            insecure = bool(mode & 0o044)
-            with path.open("r", encoding="utf-8", newline="") as credential_file:
-                candidate = credential_file.read()
-        except (OSError, UnicodeError):
+            candidate = read_backend_credential(path, max_bytes=8192).decode("utf-8")
+        except PermissionError:
+            return True, "insecure_file", None
+        except (OSError, ValueError):
             candidate = ""
         if candidate:
             secret = candidate
@@ -308,7 +300,7 @@ def _read_credential(
     secret = normalize_credential_value(secret)
     if not is_valid_credential_value(secret):
         return True, "invalid", None
-    return True, "insecure_file" if insecure else "configured", f"Bearer {secret}"
+    return True, "configured", f"Bearer {secret}"
 
 
 def load_backend_config(

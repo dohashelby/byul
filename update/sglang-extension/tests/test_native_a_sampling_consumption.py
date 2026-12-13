@@ -136,7 +136,8 @@ def test_normal_consumer_is_in_same_once_only_executor_artifact_and_missing_real
     env=SimpleNamespace(engine=SimpleNamespace(name='sglang',version=plan.scope['version']),data_origin=DataOrigin.EXAMPLE,
         ref=lambda:Ref.model_validate(plan.scope['environment_ref']))
     draft=exe(plan,expected,policy,collector).run(definition(),env,plan.values,None,tmp_path/'draft')
-    assert len(order)==9 and len(sent)==len(set(sent))==17
+    assert len(order)==11 and len(sent)==len(set(sent))==17
+    assert {'temperature-boundary','top_p-boundary'} <= set(order)
     review=json.loads(draft.artifacts[0].path.read_bytes())
     assert review['normal_source_consumption'] and all(not r['source_argument_path_verified'] for r in review['normal_source_consumption'].values())
     assert 'UNIT-MUTATION-NOT-ORIGINAL' not in str(collector.native_review)

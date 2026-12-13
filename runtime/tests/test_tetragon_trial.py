@@ -541,6 +541,10 @@ class TrialTests(unittest.TestCase):
             for context in ("other-context", "byul-aws-lab"):
 
                 def status_run(command):
+                    if "nodes" in command:
+                        return result({"items": [{"metadata": {"name": runner.node}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
+                    if "pods" in command and "app=serving-engine" in command:
+                        return result({"items": [{"metadata": {"name": "engine"}, "spec": {"nodeName": runner.node}, "status": {"phase": "Running"}}]})
                     if "pods" in command:
                         return result(
                             {
@@ -577,7 +581,8 @@ class TrialTests(unittest.TestCase):
                         return result("test-kernel\n")
                     return result(code=1)
 
-                collector = StatusCollector(context, root / "state.json", root, runner=status_run)
+                collector = StatusCollector(context, root / "state.json", root, runner=status_run,
+                                            engine_namespace=trial.namespace)
                 collector.collect()
                 collector.spec_changed_at = time.monotonic() - 4
                 state = collector.collect()

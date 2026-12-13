@@ -1710,6 +1710,16 @@
       "manifest_sha256": "b5fb53d9d3c9954269daab5e14c29f1f33a4efe98f94d72bf47c1e90933ef31b",
       "reviewed_by": "Codex / PLT-08 and REQ-20 source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-12T22:18:29+09:00"
+    },
+    {
+      "manifest_sha256": "63ebfd1c7cff751ece2653f5e1f807746a10bd58dc87c0a0db539485544e8432",
+      "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-26T15:04:23Z"
+    },
+    {
+      "manifest_sha256": "e8a76e14c8b23611ab2d8c6acd492598845aa89704efe90a2021ce69bdf483b7",
+      "reviewed_by": "Codex / 512081ac + e2b0bc99 REQ-22 merge inventory review / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T01:25:25+09:00"
     }
   ]
 }

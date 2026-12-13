@@ -14,7 +14,7 @@ from test_native_a_sampling_exposure_inputs import phase
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
-def test_default_LF_probe_and_case_bindings_keep_exact_before_contract(version,tmp_path):
+def test_default_LF_probe_changes_only_the_v3_sampling_contract(version,tmp_path):
     plan,expected,raw,_,_=setup(tmp_path,version)
     path=Path(os.environ['BYUL_A_SAMPLING_IMAGE_PREIMAGE']);original=path.read_bytes()
     assert sha256_hex(original)=='cf55a100547bfcdab1be989ae1fa0a6fd707ca6e6bf965134f5a8d5d799ee69f'
@@ -22,11 +22,23 @@ def test_default_LF_probe_and_case_bindings_keep_exact_before_contract(version,t
         if type(c) is CodeType and c.co_name=='sampling_route_probe')
     before=FunctionType(code,dict(vars(installed)))
     old=before(plan.scope,plan.values,policy_original=raw,installed_gateway_files=source_files())
-    assert old==plan.probe and 'selected_gateway_image' not in old
+    # V3 adds built-in sampling fields to completions. All other probe
+    # attributes still have to match the original pre-image exactly.
+    assert 'selected_gateway_image' not in old and not old['exposed_extra_fields']
+    assert not any(row['gateway_exposed'] for row in old['options'].values())
+    v3 = deepcopy(old)
+    v3['exposed_extra_fields'] = ['seed', 'stop', 'temperature', 'top_p']
+    for field, violation in [('temperature','min'),('top_p','min_exclusive')]:
+        v3['options'][field].update(gateway_exposed=True, policy_mode='validate',
+            invalid_vector_gateway_rejection=dict(status=400,reason_code='INVALID_EXTRA_FIELD',
+                message=f'extra field {field} violates {violation}'))
+    del v3['probe_sha256']
+    v3['probe_sha256'] = sha256_hex(canonical_json(v3))
+    assert v3 == plan.probe and v3['probe_sha256'] != old['probe_sha256']
     # Fixture scope/source receipt and catalog fingerprint are distinct inputs;
     # preflight must not fill the former with an expected catalog value.
     assert plan.scope['gateway_source_sha256']=='b'*64
-    assert old['gateway_catalog_sha256']=='86b4abcc00200e2a3971150b4e65e92bc5679de8c2697abd7a8fcb213422fda1'
+    assert old['gateway_catalog_sha256']=='4d39609f6cc758c33052cd7df15c25a8384f688d6c8ed49cd13313743b40bfe0'
     assert not old['producer_authenticated'] and not old['installed_target_qualified']
 
 

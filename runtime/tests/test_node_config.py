@@ -2,6 +2,7 @@
 
 import ast
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 import inspect
 from dataclasses import fields
 import io
@@ -14,7 +15,8 @@ from unittest.mock import patch
 
 from serving_runtime.cli import main
 from serving_runtime.config import node_config
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig
+from serving_runtime.policy.policy_bundle import verify_policy_bundle
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -45,10 +47,12 @@ class NodeConfigTests(unittest.TestCase):
         run.assert_called_once()
         return run.call_args.args[0]
 
-    def test_all_55_configurable_fields_equal_independent_cli_fixture(self):
+    def test_all_configurable_fields_equal_independent_cli_fixture(self):
         path = DATA / "node_all_fields.toml"
         values = tomllib.loads(path.read_text())
-        allowed = {field.name for field in fields(MVPConfig)} - {"host", "policy_bundle"}
+        allowed = {field.name for field in fields(MVPConfig)} - {
+            "host", "policy_bundle", "inference_port", "inference_tls_cert", "inference_tls_key"
+        }
         self.assertEqual(set(values), allowed)
         expected = dict(values)
         for name in ("observation_feeds", "observation_heartbeats"):
@@ -76,6 +80,18 @@ class NodeConfigTests(unittest.TestCase):
         self.assertEqual(config.cilium_timeout_s, 12.5)
         plain = self.capture(["mvp"])
         self.assertEqual((plain.gateway_port, plain.relay_timeout_s, plain.cilium_timeout_s), (8080, 5.0, 10.0))
+
+    def test_auth_required_loads_deployment_default_and_keeps_explicit_overrides(self):
+        self.assertIsNone(self.capture(["mvp"]).effective_auth_config_path)
+        production = self.capture(["mvp", "--require-client-auth"])
+        self.assertEqual(production.effective_auth_config_path, DEFAULT_PRODUCTION_AUTH_CONFIG)
+
+        path = self.write('require_client_auth = true\nauth_config_path = "mounted/first.json"\n')
+        self.assertEqual(self.capture(["mvp", "--config", path]).effective_auth_config_path, "mounted/first.json")
+        self.assertEqual(
+            self.capture(["mvp", "--config", path, "--auth-config", "mounted/other.json"]).effective_auth_config_path,
+            "mounted/other.json",
+        )
 
     def test_explicit_cli_feeds_replace_each_toml_list_including_abbreviation(self):
         path = self.write(
@@ -132,6 +148,36 @@ class NodeConfigTests(unittest.TestCase):
             "serving-runtime: error: --policy-bundle은 다음 명시 옵션과 함께 쓸 수 없습니다: --policy",
         )
         run.assert_not_called()
+
+    def test_serve_verifies_toml_bundle_and_requires_client_auth(self):
+        bundle_dir = DATA.parents[2] / "contracts" / "examples" / "bundle"
+        config_path = self.write(
+            f'backend = "vllm"\nbackend_config_path = "backend.json"\npolicy_bundle_path = "{bundle_dir}"\n'
+            'require_client_auth = false\ninference_port = 9443\n'
+            'inference_tls_cert = "inference.pem"\ninference_tls_key = "inference.key"\n'
+        )
+        at = datetime(2026, 10, 26, tzinfo=timezone.utc)
+        with patch("serving_runtime.policy.policy_bundle.verify_policy_bundle",
+                   side_effect=lambda source: verify_policy_bundle(source, now=at)) as verify:
+            config = self.capture(["serve", "--config", config_path])
+        verify.assert_called_once_with(str(bundle_dir))
+        self.assertEqual(config.policy_bundle["sha256"], verify_policy_bundle(bundle_dir, now=at).sha256)
+        self.assertEqual(config.effective_auth_config_path, DEFAULT_PRODUCTION_AUTH_CONFIG)
+        self.assertEqual((config.inference_port, config.inference_tls_cert, config.inference_tls_key),
+                         (9443, "inference.pem", "inference.key"))
+
+    def test_dev_command_rejects_production_listener_in_toml(self):
+        code, run, out, err = self.invoke(["mvp", "--config", self.write("inference_port = 9443")])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("inference listener options require serve", err)
+        run.assert_not_called()
+
+    def test_serve_rejects_missing_bundle_or_mock_backend(self):
+        for args in (["serve", "--backend", "vllm"], ["serve", "--policy-bundle", "some-bundle"]):
+            code, run, out, err = self.invoke(args)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("serve requires a policy bundle", err)
+            run.assert_not_called()
 
     def test_missing_and_unreadable_config_keep_mvp_oserror_path(self):
         code, run, out, err = self.invoke(["mvp", "--config", str(self.root / "missing.toml")])

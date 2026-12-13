@@ -7,6 +7,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import socket
 import ssl
 import threading
 import time
@@ -693,8 +694,8 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         self._tls_context = tls_context
         self._tls_handshake_timeout = tls_handshake_timeout
         self._connection_slots = threading.BoundedSemaphore(max_connections)
-        self._connection_lock = threading.Lock()
-        self._active_connections = 0
+        self._connection_lock = threading.Condition()
+        self._active_connections: set[socket.socket] = set()
         self._rejected_connections = 0
         self._max_connections = max_connections
         self._on_connection_rejected = on_connection_rejected
@@ -761,20 +762,21 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
             self._on_connection_rejected(request_id, decision)
             return
         with budget._connection_lock:
-            budget._active_connections += 1
+            budget._active_connections.add(request)
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._release_connection_slot()
+            self._release_connection_slot(request)
             raise
 
-    def _release_connection_slot(self) -> None:
+    def _release_connection_slot(self, request: socket.socket) -> None:
         # A status reader must not observe free capacity before the actual
         # permit is available to the accept loop.
         budget = self._connection_owner or self
         with budget._connection_lock:
             budget._connection_slots.release()
-            budget._active_connections -= 1
+            budget._active_connections.remove(request)
+            budget._connection_lock.notify_all()
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
@@ -787,14 +789,27 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
                     return
             super().process_request_thread(request, client_address)
         finally:
-            self._release_connection_slot()
+            self._release_connection_slot(request)
+
+    def wait_for_connections(self, timeout: float) -> bool:
+        with self._connection_lock:
+            return self._connection_lock.wait_for(lambda: not self._active_connections, timeout=timeout)
+
+    def interrupt_connections(self) -> None:
+        with self._connection_lock:
+            connections = tuple(self._active_connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def connection_status(self) -> dict[str, int]:
         if self._connection_owner is not None:
             return self._connection_owner.connection_status()
         with self._connection_lock:
             return {
-                "active": self._active_connections,
+                "active": len(self._active_connections),
                 "limit": self._max_connections,
                 "rejected": self._rejected_connections,
             }

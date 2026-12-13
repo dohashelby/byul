@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import os
+import signal
 import ssl
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1075,6 +1077,7 @@ class GatewayApp:
                 if policy_runtime["gateway_active"]
                 and engine["healthy"]
                 and record_store["ok"]
+                and not record_store["current_session_unresolved_phases"]
                 and policy_runtime["history_storage"]["ok"]
                 and revalidation["evaluation_status"]["ok"]
                 and revalidation["storage"]["ok"]
@@ -1286,8 +1289,7 @@ class GatewayApp:
         thread.start()
         return thread
 
-    def stop(self) -> None:
-        self._collectors.stop()
+    def stop(self, *, drain_timeout_s: float = 20.0) -> None:
         for server, thread in (
             (self._inference_server, self._inference_thread),
             (self._server, self._thread),
@@ -1297,6 +1299,14 @@ class GatewayApp:
                     server.shutdown()
                     thread.join(timeout=5)
                 server.server_close()
+        if self._server is not None and not self._server.wait_for_connections(drain_timeout_s):
+            self._server.interrupt_connections()
+            if not self._server.wait_for_connections(2.0):
+                logging.getLogger(__name__).error(
+                    "Gateway drain expired with %d connection(s) still active",
+                    self._server.connection_status()["active"],
+                )
+        self._collectors.stop()
         self._inference_server = self._inference_thread = None
         self._server = self._thread = None
 
@@ -1316,6 +1326,10 @@ def run(config: MVPConfig) -> None:
     data_dir = Path(config.data_dir)
     engine: MockEngine | None = None
     gateway: GatewayApp | None = None
+    stop_requested = threading.Event()
+    previous_sigterm = None
+    if threading.current_thread() is threading.main_thread():
+        previous_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_requested.set())
     try:
         if config.backend == "mock":
             from serving_runtime.devtools.mock_engine import MockEngine
@@ -1341,11 +1355,16 @@ def run(config: MVPConfig) -> None:
         print(f"Query API: {gateway_url}/api/ (화면: byul platform, RUNTIME_BASE_URL={gateway_url})", flush=True)
         print(f"BYUL_CLOCK_SESSION {gateway.observation_session_id}", flush=True)
         try:
-            threading.Event().wait()
+            while not stop_requested.is_set():
+                stop_requested.wait(0.5)
         except KeyboardInterrupt:
             print("Stopping MVP servers.", flush=True)
     finally:
-        if gateway is not None:
-            gateway.stop()
-        if engine is not None:
-            engine.stop()
+        try:
+            if gateway is not None:
+                gateway.stop()
+            if engine is not None:
+                engine.stop()
+        finally:
+            if previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)

@@ -105,6 +105,14 @@ class QueryService:
             else None
         )
         backend_pod = direct_backend_pod(delivery) if final is not None else None
+        missing_audit_phases = []
+        if final is None:
+            missing_audit_phases.append("final")
+        elif (
+            final.get("stream") is True and final.get("response_started") is True
+            and not any(record.get("phase") == "response_started" for record in records)
+        ):
+            missing_audit_phases.append("response_started")
         return {
             "request_id": request_id,
             "data_origin": source.get("data_origin"),
@@ -132,6 +140,7 @@ class QueryService:
             "stream": source.get("stream"),
             "http_start_status": source.get("http_start_status"),
             "final_outcome": source.get("final_outcome"),
+            "unobserved_audit_phases": missing_audit_phases,
             "response_started": source.get("response_started"),
             "backend_cancel": source.get("backend_cancel"),
             "backend_kind": source.get("backend_kind", "mock"),

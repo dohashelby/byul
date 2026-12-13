@@ -53,11 +53,19 @@ class RewriteCommittedError(OSError):
         self.cause_type = type(cause).__name__
 
 
+class AppendRollbackError(OSError):
+    """An interrupted append could not be rolled back durably."""
+
+
 class JsonlStore:
     """Append dictionaries as durable UTF-8 JSON Lines records."""
 
-    def __init__(self, path: str | Path, *, allowed_reader_gids: Collection[int] = ()) -> None:
+    def __init__(
+        self, path: str | Path, *, allowed_reader_gids: Collection[int] = (), rollback_appends: bool = False
+    ) -> None:
         self.path = Path(path)
+        self._rollback_appends = rollback_appends
+        self._append_uncertain = False
         self._lock = _lock_for(self.path)
         if any(type(gid) is not int or gid < 0 for gid in allowed_reader_gids):
             raise ValueError("reader groups must be non-negative integer GIDs")
@@ -125,10 +133,19 @@ class JsonlStore:
 
     def check_writable(self) -> None:
         """Use the append boundary even when preflighting an empty journal."""
-        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True):
-            pass
+        with self._lock:
+            self._require_append_boundary()
+            with self._open(os.O_WRONLY | os.O_APPEND, create=True):
+                pass
+
+    def _require_append_boundary(self) -> None:
+        if self._append_uncertain:
+            raise AppendRollbackError("journal append boundary is uncertain")
 
     def append(self, record: dict[str, Any]) -> None:
+        if self._rollback_appends:
+            self.append_batch([record])
+            return
         with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True) as output:
             output.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
             output.flush()
@@ -138,19 +155,29 @@ class JsonlStore:
         if not records:
             return
         data = [(json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8") for record in records]
-        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
-            fd = output.fileno()
-            start = os.fstat(fd).st_size
+        with self._lock:
+            self._require_append_boundary()
+            with self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
+                self._write_batch(output, data)
+
+    def _write_batch(self, output, data: list[bytes]) -> None:
+        fd = output.fileno()
+        start = os.fstat(fd).st_size
+        try:
+            for row in data:
+                if output.write(row) != len(row):
+                    raise OSError("short journal write")
+            os.fsync(fd)
+        except OSError:
             try:
-                for row in data:
-                    if output.write(row) != len(row):
-                        raise OSError("short journal write")
-                os.fsync(fd)
-            except OSError:
-                # Keep the old cursor and journal boundary aligned on retry.
                 os.ftruncate(fd, start)
                 os.fsync(fd)
+            except OSError as rollback_error:
+                if self._rollback_appends:
+                    self._append_uncertain = True
+                    raise AppendRollbackError("journal append rollback failed") from rollback_error
                 raise
+            raise
 
     def read_all(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         records: list[dict[str, Any]] = []

@@ -312,11 +312,10 @@ class CollectorManager:
         if thread is None:
             return
         self._stop.set()
-        thread.join(timeout=5)
-        if self._engine_thread is not None:
-            self._engine_thread.join(timeout=5)
-        for dedicated in self._dedicated_threads:
-            dedicated.join(timeout=5)
+        deadline = time.monotonic() + 5
+        for worker in (thread, self._engine_thread, *self._dedicated_threads):
+            if worker is not None:
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
         self._thread = None
         self._engine_thread = None
         self._dedicated_threads = []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from copy import deepcopy
+import logging
 import threading
 from typing import Any, Callable
 
@@ -11,8 +12,11 @@ from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import upstream_request_id
 from serving_runtime.policy.policy import PolicyState, policy_feature_status
-from serving_runtime.observation.store import JsonlStore
+from serving_runtime.observation.store import AppendRollbackError, JsonlStore
 from serving_runtime.gateway.validator import Decision
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class RequestRecords:
@@ -31,7 +35,7 @@ class RequestRecords:
     ) -> None:
         self._target_context = target_context
         self._policy_bundle = deepcopy(policy_bundle)
-        self.store = JsonlStore(Path(data_dir) / "gateway_records.jsonl")
+        self.store = JsonlStore(Path(data_dir) / "gateway_records.jsonl", rollback_appends=True)
         self._data_dir = str(data_dir)
         self._observation_session_id = observation_session_id
         self._policy_state = policy_state
@@ -42,6 +46,7 @@ class RequestRecords:
         self._store_state = "unknown"
         self._last_error: str | None = None
         self._last_error_at: str | None = None
+        self._unresolved_phases: dict[str, int] = {}
         self._request_local = threading.local()
         self.check_store()
 
@@ -116,20 +121,31 @@ class RequestRecords:
                 "ok": self._store_state == "ok",
                 "last_error": self._last_error,
                 "last_error_at": self._last_error_at,
+                "current_session_unresolved_phases": dict(self._unresolved_phases),
             }
 
     def append(self, record: dict[str, Any]) -> bool:
-        try:
-            self.store.append(record)
-        except OSError as error:
+        phase = record["phase"]
+        attempts = 1 if phase == "started" else 2
+        for _ in range(attempts):
+            try:
+                self.store.append(record)
+            except OSError as error:
+                with self._state_lock:
+                    self._store_state = "error"
+                    self._last_error = str(error)
+                    self._last_error_at = _utc_now()
+                if isinstance(error, AppendRollbackError):
+                    break
+            else:
+                with self._state_lock:
+                    self._store_state = "ok"
+                return True
+        if phase != "started":
             with self._state_lock:
-                self._store_state = "error"
-                self._last_error = str(error)
-                self._last_error_at = _utc_now()
-            return False
-        with self._state_lock:
-            self._store_state = "ok"
-        return True
+                self._unresolved_phases[phase] = self._unresolved_phases.get(phase, 0) + 1
+            _LOG.error("Gateway audit phase missing: request_id=%s phase=%s", record["request_id"], phase)
+        return False
 
     def build(
         self,

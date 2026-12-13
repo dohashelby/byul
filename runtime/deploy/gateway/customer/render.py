@@ -239,6 +239,7 @@ def render(values):
     if values.get("resources"):
         containers[0]["resources"] = values["resources"]
     pod = {
+        "terminationGracePeriodSeconds": 35,
         "nodeSelector": values["node_selector"], "automountServiceAccountToken": False, "enableServiceLinks": False,
         "securityContext": {
             "runAsNonRoot": True, "runAsUser": 10000, "runAsGroup": 10000, "fsGroup": 10000,

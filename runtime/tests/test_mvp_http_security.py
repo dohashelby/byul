@@ -252,7 +252,7 @@ class ConnectionCapUnitTests(unittest.TestCase):
         server._connection_slots = threading.BoundedSemaphore(1)
         self.assertTrue(server._connection_slots.acquire(blocking=False))
         server._connection_lock = threading.Lock()
-        server._active_connections = 1
+        server._active_connections = {FakeSocket()}
         server._rejected_connections = 0
         server._max_connections = 1
         rejected = []

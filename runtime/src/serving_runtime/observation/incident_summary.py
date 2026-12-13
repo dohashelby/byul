@@ -66,6 +66,7 @@ def request_view_summary(view):
         "request_id", "data_origin", "recorded_at", "model", "max_tokens", "backend_kind", "result", "reason_code", "rule_id",
         "http_status", "source", "engine_http_status", "stream", "http_start_status", "final_outcome",
         "response_started", "backend_cancel", "policy_profile", "current_session",
+        "unobserved_audit_phases",
         "observation_session_id", "environment", "run_id",
     ))
     public["cache_isolation"] = _select(view.get("cache_isolation") or {}, ("mode", "applied"))

@@ -240,3 +240,121 @@ def test_independent_output_does_not_write_original_b5_path(benchmark, tmp_path,
                          "--profile", "extended", "--expected-max-num-seqs", "16"])
     assert benchmark.OUT == tmp_path / "B5-Independent-Extended" / "byul_plugin_on" / "engine_direct"
     assert benchmark.OUT.is_dir() and keep.read_text() == "saved data"
+
+
+def test_preflight_only_writes_no_benchmark_results(benchmark, tmp_path, monkeypatch):
+    for key, value in {"INPUTS": ("short", "long"), "CONCURRENCIES": (1, 4, 8, 16),
+                       "REPEATS": (1, 2, 3), "OUT": tmp_path}.items():
+        monkeypatch.setattr(benchmark, key, value, raising=False)
+    seen = []
+
+    def preflight(name, concurrency, repeat):
+        seen.append((name, concurrency, repeat))
+        return {}, {}, {}, [{"success": True}] * 5
+
+    monkeypatch.setattr(benchmark, "preflight_cell", preflight)
+    monkeypatch.setattr(benchmark, "measure", lambda *a: pytest.fail("measured load started"))
+    checks = benchmark.preflight_only()
+    assert seen == [("short", 1, 1), ("long", 1, 1)]
+    assert [check["warmup_count"] for check in checks] == [5, 5]
+    assert [check["measured_requests"] for check in checks] == [0, 0]
+    assert {path.name for path in tmp_path.iterdir()} == {"preflight-result.json"}
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_done_and_http_eof_dispatch_are_distinct(benchmark, monkeypatch, diagnostic):
+    from concurrent.futures import ThreadPoolExecutor
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Event, Thread
+
+    marker = Event()
+    allow_close = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+            self.wfile.flush()
+            marker.set()
+            allow_close.wait(5)
+
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    except PermissionError:
+        pytest.skip("loopback listener unavailable")
+    with server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for key, value in {"args": SimpleNamespace(connection="fresh", diagnostic_eof=diagnostic),
+                               "SCHEME": "http", "PORT": server.server_port, "TOKEN": None}.items():
+                monkeypatch.setattr(benchmark, key, value, raising=False)
+            monkeypatch.setenv("SCENE_MODEL", "fixture")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(benchmark.requests_for_worker, (0,), "short")
+                try:
+                    assert marker.wait(2)
+                    if diagnostic:
+                        assert not future.done()
+                    else:
+                        assert future.result(timeout=2)[0]["http_eof_at"] is None
+                finally:
+                    allow_close.set()
+                row = future.result(timeout=2)[0]
+            assert row["success"] and row["done_at"]
+            assert row["tcp_connect_s"] <= row["connect_setup_s"]
+            assert row["request_written_s"] <= row["response_headers_s"] <= row["ttft_s"] <= row["done_s"]
+            assert (row["eof_wait_s"] is not None) == diagnostic
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_eof_and_preflight_cannot_use_the_main_result_folder(benchmark, tmp_path, monkeypatch):
+    for key in ("B5_TRANSPORT", "B5_TARGET_PORT", "B5_CONNECTION"):
+        monkeypatch.delenv(key, raising=False)
+    base_flags = [str(tmp_path), "byul_plugin_on", "gateway",
+                  "--profile", "extended", "--expected-max-num-seqs", "16", "--transport", "http"]
+    ssh = tmp_path / "ssh.conf"
+    ssh.write_text("Host gpu\n")
+    token = tmp_path / "token"
+    token.write_text("synthetic-placeholder")
+    for key, val in {"BYUL_SSH_CONFIG": str(ssh), "SCENE_CONTEXT": "fixture",
+                     "SCENE_NAMESPACE": "fixture", "SCENE_KUBECONFIG": "fixture",
+                     "SCENE_TOKEN_A_FILE": str(token)}.items():
+        monkeypatch.setenv(key, val)
+    benchmark.configure(base_flags)
+    original = benchmark.OUT
+    benchmark.configure(base_flags + ["--diagnostic-eof"])
+    assert benchmark.OUT == original / "diagnostic-eof"
+    benchmark.configure(base_flags + ["--preflight-only"])
+    assert benchmark.OUT == original / "preflight-only"
+
+
+def test_existing_listener_cannot_satisfy_forward_preflight(benchmark, tmp_path, monkeypatch):
+    log = tmp_path / "forward.log"
+    log.write_text("")
+    listener = SimpleNamespace(poll=lambda: 1)
+    monkeypatch.setattr(benchmark.socket, "create_connection", lambda *a, **kw: pytest.fail("unowned port probed"))
+    with pytest.raises(RuntimeError, match="port-forward exited"):
+        benchmark.wait_forward(listener, 18000, 8000, log)
+
+
+def test_forward_is_cleaned_up_when_readiness_fails(benchmark, tmp_path, monkeypatch):
+    from contextlib import ExitStack
+
+    stopped = []
+    process = object()
+    monkeypatch.setattr(benchmark, "BASE", ["kubectl", "--context", "fixture"], raising=False)
+    monkeypatch.setattr(benchmark.subprocess, "Popen", lambda *a, **kw: process)
+    monkeypatch.setattr(benchmark, "stop_forward", stopped.append)
+
+    def fail(*args):
+        raise RuntimeError("fixture readiness failure")
+
+    monkeypatch.setattr(benchmark, "wait_forward", fail)
+    with pytest.raises(RuntimeError, match="readiness failure"), ExitStack() as stack:
+        benchmark.start_forward(stack, "serving-engine", 18000, 8000, tmp_path / "forward.log")
+    assert stopped == [process]

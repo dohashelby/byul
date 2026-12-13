@@ -2,6 +2,7 @@
 """Independent B5 streaming benchmark with GPU and prefix-cache preflight."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import csv
 import hashlib
@@ -34,10 +35,19 @@ def configure(argv=None):
     parser.add_argument('--transport', choices=('http', 'https'), default=os.getenv('B5_TRANSPORT'))
     parser.add_argument('--target-port', type=int, default=os.getenv('B5_TARGET_PORT'))
     parser.add_argument('--connection', choices=('fresh', 'reuse'), default=os.getenv('B5_CONNECTION', 'fresh'))
+    exclusive = parser.add_mutually_exclusive_group()
+    exclusive.add_argument('--preflight-only', action='store_true',
+                           help='Check deployment, GPU and cache, including five warmups per input; no measured load')
+    exclusive.add_argument('--diagnostic-eof', action='store_true',
+                           help='Drain the HTTP response before dispatching the next request; independent diagnostic')
     args = parser.parse_args(argv)
     if args.transport not in (None, 'http', 'https') or args.connection not in ('fresh', 'reuse'):
         parser.error('invalid B5 transport or connection mode')
     RUN, PHASE, ROUTE = args.run, args.phase, args.route
+    if args.diagnostic_eof and (ROUTE != 'gateway' or args.connection != 'fresh'):
+        parser.error('EOF diagnosis requires the Gateway route with fresh connections')
+    if args.preflight_only and args.profile != 'extended':
+        parser.error('the GPU/cache preflight requires the extended profile')
     if args.expected_max_num_seqs < 1:
         raise SystemExit('expected max-num-seqs must be positive')
     CONCURRENCIES = tuple(int(x) for x in (args.concurrencies or ('1,4,8,16' if args.profile == 'extended' else '1,4,8')).split(','))
@@ -49,6 +59,10 @@ def configure(argv=None):
     default_scheme = 'https' if ROUTE == 'gateway' else 'http'
     if (args.transport and args.transport != default_scheme) or args.target_port or args.connection != 'fresh':
         OUT /= f'{args.transport or default_scheme}-{args.connection}-target{args.target_port or "default"}'
+    if args.preflight_only:
+        OUT /= 'preflight-only'
+    if args.diagnostic_eof:
+        OUT /= 'diagnostic-eof'
     ssh_config_preflight(args.profile)
     BASE = ['kubectl', '--context', os.environ['SCENE_CONTEXT'],
             '--kubeconfig', os.environ['SCENE_KUBECONFIG'], '-n', os.environ['SCENE_NAMESPACE']]
@@ -124,14 +138,39 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def wait_port(port):
+def wait_forward(listener, local_port, remote_port, log_path):
+    expected = f'Forwarding from 127.0.0.1:{local_port} -> {remote_port}'
     for _ in range(60):
+        if listener.poll() is not None:
+            raise RuntimeError(f'port-forward exited; see {log_path.name}')
+        if expected in log_path.read_text(errors='replace'):
+            try:
+                with socket.create_connection(('127.0.0.1', local_port), timeout=1):
+                    return
+            except OSError:
+                pass
+        time.sleep(1)
+    raise RuntimeError(f'port-forward did not confirm its listener; see {log_path.name}')
+
+
+def stop_forward(process):
+    if process.poll() is None:
+        process.terminate()
         try:
-            with socket.create_connection(('127.0.0.1', port), timeout=1):
-                return
-        except OSError:
-            time.sleep(1)
-    raise RuntimeError('forward unavailable')
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def start_forward(stack, deployment, local_port, remote_port, log_path):
+    log = stack.enter_context(log_path.open('wb'))
+    process = subprocess.Popen(
+        BASE + ['port-forward', '--address', '127.0.0.1', f'deployment/{deployment}', f'{local_port}:{remote_port}'],
+        stdout=log, stderr=subprocess.STDOUT,
+    )
+    stack.callback(stop_forward, process)
+    wait_forward(process, local_port, remote_port, log_path)
 
 
 def ssh_config_preflight(profile):
@@ -270,8 +309,20 @@ def resource_metrics():
 
 def connection():
     if SCHEME == 'https':
-        return HTTPSConnection('127.0.0.1', PORT, context=TLS, timeout=150)
-    return HTTPConnection('127.0.0.1', PORT, timeout=150)
+        conn = HTTPSConnection('127.0.0.1', PORT, context=TLS, timeout=150)
+    else:
+        conn = HTTPConnection('127.0.0.1', PORT, timeout=150)
+    real_open = conn._create_connection
+
+    def timed_socket(*positional, **kwargs):
+        start = time.perf_counter()
+        try:
+            return real_open(*positional, **kwargs)
+        finally:
+            conn.b5_tcp_connect_s = time.perf_counter() - start
+
+    conn._create_connection = timed_socket
+    return conn
 
 
 def one(index, input_name, conn):
@@ -297,20 +348,25 @@ def one(index, input_name, conn):
     done = False
     error_type = None
     reused = False
-    setup_s = None
+    setup_s = tcp_setup_s = None
+    request_written = response_headers = None
+    done_at = eof_at = None
+    done_clock = eof_clock = None
     tls_session_resumed = None
-    finished = None
     try:
         previous = conn.sock
         if previous is None:
             connect_started = time.perf_counter()
             conn.connect()
             setup_s = time.perf_counter() - connect_started
+            tcp_setup_s = conn.b5_tcp_connect_s
             if SCHEME == 'https':
                 tls_session_resumed = conn.sock.session_reused
         conn.request('POST', '/v1/chat/completions', body=payload, headers=headers)
+        request_written = time.perf_counter()
         reused = previous is not None and conn.sock is previous
         with conn.getresponse() as response:
+            response_headers = time.perf_counter()
             status = response.status
             request_id = response.headers.get('X-Request-ID')
             if status != 200:
@@ -322,11 +378,14 @@ def one(index, input_name, conn):
                     data = line[6:].strip()
                     if data == b'[DONE]':
                         done = True
-                        finished = time.perf_counter()
-                        if args.connection == 'reuse':
+                        done_at = time.perf_counter()
+                        done_clock = now()
+                        if args.connection == 'reuse' or getattr(args, 'diagnostic_eof', False):
                             # Drain the framed response before issuing the next request.
                             while response.read(65536):
                                 pass
+                            eof_at = time.perf_counter()
+                            eof_clock = now()
                         break
                     try:
                         event = json.loads(data)
@@ -350,11 +409,18 @@ def one(index, input_name, conn):
         timed_out = isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError)
     else:
         timed_out = False
-    finished = finished if finished is not None else time.perf_counter()
+    # Keep the original measurement through response context exit for standard
+    # fresh requests. Record a separate end marker and drain time for diagnosis.
+    finished = time.perf_counter()
     success = status == 200 and first_text is not None and done and error_type is None
     return {'index': index, 'http_status': status, 'request_id': request_id,
             'started_at': started_at, 'first_generated_at': first_text_at, 'connection_reused': reused,
-            'connect_setup_s': setup_s, 'tls_session_resumed': tls_session_resumed,
+            'connect_setup_s': setup_s, 'tcp_connect_s': tcp_setup_s,
+            'request_written_s': request_written - started if request_written is not None else None,
+            'response_headers_s': response_headers - started if response_headers is not None else None,
+            'done_s': done_at - started if done_at is not None else None, 'done_at': done_clock,
+            'http_eof_at': eof_clock, 'eof_wait_s': eof_at - done_at if eof_at is not None else None,
+            'tls_session_resumed': tls_session_resumed,
             'ttft_s': first_text - started if first_text is not None else None,
             'duration_s': finished - started, 'generated_chars': generated_chars,
             'prompt_tokens': (usage or {}).get('prompt_tokens'),
@@ -392,7 +458,7 @@ def requests_for_worker(indices, input_name):
     return rows
 
 
-def measure(input_name, concurrency, repeat):
+def preflight_cell(input_name, concurrency, repeat):
     state = engine_state()
     before_metrics = engine_metrics()
     preflight_resources = resource_metrics() if args.profile == 'extended' else {}
@@ -422,6 +488,22 @@ def measure(input_name, concurrency, repeat):
             raise
     else:
         before_metrics = engine_metrics()
+    return state, before_metrics, preflight_resources, warmups
+
+
+def preflight_only():
+    checked = []
+    for name in INPUTS:
+        state, metrics, resources, warmups = preflight_cell(name, CONCURRENCIES[0], REPEATS[0])
+        checked.append({'input': name, 'engine_state': state, 'engine_metrics': metrics,
+                        'resources': resources, 'warmup_count': len(warmups),
+                        'measured_requests': 0, 'warmup_successes': sum(row['success'] for row in warmups)})
+    (OUT / 'preflight-result.json').write_text(json.dumps({'checks': checked, 'measured_requests': 0}, indent=2))
+    return checked
+
+
+def measure(input_name, concurrency, repeat):
+    state, before_metrics, preflight_resources, warmups = preflight_cell(input_name, concurrency, repeat)
     sampled_metrics = []
     resource_samples = []
     stop = threading.Event()
@@ -482,10 +564,15 @@ def measure(input_name, concurrency, repeat):
                 all('gateway_cpu_usage_usec' in sample for sample in (resource_samples[0], resource_samples[-1]))
                 else None)
     result = {'phase': PHASE, 'route': ROUTE, 'model': os.environ['SCENE_MODEL'],
+              'measurement_role': 'diagnostic_eof' if getattr(args, 'diagnostic_eof', False) else 'benchmark',
+              'completion_boundary': ('http_eof' if args.connection == 'reuse'
+                                      or getattr(args, 'diagnostic_eof', False) else 'sse_done'),
               'transport': {'scheme': SCHEME, 'target_port': REMOTE_PORT, 'connection': args.connection,
                             'observed_reuses': reuses, 'expected_reuses': expected_reuses,
                             'matched': reuses == expected_reuses,
                             'new_connection_setup_s': distribution_from(rows, 'connect_setup_s'),
+                            'tcp_connect_s': distribution_from(rows, 'tcp_connect_s'),
+                            'eof_wait_s': distribution_from(rows, 'eof_wait_s'),
                             'tls_sessions_resumed': (sum(row['tls_session_resumed'] is True for row in rows)
                                                      if SCHEME == 'https' else None)},
               'metrics_preflight': {'engine': before_metrics, 'resources': preflight_resources},
@@ -561,20 +648,14 @@ def main(argv=None):
     state = engine_state()
     log_suffix = f'-r{REPEATS[0]}' if args.profile == 'extended' and len(REPEATS) == 1 else ''
     (OUT / f'engine-preflight{log_suffix}.json').write_text(json.dumps(state, indent=2))
-    log = (OUT / f'forward{log_suffix}.log').open('wb')
-    engine_log = (OUT / f'engine-forward{log_suffix}.log').open('wb')
-    engine_proc = subprocess.Popen(BASE + ['port-forward', '--address', '127.0.0.1',
-                                           'deployment/serving-engine', '18000:8000'],
-                                   stdout=engine_log, stderr=subprocess.STDOUT)
-    gateway_proc = (subprocess.Popen(BASE + ['port-forward', '--address', '127.0.0.1',
-                                            f'deployment/serving-{"gateway" if ROUTE == "gateway" else "engine"}',
-                                            f'{PORT}:{REMOTE_PORT}'],
-                                     stdout=log, stderr=subprocess.STDOUT)
-                    if PORT != 18000 else None)
-    try:
-        wait_port(18000)
+    with ExitStack() as forwards:
+        start_forward(forwards, 'serving-engine', 18000, 8000, OUT / f'engine-forward{log_suffix}.log')
         if PORT != 18000:
-            wait_port(PORT)
+            deployment = 'serving-gateway' if ROUTE == 'gateway' else 'serving-engine'
+            start_forward(forwards, deployment, PORT, REMOTE_PORT, OUT / f'forward{log_suffix}.log')
+        if args.preflight_only:
+            preflight_only()
+            return 0
         results = []
         for input_name in INPUTS:
             for concurrency in CONCURRENCIES:
@@ -593,17 +674,6 @@ def main(argv=None):
             and (args.profile != 'extended' or all(result['resource_available'][key] for key in ('gpu', 'cache', 'engine')))
             for result in results
         ) else 1
-    finally:
-        for proc in (engine_proc, gateway_proc):
-            if proc is None:
-                continue
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        log.close()
-        engine_log.close()
 
 
 if __name__ == '__main__':

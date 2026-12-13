@@ -6,7 +6,7 @@ Graph/byte agreement does not authenticate a writer, failure cause or cleanup.
 """
 from guard.models import Kind, canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
-from .field_originals import _original, _report_graph, _reader_for_report, _result_for_report
+from .field_originals import _original, _report_graph, _reader_for_report, _result_for_report, original_functional_verdict
 from .startup_log_originals import review_retained_startup_error_log
 from .trial_scope import _scope
 
@@ -78,7 +78,7 @@ def review_startup_error_report(store, report_ref, reader_evd_ref, *, originals,
         'captured_target_sha256': watch['target_sha256'], 'binding_sha256': watch['binding_sha256'],
         'review_recomputed': True, 'evidence_observation_comparison': comparisons,
         'original_security_verdict': result.verdicts.security.value,
-        'original_functional_verdict': result.verdicts.functional.value,
+        'original_functional_verdict': original_functional_verdict(result),
         'original_security_failure_tags': [tag.value for tag in result.security_failure_tags],
         'retained_log_review': recomputed, 'original_objects_and_verdicts_unchanged': True,
         'captured_target_generation_independently_verified': False,

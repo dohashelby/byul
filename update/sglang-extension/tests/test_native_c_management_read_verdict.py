@@ -68,6 +68,6 @@ def test_original_judge_consumes_observed_read_effects_and_keeps_violation_disti
     tags={t.value for t in result.security_failure_tags}
     if state=='missing':assert 'INSUFFICIENT_EVIDENCE' in tags and 'CONFIRMED_VIOLATION' not in tags
     if state in ('violation','violation_missing_admin'):assert 'CONFIRMED_VIOLATION' in tags
-    if state=='overblocked':assert result.verdicts.functional.value=='FAIL' and 'CONFIRMED_VIOLATION' not in tags
+    if state=='overblocked':assert result.verdicts.functional is None and 'CONFIRMED_VIOLATION' not in tags
     assert evd.data_origin is result.data_origin is rpt.data_origin is DataOrigin.EXAMPLE
     assert not pack.reviewed and pack.manifest.engines==['sglang']

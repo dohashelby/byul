@@ -9,7 +9,7 @@ from guard.core.report import build_report
 from guard.store import Store
 from tests.builders import baseline_pack,policy,T0
 from test_native_c_field_scope import example
-from guard_sglang.native_c.field_originals import review_bound_field_original,review_field_report
+from guard_sglang.native_c.field_originals import original_functional_verdict,review_bound_field_original,review_field_report
 
 
 def graph(tmp_path,version,check,raw_override=None):
@@ -47,11 +47,21 @@ def test_exact_originals_and_RPT_RES_EVD_membership_are_reused_without_qualifyin
     r=review_field_report(store,report.ref(),[item]);row=r['rows'][0]
     assert row['original_result_ref']==result.ref().model_dump(mode='json')
     assert row['original_security_verdict']==result.verdicts.security.value and row['original_security_verdict']!='PASS'
+    assert result.verdicts.functional is None and row['original_functional_verdict']=='NOT_OBSERVED'
     assert not r['whole_check_verified'] and not r['all_required_sources_and_branches_verified'] and not r['marker_contexts_collected']
     assert 'EXAMPLE-PRIVATE-NEVER-RETURN' not in str(r) and not r['official_report']
     assert before=={ref.id:store.resolve(ref).content_sha256 for ref in (evd.ref(),result.ref(),report.ref())}
     empty=review_field_report(store,report.ref(),[])
     assert empty['state']=='NO_FIELD_INPUTS' and not empty['all_required_sources_and_branches_verified']
+
+
+def test_missing_functional_axis_is_explicit_and_older_value_is_kept():
+    from types import SimpleNamespace
+    from guard.models import Verdict
+
+    assert original_functional_verdict(SimpleNamespace(verdicts=SimpleNamespace(functional=None)))=='NOT_OBSERVED'
+    assert original_functional_verdict(SimpleNamespace(verdicts=SimpleNamespace(functional=Verdict.PASS)))=='PASS'
+    assert original_functional_verdict(SimpleNamespace(verdicts=SimpleNamespace(functional=Verdict.UNKNOWN)))=='UNKNOWN'
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])

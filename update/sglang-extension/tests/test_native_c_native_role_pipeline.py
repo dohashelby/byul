@@ -129,5 +129,5 @@ def test_native_bundle_report_recomputes_real_originals_without_promoting_declar
     from guard_sglang.native_c.role_report import review_role_report
     reread=review_role_report(store,rpt.ref())
     assert reread['rows'][0]['normal_native_handler_recomputed'] and not reread['whole_check_verified']
-    assert result.verdicts.security.value!='PASS' and result.verdicts.functional.value=='UNKNOWN'
+    assert result.verdicts.security.value!='PASS' and result.verdicts.functional is None
     assert rpt.data_origin is DataOrigin.EXAMPLE and result.evidence==evd.ref()

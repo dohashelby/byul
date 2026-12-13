@@ -1,3 +1,10 @@
+## 2026-12-13 — SGLang SUP-09·11 승인 정책 소비자와 supconsumption component map 고정
+
+- 한 일: SUP-09 `guard-sglang-model-code-approval/1`과 source-qualified refusal projection을 추가해 실제 constructor·receiver field·forward 계보에 승인 정책을 결속했다. trust decision은 기존 config decision review를 recording/operation으로 join하고, 없으면 `actual_trust_decision_original`로 남긴다. SUP-11 `guard-sglang-python-mode-approval/1`은 같은 worker process의 python flags와 module source를 정상/지원 최적화 두 기동에서 비교하며 PID1 flags를 worker 집행으로 쓰지 않는다. forward 호출 수는 요청 수·GPU 완료 수로 표시하지 않는다. 선택 native Pod component map은 main에 이미 있던 SUP-05/09/11/13 `supconsumption` 매핑을 실제 receipt slot 시험으로 고정했다(코드 변경 없음).
+- 테스트 결과: Windows CPython 3.12.14 직접 시험 76 passed(신규 정책·Pod map·model inputs), 29 passed(collector에서 30초 subprocess timeout 1건 제외), supply analysis 22 passed(보존 원본 없는 archive 4건 제외), config parser/use 55 passed(archive 2건 제외), SGLang lifecycle 16 passed(`--basetemp` 저장소 밖). Linux 전체 suite는 CI 미확인.
+- 다음 단계: 현재 고정 engine image/source/process의 normal/refusal 및 normal/supported-optimization 실제 원본으로 위 정책을 실행하고, `actual_selected_model_class_import_file_original`·`actual_model_code_revision_original`·`actual_same_process_entrypoint_original`·`actual_import_authorization_or_refusal_original`을 채운다.
+- 막힌 것: 위 필드 원본과 GPU forward 완료 원본이 없어 code_ready/whole_check를 승격하지 않는다.
+
 ## 2026-12-12 — OBS-03 선택 실행기 runtime 원본 결속과 원인 태그 FAIL
 
 - 한 일: OBS-03 선택 입력 `/1`에 현재 배포의 runtime 원본 obligations(emitter·receive path·clock)를 선언하는 runtime profile을 추가했다. 같은 attempt의 Kubernetes binding/read receipt·log sample을 선택 입력과 대조하는 `guard-sglang-obs03-runtime-original-join/1` 검토를 추가했다. 원본 누락·불일치는 selected run을 ABORTED/NOT_RUN으로 바꾸지 않고 `C_LOG_..._ORIGINAL_MISSING`/`_INCONSISTENT` 원인 태그의 FAIL로 남긴다. 설치 source hash는 loaded emitter 증거가 아니고 단일 reader clock은 독립 시계가 아니므로 각각 `C_LOG_LOADED_EMITTER_ORIGINAL_MISSING`, `C_LOG_INDEPENDENT_CLOCK_ORIGINAL_MISSING`을 유지한다. PLT-12의 `runner is not None` 게이트가 EXAMPLE 수집 경로까지 막던 회귀는 EXAMPLE 한정 기존 예외로 복구했다.

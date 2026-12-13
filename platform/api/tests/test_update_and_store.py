@@ -556,8 +556,9 @@ def test_binary_v2_report_view_splits_failures_without_unknown(contracts):
     rpt = _binary_v2_rpt()
     vr = rpt_to_verification_result(rpt)
     assert contracts.errors("verification-result", vr) == []
-    # 계약에는 verdict_version 필드가 없다(제안만). 계약 문서로 옮기지 않는다.
-    assert "verdict_version" not in vr and vr["security_verdict_version"] == "binary-v1"
+    # 계약 2026-12-09: 원본 RPT의 판정 판본을 계약 `verdict_version`으로 옮긴다. 보안 축 표지는 binary-v1 그대로다.
+    assert vr["verdict_version"] == "binary-v2" and vr["security_verdict_version"] == "binary-v1"
+    assert all("security_reason_tags" not in side for check in vr["checks"] for side in check["sides"].values())
     ids = [row["check_id"] for row in rpt["by_check"]]
     raw = {row["check_id"]: row for row in rpt["by_check"]}
     view = report_view(vr, ReportEntry(vr, raw, None, verdict_version="binary-v2"))
@@ -577,6 +578,8 @@ def test_binary_v2_report_view_splits_failures_without_unknown(contracts):
         "unverified": [ids[1], ids[2]],
         # 대표 사유: 위반 확인 → 증거 부족 → 판정 기준 부재 → 조건 미충족 → 미실행 → 실행 실패 순서의 첫 태그
         "unverified_by_reason": {"INSUFFICIENT_EVIDENCE": [ids[1]], "CONDITIONS_UNMET": [ids[2]]},
+        # binary-v3 전용 묶음(2026-12-09 결정). binary-v2 보고서에서는 비어 있다.
+        "pass_with_reasons": {}, "violations_below_high": [],
     }
     # 기능·성능은 판정하지 않으므로 화면 자료에서 뺀다. 태그와 비교 사유는 그대로 둔다.
     for check in view["checks"]:
@@ -627,10 +630,61 @@ def test_binary_v2_report_served_with_verdict_version(tmp_path):
     app = create_app(Settings(update_reports_dir=reports, web_dist=tmp_path / "x"))
     with TestClient(app) as c:
         item = c.get("/api/update/results").json()["items"][0]
-        assert "verdict_version" not in item
+        assert item["verdict_version"] == "binary-v2"
         report = c.get(f"/api/update/results/{item['report_ref']['id']}").json()["report"]
         assert report["verdict_version"] == "binary-v2"
         assert report["counts"]["unknown"] == 0 and report["counts"]["regressed"] == 1
         assert len(report["failures"]["unverified"]) == 2
         assert set(report["failures"]["unverified_by_reason"]) == {"INSUFFICIENT_EVIDENCE", "CONDITIONS_UNMET"}
         assert all(ch["headline"] in ("PASS", "FAIL", None) for ch in report["checks"])
+
+
+def _binary_v3_rpt() -> dict:
+    """binary-v3(2026-12-09 결정) 모양: 위반 확인 FAIL, 위반 미관측 PASS, HIGH 아래 위반 PASS, 후보 쪽 없음."""
+    rpt = _binary_v2_rpt()
+    rpt["verdict_version"] = "binary-v3"
+    confirmed, unobserved, below_high, missing = rpt["by_check"]
+    confirmed["candidate"]["security_reason_tags"] = ["CONFIRMED_VIOLATION"]
+    unobserved["candidate"].update(security="PASS", security_reason_tags=["INSUFFICIENT_EVIDENCE", "NOT_RUN"])
+    unobserved["candidate"].pop("security_failure_tags", None)
+    unobserved["comparison"], unobserved["comparison_reasons"] = "NO_CHANGE", ["CANDIDATE_PASS_UNVERIFIED"]
+    below_high["candidate"].update(security="PASS", security_reason_tags=["CONFIRMED_VIOLATION"])
+    below_high["candidate"].pop("security_failure_tags", None)
+    below_high["comparison"], below_high["comparison_reasons"] = "NO_CHANGE", ["CANDIDATE_VIOLATION_BELOW_HIGH"]
+    rpt["content_sha256"] = report_content_sha256(rpt)
+    return rpt
+
+
+@pytest.mark.parametrize("with_raw", [True, False])
+def test_binary_v3_report_view_reads_pass_reasons_from_the_contract(contracts, with_raw):
+    from byul_platform.sources.update import ReportEntry
+
+    rpt = _binary_v3_rpt()
+    vr = rpt_to_verification_result(rpt)
+    # 계약 2026-12-09(update/docs/dev-1/contract-proposal-binary-v3.md): 판정 판본과 PASS·FAIL 사유 태그를
+    # 계약으로 옮긴다. 화면은 원본 RPT 행이 없어도(예시 모드) 계약 필드만으로 같은 binary-v3 화면을 만든다.
+    assert contracts.errors("verification-result", vr) == []
+    assert vr["verdict_version"] == "binary-v3"
+    ids = [row["check_id"] for row in rpt["by_check"]]
+    sides = {c["check_id"]: c["sides"] for c in vr["checks"]}
+    assert sides[ids[0]]["candidate"]["security_reason_tags"] == ["CONFIRMED_VIOLATION"]
+    assert sides[ids[0]]["candidate"]["security_failure_tags"] == ["CONFIRMED_VIOLATION"]
+    assert sides[ids[1]]["candidate"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]
+    assert sides[ids[2]]["candidate"]["security_reason_tags"] == ["CONFIRMED_VIOLATION"]
+    # 사유 없는 쪽(기준판 PASS)은 생략한다.
+    assert all("security_reason_tags" not in side for side_map in sides.values() for name, side in side_map.items()
+               if name == "baseline")
+    raw = {row["check_id"]: row for row in rpt["by_check"]}
+    entry = ReportEntry(vr, raw, None, verdict_version="binary-v3") if with_raw else None
+    view = report_view(vr, entry)
+    assert view["verdict_version"] == "binary-v3"
+    heads = {c["check_id"]: c["headline"] for c in view["checks"]}
+    assert heads == {ids[0]: "FAIL", ids[1]: "PASS", ids[2]: "PASS", ids[3]: None}
+    assert view["focus"]["regressed"] == [ids[0]] and view["focus"]["fail"] == []
+    assert view["failures"]["confirmed"] == [ids[0]] and view["failures"]["unverified"] == []
+    assert view["failures"]["pass_with_reasons"] == {"CONFIRMED_VIOLATION": [ids[2]], "INSUFFICIENT_EVIDENCE": [ids[1]]}
+    assert view["failures"]["violations_below_high"] == [ids[2]]
+    by_id = {c["check_id"]: c for c in view["checks"]}
+    assert by_id[ids[1]]["candidate"]["security_reason_tags"] == ["INSUFFICIENT_EVIDENCE", "NOT_RUN"]
+    assert by_id[ids[1]]["candidate"]["functional"] is None
+    assert by_id[ids[0]]["functional_comparison"] is None

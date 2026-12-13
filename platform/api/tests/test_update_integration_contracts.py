@@ -231,6 +231,9 @@ def test_current_guard_generated_rpt_obeys_platform_contract_without_rejudging(t
     assert contracts.errors("verification-result", converted) == []
     assert rpt == before and report.hash_ok()
     assert converted["report_ref"] == report.ref().model_dump(mode="json")
+    # 계약 2026-12-09: 판정 판본은 원본 RPT 값을 그대로 옮기고, PASS 사유 태그는 binary-v3 보고서에만 있다.
+    assert converted.get("verdict_version") == rpt.get("verdict_version")
+    assert all("security_reason_tags" not in side for c in converted["checks"] for side in c["sides"].values())
     assert converted["official"] is False and converted["data_origin"] == "EXAMPLE"
     assert converted["pack"]["revision"] == current_pack.ref().revision
     assert converted["byul_policy_ref"] is None

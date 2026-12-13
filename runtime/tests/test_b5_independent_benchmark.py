@@ -505,3 +505,18 @@ def test_gateway_route_proof_rejects_mismatched_or_unproven_deliveries(benchmark
     observed = benchmark.confirm_gateway_routes([{"request_id": rid, "success": True}], expected_pod, "test", "fixture")
     assert observed["requests"] == [{"request_id": rid, "state": expected}]
     assert observed["state"] == ("matched" if drift is None else "unconfirmed")
+
+
+def test_unverified_gateway_warmup_stops_before_measured_requests(benchmark, tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "ROUTE", "gateway", raising=False)
+    monkeypatch.setattr(benchmark, "OUT", tmp_path, raising=False)
+    monkeypatch.setattr(benchmark, "args", SimpleNamespace(gateway_evidence_token="fixture"), raising=False)
+    monkeypatch.setenv("SCENE_NAMESPACE", "test")
+    monkeypatch.setattr(benchmark, "preflight_cell", lambda *_: ({}, {}, {}, [{"success": True}]))
+    monkeypatch.setattr(benchmark, "confirm_gateway_routes", lambda *_: {"state": "unconfirmed"})
+    monkeypatch.setattr(benchmark, "requests_for_worker", lambda *_: pytest.fail("measured load started"))
+    with pytest.raises(RuntimeError, match="warmup route is unverified"):
+        benchmark.measure("short", 16, 1, validate=lambda: {"serving-engine": {"uid": "expected"}})
+    raw = tmp_path / "short-c16-r1-route-warmup-failure.json"
+    assert json.loads(raw.read_text()) == {"state": "unconfirmed"}
+    assert not (tmp_path / "short-c16-r1.json").exists()

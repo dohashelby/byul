@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { formatLocal } from "../lib/time";
 import s from "./ui.module.css";
 
@@ -36,4 +38,23 @@ export function AnyValue({ v }: { v: unknown }) {
   if (v === null || v === undefined) return <span className={s.na}>–</span>;
   if (typeof v === "object") return <span className="mono">{JSON.stringify(v)}</span>;
   return <Value v={v as Scalar} mono={typeof v !== "boolean"} />;
+}
+
+export function CopyValue({ value, label, n }: { value?: string | null; label: string; n?: number }) {
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  useEffect(() => setStatus(""), [value]);
+  if (!value) return <Short value={value} />;
+  return <span className={s.copyValue}>
+    {n && status !== "직접 복사하세요" ? <Short value={value} n={n}/> : <span className="mono">{value}</span>}
+    <button type="button" title={label + " 복사"} aria-label={label + " 복사"} onClick={async () => {
+      try { await navigator.clipboard.writeText(value); setStatus("복사됨"); }
+      catch { setStatus("직접 복사하세요"); }
+    }}>{status === "복사됨" ? <Check size={15} aria-hidden/> : <Copy size={15} aria-hidden/>}</button>
+    <span role="status">{status}</span>
+  </span>;
 }

@@ -283,7 +283,7 @@ export function PolicyEditorPage() {
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
       <fieldset className={p.editorFields} disabled={save.isPending} aria-label="정책 입력">
-        <PolicyForm doc={doc} setDoc={(d) => { setDoc(d); setIssues((old) => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
+        <PolicyForm initialDoc={current.data?.document} doc={doc} setDoc={(d) => { setDoc(d); setIssues((old) => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
         <ConfirmPolicy id={id} revision={latest} stored={current.data.document} edited={doc} onConfirmed={(d) => setDoc({ ...d, status: "DRAFT" })} />

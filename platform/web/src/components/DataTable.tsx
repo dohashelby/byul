@@ -29,7 +29,8 @@ function readHidden(key: string | undefined, fallback: string[]): string[] {
   if (!key) return fallback;
   try {
     const raw = localStorage.getItem(`cols:${key}`);
-    return raw ? (JSON.parse(raw) as string[]) : fallback;
+    const value: unknown = raw && JSON.parse(raw);
+    return Array.isArray(value) && value.every(id => typeof id === "string") ? value : fallback;
   } catch {
     return fallback;
   }
@@ -49,9 +50,11 @@ export function DataTable<T>({
   toolbar,
 }: Props<T>) {
   const [sort, setSort] = useState(initialSort ?? null);
-  const [hidden, setHidden] = useState<string[]>(() =>
-    readHidden(storageKey, columns.filter((c) => c.hidden).map((c) => c.id)),
-  );
+  const defaults = columns.filter(c => c.hidden).map(c => c.id);
+  const [hidden, setHidden] = useState<string[]>(() => {
+    const value = readHidden(storageKey, defaults);
+    return columns.every(c => value.includes(c.id)) ? defaults : value;
+  });
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -115,22 +118,24 @@ export function DataTable<T>({
             열 {shown.length}/{columns.length}
           </button>
           {menu && (
-            <div className={s.colMenuList} role="menu">
+            <div className={s.colMenuList} role="group" aria-label="표시할 열">
               {columns.map((c) => (
                 <label key={c.id}>
                   <input
                     type="checkbox"
+                    disabled={shown.length === 1 && shown[0].id === c.id}
                     checked={!hidden.includes(c.id)}
                     onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== c.id) : [...h, c.id]))}
                   />
                   {c.header}
                 </label>
               ))}
+              <button className="btn btn-small" type="button" onClick={() => setHidden(defaults)}>기본 열 복원</button>
             </div>
           )}
         </div>
       </div>
-      <div className={s.tableWrap}>
+      <div className={s.tableWrap} tabIndex={0} role="region" aria-label="데이터 표">
         <table className={`${s.table} ${onRowClick ? s.clickable : ""}`}>
           <thead>
             <tr>
@@ -159,6 +164,7 @@ export function DataTable<T>({
                 return (
                   <tr
                     key={key}
+                    aria-selected={onRowClick ? selectedKey === key : undefined}
                     className={selectedKey === key ? s.selected : undefined}
                     onClick={onRowClick ? (e) => {
                       if (e.target instanceof Element && e.target.closest("a,button,input,select,textarea,summary")) return;

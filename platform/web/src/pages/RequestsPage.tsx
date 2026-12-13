@@ -4,7 +4,7 @@ import type { RequestRow } from "../api/types";
 import { Badge, EnumBadge, OriginBadge } from "../components/Badges";
 import { DataTable, type Column } from "../components/DataTable";
 import { FilterBar, FilterSelect, InvalidRows, PageHead, Query, SearchField, Segmented } from "../components/Misc";
-import { Time, Value } from "../components/Value";
+import { CopyValue, Time, Value } from "../components/Value";
 import { GATEWAY_REASON, REQUEST_RESULT, label } from "../lib/labels";
 import { counts, Ranking, Split } from "../components/Insights";
 import { ChartCard, REQUEST_SERIES, TimeLine, type RequestKey } from "../components/StackedBars";
@@ -16,6 +16,7 @@ import { useGlobalFilters, useParams } from "../lib/url";
 
 const FILTER_KEYS = ["q", "outcome", "model", "reason", "stream", "run"] as const;
 
+const filterLabels = { q: "검색", outcome: "결과", model: "모델", reason: "사유", stream: "스트리밍", run: "실행 회차" };
 type Saved = { name: string; query: string };
 
 function loadSaved(): Saved[] {
@@ -35,7 +36,7 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       header: "요청 ID",
       cell: (r) => (
         <span className="mono" title={r.request_id}>
-          {r.request_id.slice(0, 8)}
+          <CopyValue value={r.request_id} n={8} label="요청 ID"/>
           {sessionId && r.observation_session_id && r.observation_session_id !== sessionId && (
             <span style={{ marginLeft: 6 }}>
               <Badge tone="muted">이전 실행</Badge>
@@ -136,23 +137,6 @@ export function RequestsPage() {
               <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
             </PageHead>
             {data.truncated && <div className="notice">최근 요청 중 일부만 표시합니다.</div>}
-            {!!rows.length && <Split wide>
-              <ChartCard title="시간별 요청" total={rows.length} note={trend.untimed ? `건 · 시각 미기록 ${trend.untimed}건 제외` : "건"}>
-                <TimeLine {...trend} keys={keys} height={155} onSelectRange={(from, to) => patch(sliceRange(range,from,to))} />
-                <div className="row wrap">{outcomes.map(([key,n]) =>
-                  <button type="button" className="btn btn-small" key={key} aria-pressed={filters.outcome === key}
-                    onClick={() => patch({outcome: filters.outcome === key ? null : key})}>
-                    {REQUEST_SERIES.find(item => item.key === key)?.label ?? key} {n}건
-                  </button>)}</div>
-              </ChartCard>
-              <article className="card card-pad stack">
-                <h3>모델별 요청 <span className="small muted">상위 5개</span></h3>
-                <Ranking data={models.map(([model, value]) => ({
-                  label:model || "모델 미기록", value, active:filters.model === model,
-                  select:model ? () => patch({model:filters.model === model ? null : model}) : undefined,
-                }))} />
-              </article>
-            </Split>}
             <FilterBar>
               <SearchField type="text" label="검색" placeholder="요청 ID 또는 모델 검색"
                 value={filters.q ?? ""} onChange={(q) => patch({ q: q || null })} />
@@ -184,6 +168,33 @@ export function RequestsPage() {
                 </button>
               )}
             </FilterBar>
+            {FILTER_KEYS.some(k => filters[k]) && <div className="row wrap" aria-label="적용한 조건">
+              {FILTER_KEYS.map(k => {
+                const value = filters[k];
+                if (!value) return null;
+                const text = k === "outcome" ? REQUEST_RESULT[value]?.label ?? value : k === "reason" ? label(GATEWAY_REASON, value)
+                  : k === "stream" ? (value === "true" ? "예" : "아니오") : value;
+                return <button type="button" key={k} className="btn btn-small" aria-label={filterLabels[k] + " 필터 해제"}
+                  onClick={() => patch({[k]: null})}>{filterLabels[k]} · {text} <span aria-hidden>×</span></button>;
+              })}
+            </div>}
+            {!!rows.length && <Split wide>
+              <ChartCard title="시간별 요청" total={rows.length} note={trend.untimed ? `건 · 시각 미기록 ${trend.untimed}건 제외` : "건"}>
+                <TimeLine {...trend} keys={keys} height={155} onSelectRange={(from, to) => patch(sliceRange(range,from,to))} />
+                <div className="row wrap">{outcomes.map(([key,n]) =>
+                  <button type="button" className="btn btn-small" key={key} aria-pressed={filters.outcome === key}
+                    onClick={() => patch({outcome: filters.outcome === key ? null : key})}>
+                    {REQUEST_SERIES.find(item => item.key === key)?.label ?? key} {n}건
+                  </button>)}</div>
+              </ChartCard>
+              <article className="card card-pad stack">
+                <h3>모델별 요청 <span className="small muted">상위 5개</span></h3>
+                <Ranking data={models.map(([model, value]) => ({
+                  label:model || "모델 미기록", value, active:filters.model === model,
+                  select:model ? () => patch({model:filters.model === model ? null : model}) : undefined,
+                }))} />
+              </article>
+            </Split>}
             <div>
               <DataTable
                 columns={columns(status.data?.item?.observation_session_id)}
@@ -193,7 +204,7 @@ export function RequestsPage() {
                 selectedKey={selected}
                 initialSort={{ id: "recorded_at", dir: "desc" }}
                 storageKey="requests-v3"
-                empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
+                empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : FILTER_KEYS.some(k => filters[k]) ? "조건에 맞는 요청이 없습니다. 검색어나 필터를 변경하세요." : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
               />
               {selected && <RequestDrawer id={selected} onClose={() => patch({ sel: null })} />}
             </div>

@@ -1,6 +1,6 @@
 .dashboard {
   display: flex;
-  gap: 22px;
+  gap: 16px;
   width: 100%;
   max-width: 1560px;
   margin-inline: auto;
@@ -8,7 +8,7 @@
 }
 
 .title {
-  font-size: clamp(25px, 3vw, 34px);
+  font-size: clamp(24px, 2.2vw, 30px);
   font-weight: 750;
   letter-spacing: -0.055em;
   line-height: 1.25;
@@ -42,14 +42,7 @@
   min-height: 118px;
 }
 
-.metrics > button:first-child {
-  border-color: var(--accent-3);
-  background: var(--accent-soft);
-}
 
-.metrics > button:first-child:hover {
-  border-color: var(--accent);
-}
 
 .metrics > button > span:nth-child(2),
 .verification > button > span:nth-child(2) {

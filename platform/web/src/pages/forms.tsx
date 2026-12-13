@@ -103,7 +103,7 @@ export function factWarnings(doc: EnvironmentDoc): FieldIssue[] {
   return out;
 }
 
-type FormProps<T> = { doc: T; setDoc: (d: T) => void; issues: FieldIssue[]; warnings: FieldIssue[]; isNew: boolean; onLocalIssue?: (path: string, message: string | null) => void };
+type FormProps<T> = { initialDoc?: T; doc: T; setDoc: (d: T) => void; issues: FieldIssue[]; warnings: FieldIssue[]; isNew: boolean; onLocalIssue?: (path: string, message: string | null) => void };
 
 function useCtx<T>({ doc, setDoc, issues, warnings, onLocalIssue }: FormProps<T>): FormCtx {
   return {
@@ -759,7 +759,7 @@ function ConditionsSection({ edit, onlyMissing, setOnlyMissing }: {
           미입력이 남은 조건만
         </label>
       </div>
-      <p className="notice small">실제 배포값을 입력하세요. 모르는 값은 ‘모름’으로 두면 미확인 상태로 남습니다. ‘사용 안 함’은 근거를 입력해야 비적용 후보가 됩니다.</p>
+      <p className="notice small">확인하지 못한 값은 ‘모름’으로 두세요. ‘사용 안 함’을 선택하면 비적용 근거가 필요합니다.</p>
       {ENV_CONDITIONS.map((cond) => {
         const [done, total] = cardProgress(cond, edit.doc, edit.profile, edit.hiddenFields);
         if (onlyMissing && done === total) return null;
@@ -1097,7 +1097,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
     return [id, prior ? { ...prior, decision: "keep" } : { ...emptyReq(), decision: "keep" }];
   })) } : null;
   const setFv = (fn: (v: FrameworkValues) => FrameworkValues) => setDoc({ ...doc, framework_values: fn(fv ?? emptyValues()) } as PolicyDoc);
-  const [filter, setFilter] = useState<"all" | "undecided" | "measure">("all");
+  const [filter, setFilter] = useState<"all" | "undecided" | "measure" | "edited">("all");
 
   useEffect(() => {
     if (props.issues.length) setFilter("all");
@@ -1128,6 +1128,8 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
       ),
     [active, fv, catalog, doc, baseEnv],
   );
+  const original = props.initialDoc ? valuesOf(props.initialDoc) : null;
+  const editedIds = new Set<string>();
   const groups = SECURITY_FUNCTIONS.map(fn => {
     const items = fn.requirements.map(r => {
       const answer = fv?.requirements[r.id];
@@ -1136,7 +1138,14 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
       const measuredLater = Object.values(answer?.numbers ?? {}).some(n => n.status === "after_measurement");
       const state = r.fixed ? "기본 설정" : measuredLater ? "측정 후 결정" : !answer?.decision ? "미입력"
         : answer.decision === "needs_confirmation" ? "확인 필요" : DECISION_LABEL[answer.decision] ?? "미입력";
-      return { r, state, complete };
+      const before = original?.requirements[r.id] ?? emptyReq();
+      const after = rawFv?.requirements[r.id] ?? emptyReq();
+      const fields = (["decision", "values", "numbers", "note"] as const).filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+      const edited = !r.fixed && fields.length > 0;
+      if (edited) editedIds.add(r.id);
+      const diff = fields.map(k => k === "decision" ? (DECISION_LABEL[before.decision ?? ""] ?? "미입력") + " → " + state
+        : ({values: "설정값 수정", numbers: "수치 수정", note: "메모 수정"})[k]).join(" · ");
+      return { r, state, complete, edited, diff };
     });
     const countable = items.filter(x => !x.r.fixed);
     const done = countable.filter(x => x.complete).length;
@@ -1151,6 +1160,8 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
   return (
     <div className={`${p.inputForm} stack`}>
       <InputNavigation label="정책 구역 바로가기" done={totals.decided} total={active.length}
+        missing={groups.flatMap(g => g.items.filter(x => !x.r.fixed && !x.complete).map(({r}) =>
+          ({label: r.id + " " + r.title, path: "req-" + r.id})))}
         summary={[`${doc.policy_id || "새 정책"} · 버전 ${doc.policy_version}`, doc.environment_ref && `${envId} 판본 ${doc.environment_ref.revision}`].filter(Boolean).join(" / ")}
         issues={ctx.issues.length}
         onNavigate={(id) => { setFilter("all"); if (id === "pol-advanced") setAdvancedOpen(true); }}
@@ -1166,11 +1177,11 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
         <section id="pol-basic" className="card card-pad stack">
           <h2>기본 정보·유효 기간</h2>
           <div className="small muted">
-            {props.isNew ? "저장하면 판본 1이 생성됩니다." : `현재 판본 ${doc.policy_version} · 저장하면 다음 판본의 초안이 생성됩니다.`} <span className={p.requiredNote}>* 필수</span>
+            {props.isNew ? "처음 저장하면 판본 1이 생성됩니다." : `현재 판본 ${doc.policy_version} · 저장하면 다음 판본의 초안이 생성됩니다.`} <span className={p.requiredNote}>* 필수</span>
           </div>
           <div className={p.formGrid}>
             {props.isNew ? <TextField ctx={ctx} path="/policy_id" label="정책 ID" placeholder="예) service-policy" hint="저장 후에는 변경할 수 없어요." required /> : <ReadOnly label="정책 ID" value={doc.policy_id} />}
-            <ReadOnly label="사용 Pack (백엔드 지정)" value={`${doc.verification.pack.id || catalog?.pack.id || "확인 중"}@${doc.verification.pack.id ? doc.verification.pack.revision : catalog?.pack.revision ?? "미확인"}`} />
+            <ReadOnly label="사용 Pack (백엔드 지정)" value={doc.verification.pack.id ? `${doc.verification.pack.id}@${doc.verification.pack.revision}` : catalog?.pack.id ? `${catalog.pack.id}@${catalog.pack.revision}` : catalogQuery.isPending ? "확인 중" : "미확인"} />
             <label className={p.field} data-field-path="/environment_ref">
               기준 환경
               <select
@@ -1226,18 +1237,19 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
             <div><strong>{active.length - totals.decided}</strong>보완 필요</div>
             <div><strong>{totals.measure}</strong>측정 후 결정할 수치</div>
           </div>
+          <div className="small muted">{props.isNew ? "직접 설정한 보호 요구" : "저장한 판본과 달라진 보호 요구"} {editedIds.size}개</div>
           <div className={p.policyMatrix}>
             {groups.map(({fn, items, done, total}) => <div key={fn.no}>
               <span>{fn.title} <small>{done}/{total}</small></span>
-              <div>{items.map(({ r, state, complete }) => <button type="button" key={r.id}
-                title={r.title} aria-label={`${r.id} ${r.title} · ${state}${!r.fixed && !complete ? " · 보완 필요" : ""}`}
-                data-ready={complete} data-state={state}
+              <div>{items.map(({ r, state, complete, edited, diff }) => <button type="button" key={r.id}
+                title={edited ? r.title + " · " + diff : r.title} aria-label={`${r.id} ${r.title} · ${state}${edited ? " · " + diff : ""}${!r.fixed && !complete ? " · 보완 필요" : ""}`}
+                data-edited={edited} data-ready={complete} data-state={state}
                 onClick={() => { setFilter("all"); requestAnimationFrame(() => openInputSection(`req-${r.id}`)); }}>
-                {r.id} <small>{state}</small>
+                {r.id} <small>{state}</small>{edited && <small>{props.isNew ? "직접 입력" : "수정됨"}</small>}
               </button>)}</div>
             </div>)}
           </div>
-          <p className="small muted">번호를 누르면 설정으로 이동합니다. 입력 현황과 승인·실행 상태는 별도로 확인하세요.</p>
+          <p className="small muted">번호를 누르면 해당 설정으로 이동합니다. 정책을 승인한 뒤에는 Runtime에서 적용 판본을 확인하세요.</p>
         </section>
 
         <section id="pol-approval" data-field-path="/framework_values/approval_terms" className="card card-pad stack">
@@ -1313,6 +1325,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
                 { value: "all", label: "전체" },
                 { value: "undecided", label: "보완 필요한 요구" },
                 { value: "measure", label: "측정 후 결정 수치" },
+                { value: "edited", label: props.isNew ? "직접 입력" : "수정한 요구" },
               ]}
             />
           </div>
@@ -1327,10 +1340,12 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
               </>
             )} 수치는 확정·측정 후 결정·미정 상태로 남기고, 근거 없는 숫자를 채우지 않습니다. 입력 확정 {totals.decided}/{active.length} · 측정 후 결정 수치 {totals.measure}개
           </div>
+          {filter === "edited" && !editedIds.size && <p className="muted">수정한 보호 요구가 없습니다. <button className="btn btn-small" type="button" onClick={() => setFilter("all")}>전체 요구 보기</button></p>}
           {SECURITY_FUNCTIONS.map((fn) => {
             const reqs = fn.requirements.filter((r) => {
               const e = fv?.requirements[r.id];
               if (filter === "undecided") { const [done, total] = reqProgress(r, e, envAnswers, catalog, doc); return !r.fixed && (!decisionComplete(e) || done !== total); }
+              if (filter === "edited") return editedIds.has(r.id);
               if (filter === "measure") return Object.values(e?.numbers ?? {}).some((x) => x.status === "after_measurement");
               return true;
             });
@@ -1348,6 +1363,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
                 {reqs.map((r) => (
                   <RequirementCard
                     key={r.id}
+                    diff={groups.find(g => g.fn.no === fn.no)?.items.find(item => item.r.id === r.id)?.diff}
                     req={r}
                     entry={fv?.requirements[r.id]}
                     ctx={ctx}
@@ -1389,7 +1405,7 @@ export function PolicyForm(props: FormProps<PolicyDoc>) {
   );
 }
 
-function RequirementCard({ req, entry, ctx, isNew, emptyModels, envAnswers, catalog, priorRef, onChange }: { req: Requirement; entry: ReqEntry | undefined; ctx: FormCtx; isNew: boolean; emptyModels: boolean; envAnswers: Record<string, Values | undefined>; catalog?: InputCatalog; priorRef?: { id: string; revision: number; sha256: string }; onChange: (e: ReqEntry | undefined) => void }) {
+function RequirementCard({ diff, req, entry, ctx, isNew, emptyModels, envAnswers, catalog, priorRef, onChange }: { diff?: string; req: Requirement; entry: ReqEntry | undefined; ctx: FormCtx; isNew: boolean; emptyModels: boolean; envAnswers: Record<string, Values | undefined>; catalog?: InputCatalog; priorRef?: { id: string; revision: number; sha256: string }; onChange: (e: ReqEntry | undefined) => void }) {
   const cur = entry ?? emptyReq();
   const connectedFields = packFields(catalog, req.id, req.fields);
   const update = (patch: Partial<ReqEntry>) => {
@@ -1416,6 +1432,7 @@ function RequirementCard({ req, entry, ctx, isNew, emptyModels, envAnswers, cata
         {!req.fixed && <Progress done={done} total={total} />}
       </summary>
       <div className={p.foldBody}>
+        {!isNew && diff && !req.fixed && <div className="small" style={{color:"var(--accent-ink)"}}>저장 판본과 비교 · {diff}</div>}
         {(req.fixed || req.see || req.gateway) && (
           <details className={p.inlineHelp}><summary>기준·적용 범위 안내</summary><Note>
             {req.fixed && <div>{req.fixed}</div>}

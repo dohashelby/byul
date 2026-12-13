@@ -16,11 +16,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
 }
-.box :global(.input) { height: 46px; }
+.box :global(.input) { height: 48px; }
 .title {
   margin: 0;
+  margin-bottom: -12px;
   font-size: 26px;
   font-weight: 730;
 }
@@ -33,7 +35,7 @@
 }
 .hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 .note {
@@ -46,3 +48,10 @@
   font-size: 13px;
   color: var(--error);
 }
+.secret { display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:center; }
+.secret > * { grid-row: 1; }
+.secret input { grid-column:1/-1; width:100%; padding-right:48px; }
+.secret button { grid-column:2; height:40px; display:grid; place-items:center; border:0; background:transparent; color:var(--muted); }
+.secret button:hover { color:var(--accent-ink); }
+.box > .hint:last-child { text-align:center; font-size:13px; }
+.error { padding:12px; border-radius:var(--radius); background:var(--error-soft); }

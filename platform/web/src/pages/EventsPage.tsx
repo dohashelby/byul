@@ -8,7 +8,7 @@ import { DetailPanel, KeyValue } from "../components/DetailPanel";
 import { JsonView } from "../components/JsonView";
 import { InvalidRows, PageHead, Query, StateView } from "../components/Misc";
 import { ChartCard, EVENT_SERIES, TimeBars, eventKey, type EventKey } from "../components/StackedBars";
-import { Short, Time, Value } from "../components/Value";
+import { CopyValue, Short, Time, Value } from "../components/Value";
 import { CATEGORY, OUTCOME, PHASE, SOURCE, label } from "../lib/labels";
 import { countBy, matchesTarget, useEnvTarget } from "../lib/filters";
 import { sliceRange, bucketize, inRange } from "../lib/time";
@@ -181,7 +181,7 @@ function EventPanel({ event: e, all, params, onClose }: { event: RuntimeEvent; a
     <DetailPanel
       inline
       title={<OutcomeBadge outcome={e.outcome} />}
-      subtitle={<span className="mono">{e.event_id}</span>}
+      subtitle={<CopyValue label="이벤트 ID" value={e.event_id}/> }
       onClose={onClose}
       tabs={[
         {

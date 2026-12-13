@@ -1,3 +1,5 @@
+import { RuntimeConsole } from "../components/spatial/RuntimeConsole";
+import { useSpatialMode } from "../components/spatial/Stage";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Scope, CollectorGrid, RecentEvents, issues } from "./runtime/LiveSummary";
@@ -18,6 +20,8 @@ import { GpuPanel } from "./runtime/GpuPanel";
 const AREAS = ["SUP", "REQ", "PLT", "LIF", "OBS"] as const;
 
 export function DashboardPage() {
+  const mode = useSpatialMode("runtime");
+  const [part,setPart] = useState("");
   const overview = useOverview();
   const live = useRuntimeStatus();
   const requests = useRequests();
@@ -46,8 +50,8 @@ export function DashboardPage() {
   const topReasons = [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const resultCounts = new Map(REQUEST_SERIES.map((series) => [series.key, reqRows.filter((r) => r.outcome === series.key).length]));
 
-  return <div className={`page ${s.dashboard}`}>
-    <h1 className={s.title}>운영 대시보드</h1>
+  return <div className={`page ${s.dashboard} ${mode.enabled?'sp-compact':''}`}>
+    <div className="sp-heading"><h1 className={s.title}>운영 대시보드</h1>{mode.toggle}</div>
     <Query q={overview}>{(o) => {
     const status = live.data ? live.data.item : o.status?.item;
     const pending = status?.revalidation?.open_count ?? o.open_revalidation;
@@ -58,6 +62,18 @@ export function DashboardPage() {
     const attention = issues(status, pending);
     const detected = evRows.filter(e => e.outcome === "detected").length;
     if (detected) attention.push({label:`조회 범위 내 탐지 ${detected}건`, path:"/runtime/events"});
+    const summary = <section className={s.section} aria-labelledby="control-observation-heading">
+        <span className="small muted">요청·이벤트는 선택한 환경과 기간 기준입니다. 정책·수집기·재검증은 운영 전체 기준입니다.</span>
+        <h2 id="control-observation-heading">통제·관측 현황</h2>
+        <div className={s.metrics}>
+          <MetricCard title="요청 통제" value={requests.data ? blockedRequests : "–"} caption="엔진 미전달" dot={requests.data ? blockedRequests ? "bad" : "ok" : "none"} onClick={() => go("/runtime/blocked", { section: "requests" })} label="차단 내역의 엔진 미전달 요청 보기" />
+          <MetricCard title="네트워크 드롭 관측" value={events.data ? dropped : "–"} caption="Hubble DROPPED" dot="none" onClick={() => go("/runtime/blocked", { section: "network" })} label="Hubble 드롭 관측 내역 보기" />
+          <MetricCard title="프로세스 이벤트" value={events.data ? process : "–"} caption={processDetected ? `탐지 ${processDetected}건` : "Tetragon"} dot={processDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon", { kind: "process_exec" })} label="프로세스 이벤트 보기" />
+          <MetricCard title="파일 이벤트" value={events.data ? files : "–"} caption={fileDetected ? `탐지 ${fileDetected}건` : "Tetragon"} dot={fileDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon", { kind: "file_access" })} label="파일 이벤트 보기" />
+          <MetricCard title="수집 상태" value={total ? `${connected}/${total}` : "–"} caption={!status ? "미확인" : !total ? "미등록" : connected === total ? "연결 정상" : "연결 상태 보기"} dot={total && connected === total ? "ok" : "warn"} onClick={() => go("/runtime/observe/collectors")} label="수집 상태 보기" />
+        </div>
+      </section>;
+    const latest = <RecentEvents rows={evRows} message={events.isError ? "이벤트 조회 실패" : !events.data ? "이벤트 불러오는 중" : undefined} />;
     return <>
       <Scope status={status} updated={Math.min(requests.dataUpdatedAt, events.dataUpdatedAt)} />
       {(live.isError || o.status_error) && <p className="notice">운영 상태를 갱신하지 못했습니다. 수집기와 정책은 마지막 조회 기준입니다.</p>}
@@ -71,18 +87,13 @@ export function DashboardPage() {
           <Link to={`${item.path}${carry(params, item.path === "/runtime/events" ? {outcome:"detected"} : {})}`}>{item.label} <span aria-hidden="true">→</span></Link>
         </li>)}</ul>
       </section>}
+      {mode.enabled && <RuntimeConsole status={status} requests={requests.data && (!env || targetRef) ? reqRows : undefined}
+        events={events.data && (!env || targetRef) ? evRows : undefined}
+        active={part} select={setPart} reasons={topReasons} blocked={blockedRequests} dropped={dropped}
+        process={process} files={files} processDetected={processDetected} fileDetected={fileDetected} />}
       {(!env || !!targetRef) && <>
-      <section className={s.section} aria-labelledby="control-observation-heading">
-        <span className="small muted">요청·이벤트는 선택한 환경과 기간 기준입니다. 정책·수집기·재검증은 운영 전체 기준입니다.</span>
-        <h2 id="control-observation-heading">통제·관측 현황</h2>
-        <div className={s.metrics}>
-          <MetricCard title="요청 통제" value={requests.data ? blockedRequests : "–"} caption="엔진 미전달" dot={requests.data ? blockedRequests ? "bad" : "ok" : "none"} onClick={() => go("/runtime/blocked", { section: "requests" })} label="차단 내역의 엔진 미전달 요청 보기" />
-          <MetricCard title="네트워크 드롭 관측" value={events.data ? dropped : "–"} caption="Hubble DROPPED" dot="none" onClick={() => go("/runtime/blocked", { section: "network" })} label="Hubble 드롭 관측 내역 보기" />
-          <MetricCard title="프로세스 이벤트" value={events.data ? process : "–"} caption={processDetected ? `탐지 ${processDetected}건` : "Tetragon"} dot={processDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon", { kind: "process_exec" })} label="프로세스 이벤트 보기" />
-          <MetricCard title="파일 이벤트" value={events.data ? files : "–"} caption={fileDetected ? `탐지 ${fileDetected}건` : "Tetragon"} dot={fileDetected ? "warn" : "none"} onClick={() => go("/runtime/observe/tetragon", { kind: "file_access" })} label="파일 이벤트 보기" />
-          <MetricCard title="수집 상태" value={total ? `${connected}/${total}` : "–"} caption={!status ? "미확인" : !total ? "미등록" : connected === total ? "연결 정상" : "연결 상태 보기"} dot={total && connected === total ? "ok" : "warn"} onClick={() => go("/runtime/observe/collectors")} label="수집 상태 보기" />
-        </div>
-      </section>
+      {!mode.enabled && summary}
+      <div className={mode.enabled ? "sp-summary" : undefined}>
       <section className={s.section} aria-labelledby="traffic-heading">
         <h2 id="traffic-heading">트래픽과 이벤트</h2>
         <div className={s.charts}>
@@ -125,10 +136,10 @@ export function DashboardPage() {
           </ChartCard>
         </div>
       </section>
-      <Split>
-        <RecentEvents rows={evRows} message={events.isError ? "이벤트 조회 실패" : !events.data ? "이벤트 불러오는 중" : undefined} />
-        <CollectorGrid status={status} />
-      </Split>
+        {mode.enabled && latest}
+      </div>
+      {mode.enabled && summary}
+      {mode.enabled ? <CollectorGrid status={status} /> : <Split>{latest}<CollectorGrid status={status} /></Split>}
       </>}
       <GpuPanel />
       {status && <details className={`card ${s.policy}`}><summary>요청 통제 정책 보기</summary><KeyValue items={[["Gateway 활성", status.policy.gateway_active ? "활성" : "비활성"], ["사용자별 캐시 분리", <span style={status.policy.cache_isolation.mode === "per_principal" && !status.policy.cache_isolation.ready ? { color: "var(--error)" } : undefined}>{status.policy.cache_isolation.mode === "off" ? "비활성 (사용자 간 prefix cache 공유)" : status.policy.cache_isolation.mode === "per_principal" ? status.policy.cache_isolation.ready ? "활성" : `준비 불가(${status.policy.cache_isolation.unavailable_reason_code ?? "unknown"})` : "확인 안 됨"}</span>]]} /></details>}

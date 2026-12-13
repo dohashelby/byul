@@ -581,14 +581,15 @@
 .reviewLinks button span:last-child { grid-area: 1 / 2 / 3; align-self: center; font-size: 22px; }
 .progressSummary { display: flex; flex-wrap: wrap; gap: 14px 24px; color: var(--text-2); font-size: 13px; }
 .progressSummary strong { color: var(--text); display:block; font-size: 26px; }
-.policyMatrix { display: grid; gap: 12px; }
-.policyMatrix > div { display: grid; grid-template-columns: minmax(110px, 26%) minmax(0,1fr); align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.policyMatrix { display:grid; }
+.policyMatrix > div { padding:12px 0;border-bottom:1px solid var(--grid);display:grid; grid-template-columns: minmax(110px, 26%) minmax(0,1fr); align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
 .policyMatrix > div > span small { color: var(--muted); display: block; font-size: 12px; }
 .policyMatrix > div > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .policyMatrix button { padding: 5px 8px; min-width: 60px; border-radius: 8px; border: 1px solid transparent; background: var(--surface-2); color: var(--text-2); }
 .policyMatrix button small { display: block; font-weight: 500; font-size: 12px; }
 .policyMatrix button[data-ready="true"] { color: var(--accent-ink); background: var(--accent-soft); }
 .policyMatrix button:is([data-state="확인 필요"],[data-state="측정 후 결정"]), .policyMatrix button[data-ready="false"]:is([data-state="변경"],[data-state="유지"]) { color: var(--warn); background: var(--warn-soft); }
+.policyMatrix button[data-edited="true"] { border-inline-start:3px solid var(--accent); }
 .policyMatrix button:hover { border-color: var(--accent); }
 @media(max-width:700px) { .policyMatrix > div { grid-template-columns: minmax(0,1fr); } .policyMatrix > div > span small { display: inline; } }
 .recentDoc { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px; color: var(--text); border-radius: 10px; }
@@ -597,3 +598,7 @@
 .recentDoc svg { color: var(--accent-ink); flex: none; }
 .listProgress { font-variant-numeric: tabular-nums; }
 .listProgress progress { width: 72px; height: 9px; vertical-align: middle; margin-right: 4px; }
+.inputContent section .fold {border:0;border-radius:0;border-top:1px solid var(--border)}
+.inputContent section .foldHead {padding:16px 8px}
+.foldHead:hover {background:var(--surface-2)}
+.fold[open] .foldHead {background:var(--surface-2)}

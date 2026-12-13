@@ -54,7 +54,7 @@ export function EditorSaveBar({ onSave, pending, dirty, issues, localError, save
 }) {
   const state = pending ? "저장 중" : failed && issues.length ? "저장 실패 · 입력 확인 필요" : issues.length ? "저장 전 확인 필요" : dirty ? "미저장 변경 있음" : savedRev !== null ? "저장됨" : "아직 저장하지 않음";
   return <div className={s.saveBar}>
-    <div className={s.saveInfo} role="status" aria-live="polite"><span className={s.status} data-tone={issues.length ? "error" : dirty ? "warn" : "neutral"}>{state}</span>
+    <div className={s.saveInfo} role="status" aria-live="polite"><span className={s.status} data-tone={issues.length ? "error" : dirty ? "warn" : savedRev != null ? "ok" : "neutral"}>{state}</span>
       {savedRev !== null && !dirty && !issues.length && <span className={s.saveHint}>판본 {savedRev}{[0, 3, 6].includes(savedRev % 10) ? "으로" : "로"} 저장했습니다.</span>}
     </div>
     <button className={`btn btn-primary ${s.saveButton}`} aria-label={pending ? "저장 중" : "새 판본으로 저장 (DRAFT)"} type="button" onClick={onSave} disabled={pending || localError}>
@@ -89,6 +89,19 @@ export function InputNavigation({ label, items, done, total, onNavigate, summary
   total: number;
   onNavigate?: (id: string) => void;
 }) {
+  const [current, setCurrent] = useState(items[0]?.id);
+  const sections = items.map(item => item.id).join(" ");
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const ids = new Set(sections.split(" "));
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>("[id]")).filter(node => ids.has(node.id));
+    const observer = new IntersectionObserver(() => {
+      const top = nodes.filter(node => node.getClientRects().length && node.getBoundingClientRect().top <= window.innerHeight * .36 + 1).at(-1);
+      setCurrent((top ?? nodes[0])?.id);
+    }, { rootMargin: `0px 0px -${Math.round(window.innerHeight * .64)}px 0px` });
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, [sections]);
   return <aside className={s.navigation}>
     <div className={s.navHeading}>
       <strong>{label}</strong>
@@ -98,16 +111,17 @@ export function InputNavigation({ label, items, done, total, onNavigate, summary
     <div className={s.navMeta}>
       {summary && <strong>{summary}</strong>}
       <span>남은 항목 {total - done}개 · 오류 {issues}건</span>
+      <span>저장 후 검증 실행 화면에서 준비 상태를 확인하세요.</span>
       {!!missing?.length && <details><summary>미입력·확인 필요 항목 보기</summary>
         <div>{missing.map(({ label, path }) => <button type="button" key={path} onClick={() => {
           onNavigate?.(path);
-          requestAnimationFrame(() => focusInputIssue(path));
+          requestAnimationFrame(() => path.startsWith("req-") ? openInputSection(path) : focusInputIssue(path));
         }}>{label} →</button>)}</div>
       </details>}
     </div>
     <nav aria-label={label}>
       {items.map((item) => (
-        <a key={item.id} href={`#${item.id}`} onClick={(event) => {
+        <a key={item.id} aria-current={item.id === current ? "location" : undefined} href={`#${item.id}`} onClick={(event) => {
           event.preventDefault();
           onNavigate?.(item.id);
           if (document.getElementById(item.id)) openInputSection(item.id);

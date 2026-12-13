@@ -1,3 +1,32 @@
+## 2026-12-13 — SGLang 0.5.22→0.5.23도 한 번 기동 일괄 실측으로 돌리고 NOT_RUN·ABORTED 0을 목표로 한다
+
+사용자 지시(2026-12-13): 허영조 PR을 확인하고 "vLLM 대상으로 했던 조치들 그대로 적용해서 sglang 대상에서도 not_run, aborted 0개 되도록 수정해서 우리 식대로" 만든다.
+
+- **범위 확대:** CLAUDE.md 1절의 "SGLang은 구조 준비까지만, GPU 실측 안 함"(2026-11-09)을 SGLang 한 번 기동 일괄 실측까지 넓힌다.
+  - 엔진 안 guard 센서와 SGLang 생산자 등록은 이번에도 만들지 않는다. binary-v3 원칙("PASS 증명만을 위한 개발은 하지 않는다")에 따른다.
+- **vLLM 조치를 SGLang에 옮긴 방식:**
+  - 판본은 데이터다. `adapters/assets/sglang_release_profiles.json`에 다음을 둔다.
+    - 이미지 고정값: linux/amd64 manifest digest
+    - 기동 인자 이름표와 probe 경로
+    - 설치 패키지 위치
+    - 기본 대상 일괄에서 여는 실행기 목록과 엔진 기록 부재 선언(`stock_campaign`)
+  - core `SglangProvider`가 이 목록으로 실행기를 연다.
+    - 지원표 행 `sglang-stock-campaign-http/1`에는 HTTP 정상 절차 기능만 넣는다.
+    - `native_lifecycle`·`termination`·`runner_capture`는 넣지 않는다.
+  - 엔진 기록이 없는 점검은 HTTP·Kubernetes 절차만 실제로 보내고 COMPLETED로 끝낸다.
+    - 대상: LIF-07·10·12·14, REQ-12·17·18·19·20.
+    - 엔진 기록 단계는 미시도로 남기고 원인 코드를 붙인다.
+    - vLLM의 정상 전용 경로(REQ-08·19, 2026-12-04~05)와 LIF-14 D4 한계 표시를 그대로 따른 것이다.
+  - 공급 창은 SGLang에서 끈다. 공급 점검은 본 기동의 정상 경로 항목으로 돈다. 창은 2026-12-04에 PASS 경로용으로 더한 장치이고, 창의 역할 Pod·프로브는 vLLM 패키지를 전제한다.
+  - REQ-06: 두 판본 모두 `--enable-response-store`로 기동한다. 2026-12-09 결정 A(`VLLM_ENABLE_RESPONSES_API_STORE=1`)의 SGLang 대응이다.
+  - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다.
+  - Kubernetes readiness·startup probe는 `/ready`를 쓴다. SGLang `/health`는 대기 중에 토큰 1개를 생성하기 때문이다. guard 자체 프로브는 `/health`를 그대로 쓴다.
+- **정책은 바꾸지 않는다.** VE-NURI의 승인 이미지·승인 entrypoint·PLT-06 worker 표지·usage 경로는 vLLM 값이다. 그래서 SGLang에서는 SUP-04 등이 정책 범위 FAIL이나 gap이 될 수 있다. 0.32·0.33 때(2026-12-11)처럼 SGLang 이미지 승인 개정을 할지는 사용자 결정이다(열린 질문).
+- **허영조 PR과의 관계:**
+  - Environment S 현장 시험(#336·#341)과 critical-only binary-v3(#334)는 별개 경로다.
+  - 이 작업은 그 코드를 대체하지 않는다.
+  - 확장 패키지의 `SGLangProvider`가 core `SglangProvider`를 상속하게만 바꿨다.
+
 ## 2026-12-11 — 0.32→0.33 실측: VE-NURI 이미지 승인 추가와 SUP-12 판독 고정값
 
 사용자 지시(2026-12-11): "실제 사용자가 쓰는 것처럼 32, 33으로 한번 전체 돌리고 pass fail 몇갠지, fail 이유 뭔지 보고하고 끝내". 같은 날 선택지 두 개에 답했다.

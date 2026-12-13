@@ -11,6 +11,7 @@
 - **지금 범위**(2026-11-09 사용자 결정, [결정 기록](docs/dev-1/user-decisions-20261109.md)):
   - SGLang은 구조 준비까지만 한다. 엔진 provider, 판본 profile, 공통 입력 계약 의미(2절), 엔진 식별 계약(11절)이 여기에 해당한다.
   - SGLang 생산자·설치기·수집 도구·lab·GPU 실측·등록은 하지 않는다. SGLang request-attempt 후보(로컬 브랜치 `claude/sglang-request-attempt`, 병합하지 않음)는 보류한다.
+  - (2026-12-13 사용자 지시로 확대) SGLang 0.5.22→0.5.23도 vLLM과 같은 한 번 기동 일괄 실측(기본 대상, NOT_RUN·ABORTED 0 목표)으로 돌린다. 판본 데이터는 `adapters/assets/sglang_release_profiles.json`, 실행기 개방은 core `SglangProvider`가 한다. 엔진 안 센서·생산자 등록은 여전히 만들지 않고, 엔진 기록 단계는 미시도와 원인 코드로 남긴다(`DECISIONS.md` 2026-12-13).
   - vLLM을 먼저 완성한다(완성 기준은 5절).
 - 계층별로 엔진 지식을 둘 수 있는 곳:
 

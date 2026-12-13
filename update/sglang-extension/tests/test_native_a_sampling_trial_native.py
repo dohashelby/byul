@@ -39,7 +39,7 @@ def originals(tmp_path,version):
     scope=deepcopy(exact(version)[0].scope);context=_context();keyfile='input-path-req08-key.json'
     scope.update(identity_session_sha256=prepared['private_files'][keyfile]['sha256'],context_sha256=sha256_hex(canonical_json(context)))
     plan,expected,policy,send,sent=setup(tmp_path,version,scope=scope)
-    cohort=evidence_contract('sglang_owned_sampling_trial_cohort',plan,prepared);prepared=cohort['prepared']
+    cohort=evidence_contract('sglang_owned_sampling_trial_cohort',plan,prepared,signed_body_registration=True);prepared=cohort['prepared']
     assets,receipt=evidence_contract('sglang_owned_sampling_session_prepare',prepared,tool_id=3)
     start=dict(schema=SCHEMA,profile=PROFILE,commit=sampling_source_release(version)['source_commit'],
         session=receipt['session'],input_session=prepared['session'],cohort_sha256=receipt['cohort_sha256'],
@@ -69,8 +69,8 @@ def originals(tmp_path,version):
 def test_closed_separate_source_packets_actual_private_witnesses_join_each_normal_case_without_false_consumption(version,tmp_path):
     plan,expected,policy,send,sent,cohort,receipt,original=originals(tmp_path,version)
     result=review_sampling_native_original(plan,cohort,receipt,original)
-    assert len(result['cases'])==8 and result['missing_cases']==[]
-    assert len({r['native_request_hmac_sha256'] for r in result['cases'].values()})==8
+    assert len(result['cases'])==12 and result['missing_cases']==[]
+    assert len({r['native_request_hmac_sha256'] for r in result['cases'].values()})==12
     assert all('sampling_same_request_normalized_host_return_unobserved' in r['gaps'] for r in result['cases'].values())
     assert result['final_runner_consumption_verified'] is result['device_values_verified'] is False
     assert result['producer_authenticated'] is result['current_target_and_source_qualified'] is False
@@ -109,7 +109,7 @@ def test_once_after_all_trials_seal_callback_feeds_same_executor_artifact_not_or
     draft=exe(plan,expected,policy,collector).run(definition(),env,plan.values,None,tmp_path/'draft')
     assert cuts==['one-final-cut'] and collector.snapshot()['native_capture_reviewed'] is True
     assert not draft.observations['runner_consumption_verified'].collected
-    review=json.loads(draft.artifacts[0].path.read_bytes());assert len(review['native']['cases'])==8
+    review=json.loads(draft.artifacts[0].path.read_bytes());assert len(review['native']['cases'])==12
     with pytest.raises(ValueError,match='ALREADY_ATTEMPTED'):collector(plan)
     assert cuts==['one-final-cut'] and len(sent)==17
 
@@ -117,7 +117,7 @@ def test_once_after_all_trials_seal_callback_feeds_same_executor_artifact_not_or
 def test_missing_membership_and_failed_final_capture_preserve_normal_response_originals_without_resend(tmp_path):
     plan,expected,policy,send,sent,cohort,receipt,original=originals(tmp_path,'0.5.23')
     missing=review_sampling_native_original(plan,cohort,receipt,replace(original,membership_wires={}))
-    assert len(missing['missing_cases'])==8 and all(not r['candidates'] for r in missing['cases'].values())
+    assert len(missing['missing_cases'])==12 and all(not r['candidates'] for r in missing['cases'].values())
     def unavailable(*args):raise RuntimeError('PRIVATE-DO-NOT-EXPORT')
     collector=SglangReuseASamplingTrialCollector(expected=expected,send_case=send,cohort=cohort,
         sampling_receipt=receipt,capture_native=unavailable)

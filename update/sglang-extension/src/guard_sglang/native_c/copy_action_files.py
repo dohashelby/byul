@@ -25,6 +25,11 @@ from .log_collection import prepare_log_outputs, publish_log_original
 
 PROFILE = 'sglang-owned-copy-action-files/1'
 ARTIFACT = 'sglang-copy-action-file-read-receipts.json'
+AUTHORITY_ROLES = ('approval', 'publisher_manifest', 'enforcement_record', 'clock_original')
+AUTHORITY_KEYS = {'issuer': 'BYUL_COPY_AUTHORITY_ISSUER_KEY',
+    'publisher': 'BYUL_COPY_AUTHORITY_PUBLISHER_KEY',
+    'enforcer': 'BYUL_COPY_AUTHORITY_ENFORCER_KEY',
+    'clock': 'BYUL_COPY_AUTHORITY_CLOCK_KEY'}
 
 
 def _reference(value):
@@ -49,7 +54,7 @@ def _control(ref):
     return strict_json(dependency(str(path), ref['sha256']), limit=262144)
 
 
-def _read(ref, owner_uid):
+def _read(ref, owner_uid, limit=65536):
     path = Path(ref['path']); row = {'read_state': 'SOURCE_READ_FAILED_OR_CHANGED',
         'path_sha256': sha256_hex(os.fsencode(path)), 'original_sha256': None, 'original_bytes': None,
         'file_identity': None, 'owner_uid': None, 'file_mode':None,'process': None, 'clock': None}
@@ -59,7 +64,7 @@ def _read(ref, owner_uid):
         before = path.lstat(); directory = path.parent.stat()
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != owner_uid or stat.S_IMODE(before.st_mode) != 0o600
                 or directory.st_uid != owner_uid or stat.S_IMODE(directory.st_mode) != 0o700): raise ValueError()
-        raw, identity = _read_regular(path, 65536); after = path.lstat();after_directory=path.parent.stat()
+        raw, identity = _read_regular(path, limit); after = path.lstat();after_directory=path.parent.stat()
         ident = lambda v: [v.st_dev, v.st_ino, v.st_size, v.st_mtime_ns, v.st_ctime_ns]
         if (ident(before) != identity or ident(after) != identity or after.st_uid != owner_uid
                 or after.st_mode != before.st_mode or sha256_hex(raw) != ref['sha256']
@@ -77,9 +82,11 @@ def _read(ref, owner_uid):
 
 class CopyActionFileExecutor:
     name = 'required_event_record'; version = '0.1.0+sglang-copy-action-files'
-    def __init__(self, config):
-        keys = {'profile', 'policy', 'selected_plan', 'prepared', 'actions', 'owner_uid', 'attempt_id', 'target_sha256'}
-        if (type(config) is not dict or set(config) != keys or config['profile'] != PROFILE
+    def __init__(self, config, *, environ=None):
+        required = {'profile', 'policy', 'selected_plan', 'prepared', 'actions', 'owner_uid',
+                    'attempt_id', 'target_sha256'}
+        if (type(config) is not dict or set(config) not in (required, required | {'authority'})
+                or config['profile'] != PROFILE
                 or type(config['owner_uid']) is not int or config['owner_uid'] < 0
                 or type(config['actions']) is not list or len(config['actions']) > 256):
             raise ValueError('C_COPY_ACTION_FILE_SELECTION_REQUIRED')
@@ -92,7 +99,22 @@ class CopyActionFileExecutor:
         operations=[Path(path).stem.removeprefix('copy-action-') for path in paths]
         if len(paths) != len(set(paths)) or len(operations)!=len(set(operations)):
             raise ValueError('C_COPY_ACTION_FILE_DUPLICATED')
+        authority = config.get('authority')
+        if 'authority' in config:
+            if (type(authority) is not dict or set(authority) != set(AUTHORITY_ROLES)):
+                raise ValueError('C_COPY_ACTION_AUTHORITY_SELECTION_REQUIRED')
+            for ref in authority.values(): _reference(ref)
         self.config = deepcopy(config)
+        self.environ = {} if environ is None else dict(environ)
+        self.authority_keys = {}
+        if authority is not None:
+            for role, name in AUTHORITY_KEYS.items():
+                value = self.environ.get(name)
+                if value is not None:
+                    if type(value) is not str:
+                        raise ValueError('C_COPY_ACTION_AUTHORITY_KEY_REQUIRED')
+                    self.authority_keys[role] = value.encode()
+        self.authority_available = authority is not None and len(self.authority_keys) == len(AUTHORITY_KEYS)
 
     def prepare(self, check, env, values):
         c = self.config; policy = Policy.model_validate(_control(c['policy']))
@@ -101,6 +123,37 @@ class CopyActionFileExecutor:
         _review(prepared, [], env=env, policy=policy)
         _scope(check, env, policy, plan, c['attempt_id'], c['target_sha256'], prepared)
         return policy, plan, prepared
+
+    def _authority_inputs(self):
+        """Read the selected authority originals; a missing file is not absence."""
+        if 'authority' not in self.config:
+            return None, None
+        if type(self.config['authority']) is not dict:
+            raise ValueError('C_COPY_ACTION_AUTHORITY_SELECTION_REQUIRED')
+        rows = []; raw = {}
+        for role in AUTHORITY_ROLES:
+            ref = self.config['authority'][role]
+            value, row = _read(ref, self.config['owner_uid'], 262144)
+            if row['read_state'] == 'READ_OK_VALID_ACTION':
+                row['read_state'] = 'READ_OK_VALID_AUTHORITY'
+            row['role'] = role
+            rows.append(row)
+            if value is not None:
+                try:
+                    raw[role] = strict_json(value, limit=262144)
+                except (TypeError, ValueError):
+                    row['read_state'] = 'UNSUPPORTED_AUTHORITY_SCHEMA'
+        selected = [{'role': role,
+                     'path_sha256': sha256_hex(os.fsencode(Path(self.config['authority'][role]['path']))),
+                     'expected_sha256': self.config['authority'][role]['sha256']}
+                    for role in AUTHORITY_ROLES]
+        packet = {'selected_inputs': selected,
+                  'selected_inputs_sha256': sha256_hex(canonical_json(selected)), 'rows': rows}
+        if len(raw) != len(AUTHORITY_ROLES):
+            return None, packet
+        if not self.authority_available:
+            raise ValueError('C_COPY_ACTION_AUTHORITY_KEY_REQUIRED')
+        return {**raw, 'keys': self.authority_keys}, packet
 
     def run(self, check, env, values, adapter, workdir):
         outputs = prepare_log_outputs(workdir, [COPY_ORIGINAL, ARTIFACT])
@@ -119,41 +172,69 @@ class CopyActionFileExecutor:
                 if raw is not None:
                     row.update(original_sha256=sha256_hex(raw), original_bytes=len(raw)); raws.append(raw)
             rows.append(row)
+        authority, authority_packet = self._authority_inputs()
         draft = collect_copy_action_inputs(check=check, env=env, policy=policy, plan=plan,
-            attempt_id=c['attempt_id'], target_sha256=c['target_sha256'], prepared=prepared, raw_actions=raws, workdir=workdir)
+            attempt_id=c['attempt_id'], target_sha256=c['target_sha256'], prepared=prepared,
+            raw_actions=raws, workdir=workdir, authority=authority)
+        review = (draft.config or {}).get('authority_review') or {}
         selected = _selection(c['actions'])
         packet = {'schema': 'guard-sglang-copy-action-file-reads/2', 'scope': scope,
             'selected_inputs': selected, 'selected_inputs_sha256': sha256_hex(canonical_json(selected)),
             'prepared_sha256': sha256_hex(canonical_json(prepared)), 'rows': rows,
-            'actual_issuer_verified': False, 'action_writer_authenticated': False, 'independent_clock_calibrated': False,
-            'actual_treatment_verified': False, 'whole_check_verified': False}
+            'actual_issuer_verified': bool(review.get('actual_issuer_verified')),
+            'action_writer_authenticated': bool(review.get('producer_authenticated')),
+            'independent_clock_calibrated': bool(review.get('independent_clock_verified')),
+            'actual_treatment_verified': bool(review.get('actual_treatment_or_reuse_enforcement_verified')),
+            'whole_check_verified': False}
+        if authority_packet is not None:
+            packet['authority'] = authority_packet
+            authority_artifact = next((a for a in draft.artifacts if a.name == 'sglang-copy-action-authority-originals.json'), None)
+            packet['authority']['original_sha256'] = None if authority_artifact is None else sha256_hex(authority_artifact.path.read_bytes())
         path = outputs[ARTIFACT]; publish_log_original(path, canonical_json(packet))
         draft.artifacts.append(DraftArtifact(name=ARTIFACT, path=path, collector=PROFILE)); return draft
 
 
-def copy_action_file_factory(config): return CopyActionFileExecutor(config)
+def copy_action_file_factory(config, *, environ=None): return CopyActionFileExecutor(config, environ=environ)
 
 
 def selected_copy_action_file_factory(config):
     """Existing Guard factory ABI: read only this explicit executor section."""
     if type(config) is not dict or type(config.get('required_event_record')) is not dict:
         raise ValueError('C_COPY_ACTION_FILE_EXECUTOR_SECTION_REQUIRED')
-    return copy_action_file_factory(config['required_event_record'])
+    return copy_action_file_factory(config['required_event_record'],
+        environ=config.get('_runtime_environ'))
 
 
-def review_copy_action_file_report(store, report_ref, evidence_ref):
-    reviewed = review_copy_action_report(store, report_ref, evidence_ref)
+def review_copy_action_file_report(store, report_ref, evidence_ref, *, keys=None):
+    reviewed = review_copy_action_report(store, report_ref, evidence_ref, keys=keys)
     report, plan, _ = _report_graph(store, report_ref); evd = _reader_for_report(store, report, plan, evidence_ref)
     raw, artifact = _original(store, evd, ARTIFACT, 512 * 1024); packet = strict_json(raw, limit=512 * 1024)
     original, _ = _original(store, evd, COPY_ORIGINAL, 2 * 1024**2); source = strict_json(original, limit=2 * 1024**2)
-    if (type(packet) is not dict or set(packet) != {'schema', 'scope', 'prepared_sha256', 'rows', 'selected_inputs', 'selected_inputs_sha256', 'actual_issuer_verified',
-            'action_writer_authenticated', 'independent_clock_calibrated', 'actual_treatment_verified', 'whole_check_verified'}
-            or packet['schema'] != 'guard-sglang-copy-action-file-reads/2' or packet['scope'] != source['scope']
-            or packet['prepared_sha256'] != sha256_hex(canonical_json(source['prepared']))
-            or type(packet['rows']) is not list or len(packet['rows']) > 256
-            or any(packet[k] is not False for k in ('actual_issuer_verified', 'action_writer_authenticated',
-                'independent_clock_calibrated', 'actual_treatment_verified', 'whole_check_verified'))):
+    base_keys = {'schema', 'scope', 'prepared_sha256', 'rows', 'selected_inputs', 'selected_inputs_sha256',
+                 'actual_issuer_verified', 'action_writer_authenticated', 'independent_clock_calibrated',
+                 'actual_treatment_verified', 'whole_check_verified'}
+    if type(packet) is not dict or set(packet) not in (base_keys, base_keys | {'authority'}):
         raise ValueError('C_COPY_ACTION_READ_RECEIPTS_CHANGED')
+    if (packet['schema'] != 'guard-sglang-copy-action-file-reads/2' or packet['scope'] != source['scope']
+            or packet['prepared_sha256'] != sha256_hex(canonical_json(source['prepared']))
+            or type(packet['rows']) is not list or len(packet['rows']) > 256):
+        raise ValueError('C_COPY_ACTION_READ_RECEIPTS_CHANGED')
+    authority = packet.get('authority')
+    if authority is None:
+        if any(packet[k] is not False for k in ('actual_issuer_verified', 'action_writer_authenticated',
+                'independent_clock_calibrated', 'actual_treatment_verified', 'whole_check_verified')):
+            raise ValueError('C_COPY_ACTION_READ_RECEIPTS_CHANGED')
+    else:
+        if (type(authority) is not dict or set(authority) != {'selected_inputs', 'selected_inputs_sha256',
+                'rows', 'original_sha256'}
+                or type(authority['selected_inputs']) is not list
+                or [row.get('role') for row in authority['selected_inputs']] != list(AUTHORITY_ROLES)
+                or authority['selected_inputs_sha256'] != sha256_hex(canonical_json(authority['selected_inputs']))
+                or type(authority['rows']) is not list or len(authority['rows']) != len(AUTHORITY_ROLES)
+                or [row.get('role') for row in authority['rows']] != list(AUTHORITY_ROLES)
+                or authority['original_sha256'] is not None
+                and re.fullmatch('[0-9a-f]{64}', authority['original_sha256']) is None):
+            raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPTS_CHANGED')
     selected = packet['selected_inputs']
     if (type(selected) is not list or len(selected) != len(packet['rows'])
             or packet['selected_inputs_sha256'] != sha256_hex(canonical_json(selected))):
@@ -200,12 +281,64 @@ def review_copy_action_file_report(store, report_ref, evidence_ref):
         for raw in source['action_originals']]
     if actual_operations != read_operations:
         raise ValueError('C_COPY_ACTION_SELECTED_OPERATION_CHANGED')
+    authority_complete = False
+    if authority is not None:
+        for index, (selected_row, row) in enumerate(zip(authority['selected_inputs'], authority['rows'])):
+            if (type(selected_row) is not dict
+                    or set(selected_row) != {'role', 'path_sha256', 'expected_sha256'}
+                    or selected_row['role'] != AUTHORITY_ROLES[index]
+                    or any(type(selected_row[k]) is not str or re.fullmatch('[0-9a-f]{64}', selected_row[k]) is None
+                           for k in ('path_sha256', 'expected_sha256'))
+                    or type(row) is not dict or set(row) != {'read_state', 'path_sha256', 'original_sha256',
+                        'original_bytes', 'file_identity', 'owner_uid', 'file_mode', 'process', 'clock', 'role'}
+                    or row['role'] != selected_row['role'] or row['path_sha256'] != selected_row['path_sha256']
+                    or type(row['read_state']) is not str or row['read_state'] not in {
+                        'READ_OK_VALID_AUTHORITY', 'SOURCE_NOT_PUBLISHED', 'SOURCE_READ_FAILED_OR_CHANGED',
+                        'READER_CLOCK_OR_PROCESS_CHANGED', 'UNSUPPORTED_AUTHORITY_SCHEMA'}):
+                raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPTS_CHANGED')
+            if row['read_state'] == 'READER_CLOCK_OR_PROCESS_CHANGED':
+                if row['clock'] is not None or row['process'] is not None:
+                    raise ValueError('C_COPY_ACTION_CHANGED_CLOCK_UPGRADED')
+            else:
+                _clock(row['clock']); _process(row['process'])
+            if row['read_state'] == 'READ_OK_VALID_AUTHORITY':
+                if (row['original_sha256'] != selected_row['expected_sha256']
+                        or type(row['original_bytes']) is not int or not 0 < row['original_bytes'] <= 262144
+                        or type(row['file_identity']) is not list or len(row['file_identity']) != 5
+                        or any(type(v) is not int or v < 0 for v in row['file_identity'])
+                        or row['file_identity'][2] != row['original_bytes']
+                        or type(row['owner_uid']) is not int or row['owner_uid'] < 0
+                        or type(row['file_mode']) is not int or row['file_mode'] != 0o600):
+                    raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPT_ROW_CHANGED')
+            elif row['original_sha256'] is not None or row['original_bytes'] is not None:
+                raise ValueError('C_COPY_ACTION_AUTHORITY_FAILED_READ_UPGRADED')
+        authority_complete = all(row['read_state'] == 'READ_OK_VALID_AUTHORITY' for row in authority['rows'])
+        recorded = reviewed.get('authority_original_sha256')
+        if authority_complete:
+            if authority['original_sha256'] is None or authority['original_sha256'] != recorded:
+                raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPTS_CHANGED')
+        elif authority['original_sha256'] is not None or recorded is not None:
+            raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPTS_CHANGED')
+        review = reviewed.get('authority_review') or {}
+        expected_flags = {
+            'actual_issuer_verified': bool(review.get('actual_issuer_verified')),
+            'action_writer_authenticated': bool(review.get('producer_authenticated')),
+            'independent_clock_calibrated': bool(review.get('independent_clock_verified')),
+            'actual_treatment_verified': bool(review.get('actual_treatment_or_reuse_enforcement_verified')),
+            'whole_check_verified': False}
+        if any(packet[key] is not value for key, value in expected_flags.items()):
+            raise ValueError('C_COPY_ACTION_AUTHORITY_RECEIPTS_CHANGED')
+    review = reviewed.get('authority_review') or {}
     return {**reviewed, 'schema': 'guard-sglang-copy-action-file-report/2', 'read_receipt_sha256': artifact.sha256,
         'selected_inputs_sha256': packet['selected_inputs_sha256'],
         'selected_metadata_file_count': len(selected), 'valid_metadata_file_count': len(originals),
-        'all_selected_metadata_files_read': complete, 'reader_snapshots': [r['clock'] for r in packet['rows']],
+        'all_selected_metadata_files_read': complete,
+        'authority_inputs_selected': authority is not None,
+        'all_selected_authority_files_read': authority_complete,
+        'reader_snapshots': [r['clock'] for r in packet['rows']],
         'failed_read_states': [r['read_state'] for r in packet['rows'] if r['read_state'] != 'READ_OK_VALID_ACTION'],
-        'reader_time_is_action_writer_time': False, 'action_writer_authenticated': False}
+        'reader_time_is_action_writer_time': False,
+        'action_writer_authenticated': bool(review.get('producer_authenticated'))}
 
 
 def review_copy_action_owner_report(store, report_ref, evidence_ref, *, expected_metadata_owner_uid):
@@ -233,11 +366,15 @@ def review_copy_action_owner_report(store, report_ref, evidence_ref, *, expected
         'selected_UID_approval_verified': False}
 
 
-def prepare_copy_action_file_inputs(*,check,env,policy,plan,attempt_id,target_sha256,prepared,actions,owner_uid,workdir):
+def prepare_copy_action_file_inputs(*,check,env,policy,plan,attempt_id,target_sha256,prepared,actions,owner_uid,workdir,authority=None):
     directory=Path(workdir)
     if not directory.is_absolute():raise ValueError('C_COPY_ACTION_INPUT_DIRECTORY_REQUIRED')
     _review(prepared,[],env=env,policy=policy)
     _scope(check,env,policy,plan,attempt_id,target_sha256,prepared)
+    if authority is not None:
+        if type(authority) is not dict or set(authority) != set(AUTHORITY_ROLES):
+            raise ValueError('C_COPY_ACTION_AUTHORITY_SELECTION_REQUIRED')
+        for ref in authority.values(): _reference(ref)
     bodies={'policy':('copy-policy-original.json',canonical_json(policy.model_dump(mode='json'))),
         'selected_plan':('copy-selected-plan.json',canonical_json(plan.model_dump(mode='json'))),
         'prepared':('copy-prepared-original.json',canonical_json(prepared))}
@@ -246,6 +383,8 @@ def prepare_copy_action_file_inputs(*,check,env,policy,plan,attempt_id,target_sh
     refs={key:{'path':str(outputs[name]),'sha256':sha256_hex(raw)} for key,(name,raw) in bodies.items()}
     config={'profile':PROFILE,**refs,'actions':deepcopy(actions),'owner_uid':owner_uid,
         'attempt_id':attempt_id,'target_sha256':target_sha256}
+    if authority is not None:
+        config['authority']=deepcopy(authority)
     executor=CopyActionFileExecutor(config) # Structural validation; no action file is read.
     if any(len(raw)>262144 for name,raw in bodies.values()):raise ValueError('C_COPY_ACTION_CONTROL_INPUT_BOUND')
     _directory(directory);prepare_log_outputs(directory,names)

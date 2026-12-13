@@ -9,7 +9,7 @@ from guard.runtime.bounded import strict_json
 from guard.executors.log_projection import MAX_ARTIFACT_BYTES,PROFILE,PUBLIC_MARKERS,validate_projection
 from guard.executors.log_analysis_contract import STRICT_JSON_PROFILE,analyze_log_captures
 from .trial_scope import _scope
-from .field_originals import _original,_report_graph,_reader_for_report,_result_for_report
+from .field_originals import _original,_report_graph,_reader_for_report,_result_for_report,original_functional_verdict
 from .log_source_projection import SGLANG_PROFILE,validate_source_projection
 
 
@@ -61,7 +61,7 @@ def review_saved_log_report(store,report_ref,reader_evd_ref,*,original_name='log
     review=review_saved_log_projection(store,reader_evd_ref,original_name=original_name)
     return {'schema':'guard-sglang-saved-log-report-supplement/1','source_report_ref':report.ref().model_dump(mode='json'),
         'original_result_ref':result.ref().model_dump(mode='json'),'original_security_verdict':result.verdicts.security.value,
-        'original_functional_verdict':result.verdicts.functional.value,
+        'original_functional_verdict':original_functional_verdict(result),
         'original_security_failure_tags':[t.value for t in result.security_failure_tags],
         'projection_review':review,'original_objects_and_verdicts_unchanged':True,
         'official_report':False,'current_engine_violation_confirmed':False,'whole_check_verified':False}

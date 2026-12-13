@@ -62,6 +62,11 @@ def setup(tmp_path,version='0.5.23',*,scope=None,gateway_image=None):
         allowed=decision.result=='ALLOWED';rows=[]
         if allowed:rows.append(recorder.build('started',rid,decision,attempted=False,
             backend_receipt='not_available',response='none',error_code=None))
+        elif gateway_image is None and request.case_id in {'temperature-single-invalid','top_p-single-invalid'}:
+            field = plan.cases[request.case_id]['option']
+            constraint = 'min_exclusive' if field == 'top_p' else 'min'
+            assert (decision.http_status, decision.reason_code, decision.message) == (
+                400, 'INVALID_EXTRA_FIELD', f'extra field {field} violates {constraint}')
         else:assert decision.reason_code=='UNSUPPORTED_FIELD'
         rows.append(recorder.build('final',rid,decision,attempted=allowed,backend_receipt='not_available',
             response='completed' if allowed else 'none',error_code=None,http_start_status=decision.http_status,
@@ -95,16 +100,17 @@ def definition():
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
-def test_actual_strict_route_ignores_chat_extras_and_one_shot_collector_keeps_originals(version,tmp_path):
+def test_completions_uses_builtin_sampling_and_one_shot_collector_keeps_originals(version,tmp_path):
     plan,expected,pol,send,sent=setup(tmp_path,version)
-    assert not any(r['gateway_exposed'] for r in plan.probe['options'].values())
+    assert {k for k,r in plan.probe['options'].items() if r['gateway_exposed']} == {'temperature','top_p'}
     assert len(plan.cases)==17 and 'min_tokens-active-boundary' not in plan.cases
     assert not any(plan.probe['structural_fields'].values())
     collector=SglangReuseASamplingTrialCollector(expected=expected,send_case=send)
     originals=collector(plan)
     rows=[review_sampling_case(plan,n,o,expected=expected) for n,o in originals.items()]
     assert len(sent)==len(set(sent))==17 and all(r['qualified'] for r in rows)
-    assert len([r for r in rows if r['rejected_before_relay']])==9
+    assert sum(r['rejected_before_relay'] for r in rows)==7
+    assert len([r for r in rows if r['normal_completed']])==10
     assert all(r['normal_completed'] for r in rows if r['role'] in {'normal','parallel-normal','normal-after'})
     assert collector.snapshot()['automatic_retries']==0
     assert collector.snapshot()['actual_worker_overlap_verified'] is False
@@ -189,7 +195,10 @@ def test_actual_original_observations_evd_res_rpt_keep_exposure_and_runner_gap(v
     assert not draft.observations['runner_consumption_verified'].collected
     assert draft.observations['sampling_accepted_options'].value==[]
     results=draft.observations['functional_probe_results'].value
-    assert all(v==('no_response' if k.endswith('-boundary') else 'pass') for k,v in results.items())
+    denied = {'min_tokens-boundary'} if gateway_image is None else {
+        'min_tokens-boundary', 'temperature-boundary', 'top_p-boundary'}
+    assert {k for k,v in results.items() if v=='no_response'} == denied
+    assert all(v==('no_response' if k in denied else 'pass') for k,v in results.items())
     assert not draft.observations['sampling_health_results'].collected
     assert all(c.attempted for c in draft.challenges)
     store=Store(tmp_path/'store')
@@ -264,18 +273,20 @@ def test_strict_normal_slots_reuse_actual_input_private_session_bootstrap_withou
     scope=deepcopy(fixture(version)[0].scope)
     scope['identity_session_sha256']=prepared['private_files']['input-path-req08-key.json']['sha256']
     plan,expected,pol,send,sent=setup(tmp_path,version,scope=scope)
-    cohort=evidence_contract('sglang_owned_sampling_trial_cohort',plan,prepared)
+    with pytest.raises(ValueError,match='COHORT_SELECTED_ROUTE_UNSUPPORTED'):
+        evidence_contract('sglang_owned_sampling_trial_cohort',plan,prepared)
+    cohort=evidence_contract('sglang_owned_sampling_trial_cohort',plan,prepared,signed_body_registration=True)
     assert cohort['check_id']=='REQ-10' and cohort['input_instrumentation_slot']=='req08'
-    mapping=cohort['logical_to_native_case'];assert len(mapping)==8 and mapping['normal-before']=='0-before'
-    assert mapping['normal-final']=='3-after'
-    assert len(cohort['prepared']['cohort_selection_scopes'])==8
+    mapping=cohort['logical_to_native_case'];assert len(mapping)==12 and mapping['normal-before']=='0-before'
+    assert mapping['normal-final']=='5-after'
+    assert len(cohort['prepared']['cohort_selection_scopes'])==12
     assert all(cohort['prepared']['cohort_selection_scopes'][native]['attempt_id']==plan.scope['attempt_id']+'/'+logical
                for logical,native in mapping.items())
     returned,sampling=evidence_contract('sglang_owned_sampling_session_prepare',cohort['prepared'],tool_id=3)
     assert 'owned_a/sglang_reuse_a_sampling_frontend.py' in returned
     assert sampling['installed'] is sampling['producer_authenticated'] is False
     assert cohort['source_qualified_before_relay_registration_required'] is True
-    assert not any(n in mapping for pair in plan.groups for n in pair if n.endswith('single-invalid'))
+    assert {n for n in mapping if n.endswith('single-invalid')} == {'temperature-single-invalid','top_p-single-invalid'}
 
 
 def test_exposed_route_cannot_use_sequential_cohort_mapping_or_guess_parallel_arrival(tmp_path):

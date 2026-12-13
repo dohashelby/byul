@@ -9,6 +9,19 @@ from guard.store.integrity import verify_attachment
 from .field_scope import review_field_original
 
 
+FUNCTIONAL_NOT_OBSERVED = 'NOT_OBSERVED'
+
+
+def original_functional_verdict(result):
+    """Project the stored functional axis without inventing a verdict.
+
+    binary-v2 results judge only the security axis and store ``functional=None``.
+    Keep that absence explicit; never turn it into PASS or UNKNOWN.
+    """
+    verdict = result.verdicts.functional
+    return FUNCTIONAL_NOT_OBSERVED if verdict is None else verdict.value
+
+
 def _original(store,evidence,name,limit):
     if type(name) is not str or not 0<len(name)<=192:raise ValueError('C_BOUND_FIELD_ORIGINAL_NAME_REQUIRED')
     selected=[a for a in evidence.artifacts if a.name==name]
@@ -108,7 +121,7 @@ def review_field_report(store,report_ref,inputs):
         result=_result_for_report(report,result_rows,evidence)
         review=review_bound_field_original(store,reference,**{k:v for k,v in item.items() if k!='reader_evd_ref'})
         rows.append({**review,'original_result_ref':result.ref().model_dump(mode='json'),
-            'original_security_verdict':result.verdicts.security.value,'original_functional_verdict':result.verdicts.functional.value})
+            'original_security_verdict':result.verdicts.security.value,'original_functional_verdict':original_functional_verdict(result)})
     return {'schema':'guard-sglang-field-report-supplement/1','source_report_ref':report.ref().model_dump(mode='json'),
         'source_plan_ref':plan.ref().model_dump(mode='json'),'attempt_id':report.execution_attempt_id,'rows':rows,
         'state':'BOUND_ORIGINALS_REVIEWED_LIMITED' if rows else 'NO_FIELD_INPUTS',

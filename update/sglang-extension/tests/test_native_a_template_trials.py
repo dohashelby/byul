@@ -91,6 +91,11 @@ def test_strict_original_normal_boundary_specific_plus_one_and_two_literal_rejec
     assert all(rows[n]['normal_completed'] for n in ['normal','boundary','normal-after'])
     assert rows['rendered-plus-one']['rendered_limit_rejected_before_relay']
     assert rows['literal-override-0']['override_rejected_before_relay'] and rows['literal-override-1']['override_rejected_before_relay']
+    assert rows['kwargs-override-0']['override_rejected_before_relay'] and rows['kwargs-override-1']['override_rejected_before_relay']
+    assert {rows[n]['override_field'] for n in ('literal-override-0','literal-override-1')}=={'chat_template'}
+    assert {rows[n]['override_field'] for n in ('kwargs-override-0','kwargs-override-1')}=={'chat_template_kwargs'}
+    assert all(rows[n]['same_request_binding_verified'] for n in ROLES)
+    assert not plan.probe['kwargs_override_gateway_exposed'] and not plan.probe['declared_kwargs_override_rule_present']
     with pytest.raises(ValueError,match='ALREADY_ATTEMPTED'):collector(plan)
     assert sent==list(ROLES) and collector.snapshot()['automatic_retries']==0
     assert b'guard control ' not in canonical_json(plan.manifest())
@@ -211,6 +216,39 @@ def test_empty_but_well_framed_original_packets_cannot_mint_normal_value_authori
     damaged=json.loads(pipeline);damaged['files'][0]['sha256']='0'*64
     with pytest.raises(ValueError):review_template_native_originals(plan,replace(original,pipeline_packet=canonical_json(damaged)),
         prepared=prepared,receipt=receipt,expected=expected)
+
+
+def test_kwargs_override_acceptance_or_missing_case_cannot_become_request_override_rejection(tmp_path):
+    # Semantic unit data only, never a source event, GPU verdict or real receipt.
+    plan,values,pol,expected,prepared,receipt,inputs,send,sent,ctx=setup(tmp_path)
+    originals=SglangReuseATemplateTrialCollector(expected=expected,send_case=send)(plan)
+    trials=[review_template_original(plan,n,o,expected=expected) for n,o in originals.items()]
+    rows={r['case_id']:r for r in trials}
+    def proof(name,count):
+        return dict(qualified=True,selected_template_sha256='a'*64,consumed_tokens=count,
+            sequence_hmac_sha256=sha256_hex(name.encode()),rendered_values_match_source_model_argument=True,
+            verification_receipt_sha256=sha256_hex(('receipt-'+name).encode()))
+    observed={n:proof(n,plan.cases[n]['length_probe']['rendered_tokens'] if plan.cases[n]['length_probe']
+        else plan.cases['normal']['length_probe']['rendered_tokens']) for n in ('normal','boundary','normal-after')}
+    result=template_verdict_inputs(plan,trials,dict(cases=observed))
+    assert result['request_worker_binding_complete'] and result['observations']['request_override_rejected']['value']
+    # A forwarded chat_template_kwargs request is not a rejection even when the
+    # worker consumed a different count than the literal-free normal control.
+    rows['kwargs-override-1'].update(override_rejected_before_relay=False)
+    streams=dict(observed)
+    streams['kwargs-override-1']=proof('kwargs-override-1',plan.cases['normal']['length_probe']['rendered_tokens']+1)
+    damaged=template_verdict_inputs(plan,trials,dict(cases=streams))
+    assert damaged['override_cases']['kwargs-override-1'] is False and not damaged['complete']
+    # Dropping either kwargs case leaves the observation uncollected, not PASS.
+    partial=deepcopy(inputs);partial['cases']=[c for c in partial['cases'] if c['case_id']!='kwargs-override-0']
+    partial['inputs_sha256']=sha256_hex(canonical_json({k:v for k,v in partial.items() if k!='inputs_sha256'}))
+    partial_plan=SglangReuseATemplatePlan(plan.scope,values,model_alias='owned-model',policy_original=pol,
+        installed_gateway_files=source_files(),inputs=partial)
+    partial_trials=[review_template_original(partial_plan,n,o,expected=expected) for n,o in
+        SglangReuseATemplateTrialCollector(expected=expected,send_case=send)(partial_plan).items()]
+    missing=template_verdict_inputs(partial_plan,partial_trials,None)
+    assert not missing['observations']['request_override_rejected']['collected']
+    assert missing['observations']['request_override_rejected']['value'] is None and not missing['complete']
 
 
 def test_original_rule_semantics_keeps_confirmed_effect_when_another_case_is_missing_and_detects_causal_conflict(tmp_path):

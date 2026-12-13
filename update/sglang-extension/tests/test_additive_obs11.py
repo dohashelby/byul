@@ -12,6 +12,7 @@ from guard.models import Evidence, Mode, SecurityFailureTag, Side, Verdict, cano
 from guard.store import Store
 from guard.store.bundle import export_bundle, restore_bundle
 from guard.store.packs import put_pack
+from guard_sglang.native_c.collection_capture import VerifiedCapture
 from guard_sglang.obs11_dependencies import review_report
 from guard_sglang.obs11_originals import (
     ARTIFACT as WITNESS_ARTIFACT, CAPTURE_ROLES, DEPENDENT_EVENT_ARTIFACT,
@@ -30,6 +31,7 @@ PACK = load_pack(Path(__file__).resolve().parents[2] / "packs" / "PACK-BASELINE"
     ('original-matched', 'PASS_WITHHELD'),
     ('original-other-timeline', 'COLLECTION_DEPENDENCY_ARTIFACT_UNVERIFIED'),
     ('witness-matched', 'collection_live_witness_receipts=VERIFIED'),
+    ('witness-issuer', 'collection_live_witness_receipts=VERIFIED'),
     ('witness-access-only', 'collection_live_witness_scope=access'),
     ('witness-other-record-clock', 'collection_live_witness_scope=access'),
     ('witness-other-receipt', 'COLLECTION_WITNESS_RECEIPTS_UNVERIFIED'),
@@ -108,12 +110,14 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
         claims = {key: {'value': whole_scope, 'collected': True} for key in
                   ('collection_producer_authenticated', 'collection_independent_event_verified')}
         captures = []
+        status_original_sha = original.sha256
         for role in CAPTURE_ROLES:
             receipt = store.put_artifact(canonical_json({'example_role': role}))
             artifacts.append({**attachment, 'name': receipt_artifact(role), 'path': receipt.path,
                               'sha256': receipt.sha256, 'bytes': receipt.bytes})
             captures.append({'role': role, 'verification_receipt_sha256':
-                             'a' * 64 if case == 'witness-other-receipt' else receipt.sha256})
+                             'a' * 64 if case == 'witness-other-receipt' else receipt.sha256,
+                             'source_sha256': 'b' * 64, 'boot_sha256': 'd' * 64})
         witness = {**dict.fromkeys(claims, whole_scope), 'data_origin': 'EXAMPLE', 'clock_uncertainty_ms': 60,
                    'access_producer_authenticated': True, 'access_independent_event_verified': True, 'supported_records': ['access'],
                    'scope_sha256': scope_sha, 'request_matches': [{'record': 'access', 'case': 'outage', 'event_key': event_key}],
@@ -129,6 +133,13 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
                       execution={'status': 'COMPLETED', 'attempt_id': attempt, 'executor': {'name': 'log_integrity',
                                  'version': 'EXAMPLE', 'config_sha256': 'b' * 64}}).seal()
     store.put(source)
+    role_issuers = None
+    if case == 'witness-issuer':
+        role_issuers = {source.id: {capture['role']: VerifiedCapture(
+            scope_sha, capture['role'], frozenset((status_original_sha,
+                capture['verification_receipt_sha256'])),
+            sha256_hex(capture['role'].encode()), 'd' * 64, 'b' * 64,
+            capture['verification_receipt_sha256']) for capture in captures}}
     results = judge_plan(store, PACK, plan, judged_at, evidence=[source, peer])
     result = next(row for row in results if row.check_id == check_id)
     assert result.verdicts.security == Verdict.FAIL
@@ -148,7 +159,8 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
             'refs': [*report.refs, alternative.ref()],
         }).seal()
     store.put(report)
-    notes = review_report(store, report.ref())['dependency_notes']
+    supplement = review_report(store, report.ref(), role_issuers=role_issuers)
+    notes = supplement['dependency_notes']
     note = notes[-1]
     assert any(expected in item for item in notes)
     if case == 'extra-result-in-manifest':
@@ -156,7 +168,18 @@ def test_same_attempt_dependency_uses_persisted_result_and_can_be_replayed(tmp_p
         assert f"result={result.id}@{result.revision}" in note
     if witness_case:
         assert any('collection_live_witness_receipts=VERIFIED' in item for item in notes) == (
-            case in {'witness-matched', 'witness-access-only', 'witness-other-record-clock'})
+            case in {'witness-matched', 'witness-issuer', 'witness-access-only', 'witness-other-record-clock'})
+        dependency, = (row for row in supplement['dependencies'] if row['record'] == 'access')
+        assert dependency['source_evidence'] == source.ref().model_dump(mode='json')
+        assert dependency['evidence'] == peer.ref().model_dump(mode='json')
+        assert dependency['result'] == peer_result.ref().model_dump(mode='json')
+        assert dependency['same_attempt'] is True
+        assert supplement['source_report'] == report.ref().model_dump(mode='json')
+    if case == 'witness-issuer':
+        assert supplement['actual_issuer_verified'] is True
+        assert any('collection_live_witness_issuer=VERIFIED' in item for item in notes)
+    else:
+        assert supplement['actual_issuer_verified'] is False
     if case == 'witness-other-record-clock':
         policy_note, = (item for item in notes if ' record=policy ' in item)
         assert 'PASS_WITHHELD' in policy_note

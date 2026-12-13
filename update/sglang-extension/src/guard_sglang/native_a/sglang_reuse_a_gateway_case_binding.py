@@ -18,7 +18,7 @@ from .sglang_reuse_a_send_wait import canonical_json,sha256_hex,_hash
 HEADER='X-Byul-Guard-Case'
 DOMAIN=b'guard-sglang-owned-gateway-case/1\0'
 SCHEMA='guard-sglang-owned-gateway-case/1'
-FLOW_SHA256='1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749'
+FLOW_SHA256='4f4b7fdac31207814683f35f0e711e7979468922e4df5a6322d2c09c44328d13'
 
 
 def signed_gateway_case_header(request,*,encoded_body,scope,key):

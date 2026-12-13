@@ -140,7 +140,9 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                 "state": row.get("state"), "checked_at": row.get("last_success_at"),
                 "storage_bytes": value.get("audit_storage_bytes"), "dropped_spans": value.get("dropped_spans"),
                 "stale_writers": value.get("stale_writers"), "invalid_heartbeats": value.get("invalid_heartbeats"),
-                "rotation_count": value.get("rotation_count"), "fresh_writers": value.get("fresh_writers"),
+                "rotation_count": value.get("rotation_count"),
+                "rotation_generation_sha256": value.get("rotation_generation_sha256"),
+                "fresh_writers": value.get("fresh_writers"),
                 "rotation_reporting_writers": value.get("rotation_reporting_writers"),
                 "rotation_profiles": [
                     {"max_bytes": profile["max_bytes"], "backup_count": profile["backup_count"]}
@@ -201,6 +203,23 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
     }
 
 
+def rotation_delta(previous, current):
+    count = current.get("rotation_count")
+    generation = current.get("rotation_generation_sha256")
+    if current.get("state") != "ok" or type(count) is not int or not generation:
+        return {"state": "unavailable"}
+    if not previous or not previous.get("rotation_generation_sha256"):
+        return {"state": "first_sample"}
+    if previous["rotation_generation_sha256"] != generation:
+        return {"state": "writer_generation_changed"}
+    previous_count = previous.get("rotation_count")
+    if previous.get("state") != "ok" or type(previous_count) is not int:
+        return {"state": "unavailable"}
+    if count < previous_count:
+        return {"state": "counter_decreased"}
+    return {"state": "sampled", "count": count - previous_count}
+
+
 def record_soak(
     plan: PerfPlan,
     *,
@@ -239,14 +258,18 @@ def record_soak(
         pending = None
         next_evidence_offset = 0.0
         evidence_samples = missed_intervals = 0
+        previous_audit = None
 
         def save_probe(future):
-            nonlocal evidence_samples
+            nonlocal evidence_samples, previous_audit
             scheduled, dispatched, task = future
+            evidence = task.result()
+            audit = evidence.get("engine_audit") or {}
             _append(output, {
-                "type": "evidence", **task.result(), "scheduled_offset_s": scheduled,
-                "dispatch_offset_s": dispatched,
+                "type": "evidence", **evidence, "scheduled_offset_s": scheduled,
+                "dispatch_offset_s": dispatched, "audit_rotation_delta": rotation_delta(previous_audit, audit),
             })
+            previous_audit = audit
             evidence_samples += 1
 
         while monotonic() - started < SOAK_SECONDS:

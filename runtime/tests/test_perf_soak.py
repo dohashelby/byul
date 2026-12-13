@@ -175,3 +175,14 @@ class SoakTests(TestCase):
         self.assertEqual(gap["first_missing_offset_s"], 60)
         self.assertEqual(gap["missed_intervals"], SOAK_SECONDS // 60 - 1)
         self.assertEqual(entries[-1]["missed_evidence_intervals"], gap["missed_intervals"])
+
+
+    def test_rotation_delta_requires_stable_writer_generation(self):
+        from labtools.perf_soak import rotation_delta
+
+        previous = {"state": "ok", "rotation_generation_sha256": "generation-a", "rotation_count": 8}
+        self.assertEqual(rotation_delta(previous, {**previous, "rotation_count": 11}), {"state": "sampled", "count": 3})
+        self.assertEqual(rotation_delta(previous, {**previous, "rotation_count": 1}), {"state": "counter_decreased"})
+        self.assertEqual(rotation_delta(previous, {**previous, "rotation_generation_sha256": "generation-b"}),
+                         {"state": "writer_generation_changed"})
+        self.assertEqual(rotation_delta(previous, {**previous, "rotation_generation_sha256": None}), {"state": "unavailable"})

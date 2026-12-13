@@ -24,6 +24,7 @@ import queue
 import threading
 import time
 from typing import Any, Callable, Iterator, Mapping, TextIO
+from uuid import uuid4
 
 
 from serving_runtime.audit_plugin.context import (
@@ -153,6 +154,7 @@ class AuditSpanWriter:
         self._last_drop_at: str | None = None
         self.written_spans = 0
         self.rotation_count = 0
+        self.rotation_generation = uuid4().hex
         if self.engine == "vllm":
             self.vllm_hook_errors = 0
         self.slot_table: Any = None
@@ -279,6 +281,7 @@ class AuditSpanWriter:
                 "dropped_spans": status["dropped_spans"], "written_spans": status["written_spans"],
                 "rotation_max_bytes": status["rotation_max_bytes"],
                 "rotation_backup_count": status["rotation_backup_count"],
+                "rotation_generation": self.rotation_generation,
                 **{key: status[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if key in status},
             }
             if self.dependency_monitor is not None:

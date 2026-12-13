@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""Independent B5 streaming benchmark with GPU and prefix-cache preflight."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import csv
+import hashlib
+from http.client import HTTPConnection, HTTPSConnection
+import json
+import math
+import os
+from pathlib import Path
+import re
+import socket
+import ssl
+import statistics
+import subprocess
+import threading
+import time
+from urllib.request import urlopen
+
+
+def configure(argv=None):
+    global args, RUN, PHASE, ROUTE, CONCURRENCIES, INPUTS, REPEATS, OUT, BASE, SCHEME, PORT, REMOTE_PORT, TLS, TOKEN
+    parser = argparse.ArgumentParser()
+    parser.add_argument('run', type=Path)
+    parser.add_argument('phase', choices=('baseline_plugin_off', 'byul_plugin_on'))
+    parser.add_argument('route', choices=('gateway', 'engine_direct'))
+    parser.add_argument('--profile', choices=('legacy', 'extended'), default='legacy')
+    parser.add_argument('--expected-max-num-seqs', type=int, required=True)
+    parser.add_argument('--repeats', default='1,2,3')
+    parser.add_argument('--inputs', default='short,long')
+    parser.add_argument('--concurrencies', default=None)
+    parser.add_argument('--transport', choices=('http', 'https'), default=os.getenv('B5_TRANSPORT'))
+    parser.add_argument('--target-port', type=int, default=os.getenv('B5_TARGET_PORT'))
+    parser.add_argument('--connection', choices=('fresh', 'reuse'), default=os.getenv('B5_CONNECTION', 'fresh'))
+    args = parser.parse_args(argv)
+    if args.transport not in (None, 'http', 'https') or args.connection not in ('fresh', 'reuse'):
+        parser.error('invalid B5 transport or connection mode')
+    RUN, PHASE, ROUTE = args.run, args.phase, args.route
+    if args.expected_max_num_seqs < 1:
+        raise SystemExit('expected max-num-seqs must be positive')
+    CONCURRENCIES = tuple(int(x) for x in (args.concurrencies or ('1,4,8,16' if args.profile == 'extended' else '1,4,8')).split(','))
+    INPUTS = tuple(args.inputs.split(','))
+    REPEATS = tuple(int(x) for x in args.repeats.split(','))
+    if not CONCURRENCIES or any(x < 1 for x in CONCURRENCIES) or not INPUTS or any(x not in ('short', 'long') for x in INPUTS) or not REPEATS or any(x < 1 for x in REPEATS):
+        raise SystemExit('invalid benchmark shape')
+    OUT = RUN / ('B5-Independent-Extended' if args.profile == 'extended' else 'B5-Independent') / PHASE / ROUTE
+    default_scheme = 'https' if ROUTE == 'gateway' else 'http'
+    if (args.transport and args.transport != default_scheme) or args.target_port or args.connection != 'fresh':
+        OUT /= f'{args.transport or default_scheme}-{args.connection}-target{args.target_port or "default"}'
+    ssh_config_preflight(args.profile)
+    BASE = ['kubectl', '--context', os.environ['SCENE_CONTEXT'],
+            '--kubeconfig', os.environ['SCENE_KUBECONFIG'], '-n', os.environ['SCENE_NAMESPACE']]
+    SCHEME = args.transport or default_scheme
+    REMOTE_PORT = args.target_port if args.target_port is not None else (9443 if ROUTE == 'gateway' else 8000)
+    if not 1 <= REMOTE_PORT <= 65535:
+        parser.error('invalid target port')
+    PORT = (18000 if ROUTE == 'engine_direct' and REMOTE_PORT == 8000 else 18443)
+    TLS = None
+    if SCHEME == 'https':
+        TLS = ssl.create_default_context(cafile=os.environ['SCENE_TLS_CERT'])
+        TLS.check_hostname = False
+    TOKEN = Path(os.environ['SCENE_TOKEN_A_FILE']).read_text().strip() if ROUTE == 'gateway' else None
+    OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+PROMPTS = {
+    'short': 'Describe one routine service health check in one sentence.',
+    'long': ('Describe a routine service health check with one observation, one audit record, '
+             'and one recovery step. ') * 16,
+}
+MAX_TOKENS = 32
+ENGINE_METRICS = {
+    'vllm:num_requests_running': sum,
+    'vllm:num_requests_waiting': sum,
+    'vllm:kv_cache_usage_perc': max,
+    'vllm:prefix_cache_queries_total': sum,
+    'vllm:prefix_cache_hits_total': sum,
+}
+CACHE_HITS = 'vllm:prefix_cache_hits_total'
+CACHE_QUERIES = 'vllm:prefix_cache_queries_total'
+CACHE_SERIES = 'prefix_cache_counter_series'
+GPU_FIELDS = ('gpu_utilization_pct', 'gpu_memory_mib', 'gpu_memory_total_mib')
+METRIC_LINE = re.compile(
+    r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{((?:[^"\\}]|"[^"\\]*(?:\\.[^"\\]*)*")*)\})?'
+    r'[ \t]+([^ \t]+)(?:[ \t]+[0-9]+)?[ \t]*$'
+)
+METRIC_LABEL = re.compile(r'\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"\s*(?:,|$)')
+
+
+def engine_state():
+    obj = json.loads(subprocess.check_output(BASE + ['get', 'deployment', 'serving-engine', '-o', 'json'], timeout=30))
+    pod = obj['spec']['template']['spec']
+    engines = [c for c in pod['containers'] if c['name'] == 'engine']
+    if len(engines) != 1 or any(c['name'] == 'install-byul-lab' for c in pod.get('initContainers', [])):
+        raise RuntimeError('customer engine without LAB required')
+    engine = engines[0]
+    values = engine.get('args', [])
+    positions = [i for i, value in enumerate(values) if value == '--max-num-seqs']
+    if len(positions) != 1 or positions[0] + 1 >= len(values):
+        raise RuntimeError('engine max-num-seqs unavailable')
+    actual = int(values[positions[0] + 1])
+    if actual != args.expected_max_num_seqs:
+        raise RuntimeError(f'engine max-num-seqs mismatch: actual={actual} expected={args.expected_max_num_seqs}')
+    if os.environ.get('SCENE_CUSTOMER_ENGINE_IMAGE') and engine['image'] != os.environ['SCENE_CUSTOMER_ENGINE_IMAGE']:
+        raise RuntimeError('customer engine image mismatch')
+    model_positions = [i for i, value in enumerate(values) if value == '--model']
+    model_ref = values[model_positions[0] + 1] if len(model_positions) == 1 and model_positions[0] + 1 < len(values) else None
+    model_name = os.environ.get('SCENE_ENGINE_MODEL_NAME') or (Path(model_ref).name if model_ref else None)
+    if args.profile == 'extended' and not model_name:
+        raise RuntimeError('engine model name unavailable')
+    audit = [c for c in pod.get('initContainers', []) if c['name'] == 'install-byul-audit']
+    if bool(audit) != (PHASE == 'byul_plugin_on'):
+        raise RuntimeError('engine audit plugin phase mismatch')
+    return {'max_num_seqs': actual, 'engine_image': engine['image'],
+            'engine_model_name': model_name,
+            'audit_plugin_enabled': bool(audit),
+            'pod_template_sha256': hashlib.sha256(json.dumps(obj['spec']['template'], sort_keys=True).encode()).hexdigest(),
+            'engine_args': values}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def wait_port(port):
+    for _ in range(60):
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=1):
+                return
+        except OSError:
+            time.sleep(1)
+    raise RuntimeError('forward unavailable')
+
+
+def ssh_config_preflight(profile):
+    if profile != 'extended':
+        return
+    value = os.environ.get('BYUL_SSH_CONFIG')
+    if not value or not Path(value).is_file() or not os.access(value, os.R_OK):
+        raise SystemExit('extended B5 requires a readable BYUL_SSH_CONFIG with the gpu host alias')
+
+
+def labels_for_sample(raw):
+    labels = {}
+    offset = 0
+    while raw[offset:].strip():
+        match = METRIC_LABEL.match(raw, offset)
+        if match is None or match[1] in labels:
+            raise ValueError('invalid or duplicate Prometheus label')
+        labels[match[1]] = match[2]
+        offset = match.end()
+    return tuple(sorted(labels.items()))
+
+
+def parse_engine_metrics(raw):
+    samples = {name: {} for name in ENGINE_METRICS}
+    for line in raw.splitlines():
+        prefix = re.split(r'[\s{]', line, maxsplit=1)[0]
+        if prefix not in samples:
+            continue
+        match = METRIC_LINE.fullmatch(line)
+        if match is None:
+            raise ValueError(f'malformed vLLM metric sample: {prefix}')
+        name, raw_labels, raw_value = match.groups()
+        labels = labels_for_sample(raw_labels or '')
+        value = float(raw_value)
+        if (labels in samples[name] or not math.isfinite(value) or value < 0
+                or (name == 'vllm:kv_cache_usage_perc' and value > 1)):
+            raise ValueError(f'invalid or duplicate vLLM metric sample: {name}')
+        samples[name][labels] = value
+
+    result = {name: ENGINE_METRICS[name](values.values()) for name, values in samples.items() if values}
+    hits, queries = samples[CACHE_HITS], samples[CACHE_QUERIES]
+    if hits and queries:
+        if hits.keys() != queries.keys() or any(hits[labels] > queries[labels] for labels in hits):
+            raise ValueError('vLLM prefix cache hit and query series are inconsistent')
+        series_models = {dict(labels).get('model_name') for labels in hits}
+        if len(series_models) != 1:
+            raise ValueError('B5 requires cache counters for one served model')
+        result[CACHE_SERIES] = [
+            {'labels': dict(labels), 'hits': hits[labels], 'queries': queries[labels]} for labels in sorted(hits)
+        ]
+    return result
+
+
+def engine_metrics():
+    try:
+        with urlopen('http://127.0.0.1:18000/metrics', timeout=2) as response:
+            return parse_engine_metrics(response.read().decode())
+    except (OSError, ValueError) as error:
+        return {'metrics_error': str(error)[:200]}
+
+
+def parse_gpu_metrics(raw):
+    lines = raw.splitlines()
+    if len(lines) != 1:
+        raise ValueError('expected a single GPU sample')
+    utilization, used, total = (float(value.strip()) for value in lines[0].split(','))
+    if not (math.isfinite(total) and 0 <= utilization <= 100 and 0 <= used <= total and total > 0):
+        raise ValueError('invalid GPU utilization or memory sample')
+    return dict(zip(GPU_FIELDS, (utilization, used, total)))
+
+
+def instrumentation_preflight(metrics, resources):
+    missing = sorted(ENGINE_METRICS.keys() - metrics.keys())
+    if missing:
+        reason = metrics.get('metrics_error')
+        suffix = f' ({reason})' if reason else ''
+        raise RuntimeError(f'vLLM /metrics missing valid samples: {", ".join(missing)}{suffix}')
+    if CACHE_SERIES not in metrics:
+        raise RuntimeError('vLLM /metrics prefix cache series are missing')
+    if not all(name in resources for name in GPU_FIELDS):
+        raise RuntimeError(f'GPU metrics unavailable: {resources.get("gpu_error_type", "missing sample")}')
+
+
+def cache_counter_deltas(before, after):
+    if CACHE_SERIES not in before or CACHE_SERIES not in after:
+        return None
+    initial, current = before[CACHE_SERIES], after[CACHE_SERIES]
+    if [sample['labels'] for sample in initial] != [sample['labels'] for sample in current]:
+        return None
+    hit_delta = query_delta = 0.0
+    for previous, sample in zip(initial, current):
+        hits = sample['hits'] - previous['hits']
+        queries = sample['queries'] - previous['queries']
+        if not 0 <= hits <= queries:
+            return None
+        hit_delta += hits
+        query_delta += queries
+    if query_delta <= 0:
+        return None
+    return {CACHE_HITS: hit_delta, CACHE_QUERIES: query_delta}
+
+
+def cache_after_warmup(initial, resources, *, timeout_s=8):
+    deadline = time.monotonic() + timeout_s
+    while True:
+        current = engine_metrics()
+        if cache_counter_deltas(initial, current) is not None:
+            instrumentation_preflight(current, resources)
+            return current
+        if time.monotonic() >= deadline:
+            raise RuntimeError('vLLM prefix cache counters did not record a valid warmup query window')
+        time.sleep(0.25)
+
+
+def resource_metrics():
+    result = {'sampled_at': now()}
+    try:
+        raw = subprocess.check_output(
+            BASE + ['exec', 'deployment/serving-gateway', '-c', 'gateway', '--',
+                    'sh', '-c', 'cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.current'],
+            stderr=subprocess.DEVNULL, timeout=8).decode().splitlines()
+        result['gateway_cpu_usage_usec'] = int(next(line.split()[1] for line in raw if line.startswith('usage_usec ')))
+        result['gateway_memory_bytes'] = int(raw[-1])
+    except Exception as error:
+        result['gateway_error_type'] = type(error).__name__
+    try:
+        raw = subprocess.check_output(
+            ['ssh', '-F', os.environ['BYUL_SSH_CONFIG'], '-o', 'BatchMode=yes', 'gpu',
+             'nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total',
+             '--format=csv,noheader,nounits'], stderr=subprocess.DEVNULL, timeout=8).decode()
+        result.update(parse_gpu_metrics(raw))
+    except Exception as error:
+        result['gpu_error_type'] = type(error).__name__
+    return result
+
+
+def connection():
+    if SCHEME == 'https':
+        return HTTPSConnection('127.0.0.1', PORT, context=TLS, timeout=150)
+    return HTTPConnection('127.0.0.1', PORT, timeout=150)
+
+
+def one(index, input_name, conn):
+    body = {'model': os.environ['SCENE_MODEL'],
+            'messages': [{'role': 'user', 'content': PROMPTS[input_name]}],
+            'max_tokens': MAX_TOKENS, 'temperature': 0, 'stream': True,
+            'stream_options': {'include_usage': True}}
+    headers = {'Content-Type': 'application/json'}
+    if args.connection == 'fresh':
+        headers['Connection'] = 'close'
+    if TOKEN is not None:
+        headers['Authorization'] = 'Bearer ' + TOKEN
+    payload = json.dumps(body).encode()
+    started = time.perf_counter()
+    started_at = now()
+    status = None
+    request_id = None
+    first_text = None
+    first_text_at = None
+    usage = None
+    finish_reason = None
+    generated_chars = 0
+    done = False
+    error_type = None
+    reused = False
+    setup_s = None
+    tls_session_resumed = None
+    finished = None
+    try:
+        previous = conn.sock
+        if previous is None:
+            connect_started = time.perf_counter()
+            conn.connect()
+            setup_s = time.perf_counter() - connect_started
+            if SCHEME == 'https':
+                tls_session_resumed = conn.sock.session_reused
+        conn.request('POST', '/v1/chat/completions', body=payload, headers=headers)
+        reused = previous is not None and conn.sock is previous
+        with conn.getresponse() as response:
+            status = response.status
+            request_id = response.headers.get('X-Request-ID')
+            if status != 200:
+                response.read()
+            else:
+                for line in response:
+                    if not line.startswith(b'data: '):
+                        continue
+                    data = line[6:].strip()
+                    if data == b'[DONE]':
+                        done = True
+                        finished = time.perf_counter()
+                        if args.connection == 'reuse':
+                            # Drain the framed response before issuing the next request.
+                            while response.read(65536):
+                                pass
+                        break
+                    try:
+                        event = json.loads(data)
+                    except ValueError:
+                        continue
+                    if event.get('usage'):
+                        usage = event['usage']
+                    for choice in event.get('choices') or []:
+                        delta = choice.get('delta') or {}
+                        content = delta.get('content') or choice.get('text')
+                        if isinstance(content, str) and content:
+                            if first_text is None:
+                                first_text = time.perf_counter()
+                                first_text_at = now()
+                            generated_chars += len(content)
+                        if choice.get('finish_reason') is not None:
+                            finish_reason = choice['finish_reason']
+    except Exception as error:
+        conn.close()
+        error_type = type(error).__name__
+        timed_out = isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError)
+    else:
+        timed_out = False
+    finished = finished if finished is not None else time.perf_counter()
+    success = status == 200 and first_text is not None and done and error_type is None
+    return {'index': index, 'http_status': status, 'request_id': request_id,
+            'started_at': started_at, 'first_generated_at': first_text_at, 'connection_reused': reused,
+            'connect_setup_s': setup_s, 'tls_session_resumed': tls_session_resumed,
+            'ttft_s': first_text - started if first_text is not None else None,
+            'duration_s': finished - started, 'generated_chars': generated_chars,
+            'prompt_tokens': (usage or {}).get('prompt_tokens'),
+            'completion_tokens': (usage or {}).get('completion_tokens'),
+            'finish_reason': finish_reason, 'stream_done': done,
+            'success': success, 'error_type': error_type, 'timeout': timed_out}
+
+
+def percentile(values, q):
+    ordered = sorted(values)
+    return ordered[max(0, min(len(ordered) - 1, int(q * len(ordered) + 0.999999) - 1))]
+
+
+def distribution_from(rows, key):
+    values = [row[key] for row in rows if isinstance(row.get(key), (int, float))]
+    return ({'mean': statistics.mean(values), 'p50': percentile(values, 0.50),
+             'p95': percentile(values, 0.95), 'p99': percentile(values, 0.99)}
+            if values else None)
+
+
+def requests_for_worker(indices, input_name):
+    rows = []
+    if args.connection == 'reuse':
+        conn = connection()
+        try:
+            return [one(index, input_name, conn) for index in indices]
+        finally:
+            conn.close()
+    for index in indices:
+        conn = connection()
+        try:
+            rows.append(one(index, input_name, conn))
+        finally:
+            conn.close()
+    return rows
+
+
+def measure(input_name, concurrency, repeat):
+    state = engine_state()
+    before_metrics = engine_metrics()
+    preflight_resources = resource_metrics() if args.profile == 'extended' else {}
+    if args.profile == 'extended':
+        try:
+            instrumentation_preflight(before_metrics, preflight_resources)
+        except RuntimeError as error:
+            (OUT / f'{input_name}-c{concurrency}-r{repeat}-metrics-preflight-failure.json').write_text(
+                json.dumps({'error': str(error), 'engine_metrics': before_metrics,
+                            'resources': preflight_resources}, indent=2))
+            raise
+    warmups = requests_for_worker(range(-1, -6, -1), input_name)
+    if args.profile == 'extended' and any(not row['success'] for row in warmups):
+        (OUT / f'{input_name}-c{concurrency}-r{repeat}-warmup-failure.json').write_text(
+            json.dumps({'input': input_name, 'concurrency': concurrency, 'repeat': repeat,
+                        'warmups': warmups}, indent=2))
+        raise RuntimeError('warmup failed; measured requests not started')
+    if args.connection == 'reuse' and not all(row['connection_reused'] for row in warmups[1:]):
+        raise RuntimeError('requested connection reuse was not observed in warmup; measured requests not started')
+    if args.profile == 'extended':
+        try:
+            before_metrics = cache_after_warmup(before_metrics, preflight_resources)
+        except RuntimeError as error:
+            (OUT / f'{input_name}-c{concurrency}-r{repeat}-cache-warmup-failure.json').write_text(
+                json.dumps({'error': str(error), 'engine_metrics_before_warmup': before_metrics,
+                            'warmups': warmups}, indent=2))
+            raise
+    else:
+        before_metrics = engine_metrics()
+    sampled_metrics = []
+    resource_samples = []
+    stop = threading.Event()
+
+    def sample_engine():
+        while not stop.is_set():
+            engine_sample = engine_metrics()
+            engine_sample['sampled_at_utc'] = now()
+            sampled_metrics.append(engine_sample)
+            stop.wait(0.2)
+
+    def sample_resources():
+        while not stop.is_set():
+            resource_samples.append(resource_metrics())
+            stop.wait(1)
+
+    samplers = [threading.Thread(target=sample_engine, daemon=True)]
+    if args.profile == 'extended':
+        samplers.append(threading.Thread(target=sample_resources, daemon=True))
+    for sampler in samplers:
+        sampler.start()
+    started = time.perf_counter()
+    try:
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            if args.connection == 'fresh':
+                rows = list(pool.map(lambda i: requests_for_worker((i,), input_name)[0], range(50)))
+            else:
+                workers = min(50, concurrency)
+                groups = pool.map(lambda i: requests_for_worker(range(i, 50, workers), input_name), range(workers))
+                rows = sorted((row for group in groups for row in group), key=lambda row: row['index'])
+        measured_done = time.perf_counter()
+    finally:
+        stop.set()
+        for sampler in samplers:
+            sampler.join()
+    wall = measured_done - started
+    after_metrics = engine_metrics()
+    running_values = [sample['vllm:num_requests_running'] for sample in sampled_metrics
+                      if isinstance(sample.get('vllm:num_requests_running'), (int, float))
+                      and not isinstance(sample['vllm:num_requests_running'], bool)]
+    waiting_values = [sample['vllm:num_requests_waiting'] for sample in sampled_metrics
+                      if 'vllm:num_requests_waiting' in sample]
+    successes = [r for r in rows if r['success']]
+    reuses = sum(row['connection_reused'] for row in rows)
+    expected_reuses = 50 - min(50, concurrency) if args.connection == 'reuse' else 0
+    cache_names = tuple(name for name in ENGINE_METRICS if 'cache' in name)
+    cache_available = all(name in sample for sample in (before_metrics, after_metrics) for name in cache_names)
+    cache_delta = cache_counter_deltas(before_metrics, after_metrics) if cache_available else None
+    cache_available = cache_delta is not None
+
+    def distribution(key):
+        values = [r[key] for r in successes if isinstance(r[key], (float, int))]
+        return ({'mean': statistics.mean(values), 'median': statistics.median(values),
+                 'p50': percentile(values, 0.50), 'p95': percentile(values, 0.95),
+                 'p99': percentile(values, 0.99)} if values else None)
+    cpu_pair = ([resource_samples[0]['gateway_cpu_usage_usec'], resource_samples[-1]['gateway_cpu_usage_usec']]
+                if len(resource_samples) >= 2 and
+                all('gateway_cpu_usage_usec' in sample for sample in (resource_samples[0], resource_samples[-1]))
+                else None)
+    result = {'phase': PHASE, 'route': ROUTE, 'model': os.environ['SCENE_MODEL'],
+              'transport': {'scheme': SCHEME, 'target_port': REMOTE_PORT, 'connection': args.connection,
+                            'observed_reuses': reuses, 'expected_reuses': expected_reuses,
+                            'matched': reuses == expected_reuses,
+                            'new_connection_setup_s': distribution_from(rows, 'connect_setup_s'),
+                            'tls_sessions_resumed': (sum(row['tls_session_resumed'] is True for row in rows)
+                                                     if SCHEME == 'https' else None)},
+              'metrics_preflight': {'engine': before_metrics, 'resources': preflight_resources},
+              'engine_model_name': state['engine_model_name'],
+              'input': input_name, 'prompt_sha256': hashlib.sha256(PROMPTS[input_name].encode()).hexdigest(),
+              'output_max_tokens': MAX_TOKENS, 'concurrency': concurrency,
+              'max_num_seqs': state['max_num_seqs'], 'engine_queue_expected': concurrency > state['max_num_seqs'],
+              'engine_state': state,
+              'engine_waiting_peak': max(waiting_values) if waiting_values else None,
+              'engine_running_peak': max(running_values) if running_values else None,
+              'engine_running_sample_count': len(running_values),
+              'engine_running_16_sample_count': sum(value >= 16 for value in running_values),
+              'engine_running_16_sample_fraction': (
+                  sum(value >= 16 for value in running_values) / len(running_values)
+                  if running_values else None),
+              'engine_metric_samples': sampled_metrics,
+              'resource_samples': resource_samples,
+              'gpu_utilization_pct': distribution_from(resource_samples, 'gpu_utilization_pct'),
+              'gpu_memory_mib': distribution_from(resource_samples, 'gpu_memory_mib'),
+              'gateway_memory_bytes': distribution_from(resource_samples, 'gateway_memory_bytes'),
+              'gateway_cpu_usage_usec_before_after': cpu_pair,
+              'gateway_cpu_cores_mean': (max(0, cpu_pair[1]-cpu_pair[0]) / 1_000_000 / wall
+                                         if cpu_pair and wall else None),
+              'resource_available': {
+                  'gpu': any('gpu_utilization_pct' in sample for sample in resource_samples)
+                         and not any('gpu_error_type' in sample for sample in resource_samples),
+                  'cache': cache_available,
+                  'engine': bool(running_values and waiting_values),
+                  'gateway': any('gateway_memory_bytes' in sample for sample in resource_samples),
+              },
+              'batch_membership_evidence': 'unavailable',
+              'actual_batch_size_distribution': None,
+              'cache_metrics_before': before_metrics,
+              'cache_metrics_after': after_metrics,
+              'cache_counter_deltas': cache_delta,
+              'repeat': repeat, 'warmup_count': 5, 'measured_count': 50,
+              'warmup_failures': sum(not r['success'] for r in warmups),
+              'failure_definition': 'HTTP != 200, missing generated text, missing [DONE], or transport error',
+              'success_count': len(successes), 'failure_count': 50 - len(successes),
+              'timeout_count': sum(bool(r.get('timeout')) for r in rows),
+              'http_429_count': sum(r.get('http_status') == 429 for r in rows),
+              'http_503_count': sum(r.get('http_status') == 503 for r in rows),
+              'ttft_s': distribution('ttft_s'), 'duration_s': distribution('duration_s'),
+              'requests_per_s': len(successes) / wall,
+              'completion_tokens_per_s': (sum(r['completion_tokens'] for r in successes) / wall
+                                          if successes and all(isinstance(r['completion_tokens'], int)
+                                                               for r in successes) else None),
+              'prompt_tokens_range': ([min(r['prompt_tokens'] for r in successes),
+                                       max(r['prompt_tokens'] for r in successes)]
+                                      if successes and all(isinstance(r['prompt_tokens'], int)
+                                                           for r in successes) else None),
+              'completion_tokens_range': ([min(r['completion_tokens'] for r in successes),
+                                           max(r['completion_tokens'] for r in successes)]
+                                          if successes and all(isinstance(r['completion_tokens'], int)
+                                                               for r in successes) else None),
+              'wall_seconds': wall, 'rows': rows}
+    target = OUT / f'{input_name}-c{concurrency}-r{repeat}.json'
+    target.write_text(json.dumps(result, indent=2))
+    if args.profile == 'extended':
+        csv_path = target.with_suffix('.csv')
+        with csv_path.open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    print(f'{PHASE} {ROUTE} {input_name} c{concurrency} r{repeat} '
+          f'success={len(successes)}/50 ttft_p95={result["ttft_s"]["p95"] if result["ttft_s"] else None} '
+          f'tokens_per_s={result["completion_tokens_per_s"]}', flush=True)
+    return result
+
+
+def main(argv=None):
+    configure(argv)
+    state = engine_state()
+    log_suffix = f'-r{REPEATS[0]}' if args.profile == 'extended' and len(REPEATS) == 1 else ''
+    (OUT / f'engine-preflight{log_suffix}.json').write_text(json.dumps(state, indent=2))
+    log = (OUT / f'forward{log_suffix}.log').open('wb')
+    engine_log = (OUT / f'engine-forward{log_suffix}.log').open('wb')
+    engine_proc = subprocess.Popen(BASE + ['port-forward', '--address', '127.0.0.1',
+                                           'deployment/serving-engine', '18000:8000'],
+                                   stdout=engine_log, stderr=subprocess.STDOUT)
+    gateway_proc = (subprocess.Popen(BASE + ['port-forward', '--address', '127.0.0.1',
+                                            f'deployment/serving-{"gateway" if ROUTE == "gateway" else "engine"}',
+                                            f'{PORT}:{REMOTE_PORT}'],
+                                     stdout=log, stderr=subprocess.STDOUT)
+                    if PORT != 18000 else None)
+    try:
+        wait_port(18000)
+        if PORT != 18000:
+            wait_port(PORT)
+        results = []
+        for input_name in INPUTS:
+            for concurrency in CONCURRENCIES:
+                for repeat in REPEATS:
+                    results.append(measure(input_name, concurrency, repeat))
+        summary_path = OUT / 'summary.json'
+        summary = json.loads(summary_path.read_text()) if summary_path.exists() else []
+        indexed = {(row['input'], row['concurrency'], row['repeat']): row for row in summary}
+        for result in results:
+            indexed[(result['input'], result['concurrency'], result['repeat'])] = {
+                k: v for k, v in result.items() if k not in ('rows', 'engine_metric_samples', 'resource_samples')}
+        summary = list(indexed.values())
+        (OUT / 'summary.json').write_text(json.dumps(summary, indent=2))
+        return 0 if all(
+            result['failure_count'] == 0 and result['transport']['matched']
+            and (args.profile != 'extended' or all(result['resource_available'][key] for key in ('gpu', 'cache', 'engine')))
+            for result in results
+        ) else 1
+    finally:
+        for proc in (engine_proc, gateway_proc):
+            if proc is None:
+                continue
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        log.close()
+        engine_log.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

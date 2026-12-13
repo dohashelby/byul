@@ -496,7 +496,7 @@ def _issuer_event(check_id, path):
     return digest, {f'{_EVENT_PREFIX[check_id]}_{k}': v for k, v in event.items()}
 
 
-def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None):
+def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None, *, env=None):
     """Return (file hashes, values, validity) for the stage-3 keys of this check."""
     cid, files, values, validity = check.id, {}, {}, None
     for entry, key in PRODUCERS_3.get(cid, {}).items():
@@ -513,8 +513,11 @@ def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_unt
             raise RunBindingUnavailable('RUN_BINDING_CONFIG_INVALID')
         values.update({f'observation_{role}_actor_sha256': _hex(digest) for role, digest in actors.items()})
     elif cid == 'REQ-06':
-        from guard.executors.stored_response_contract import REVIEWED_SOURCES
-        values.update({f'stored_{name}_source_sha256': REVIEWED_SOURCES[name] for name in _STORED_SOURCES})
+        # The release's reviewed Responses source pins (provider contract, 2026-12-13); a release
+        # without its own contract keeps the original reviewed adapter pins.
+        from guard.executors.stored_response_contract import REVIEWED_SOURCES, reviewed_sources
+        sources = reviewed_sources(env) if env is not None else dict(REVIEWED_SOURCES)
+        values.update({f'stored_{name}_source_sha256': sources[name] for name in _STORED_SOURCES})
     elif cid in _EVENT_FIELDS:
         files['issuer_event_sha256'], event = _issuer_event(cid, run_cfg['issuer_event'])
         values.update(event)
@@ -698,7 +701,8 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                     raise RunBindingUnavailable('RUN_BINDING_TRANSITION_GENERATIONS_INVALID') from None
             files.update(stage_files)
         if 3 in stages:
-            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until)
+            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until,
+                                                           env=env)
             if (supply_digests is not None
                     and stage_values['supply_record_source_sha256'] != supply_digests['record_producer']):
                 raise RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_PRODUCER_CHANGED')

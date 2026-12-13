@@ -42,7 +42,7 @@ export type Painter = {
   dispose: () => void;
 };
 export const elevation = (Math.PI * 32) / 180;
-export const ink = { blue: "#56baff", ok: "#34d6ab", warn: "#f4b860", bad: "#f36b7f", off: "#8da4c1" };
+export const ink = { blue: "#799ed1", ok: "#60b79f", warn: "#d8a657", bad: "#df727c", off: "#8998aa" };
 export const owns = (rack: Rack, id: string) => rack.id === id || rack.blades.some((b) => b.id === id);
 export const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(n, hi));
 export const isEngine = (slot: Slot) => slot === "core" || slot === "left" || slot === "right";

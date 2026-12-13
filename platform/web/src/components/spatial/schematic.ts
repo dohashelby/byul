@@ -16,54 +16,6 @@ function start(canvas: HTMLCanvasElement, f: Frame) {
   return c;
 }
 
-// Identical symbols in WebGL and in the lightweight canvas view.
-export function badge(kind: "policy" | "validation" | "revalidation") {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 192;
-  const c = canvas.getContext("2d");
-  if (!c) return canvas;
-  c.lineJoin = c.lineCap = "round";
-  const gradient = c.createLinearGradient(20, 0, 165, 183);
-  gradient.addColorStop(0, "#86ebff");
-  gradient.addColorStop(0.35, "#387dfe");
-  gradient.addColorStop(1, "#193881");
-  c.strokeStyle = "#bef2ff";
-  c.lineWidth = 6;
-  c.fillStyle = gradient;
-  c.beginPath();
-  if (kind === "policy") {
-    c.moveTo(96, 10);
-    c.lineTo(170, 38);
-    c.quadraticCurveTo(174, 142, 96, 179);
-    c.quadraticCurveTo(18, 142, 22, 38);
-    c.closePath();
-  } else c.arc(96, 96, 85, 0, Math.PI * 2);
-  c.fill();
-  c.stroke();
-  c.strokeStyle = "white";
-  c.lineWidth = 11;
-  c.beginPath();
-  if (kind === "revalidation") {
-    c.arc(96, 96, 47, 0.1, Math.PI * 1.76);
-    c.lineTo(126, 30);
-    c.moveTo(129, 63);
-    c.lineTo(98, 66);
-  } else if (kind === "validation") {
-    c.arc(82, 82, 37, 0, Math.PI * 2);
-    c.moveTo(108, 108);
-    c.lineTo(141, 141);
-    c.moveTo(70, 82);
-    c.lineTo(79, 91);
-    c.lineTo(96, 73);
-  } else {
-    c.moveTo(61, 91);
-    c.lineTo(85, 115);
-    c.lineTo(132, 65);
-  }
-  c.stroke();
-  return canvas;
-}
-
 // The underlay is independent of the renderer. Links describe recorded relationships only.
 export function floor(canvas: HTMLCanvasElement, f: Frame, layout: Layout) {
   const c = start(canvas, f);
@@ -81,7 +33,7 @@ export function floor(canvas: HTMLCanvasElement, f: Frame, layout: Layout) {
     c.beginPath();
     c.moveTo(from.x, from.y);
     c.bezierCurveTo(mx, from.y, mx, to.y, to.x, to.y);
-    c.lineWidth = lit ? 3.5 : recorded ? 2.1 : 1.45;
+    c.lineWidth = lit ? 2.3 : recorded ? 1.6 : 1.15;
     if (!recorded) c.setLineDash([5, 5]);
     c.strokeStyle = color;
     c.stroke();
@@ -128,35 +80,25 @@ export function floor(canvas: HTMLCanvasElement, f: Frame, layout: Layout) {
   }
   for (const r of f.bodies) {
     const { x, y, size: s } = r;
-    const color = f.pulse?.includes(r.id) ? "#47deff" : isEngine(r.slot) ? "#4c95fc" : ink[r.tone];
+    const selected = owns(r, f.hover) || owns(r, f.active) || f.pulse?.includes(r.id);
     c.save();
     c.translate(x, y);
     c.scale(s, s * lean);
     const shadow = c.createRadialGradient(0, 0, 0.75, 0, 0, 1.97);
     shadow.addColorStop(0, f.light ? "#294c727a" : "#000918");
-    shadow.addColorStop(0.51, color + "27");
-    shadow.addColorStop(1, color + "00");
+    shadow.addColorStop(0.51, selected ? "#567aa73b" : "#10172025");
+    shadow.addColorStop(1, "#0e172100");
     c.fillStyle = shadow;
     c.fillRect(-2, -2, 4, 4);
-    c.strokeStyle = color + (owns(r, f.hover) ? "ee" : f.light ? "ac" : "68");
-    c.lineWidth = 1 / s;
-    for (const radius of isEngine(r.slot) ? [1.52, 1.65, 1.77] : [1.26]) {
-      c.beginPath();
-      c.arc(0, 0, radius, 0, 2 * Math.PI);
-      c.stroke();
-      c.setLineDash([0.025, 0.15]);
-    }
     c.restore();
   }
 }
 
 // Canvas fallback uses the same dimensions and hit regions as the hardware view.
 export function schematic(canvas: HTMLCanvasElement): Painter {
-  let badges: Record<"policy" | "validation" | "revalidation", HTMLCanvasElement> | undefined;
   let zones: [Path2D, string][] = [];
   return {
     paint(f) {
-      badges ??= { policy: badge("policy"), validation: badge("validation"), revalidation: badge("revalidation") };
       const c = start(canvas, f);
       zones = [];
       function shape(points: Point[], fill: string | CanvasGradient, stroke: string, width: number, id?: string) {
@@ -241,89 +183,21 @@ export function schematic(canvas: HTMLCanvasElement): Painter {
         }
         slab(1.05, 0.126, 0, r.id, color);
         if (!isEngine(r.slot)) {
-          const w = s * 1.51,
-            top = y - w;
-          const path = new Path2D();
-          path.roundRect(x - w / 2, top, w, w, 0.14 * s);
-          zones.unshift([path, r.id]);
-          if (r.slot === "validation" || r.slot === "policy" || r.slot === "revalidation") {
-            c.drawImage(badges[r.slot], x - w / 2, top, w, w);
-          } else if (r.slot === "evidence") {
-            for (let i = 0; i < 3; i++) slab(0.75, 0.27, 0.19 + i * 0.34, r.id, color);
-          } else if (r.slot === "gateway") {
-            const a = x - w / 2;
-            shape(
-              [
-                [a, y],
-                [a, top],
-                [a + w, top],
-                [a + w, y],
-              ],
-              color + "44",
-              color,
-              2.5,
-              r.id,
-            );
-            shape(
-              [
-                [a, y],
-                [a, top],
-                [a + w, top],
-                [a + w, y],
-              ],
-              "",
-              "#4d78b6",
-              0.14 * s,
-            );
-          } else if (r.slot === "network") {
-            const nodes: Point[] = [
-              [x, top],
-              [x - w / 2, y - s * 0.4],
-              [x + w / 2, y - s * 0.4],
-              [x, y],
-            ];
-            for (const p of nodes) for (const q of nodes) shape([p, q], "", color, 1.4);
-            for (const p of nodes) {
-              c.beginPath();
-              c.arc(...p, s * 0.17, 0, Math.PI * 2);
-              c.fillStyle = color;
-              c.fill();
-            }
+          const n = r.slot === "evidence" ? 3 : r.slot === "policy" ? 1 : 2;
+          for (let i = 0; i < n; i++) slab(0.91, 0.15, 0.14 + i * 0.19, r.id, "#8195ad", r.slot === "gateway");
+          const z = 0.14 + n * 0.19;
+          if (r.slot === "network") {
+            for (const x of [-0.58, 0.58])
+              for (const y of [-0.58, 0.58]) {
+                shape([project(0, 0, z), project(x, y, z)], "", color, 1.3);
+              }
           } else {
-            const line = r.slot === "process";
-            for (let i = line ? 0 : 2; i >= 0; i--) {
-              const left = x - w / 2 + 0.14 * s * i,
-                z = top + 0.15 * s - 0.13 * s * i;
-              shape(
-                [
-                  [left, z],
-                  [left + w, z],
-                  [left + w, z + w * 0.73],
-                  [left, z + w * 0.73],
-                ],
-                "#19375d",
-                color,
-                1.3,
-                r.id,
-              );
-              if (line)
-                shape(
-                  [0, 0, 0.2, -0.26, 0.19, 0, 0].map((val, i) => [left + w * (0.08 + i * 0.14), z + w * (0.36 + val)]),
-                  "",
-                  color,
-                  1.65,
-                );
-              else
-                for (const d of [0.19, 0.36, 0.53])
-                  shape(
-                    [
-                      [left + w * 0.16, z + d * w],
-                      [left + w * 0.8, z + d * w],
-                    ],
-                    "",
-                    color,
-                    1.2,
-                  );
+            for (const d of [-0.3, 0, 0.3]) {
+              const line =
+                r.slot === "process"
+                  ? [project(d, -0.6, z), project(d, 0.6, z)]
+                  : [project(-0.6, d, z), project(0.6, d, z)];
+              shape(line, "", color, 1.45);
             }
           }
           continue;
@@ -336,7 +210,12 @@ export function schematic(canvas: HTMLCanvasElement): Painter {
           for (let j = -4; j <= 4; j++) {
             const p = 0.084 * j,
               d = 0.45 + Math.abs(j) * 0.045;
-            shape([turn(0.28, p), turn(d, p), turn(d + 0.08, p * 1.47), turn(0.78, p * 1.47)], "", color + "af", 0.9);
+            shape(
+              [turn(0.28, p), turn(d, p), turn(d + 0.08, p * 1.47), turn(0.78, p * 1.47)],
+              "",
+              color + "af",
+              0.9,
+            );
           }
         }
         slab(0.79, 0.063, z, r.id, color, false, true);
@@ -350,7 +229,7 @@ export function schematic(canvas: HTMLCanvasElement): Painter {
         shape(
           Array.from({ length: 16 }, (_, i) => {
             const a = (i * Math.PI) / 8,
-              b = i % 2 ? 0.067 : i % 4 ? 0.152 : 0.26;
+              b = i % 2 ? 0.044 : i % 4 ? 0.108 : 0.18;
             return project(b * Math.cos(a), b * Math.sin(a), z + 0.095);
           }),
           "#062049",

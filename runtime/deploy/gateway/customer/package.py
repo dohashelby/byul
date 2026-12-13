@@ -16,8 +16,11 @@ from product_source import stage
 
 
 TOOLS = Path("runtime/deploy/gateway/customer")
+# The Platform API validates the read-only LAB response even when the source is unconfigured.
+REPORT_SCHEMA = Path("contracts/schemas/runtime-lab-report.schema.json")
 EXTRA = (
     Path("contracts/examples/verification-result.json"),
+    REPORT_SCHEMA,
     Path("platform/api/src/byul_platform/bundle_inputs.py"),
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
@@ -83,6 +86,8 @@ def overlay_sources(source, output):
 
 
 def _excluded(name):
+    if name == REPORT_SCHEMA.as_posix():
+        return False
     return name in NONCUSTOMER_TOOLS or any(
         DISALLOWED_COMPONENT.search(part) for part in PurePosixPath(name).parts
     )

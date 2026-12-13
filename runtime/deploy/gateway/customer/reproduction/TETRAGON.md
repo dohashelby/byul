@@ -6,6 +6,8 @@ SHA-256, 빌드한 웹 파일 목록과 해시, 최종 아카이브의 이름과
 `package.py`에서 다시 검증한다. Gateway 설정은 기존 이미지가 이미
 지원하는 상태 파일 경로를 사용한다. 기존 linux/amd64 이미지와 wheel은
 템플릿에서 꺼내고, 패키지 도구가 이미지에 내장된 wheel까지 대조한다.
+플랫폼의 읽기 전용 LAB 보고서 응답 검증에 필요한
+`contracts/schemas/runtime-lab-report.schema.json`을 Git 소스에서 포함한다.
 
 1. 작업용 임시 디렉터리에서 입력 아카이브 SHA-256과 잠금 파일을 대조한 후
    아카이브를 새 디렉터리에 푼다. `TEMPLATE`은 그 안의 최상위 릴리스 폴더다.

@@ -27,6 +27,17 @@ def test_package_stages_the_verification_example(tmp_path):
     assert (tmp_path / bundle_inputs).read_bytes() == (REPO / bundle_inputs).read_bytes()
 
 
+
+def test_customer_package_keeps_the_read_only_lab_report_contract(tmp_path):
+    spec = importlib.util.spec_from_file_location("customer_package_report_schema", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.overlay_sources(REPO, tmp_path)
+    report = Path("contracts/schemas/runtime-lab-report.schema.json")
+    package.require_customer_paths([report.as_posix()])
+    assert (tmp_path / report).read_bytes() == (REPO / report).read_bytes()
+
+
 def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path):
     spec = importlib.util.spec_from_file_location("customer_package_guide", SCRIPT)
     packaging = importlib.util.module_from_spec(spec)

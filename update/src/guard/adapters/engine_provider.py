@@ -420,6 +420,12 @@ class SglangProvider(EngineProvider):
         row = admission['engine_records'].get(executor)
         return dict(row) if row is not None else None
 
+    def template_profile(self):
+        # The shipped engine-neutral guard text-chat template (`SGLangAdapter.supports_template_profile`);
+        # SGLang selects it with `--chat-template <path>`. Not a launch or a runtime receipt.
+        from .vllm import CHAT_TEMPLATE_SHA256, CHAT_TEMPLATE_CONTAINER_PATH
+        return {'sha256': CHAT_TEMPLATE_SHA256, 'container_path': CHAT_TEMPLATE_CONTAINER_PATH}
+
 
 PROVIDERS = {
     'vllm': VllmProvider(),

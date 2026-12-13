@@ -109,13 +109,23 @@ def capture_startup_log_prefix(target, env, *, duration=15, binary="kubectl", ru
         raise ValueError("LIF01_BOOT_PREFIX_UNVERIFIED") from None
 
 
+def _source_lookup(adapter, env):
+    """The reviewed startup source contract of the adapter, else of the engine provider (unvalidated)."""
+    method = getattr(adapter, "startup_load_source", None)
+    return (method(env) if callable(method) else
+            get_provider(env.engine.name).evidence_contract("startup_load_source", env))
+
+
 def _source_profile(adapter, env):
     if adapter is None:
         raise ValueError("LIF01_BOOT_SOURCE_UNQUALIFIED")
-    method = getattr(adapter, "startup_load_source", None)
-    source = (method(env) if callable(method) else
-              get_provider(env.engine.name).evidence_contract("startup_load_source", env))
-    return _validate_source_profile(source)
+    return _validate_source_profile(_source_lookup(adapter, env))
+
+
+def startup_source_absence(adapter, env, check_id):
+    """The release's declared absence for `check_id` when no startup source contract exists, else None."""
+    from .supply_source_absence import contract_absence
+    return contract_absence(env, check_id, lambda: _source_lookup(adapter, env))
 
 
 def _validate_source_profile(source):
@@ -292,13 +302,27 @@ class KubernetesNormalStartupLoadExecutor:
         source_reader.deadline = transport.deadline
         return target, target_sha, source, transport, source_reader
 
+    def _declared_setup(self, raw, env, *, expected_target_sha256, duration):
+        """The exact target and its boot transport when the release declares no startup source contract."""
+        from .supply_source_absence import boot_transport
+        target = strict_json(raw, limit=_LIMIT)
+        target_sha = sha256_hex(canonical_json(target))
+        if target_sha != expected_target_sha256 or self._expected_target_sha256 not in (None, target_sha):
+            raise ValueError
+        transport = boot_transport(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
+                                   runner=self.runner)
+        return target, target_sha, transport
+
     def prepared_normal_startup_load(self, check, env, values, *, expected_target_sha256):
         """Validate the saved target, source profile and transport settings without collecting."""
         self.validate_policy(check, values)
         try:
             raw = dependency(self.cfg["target"], None)
-            self._target_setup(raw, env, expected_target_sha256=expected_target_sha256,
-                               duration=self.cfg.get("max_duration_seconds", 20))
+            duration = self.cfg.get("max_duration_seconds", 20)
+            if startup_source_absence(None, env, check.id) is not None:
+                self._declared_setup(raw, env, expected_target_sha256=expected_target_sha256, duration=duration)
+                return
+            self._target_setup(raw, env, expected_target_sha256=expected_target_sha256, duration=duration)
         except (AttributeError, KubernetesBindingError, KeyError, OSError, OverflowError, TypeError, ValueError):
             raise ValueError("LIF01_BOOT_TARGET_OR_SOURCE_UNVERIFIED") from None
 
@@ -306,14 +330,28 @@ class KubernetesNormalStartupLoadExecutor:
         self.validate_policy(check, values)
         started = utcnow()
         duration = self.cfg.get("max_duration_seconds", 20)
+        absence = None
         try:
             raw = dependency(self.cfg["target"], None)
             if adapter is None:
                 raise ValueError
-            target, target_sha, source, transport, source_reader = self._target_setup(
-                raw, env, expected_target_sha256=self._expected_target_sha256, duration=duration, adapter=adapter)
+            absence = startup_source_absence(adapter, env, check.id)
+            if absence is not None:
+                target, target_sha, transport = self._declared_setup(
+                    raw, env, expected_target_sha256=self._expected_target_sha256, duration=duration)
+            else:
+                target, target_sha, source, transport, source_reader = self._target_setup(
+                    raw, env, expected_target_sha256=self._expected_target_sha256, duration=duration, adapter=adapter)
         except (AttributeError, KubernetesBindingError, KeyError, OSError, TypeError, ValueError):
             raise ValueError("LIF01_BOOT_TARGET_OR_SOURCE_UNVERIFIED") from None
+        if absence is not None:
+            # No reviewed startup source for this release (declared): the owned boot reads only.
+            from .supply_source_absence import finish_boot
+            return finish_boot(self, check, env, transport=transport, target=target, target_sha256=target_sha,
+                               absence=absence, gap_prefix="LIF01_BOOT",
+                               base_missing=[*_MISSING, "ordinary_model_load_report"], option=NORMAL_OPTION,
+                               profile=PROFILE, artifact_name="startup_load_cost.json", started=started,
+                               workdir=workdir)
 
         prefix = target["startup_log_prefix"]
         observed = None

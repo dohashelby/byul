@@ -132,7 +132,22 @@ def _parser_profile(env):
     return profile
 
 
-def parser_transport(target, env, *, duration, binary="kubectl", runner=None):
+def parser_source_absence(env, check_id, adapter=None):
+    """The release's declared absence when its parser or startup source contract is missing, else None.
+
+    SUP-05, SUP-09 and SUP-11 read the same startup trace, so they share one declaration row.
+    """
+    from .kubernetes_normal_startup_load import _source_lookup
+    from .supply_source_absence import contract_absence
+    return contract_absence(env, check_id, lambda: (
+        None if get_provider(env.engine.name).evidence_contract("config_parser_source", env) is None
+        or _source_lookup(adapter, env) is None else True))
+
+
+def parser_transport(target, env, *, duration, binary="kubectl", runner=None, check_id="SUP-05"):
+    if parser_source_absence(env, check_id) is not None:
+        from .supply_source_absence import boot_transport
+        return boot_transport(target, env, duration=duration, binary=binary, runner=runner)
     _parser_profile(env)
     return normal_startup_load_transport(target, env, duration=duration, binary=binary, runner=runner)
 
@@ -261,6 +276,15 @@ class KubernetesNormalConfigParserExecutor:
         target_sha = sha256_hex(canonical_json(target))
         if target_sha != self.expected:
             raise ValueError(f"{self.gap_prefix}_TARGET_CHANGED")
+        absence = parser_source_absence(env, check.id, adapter) if adapter is not None else None
+        if absence is not None:
+            # No reviewed parser or startup source for this release (declared): the owned boot reads only.
+            from .supply_source_absence import boot_transport, finish_boot
+            transport = boot_transport(target, env, duration=30, runner=self.runner)
+            return finish_boot(self, check, env, transport=transport, target=target, target_sha256=target_sha,
+                               absence=absence, gap_prefix=self.gap_prefix, base_missing=list(self.gaps),
+                               option=self.option, profile=self.observation_profile,
+                               artifact_name=self.artifact_name, started=started, workdir=workdir)
         profile = _parser_profile(env)
         program = self.reader_program(profile)
         transport = normal_startup_load_transport(target, env, duration=30, runner=self.runner)

@@ -294,7 +294,13 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 from guard.executors.kubernetes_gateway_observation import snapshot_owner
                 snapshot_owner(target, binding)
             if scoped_check == "LIF-01":
-                from guard.executors.kubernetes_normal_startup_load import normal_startup_load_transport
+                from guard.executors.kubernetes_normal_startup_load import (normal_startup_load_transport,
+                                                                            startup_source_absence)
+                from guard.executors.supply_source_absence import boot_transport
+                # A release that declares no startup source contract keeps only the owned boot reads.
+                if startup_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("startup_load_source", env) is None:
                     raise ValueError("LIF01_BOOT_SOURCE_UNQUALIFIED")
                 normal_startup_load_transport(target, env, duration=1)
@@ -340,21 +346,31 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                         raise ValueError("REQ20_CAPTURE_SOURCE_UNQUALIFIED")
                     normal_graph_capture_transport(target, env, duration=1)
             elif scoped_check == "SUP-07":
-                from guard.executors.kubernetes_normal_compile_cache import normal_compile_cache_transport
+                from guard.executors.kubernetes_normal_compile_cache import (compile_source_absence,
+                                                                             normal_compile_cache_transport)
+                from guard.executors.supply_source_absence import boot_transport
+                if compile_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("compile_cache_source", env) is None:
                     raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
                 normal_compile_cache_transport(target, env, duration=1)
             elif scoped_check == "SUP-05" and config_parser:
                 from guard.executors.kubernetes_normal_config_parser import parser_transport
-                parser_transport(target, env, duration=1)
+                parser_transport(target, env, duration=1, check_id=scoped_check)
             elif scoped_check in BOOT_IDENTITY_OPTIONS:
                 from guard.executors.kubernetes_normal_config_parser import parser_transport
-                parser_transport(target, env, duration=1)
+                parser_transport(target, env, duration=1, check_id=scoped_check)
             elif scoped_check == "SUP-10":
                 from guard.executors.kubernetes_installed_plugin_inventory import installed_plugin_inventory_transport
                 installed_plugin_inventory_transport(target, env, duration=1)
             elif scoped_check == "SUP-12":
-                from guard.executors.kubernetes_normal_safetensors_reader import normal_safetensors_reader_transport
+                from guard.executors.kubernetes_normal_safetensors_reader import (normal_safetensors_reader_transport,
+                                                                                  reader_source_absence)
+                from guard.executors.supply_source_absence import boot_transport
+                if reader_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("safetensors_reader_source", env) is None:
                     raise ValueError("SUP12_SAFETENSORS_READER_SOURCE_UNQUALIFIED")
                 normal_safetensors_reader_transport(target, env, duration=1)

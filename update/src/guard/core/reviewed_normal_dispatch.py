@@ -63,11 +63,13 @@ def uses_reviewed_entry(check_id, settings):
                for key, value in reviewed_check_settings(check_id).items())
 
 
-def eligible(check, settings, executor):
+def eligible(check, settings, executor, *, record_absence=False):
+    """`record_absence`: the side's release declares the engine records absent and the side names no
+    prepared input (`executors.declared_record_absence`); a prepared case then has only its target."""
     if check.id not in _TYPES or type(settings) is not dict:
         return False
     name = REVIEWED_PREPARED_CASES.get(check.id)
-    fields = {"target", "prepared"} if name is not None else {"target"}
+    fields = {"target", "prepared"} if name is not None and record_absence is not True else {"target"}
     if check.id in REVIEWED_RECORD_FILES:
         fields.add(REVIEWED_RECORD_FILES[check.id])
     # An optional input file is checked like a required one when present (non-empty path).
@@ -91,11 +93,17 @@ def eligible(check, settings, executor):
             and cls.__module__ == "guard.executors." + module and cls.__qualname__ == typename)
 
 
-def required_input_gap(check, env, values, executor, target_sha256, *, prepared_sha256=None):
-    """Validate required declarations using the existing read-only preparation."""
+def required_input_gap(check, env, values, executor, target_sha256, *, prepared_sha256=None, record_absence=False):
+    """Validate required declarations using the existing read-only preparation.
+
+    `record_absence`: a declared engine-record absence (see `eligible`); no prepared recording exists to
+    pin or read, so only the target pin is a required input.
+    """
     if check.id == "LIF-10":
         if values.get("termination_target_sha256") != target_sha256:
             return "TERMINATION_TARGET_CHANGED"
+        if record_absence is True:
+            return None if prepared_sha256 is None else "TERMINATION_PREPARED_UNEXPECTED"
         if type(prepared_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", prepared_sha256):
             return "TERMINATION_PREPARED_UNAVAILABLE"
         try:

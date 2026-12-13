@@ -1155,7 +1155,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                      change=None, previous_plan=None, source_store=None) -> dict:
     """Read-only preparation check of the full plan and explicit static Kubernetes scope."""
     from guard.core import reviewed_normal_dispatch
-    from guard.executors import registry, run_binding
+    from guard.executors import declared_record_absence, registry, run_binding
     from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor
     from guard.executors.kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInventoryExecutor
     from guard.executors.kubernetes_ipc_product import KubernetesIPCProductExecutor
@@ -1379,10 +1379,18 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                     executor = (registry.build_executor(item.executor, implementation, c,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
                                 if explicit_observer else factory(c))
+                    # A provider-declared engine-record absence of this side's release (2026-12-13): the
+                    # executor's declared branch asks for no prepared input; policy checks see the side's ENV.
+                    record_absence = (declared_record_absence.declared_branch(
+                        selected_env, item.executor, item.check_id, settings) if kube else None)
+                    bind_environment = getattr(executor, "bind_environment", None)
+                    if callable(bind_environment):
+                        bind_environment(selected_env)
                     if reviewed_record or reviewed_prepared:
-                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor):
+                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor,
+                                                                 record_absence=record_absence is not None):
                             raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
-                    if reviewed_prepared:
+                    if reviewed_prepared and record_absence is None:
                         executor.prepared_recording()
                     if deferred_input:
                         _validate_deferred_inputs(check_def, settings, c, policy)

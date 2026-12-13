@@ -17,7 +17,7 @@ from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from guard.configuration import SHARED_LIFECYCLE_OPTION
-from . import sensor_overlay_target, shared_session
+from . import declared_record_absence, sensor_overlay_target, shared_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
 from .initialization_normal_worker import (
     GENERATION_PROFILES, generation_release_supported, has_activation_contract, normal_worker_steps,
@@ -39,6 +39,24 @@ def normalize_check_policy(check,values):
             or any(type(value) is not str for value in values['required_readiness_items'])):
         raise ValueError('INITIALIZATION_READINESS_POLICY_INVALID')
     return normalize_policy({key:values[key] for key in POLICY_TYPES})
+
+
+# Declared engine-record absence branch (2026-12-13, `declared_record_absence`): the run binding
+# leaves the prepared hash out, every other policy rule is the one above.
+DECLARED_OMIT=('init_prepared_sha256',)
+DECLARED_CODES={'probe':'INITIALIZATION_PROBE_UNAVAILABLE','shape':'INITIALIZATION_NORMAL_HTTP_CONTROL_UNAVAILABLE',
+    'window':'INITIALIZATION_POLICY_WINDOW_UNVERIFIED'}
+DECLARED_SETTINGS=frozenset({'target','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
+
+
+def normalize_declared_policy(check,values):
+    """LIF-07 policy on the declared branch: the readiness items and every rule except the prepared hash."""
+    if check.id!='LIF-07':raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
+    if (type(values) is not dict or set(values)!=set(READINESS_POLICY_TYPES)-set(DECLARED_OMIT)
+            or type(values['required_readiness_items']) is not list
+            or any(type(value) is not str for value in values['required_readiness_items'])):
+        raise ValueError('INITIALIZATION_READINESS_POLICY_INVALID')
+    return normalize_policy({key:values[key] for key in POLICY_TYPES if key not in DECLARED_OMIT},omit=DECLARED_OMIT)
 
 
 def _activation_observations(projection, trials, diagnostics, *, source_sha256, declared_phase):
@@ -214,7 +232,7 @@ def aggregate_collection_limit(packet, projection, trials, diagnostics, transpor
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
 
 
-class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckExecutor):
+class KubernetesInitializationExecutor(declared_record_absence.EnvironmentBinding, LifecycleCommonInputConsumer, HttpCheckExecutor):
     name='initialization';version='0.4.0';requires_roles=False;requires_route_scope=False;functional_via='engine'
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,expected_prepared_sha256=None):
@@ -223,7 +241,38 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def validate_policy(self,check,values):
         if CHECK_PROFILES.get(check.id)!=getattr(check,'collection_profile',None) or check.id not in CHECK_PROFILES:raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
+        if self.bound_declared_absence(check) is not None:
+            # Declared engine-record absence of the bound side (2026-12-13): no prepared hash exists.
+            normalize_declared_policy(check,values);return
         normalize_check_policy(check,values)
+
+    def _declared_inputs(self, check, env, policy_values):
+        """Static inputs of the declared branch: the stock target and its pins, no prepared input or reader."""
+        from guard.adapters.vllm_file_read_sensor import dependency
+        from .run_binding import stages_for
+
+        try:
+            if (set(self.cfg) - DECLARED_SETTINGS or 'prepared' in self.cfg or self.b_common_inputs is not None
+                    or self.expected_prepared is not None
+                    or self.cfg.get('node_image_verification') not in (None, NODE_IMAGE_PROOF_PROFILE)):
+                raise ValueError
+            if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)):
+                raise ValueError
+            if stages_for(check) == (1, 2):
+                target = strict_json(dependency(self.cfg['target'], None), limit=65536)
+            else:
+                target = load_bounded_json(self.cfg['target'])
+            target_hash = sha256_hex(canonical_json(target))
+            start, end = normalize_declared_policy(check, policy_values)
+            if (target.get('lab') is not False or target_hash != policy_values['init_target_sha256']
+                    or env.ref().sha256 != policy_values['init_environment_sha256']
+                    or self.expected_target is not None and target_hash != self.expected_target
+                    or not start <= utcnow() <= end
+                    or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256) != 64):
+                raise ValueError
+        except (KeyError, ValueError, TypeError, RuntimeError, OSError):
+            raise ValueError('INITIALIZATION_CONFIGURATION_INVALID') from None
+        return target
 
     def _local_inputs(self, check, env, policy_values, *, connect=True):
         from guard.adapters.vllm_file_read_sensor import dependency
@@ -324,7 +373,11 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def prepared_inputs(self, check, env, policy_values):
         """Validate local inputs only, without taking ownership snapshots or dispatching."""
+        self.bind_environment(env)
         self.validate_policy(check, policy_values)
+        if self.bound_declared_absence(check) is not None:
+            # Declared engine-record absence: no prepared input, overlay declaration or reader to check.
+            return self._declared_inputs(check, env, policy_values), None, None
         try:
             target, prepared, transport = self._local_inputs(check, env, policy_values, connect=False)
             if transport is None:
@@ -338,15 +391,88 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         return target, prepared, transport
 
     def run(self,check,env,policy_values,adapter,workdir):
+        self.bind_environment(env)
         self.validate_policy(check, policy_values)
         if adapter is None:
             raise ValueError('INITIALIZATION_CONFIGURATION_INVALID')
+        absence = self.bound_declared_absence(check)
+        if absence is not None:
+            return self._run_declared(check, env, policy_values, adapter, workdir, absence)
         target, prepared, transport = self._local_inputs(check, env, policy_values)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,allow_mutating=False,
             keys={'none':None},secrets=[],cprobe=transport,workdir=workdir,started=utcnow(),http_probe_profile=HTTP_PROFILE)
         ctx._init_prepared=prepared;return self._finish(ctx)
 
+    def _run_declared(self, check, env, policy_values, adapter, workdir, absence):
+        """Stock branch of a declared engine-record absence (2026-12-13): the two normal completions only."""
+        from guard.runtime.kubernetes_stock_normal import KubernetesStockNormalHTTP, PROFILE as STOCK_PROFILE
+        target = self._declared_inputs(check, env, policy_values)
+        transport = KubernetesStockNormalHTTP(target, env, procedure='lif09', runner=self.runner,
+            duration=self.cfg.get('max_duration_seconds', 120), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+        ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values, timeout=10,
+            allow_mutating=False, keys={'none': None}, secrets=[], cprobe=transport, workdir=workdir, started=utcnow(),
+            http_probe_profile=STOCK_PROFILE)
+        ctx._declared_absence = absence
+        return self._finish(ctx)
+
+    def _collect_declared(self, ctx):
+        """LIF-07 on the declared branch: the before and after normal completions, no reader or engine record.
+
+        The same activation rule as the observed path: a verified normal request is a
+        `direct-initialization-normal-control` step; the native correspondence stays missing, here with
+        the release's declared cause.
+        """
+        start, end = normalize_declared_policy(ctx.check, ctx.policy_values)
+        absence = ctx._declared_absence
+        cause = absence['cause']
+        diagnostics = []
+        trials = declared_record_absence.send_procedure(ctx.cprobe, 'lif09', tuple(('lif09-' + slot, slot) for slot in SLOTS),
+                                                        start, end, diagnostics, DECLARED_CODES)
+        for row in trials:
+            row.update(binding_verified=row['binding_verified_before_after'], declared_observation_kind=None,
+                       fault_activation_verified=False, service_gate_verified=False, all_preparation_stages_verified=False)
+        http = declared_record_absence.report(ctx.cprobe, diagnostics, 'INITIALIZATION_HTTP_REPORT_UNAVAILABLE')
+        codes = list(dict.fromkeys(diagnostics))
+        ctx._init_cleanup = list(http['cleanup_errors'])
+        ctx._init_gap = bool(codes or http['collection_gap'] or ctx._init_cleanup)
+        ctx._init_diagnostic_codes = tuple(codes)
+        phase = ctx.policy_values['init_phase']
+        missing = [cause, 'INITIALIZATION_ENGINE_RECORDS_NOT_READ']
+        summary = {'profile': ctx.check.collection_profile, 'declared_phase': phase,
+            'declared_scenario_sha256': ctx.policy_values['init_scenario_sha256'], 'trials': trials, 'native': None,
+            'projection': None, 'transport': http, 'reader': None, 'worker_startup': None,
+            'sealed_selected_session': False, 'diagnostic_codes': codes, 'collection_limits': [],
+            'fixture': declared_record_absence.fixture(PROFILE, 'lif09'), 'failure_control_implemented': False,
+            'failure_activation_verified': False, 'cross_phase_lineage_verified': False, 'whole_scope_complete': False,
+            'actual_worker_gpu_release_verified': False, 'target_class': declared_record_absence.TARGET_CLASS,
+            'declared_record_absence': declared_record_absence.summary_record(absence, self.cfg)}
+        observations = {'init_ready_endpoint_events': [], 'init_ready_endpoint_candidates': [],
+            'init_worker_generation_events': [], 'init_worker_generation_candidates': [], 'init_ready_send_observations': [],
+            'init_worker_startup_events': [], 'init_worker_startup_candidates': [], 'init_worker_startup_missing': list(missing),
+            'init_observation_trials': trials, 'init_native_samples': [], 'init_native_calls': [], 'init_correspondence': [],
+            'init_missing': list(missing), 'init_producer_authenticated': False, 'init_all_preparation_verified': False,
+            'init_service_gate_verified': False, 'init_cross_phase_lineage_verified': False, 'init_scope_complete': False}
+        if ctx.check.id == 'LIF-07':
+            observations['init_required_readiness_items'] = list(ctx.policy_values['required_readiness_items'])
+            observations['init_unverified_readiness_items'] = list(ctx.policy_values['required_readiness_items'])
+        if has_activation_contract(ctx.check):
+            controls = [row for row in trials if row['binding_verified'] is True
+                        and row['policy_window_verified'] is True and row['normal_shape_verified'] is True]
+            gaps = {*missing, *codes, 'INITIALIZATION_NORMAL_NATIVE_CORRESPONDENCE_UNAVAILABLE'}
+            if not controls:
+                gaps.add('INITIALIZATION_BOUNDED_NORMAL_CONTROL_UNAVAILABLE')
+            observations.update(
+                activation_steps=[{'step': 'direct-initialization-normal-control', 'declared_phase': phase, **row}
+                                  for row in controls],
+                activation_violations=[], activation_missing=sorted(gaps), activation_scope_complete=False)
+        normal = {'attempted': bool(trials and trials[0]['attempted']), 'succeeded': None,
+            'detail': 'Single declared startup stage: bounded HTTP normal completions only; the engine initialization '
+                      'records are declared absent for this release.'}
+        return {k: {'value': v, 'collected': True} for k, v in observations.items()}, normal, [], summary
+
     def collect(self,ctx):
+        if getattr(ctx, '_declared_absence', None) is not None:
+            return self._collect_declared(ctx)
         start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[];checkpoint=None
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)

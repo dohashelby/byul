@@ -490,8 +490,18 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         elif (type(policy_values.get('required_targets')) is list
                 and 'gateway' in policy_values['required_targets']):
             return stopped(ExecStatus.NOT_RUN, GATEWAY_TARGET_REQUIRED)
+    # A provider-declared engine-record absence of this side's release (2026-12-13): the executor's
+    # declared branch reads no engine record, so no sensor overlay, prepared input or pin is asked for.
+    record_absence = None
+    if cfg.executors[item.executor] == 'kubernetes':
+        from guard.executors.declared_record_absence import declared_branch
+        try:
+            record_absence = declared_branch(env, item.executor, check.id, section)
+        except ValueError as exc:
+            return stopped(ExecStatus.NOT_RUN, str(exc))
     # The all-selected review campaign runs on the stock target; lab-only readers stop before access.
-    if cfg.executors[item.executor] == 'kubernetes' and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True:
+    if (cfg.executors[item.executor] == 'kubernetes' and raw.get("update", {}).get(REVIEW_ALL_SELECTED) is True
+            and record_absence is None):
         from guard.executors.kubernetes_lab_targets import lab_target_gap
         lab_gap = lab_target_gap(check.id, item.executor, section, policy_values)
         if lab_gap is not None:
@@ -634,7 +644,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
                 if expected_files is None:
                     raise run_binding.RunBindingUnavailable('RUN_BINDING_INITIALIZATION_FILES_UNAVAILABLE')
                 target_options['expected_initialization_digests'] = expected_files
-                raw = {**raw, '_initialization_prepared_sha256': expected_files['prepared']}
+                if 'prepared' in expected_files:  # absent only on a declared engine-record absence
+                    raw = {**raw, '_initialization_prepared_sha256': expected_files['prepared']}
             if (supply_record_digests is not None and cfg.executors[item.executor] == 'kubernetes'
                     and run_binding.is_supply_record_binding(check)):
                 expected = supply_record_digests.get(common['side'].value + ':' + check.id)
@@ -713,14 +724,16 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
             # Every other selected check uses its ordinary executor path.
             pins = cfg.kubernetes_target_pins or {}
             target_pin = pins.get(item.executor)
+            absent = record_absence is not None
             if (type(target_pin) is not str or re.fullmatch(r"[0-9a-f]{64}", target_pin) is None
-                    or not reviewed_normal_dispatch.eligible(check, raw.get(item.executor), executor)):
+                    or not reviewed_normal_dispatch.eligible(check, raw.get(item.executor), executor, record_absence=absent)):
                 return stopped(ExecStatus.NOT_RUN, "REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
             prepared_pin = None
-            if check.id == "LIF-10" and plan.inputs.execution_recipe_sha256 and reviewed_termination_files is not None:
+            if (check.id == "LIF-10" and plan.inputs.execution_recipe_sha256 and reviewed_termination_files is not None
+                    and not absent):
                 prepared_pin = reviewed_termination_files.get((common["side"].value, str(Path(section["prepared"]))))
             input_gap = reviewed_normal_dispatch.required_input_gap(
-                check, env, policy_values, executor, target_pin, prepared_sha256=prepared_pin)
+                check, env, policy_values, executor, target_pin, prepared_sha256=prepared_pin, record_absence=absent)
             if input_gap:
                 return stopped(ExecStatus.NOT_RUN, input_gap)
             if staged_collection_status:

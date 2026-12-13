@@ -11,11 +11,16 @@ OBSERVATIONS={'init_ready_endpoint_events':'list','init_ready_endpoint_candidate
  'init_cross_phase_lineage_verified':'bool','init_scope_complete':'bool'}
 
 
-def normalize_policy(values):
+def normalize_policy(values,*,omit=frozenset()):
+    """`omit`: only the prepared hash, which the run binding leaves out on a declared engine-record
+    absence (`executors.declared_record_absence`, 2026-12-13); every other rule is unchanged."""
     import re
     try:
-        if type(values) is not dict or set(values)!=set(POLICY_TYPES) or values['init_executor_backend']!='mp':raise ValueError
+        omit=frozenset(omit)
+        if not omit<={'init_prepared_sha256'}:raise ValueError
+        if type(values) is not dict or set(values)!=set(POLICY_TYPES)-omit or values['init_executor_backend']!='mp':raise ValueError
         for key in ('init_environment_sha256','init_target_sha256','init_prepared_sha256','init_scenario_sha256'):
+            if key in omit:continue
             if type(values[key]) is not str or re.fullmatch('[0-9a-f]{64}',values[key]) is None:raise ValueError
         start,end=stamp(values['init_validity_start']),stamp(values['init_validity_end'])
         if not 0<(end-start).total_seconds()<=600:raise ValueError

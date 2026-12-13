@@ -134,9 +134,9 @@
   padding-block: 14px 24px;
 }
 .content[data-mantine-color-scheme="dark"] {
-  --ink:#e5edf9; --soft:#aabbd2; --line:#303f56; --accent:#8bbaff;
-  --surface:#162235; --frame-hover:#202f45;
-  --meaning-allowed:#8bbaff; --meaning-observed:#88a1bc;
+  --ink:#e8edf3; --soft:#a1b0c4; --line:#2a3747; --accent:#91b6f0;
+  --surface:#131d2a; --frame-hover:#1b2737;
+  --meaning-allowed:#91b6f0; --meaning-observed:#88a1bc;
   --meaning-denied:#ff808a; --meaning-invalid:#ffc065;
   --meaning-detected:#48ceae; --meaning-error:#e56194;
   --meaning-sole:#55cde8; --meaning-network:#ff9869;
@@ -244,3 +244,63 @@
 .content .filters > details[open] {flex-basis:100%}
 .content .filters > details summary {color:var(--accent);font-weight:550}
 .content .verdict {background:var(--frame-hover);border-radius:7px;padding:14px;overflow-wrap:anywhere}
+
+.content .headline,.content .supplement {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--surface);padding-block:4px;
+}
+.content .supplement {grid-template-columns:repeat(3,minmax(0,1fr))}
+.content .metrics .statCard {box-shadow:none;border-radius:0;border:0;border-inline-end:1px solid var(--line)}
+.content .metrics .statCard:last-child {border:0}
+.content .metricCopy .metricNumber {color:var(--ink);font-variant-numeric:tabular-nums}
+.content .metricCopy > :nth-child(2) {min-height:39px}
+.content .statCard .metric {padding:10px 19px}
+.content .statCard .metric:focus-visible {outline:2px solid var(--accent);outline-offset:-3px}
+.content .statCard .metric:hover {background:var(--frame-hover)}
+.content .supplement .metricCopy .metricNumber {font-size:20px}
+.content .supplement .metricCopy {display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.content .supplement .metricCopy > :nth-child(2) {min-height:24px}
+.content .statCard .metricTrend[data-result] {top:34px;right:20px;max-width:95px;color:var(--accent)}
+.content .statCard[data-result=detected] .metricTrend {color:var(--meaning-detected)}
+.content .lower .section {gap:10px;box-shadow:none}
+.content .lower .targetCell {overflow-wrap:anywhere;max-width:160px}
+.content h1 {font-size:24px}
+.content h2 {font-size:16px}
+.content .lower .reasons strong {color:var(--ink)}
+.content .lower .reasons a {color:var(--ink);border:0;min-height:40px}
+.content .lower .reasons a:hover {color:var(--accent);text-decoration:underline}
+@media(max-width:1000px){
+  .content .statCard .metricTrend[data-result] {display:none}
+  .content .statCard .metric {padding:10px 12px}
+}
+@media(max-width:720px){
+  .content .headline {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .content .headline .statCard:nth-child(2n){border-inline-end:0}
+  .content .headline .statCard:nth-child(n+3){border-top:1px solid var(--line)}
+  .content .supplement {grid-template-columns:minmax(0,1fr)}
+  .content .supplement .statCard {border:0;border-bottom:1px solid var(--line)}
+  .content .lower .section {padding:14px}
+  .content .metricCopy .metricNumber {font-size:25px}
+  .content [data-runtime-align="title"] {gap:10px;justify-content:space-between}
+  .content [data-runtime-align="title"] .filters {order:2;flex-basis:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .content .filters label select {flex:1;min-width:0}
+  .content .refresh {order:3;margin:0}
+}
+
+.content [data-runtime-align="title"]:has(:global(.sp-mode)) {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+.content [data-runtime-align="title"] :global(.sp-mode) {grid-row:1;grid-column:2;justify-self:end}
+.content [data-runtime-align="title"]:has(:global(.sp-mode)) .filters {grid-column:1}
+.content [data-runtime-align="title"]:has(:global(.sp-mode)) .refresh {grid-column:2}
+@media(max-width:1230px) {
+  .content [data-runtime-align="title"]:has(:global(.sp-mode)) .filters,
+  .content [data-runtime-align="title"]:has(:global(.sp-mode)) .refresh {grid-column:1/-1}
+}
+@media(max-width:560px) {
+  .content [data-runtime-align="title"]:has(:global(.sp-mode)) {gap:10px 4px}
+  .content [data-runtime-align="title"] h1 {font-size:20px}
+  .content .filters label+label {margin-left:0}
+  .content .filters label {min-width:0}
+  .content .example {font-size:10px}
+  .content :global(.sp-mode) button {padding:4px 7px;min-width:69px;min-height:35px}
+}

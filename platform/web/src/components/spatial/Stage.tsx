@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Box,
   Focus,
   ChevronLeft,
   ChevronRight,
@@ -15,20 +14,38 @@ import {
 import { clamp, owns, place, type Frame, type Layout, type Painter, type View } from "./model";
 import { floor, schematic } from "./schematic";
 import "./spatial.css";
+import { useLocation, useNavigate } from "react-router-dom";
 
-export function useSpatialMode(area: string) {
-  const key = "byul.view." + area;
-  const [enabled, set] = useState(() => {
+// History can survive a reload. Scope the choice to the current document so
+// only back/forward navigation within this visit restores the 3D view.
+const visit = performance.timeOrigin;
+export function useSpatialMode(area: "runtime" | "update") {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const runtime = area === "runtime";
+  const [updateEnabled, setUpdate] = useState(() => {
+    if (runtime) return false;
     try {
-      return localStorage.getItem(key) !== "analysis";
+      return localStorage.getItem("byul.view.update") !== "analysis";
     } catch {
       return true;
     }
   });
+  const enabled = runtime ? location.state?.runtimeSpatial === visit : updateEnabled;
   const change = (value: boolean) => {
-    set(value);
+    if (runtime) {
+      if (value === enabled) return;
+      const { pathname, search, hash, state } = location;
+      void navigate({ pathname, search, hash }, {
+        replace: true,
+        preventScrollReset: true,
+        state: { ...state, runtimeSpatial: value ? visit : null },
+      });
+      return;
+    }
+    setUpdate(value);
     try {
-      localStorage.setItem(key, value ? "spatial" : "analysis");
+      localStorage.setItem("byul.view.update", value ? "spatial" : "analysis");
     } catch {
       /* Session-only view */
     }
@@ -37,13 +54,16 @@ export function useSpatialMode(area: string) {
     enabled,
     toggle: (
       <div className="sp-mode" role="group" aria-label="보기 방식">
-        <button type="button" aria-pressed={enabled} onClick={() => change(true)}>
-          <Box size={15} />
-          3D 관제
-        </button>
-        <button type="button" aria-pressed={!enabled} onClick={() => change(false)}>
-          상세 분석
-        </button>
+        {(runtime ? [false, true] : [true, false]).map((spatial) => (
+          <button
+            key={String(spatial)}
+            type="button"
+            aria-pressed={enabled === spatial}
+            onClick={() => change(spatial)}
+          >
+            {spatial ? "3D 관제" : "상세 분석"}
+          </button>
+        ))}
       </div>
     ),
   };
@@ -212,7 +232,8 @@ export function Stage(props: Props) {
       }
       const scene = {
         ...current,
-        yaw: current.yaw + (sample.current && !quiet ? 0.45 * Math.sin(((time - trial!.start) * Math.PI) / 1000) : 0),
+        yaw:
+          current.yaw + (sample.current && !quiet ? 0.45 * Math.sin(((time - trial!.start) * Math.PI) / 1000) : 0),
       };
       const light = (document.documentElement.dataset.theme ?? (theme.matches ? "dark" : "light")) === "light";
       const dpr = quality === "low" ? 1 : Math.min(devicePixelRatio || 1, width < 500 ? 1.35 : 1.75);
@@ -264,7 +285,10 @@ export function Stage(props: Props) {
       canvas.remove();
       canvas = document.createElement("canvas");
       host.append(canvas);
-      if (typeof CanvasRenderingContext2D !== "undefined" && (!canvas.getContext("2d") || !under.getContext("2d"))) {
+      if (
+        typeof CanvasRenderingContext2D !== "undefined" &&
+        (!canvas.getContext("2d") || !under.getContext("2d"))
+      ) {
         draw = undefined;
         setRenderer("목록 보기");
         return;
@@ -498,7 +522,8 @@ export function Stage(props: Props) {
             <input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> 라벨 표시
           </label>
           <label>
-            <input type="checkbox" checked={!motionOff} onChange={(e) => setMotionOff(!e.target.checked)} /> 모션 허용
+            <input type="checkbox" checked={!motionOff} onChange={(e) => setMotionOff(!e.target.checked)} /> 모션
+            허용
           </label>
           <button
             className="btn"

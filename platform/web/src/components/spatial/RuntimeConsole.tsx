@@ -1,3 +1,4 @@
+import { requestBreakdown, reasonScope } from "../../pages/runtime/requestStats";
 import { useRef } from "react";
 import {
   ChevronRight,
@@ -31,6 +32,7 @@ type Module = Part & { url: string; rows: [string, string][]; event?: string; ic
 type Runtime = {
   status?: RuntimeStatus | null;
   requests?: RequestRow[];
+  stats?: ReturnType<typeof requestBreakdown>;
   events?: RuntimeEvent[];
   gpu?: GpuSnapshot;
   samples?: number[];
@@ -71,7 +73,8 @@ export function runtimeScene(data: Runtime, href: (path: string, extra?: Record<
   const pending = data.pending ?? s?.revalidation?.open_count;
   const records = new Set(events?.flatMap((e) => (e.evidence_refs ?? []).map((r) => r.evidence_id + "@" + r.sha256)));
   const drift = s?.comparisons?.target.rows.filter((r) => r.state === "mismatch") ?? [];
-  const n = (type: string) => requests?.filter((r) => r.outcome === type).length;
+  const stats = data.stats ?? (requests && requestBreakdown(requests));
+  const n = (type: string) => requests ? stats?.total(type) : undefined;
   const delivered = requests?.filter((r) => r.delivery_attempted);
   const ok = s?.collectors.filter((c) => c.state === "ok").length;
   const models = [...new Set(requests?.flatMap((r) => (r.model ? [r.model] : [])))];
@@ -464,7 +467,7 @@ export function RuntimeConsole(
     ["정책 거부", "denied", "warn"],
     ["입력 오류", "invalid", "warn"],
     ["엔진 거부", "engine_rejected", "bad"],
-    ["오류", "error", "bad"],
+    ["처리 오류", "error", "bad"],
     ["판정 미기록", "unknown", "off"],
   ];
   return (
@@ -522,7 +525,7 @@ export function RuntimeConsole(
               key={id}
               className="sp-result"
               aria-label={`${count(num)} · ${GATEWAY_REASON[id] ?? "사유 확인 필요"} 요청 보기`}
-              to={href("/runtime/requests", { reason: id })}
+              to={href("/runtime/requests", reasonScope(requests ?? [], id))}
             >
               <span>
                 {(GATEWAY_REASON[id] ?? "사유 확인 필요").replace(/ \(엔진 미전달\)$/, "")} · {count(num)}
@@ -531,7 +534,7 @@ export function RuntimeConsole(
           ))}
           {!props.reasons.length && <small>{requests ? "기록 없음" : "집계 미확인"}</small>}
         </div>
-        <Stage layout={layout} active={active} select={show} title="BYUL Runtime Protection · 추론 엔진 보호 구조">
+        <Stage layout={layout} active={active} select={show} title="추론 엔진 보호 구조">
           {labels.map(([mod, slot, label]) => (
             <button
               key={slot}

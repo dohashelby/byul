@@ -1,3 +1,4 @@
+import { isIssue } from "./runtime/requestStats";
 import { Panel } from "./runtime/ui/Panels";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { ResultBadge, ruleText } from "./runtime/ui/eventDisplay";
@@ -21,9 +22,9 @@ import { bucketize, inRange, sliceRange } from "../lib/time";
 import { useGlobalFilters, useParams } from "../lib/url";
 
 const REQUEST_ID = /^[0-9a-f]{32}$/;
-const FILTER_KEYS = ["q", "outcome", "model", "reason", "stream", "run"] as const;
+const FILTER_KEYS = ["q", "outcome", "model", "reason", "stream", "run", "issue"] as const;
 
-const filterLabels = { q: "검색", outcome: "결과", model: "모델", reason: "사유", stream: "스트리밍", run: "실행 회차" };
+const filterLabels = { issue:"거부·오류", q: "검색", outcome: "결과", model: "모델", reason: "사유", stream: "스트리밍", run: "실행 회차" };
 type Saved = { name: string; query: string };
 
 function loadSaved(): Saved[] {
@@ -89,6 +90,7 @@ export function filterRequests(rows: RequestRow[], f: Record<string, string | nu
       (!f.outcome || r.outcome === f.outcome) &&
       (!f.model || r.model === f.model) &&
       (!f.reason || r.reason_code === f.reason) &&
+      (!f.issue || isIssue(r)) &&
       (!f.stream || String(r.stream) === f.stream) &&
       (!f.run || r.run_id === f.run),
   );
@@ -218,7 +220,7 @@ export function RequestsPage() {
                 const value = filters[k];
                 if (!value) return null;
                 const text = k === "outcome" ? REQUEST_RESULT[value]?.label ?? value : k === "reason" ? ruleText(value)
-                  : k === "stream" ? (value === "true" ? "예" : "아니오") : value;
+                  : k === "issue" ? "해당 요청" : k === "stream" ? (value === "true" ? "예" : "아니오") : value;
                 return <button type="button" key={k} className="btn btn-small" aria-label={filterLabels[k] + " 필터 해제"}
                   onClick={() => patch({[k]: null})}>{filterLabels[k]} · {text} <span aria-hidden>×</span></button>;
               })}
@@ -270,4 +272,3 @@ export function RequestsPage() {
     </div>
   );
 }
-

@@ -99,6 +99,8 @@ describe("Runtime 관제", () => {
     const route = "/runtime/overview";
     const page = renderAt(route + "?period=1h", route, <DashboardPage />);
     await screen.findByText(/실시간 관측에 문제가/);
+    expect(screen.getByRole("button", {name:"상세 분석"}).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", {name:"3D 관제"}));
     expect(screen.getByRole("link", { name: "전체 요청 미확인" }).getAttribute("href")).toBe("/runtime/requests?period=1h");
     fireEvent.click(screen.getByRole("button", { name: "API Gateway" }));
     expect(await screen.findByLabelText("장비 상세")).toBeTruthy();

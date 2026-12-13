@@ -1,6 +1,6 @@
 // 필터·기간·열린 상세를 쿼리스트링에 둔다. 새로고침해도 같은 화면이 나온다.
 import { useCallback, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { resolveRange, type PeriodKey, type Range } from "./time";
 
 export function useParam(name: string): [string | null, (v: string | null) => void] {
@@ -24,6 +24,7 @@ export function useParam(name: string): [string | null, (v: string | null) => vo
 
 export function useParams(): [URLSearchParams, (patch: Record<string, string | null>) => void] {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const patch = useCallback(
     (p: Record<string, string | null>) =>
       setParams(
@@ -35,9 +36,9 @@ export function useParams(): [URLSearchParams, (patch: Record<string, string | n
           }
           return next;
         },
-        { replace: true },
+        { replace: true, state },
       ),
-    [setParams],
+    [setParams, state],
   );
   return [params, patch];
 }

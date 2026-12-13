@@ -1,3 +1,4 @@
+import { isStopped } from "./runtime/requestStats";
 import { FilterBar, PageHead, SearchField } from "../components/Misc";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
 import { EvidenceBadge, Stat } from "./runtime/ui/Panels";
@@ -27,7 +28,7 @@ import p from "./pages.module.css";
 /** 표시 집계에만 사용한다. 탐지와 미확인 전달 상태는 차단 내역에 넣지 않는다. */
 export function blockedRows(requests: RequestRow[], events: RuntimeEvent[]) {
   return {
-    requests: requests.filter((r) => r.delivery_attempted === false && ["denied", "invalid", "error"].includes(r.outcome)),
+    requests: requests.filter(isStopped),
     network: events.filter(isNetworkDrop),
     files: events.filter((e) => isTetragonBlockAttempt(e) && !isTetragonExecAttempt(e)),
     execs: events.filter(isTetragonExecAttempt),

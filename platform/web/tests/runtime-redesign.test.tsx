@@ -1,3 +1,4 @@
+import { DashboardPage } from "../src/pages/DashboardPage";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { __setAuthForTest } from "../src/api/auth";
@@ -72,7 +73,6 @@ function visibleViolations(root: HTMLElement) {
 }
 
 it("opens the shared verdict drawer from a dashboard row without navigating", async () => {
-  const { DashboardPage } = await import("../src/pages/DashboardPage");
   const { within } = await import("@testing-library/react");
   await setup();
   renderAt("/dashboard", "/dashboard", <DashboardPage />);
@@ -87,7 +87,6 @@ it("opens the shared verdict drawer from a dashboard row without navigating", as
 });
 
 it.each(["현황", "사건 로그", "요청 내역", "차단 내역", "수집 상태"])("%s 화면의 보이는 문구를 검사한다", async (name) => {
-  const { DashboardPage } = await import("../src/pages/DashboardPage");
   const { EventsPage } = await import("../src/pages/EventsPage");
   const { RequestsPage } = await import("../src/pages/RequestsPage");
   const { BlockedPage } = await import("../src/pages/BlockedPage");

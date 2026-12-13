@@ -4,7 +4,7 @@ import { getJson } from "../../../api/client";
 import { useDocList } from "../../../api/hooks";
 import type { GpuStatusResponse, Overview, RequestList, RuntimeEventList } from "../../../api/types";
 import { useGlobalFilters, useParams } from "../../../lib/url";
-import { formatLocal } from "../../../lib/time";
+import { formatLocal, sliceRange } from "../../../lib/time";
 import s from "./runtime-ui.module.css";
 
 const refreshOptions = [
@@ -24,7 +24,7 @@ export function useRuntimeView() {
   const match = (target: string | null | undefined) => !global.env && !selectedTarget
     || selectedTarget != null && target === selectedTarget;
   function selectRange(from: number, to: number) {
-    patch({ window: null, period: "custom", from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+    patch({ window: null, ...sliceRange(global.range, from, to) });
   }
   return { params, patch, range: global.range, refresh, interval, selectedTarget, match, selectRange, env: global.env };
 }

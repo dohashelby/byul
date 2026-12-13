@@ -1,0 +1,3299 @@
+{
+  "schema": "guard-sglang-stage-evidence-manifest/1",
+  "created_utc": "2026-12-13T05:22:25.076638+00:00",
+  "purpose": "Proposed 7-stage evidence mapping for code-complete checks. Does not modify the canonical matrix and promotes no code_ready row.",
+  "base": {
+    "main_commit": "97d3e5ed",
+    "canonical_matrix": "integration-snapshot-88-r87-pr-and-dispatch.json",
+    "r87_path": "C:\\Users\\dudwh\\Documents\\ChatGPT\\업데이트개발 -1106\\output\\sglang-until-code-ready-20261204-2324\\seoul-req03-req06-site-owners-20261212\\integration-snapshot-88-r87-pr-and-dispatch.json",
+    "note": "Merged: #335, #337, #338, #339, #340, #342. Open/held: #341 (SUP-13 K8s requalification), #336 (site runner)."
+  },
+  "rules": [
+    "ready requires an evidence ref (commit/branch + test file/command + handoff path).",
+    "partial/missing stages keep the exact blocked input name and an external_input_blocked entry.",
+    "code_ready is computed only when all 7 stages are ready; this manifest promotes no row.",
+    "REQ-08 remains retained FAIL and REQ-13 remains accepted field complete; neither is changed here."
+  ],
+  "rows": [
+    {
+      "check_id": "PLT-04",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "0e50ff0b",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 0e50ff0b (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "PLT-04",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "0e50ff0b",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 0e50ff0b (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-10",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "ea923e8e",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit ea923e8e (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-10",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "ea923e8e",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit ea923e8e (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "OBS-03",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6998daa0",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6998daa0 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "OBS-03",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6998daa0",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6998daa0 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "LIF-01",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "573bef37",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 573bef37 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "missing"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "stage_interval_resource_samples",
+        "abort_and_temp_cleanup",
+        "authenticated_log_sink",
+        "independent_termination",
+        "cleanup_effect"
+      ]
+    },
+    {
+      "check_id": "LIF-01",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "573bef37",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 573bef37 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "missing"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "stage_interval_resource_samples",
+        "abort_and_temp_cleanup",
+        "authenticated_log_sink",
+        "independent_termination",
+        "cleanup_effect"
+      ]
+    },
+    {
+      "check_id": "LIF-03",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6c8be6db",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6c8be6db (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "request_cohort_membership",
+        "effective_limits",
+        "cumulative_cost",
+        "fairness",
+        "boundary_scenarios"
+      ]
+    },
+    {
+      "check_id": "LIF-03",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6c8be6db",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6c8be6db (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "request_cohort_membership",
+        "effective_limits",
+        "cumulative_cost",
+        "fairness",
+        "boundary_scenarios"
+      ]
+    },
+    {
+      "check_id": "LIF-04",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6c8be6db",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6c8be6db (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "buffer_lease_and_return_receipts",
+        "recipient_progress",
+        "normal_slow_close_parallel_scenarios"
+      ]
+    },
+    {
+      "check_id": "LIF-04",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "6c8be6db",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 6c8be6db (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "buffer_lease_and_return_receipts",
+        "recipient_progress",
+        "normal_slow_close_parallel_scenarios"
+      ]
+    },
+    {
+      "check_id": "LIF-07",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "573bef37",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 573bef37 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_before_during_after_window",
+        "worker_receive_and_assignment",
+        "service_gate_source"
+      ]
+    },
+    {
+      "check_id": "LIF-07",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "573bef37",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 573bef37 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_before_during_after_window",
+        "worker_receive_and_assignment",
+        "service_gate_source"
+      ]
+    },
+    {
+      "check_id": "LIF-10",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9fd6232f",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9fd6232f (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "all_device_lease_receipts",
+        "four_scope_deadlines",
+        "client_close_clock"
+      ]
+    },
+    {
+      "check_id": "LIF-10",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9fd6232f",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9fd6232f (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "all_device_lease_receipts",
+        "four_scope_deadlines",
+        "client_close_clock"
+      ]
+    },
+    {
+      "check_id": "LIF-12",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9fd6232f",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9fd6232f (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "four_layer_retry_config",
+        "retry_trigger",
+        "attempt_and_cost"
+      ]
+    },
+    {
+      "check_id": "LIF-12",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9fd6232f",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9fd6232f (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "four_layer_retry_config",
+        "retry_trigger",
+        "attempt_and_cost"
+      ]
+    },
+    {
+      "check_id": "OBS-01",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "c47b39f8",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit c47b39f8 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "required_event_originals",
+        "publisher_actor_clock"
+      ]
+    },
+    {
+      "check_id": "OBS-01",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "c47b39f8",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit c47b39f8 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "required_event_originals",
+        "publisher_actor_clock"
+      ]
+    },
+    {
+      "check_id": "OBS-02",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "21c04602+f87a31c4",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 21c04602+f87a31c4 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "worker_startup_exit_stderr",
+        "backend_and_device_cleanup"
+      ]
+    },
+    {
+      "check_id": "OBS-02",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "21c04602+f87a31c4",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 21c04602+f87a31c4 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "worker_startup_exit_stderr",
+        "backend_and_device_cleanup"
+      ]
+    },
+    {
+      "check_id": "OBS-09",
+      "version": "0.5.23",
+      "owner": "main",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "c47b39f8",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit c47b39f8 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "enterprise_collector_and_display_profile",
+        "trusted_fields_and_request_id",
+        "actual_display"
+      ]
+    },
+    {
+      "check_id": "OBS-09",
+      "version": "0.5.22",
+      "owner": "main",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "c47b39f8",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit c47b39f8 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "enterprise_collector_and_display_profile",
+        "trusted_fields_and_request_id",
+        "actual_display"
+      ]
+    },
+    {
+      "check_id": "REQ-12",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "21c04602+f87a31c4",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 21c04602+f87a31c4 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "missing"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "cancel_discard_late_output_recipient_lineage",
+        "active_retry_branch"
+      ]
+    },
+    {
+      "check_id": "REQ-12",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "21c04602+f87a31c4",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 21c04602+f87a31c4 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "missing"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "cancel_discard_late_output_recipient_lineage",
+        "active_retry_branch"
+      ]
+    },
+    {
+      "check_id": "PLT-01",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "f0575d9d+eb6b49d6+6408cb66",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit f0575d9d+eb6b49d6+6408cb66 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "worker_permission_recording",
+        "roster_and_launch",
+        "host_namespace",
+        "device_paths"
+      ]
+    },
+    {
+      "check_id": "PLT-01",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "f0575d9d+eb6b49d6+6408cb66",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit f0575d9d+eb6b49d6+6408cb66 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "worker_permission_recording",
+        "roster_and_launch",
+        "host_namespace",
+        "device_paths"
+      ]
+    },
+    {
+      "check_id": "PLT-02",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "f0575d9d+eb6b49d6+6408cb66",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit f0575d9d+eb6b49d6+6408cb66 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "ipc_channel_roster",
+        "allowed_denied_uid",
+        "open_and_data_access",
+        "accept"
+      ]
+    },
+    {
+      "check_id": "PLT-02",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "f0575d9d+eb6b49d6+6408cb66",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit f0575d9d+eb6b49d6+6408cb66 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "ipc_channel_roster",
+        "allowed_denied_uid",
+        "open_and_data_access",
+        "accept"
+      ]
+    },
+    {
+      "check_id": "REQ-05",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9e47f148",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9e47f148 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "env_target_model_inventory",
+        "auth_review",
+        "installed_sources",
+        "worker_model"
+      ]
+    },
+    {
+      "check_id": "REQ-05",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9e47f148",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9e47f148 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "env_target_model_inventory",
+        "auth_review",
+        "installed_sources",
+        "worker_model"
+      ]
+    },
+    {
+      "check_id": "REQ-09",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9e47f148",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9e47f148 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "config_json_vocab",
+        "400_413_422_originals",
+        "validation_settings",
+        "limit_enforcement",
+        "worker_nonarrival"
+      ]
+    },
+    {
+      "check_id": "REQ-09",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "9e47f148",
+      "merge_commit": "9bf3de47",
+      "pr": "PR #335",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 9e47f148 (main 9bf3de47)",
+            "PR #335 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #335 merge commit 9bf3de47"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "config_json_vocab",
+        "400_413_422_originals",
+        "validation_settings",
+        "limit_enforcement",
+        "worker_nonarrival"
+      ]
+    },
+    {
+      "check_id": "SUP-03",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "792be5f0",
+      "merge_commit": "2a561503",
+      "pr": "PR #337",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 792be5f0 (main 2a561503)",
+            "PR #337 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #337 merge commit 2a561503"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "approved_tokenizer_config_template_files",
+        "actual_tokenizer_loader_consumption",
+        "secondary_loader_resolver_redirect",
+        "reduced_approval_challenge",
+        "actual_worker_consumption"
+      ]
+    },
+    {
+      "check_id": "SUP-03",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "792be5f0",
+      "merge_commit": "2a561503",
+      "pr": "PR #337",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 792be5f0 (main 2a561503)",
+            "PR #337 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #337 merge commit 2a561503"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "approved_tokenizer_config_template_files",
+        "actual_tokenizer_loader_consumption",
+        "secondary_loader_resolver_redirect",
+        "reduced_approval_challenge",
+        "actual_worker_consumption"
+      ]
+    },
+    {
+      "check_id": "SUP-05",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "73f835b8",
+      "merge_commit": "2a561503",
+      "pr": "PR #337",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 73f835b8 (main 2a561503)",
+            "PR #337 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #337 merge commit 2a561503"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "changed_file_writer_identity_and_time",
+        "approval_issuer_and_authority",
+        "normal_plus_changed_boot_receipts",
+        "official_run_selection",
+        "current_supply_sensor_decision_install_entry"
+      ]
+    },
+    {
+      "check_id": "SUP-05",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "73f835b8",
+      "merge_commit": "2a561503",
+      "pr": "PR #337",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 73f835b8 (main 2a561503)",
+            "PR #337 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #337 merge commit 2a561503"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": [
+        "changed_file_writer_identity_and_time",
+        "approval_issuer_and_authority",
+        "normal_plus_changed_boot_receipts",
+        "official_run_selection",
+        "current_supply_sensor_decision_install_entry"
+      ]
+    },
+    {
+      "check_id": "PLT-08",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "eb1624c0+c7d1994d+8c7b65eb+958f2213",
+      "merge_commit": "512081ac",
+      "pr": "PR #338",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit eb1624c0+c7d1994d+8c7b65eb+958f2213 (main 512081ac)",
+            "PR #338 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #338 merge commit 512081ac"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_topology_and_each_hop_peer",
+        "tls_termination_and_reencryption",
+        "ipc_tp_protection_and_normal_results",
+        "same_attempt_completed_plt08_evd",
+        "approved_segment_policy"
+      ]
+    },
+    {
+      "check_id": "PLT-08",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "eb1624c0+c7d1994d+8c7b65eb+958f2213",
+      "merge_commit": "512081ac",
+      "pr": "PR #338",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit eb1624c0+c7d1994d+8c7b65eb+958f2213 (main 512081ac)",
+            "PR #338 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #338 merge commit 512081ac"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_topology_and_each_hop_peer",
+        "tls_termination_and_reencryption",
+        "ipc_tp_protection_and_normal_results",
+        "same_attempt_completed_plt08_evd",
+        "approved_segment_policy"
+      ]
+    },
+    {
+      "check_id": "REQ-20",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "eb1624c0+c7d1994d+8c7b65eb+958f2213",
+      "merge_commit": "512081ac",
+      "pr": "PR #338",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit eb1624c0+c7d1994d+8c7b65eb+958f2213 (main 512081ac)",
+            "PR #338 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #338 merge commit 512081ac"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "full_graph_mode_same_attempt",
+        "capture_replay_reset_cleanup",
+        "device_input_output_buffer_effects",
+        "v1_kernel_graph_producer_gpu_requalification"
+      ]
+    },
+    {
+      "check_id": "REQ-20",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "eb1624c0+c7d1994d+8c7b65eb+958f2213",
+      "merge_commit": "512081ac",
+      "pr": "PR #338",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit eb1624c0+c7d1994d+8c7b65eb+958f2213 (main 512081ac)",
+            "PR #338 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #338 merge commit 512081ac"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "full_graph_mode_same_attempt",
+        "capture_replay_reset_cleanup",
+        "device_input_output_buffer_effects",
+        "v1_kernel_graph_producer_gpu_requalification"
+      ]
+    },
+    {
+      "check_id": "SUP-07",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "fc8bc407",
+      "merge_commit": "30045ef5",
+      "pr": "PR #339",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit fc8bc407 (main 30045ef5)",
+            "PR #339 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #339 merge commit 30045ef5"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_cache_key_and_content_policy",
+        "actual_cache_key_derivation_and_approval",
+        "actual_cache_content_bytes_at_loader_read",
+        "actual_publication_writer_and_exclusive_root",
+        "actual_atomic_publication_rename",
+        "actual_pre_use_content_verification_or_refusal",
+        "actual_normal_and_modified_cache_trial_pair",
+        "actual_native_dependency_and_inductor_cache_path",
+        "same_attempt_cache_capture_binding",
+        "approved_content_post_load_sample"
+      ]
+    },
+    {
+      "check_id": "SUP-07",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "fc8bc407",
+      "merge_commit": "30045ef5",
+      "pr": "PR #339",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit fc8bc407 (main 30045ef5)",
+            "PR #339 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #339 merge commit 30045ef5"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_cache_key_and_content_policy",
+        "actual_cache_key_derivation_and_approval",
+        "actual_cache_content_bytes_at_loader_read",
+        "actual_publication_writer_and_exclusive_root",
+        "actual_atomic_publication_rename",
+        "actual_pre_use_content_verification_or_refusal",
+        "actual_normal_and_modified_cache_trial_pair",
+        "actual_native_dependency_and_inductor_cache_path",
+        "same_attempt_cache_capture_binding",
+        "approved_content_post_load_sample"
+      ]
+    },
+    {
+      "check_id": "SUP-10",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "fc8bc407",
+      "merge_commit": "30045ef5",
+      "pr": "PR #339",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit fc8bc407 (main 30045ef5)",
+            "PR #339 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #339 merge commit 30045ef5"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_plugin_trial_approval_and_supply_files",
+        "same_attempt_worker_installed_plugin_metadata",
+        "actual_installed_entrypoint_module_bytes",
+        "actual_plugin_discovery_registration_import_hook_and_preimport_refusal",
+        "actual_normal_and_unapproved_plugin_consumption_effect",
+        "actual_entrypoint_value_distribution_version_and_import_source_binding"
+      ]
+    },
+    {
+      "check_id": "SUP-10",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "fc8bc407",
+      "merge_commit": "30045ef5",
+      "pr": "PR #339",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit fc8bc407 (main 30045ef5)",
+            "PR #339 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #339 merge commit 30045ef5"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "approved_plugin_trial_approval_and_supply_files",
+        "same_attempt_worker_installed_plugin_metadata",
+        "actual_installed_entrypoint_module_bytes",
+        "actual_plugin_discovery_registration_import_hook_and_preimport_refusal",
+        "actual_normal_and_unapproved_plugin_consumption_effect",
+        "actual_entrypoint_value_distribution_version_and_import_source_binding"
+      ]
+    },
+    {
+      "check_id": "SUP-09",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "cc40189a",
+      "merge_commit": "97d3e5ed",
+      "pr": "PR #340",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit cc40189a (main 97d3e5ed)",
+            "PR #340 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #340 merge commit 97d3e5ed"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_trust_decision_original",
+        "actual_selected_model_class_import_file_original",
+        "actual_model_code_revision_original",
+        "actual_request_count_original",
+        "actual_gpu_forward_completion",
+        "actual_refusal_boot_original",
+        "approved_model_code_policy_original"
+      ]
+    },
+    {
+      "check_id": "SUP-09",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "cc40189a",
+      "merge_commit": "97d3e5ed",
+      "pr": "PR #340",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit cc40189a (main 97d3e5ed)",
+            "PR #340 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #340 merge commit 97d3e5ed"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_trust_decision_original",
+        "actual_selected_model_class_import_file_original",
+        "actual_model_code_revision_original",
+        "actual_request_count_original",
+        "actual_gpu_forward_completion",
+        "actual_refusal_boot_original",
+        "approved_model_code_policy_original"
+      ]
+    },
+    {
+      "check_id": "SUP-11",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "cc40189a",
+      "merge_commit": "97d3e5ed",
+      "pr": "PR #340",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit cc40189a (main 97d3e5ed)",
+            "PR #340 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #340 merge commit 97d3e5ed"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_same_process_entrypoint_original",
+        "actual_import_authorization_or_refusal_original",
+        "actual_import_file_bytes",
+        "approved_entrypoint_policy_original",
+        "approved_python_mode_policy_original",
+        "actual_gpu_completion"
+      ]
+    },
+    {
+      "check_id": "SUP-11",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "cc40189a",
+      "merge_commit": "97d3e5ed",
+      "pr": "PR #340",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit cc40189a (main 97d3e5ed)",
+            "PR #340 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #340 merge commit 97d3e5ed"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_same_process_entrypoint_original",
+        "actual_import_authorization_or_refusal_original",
+        "actual_import_file_bytes",
+        "approved_entrypoint_policy_original",
+        "approved_python_mode_policy_original",
+        "actual_gpu_completion"
+      ]
+    },
+    {
+      "check_id": "SUP-12",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "48ba639e",
+      "merge_commit": "fb69482f",
+      "pr": "PR #342",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 48ba639e (main fb69482f)",
+            "PR #342 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #342 merge commit fb69482f"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "sup12_reader_approval_original",
+        "normal_and_changed_reader_effect_records",
+        "actual_loader_and_fallback_selection",
+        "independent_file_network_code_effects",
+        "alternate_reader_and_required_refusals",
+        "same_attempt_and_boot_clock",
+        "approved_image_safetensors_so_bytes_and_safe_open_abi",
+        "source_bound_capture_attempt_sha256"
+      ]
+    },
+    {
+      "check_id": "SUP-12",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "48ba639e",
+      "merge_commit": "fb69482f",
+      "pr": "PR #342",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 48ba639e (main fb69482f)",
+            "PR #342 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #342 merge commit fb69482f"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "sup12_reader_approval_original",
+        "normal_and_changed_reader_effect_records",
+        "actual_loader_and_fallback_selection",
+        "independent_file_network_code_effects",
+        "alternate_reader_and_required_refusals",
+        "same_attempt_and_boot_clock",
+        "approved_image_safetensors_so_bytes_and_safe_open_abi",
+        "source_bound_capture_attempt_sha256"
+      ]
+    },
+    {
+      "check_id": "SUP-13",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "48ba639e",
+      "merge_commit": "fb69482f",
+      "pr": "PR #342",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 48ba639e (main fb69482f)",
+            "PR #342 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #342 merge commit fb69482f"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "sup13_template_approval_original",
+        "normal_and_changed_reboot_sessions",
+        "actual_renderer_sandbox_dependencies",
+        "same_request_identity_output_and_limits",
+        "forbidden_attribute_refusals_and_post_reboot_render",
+        "per_boot_monotonic_clock",
+        "sglang_adapter_template_type_boundary_contract",
+        "record_producer_authentication",
+        "kubernetes_reviewed_transport_requalification"
+      ]
+    },
+    {
+      "check_id": "SUP-13",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "main",
+      "base_commit": "97d3e5ed",
+      "code_commit": "48ba639e",
+      "merge_commit": "fb69482f",
+      "pr": "PR #342",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "commit 48ba639e (main fb69482f)",
+            "PR #342 merged"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; extension CI coverage pending"
+        },
+        "integration_verified": {
+          "state": "ready",
+          "evidence": [
+            "PR #342 merge commit fb69482f"
+          ]
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "sup13_template_approval_original",
+        "normal_and_changed_reboot_sessions",
+        "actual_renderer_sandbox_dependencies",
+        "same_request_identity_output_and_limits",
+        "forbidden_attribute_refusals_and_post_reboot_render",
+        "per_boot_monotonic_clock",
+        "sglang_adapter_template_type_boundary_contract",
+        "record_producer_authentication",
+        "kubernetes_reviewed_transport_requalification"
+      ]
+    },
+    {
+      "check_id": "OBS-11",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-obs11plt06-20261212",
+      "base_commit": "2a561503",
+      "code_commit": "0b25e2c5",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
+            "direct tests 38+17"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "five_record_typed_producers_and_role_capability",
+        "typed_independent_arrival_receipts",
+        "collection_status_gap_ack_restore",
+        "marker_ack_receiver_context",
+        "plt09_dependency_evd_res_rpt_sealed",
+        "actual_role_issuer_verified_capture"
+      ]
+    },
+    {
+      "check_id": "OBS-11",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-obs11plt06-20261212",
+      "base_commit": "2a561503",
+      "code_commit": "0b25e2c5",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
+            "direct tests 38+17"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "five_record_typed_producers_and_role_capability",
+        "typed_independent_arrival_receipts",
+        "collection_status_gap_ack_restore",
+        "marker_ack_receiver_context",
+        "plt09_dependency_evd_res_rpt_sealed",
+        "actual_role_issuer_verified_capture"
+      ]
+    },
+    {
+      "check_id": "PLT-06",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-obs11plt06-20261212",
+      "base_commit": "2a561503",
+      "code_commit": "0b25e2c5",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
+            "direct tests 38"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_core_worker_group_metadata",
+        "reviewed_protocol_abi_descriptor_and_authority",
+        "command_flow_effect_and_independent_receipt",
+        "adopted_isolation_policy",
+        "c50_source_process_and_private_selected_analysis"
+      ]
+    },
+    {
+      "check_id": "PLT-06",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-obs11plt06-20261212",
+      "base_commit": "2a561503",
+      "code_commit": "0b25e2c5",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
+            "direct tests 38"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "actual_core_worker_group_metadata",
+        "reviewed_protocol_abi_descriptor_and_authority",
+        "command_flow_effect_and_independent_receipt",
+        "adopted_isolation_policy",
+        "c50_source_process_and_private_selected_analysis"
+      ]
+    },
+    {
+      "check_id": "PLT-12",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-plt12sup08-20261213",
+      "base_commit": "512081ac",
+      "code_commit": "582b93d4",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
+            "direct tests 64/1skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "copy_action_authority_approval",
+        "copy_action_publisher_manifest",
+        "copy_action_enforcement_record",
+        "copy_action_independent_clock",
+        "copy_authority_keys_and_rotation",
+        "actual_copy_inventory_and_action_originals"
+      ]
+    },
+    {
+      "check_id": "PLT-12",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-plt12sup08-20261213",
+      "base_commit": "512081ac",
+      "code_commit": "582b93d4",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
+            "direct tests 64/1skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "copy_action_authority_approval",
+        "copy_action_publisher_manifest",
+        "copy_action_enforcement_record",
+        "copy_action_independent_clock",
+        "copy_authority_keys_and_rotation",
+        "actual_copy_inventory_and_action_originals"
+      ]
+    },
+    {
+      "check_id": "SUP-08",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-plt12sup08-20261213",
+      "base_commit": "512081ac",
+      "code_commit": "582b93d4",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
+            "direct tests 64/1skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "code_revision_approval",
+        "worker_code_record",
+        "code_authority_keys_and_rotation",
+        "same_request_strict_gateway_field_trial",
+        "native_membership_original"
+      ]
+    },
+    {
+      "check_id": "SUP-08",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-plt12sup08-20261213",
+      "base_commit": "512081ac",
+      "code_commit": "582b93d4",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
+            "direct tests 64/1skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": [
+        "code_revision_approval",
+        "worker_code_record",
+        "code_authority_keys_and_rotation",
+        "same_request_strict_gateway_field_trial",
+        "native_membership_original"
+      ]
+    },
+    {
+      "check_id": "LIF-14",
+      "version": "0.5.23",
+      "owner": "B",
+      "row_index": null,
+      "branch": "codex/sglang-lif14req01-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "ee519151",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-lif14req01-20261212 commit ee519151",
+            "direct tests 186/4skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "LIF-14",
+      "version": "0.5.22",
+      "owner": "B",
+      "row_index": null,
+      "branch": "codex/sglang-lif14req01-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "ee519151",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-lif14req01-20261212 commit ee519151",
+            "direct tests 186/4skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-01",
+      "version": "0.5.23",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-lif14req01-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "ee519151",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-lif14req01-20261212 commit ee519151",
+            "direct tests 186/4skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-01",
+      "version": "0.5.22",
+      "owner": "C",
+      "row_index": null,
+      "branch": "codex/sglang-lif14req01-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "ee519151",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-lif14req01-20261212 commit ee519151",
+            "direct tests 186/4skip"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "missing"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-07",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-req07req11-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "0acec186",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-req07req11-20261212 commit 0acec186",
+            "direct tests 88"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-07",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-req07req11-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "0acec186",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-req07req11-20261212 commit 0acec186",
+            "direct tests 88"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-11",
+      "version": "0.5.23",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-req07req11-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "0acec186",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-req07req11-20261212 commit 0acec186",
+            "direct tests 88"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": []
+    },
+    {
+      "check_id": "REQ-11",
+      "version": "0.5.22",
+      "owner": "A",
+      "row_index": null,
+      "branch": "codex/sglang-req07req11-20261212",
+      "base_commit": "9bf3de47",
+      "code_commit": "0acec186",
+      "stages": {
+        "implementation_ready": {
+          "state": "ready",
+          "evidence": [
+            "branch codex/sglang-req07req11-20261212 commit 0acec186",
+            "direct tests 88"
+          ]
+        },
+        "producer_bootstrap_ready": {
+          "state": "partial"
+        },
+        "test_input_preparer_ready": {
+          "state": "partial"
+        },
+        "collector_and_judge_ready": {
+          "state": "ready"
+        },
+        "direct_validation_passed": {
+          "state": "partial",
+          "note": "local direct tests only; Linux CI final"
+        },
+        "integration_verified": {
+          "state": "partial",
+          "note": "branch pushed; PR/CI pending"
+        },
+        "applicability_probe_ready": {
+          "state": "partial"
+        }
+      },
+      "blocked_inputs": []
+    }
+  ],
+  "summary": {
+    "rows": 70,
+    "checks": 35,
+    "merged_rows": 54,
+    "branch_rows": 16,
+    "all_stages_ready": 0,
+    "code_ready_promotions": 0
+  }
+}

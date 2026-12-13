@@ -10,8 +10,22 @@ export default defineConfig({
     // 테스트가 ../../contracts/examples를 픽스처로 읽는다.
     fs: { allow: [".", "../../contracts"] },
   },
-  // 루프백 전용 화면이라 한 묶음(약 900 kB)으로 둔다.
-  build: { outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 1000 },
+  // Runtime의 웹 산출물 검증 범위(index + JS + CSS 32개) 안에서 3D 엔진은 지연 로드한다.
+  build: {
+    outDir: "dist", sourcemap: false, chunkSizeWarningLimit: 1000,
+    cssCodeSplit: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: "runtime-views", test: /[\\/]pages[\\/]runtime[\\/][^\\/]+(?:Page|Drawer)\.tsx$/ },
+            { name: "table-ui", test: /[\\/]components[\\/](?:DataTable|Pagination|Value|DetailPanel|UnknownTargetNotice)\.tsx$/ },
+          ],
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./tests/match-media.ts"],

@@ -10,7 +10,7 @@
 .stats, .steps {
   background: var(--surface);
   border-radius: var(--radius-3);
-  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
   padding: 12px;
   margin: 0;
   gap: 6px;
@@ -22,7 +22,7 @@
   border: none;
   color: var(--text);
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius);
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
@@ -82,3 +82,6 @@
   .steps strong { font-size: 15px; }
   .steps small { margin-top: 1px; }
 }
+.steps li > * {padding:8px;gap:8px}
+.steps .number {border-radius:var(--radius);width:30px;height:30px;}
+.ranking .track {height:6px}

@@ -18,6 +18,7 @@ body {
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 15px;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.014em;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -71,7 +72,7 @@ h3 { font-size: 16px; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: var(--field-h);
   padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -103,7 +104,7 @@ h3 { font-size: 16px; }
 .btn-primary:disabled { opacity: 1; background: var(--surface-2); color: var(--muted); }
 .input,
 .select {
-  height: 40px;
+  height: var(--field-h);
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -139,7 +140,7 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 30px var(--gutter) 60px;
+  padding: 24px var(--gutter) 60px;
   max-width: 1640px;
   width: 100%;
   margin-inline: auto;
@@ -154,7 +155,7 @@ textarea.input {
 .card {
   min-width: 0;
   background: var(--surface);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   box-shadow: var(--shadow);
   border-radius: var(--radius-3);
 }
@@ -213,4 +214,36 @@ details > summary {
   .row { flex-wrap: wrap; }
   .page > .card { max-width: 100%; }
   .page > .card .select { max-width: 100%; }
+}
+
+:where(button, a, summary, input, select, textarea, tbody tr, [role=button]) {
+  transition: background-color var(--speed), border-color var(--speed), box-shadow var(--speed), color var(--speed);
+}
+:where(button, a) > .lucide { stroke-width: 1.8; flex: none; }
+:where(.input, .select):not(:disabled, [readonly]) { border-color: var(--border-strong); }
+:is(.input, .select):not(:disabled,[readonly]):hover { border-color: var(--muted); }
+:is(.input, .select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; box-shadow: var(--focus-ring); }
+:is(input, textarea, select)[aria-invalid=true] { border-color: var(--error); outline-color: var(--error); }
+:is(.input,.select):disabled { background: var(--surface-2); color: var(--muted); cursor: not-allowed; }
+.btn:active:enabled,.btn[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
+.btn-primary:active:enabled { background: var(--primary-hover); color: white; }
+.btn:disabled,button:disabled { cursor: not-allowed; }
+.btn:not(.btn-primary):disabled { opacity: 1; color: var(--muted); background: var(--surface-2); }
+:where(.card, .page, .stack, aside) :where(h2, h3) { letter-spacing: -.028em; line-height: 1.4; }
+.card .card { box-shadow: none; border-radius: var(--radius); }
+:where(.stack, .card) > p { margin-block: 0; }
+:where(details) > summary:hover { color: var(--accent-ink); }
+:where(details[open]) > summary { color: var(--text-2); }
+:where(button, input, select, a, textarea, summary)[id] { scroll-margin-top: 140px; }
+::selection { color: var(--text); background-color: var(--accent-soft); }
+@media (max-width: 800px) {
+  .btn, .input, .select { min-height: 44px; }
+  .btn-small { min-height: 36px; }
+  .input, .select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  :is(button, a)[aria-pressed=true], [aria-current=page], tr[aria-selected=true] { outline: 2px solid Highlight; }
 }

@@ -4,7 +4,7 @@ import { useDocList, useMeta, useResult, useResults, useRuntimeEvents, useRuntim
 import { useUpdateRuns } from "../api/updateExecution";
 import { Brand, ThemeToggle, UserMenu, PasswordChangeWarning } from "../app/Layout";
 import { AREAS } from "../app/nav";
-import { Stats, Steps, Split } from "../components/Insights";
+import { Split } from "../components/Insights";
 import { SourceExampleBanner } from "../components/SourceExampleBanner";
 import { Scope, RecentEvents, issues } from "./runtime/LiveSummary";
 import { EventWindowNote } from "./runtime/EventWindowNote";
@@ -36,7 +36,10 @@ export function LandingPage() {
   const latest = reports[0];
   const ref = latest?.report_ref;
   const detail = useResult(ref?.id ?? null, ref ? String(ref.revision) : null, ref?.sha256 ?? null);
-  const overall = detail.data?.report.overall;
+  const report = detail.data?.report;
+  const overall = report?.overall;
+  const changed = report?.checks.filter(c => c.selected && c.comparison === "REGRESSED").length;
+  const fixed = report?.checks.filter(c => c.selected && c.comparison === "FIXED").length;
   const active = runs.data?.items.find(r => r.status === "running" || r.status === "preparing");
   const pending = status?.revalidation?.open_count;
   const action = issues(status, pending);
@@ -73,26 +76,35 @@ export function LandingPage() {
       {!!errors.length && <div className="notice" role="alert">{errors.join(" · ")} 조회 실패 <button type="button" className="btn btn-small" onClick={() => {
         for (const q of [environments, policies, runs, results, detail, live, events]) if (q.isError) void q.refetch();
       }}>다시 시도</button></div>}
-      <Stats items={[
-        {label:"등록 환경",value:envCount == null ? "–" : envCount + "개",detail:"전체 환경",to:"/environments" + keep},
-        {label:"승인 정책",value:policyCount == null ? "–" : approved + " / " + policyCount,detail:"저장된 최신 판본 기준",to:"/policies" + keep,tone:approved ? "green" : "gray"},
-        {label:"최근 검증",value:verdict,detail:latest ? label(MODE, latest.mode) : "선택 환경 기준",to:latest ? reportLink(latest) : execute,tone:overall === "PASS" ? "green" : overall === "FAIL" ? "red" : "gray"},
-        {label:"운영 확인",value:status ? action.length + "개" : "–",detail:pending == null ? "재검증 미확인" : "재검증 대기 " + pending + "건",to:"/runtime/overview" + keep,tone:action.length ? "amber" : "gray"},
-        {label:"수집기 정상",value:status?.collectors.length ? connected + " / " + status.collectors.length : "–",detail:"운영 전체 기준",to:"/runtime/observe/collectors" + keep,tone:connected && connected === status?.collectors.length ? "green" : "gray"},
-      ]} />
-      <Steps label="전체 업무 흐름" items={[
-        {title:"환경 등록",to:(create ? "/environments/new" : "/environments") + keep,detail:envCount ? "등록 완료" : create ? "첫 환경 만들기" : environments.isError ? "조회 실패" : "상태 확인 중",state:envCount ? "done" : create ? "current" : "idle"},
-        {title:"정책 설정",to:(policyCount === 0 ? "/policies/new" : "/policies") + keep,detail:approved ? "승인 판본 있음" : policyCount ? "저장됨 · 승인 확인" : policyCount === 0 ? "미설정" : "상태 미확인",state:approved ? "done" : policyCount ? "issue" : "idle"},
-        {title:"Update 검증",to:latest && !active ? reportLink(latest) : execute,detail:active ? active.status === "running" ? "실행 중" : "준비 점검 중" : latest ? verdict + " · 결과 보기" : "판본 선택",state:active ? "running" : overall === "FAIL" ? "issue" : latest ? "done" : "idle"},
-        {title:"Runtime 운영",to:"/runtime/overview" + keep,detail:!status ? "상태 미확인" : status.overall === "ok" ? "운영 상태 정상" : "운영 상태 확인",state:!status ? "idle" : action.length || status.overall !== "ok" ? "issue" : "done"},
-      ]} />
-      <div className={s.actions}>
-        <strong>확인할 항목</strong>
-        {action.map(item => <Link key={item.path} to={item.path + keep}>{item.label} →</Link>)}
-        {!!detected && <Link to={"/runtime/events" + carry(params,{outcome:"detected"})}>조회 범위 내 탐지 {detected}건 →</Link>}
-        {!status && <span className="muted">운영 상태 미확인</span>}
-        {!pending && <Link to={"/runtime/revalidation" + keep}>재검증 목록 →</Link>}
+      <div className={s.overview}>
+        <section className={s.decision} aria-label="최근 검증">
+          <div className={s.line}>
+            <h2>최근 검증</h2>
+            {latest && <span>{label(MODE, latest.mode)} · 판본 {latest.report_ref.revision}</span>}
+          </div>
+          <strong data-verdict={overall}>{verdict}</strong>
+          {report && <div className={s.summary}>
+            <span>선정 {report.counts.selected}건</span>
+            {report.mode === "update" && <><span>충족 → 미충족 {changed}건</span><span>개선 {fixed}건</span></>}
+            <span>수동 시험 {report.manual_required.length}건</span>
+          </div>}
+          {!report && !results.isPending && !latest && !results.isError && <span>환경과 정책을 선택해 첫 검증을 준비하세요.</span>}
+          <Link to={latest ? reportLink(latest) : first[0]}>{latest ? "점검 결과와 근거 보기" : "준비 단계로 이동"} <ArrowRight size={16} /></Link>
+        </section>
+        <section className={s.actions}>
+          <div className={s.line}><h2>확인할 항목</h2><Link to={"/runtime/overview" + keep}>운영 확인 <ArrowRight size={15}/></Link></div>
+          {action.map(item => <Link key={item.path} to={item.path + keep}>{item.label} <ArrowRight size={15}/></Link>)}
+          {!!detected && <Link to={"/runtime/events" + carry(params,{outcome:"detected"})}>조회 범위 내 탐지 {detected}건 <ArrowRight size={15}/></Link>}
+          {!status && <span className="muted">운영 상태 미확인</span>}
+          {!pending && <Link to={"/runtime/revalidation" + keep}>재검증 목록 <ArrowRight size={15}/></Link>}
+        </section>
       </div>
+      <nav className={s.workflow} aria-label="전체 업무 흐름">
+        <Link to={(create ? "/environments/new" : "/environments") + keep}><span>등록 환경</span><b>{envCount == null ? "미확인" : envCount+"개"}</b></Link>
+        <Link to={(policyCount === 0 ? "/policies/new" : "/policies") + keep}><span>승인 정책 · 최신 판본</span><b>{policyCount == null ? "미확인" : approved+" / "+policyCount}</b></Link>
+        <Link to={execute}><span>Update 검증</span><b>{active ? active.status === "running" ? "실행 중" : "준비 점검 중" : runs.isError ? "조회 실패" : "판본 선택"}</b></Link>
+        <Link to={"/runtime/observe/collectors" + keep}><span>수집기 정상 · 운영 전체</span><b>{status?.collectors.length ? connected+" / "+status.collectors.length : status ? "미등록" : "미확인"}</b></Link>
+      </nav>
       <Split>
         <section className="card card-pad stack">
           <div className="row wrap"><h3 className="grow">최근 검증 이력</h3><Link className="small" to={"/update/results" + keep}>전체 보기 →</Link></div>

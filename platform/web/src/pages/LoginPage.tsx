@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { changePassword, login, ROLE_NAMES, type AuthUser } from "../api/auth";
 import { Brand, ThemeToggle } from "../app/Layout";
@@ -5,6 +6,7 @@ import s from "./LoginPage.module.css";
 
 /** 로그인 화면. 회원가입·비밀번호 찾기 없음(관리자가 계정을 발급). */
 export function LoginPage({ message }: { message?: string }) {
+  const [visible, setVisible] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -12,6 +14,7 @@ export function LoginPage({ message }: { message?: string }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (pending || !username.trim() || !password) return;
     setPending(true);
     setError(await login(username.trim(), password));
     setPending(false);
@@ -22,17 +25,24 @@ export function LoginPage({ message }: { message?: string }) {
       <form className={`card ${s.box}`} onSubmit={submit} aria-label="로그인" aria-busy={pending}>
         <div className={s.brand}><Brand /><ThemeToggle /></div>
         <h1 className={s.title}>로그인</h1>
-        <p className={s.hint}>환경과 정책을 관리하고 검증 결과와 운영 상태를 확인하세요.</p>
+        <p className={s.hint}>검증과 운영 관리를 시작하려면 로그인하세요.</p>
         {message && !error && <p className={s.note} role="status">{message}</p>}
         <label className={s.field}>
           아이디
-          <input className="input" required autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
+          <input className="input" required aria-describedby={error ? "login-error" : undefined} autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); setError(null); }} autoFocus />
         </label>
-        <label className={s.field}>
-          비밀번호
-          <input className="input" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        {error && <p className={s.error} role="alert">{error}</p>}
+        <div className={s.field}>
+          <label htmlFor="login-password">비밀번호</label>
+          <div className={s.secret}>
+            <input id="login-password" className="input" type={visible ? "text" : "password"} required autoComplete="current-password"
+              aria-describedby={error ? "login-error" : undefined} value={password}
+              onChange={(e) => { setPassword(e.target.value); setError(null); }} />
+            <button type="button" aria-label={visible ? "비밀번호 숨기기" : "비밀번호 보기"} onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff size={17}/> : <Eye size={17}/>}
+            </button>
+          </div>
+        </div>
+        {error && <p id="login-error" className={s.error} role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={pending || !username.trim() || !password}>
           {pending ? "확인 중…" : "로그인"}
         </button>

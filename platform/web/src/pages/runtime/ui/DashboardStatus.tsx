@@ -22,6 +22,11 @@ export function healthText(status?: RuntimeStatus | null) {
   return "미수집";
 }
 
+function Usage({ value }: { value?: number | null }) {
+  return value != null && Number.isFinite(value)
+    ? <meter aria-hidden="true" min={0} max={100} value={value} /> : null;
+}
+
 export function ServingStatus({ status, gpu, to }: { status?: RuntimeStatus | null; gpu?: GpuStatusResponse; to: string }) {
   const current = gpu?.item?.state === "ok" && gpu.item.fresh ? gpu.item.gpus ?? [] : [];
   const metric = status?.collectors.find((collector) => collector.source === "metrics" && collector.state === "ok")?.detail;
@@ -33,13 +38,13 @@ export function ServingStatus({ status, gpu, to }: { status?: RuntimeStatus | nu
     <dl className={s.serving}>
       <dt>엔진 준비</dt><dd>{healthText(status)}</dd>
       <dt>동시 요청</dt><dd><Measured value={status?.concurrency.in_flight} /></dd>
-      <dt>KV 캐시 사용률</dt><dd><Measured value={kvCacheUsage} suffix="%" />
+      <dt>KV 캐시 사용률</dt><dd><Usage value={kvCacheUsage} /><Measured value={kvCacheUsage} suffix="%" />
         {kvNotice && kvCacheUsage == null && <small className={s.muted}> · {kvNotice}</small>}</dd>
       {current.length === 0 ? <><dt>GPU 사용률</dt><dd><Measured value={null} /></dd><dt>GPU 메모리</dt><dd><Measured value={null} /></dd></>
         : current.map((device) => <div key={device.index} className={s.gpuMetrics}>
-          <dt>{device.name || "GPU"}{current.length > 1 ? ` · ${device.index + 1}` : ""}{gpu?.source?.mode === "example" && <> <EvidenceBadge variant="example">예시</EvidenceBadge></>}</dt><dd><Measured value={device.utilization_percent} suffix="%" /></dd>
+          <dt>{device.name || "GPU"}{current.length > 1 ? ` · ${device.index + 1}` : ""}{gpu?.source?.mode === "example" && <> <EvidenceBadge variant="example">예시</EvidenceBadge></>}</dt><dd><Usage value={device.utilization_percent} /><Measured value={device.utilization_percent} suffix="%" /></dd>
           <dt>GPU 메모리</dt><dd>{device.memory_used_mib != null && device.memory_total_mib != null
-            ? `${device.memory_used_mib} / ${device.memory_total_mib} MiB` : <Measured value={null} />}</dd>
+            ? <>{device.memory_total_mib > 0 && <Usage value={100 * device.memory_used_mib / device.memory_total_mib} />}{device.memory_used_mib} / {device.memory_total_mib} MiB</> : <Measured value={null} />}</dd>
         </div>)}
     </dl>
     <Link to={to}>수집 설정 보기</Link>

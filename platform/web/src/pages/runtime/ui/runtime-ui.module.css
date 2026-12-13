@@ -151,3 +151,12 @@
   font-size: 13px;
   margin-block: 12px 0;
 }
+
+.serving {align-items:center;row-gap:0;grid-template-columns:minmax(96px,auto) 1fr;font-size:13px;margin-bottom:12px}
+.serving :is(dt,dd) {padding-block:9px;border-bottom:1px solid var(--rt-line);min-width:0}
+.serving dt {color:var(--rt-muted)}
+.serving dd {font-weight:600;display:flex;gap:12px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+.serving meter {height:8px;min-width:42px;flex:1;max-width:65%;background:var(--rt-line);border:none;border-radius:5px}
+.serving meter::-webkit-meter-bar {background:var(--rt-line);border:0;height:8px}
+.serving meter::-webkit-meter-optimum-value {background:var(--accent,#3573cc);border-radius:5px}
+.serving meter::-moz-meter-bar {background:var(--accent,#3573cc)}

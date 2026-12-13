@@ -51,7 +51,7 @@ it("uses the same scoped incident counts in both legends and separates request t
   const totals = await legend();
   expect(totals).toMatchObject({ 허용: 1, "정책 거부": 1, "엔진 거부": 1, "입력 오류": 1, "네트워크 정책 차단": 1, 탐지: 2, "통제 적용 시도": 3, "기타 관측": 3, 오류: 1, 미기록: 1 });
   expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("합계 1허용 1 · 오류 0");
-  expect(screen.getByRole("link", { name: /엔진 미전달 요청/ }).textContent).toContain("합계 3정책 거부 1 · 엔진 거부 1 · 네트워크 차단 1");
+  expect(screen.getByRole("link", { name: /엔진 미전달 요청/ }).textContent).toContain("합계 3정책 1 · 엔진 1 · 네트워크 1");
   expect(screen.getByRole("link", { name: "입력 오류 목록 보기" }).textContent).toContain("사건 1");
   const attributionCard = screen.getByRole("link", { name: "요청 귀속 목록 보기" });
   const counts = attributionCard.textContent?.match(/단독 (\d+).*탐지 (\d+)건 중 · 후보 (\d+) · 모름 (\d+)/);

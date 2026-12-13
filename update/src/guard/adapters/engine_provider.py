@@ -50,6 +50,15 @@ class EngineProvider:
     def executor_gap(self, version, executor):
         return None
 
+    def engine_record_absence(self, version, executor):
+        """Declared absence of engine-internal records for an admitted stock executor, or None.
+
+        None means the executor keeps its own observation path (every vLLM release). A dict
+        (`cause`, `checks`, `next`) means this release runs the executor's HTTP and Kubernetes
+        procedure only; the engine-record steps stay not attempted with that cause.
+        """
+        return None
+
     def sandbox_arguments(self, options):
         return {'engine_options': options}
 
@@ -381,9 +390,40 @@ class VllmProvider(EngineProvider):
         return conditions
 
 
+class SglangProvider(EngineProvider):
+    """SGLang release data and stock-campaign admission (2026-12-13, one-boot campaign on SGLang).
+
+    Admission is the reviewed executor list of the exact release row
+    (`assets/sglang_release_profiles.json` `stock_campaign`), not a feature claim: an admitted
+    executor runs its HTTP and Kubernetes procedure, and `engine_record_absence` tells it which
+    engine-internal records this release does not provide. The installable extension
+    (`guard.engine_providers` entry point) may replace this provider with a subclass.
+    """
+
+    def __init__(self, name='sglang', adapter_factory=SGLangAdapter):
+        super().__init__(name, adapter_factory)
+
+    def release_profile(self, version):
+        from .sglang_release_profiles import release_profile
+        return release_profile(version)
+
+    def allows_legacy_native(self, version, *, executor=None):
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        return admission is not None and executor in admission['executors']
+
+    def engine_record_absence(self, version, executor):
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        if admission is None or executor not in admission['executors']:
+            return None
+        row = admission['engine_records'].get(executor)
+        return dict(row) if row is not None else None
+
+
 PROVIDERS = {
     'vllm': VllmProvider(),
-    'sglang': EngineProvider('sglang', SGLangAdapter),
+    'sglang': SglangProvider(),
     'tensorrt-llm': EngineProvider('tensorrt-llm', TensorRTAdapter),
 }
 _PLUGINS_LOADED = False
@@ -409,7 +449,11 @@ def get_provider(name):
 
 def register_provider(provider, *, replace_unmanaged=False):
     existing = PROVIDERS.get(provider.name) if isinstance(provider, EngineProvider) else None
-    replaceable = replace_unmanaged and type(existing) is EngineProvider and not existing.executor_factories and not existing.managed_available
+    # An installed extension replaces the built-in unmanaged provider of its engine: the plain base
+    # provider, or a built-in data provider (SglangProvider) the extension's provider subclasses.
+    base = existing is not None and (type(existing) is EngineProvider or (
+        type(existing) in (SglangProvider,) and type(provider) is not type(existing) and isinstance(provider, type(existing))))
+    replaceable = replace_unmanaged and base and not existing.executor_factories and not existing.managed_available
     if not isinstance(provider, EngineProvider) or existing is not None and not replaceable:
         raise ValueError('ENGINE_PROVIDER_DUPLICATE_OR_INVALID')
     PROVIDERS[provider.name] = provider

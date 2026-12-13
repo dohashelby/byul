@@ -4,7 +4,9 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
-from guard.adapters.engine_provider import EngineProvider
+# The built-in SGLang provider carries the release data and stock-campaign admission
+# (2026-12-13); this extension adds its owned contracts on top of it.
+from guard.adapters.engine_provider import SglangProvider
 from guard.adapters.openai_engine import SGLangAdapter
 
 from .catalog import (
@@ -293,7 +295,7 @@ _OBSERVATION_CONTRACTS = {
 }
 
 
-class SGLangProvider(EngineProvider):
+class SGLangProvider(SglangProvider):
     def __init__(self):
         super().__init__("sglang", SGLangAdapter)
 

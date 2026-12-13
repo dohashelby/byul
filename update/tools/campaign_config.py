@@ -349,8 +349,12 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                    "kubernetes_candidate_binding": binding, "allowed_checks": checks,
                    # The one-boot handoff removes the baseline Pod and loads the candidate model.
                    "transition_timeout": MAX_TRANSITION_SECONDS},
+        # A reviewed entry is written only for a check whose executor is selected as `kubernetes`:
+        # an entry without its executor would reject the whole campaign configuration
+        # (`bounded_metadata_scopes`) instead of leaving that one check NOT_RUN with its cause.
         "check_config": {cid: settings for cid in checks
                          if cid in REVIEWED_NORMAL_CASES and cid not in window_checks
+                         and pack.checks[cid].executor in executors
                          and (settings := reviewed_check_settings(cid))}
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},

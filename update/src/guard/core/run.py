@@ -30,6 +30,8 @@ from guard.configuration import (AUDIT_CHECK_OUTSIDE_SCOPE, audit_allowed_checks
                                  NORMAL_FILE_READS_SCOPE_ERROR, normal_file_reads_requested,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR, normal_graph_capture_requested,
                                  NORMAL_KERNEL_SHAPE_SCOPE_ERROR, normal_kernel_shape_requested,
+                                 NORMAL_PREFIX_TIMING_SCOPE_ERROR, normal_prefix_timing_requested,
+                                 NORMAL_STANDALONE_LIMITS_SCOPE_ERROR, normal_standalone_limits_requested,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, installed_plugin_inventory_requested,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR, normal_safetensors_reader_requested,
                                  NORMAL_SERVING_READINESS_SCOPE_ERROR, normal_request_latency_requested,
@@ -205,6 +207,10 @@ def run_plan_locked(store: Store, pack: Pack, plan: Plan, cfg: RunConfig, *,
             raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
         if any(normal_kernel_shape_requested(config) for config in configurations):
             raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
+        if any(normal_prefix_timing_requested(config) for config in configurations):
+            raise ValueError(NORMAL_PREFIX_TIMING_SCOPE_ERROR)
+        if any(normal_standalone_limits_requested(config) for config in configurations):
+            raise ValueError(NORMAL_STANDALONE_LIMITS_SCOPE_ERROR)
         if any(normal_safetensors_reader_requested(config) for config in configurations):
             raise ValueError(NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
         if any(normal_token_input_requested(config) for config in configurations):
@@ -597,7 +603,8 @@ def _run_one(store, check, item, env, policy_values, cfg, adapter, adapter_info,
         # Per-run technical binding (guard-run-binding/1, /2): computed by guard, never a policy value.
         try:
             target_options = {}
-            if (check.id in {'LIF-01', 'LIF-03', 'OBS-02', 'PLT-07', 'REQ-19', 'REQ-20', 'SUP-05', 'SUP-07', 'SUP-10', 'SUP-12', *BOOT_IDENTITY_OPTIONS}
+            if (check.id in {'LIF-01', 'LIF-03', 'OBS-02', 'PLT-07', 'REQ-17', 'REQ-18', 'REQ-19', 'REQ-20', 'SUP-05',
+                             'SUP-07', 'SUP-10', 'SUP-12', *BOOT_IDENTITY_OPTIONS}
                     and type(section) is dict and option in section):
                 if expected_target is None:
                     check_label = check.id.replace('-', '')

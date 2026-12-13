@@ -33,7 +33,7 @@ from pathlib import Path
 import secrets
 import tomllib
 
-from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
+from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_ABSENCE_CASES, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
                                  SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE,
                                  SUPPLY_WINDOW_OPTION, SUPPLY_WINDOW_PHASED_MODE, SUPPLY_WINDOW_SUPPORTED_CHECKS,
@@ -315,6 +315,36 @@ def input_matrix_dispatch(environments, checks, sides=None):
     return {"matrix": cause is None, "cause": cause, "checks": rows}
 
 
+# REQ-17·18 declared engine-record absence dispatch (2026-12-13 one-boot campaign instruction, NOT_RUN and
+# ABORTED 0 on SGLang 0.5.22→0.5.23). A release whose engine provider declares the check's engine callback
+# records absent (`EngineProvider.engine_record_absence(version, "engine_sensor")`, adapter data) has no
+# callback session, so the callback path of REQ-17/18 could only stop for its missing `prepared`/`manifest`.
+# The campaign writes the check's reviewed HTTP-only entry (`configuration.REVIEWED_ABSENCE_CASES`) only
+# when BOTH sides' providers declare it: the bounded engine_sensor scope requires the entry on both sides,
+# and a release that declares nothing (every vLLM release) keeps its callback path and inputs unchanged.
+def engine_record_absence_dispatch(environments, checks):
+    """`{CID: {"entry": bool, "sides": {SIDE: declared cause or None}}}` over the selected REQ-17/18."""
+    from guard.executors.engine_record_absence import declared
+    selected = set(checks)
+    rows = {}
+    for cid, (executor, _) in sorted(REVIEWED_ABSENCE_CASES.items()):
+        if cid not in selected:
+            continue
+        causes = {}
+        for side, environment in zip(SIDES, environments, strict=True):
+            absence = declared(environment, cid, executor)
+            causes[side] = absence["cause"] if absence is not None else None
+        rows[cid] = {"entry": all(cause is not None for cause in causes.values()), "sides": causes}
+    return rows
+
+
+def absence_entry_checks(config):
+    """Checks whose campaign entry is the declared engine-record absence path (they bind no callback session)."""
+    overlays = config.get("check_config") or {}
+    return frozenset(cid for cid, (_, option) in REVIEWED_ABSENCE_CASES.items()
+                     if type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
+
+
 def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign",
           supply_window=None):
     """guard.toml content (dict) for one all-selected campaign over `checks`.
@@ -363,6 +393,10 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
         # Both sides' images are registered and both declare the capture: the original matrix path.
         for cid in INPUT_MATRIX_CHECKS:
             config["check_config"].pop(cid, None)
+    for cid, row in engine_record_absence_dispatch(environments, checks).items():
+        # Both sides declare the engine records absent: the reviewed HTTP-only entry, no callback session.
+        if row["entry"] and REVIEWED_ABSENCE_CASES[cid][0] in executors:
+            config["check_config"][cid] = reviewed_check_settings(cid)
     if window_checks:
         config["update"][SUPPLY_WINDOW_OPTION] = {
             # A before-main check (SUP-03, SUP-04) needs the phased window (2026-12-04).
@@ -735,6 +769,7 @@ def main(argv=None):
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
                       "not_selected": excluded, "fragments": merged, "declared_scenarios": scenarios,
                       "input_matrix_dispatch": input_matrix_dispatch(environments, checks, sides),
+                      "engine_record_absence_dispatch": engine_record_absence_dispatch(environments, checks),
                       "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
                       "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
                                                  if row["executor_files_missing"]}},

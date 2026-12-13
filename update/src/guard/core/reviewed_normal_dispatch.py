@@ -5,8 +5,9 @@ import inspect
 from pathlib import Path
 import re
 
-from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES, REVIEWED_PREPARED_CASES,
-                                 REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES, SHARED_LIFECYCLE_OPTION,
+from guard.configuration import (REVIEWED_ABSENCE_CASES, REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES,
+                                 REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES,
+                                 SHARED_LIFECYCLE_OPTION,
                                  SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings, reviewed_optional_setting)
 from guard.models import canonical_json, sha256_hex, utcnow
 
@@ -33,6 +34,9 @@ _TYPES = {
     "REQ-09": ("kubernetes_normal_token_input", "KubernetesNormalTokenInputExecutor"),
     "REQ-10": ("kubernetes_sampling", "KubernetesSamplingExecutor"),
     "REQ-11": ("kubernetes_request_binding", "KubernetesRequestBindingExecutor"),
+    # Declared engine-record absence entries (2026-12-13): eligible only where their option is set.
+    "REQ-17": ("kubernetes_normal_prefix_timing", "KubernetesNormalPrefixTimingExecutor"),
+    "REQ-18": ("kubernetes_normal_standalone_limits", "KubernetesNormalStandaloneLimitsExecutor"),
     "REQ-19": ("kubernetes_normal_kernel_shape", "KubernetesNormalKernelShapeExecutor"),
     "REQ-20": ("kubernetes_normal_graph_capture", "KubernetesNormalGraphCaptureExecutor"),
     "SUP-03": ("kubernetes_template_supply", "KubernetesTemplateSupplyExecutor"),
@@ -71,7 +75,8 @@ def eligible(check, settings, executor):
     if optional_file is not None and optional_file in settings:
         fields.add(optional_file)
     if name is None:
-        name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
+        name, _ = (REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_ABSENCE_CASES.get(check.id)
+                   or REVIEWED_RECORD_CASES[check.id])
     module, typename = _TYPES[check.id]
     cls = type(executor)
     expected = reviewed_check_settings(check.id)

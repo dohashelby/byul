@@ -358,3 +358,46 @@ def test_forward_is_cleaned_up_when_readiness_fails(benchmark, tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="readiness failure"), ExitStack() as stack:
         benchmark.start_forward(stack, "serving-engine", 18000, 8000, tmp_path / "forward.log")
     assert stopped == [process]
+
+
+def test_measurement_target_requires_live_forward_and_same_ready_generation(benchmark, monkeypatch):
+    target = {"name": "engine-1", "uid": "one", "container_id": "containerd://first"}
+    current = dict(target)
+    process = SimpleNamespace(poll=lambda: None)
+    monkeypatch.setattr(benchmark, "ready_target", lambda *args: dict(current))
+    forwards = [(process, "serving-engine", "engine", target)]
+    assert benchmark.validate_forwards(forwards) == {"serving-engine": target}
+    current["uid"] = "replacement"
+    with pytest.raises(RuntimeError, match="target changed"):
+        benchmark.validate_forwards(forwards)
+    process.poll = lambda: 1
+    with pytest.raises(RuntimeError, match="port-forward exited"):
+        benchmark.validate_forwards(forwards)
+
+
+def test_extended_gateway_pass_requires_completion_usage_and_every_resource(benchmark):
+    base = dict(failure_count=0, transport={"matched": True}, completion_tokens_per_s=50,
+                resource_available={"gpu": True, "cache": True, "engine": True, "gateway": True})
+    assert benchmark.measurement_issues(base, "extended", "gateway") == []
+    incomplete = {**base, "completion_tokens_per_s": None,
+                  "resource_available": {**base["resource_available"], "gateway": False}}
+    assert set(benchmark.measurement_issues(incomplete, "extended", "gateway")) == {
+        "COMPLETION_USAGE_MISSING", "GATEWAY_RESOURCES_MISSING",
+    }
+
+
+def test_gateway_cpu_pairs_fit_the_observed_window_and_counter_epoch(benchmark):
+    def sample(start, end, value, generation="boot:7"):
+        return {
+            "gateway_started_monotonic_s": start,
+            "gateway_finished_monotonic_s": end,
+            "gateway_cpu_usage_usec": value,
+            "gateway_generation": generation,
+        }
+    outside = sample(0, 2, 5)
+    first = sample(2, 3, 200000)
+    last = sample(3, 4, 700000)
+    late = sample(4, 6, 800000)
+    assert benchmark.gateway_cpu([outside, first, last, late], 1.5, 4.5) == ([200000, 700000], 0.5, [2.5, 3.5])
+    assert benchmark.gateway_cpu([first, sample(3, 4, 1), sample(4, 4.5, 900000)], 1.5, 4.5) is None
+    assert benchmark.gateway_cpu([first, {**last, "gateway_generation": "boot:8"}], 1.5, 4.5) is None

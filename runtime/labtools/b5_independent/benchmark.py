@@ -163,14 +163,65 @@ def stop_forward(process):
             process.wait(timeout=5)
 
 
-def start_forward(stack, deployment, local_port, remote_port, log_path):
+def read_kubernetes_json(*arguments):
+    return json.loads(subprocess.check_output(BASE + [*arguments, '-o', 'json'], timeout=12))
+
+
+def ready_target(deployment, container):
+    deploy = read_kubernetes_json('get', 'deployment', deployment)
+    selector = deploy['spec']['selector']
+    labels = selector.get('matchLabels')
+    if not labels or selector.get('matchExpressions'):
+        raise RuntimeError(f'unqualified selector for {deployment}')
+    pods = read_kubernetes_json('get', 'pods', '-l', ','.join(f'{k}={v}' for k, v in sorted(labels.items())))
+    ready = []
+    for item in pods['items']:
+        metadata, status = item['metadata'], item['status']
+        if metadata.get('deletionTimestamp') or status.get('phase') != 'Running':
+            continue
+        if not any(c.get('type') == 'Ready' and c.get('status') == 'True' for c in status.get('conditions', [])):
+            continue
+        running = [c for c in status.get('containerStatuses', []) if c.get('name') == container
+                   and c.get('ready') is True and c.get('containerID')]
+        owners = [owner for owner in metadata.get('ownerReferences', [])
+                  if owner.get('controller') is True and owner.get('kind') == 'ReplicaSet']
+        if len(running) == len(owners) == 1 and metadata.get('uid'):
+            ready.append((metadata, running[0], owners[0], item['spec'].get('nodeName')))
+    if len(ready) != 1:
+        raise RuntimeError(f'exactly one Ready Pod required for {deployment}')
+    metadata, running, owner, node = ready[0]
+    replica = read_kubernetes_json('get', 'replicaset', owner['name'])['metadata']
+    if replica.get('uid') != owner.get('uid') or not any(
+        parent.get('kind') == 'Deployment' and parent.get('controller') is True
+        and parent.get('uid') == deploy['metadata']['uid']
+        for parent in replica.get('ownerReferences', [])
+    ):
+        raise RuntimeError(f'Pod controller does not belong to {deployment}')
+    return {'name': metadata['name'], 'uid': metadata['uid'], 'container_id': running['containerID'],
+            'restart_count': running.get('restartCount'), 'node': node,
+            'deployment_uid': deploy['metadata']['uid']}
+
+
+def validate_forwards(forwards):
+    validated = {}
+    for process, deployment, container, target in forwards:
+        if process.poll() is not None:
+            raise RuntimeError(f'{deployment} port-forward exited during measurement')
+        if ready_target(deployment, container) != target or process.poll() is not None:
+            raise RuntimeError(f'{deployment} target changed during measurement')
+        validated[deployment] = target
+    return validated
+
+
+def start_forward(stack, pod, local_port, remote_port, log_path):
     log = stack.enter_context(log_path.open('wb'))
     process = subprocess.Popen(
-        BASE + ['port-forward', '--address', '127.0.0.1', f'deployment/{deployment}', f'{local_port}:{remote_port}'],
+        BASE + ['port-forward', '--address', '127.0.0.1', f'pod/{pod}', f'{local_port}:{remote_port}'],
         stdout=log, stderr=subprocess.STDOUT,
     )
     stack.callback(stop_forward, process)
     wait_forward(process, local_port, remote_port, log_path)
+    return process
 
 
 def ssh_config_preflight(profile):
@@ -287,24 +338,75 @@ def cache_after_warmup(initial, resources, *, timeout_s=8):
 
 def resource_metrics():
     result = {'sampled_at': now()}
-    try:
-        raw = subprocess.check_output(
-            BASE + ['exec', 'deployment/serving-gateway', '-c', 'gateway', '--',
-                    'sh', '-c', 'cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.current'],
-            stderr=subprocess.DEVNULL, timeout=8).decode().splitlines()
-        result['gateway_cpu_usage_usec'] = int(next(line.split()[1] for line in raw if line.startswith('usage_usec ')))
-        result['gateway_memory_bytes'] = int(raw[-1])
-    except Exception as error:
-        result['gateway_error_type'] = type(error).__name__
+    if ROUTE == 'gateway':
+        result['gateway_started_monotonic_s'] = time.perf_counter()
+        try:
+            target = MEASUREMENT_TARGETS['serving-gateway']['name']
+            raw = subprocess.check_output(
+                BASE + ['exec', f'pod/{target}', '-c', 'gateway', '--', 'sh', '-ec',
+                        'cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.current; '
+                        'cat /proc/sys/kernel/random/boot_id; stat -c %i /sys/fs/cgroup'],
+                stderr=subprocess.DEVNULL, timeout=8).decode().splitlines()
+            result['gateway_cpu_usage_usec'] = int(next(line.split()[1] for line in raw if line.startswith('usage_usec ')))
+            result['gateway_memory_bytes'] = int(raw[-3])
+            result['gateway_generation'] = f'{raw[-2]}:{raw[-1]}'
+        except (KeyError, ValueError, OSError, subprocess.SubprocessError, StopIteration, IndexError) as error:
+            result['gateway_error_type'] = type(error).__name__
+        finally:
+            result['gateway_finished_monotonic_s'] = time.perf_counter()
+    result['gpu_started_monotonic_s'] = time.perf_counter()
     try:
         raw = subprocess.check_output(
             ['ssh', '-F', os.environ['BYUL_SSH_CONFIG'], '-o', 'BatchMode=yes', 'gpu',
              'nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total',
              '--format=csv,noheader,nounits'], stderr=subprocess.DEVNULL, timeout=8).decode()
         result.update(parse_gpu_metrics(raw))
-    except Exception as error:
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         result['gpu_error_type'] = type(error).__name__
+    finally:
+        result['gpu_finished_monotonic_s'] = time.perf_counter()
     return result
+
+
+def in_measurement(samples, source, start, finish):
+    opened, closed = f'{source}_started_monotonic_s', f'{source}_finished_monotonic_s'
+    return sorted(
+        (row for row in samples if start <= row.get(opened, math.inf) <= row.get(closed, -math.inf) <= finish),
+        key=lambda row: (row[opened], row[closed]),
+    )
+
+
+def gateway_cpu(samples, start, finish):
+    scoped = in_measurement(samples, 'gateway', start, finish)
+    if len(scoped) < 2 or any('gateway_error_type' in sample for sample in scoped):
+        return None
+    generations = {row.get('gateway_generation') for row in scoped}
+    values = [row.get('gateway_cpu_usage_usec') for row in scoped]
+    if (len(generations) != 1 or not all(generations)
+            or any(type(value) is not int or value < 0 for value in values) or values != sorted(values)):
+        return None
+    first, last = [
+        (row['gateway_started_monotonic_s'] + row['gateway_finished_monotonic_s']) / 2
+        for row in (scoped[0], scoped[-1])
+    ]
+    if last <= first:
+        return None
+    return [values[0], values[-1]], (values[-1] - values[0]) / (1_000_000 * (last - first)), [first, last]
+
+
+def measurement_issues(result, profile, route):
+    problems = []
+    if result['failure_count']:
+        problems.append('INFERENCE_FAILURES')
+    if not result['transport']['matched']:
+        problems.append('TRANSPORT_MISMATCH')
+    if not result['completion_tokens_per_s']:
+        problems.append('COMPLETION_USAGE_MISSING')
+    if profile == 'extended':
+        required = ('gpu', 'cache', 'engine', 'gateway') if route == 'gateway' else ('gpu', 'cache', 'engine')
+        problems.extend(f'{name.upper()}_RESOURCES_MISSING' for name in required
+                        if not result['resource_available'][name])
+    return problems
 
 
 def connection():
@@ -491,19 +593,24 @@ def preflight_cell(input_name, concurrency, repeat):
     return state, before_metrics, preflight_resources, warmups
 
 
-def preflight_only():
+def preflight_only(*, validate=None):
     checked = []
     for name in INPUTS:
+        before = validate() if validate is not None else None
         state, metrics, resources, warmups = preflight_cell(name, CONCURRENCIES[0], REPEATS[0])
-        checked.append({'input': name, 'engine_state': state, 'engine_metrics': metrics,
+        after = validate() if validate is not None else None
+        checked.append({'targets_before': before, 'targets_after': after,'input': name, 'engine_state': state, 'engine_metrics': metrics,
                         'resources': resources, 'warmup_count': len(warmups),
                         'measured_requests': 0, 'warmup_successes': sum(row['success'] for row in warmups)})
     (OUT / 'preflight-result.json').write_text(json.dumps({'checks': checked, 'measured_requests': 0}, indent=2))
     return checked
 
 
-def measure(input_name, concurrency, repeat):
+def measure(input_name, concurrency, repeat, *, validate=None):
+    if validate is not None:
+        validate()
     state, before_metrics, preflight_resources, warmups = preflight_cell(input_name, concurrency, repeat)
+    target_before = validate() if validate is not None else None
     sampled_metrics = []
     resource_samples = []
     stop = threading.Event()
@@ -517,15 +624,19 @@ def measure(input_name, concurrency, repeat):
 
     def sample_resources():
         while not stop.is_set():
-            resource_samples.append(resource_metrics())
+            before = time.perf_counter()
+            sample = resource_metrics()
+            sample.setdefault('gpu_started_monotonic_s', before)
+            sample.setdefault('gpu_finished_monotonic_s', time.perf_counter())
+            resource_samples.append(sample)
             stop.wait(1)
 
     samplers = [threading.Thread(target=sample_engine, daemon=True)]
     if args.profile == 'extended':
         samplers.append(threading.Thread(target=sample_resources, daemon=True))
+    started = time.perf_counter()
     for sampler in samplers:
         sampler.start()
-    started = time.perf_counter()
     try:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             if args.connection == 'fresh':
@@ -541,6 +652,12 @@ def measure(input_name, concurrency, repeat):
             sampler.join()
     wall = measured_done - started
     after_metrics = engine_metrics()
+    target_after, binding_error = None, None
+    if validate is not None:
+        try:
+            target_after = validate()
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            binding_error = str(error)
     running_values = [sample['vllm:num_requests_running'] for sample in sampled_metrics
                       if isinstance(sample.get('vllm:num_requests_running'), (int, float))
                       and not isinstance(sample['vllm:num_requests_running'], bool)]
@@ -559,10 +676,9 @@ def measure(input_name, concurrency, repeat):
         return ({'mean': statistics.mean(values), 'median': statistics.median(values),
                  'p50': percentile(values, 0.50), 'p95': percentile(values, 0.95),
                  'p99': percentile(values, 0.99)} if values else None)
-    cpu_pair = ([resource_samples[0]['gateway_cpu_usage_usec'], resource_samples[-1]['gateway_cpu_usage_usec']]
-                if len(resource_samples) >= 2 and
-                all('gateway_cpu_usage_usec' in sample for sample in (resource_samples[0], resource_samples[-1]))
-                else None)
+    cpu = gateway_cpu(resource_samples, started, measured_done)
+    gpu_samples = in_measurement(resource_samples, 'gpu', started, measured_done)
+    gateway_samples = in_measurement(resource_samples, 'gateway', started, measured_done)
     result = {'phase': PHASE, 'route': ROUTE, 'model': os.environ['SCENE_MODEL'],
               'measurement_role': 'diagnostic_eof' if getattr(args, 'diagnostic_eof', False) else 'benchmark',
               'completion_boundary': ('http_eof' if args.connection == 'reuse'
@@ -589,19 +705,21 @@ def measure(input_name, concurrency, repeat):
                   sum(value >= 16 for value in running_values) / len(running_values)
                   if running_values else None),
               'engine_metric_samples': sampled_metrics,
+              'measurement_started_monotonic_s': started, 'measurement_finished_monotonic_s': measured_done,
+              'targets_before': target_before, 'targets_after': target_after, 'target_error': binding_error,
               'resource_samples': resource_samples,
-              'gpu_utilization_pct': distribution_from(resource_samples, 'gpu_utilization_pct'),
-              'gpu_memory_mib': distribution_from(resource_samples, 'gpu_memory_mib'),
-              'gateway_memory_bytes': distribution_from(resource_samples, 'gateway_memory_bytes'),
-              'gateway_cpu_usage_usec_before_after': cpu_pair,
-              'gateway_cpu_cores_mean': (max(0, cpu_pair[1]-cpu_pair[0]) / 1_000_000 / wall
-                                         if cpu_pair and wall else None),
+              'gpu_utilization_pct': distribution_from(gpu_samples, 'gpu_utilization_pct'),
+              'gpu_memory_mib': distribution_from(gpu_samples, 'gpu_memory_mib'),
+              'gateway_memory_bytes': distribution_from(gateway_samples, 'gateway_memory_bytes'),
+              'gateway_cpu_usage_usec_before_after': cpu[0] if cpu else None,
+              'gateway_cpu_cores_mean': cpu[1] if cpu else None,
+              'gateway_cpu_sample_window_monotonic_s': cpu[2] if cpu else None,
               'resource_available': {
-                  'gpu': any('gpu_utilization_pct' in sample for sample in resource_samples)
-                         and not any('gpu_error_type' in sample for sample in resource_samples),
+                  'gpu': any('gpu_utilization_pct' in sample for sample in gpu_samples)
+                         and not any('gpu_error_type' in sample for sample in gpu_samples),
                   'cache': cache_available,
                   'engine': bool(running_values and waiting_values),
-                  'gateway': any('gateway_memory_bytes' in sample for sample in resource_samples),
+                  'gateway': cpu is not None and any('gateway_memory_bytes' in sample for sample in gateway_samples),
               },
               'batch_membership_evidence': 'unavailable',
               'actual_batch_size_distribution': None,
@@ -629,6 +747,11 @@ def measure(input_name, concurrency, repeat):
                                           if successes and all(isinstance(r['completion_tokens'], int)
                                                                for r in successes) else None),
               'wall_seconds': wall, 'rows': rows}
+    issues = measurement_issues(result, args.profile, ROUTE)
+    if binding_error is not None:
+        issues.append('TARGET_BINDING_LOST')
+    result['measurement_state'] = 'incomplete' if issues else 'complete'
+    result['measurement_issues'] = issues
     target = OUT / f'{input_name}-c{concurrency}-r{repeat}.json'
     target.write_text(json.dumps(result, indent=2))
     if args.profile == 'extended':
@@ -644,23 +767,37 @@ def measure(input_name, concurrency, repeat):
 
 
 def main(argv=None):
+    global MEASUREMENT_TARGETS
     configure(argv)
     state = engine_state()
     log_suffix = f'-r{REPEATS[0]}' if args.profile == 'extended' and len(REPEATS) == 1 else ''
     (OUT / f'engine-preflight{log_suffix}.json').write_text(json.dumps(state, indent=2))
     with ExitStack() as forwards:
-        start_forward(forwards, 'serving-engine', 18000, 8000, OUT / f'engine-forward{log_suffix}.log')
+        engine = ready_target('serving-engine', 'engine')
+        bindings = [(
+            start_forward(forwards, engine['name'], 18000, 8000, OUT / f'engine-forward{log_suffix}.log'),
+            'serving-engine', 'engine', engine,
+        )]
         if PORT != 18000:
-            deployment = 'serving-gateway' if ROUTE == 'gateway' else 'serving-engine'
-            start_forward(forwards, deployment, PORT, REMOTE_PORT, OUT / f'forward{log_suffix}.log')
+            deployment, container = ('serving-gateway', 'gateway') if ROUTE == 'gateway' else ('serving-engine', 'engine')
+            target = ready_target(deployment, container) if ROUTE == 'gateway' else engine
+            process = start_forward(forwards, target['name'], PORT, REMOTE_PORT, OUT / f'forward{log_suffix}.log')
+            bindings.append((process, deployment, container, target))
+
+        def validate():
+            return validate_forwards(bindings)
+
+        MEASUREMENT_TARGETS = validate()
         if args.preflight_only:
-            preflight_only()
+            preflight_only(validate=validate)
             return 0
         results = []
         for input_name in INPUTS:
             for concurrency in CONCURRENCIES:
                 for repeat in REPEATS:
-                    results.append(measure(input_name, concurrency, repeat))
+                    results.append(measure(input_name, concurrency, repeat, validate=validate))
+                    if 'TARGET_BINDING_LOST' in results[-1]['measurement_issues']:
+                        return 1
         summary_path = OUT / 'summary.json'
         summary = json.loads(summary_path.read_text()) if summary_path.exists() else []
         indexed = {(row['input'], row['concurrency'], row['repeat']): row for row in summary}
@@ -669,11 +806,7 @@ def main(argv=None):
                 k: v for k, v in result.items() if k not in ('rows', 'engine_metric_samples', 'resource_samples')}
         summary = list(indexed.values())
         (OUT / 'summary.json').write_text(json.dumps(summary, indent=2))
-        return 0 if all(
-            result['failure_count'] == 0 and result['transport']['matched']
-            and (args.profile != 'extended' or all(result['resource_available'][key] for key in ('gpu', 'cache', 'engine')))
-            for result in results
-        ) else 1
+        return 0 if all(result['measurement_state'] == 'complete' for result in results) else 1
 
 
 if __name__ == '__main__':

@@ -53,7 +53,7 @@ def method_from_spec(policy):
 class StatusCollector:
     def __init__(
         self, context, output, evidence_dir, *, runner=run, recovery=None, reader_gid=None, public_output=None,
-        engine_namespace=None, engine_selector="app=serving-engine", sensor_namespace="kube-system",
+        engine_namespace=None, engine_selector="app=serving-engine",
         required_policies=(),
     ):
         check_reader_group(reader_gid)
@@ -66,7 +66,6 @@ class StatusCollector:
         self.public_output = Path(public_output) if public_output is not None else None
         self.engine_namespace = engine_namespace or os.environ.get("BYUL_ENGINE_NAMESPACE")
         self.engine_selector = engine_selector
-        self.sensor_namespace = sensor_namespace
         self.required_policies = set(required_policies)
         self.capabilities = []
         self.capabilities_at = 0.0
@@ -74,7 +73,7 @@ class StatusCollector:
         self.spec_changed_at = 0.0
 
     def kube(self, *args):
-        return self.run(["kubectl", "--context", self.context, "-n", self.sensor_namespace, *args])
+        return self.run(["kubectl", "--context", self.context, "-n", "kube-system", *args])
 
     def node_read(self, pod, *args):
         result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
@@ -164,6 +163,8 @@ class StatusCollector:
             capabilities = []
             available_nodes = set()
             for pod in pod_docs:
+                if pod.get("metadata", {}).get("deletionTimestamp"):
+                    continue
                 name = pod["metadata"]["name"]
                 node = pod.get("spec", {}).get("nodeName")
                 agent = next(
@@ -204,6 +205,8 @@ class StatusCollector:
                     if node in targets:
                         raise ValueError("engine node Tetragon policy query failed")
                     continue
+                if self.required_policies and node in targets and node in available_nodes:
+                    raise ValueError("engine node Tetragon agent is ambiguous")
                 available_nodes.add(node)
                 for policy in json.loads(raw).get("policies", []):
                     mode = policy.get("mode", "").removeprefix("TP_MODE_").lower()
@@ -309,7 +312,6 @@ def main():
     parser.add_argument("--reader-group", type=int)
     parser.add_argument("--engine-namespace")
     parser.add_argument("--engine-selector", default="app=serving-engine")
-    parser.add_argument("--sensor-namespace", default="kube-system")
     parser.add_argument("--require-policy", action="append", default=[])
     parser.add_argument("--interval", type=float, default=5)
     parser.add_argument(
@@ -350,7 +352,6 @@ def main():
         reader_gid=args.reader_group,
         engine_namespace=args.engine_namespace,
         engine_selector=args.engine_selector,
-        sensor_namespace=args.sensor_namespace,
         required_policies=args.require_policy,
     )
     while True:

@@ -413,7 +413,7 @@ ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul
 
 ### Tetragon 정책 상태 서비스
 
-설치기는 `byul-customer-tetragon-status.service`를 수집기 계정의 사용자 systemd에 등록하고 시작한다. `loginctl enable-linger`를 유지하면 로그인 없이 재부팅 시 시작한다. 센서나 토큰 준비가 지연되면 작성기는 오류 상태를 기록하며 다음 주기에 다시 조회한다. 이벤트·신원 수집과 동일한 회전 kubeconfig와 엔진 namespace·selector를 사용한다. 센서 namespace가 `kube-system`과 다르면 수집기 설정의 `sensor_namespace`에 RBAC에서 승인한 값을 넣는다. 재부팅 뒤 센서 Pod 이름이 교체돼 exec가 거부되면 7단계의 승인 RBAC를 현재 Pod 이름으로 갱신한다.
+설치기는 `byul-customer-tetragon-status.service`를 수집기 계정의 사용자 systemd에 등록하고 시작한다. `loginctl enable-linger`를 유지하면 로그인 없이 재부팅 시 시작한다. 센서나 토큰 준비가 지연되면 작성기는 오류 상태를 기록하며 다음 주기에 다시 조회한다. 이벤트·신원 수집과 동일한 회전 kubeconfig와 엔진 namespace·selector를 사용한다. 센서는 기존 이벤트 수집기와 같은 `kube-system`에서 조회한다. 재부팅 뒤 센서 Pod 이름이 교체돼 exec가 거부되면 7단계의 승인 RBAC를 현재 Pod 이름으로 갱신한다.
 
 Gateway는 읽기 전용 관측 볼륨에서 `tetragon-status/tetragon-state.json`을 읽는다. 목록에는 현재 엔진 노드의 승인 정책 로드 결과가 포함된다. 서비스 정지·재시작 시 이전 공개 파일을 지우며, 작성기가 멈춰 파일이 남는 경우 Gateway는 20초가 지난 표본을 만료로 판정한다. 정책 상태와 이벤트 수집 상태는 설치 점검에서 각각 통과해야 한다. 정책 조회 성공만으로 운영 복구를 판정하지 않으며, 복구용 기준과 증거가 별도 설정되지 않은 설치에서는 복구 상태 미설정이 표시된다.
 

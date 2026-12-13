@@ -153,12 +153,11 @@ def test_status_writer_uses_the_same_sensor_credential_and_gateway_volume(monkey
     config_map = next(item for item in manifest if item["kind"] == "ConfigMap")
     gateway_config = tomllib.loads(config_map["data"]["node.toml"])
     cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
-    cfg.update(output_dir=values["observation_host_path"], sensor_namespace="sensor-system")
+    cfg.update(output_dir=values["observation_host_path"])
     status = installer.render(cfg)[installer.UNITS[4]]
     assert "WantedBy=default.target" in status
     assert "Restart=on-failure" in status
     assert f"Environment=KUBECONFIG={cfg['kubeconfig']}" in status
-    assert "--sensor-namespace sensor-system" in status
     assert f"--engine-namespace {cfg['namespace']}" in status
     assert f"--engine-selector {cfg['engine_selector']}" in status
     assert "--require-policy approved-tracing-policy" in status

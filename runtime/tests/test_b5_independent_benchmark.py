@@ -326,6 +326,10 @@ def test_eof_and_preflight_cannot_use_the_main_result_folder(benchmark, tmp_path
                      "SCENE_NAMESPACE": "fixture", "SCENE_KUBECONFIG": "fixture",
                      "SCENE_TOKEN_A_FILE": str(token)}.items():
         monkeypatch.setenv(key, val)
+    exporter = tmp_path / "exporter"
+    exporter.write_text("fixture-token")
+    exporter.chmod(0o600)
+    base_flags += ["--gateway-evidence-token-file", str(exporter)]
     benchmark.configure(base_flags)
     original = benchmark.OUT
     benchmark.configure(base_flags + ["--diagnostic-eof"])
@@ -471,3 +475,33 @@ def test_engine_sampling_requires_both_timestamps_in_measurement(benchmark):
     valid = sample(10.0, 10.25, 2)
     samples = [sample(9.5, 10.1, 64), sample(10.5, 11.01, 64), valid]
     assert benchmark.in_measurement(samples, "engine", 10.0, 11.0) == [valid]
+
+
+@pytest.mark.parametrize("drift,expected", [
+    (None, "matched"),
+    ("other-uid", "target_mismatch"),
+    ("no-completion", "completed_upstream_delivery_unverified"),
+    ("missing-direct", "direct_pod_unverified"),
+    ("expired-session", "completed_upstream_delivery_unverified"),
+])
+def test_gateway_route_proof_rejects_mismatched_or_unproven_deliveries(benchmark, monkeypatch, drift, expected):
+    expected_pod = {"name": "engine", "uid": "pod-uid", "node": "node-a"}
+    pod = {"source": "direct_pod", "pod_name": "engine", "pod_uid": "pod-uid", "node": "node-a", "namespace": "test"}
+    doc = {
+        "final_state": {"final_outcome": "completed", "http_status": 200,
+                        "delivery": {"attempted": True, "response": "completed", "backend_pod": pod}},
+        "window": {"gateway_search_complete": True}, "same_observation_session": True,
+    }
+    if drift == "other-uid":
+        pod["pod_uid"] = drift
+    elif drift == "no-completion":
+        doc["final_state"]["final_outcome"] = None
+    elif drift == "missing-direct":
+        pod["source"] = "service"
+    elif drift == "expired-session":
+        doc["same_observation_session"] = False
+    monkeypatch.setattr(benchmark, "gateway_request_evidence", lambda request_id, token: doc)
+    rid = "a" * 32
+    observed = benchmark.confirm_gateway_routes([{"request_id": rid, "success": True}], expected_pod, "test", "fixture")
+    assert observed["requests"] == [{"request_id": rid, "state": expected}]
+    assert observed["state"] == ("matched" if drift is None else "unconfirmed")

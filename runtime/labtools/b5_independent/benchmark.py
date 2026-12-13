@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import csv
 import fcntl
 import hashlib
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from itertools import product
 import json
 import math
@@ -17,6 +17,7 @@ import re
 import socket
 import ssl
 import statistics
+import stat
 import subprocess
 from tempfile import NamedTemporaryFile
 import threading
@@ -37,6 +38,8 @@ def configure(argv=None):
     parser.add_argument('--inputs', default='short,long')
     parser.add_argument('--concurrencies', default=None)
     parser.add_argument('--transport', choices=('http', 'https'), default=os.getenv('B5_TRANSPORT'))
+    parser.add_argument('--gateway-evidence-token-file', type=Path,
+                        help='existing exporter token for post-measurement request evidence')
     parser.add_argument('--target-port', type=int, default=os.getenv('B5_TARGET_PORT'))
     parser.add_argument('--connection', choices=('fresh', 'reuse'), default=os.getenv('B5_CONNECTION', 'fresh'))
     exclusive = parser.add_mutually_exclusive_group()
@@ -80,6 +83,13 @@ def configure(argv=None):
         TLS = ssl.create_default_context(cafile=os.environ['SCENE_TLS_CERT'])
         TLS.check_hostname = False
     TOKEN = Path(os.environ['SCENE_TOKEN_A_FILE']).read_text().strip() if ROUTE == 'gateway' else None
+    if ROUTE == 'gateway' and not args.preflight_only:
+        if args.gateway_evidence_token_file is None:
+            parser.error('Gateway measurement requires an existing evidence exporter token file')
+        try:
+            args.gateway_evidence_token = read_evidence_token(args.gateway_evidence_token_file)
+        except (OSError, ValueError):
+            parser.error('Gateway evidence exporter token must be a nonempty private regular file')
     OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
@@ -413,6 +423,82 @@ def measurement_issues(result, profile, route):
     return problems
 
 
+def read_evidence_token(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+            raise ValueError('exporter token file must be private')
+        raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ValueError('oversized exporter token')
+        token = raw.decode('utf-8').strip()
+    if not token or len(token) > 4096 or any(not 33 <= ord(c) <= 126 for c in token):
+        raise ValueError('invalid exporter token')
+    return token
+
+
+def gateway_request_evidence(request_id, token):
+    if not isinstance(request_id, str) or not re.fullmatch(r'[a-f0-9]{32}', request_id):
+        return None
+    for attempt in range(3):
+        conn = HTTPConnection('127.0.0.1', 18180, timeout=1)
+        try:
+            conn.request('GET', f'/api/requests/{request_id}/evidence',
+                         headers={'Authorization': f'Bearer {token}'})
+            reply = conn.getresponse()
+            if reply.status not in (200, 404):
+                return None
+            if reply.status == 200:
+                raw = reply.read(1024 * 1024 + 1)
+                doc = json.loads(raw) if len(raw) <= 1024 * 1024 else None
+                if not isinstance(doc, dict) or doc.get('request_id') != request_id:
+                    return None
+                final = doc.get('final_state')
+                if isinstance(final, dict) and final.get('final_outcome') is not None:
+                    return doc
+        except (OSError, ValueError, HTTPException):
+            return None
+        finally:
+            conn.close()
+        if attempt < 2:
+            time.sleep(0.1)
+    return None
+
+
+def match_gateway_delivery(document, target, namespace):
+    if not document:
+        return 'evidence_unavailable'
+    final = document.get('final_state') or {}
+    delivery = final.get('delivery') or {}
+    pod = delivery.get('backend_pod') or {}
+    if (delivery.get('attempted') is not True or delivery.get('response') != 'completed'
+            or final.get('final_outcome') != 'completed' or final.get('http_status') != 200
+            or final.get('engine_http_status') not in (None, 200)
+            or document.get('same_observation_session') is not True
+            or (document.get('window') or {}).get('gateway_search_complete') is not True):
+        return 'completed_upstream_delivery_unverified'
+    wanted = {'namespace': namespace, 'pod_name': target['name'], 'pod_uid': target['uid'], 'node': target['node']}
+    if pod.get('source') != 'direct_pod':
+        return 'direct_pod_unverified'
+    if any(pod.get(field) != value for field, value in wanted.items()):
+        return 'target_mismatch'
+    return 'matched'
+
+
+def confirm_gateway_routes(rows, target, namespace, token):
+    ids = [row.get('request_id') for row in rows if row['success']]
+    if not ids:
+        return {'state': 'unconfirmed', 'requests': []}
+    if len(set(ids)) != len(ids):
+        return {'state': 'unconfirmed', 'reason': 'duplicate_request_ids', 'requests': []}
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        documents = workers.map(lambda request_id: gateway_request_evidence(request_id, token), ids)
+        evidence = [{'request_id': request_id, 'state': match_gateway_delivery(doc, target, namespace)}
+                    for request_id, doc in zip(ids, documents)]
+    return {'state': 'matched' if all(row['state'] == 'matched' for row in evidence) else 'unconfirmed',
+            'requests': evidence}
+
+
 def connection():
     if SCHEME == 'https':
         conn = HTTPSConnection('127.0.0.1', PORT, context=TLS, timeout=150)
@@ -615,6 +701,17 @@ def measure(input_name, concurrency, repeat, *, validate=None, run_id=None):
         validate()
     state, before_metrics, preflight_resources, warmups = preflight_cell(input_name, concurrency, repeat)
     target_before = validate() if validate is not None else None
+    if ROUTE == 'gateway':
+        if target_before is None:
+            raise RuntimeError('Gateway measurement requires a verified engine target')
+        route_check = confirm_gateway_routes(
+            warmups, target_before['serving-engine'], os.environ['SCENE_NAMESPACE'],
+            args.gateway_evidence_token,
+        )
+        if route_check['state'] != 'matched':
+            write_result(OUT / f'{input_name}-c{concurrency}-r{repeat}-route-warmup-failure.json', route_check)
+            raise RuntimeError('Gateway warmup route is unverified; measured requests not started')
+        validate()
     sampled_metrics = []
     resource_samples = []
     stop = threading.Event()
@@ -672,6 +769,18 @@ def measure(input_name, concurrency, repeat, *, validate=None, run_id=None):
     waiting_values = [sample['vllm:num_requests_waiting'] for sample in engine_samples
                       if 'vllm:num_requests_waiting' in sample]
     successes = [r for r in rows if r['success']]
+    routing = None
+    if ROUTE == 'gateway':
+        routing = {'state': 'unconfirmed', 'reason': 'target_binding_unavailable'}
+        if target_before and target_after and binding_error is None:
+            routing = confirm_gateway_routes(
+                rows, target_before['serving-engine'], os.environ['SCENE_NAMESPACE'],
+                args.gateway_evidence_token,
+            )
+            try:
+                target_after = validate()
+            except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                binding_error = str(error)
     reuses = sum(row['connection_reused'] for row in rows)
     expected_reuses = 50 - min(50, concurrency) if args.connection == 'reuse' else 0
     cache_names = tuple(name for name in ENGINE_METRICS if 'cache' in name)
@@ -757,6 +866,10 @@ def measure(input_name, concurrency, repeat, *, validate=None, run_id=None):
                                                                for r in successes) else None),
               'wall_seconds': wall, 'rows': rows}
     issues = measurement_issues(result, args.profile, ROUTE)
+    if routing is not None:
+        result['gateway_route_evidence'] = routing
+        if routing['state'] != 'matched':
+            issues.append('GATEWAY_TARGET_EVIDENCE_UNCONFIRMED')
     if binding_error is not None:
         issues.append('TARGET_BINDING_LOST')
     result['measurement_state'] = 'incomplete' if issues else 'complete'
@@ -823,6 +936,9 @@ def main(argv=None):
             target = ready_target(deployment, container) if ROUTE == 'gateway' else engine
             process = start_forward(forwards, target['name'], PORT, REMOTE_PORT, OUT / f'forward{log_suffix}.log')
             bindings.append((process, deployment, container, target))
+            if deployment == 'serving-gateway' and not args.preflight_only:
+                management = start_forward(forwards, target['name'], 18180, 8080, OUT / f'evidence-forward{log_suffix}.log')
+                bindings.append((management, deployment, container, target))
 
         def validate():
             return validate_forwards(bindings)

@@ -20,7 +20,7 @@ _CAP = 8192
 _LIMITS = {"root_count": 2, "directory_entries_per_root": 4096, "distribution_count": 1024, "entry_point_count": 16384,
            "listed_entries_per_group": 16,
            "metadata_file_bytes": 1048576, "entry_point_file_bytes": 262144, "total_metadata_bytes": 32 * 1024**2}
-_READER = f"GROUPS = {GROUPS!r}\nSCHEMA = {_SCHEMA!r}\nLIMITS = {_LIMITS!r}\n" + r'''
+_READER_BODY = r'''
 import configparser
 import hashlib
 import importlib.metadata as metadata
@@ -215,6 +215,13 @@ try:
 except (OSError, ValueError, TypeError, configparser.Error):
     print(json.dumps({'schema': SCHEMA, 'unavailable': True}))
 '''
+
+
+def _reader(groups):
+    return f"GROUPS = {groups!r}\nSCHEMA = {_SCHEMA!r}\nLIMITS = {_LIMITS!r}\n" + _READER_BODY
+
+
+_READER = _reader(GROUPS)
 _PROGRAM = supervised_source(_READER)
 _PROGRAM_SHA256 = sha256_hex(_PROGRAM.encode())
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -222,13 +229,31 @@ _GROUP_SHA256 = tuple(sha256_hex(canonical_json(group)) for group in GROUPS)
 _EMPTY_GROUP_SHA256 = sha256_hex(canonical_json([]))
 _MISSING = ["live_interpreter_discovery_paths", "approved_plugin_inventory", "effective_group_filter",
             "loader_reachability", "plugin_import", "hook_execution", "normal_approved_plugin_function"]
+# A release whose plugin entry-point groups are declared unreviewed (`supply_source_absence`) reads the
+# installed distributions only: the same isolated reader over an empty group vocabulary.
+DISTRIBUTIONS_ONLY_GROUPS = ()
+_DISTRIBUTIONS_PROGRAM = supervised_source(_reader(DISTRIBUTIONS_ONLY_GROUPS))
+_DISTRIBUTIONS_PROGRAM_SHA256 = sha256_hex(_DISTRIBUTIONS_PROGRAM.encode())
+GROUPS_UNREVIEWED = "SUP10_PLUGIN_GROUPS_UNREVIEWED"
+
+
+def plugin_group_absence(env, check_id="SUP-10"):
+    """The release's declared absence when the closed group vocabulary is not this engine's, else None."""
+    from .supply_source_absence import contract_absence
+    return contract_absence(env, check_id, lambda: (
+        GROUPS if {group.partition(".")[0] for group in GROUPS} == {env.engine.name} else None))
 
 
 def installed_plugin_inventory_transport(target, env, *, duration, binary="kubectl", runner=None):
-    """Admit the exact non-lab target and existing closed group vocabulary without collection."""
+    """Admit the exact non-lab target and existing closed group vocabulary without collection.
+
+    A release that declares its plugin groups unreviewed is admitted by that declaration instead
+    of the vocabulary; its inventory then lists installed distributions only.
+    """
+    declared = plugin_group_absence(env) is not None
     if (type(target) is not dict or target.get("lab") is not False or target.get("synthetic") is True
-            or {group.partition(".")[0] for group in GROUPS} != {env.engine.name}
-            or not supports(env.engine.name, env.engine.version)):
+            or not declared and ({group.partition(".")[0] for group in GROUPS} != {env.engine.name}
+                                 or not supports(env.engine.name, env.engine.version))):
         raise ValueError("SUP10_INVENTORY_TARGET_UNVERIFIED")
     return KubernetesHTTP(target, env, duration=duration, binary=binary, runner=runner, profile=REQUEST_BINDING_PROFILE)
 
@@ -244,7 +269,7 @@ def _valid_entry_fingerprints(row):
             and members == sorted(members) and sha256_hex(canonical_json(members)) == row["entries_sha256"])
 
 
-def _inventory(transport, expected_name, expected, progress=None):
+def _inventory(transport, expected_name, expected, progress=None, *, program=_PROGRAM, group_sha256=_GROUP_SHA256):
     if progress is None:
         progress = {}
     progress["stage"] = "owner_before"
@@ -255,7 +280,7 @@ def _inventory(transport, expected_name, expected, progress=None):
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
     progress["stage"] = "metadata_capture"
     result = transport._call([f"--namespace={engine['namespace']}", "exec", engine["pod"],
-        f"--container={engine['container']}", "--", "python3", "-I", "-S", "-B", "-c", _PROGRAM,
+        f"--container={engine['container']}", "--", "python3", "-I", "-S", "-B", "-c", program,
         str(remaining), expected_name, expected], cap=_CAP, budget=remaining)
     progress["stage"] = "owner_after"
     progress["isolated_reader_returned_unavailable"] = type(result) is dict and result.get("unavailable") is True
@@ -270,9 +295,9 @@ def _inventory(transport, expected_name, expected, progress=None):
             or type(result["distribution_count"]) is not int or not 1 <= result["distribution_count"] <= _LIMITS["distribution_count"]
             or any(type(result[key]) is not str or _SHA.fullmatch(result[key]) is None
                    for key in ("roots_sha256", "distributions_sha256"))
-            or type(result["groups"]) is not list or len(result["groups"]) != len(_GROUP_SHA256)):
+            or type(result["groups"]) is not list or len(result["groups"]) != len(group_sha256)):
         raise ValueError("SUP10_INVENTORY_UNAVAILABLE")
-    for row, group in zip(result["groups"], _GROUP_SHA256, strict=True):
+    for row, group in zip(result["groups"], group_sha256, strict=True):
         if (type(row) is not dict or set(row) != {"group_sha256", "entry_count", "entries_sha256", "entry_fingerprints"}
                 or row["group_sha256"] != group or type(row["entry_count"]) is not int
                 or not 0 <= row["entry_count"] <= _LIMITS["entry_point_count"]
@@ -343,9 +368,14 @@ class KubernetesInstalledPluginInventoryExecutor:
 
         expected_name = sha256_hex(canonical_json(env.engine.name))
         expected = sha256_hex(canonical_json([env.engine.name, env.engine.version]))
+        # A declared unreviewed group vocabulary (release data) reads the installed distributions only;
+        # no plugin group, entry point, loader or approval is claimed for that release.
+        absence = plugin_group_absence(env, check.id)
+        program, program_sha256, group_sha256 = ((_PROGRAM, _PROGRAM_SHA256, _GROUP_SHA256) if absence is None else
+                                                 (_DISTRIBUTIONS_PROGRAM, _DISTRIBUTIONS_PROGRAM_SHA256, ()))
         progress = {}
         try:
-            sample = _inventory(transport, expected_name, expected, progress)
+            sample = _inventory(transport, expected_name, expected, progress, program=program, group_sha256=group_sha256)
         except (KubernetesBindingError, KeyError, OSError, TypeError, ValueError) as exc:
             progress["failure_kind"] = type(exc).__name__
             sample = None
@@ -354,9 +384,12 @@ class KubernetesInstalledPluginInventoryExecutor:
         collected = sample is not None and not cleanup and not report["collection_gap"]
         session = {"collection_profile": PROFILE, "scope": "isolated_interpreter_dist_info", "inventory": sample,
                    "inventory_limits": _LIMITS, "freshness": "stable_per_file_during_bounded_reads",
-                   "inventory_source_sha256": _PROGRAM_SHA256, "target_sha256": target_sha,
+                   "inventory_source_sha256": program_sha256, "target_sha256": target_sha,
                    "environment_sha256": env.ref().sha256, "binding_sha256": report["binding_sha256"]}
-        missing = list(_MISSING) + ([] if collected else ["installed_metadata_inventory"])
+        if absence is not None:
+            session.update(plugin_group_vocabulary=None, declared_absence=absence)
+        missing = (list(_MISSING) + ([] if collected else ["installed_metadata_inventory"])
+                   + ([] if absence is None else ["installed_plugin_groups", GROUPS_UNREVIEWED]))
         error = None if collected else "SUP10_INVENTORY_UNAVAILABLE"
         artifacts = []
         try:
@@ -370,19 +403,22 @@ class KubernetesInstalledPluginInventoryExecutor:
             cleanup.append("SUP10_INVENTORY_ARTIFACT_UNAVAILABLE")
             error = error or cleanup[-1]
         origin = DataOrigin(transport.process_observation_origin)
-        if error and origin == DataOrigin.MEASURED:
+        if (error or absence is not None) and origin == DataOrigin.MEASURED:
+            # Distributions only (declared unreviewed groups): never above DECLARED.
             origin = DataOrigin.DECLARED
         observations = {item.key: {"value": None, "collected": False} for item in check.required_observations}
         observations.update(supply_boot_sessions={"value": [session] if collected else None, "collected": collected},
                             supply_boot_missing={"value": missing, "collected": True},
                             supply_boot_complete={"value": False, "collected": True})
-        settings = {NORMAL_OPTION: True, "max_duration_seconds": duration, "inventory_source_sha256": _PROGRAM_SHA256}
+        settings = {NORMAL_OPTION: True, "max_duration_seconds": duration, "inventory_source_sha256": program_sha256}
+        # Step 1 collects installed entry points and plugin groups; a distributions-only read is not that step.
         return EvidenceDraft(status=ExecStatus.ABORTED if error else ExecStatus.COMPLETED, data_origin=origin,
             normal_control={"attempted": False, "succeeded": None,
                             "detail": "Installed distribution metadata only. Loader and approval were not observed."},
-            challenges=[{"step": item, "attempted": collected and index == 0} for index, item in enumerate(check.challenge_steps)],
+            challenges=[{"step": item, "attempted": collected and index == 0 and absence is None}
+                        for index, item in enumerate(check.challenge_steps)],
             observations=observations, artifacts=artifacts,
-            comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": PROFILE, "groups": _GROUP_SHA256})),
+            comparability={"fixture_sha256": sha256_hex(canonical_json({"profile": PROFILE, "groups": group_sha256})),
                            "config_sha256": sha256_hex(canonical_json(execution_conditions(target, settings, [])))
                                 if target.get("comparison_config") else None,
                            "model_inventory_sha256": env.model.inventory_sha256, "gpu": env.runtime.gpu_model,

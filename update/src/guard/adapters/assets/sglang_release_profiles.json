@@ -54,7 +54,7 @@
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
           "response_content", "sampling_validation", "stored_responses", "stream_buffer",
-          "template_validation", "unix_ipc"
+          "supply_boot", "template_validation", "unix_ipc"
         ],
         "engine_records": {
           "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
@@ -64,7 +64,10 @@
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
                                    "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
           "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
-                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"}
+                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
+          "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
+                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
         }
       }
     },
@@ -119,7 +122,7 @@
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
           "response_content", "sampling_validation", "stored_responses", "stream_buffer",
-          "template_validation", "unix_ipc"
+          "supply_boot", "template_validation", "unix_ipc"
         ],
         "engine_records": {
           "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
@@ -129,7 +132,10 @@
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
                                    "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
           "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
-                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"}
+                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
+          "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
+                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
         }
       }
     }

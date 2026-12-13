@@ -69,3 +69,27 @@ it("성공하면 묶음 ID와 해시 및 적용 명령을 보여준다", async (
   expect(command).toContain("--context 'test-context' --namespace 'test-namespace'");
   expect(command).not.toContain("\\n+");
 });
+
+it("묶음의 정책 참조 판본을 환경 목록 첫 행에 잘못 적용하지 않는다", async () => {
+  const pinned = { ...meta("CONFIRMED", 2), doc_id: "pinned" };
+  const responses: Record<string, unknown> = {
+    ...routes,
+    "/api/environments": { items: [{ ...meta("DRAFT", 1), doc_id: "test-env" }, pinned] },
+    "/api/environments/pinned/revisions": { items: [pinned] },
+    "/api/environments/pinned/revisions/2": { meta: pinned, document: { ...env, environment_id: "pinned" } },
+    "/api/policies/test-policy/revisions/2": {
+      meta: meta("CONFIRMED", 2),
+      document: { status: "CONFIRMED", environment_ref: { id: "pinned", revision: 2, sha256: pinned.sha256 } },
+    },
+  };
+  const get = vi.fn(async (url: string) => Response.json(responses[url] ?? {}));
+  vi.stubGlobal("fetch", get);
+  renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+  await waitFor(() => expect(value("묶음 환경 판본")).toBe("2"));
+  expect(value("묶음 환경")).toBe("pinned");
+  expect(get.mock.calls.map(([url]) => url)).toContain("/api/environments/pinned/revisions/2");
+  fireEvent.change(screen.getByLabelText("묶음 환경"), { target: { value: "test-env" } });
+  await waitFor(() => expect(value("묶음 환경 판본")).toBe("1"));
+  expect(get.mock.calls.map(([url]) => url)).not.toContain("/api/environments/test-env/revisions/2");
+});

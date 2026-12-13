@@ -5,6 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { __setAuthForTest as setFixtureRole } from "../src/api/auth";
 import type { Overview } from "../src/api/types";
 import { routes } from "../src/app/App";
+// Compile the real route modules during test collection. Vitest's cold TSX
+// transform must not consume the DOM queries' budget on a busy CI worker.
+import "../src/pages/DashboardPage";
+import "../src/pages/RequestsPage";
+import "../src/pages/EventsPage";
+import "../src/pages/runtime/RuntimeObservePage";
 import fixture from "./fixtures/demo-dashboard-api.json";
 import { mockApi } from "./helpers";
 
@@ -20,7 +26,7 @@ function mount(path: string, responses: Record<string, unknown> = fixture.api) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
-  return { calls, queryClient };
+  return { calls, queryClient, router };
 }
 
 beforeEach(() => setFixtureRole({ status: "signed_in", user: {
@@ -33,7 +39,7 @@ afterEach(() => {
 });
 
 it("counts API requests and events, retains the observation-scope notice, and opens event evidence", async () => {
-  mount(`/runtime/overview?${range}`);
+  const { router } = mount(`/runtime/overview?${range}`);
   const status = within(await screen.findByRole("region", { name: "통제·관측 현황" }));
   expect(await status.findByText("정상", { exact: true })).toBeTruthy();
   expect(await status.findByText("조회 범위 안내")).toBeTruthy();
@@ -51,6 +57,8 @@ it("counts API requests and events, retains the observation-scope notice, and op
   const verdict = within(await screen.findByRole("region", { name: "사건 판정" }));
   expect(verdict.getByText("단독")).toBeTruthy();
   fireEvent.click(within(verdict.getByRole("list", { name: "귀속 요청" })).getByRole("link", { name: requestA }));
+  expect(router.state.location.pathname).toBe("/runtime/requests");
+  expect(new URLSearchParams(router.state.location.search).get("sel")).toBe(requestA);
   expect(await screen.findByRole("region", { name: "Tetragon 요청 귀속" })).toBeTruthy();
 });
 

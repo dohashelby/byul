@@ -226,3 +226,48 @@
 .breakdown details[open] {flex:1 0 100%;padding:10px 12px;background:var(--frame-hover);border-radius:6px}
 .breakdown ul {list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:0}
 .breakdown strong {color:var(--ink);margin-left:4px}
+
+/* Summaries in tables are actions, not full-width shaded panels. */
+.surface details[data-technical], .drawer .technical {
+  margin:0; padding:0; border:0; background:transparent; min-width:0;
+  font-size:12px; white-space:normal; overflow-wrap:anywhere;
+}
+.surface details > summary, .drawer details > summary, .fold > summary, .breakdown > details > summary {
+  display:inline-flex; align-items:center; gap:9px; min-height:28px;
+  list-style:none; cursor:pointer; color:var(--accent-ink); font-size:12px;
+  padding:3px 0; line-height:1.45; font-weight:550;
+}
+:is(.surface,.drawer,.fold,.breakdown) summary::-webkit-details-marker {display:none}
+:is(.surface,.drawer,.breakdown) details > summary::after,.fold > summary::after {
+  content:"";flex:none;width:5px;height:5px; border:solid currentColor;
+  border-width:0 1.5px 1.5px 0; transform:translateY(-1px) rotate(45deg);
+}
+:is(.surface,.drawer,.breakdown) details[open] > summary::after,.fold[open] > summary::after {
+  transform:translateY(1px) rotate(225deg);
+}
+.surface details[open].technical, .drawer details[open].technical {flex-basis:100%}
+.technical > div {
+  margin:4px 0 8px;padding:12px 14px;border-radius:6px;
+  background:var(--surface-2); color:var(--text-2); font-size:13px;
+  line-height:1.6; text-align:left; white-space:normal; overflow-wrap:anywhere;
+}
+.technical > div > :first-child {margin-top:0}
+.technical > div > :last-child {margin-bottom:0}
+.surface table .technical > div {padding:8px 10px;min-width:135px;max-width:40ch}
+.surface .legacyPanel > details.technical {padding:5px 16px}
+.surface .legacyPanel .panelHead h3 {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 14px;font-size:15px;overflow-wrap:anywhere}
+.surface .legacyPanel h3 > span {font-size:12px;font-weight:450}
+.fold > summary {display:flex;gap:14px;padding:12px 16px;color:var(--ink);font-size:14px}
+.fold > summary:hover {background:var(--frame-hover);border-radius:8px}
+.fold > summary::after {margin-left:auto;color:var(--soft)}
+.foldSummary {margin:0;overflow-wrap:anywhere}
+.fold > div {padding:12px 16px 16px;font-size:13px;overflow-wrap:anywhere}
+.fold > div > dl {margin:0 0 12px}
+.fold > div > a {font-weight:600;font-size:12px}
+.surface .fold > summary {display:flex;flex-wrap:wrap;padding:12px 16px;color:var(--text);font-size:13px}
+.surface .fold > summary > :global(.small) {margin-inline-start:auto;font-weight:400}
+.surface .fold > summary::after {margin-left:6px}
+.surface .fold > ul {margin:0;padding:0;list-style:none}
+.surface .fold > ul > li {padding:10px 16px;border-top:1px solid var(--grid);line-height:1.7}
+.surface .fold > ul > li a {font-weight:550}
+.surface .fold + .fold {margin-top:7px}

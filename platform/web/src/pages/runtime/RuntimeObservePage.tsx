@@ -284,16 +284,17 @@ export function RuntimeObservePage() {
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
     <div className={runtimeUi.surface}>
-      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"} />
+      <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
+        {sub !== "hubble" && <Technical title="관측 범위">관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</Technical>}
+        {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
+      </PageHead>
       {sub === "collectors" && item && (
-        <div className="row muted" style={{ gap: 12 }}>
+        <div className={rt.collectorStats}>
           <strong>수집기 이상 {item.collectors.filter(collectorNeedsAttention).length}개</strong>
           <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
           <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
         </div>
       )}
-      {sub !== "checks" && sub !== "collectors" && <Technical title="조회 범위"><EventWindowNote data={events.data} /></Technical>}
-      {sub !== "hubble" && <details className="small muted"><summary>관측 범위</summary><p>관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</p></details>}
       <Subtabs
         tabs={[
           { to: "/runtime/observe/checks", label: "점검 범위", active: sub === "checks" },
@@ -322,7 +323,7 @@ export function RuntimeObservePage() {
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
-                          <Technical><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
+                          <Technical title="수집 정보"><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
                           {(c.detail?.kind === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
@@ -345,11 +346,11 @@ export function RuntimeObservePage() {
       {sub === "collectors" && <RouteAuditPanel />}
       {sub === "hubble" && <HubbleEvents />}
       {sub === "tetragon" && (
-        <TableCard title="프로세스·파일 이벤트 (Tetragon)">
+        <TableCard>
           <UnknownTargetNotice environment={env} count={unknownTargetCount(tetragonAll, range)} />
-          <table className={rt.statusTable}>
+          <table className={`${rt.statusTable} ${rt.events}`} aria-label="프로세스·파일 이벤트 (Tetragon)">
             <thead>
-              <tr><th>시각</th><th>환경·실행</th><th>종류</th><th>실행 파일·경로</th><th>판정</th><th>단계</th><th>부모 확인</th><th>규칙·행위</th><th>출처</th></tr>
+              <tr><th>시각·출처</th><th>환경·실행</th><th>종류·경로</th><th>판정·단계</th><th>부모 확인</th><th>규칙·행위</th></tr>
             </thead>
             <tbody>
               {tetragon.slice(pagination.start, pagination.end).map((e) => {
@@ -360,15 +361,18 @@ export function RuntimeObservePage() {
                 const mode = o.action_mode === "enforce" ? "차단 시도 기록(enforce)" : o.action_mode === "monitor" ? "감시만(monitor)" : "알 수 없음";
                 return (
                   <tr key={e.event_id} className={flagged ? rt.rowFlagged : undefined}>
-                    <td>{formatTime(e.occurred_at)}</td>
+                    <td><time>{formatTime(e.occurred_at)}</time><ObservationOriginBadge origin={e.origin_detail} /></td>
                     <td><ScopeBadges environment={e.scope.environment} runId={e.scope.run_id} /></td>
-                    <td>{kind}</td>
-                    <td className="mono" title={attr || pod(o.pod_namespace, o.pod_name)}>{o.path ?? o.binary ?? "–"}<OperatingIdentity event={e} /></td>
-                    <td>{blocked ? <><Badge tone="caution" title="원시 차단 시도 기록; 실제 결과는 Lab 시험에서 확인">차단 시도</Badge> {tetragonBlockAction(e)}</> : o.exec_verdict ? `${label(EXEC_VERDICT, o.exec_verdict)}${o.exec_verdict === "exception" && o.exception_id ? ` · ${o.exception_id}` : ""}` : "–"}</td>
-                    <td>{o.phases.length ? o.phases.map((phase) => label(PHASE, phase)).join(" + ") : "–"}</td>
+                    <td title={attr || pod(o.pod_namespace, o.pod_name)}>
+                      <div>{kind}</div>
+                      {(o.path || o.binary) && <code>{o.path || o.binary}</code>}
+                      <OperatingIdentity event={e} />
+                    </td>
+                    <td>{blocked ? <><Badge tone="caution" title="원시 차단 시도 기록; 실제 결과는 Lab 시험에서 확인">차단 시도</Badge> {tetragonBlockAction(e)}</> : o.exec_verdict ? `${label(EXEC_VERDICT, o.exec_verdict)}${o.exec_verdict === "exception" && o.exception_id ? ` · ${o.exception_id}` : ""}` : "–"}
+                      {o.phases.length > 0 && <div className="small muted">{o.phases.map((phase) => label(PHASE, phase)).join(" + ")}</div>}
+                    </td>
                     <td>{parentInfo(e)}</td>
                     <td className="mono" title={o.action_raw ?? "원본 action 미기록"}>{`${o.rule_id ?? "–"} · ${mode}`}</td>
-                    <td><ObservationOriginBadge origin={e.origin_detail} /></td>
                   </tr>
                 );
               })}

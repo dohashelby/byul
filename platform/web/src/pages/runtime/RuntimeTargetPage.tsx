@@ -1,7 +1,6 @@
 import { RuntimeWarning } from "./ui/RuntimeIndicator";
 import { Technical, RuntimeOrigin } from "./ui/RuntimeChrome";
 import { CopyId } from "./ui/Panels";
-import { ruleText } from "./ui/eventDisplay";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
 // 대상·구성. 삭제된 runtime 대시보드 renderTarget()·renderBaseline()·renderRevalidation()을 옮겼다.
@@ -23,11 +22,16 @@ const sourceNames: Record<string, string> = {
   engine_api: "엔진 API", kubernetes_api: "쿠버네티스", kubernetes_spec: "Pod 선언", local_file: "저장 파일",
 };
 
+function FieldName({ field }: { field: string }) {
+  if (fieldNames[field]) return <>{fieldNames[field]}</>;
+  return <code data-identifier>{field}</code>;
+}
+
 function ComparisonValue({ value }: { value: unknown }) {
-  if (value == null || value === "") return null;
+  if (value == null || value === "") return <span className="muted">—</span>;
   if (typeof value === "string" && /^(?:sha256:)?[a-f0-9]{64}$/i.test(value)) return <CopyId value={value} />;
   if (typeof value === "object") return <Technical><AnyValue v={value} /></Technical>;
-  if (typeof value === "string" && /[a-z]+_[a-z_]+/i.test(value)) return <Technical><AnyValue v={value} /></Technical>;
+  if (typeof value === "string") return <span data-identifier className={rt.version}>{value}</span>;
   return <AnyValue v={value} />;
 }
 
@@ -36,7 +40,7 @@ function CompareRows({ table, withTime, pagination }: { table: CompareTable; wit
     <tbody>
       {table.rows.slice(pagination.start, pagination.end).map((row) => (
         <tr key={row.field}>
-          <td>{fieldNames[row.field] ?? ruleText(row.field)}{!fieldNames[row.field] && <Technical><code>{row.field}</code></Technical>}</td>
+          <td><FieldName field={row.field} /></td>
           <td><ComparisonValue value={row.expected} /></td>
           <td title={row.note ?? ""}>
             <ComparisonValue value={row.observed} />
@@ -74,15 +78,10 @@ export function RuntimeTargetPage() {
           const t = s.target;
           const regLabel: Record<string, string> = {
             not_configured: "미등록 — 대상 확인 없이 동작",
-            ok: `등록됨 · ${t.target_id ?? "–"}${t.target_ref ? ` · ${t.target_ref}` : ""}`,
-            registered: `등록됨 · ${t.target_id ?? "–"}${t.target_ref ? ` · ${t.target_ref}` : ""}`,
+            ok: `등록됨 · ${t.target_id ?? "–"}${t.target_ref && t.target_ref !== t.target_id ? ` · ${t.target_ref}` : ""}`,
+            registered: `등록됨 · ${t.target_id ?? "–"}${t.target_ref && t.target_ref !== t.target_id ? ` · ${t.target_ref}` : ""}`,
             error: "등록 파일 오류 · 추론 요청 보류",
           };
-          let instance = "";
-          if (t.instance_state === "not_configured") instance = "Pod 조회 미설정 — 관측 인스턴스를 구분하지 않음";
-          else if (t.instance_id) instance = `마지막 확인 인스턴스 ${t.instance_id} · ${t.instance_pod ?? "–"} · 재시작 ${t.instance_restart_count ?? "–"}회 · 조회 ${formatTime(t.instance_observed_at)}`;
-          else instance = "인스턴스 확인 안 됨";
-          if (t.last_history) instance += ` · 최근 이력 ${t.last_history.event}${t.last_history.reason ? `(${t.last_history.reason})` : ""} ${formatTime(t.last_history.recorded_at)}`;
           const rv = s.revalidation;
           const items = reval.data?.items ?? [];
           const unapprovedLaunchCount = s.comparisons.baseline.rows.filter(
@@ -102,7 +101,7 @@ export function RuntimeTargetPage() {
                     <RuntimeWarning>대상 미확인, 요청은 처리 중 · 마지막 확인 시각 {formatTime(t.verification.last_confirmed_at)}</RuntimeWarning>
                   </div>
                 )}
-                <table className={rt.statusTable}>
+                <table className={`${rt.statusTable} ${rt.comparison}`}>
                   <thead>
                     <tr><th>필드</th><th>등록값</th><th>현재</th><th>출처</th><th>상태</th></tr>
                   </thead>
@@ -110,7 +109,16 @@ export function RuntimeTargetPage() {
                 </table>
                 <Pagination state={targetPagination} />
                 {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>대상 비교 행이 없습니다.</p>}
-                <Technical title="인스턴스 참고">{instance}</Technical>
+                <Technical title="인스턴스 정보">
+                  {t.instance_state === "not_configured" ? "Pod 조회 미설정 — 관측 인스턴스를 구분하지 않음"
+                    : t.instance_id ? <dl className={rt.instance}>
+                      <dt>인스턴스</dt><dd data-identifier>{t.instance_id}</dd>
+                      <dt>Pod</dt><dd data-identifier>{t.instance_pod ?? "—"}</dd>
+                      <dt>재시작</dt><dd>{t.instance_restart_count == null ? "미확인" : t.instance_restart_count + "회"}</dd>
+                      <dt>마지막 조회</dt><dd>{formatTime(t.instance_observed_at)}</dd>
+                    </dl> : "인스턴스 확인 안 됨"}
+                  {t.last_history && <p>최근 이력 {t.last_history.event} {t.last_history.reason} · {formatTime(t.last_history.recorded_at)}</p>}
+                </Technical>
               </TableCard>
               <TableCard title="기준·엔진 실행 설정 비교">
                 {unapprovedLaunchCount > 0 && (
@@ -121,7 +129,7 @@ export function RuntimeTargetPage() {
                 {s.comparisons.baseline.rows.some((row) => row.source === "kubernetes_spec") && (
                   <Technical title="설정 비교 기준">엔진 실행 설정은 Pod 선언값입니다. 관측할 수 없거나 차이가 나면 대조 상태를 확인합니다.</Technical>
                 )}
-                <table className={rt.statusTable}>
+                <table className={`${rt.statusTable} ${rt.comparison}`}>
                   <thead>
                     <tr><th>필드</th><th>기준</th><th>현재</th><th>출처</th><th>관측 시각</th><th>상태</th></tr>
                   </thead>

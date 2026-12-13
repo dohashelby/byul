@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMatch } from "react-router-dom";
 import { Pagination, usePagination } from "./Pagination";
 import s from "./ui.module.css";
@@ -23,6 +23,7 @@ type Props<T> = {
   storageKey?: string;
   empty?: ReactNode;
   toolbar?: ReactNode;
+  rowDetail?: (row: T) => ReactNode;
 };
 
 function readHidden(key: string | undefined, fallback: string[]): string[] {
@@ -47,6 +48,7 @@ export function DataTable<T>({
   storageKey,
   empty,
   toolbar,
+  rowDetail,
 }: Props<T>) {
   const [sort, setSort] = useState(initialSort ?? null);
   const [hidden, setHidden] = useState<string[]>(() =>
@@ -150,18 +152,23 @@ export function DataTable<T>({
             ) : (
               visible.map((row) => {
                 const key = rowKey(row);
+                const detail = rowDetail?.(row);
                 return (
-                  <tr
-                    key={key}
-                    className={selectedKey === key ? s.selected : undefined}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    tabIndex={onRowClick ? 0 : undefined}
-                    onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(row) : undefined}
-                  >
-                    {shown.map((c) => (
-                      <td key={c.id}>{c.cell(row)}</td>
-                    ))}
-                  </tr>
+                  <Fragment key={key}>
+                    <tr
+                      className={selectedKey === key ? s.selected : undefined}
+                      onClick={onRowClick ? () => onRowClick(row) : undefined}
+                      tabIndex={onRowClick ? 0 : undefined}
+                      onKeyDown={onRowClick ? (e) => e.key === "Enter" && onRowClick(row) : undefined}
+                    >
+                      {shown.map((c) => (
+                        <td key={c.id}>{c.cell(row)}</td>
+                      ))}
+                    </tr>
+                    {detail != null && <tr data-row-detail="">
+                      <td colSpan={shown.length || 1}>{detail}</td>
+                    </tr>}
+                  </Fragment>
                 );
               })
             )}

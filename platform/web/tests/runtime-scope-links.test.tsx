@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
 import { RuntimeObservePage } from "../src/pages/runtime/RuntimeObservePage";
@@ -94,7 +94,13 @@ describe("관측 범위와 증거 연결", () => {
     expect(await screen.findByText("CHK-OBS-012")).toBeTruthy();
     const row = screen.getByText("CHK-OBS-012").closest("tr")!;
     expect(within(row).getByText("미관측")).toBeTruthy();
-    expect(row.textContent).toContain("관리 JSONL 범위");
+    const toggle = within(row).getByRole("button", {name:"지원 범위"});
+    fireEvent.click(toggle);
+    expect(row.nextElementSibling?.textContent).toContain("관리 JSONL 범위");
+    expect(row.nextElementSibling?.querySelector("td")?.colSpan).toBe(row.children.length);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByText("관리 JSONL 범위")).toBeNull();
     expect(screen.getByRole("link", { name: "ev1" }).getAttribute("href")).toContain("sha256=" + "b".repeat(64));
     expect(screen.getByText(/일부 기록만 표시합니다/)).toBeTruthy();
   });

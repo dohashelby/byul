@@ -95,6 +95,7 @@ export function PhaseTimelinePage() {
   return <div className={runtimeUi.surface}>
     <PageHead title="엔진 실행 단계" />
     <Subtabs tabs={[
+      { to: "/runtime/observe/checks", label: "점검 범위", active: false },
       { to: "/runtime/observe/collectors", label: "수집 상태", active: false },
       { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", active: false },
       { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", active: false },

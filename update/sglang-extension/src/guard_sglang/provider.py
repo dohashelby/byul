@@ -239,6 +239,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_reader_trial_inputs": (".native_b.reader_trials", "prepare_trial_input"),
     "sglang_owned_reader_trial_recipe": (".native_b.reader_trial_analysis", "reader_trial_contract"),
     "sglang_owned_reader_trial_evidence": (".native_b.reader_trial_analysis", "header_trial_evidence_inputs"),
+    "sglang_owned_sup12_reader_approval": (".native_b.supply_reader_effects", "prepare_reader_approval"),
+    "sglang_owned_sup12_reader_effect_review": (".native_b.supply_reader_effects", "review_reader_effects"),
+    "sglang_owned_sup13_template_approval": (".native_b.template_supply_session", "prepare_template_approval"),
+    "sglang_owned_sup13_template_session_review": (".native_b.template_supply_session", "review_template_sessions"),
     "sglang_owned_selected_installation_inventory": (".supply_pod", "collect_supply_inventory"),
     "sglang_owned_selected_artifact_inventory": (".native_b.artifacts", "artifact_contract"),
     "sglang_owned_bound_artifact_inventory": (".supply_pod", "collect_supply_artifacts"),
@@ -280,6 +284,12 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_channel_policy_binding": (".native_c.channel_peers", "bind_channel_policy"),
     "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
     "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),
+    "sglang_owned_model_code_policy_approval": (".native_b.model_code_policy", "prepare_model_code_approval"),
+    "sglang_owned_model_code_policy_review": (".native_b.model_code_policy", "review_model_code_policy"),
+    "sglang_owned_model_code_policy_original_review": (".native_b.model_code_policy", "review_model_code_policy_original"),
+    "sglang_owned_python_mode_policy_approval": (".native_b.python_mode_policy", "prepare_python_mode_approval"),
+    "sglang_owned_python_mode_policy_review": (".native_b.python_mode_policy", "review_python_mode_policy"),
+    "sglang_owned_python_mode_policy_original_review": (".native_b.python_mode_policy", "review_python_mode_policy_original"),
 }
 
 
@@ -464,6 +474,10 @@ class SGLangProvider(EngineProvider):
             from .native_b.inventory import plugin_inventory_contract
 
             return plugin_inventory_contract(*args, **kwargs)
+        if name == "sglang_owned_plugin_supply_preflight":
+            from .native_b.plugin_policy import plugin_supply_preflight
+
+            return plugin_supply_preflight(*args, **kwargs)
         if name == "sglang_owned_recording_capture":
             from .native_b.collection import recording_capture_contract
             from .native_c.asset_sources import asset_bytes

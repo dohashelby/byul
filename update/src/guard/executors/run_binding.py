@@ -525,10 +525,16 @@ def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_unt
     return files, values, validity
 
 
-def initialization_recipe_digests(executor_cfg, run_cfg):
-    """Commit bounded raw input bytes separately from the published JSON digests."""
+def initialization_recipe_digests(executor_cfg, run_cfg, *, prepared=True):
+    """Commit bounded raw input bytes separately from the published JSON digests.
+
+    `prepared=False`: the side's release declares the engine records absent and the side names no
+    prepared input (`declared_record_absence`, 2026-12-13); only the scenario is committed.
+    """
     from guard.adapters.vllm_file_read_sensor import dependency
 
+    if not prepared:
+        return {'scenario': sha256_hex(dependency(run_cfg['scenario'], None))}
     return {'prepared': sha256_hex(dependency(executor_cfg['prepared'], None)),
             'scenario': sha256_hex(dependency(run_cfg['scenario'], None))}
 
@@ -680,10 +686,18 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
     values, files, extra = {}, {}, {}
     start = end = basis = None
     validity = None
+    # Declared engine-record absence (2026-12-13): the side names no prepared input, so the prepared
+    # hash is neither computed nor given to the executor (its declared branch validates the rest).
+    from .declared_record_absence import PREPARED_POLICY_KEYS, declared_branch
+    try:
+        omitted = (PREPARED_POLICY_KEYS.get(check.id)
+                   if declared_branch(env, getattr(check, 'executor', None), check.id, executor_cfg) is not None else None)
+    except ValueError as exc:
+        raise RunBindingUnavailable('RUN_BINDING_' + str(exc)) from None
     try:
         expected_prepared = expected_scenario = None
         if expected_initialization_digests is not None:
-            expected_prepared = expected_initialization_digests['prepared']
+            expected_prepared = expected_initialization_digests.get('prepared')
             expected_scenario = expected_initialization_digests['scenario']
         if 2 in stages:
             stage_files, extra = _stage_2(check, executor_cfg, run_cfg, issued_at,
@@ -747,6 +761,8 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
             validate_target(target, env)
             keys = tuple(key for key in keys if key not in POLICY_TYPES)
         for key in keys:
+            if key == omitted:
+                continue
             if key.endswith('environment_sha256'):
                 values[key] = env.ref().sha256
             elif key.endswith('validity_start'):

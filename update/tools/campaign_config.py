@@ -398,17 +398,23 @@ def _engine_path(check_id, settings):
     return option is not None and type(settings) is dict and settings.get(option) is True
 
 
-def _executor_files(check, settings):
-    """Executor setting fields (other than `target`) whose file hashes the run binding reads."""
+def _executor_files(check, settings, *, record_absence=False):
+    """Executor setting fields (other than `target`) whose file hashes the run binding reads.
+
+    `record_absence`: the side's release declares the engine records this check's executor reads
+    absent and the side names no `prepared` (`declared_record_absence`, 2026-12-13): no lifecycle
+    prepared manifest exists, so none is asked for.
+    """
     from guard.configuration import REVIEWED_PREPARED_CASES
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     from guard.executors import run_binding
     fields = set()
     if _engine_path(check.id, settings):
-        return [("prepared",)]  # Own lifecycle session; no record, producer or scope file.
-    if check.id in REVIEWED_PREPARED_CASES:
+        # Own lifecycle session; no record, producer or scope file.
+        return [] if record_absence else [("prepared",)]
+    if check.id in REVIEWED_PREPARED_CASES and not record_absence:
         fields.add(("prepared",))
-    if check.id in SHARED_LIFECYCLE_SESSION_ORDER:
+    if check.id in SHARED_LIFECYCLE_SESSION_ORDER and not record_absence:
         fields.add(("prepared",))  # The per-version shared lifecycle session (decision A).
     if not uses_reviewed_entry(check.id, settings):
         # A reviewed normal entry binds only its owned target; other files apply to the ordinary path.
@@ -417,22 +423,26 @@ def _executor_files(check, settings):
                 path, _ = run_binding._source(check.id, key)
             except run_binding.RunBindingUnavailable:
                 continue  # Computed from the ENV or the run, not from a configured file.
-            if path != ("target",):
+            if path != ("target",) and not (record_absence and path == ("prepared",)):
                 fields.add(path)
     return sorted(fields)
 
 
-def operator_declarations(pack, config):
+def operator_declarations(pack, config, environments=None):
     """Per selected check, what the operator must still declare per side.
 
     - `missing`: `[run_binding.<CHECK>]` keys (`run_binding.config_keys`)
     - `executor_files_missing`: executor setting fields the run binding hashes
       (for example `prepared`, `manifest`, `normal.target`)
 
+    `environments` (baseline, candidate ENV): with them a side whose release declares the engine
+    records absent for the check's executor is not asked for the absent prepared input.
     Only existing definitions are read; nothing is filled.
     """
     from guard.configuration import for_check, for_side
     from guard.executors import run_binding
+    from guard.executors.declared_record_absence import declared_branch
+    by_side = dict(zip(SIDES, environments, strict=True)) if environments is not None else {}
     out = {}
     for cid in config["update"]["allowed_checks"]:
         check = pack.checks[cid]
@@ -447,7 +457,9 @@ def operator_declarations(pack, config):
             absent = sorted(required - set(declared if type(declared) is dict else ()))
             if absent:
                 missing[side] = absent
-            fields = _executor_files(check, settings if type(settings) is dict else {})
+            record_absence = (side in by_side and check.executor is not None
+                              and declared_branch(by_side[side], check.executor, cid, settings) is not None)
+            fields = _executor_files(check, settings if type(settings) is dict else {}, record_absence=record_absence)
             files_required.update(".".join(path) for path in fields)
             lacking = []
             for path in fields:
@@ -731,7 +743,7 @@ def main(argv=None):
     scenarios = declare_scenarios(config, pack, environments, args.declare_scenarios) if args.declare_scenarios else {}
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
-    declarations = operator_declarations(pack, config)
+    declarations = operator_declarations(pack, config, environments)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
                       "not_selected": excluded, "fragments": merged, "declared_scenarios": scenarios,
                       "input_matrix_dispatch": input_matrix_dispatch(environments, checks, sides),

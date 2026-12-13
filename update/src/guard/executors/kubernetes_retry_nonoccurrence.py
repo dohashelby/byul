@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 
 from guard.configuration import RETRY_NONOCCURRENCE_OPTION
+from . import declared_record_absence
 from . import retry_record_contract as contract
 from . import retry_subjects
 from .kubernetes_request_attempts import CASES, KubernetesRequestAttemptsExecutor
@@ -101,6 +102,78 @@ def judge_inputs(trials, match_rows, *, mode, limits, gap, subjects):
             'activation_scope_complete': not missing}
 
 
+def declared_judge_inputs(trials, *, mode, limits, gap, declaration, cause):
+    """activation_* of the declared engine-record absence branch (2026-12-13).
+
+    Client calls per external ID are what the normal requests really were; engine assignments are not
+    observed (None, never 0). The subjects outside the engine stay the enterprise declaration
+    (DECLARED); the engine subject is not observed, with the declared cause. No violation can be shown.
+    """
+    groups = {}
+    for trial in trials:
+        if not trial.get('attempted') or trial.get('external_request_sha256') is None:
+            continue
+        groups.setdefault(trial['external_request_sha256'], []).append(trial['case_id'])
+    per_call = 1 if mode == 'FORBID' else limits.get('max_attempts')
+    steps, missing = [], [{'kind': cause, 'cases': []}]
+    for external, cases in sorted(groups.items()):
+        steps.append({'external_request_sha256': external, 'cases': sorted(cases), 'client_calls': len(cases),
+                      'engine_assignments': None, 'engine_assignments_observed': False, 'cause': cause,
+                      'attempts_per_call_limit': per_call})
+        missing.append({'kind': 'ENGINE_ASSIGNMENT_UNOBSERVED', 'cases': sorted(cases)})
+    attempted = {case for cases in groups.values() for case in cases}
+    for case in CASES:
+        if 'req12-' + case not in attempted:
+            missing.append({'kind': 'CLIENT_CALL_NOT_ATTEMPTED', 'cases': ['req12-' + case]})
+    if mode != 'FORBID':
+        missing.append({'kind': 'RETRY_ALLOWED_LIMITS_UNOBSERVED' if mode == 'ALLOW' else 'RETRY_POLICY_UNRESOLVED',
+                        'cases': []})
+    subject_missing = []
+    if declaration is None:
+        subject_missing.append('RETRY_SUBJECT_DECLARATION_UNAVAILABLE')
+    elif any(row['automatic_retry'] not in retry_subjects.DECLARED_ABSENT for row in declaration['subjects']):
+        subject_missing.append('RETRY_SUBJECT_OUTSIDE_ENGINE_UNOBSERVED')
+    steps.append({'kind': 'RETRY_SUBJECTS',
+                  'engine': {'automatic_retry': 'NOT_OBSERVED', 'cause': cause, 'source_modules': [],
+                             'origin_ceiling': 'DECLARED', 'producer_authenticated': False},
+                  'declared': None if declaration is None else {
+                      'declared_by': declaration['declared_by'],
+                      'policy_document_sha256': declaration['policy_document_sha256'],
+                      'measured_path': declaration['measured_path'], 'subjects': declaration['subjects'],
+                      'origin': 'DECLARED'},
+                  'trigger': None})
+    missing.extend({'kind': kind, 'cases': []} for kind in subject_missing)
+    if gap:
+        missing.append({'kind': 'CLIENT_PROCEDURE_INCOMPLETE', 'cases': []})
+    return {'activation_steps': steps, 'activation_violations': [], 'activation_missing': missing,
+            'activation_scope_complete': False}
+
+
+def declared_retry_challenges(steps, trials, *, declared, cause):
+    """LIF-12 challenge records on the declared branch: no step is attempted.
+
+    1. The baseline needs the engine attempt records (declared absent).
+    2. No condition is injected: the close exists only to be measured in those records.
+    3. No original/new attempt linking without them.
+    """
+    steps = tuple(steps or ())
+    if len(steps) != 3:
+        return []
+    bycase = {t['case_id']: t for t in trials}
+    answered = [case for case in ('req12-normal-first', 'req12-normal-repeat')
+                if bycase.get(case, {}).get('attempted') and bycase[case].get('outcome') is not None]
+    return [
+        {'step': steps[0], 'attempted': False,
+         'observations': {'cases_answered': answered, 'engine_records_read': False, 'cause': cause}},
+        {'step': steps[1], 'attempted': False,
+         'observations': {'subject_declaration': bool(declared), 'injected_trigger': None,
+                          'client_close_verified': False, 'cause': cause}},
+        {'step': steps[2], 'attempted': False,
+         'observations': {'cases': ['req12-disconnect', 'req12-replacement'], 'engine_records_read': False,
+                          'cause': cause}},
+    ]
+
+
 class KubernetesRetryNonoccurrenceExecutor(KubernetesRequestAttemptsExecutor):
     version = '0.3.0+retry-nonoccurrence'
     check_id = 'LIF-12'
@@ -108,6 +181,35 @@ class KubernetesRetryNonoccurrenceExecutor(KubernetesRequestAttemptsExecutor):
     policy_prefix = 'retry'
     policy_normalizer = staticmethod(normalize_policy)
     configuration_keys = KubernetesRequestAttemptsExecutor.configuration_keys | {RETRY_NONOCCURRENCE_OPTION, SUBJECTS_KEY}
+    declared_procedures = {contract.PROFILE: 'req12'}
+
+    def _collect_declared(self, ctx):
+        """LIF-12 on the declared engine-record absence branch (2026-12-13).
+
+        The REQ-12 normal calls run (one external ID twice, one after call); engine assignments per
+        call cannot be counted because the release declares the engine records absent, so no count is
+        recorded (never a zero) and every engine step stays missing with the declared cause.
+        """
+        values = ctx.policy_values
+        ctx.policy_values = attempt_values(values)
+        try:
+            observed, normal, _, summary = KubernetesRequestAttemptsExecutor._collect_declared(self, ctx)
+        finally:
+            ctx.policy_values = values
+        declaration, declaration_sha256, code = self._declaration()
+        trials = observed['request_attempt_trials']['value']
+        result = declared_judge_inputs(trials, mode=values['retry_policy_mode'], limits=values[contract.DECISION_KEY],
+                                       gap=bool(ctx._termination_gap), declaration=declaration,
+                                       cause=ctx._declared_absence['cause'])
+        summary = {**summary, 'profile': self.collection_profile, 'scope': SCOPE,
+                   'fixture': declared_record_absence.fixture(self.collection_profile, 'req12'),
+                   'retry_nonoccurrence': result, 'retry_subject_declaration_sha256': declaration_sha256}
+        if code is not None:
+            summary['diagnostic_codes'] = sorted({*summary.get('diagnostic_codes', []), code})
+        normal = {**normal, 'detail': 'Two explicit calls share an external ID; engine assignments are declared absent.'}
+        challenges = declared_retry_challenges(getattr(getattr(ctx, 'check', None), 'challenge_steps', ()), trials,
+                                               declared=declaration is not None, cause=ctx._declared_absence['cause'])
+        return {k: {'value': v, 'collected': True} for k, v in result.items()}, normal, challenges, summary
 
     def validate_policy(self, check, values):
         if (check.id != self.check_id or getattr(check, 'collection_profile', None) != self.collection_profile
@@ -116,6 +218,8 @@ class KubernetesRetryNonoccurrenceExecutor(KubernetesRequestAttemptsExecutor):
         normalize_policy(values)
 
     def collect(self, ctx):
+        if getattr(ctx, '_declared_absence', None) is not None:
+            return self._collect_declared(ctx)
         values = ctx.policy_values
         ctx.policy_values = attempt_values(values)
         try:

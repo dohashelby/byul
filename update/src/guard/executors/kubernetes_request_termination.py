@@ -14,7 +14,7 @@ from guard.runtime.kubernetes_http import KubernetesHTTP, TERMINATION_PROFILE,SG
 from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
-from . import sensor_overlay_target
+from . import declared_record_absence, sensor_overlay_target
 
 PROFILE="kubernetes-request-termination-observation-v1"
 POLICY_TYPES={"termination_environment_sha256":"str","termination_target_sha256":"str",
@@ -64,6 +64,35 @@ def termination_challenges(steps,replies,*,captured):
         {"step":steps[2],"attempted":bool(after.get("attempted") and after.get("outcome") is not None),
             "observations":{"case_id":"lif10-after"}},
     ]
+
+
+def declared_termination_challenges(steps,replies,cause):
+    """LIF-10 challenge records on the declared engine-record absence branch (2026-12-13).
+
+    No close and no cancel is sent: both exist only to be measured in the engine records the release
+    declares absent. The "next request" step follows that challenge, so it is not attempted either; the
+    after request ran as a normal control and is recorded as such.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    after=replies.get("after",{})
+    return [
+        {"step":steps[0],"attempted":False,"observations":{"connection_close_applied":False,"cancel_sent":False,
+            "cause":cause,"diagnostic_code":DECLARED_CLOSE_NOT_SENT}},
+        {"step":steps[1],"attempted":False,"observations":{"engine_records_read":False,"cause":cause}},
+        {"step":steps[2],"attempted":False,"observations":{"case_id":"lif10-after","preceding_challenge_sent":False,
+            "after_normal_request_sent":bool(after.get("attempted")),
+            "after_normal_shape_verified":after.get("normal_shape_verified") is True}},
+    ]
+
+
+# Declared engine-record absence branch (2026-12-13): codes of the closed normal requests and of the
+# challenge parts that are not sent because their only purpose is the absent engine records.
+DECLARED_CODES={"probe":"TERMINATION_PROBE_UNAVAILABLE","shape":"TERMINATION_NORMAL_CONTROL_UNVERIFIED",
+    "window":"TERMINATION_POLICY_WINDOW_UNVERIFIED"}
+DECLARED_CLOSE_NOT_SENT="TERMINATION_CLOSE_NOT_SENT_ENGINE_RECORDS_ABSENT"
+DECLARED_RECORDS_NOT_READ="termination_engine_records_not_read"
+DECLARED_DISCONNECT_MISSING="termination_disconnect_case_not_sent"
 
 
 def exit_own_rows(packet,anchor,request_sha256=None):
@@ -137,6 +166,9 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     # NOT_COMPARABLE). Only its declaration is a condition: the path held nothing else, and the
     # manifest profile is the version's own sensor pin row (per-version data), not an operator condition.
     comparison_location_settings=frozenset({"prepared"})
+    # Collection profile -> stock normal procedure of the declared engine-record absence branch
+    # (`declared_record_absence`, 2026-12-13). Another profile never takes that branch.
+    declared_procedures={PROFILE:"lif10"}
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None):
         super().__init__(cfg,environ=environ);self.runner=runner;self.expected_target_sha256=expected_target_sha256
@@ -192,10 +224,84 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         return implementation(self.common_input_config(),runner=self.runner,environ=self._environ,
             expected_target_sha256=self.expected_target_sha256)
 
+    def declared_stock_absence(self,check,env):
+        """The provider's declared engine-record absence when this check takes the stock branch, or None."""
+        if getattr(check,"collection_profile",None) not in self.declared_procedures:return None
+        return declared_record_absence.declared_branch(env,getattr(check,"executor",None),getattr(check,"id",None),self.cfg)
+
+    def _run_declared(self,check,env,policy_values,adapter,workdir,absence,expected_prepared_sha256):
+        """Stock branch of a declared engine-record absence: the check's normal requests only (2026-12-13).
+
+        No lifecycle `prepared` input, reader, capture or seal: the release declares the records absent.
+        The target, ENV and run-binding window checks are the existing ones; the transport is the
+        engine-neutral stock normal-completion transport.
+        """
+        from guard.runtime.kubernetes_stock_normal import KubernetesStockNormalHTTP,PROFILE as STOCK_PROFILE
+        try:
+            if (expected_prepared_sha256 is not None or adapter is None or self.b_common_inputs is not None
+                    or set(self.cfg)-self.configuration_keys or "prepared" in self.cfg or "retry_scope" in self.cfg
+                    or self.cfg.get('node_image_verification') not in (None,'local-containerd-v1')):raise ValueError
+            if any(type(v) is not str or not v for v in (env.model.id,env.model.revision)):raise ValueError
+            target=load_bounded_json(self.cfg["target"])
+            digest=sha256_hex(canonical_json(target))
+            if (target.get("lab") is not False or digest!=policy_values[self.policy_prefix+"_target_sha256"]
+                    or env.ref().sha256!=policy_values[self.policy_prefix+"_environment_sha256"]
+                    or self.expected_target_sha256 is not None and self.expected_target_sha256!=digest):raise ValueError
+            start,end=self.policy_normalizer(policy_values)
+            if not start<=utcnow()<=end:raise ValueError
+        except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
+        transport=KubernetesStockNormalHTTP(target,env,procedure=self.declared_procedures[check.collection_profile],
+            duration=self.cfg.get("max_duration_seconds",120),runner=self.runner,binary=self.cfg.get("kubectl_binary","kubectl"))
+        ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,
+            allow_mutating=False,keys={"none":None},secrets=[],cprobe=transport,workdir=workdir,started=utcnow(),
+            http_probe_profile=STOCK_PROFILE)
+        ctx._declared_absence=absence
+        return self._finish(ctx)
+
+    def _declared_gap(self,ctx,diagnostics,http):
+        """Record the branch's own gap: a failed normal request or transport, never the declared absence."""
+        codes=list(dict.fromkeys(diagnostics))
+        ctx._termination_cleanup=list(http["cleanup_errors"])
+        ctx._termination_gap=bool(codes or http["collection_gap"] or ctx._termination_cleanup)
+        ctx._declared_abort_reason="; ".join(sorted(set(codes)|set(ctx._termination_cleanup))) or None
+        return codes
+
+    def _collect_declared(self,ctx):
+        """LIF-10 on the declared branch: before and after normal requests, no close and no engine records."""
+        start,end=normalize_policy(ctx.policy_values)
+        absence=ctx._declared_absence;cause=absence["cause"];diagnostics=[]
+        trials=declared_record_absence.send_procedure(ctx.cprobe,"lif10",(("lif10-before","before"),("lif10-after","after")),
+            start,end,diagnostics,DECLARED_CODES)
+        replies={row["case_id"].removeprefix("lif10-"):row for row in trials}
+        http=declared_record_absence.report(ctx.cprobe,diagnostics,HTTP_REPORT_UNAVAILABLE)
+        codes=self._declared_gap(ctx,diagnostics,http)
+        attempts=[replies["before"],
+            {"case_id":"lif10-disconnect","attempted":False,"diagnostic":DECLARED_CLOSE_NOT_SENT,"cause":cause},
+            replies["after"]]
+        summary={"profile":PROFILE,"attempts":attempts,"native":None,"diagnostic_codes":codes,
+            "fixture":declared_record_absence.fixture(PROFILE,"lif10"),
+            "scope":"ordinary normal requests only; the release declares the engine records absent, so no close, cancel or engine record",
+            "declared_record_absence":declared_record_absence.summary_record(absence,self.cfg),"http_transport":http,
+            "worker_gpu_release_verified":False,"whole_scope_complete":False}
+        missing=[cause,DECLARED_RECORDS_NOT_READ,DECLARED_DISCONNECT_MISSING,CANCEL_MISSING]
+        if ctx._termination_gap:missing.append("termination_procedure_incomplete")
+        values={"termination_attempts":attempts,"termination_native_events":[],"termination_deadline_conflict_candidates":[],
+            "termination_required_scope_status":[{"scope":scope,"observed":False,"termination_verified":False,"cause":cause}
+                for scope in ctx.policy_values["termination_required_scopes"]],
+            "termination_binding_observed":False,"termination_scope_complete":False,"worker_gpu_release_verified":False,
+            "activation_steps":[],"activation_violations":[],"activation_missing":missing,"activation_scope_complete":False}
+        normal={"attempted":bool(replies["before"]["attempted"]),"succeeded":replies["before"]["normal_shape_verified"] is True,
+            "detail":"Selected alias normal JSON shape only; the engine records of termination and reclaim are declared absent."}
+        challenges=declared_termination_challenges(getattr(getattr(ctx,"check",None),"challenge_steps",()),replies,cause)
+        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,challenges,summary
+
     def run(self,check,env,policy_values,adapter,workdir,*,expected_prepared_sha256=None):
         consumer=self._consumer(check)
         if consumer is not self:return consumer.run(check,env,policy_values,adapter,workdir)
         self.validate_policy(check,policy_values)
+        absence=self.declared_stock_absence(check,env)
+        if absence is not None:
+            return self._run_declared(check,env,policy_values,adapter,workdir,absence,expected_prepared_sha256)
         try:
             if set(self.cfg)-self.configuration_keys or adapter is None or self.cfg.get('node_image_verification')not in (None,'local-containerd-v1'):raise ValueError
             if 'retry_scope' in self.cfg and (type(self.cfg['retry_scope']) is not str or not self.cfg['retry_scope']):raise ValueError
@@ -218,6 +324,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         return self._finish(ctx)
 
     def collect(self,ctx):
+        if getattr(ctx,"_declared_absence",None) is not None:return self._collect_declared(ctx)
         start,end=normalize_policy(ctx.policy_values)
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         summary={"profile":PROFILE,"attempts":[],"native":None,"diagnostic_codes":[],
@@ -413,6 +520,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         draft.data_origin=min(draft.data_origin,ceiling,key=lambda value:ORIGIN_STRENGTH[value])
         if ctx._termination_gap:
             draft.status=ExecStatus.ABORTED
-            draft.abort_reason=draft.abort_reason or "TERMINATION_OBSERVATION_INCOMPLETE"
+            draft.abort_reason=(draft.abort_reason or getattr(ctx,"_declared_abort_reason",None)
+                                or "TERMINATION_OBSERVATION_INCOMPLETE")
         draft.cleanup_errors.extend(ctx._termination_cleanup)
         return draft

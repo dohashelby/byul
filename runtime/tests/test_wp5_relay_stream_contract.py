@@ -265,7 +265,10 @@ def observe(options):
             return connection, path
 
     class Watchdog:
-        def __init__(self, conn, deadline):
+        def __init__(self, conn, deadline, *, connect_slots):
+            from threading import BoundedSemaphore
+
+            assert isinstance(connect_slots, BoundedSemaphore)
             assert conn is connection
             shared["watchdogs"] += 1
             log("watchdog.create", deadline)

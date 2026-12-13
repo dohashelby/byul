@@ -369,6 +369,7 @@ def _attribution(event, intervals, interval_counts, window, coverage=None, *, la
         "gateway_earliest_at": earliest.isoformat(),
         "gateway_latest_at": latest.isoformat(),
         "gateway_observation_session_id": measured_session,
+        **({"bridge_version": sample["bridge_version"]} if "bridge_version" in sample else {}),
     }
     if sample.get("derivation") in ("direct", "intersection", "bridged"):
         request["clock_derivation"] = sample["derivation"]

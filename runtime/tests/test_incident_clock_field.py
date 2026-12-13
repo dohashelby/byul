@@ -1,5 +1,6 @@
 """Replay the previous AWS round without changing its captured inputs."""
 
+from datetime import datetime, timedelta
 import gzip
 import json
 import os
@@ -73,7 +74,15 @@ def test_previous_field_clock_gate_and_incident_agree(tmp_path, capsys):
     assert {row["event_key"]: verdict(row) for row in payload["events"]} == {
         row["event_key"]: verdict(row) for row in live
     }
-    assert verdict(cli) == verdict(archived)
+    legacy_clock = verdict(archived)[2]
+    # c34620b5 adds the recorded clock-progress uncertainty on both ends
+    # of this bridge. The capture's calibration samples are unchanged.
+    expected_clock = dict(legacy_clock, bridge_version=2)
+    uncertainty = timedelta(milliseconds=162)
+    for field, offset in (("gateway_earliest_at", -uncertainty), ("gateway_latest_at", uncertainty)):
+        expected_clock[field] = (datetime.fromisoformat(legacy_clock[field]) + offset).isoformat()
+    legacy_verdict = verdict(archived)
+    assert verdict(cli) == (*legacy_verdict[:2], expected_clock, *legacy_verdict[3:])
     assert verdict(cli)[:2] == ("confirmed", "bridged")
     assert verdict(cli)[-1] is None
     assert all(row["request_attribution"]["request"]["attribution_evidence"]["plugin_match"] is None

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import timedelta
+from pathlib import Path
 import json
 import secrets
 import socket
@@ -115,9 +116,12 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     # (`stock.render_side`: stock launch, approved guard chat template, request logging, response store).
     import stock_capture as stock
     releases = stock.pair_releases(tuple(VERSIONS[side] for side in SIDES), "sglang")
+    # The render only builds the manifests (no file is written); its host paths follow the lab path form, which
+    # the CI temporary directory (`/home/runner/work/_temp/...`) does not, so the paths are fixed node paths.
+    host = Path("/srv/byul-census")
     for side in SIDES:
-        metadata, _, _, _ = stock.render_side(tmp_path / "render", f"census-sglang-{side}", releases[side],
-                                              tmp_path / "model", approved_template=True, request_logging=True,
+        metadata, _, _, _ = stock.render_side(host / "render", f"census-sglang-{side}", releases[side],
+                                              host / "model", approved_template=True, request_logging=True,
                                               responses_store=True)
         original = json.loads(paths[side]["target"].read_bytes())
         original["engine"]["command"] = list(metadata["launch"]["command"])

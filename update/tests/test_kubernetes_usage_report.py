@@ -29,6 +29,7 @@ def reader(*, sink=False):
     value.binding = {'engine': {'container': 'sink' if sink else 'engine'}}
     value._paths, value._sink = ([] if sink else list(PATHS)), sink
     value._local = False
+    value._process_only = False
     return value
 
 

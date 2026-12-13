@@ -16,7 +16,7 @@
 # Mac marked its node work done, or 2 hours after the workload ended without that mark (Mac offline; or 20
 # minutes after this Mac's last poll, if that is later). It is armed only when the instance's own shutdown
 # behavior is `stop` (never `terminate`), waits while anyone is connected over SSH, and stands down if
-# anything else uses the node (other byul units, login scopes, vLLM/guard processes, GPU compute apps,
+# anything else uses the node (other byul units, login scopes, vLLM/SGLang/guard processes, GPU compute apps,
 # logged-in users). Because a run can now outlive its boot, the cleanup stops only this run's own boot
 # (same LaunchTime). A rule this script could not remove is removed by its next run (own format only).
 #
@@ -39,8 +39,8 @@
 #     that never becomes ready, plus instance start, upload, prepare and fetch. Set it to about 1 hour.
 #   optional: BYUL_RELEASE_EXPECTED_HOURS (estimate hours of a --release run; default BYUL_EXPECTED_HOURS)
 #
-# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE]
-#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE]
+# Usage: campaign_local_run.sh --commit SHA --confirm-estimate USD [--config FILE] [--out DIR] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE [--engine ENGINE]]
+#        campaign_local_run.sh --estimate [--config FILE] [--preboot|--requalify|--release V[,V...]|--pair BASE,CANDIDATE [--engine ENGINE]]
 #
 # The three mode flags are mutually exclusive; each mode has its own run root, estimate and fetch.
 #
@@ -68,11 +68,17 @@
 # exact catalog releases (e.g. 0.32.0,0.33.0) instead of the MVP table pair. Each release image comes from
 # the commit's release profile; an image not resident on the node is pulled first and removed again after
 # the run. The MVP table stays the official pair and the result records `pair.mvp_pair: false`.
+#
+# --engine ENGINE (with --pair only; default vllm; 2026-12-13 SGLang 0.5.22→0.5.23 one-boot campaign): the engine
+# whose release rows (update/src/guard/adapters/assets/<ENGINE>_release_profiles.json of the commit) name the
+# pair images, e.g. `--pair 0.5.22,0.5.23 --engine sglang`. The front step gets `--engine ENGINE`; a stock-only
+# row (SGLang) boots its stock launch without guard sensors or a supply window. Without --engine (or with
+# vllm) every command is the same as before.
 set -euo pipefail
 umask 077
 
 config="$HOME/.byul/aws-campaign.env"
-commit="" confirmed="" out="" estimate_only=false mode=campaign release="" variant=campaign pair=""
+commit="" confirmed="" out="" estimate_only=false mode=campaign release="" variant=campaign pair="" engine=vllm
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) config=$2; shift 2;;
@@ -88,10 +94,19 @@ while [ $# -gt 0 ]; do
         --release-variant) [ $# -ge 2 ] && [[ "$2" =~ ^(campaign|stream)$ ]] || { echo "CAMPAIGN_RELEASE_VARIANT_INVALID" >&2; exit 2; }
             variant=$2; shift 2;;
         --pair) [ $# -ge 2 ] || { echo "CAMPAIGN_PAIR_INVALID: missing value" >&2; exit 2; }; pair=$2; shift 2;;
+        --engine) [ $# -ge 2 ] || { echo "CAMPAIGN_ENGINE_INVALID: missing value" >&2; exit 2; }; engine=$2; shift 2;;
         *) echo "CAMPAIGN_ARGUMENT_INVALID: $1" >&2; exit 2;;
     esac
 done
 [ "$variant" = campaign ] || [ "$mode" = release ] || { echo "CAMPAIGN_RELEASE_VARIANT_WITHOUT_RELEASE" >&2; exit 2; }
+# The digest-pinned image repository of each engine's release rows (the row file is the engine's own).
+case "$engine" in
+    vllm) image_pin='^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$';;
+    sglang) image_pin='^docker\.io/lmsysorg/sglang@sha256:[0-9a-f]{64}$';;
+    *) echo "CAMPAIGN_ENGINE_INVALID: $engine" >&2; exit 2;;
+esac
+# The MVP table is the vLLM pair: another engine runs only a campaign over its own named pair.
+[ "$engine" = vllm ] || [ -n "$pair" ] || { echo "CAMPAIGN_ENGINE_WITHOUT_PAIR" >&2; exit 2; }
 if [ -n "$pair" ]; then
     [ "$mode" = campaign ] || { echo "CAMPAIGN_PAIR_WITHOUT_CAMPAIGN" >&2; exit 2; }
     [[ "$pair" =~ ^[0-9]+\.[0-9]+\.[0-9]+,[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "${pair%,*}" != "${pair#*,}" ] \
@@ -143,9 +158,9 @@ images="-"
 if [ "$mode" = release ] || [ -n "$pair" ]; then
     images=""
     for version in $(tr , " " <<<"${release:-$pair}"); do
-        image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/vllm_release_profiles.json" \
+        image=$(git -C "$repo" show "$commit:update/src/guard/adapters/assets/${engine}_release_profiles.json" \
             | jq -er --arg v "$version" '[.profiles[] | select(.version == $v)] | if length == 1 then .[0].images[0] else error("ambiguous") end')
-        [[ "$image" =~ ^docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}$ ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
+        [[ "$image" =~ $image_pin ]] || { echo "CAMPAIGN_RELEASE_IMAGE_UNPINNED: $version" >&2; exit 2; }
         images="${images:+$images,}$image"
     done
 fi
@@ -564,10 +579,11 @@ for attempt in 1 2 3; do
     start_status=0
     "${remote[@]}" bash -s -- "$stage" "$campaign" "$BYUL_CONTEXT_SHA256" "$BYUL_RESIDENT_MODEL" "$mode" \
         "$unit" "$runtime_max" "$limit_minutes" "$session_minutes" "${release:-${pair:--}}" "$images" "$variant" \
-        >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
+        "$engine" >>"$out/start.stdout" 2>>"$out/start.stderr" <<'REMOTE' || start_status=$?
 set -euo pipefail
 umask 077
 stage=$1 campaign=$2 context=$3 model=$4 mode=$5 unit=$6 runtime_max=$7 limit=$8 session=$9 releases=${10} images=${11} variant=${12}
+engine=${13:-vllm}
 # Idempotent: a start retried after a dropped connection never starts a second workload.
 if [ -e "$stage/workload.once" ] || [ -e "$stage/workload.started" ] || [ -e "$stage/workload.exit" ] \
         || systemctl is-active --quiet "$unit" \
@@ -647,9 +663,12 @@ elif [ "$releases" != - ]; then
 # the front step, so the node keeps only its own images. One SIGTERM stops the pull or the front step
 # (its own namespace cleanup); the pulled images are still removed.
 set -u
-stage=$1 campaign=$2 model=$3 pair=$4 images=$5
+stage=$1 campaign=$2 model=$3 pair=$4 images=$5 engine=${6:-vllm}
 IFS=, read -r -a refs <<<"$images"
 if [ "${#refs[@]}" -ne 2 ]; then echo "PAIR_IMAGE_LIST_MISMATCH" >&2; exit 2; fi
+# The front step reads a vLLM pair from the vLLM rows without being told; another engine is named.
+engine_args=()
+[ "$engine" = vllm ] || engine_args=(--engine "$engine")
 child="" stopping=0 status=0 pulled=()
 trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
 run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
@@ -689,7 +708,8 @@ if [ "$status" -eq 0 ]; then
     run_child timeout --signal=TERM --kill-after=210s 240m \
         "$stage/tree/update/.venv/bin/python" -B "$stage/tree/.github/scripts/gpu63/campaign_update.py" \
         --root "/srv/byul-a/$campaign" --kubeconfig /etc/kubernetes/admin.conf \
-        --reference "$stage/model-reference.json" --model-root "$model" --pair "$pair" || status=$?
+        --reference "$stage/model-reference.json" --model-root "$model" --pair "$pair" \
+        ${engine_args[@]+"${engine_args[@]}"} || status=$?
     echo "PAIR_CAMPAIGN_EXIT $status"
 fi
 for image in ${pulled[@]+"${pulled[@]}"}; do
@@ -698,6 +718,7 @@ done
 exit "$status"
 PAIR
     workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")
+    [ "$engine" = vllm ] || workload+=("$engine")
 else
     workload=("$stage/tree/update/.venv/bin/python" -B
         "$stage/tree/.github/scripts/gpu63/campaign_update.py" --root "/srv/byul-a/$campaign"
@@ -844,9 +865,10 @@ while sleep 60; do
     units=$(awk -v me="$unit-selfstop.service" '$1 ~ /^byul-/ && $1 != me' <<<"$listed" | wc -l)
     # A login scope that outlives its connection holds detached processes (logind keeps it, abandoned).
     logins=$(awk '$1 ~ /^session-/' <<<"$listed" | wc -l)
-    # Case-insensitive (vLLM renames its processes VLLM::EngineCore and VLLM::Worker); bracketed so a
-    # command line holding the pattern text never matches itself.
-    processes=$(pgrep -fic 'vll[m]|guard[ ]update|python3 -m guar[d]|campaign_updat[e]|release_boot_chec[k]')
+    # Case-insensitive (vLLM renames its processes VLLM::EngineCore and VLLM::Worker, SGLang its own
+    # sglang::scheduler and sglang::detokenizer); bracketed so a command line holding the pattern text
+    # never matches itself.
+    processes=$(pgrep -fic 'vll[m]|sglan[g]|guard[ ]update|python3 -m guar[d]|campaign_updat[e]|release_boot_chec[k]')
     [ $? -le 1 ] || { log PROBE_FAILED; continue; }
     gpu=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader) || { log PROBE_FAILED; continue; }
     gpu=$(grep -c . <<<"$gpu")

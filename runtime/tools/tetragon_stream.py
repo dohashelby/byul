@@ -335,8 +335,7 @@ class TetragonStream:
 
     def close(self):
         if self.group:
-            _stop_children(self.group)
-            self.supervisor.write(final_state="stopped")
+            self.supervisor.stop()
         self.cleanup_remote(self.tag)
         self.stack.close()
 

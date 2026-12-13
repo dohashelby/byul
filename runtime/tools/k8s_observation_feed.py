@@ -1124,6 +1124,41 @@ class _Supervisor:
         self.stop_requested = stop_requested
         self.clock = clock
         self.prior_gaps = {group.kind: _unclosed_gaps(group.gap_path, group.kind) for group in groups}
+        for group in groups:
+            if self.prior_gaps[group.kind] == []:
+                self._record_unclosed_generation(group)
+
+    def _record_unclosed_generation(self, group: _FeedGroup) -> None:
+        try:
+            with group.heartbeat_path.open("rb") as source:
+                raw = source.read(64 * 1024 + 1)
+            if len(raw) > 64 * 1024:
+                return
+            prior = json.loads(raw)
+            if (prior.get("kube_context") != self.context
+                    or prior.get("state") not in {"running", "stopped"}
+                    or prior.get("started_at") == group.started_at):
+                return
+            stamp = prior.get("last_healthy_at") or prior["updated_at"]
+            since = datetime.fromisoformat(stamp)
+            if since.tzinfo is None or since > datetime.now(timezone.utc):
+                return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return
+        opened = {
+            "schema": GAP_SCHEMA,
+            "kind": group.kind,
+            "event": "gap_opened",
+            "gap_id": uuid4().hex,
+            "opened_at": since.isoformat(),
+            "last_healthy_at": prior.get("last_healthy_at"),
+            "writer_started_at": prior.get("started_at"),
+            "backfill_since": _rfc3339_seconds(since - BACKFILL_MARGIN),
+            "cause": [{"name": "collector_restart", "error": "PriorWriterGapUnrecorded"}],
+            "attempts": 0,
+        }
+        _append_gap(group.gap_path, opened)
+        self.prior_gaps[group.kind] = [opened]
 
     def _prior_backfill_since(self, group: _FeedGroup, since: str | None) -> str | None:
         pending = self.prior_gaps[group.kind]
@@ -1160,6 +1195,7 @@ class _Supervisor:
                     "event": "gap_closed",
                     "closed_at": group.last_healthy_at.isoformat(),
                     "closed_by": "collector_restart",
+                    "recovered_writer_started_at": group.started_at,
                     "backfill": "requested_unverified" if group.supports_backfill else "not_available",
                 }
             )
@@ -1178,6 +1214,7 @@ class _Supervisor:
             "gap_id": uuid4().hex,
             "opened_at": detected.isoformat(),
             "last_healthy_at": healthy.isoformat() if healthy else None,
+            "writer_started_at": group.started_at,
             "backfill_since": _rfc3339_seconds(since),
             "cause": cause,
             "attempts": 0,
@@ -1303,13 +1340,25 @@ class _Supervisor:
                     continue
                 self._close_gap(group)
 
+    def stop(self, *, final_state: str = "stopped") -> None:
+        for group in self.groups:
+            _stop_children(group)
+            if (group.open_gap is None and not self.prior_gaps[group.kind]
+                    and self.prior_gaps[group.kind] is not None and group.last_healthy_at is not None):
+                self._open_gap(group, [{"name": "collector_stopped", "error": final_state}])
+        self.write(final_state=final_state)
+
     def write(self, *, final_state: str | None = None) -> None:
         for group in self.groups:
             state = final_state or ("running" if group.state == "running" else group.state)
             write_heartbeats(
                 {group.kind: (group.heartbeat_path, group.heartbeat_feed_path, group.started_at, group.processes())},
                 state=state,
-                extra={group.kind: {**group.heartbeat_extra(), "kube_context": self.context}},
+                extra={group.kind: {
+                    **group.heartbeat_extra(), "kube_context": self.context,
+                    "gap_journal_state": "unknown" if self.prior_gaps[group.kind] is None else "readable",
+                    "last_healthy_at": group.last_healthy_at.isoformat() if group.last_healthy_at else None,
+                }},
             )
 
 
@@ -1465,10 +1514,10 @@ def run(
                 target_thread.join(timeout=TARGET_QUERY_TIMEOUT_S + 1)
             if phase_thread is not None:
                 phase_thread.join(timeout=2 * TARGET_QUERY_TIMEOUT_S + 1)
-            for group in groups:
-                _stop_children(group)
-            supervisor.write(final_state=final_state)
-            _restore_signal_handlers(previous_signal_handlers)
+            try:
+                supervisor.stop(final_state=final_state)
+            finally:
+                _restore_signal_handlers(previous_signal_handlers)
 
 
 def build_parser() -> argparse.ArgumentParser:

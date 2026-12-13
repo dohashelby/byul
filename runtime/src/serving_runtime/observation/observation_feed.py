@@ -417,6 +417,9 @@ class ObservationFeed:
             "updated_at": document["updated_at"],
             "started_at": document["started_at"],
             "age_s": max(0.0, round(age_s, 3)),
+            "gap_journal_state": (
+                "readable" if document.get("gap_journal_state") == "readable" else "unknown"
+            ),
             "processes": processes,
             "reconnect_count": (
                 reconnect_count if isinstance(reconnect_count, int) and not isinstance(reconnect_count, bool) else None

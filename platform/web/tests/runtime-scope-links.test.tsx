@@ -1,7 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SOURCE, mockApi, renderAt } from "./helpers";
 import { RuntimeObservePage } from "../src/pages/runtime/RuntimeObservePage";
+import { RuntimeTargetPage } from "../src/pages/runtime/RuntimeTargetPage";
 import { RuntimeCheckScope } from "../src/pages/runtime/RuntimeCheckScope";
 import { RuntimeEnforcePage } from "../src/pages/runtime/RuntimeEnforcePage";
 import { EvidencePage } from "../src/pages/EvidencePage";
@@ -51,6 +52,34 @@ describe("관측 범위와 증거 연결", () => {
     expect(row.textContent).toContain("최근 오류");
   });
 
+  it("관리 관측 피드의 실제 경로 오류를 이름과 원인으로 표시한다", async () => {
+    const status = structuredClone(STATUS);
+    const collector = status.collectors.find((c) => c.detail?.kind === "observation_feed")!;
+    collector.source = "observation_feed_management_listener";
+    collector.state = "error";
+    collector.last_error = "OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path";
+    status.collectors = [collector];
+    mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE }, "/api/runtime/events": { items: [], invalid: [], source: SOURCE } });
+    renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+    const row = (await screen.findByText("관리 관측 피드")).closest("tr")!;
+    expect(row.textContent).toContain("경로가 수집기 생존 신호와 일치하지 않습니다");
+    expect(row.textContent).toContain("오류");
+  });
+
+  it("묶음 검증과 실행 설정 승인 범위를 구분하고 누락 경고를 유지한다", async () => {
+    const status = structuredClone(STATUS);
+    status.comparisons.baseline.rows = [{
+      field: "launch_settings.byul_audit_resource_usage", expected: null, observed: true,
+      source: "kubernetes_spec", state: "unapproved", observed_at: "2026-12-12T10:00:00Z", note: "승인값 없음",
+    }];
+    mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE } });
+    renderAt("/runtime/target", "/runtime/target", <RuntimeTargetPage />);
+    const warning = await screen.findByText(/Pod 실행 설정 1개가 승인 묶음의 launch_settings에 없습니다/);
+    expect(warning.textContent).toContain("묶음 ID·해시 일치와 별개");
+    const row = screen.getByText("묶음 설정에 없음").closest("tr")!;
+    expect(row.textContent).toContain("launch_settings.byul_audit_resource_usage");
+  });
+
   it("선정 점검의 미관측·지원 조건과 원증거 링크를 표시한다", async () => {
     const data: RuntimeCheckCoverage = { mapping_version: "test", fixed_sha: "a".repeat(40), pack_revision: 33,
       selected_count: 37, excluded_count: 40, truncated: true, source: { ...SOURCE, mode: "example" },
@@ -65,7 +94,13 @@ describe("관측 범위와 증거 연결", () => {
     expect(await screen.findByText("CHK-OBS-012")).toBeTruthy();
     const row = screen.getByText("CHK-OBS-012").closest("tr")!;
     expect(within(row).getByText("미관측")).toBeTruthy();
-    expect(row.textContent).toContain("관리 JSONL 범위");
+    const toggle = within(row).getByRole("button", {name:"지원 범위"});
+    fireEvent.click(toggle);
+    expect(row.nextElementSibling?.textContent).toContain("관리 JSONL 범위");
+    expect(row.nextElementSibling?.querySelector("td")?.colSpan).toBe(row.children.length);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByText("관리 JSONL 범위")).toBeNull();
     expect(screen.getByRole("link", { name: "ev1" }).getAttribute("href")).toContain("sha256=" + "b".repeat(64));
     expect(screen.getByText(/일부 기록만 표시합니다/)).toBeTruthy();
   });
@@ -121,6 +156,19 @@ it("봉인 native 근거의 반복 reader 갱신을 현재 감시 정상으로 �
   const row = (await screen.findByText("native_receipt_observer")).closest("tr")!;
   expect(row.textContent).toContain("봉인 자료(과거)");
   expect(row.textContent).toContain("보존된 요청 근거 1건");
-  expect(row.textContent).toContain("native 발생 시각 신선도 미확인");
+  expect(row.textContent).toContain("엔진 사건의 발생 시각 최신성 미확인");
   expect(row.textContent).toContain("123456ns");
+});
+
+it("엔진 감사 span 누락 수와 관측 저하를 표시한다", async () => {
+  const status = structuredClone(STATUS);
+  status.collectors = [{
+    ...status.collectors[0], source: "engine_audit_health", state: "degraded",
+    detail: { kind: "engine_audit_health", dropped_spans: 3, active_writers: 1 },
+  }];
+  mockApi({ "/api/runtime/status": { item: status, invalid: null, source: SOURCE }, "/api/runtime/events": { items: [], invalid: [], source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  const row = (await screen.findByText("engine_audit_health")).closest("tr")!;
+  expect(row.textContent).toContain("누락된 감사 구간 3");
+  expect(row.textContent).toContain("주의");
 });

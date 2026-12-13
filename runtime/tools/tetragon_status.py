@@ -6,12 +6,14 @@ import argparse
 import hashlib
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import time
 
 from tools.tetragon_capability import classify_capabilities
-from tools.tetragon_trial import atomic_json, run
+from tools.tetragon_observation_io import atomic_json, run
 from tools.tetragon_public import public_snapshot
+from tools.tetragon_node_scope import node_readiness, engine_nodes
 from tools.k8s_observation_feed import check_reader_group
 from serving_runtime.enforcement.tetragon import comparable_spec
 from serving_runtime.enforcement.recovery import RecoveryTracker
@@ -50,7 +52,9 @@ def method_from_spec(policy):
 
 class StatusCollector:
     def __init__(
-        self, context, output, evidence_dir, *, runner=run, recovery=None, reader_gid=None, public_output=None
+        self, context, output, evidence_dir, *, runner=run, recovery=None, reader_gid=None, public_output=None,
+        engine_namespace=None, engine_selector="app=serving-engine",
+        required_policies=(),
     ):
         check_reader_group(reader_gid)
         self.reader_gid = reader_gid
@@ -60,13 +64,16 @@ class StatusCollector:
         self.run = runner
         self.recovery = recovery
         self.public_output = Path(public_output) if public_output is not None else None
+        self.engine_namespace = engine_namespace or os.environ.get("BYUL_ENGINE_NAMESPACE")
+        self.engine_selector = engine_selector
+        self.required_policies = set(required_policies)
         self.capabilities = []
         self.capabilities_at = 0.0
         self.spec_fingerprint = None
         self.spec_changed_at = 0.0
 
-    def kube(self, *args, namespace="kube-system"):
-        return self.run(["kubectl", "--context", self.context, "-n", namespace, *args])
+    def kube(self, *args):
+        return self.run(["kubectl", "--context", self.context, "-n", "kube-system", *args])
 
     def node_read(self, pod, *args):
         result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
@@ -87,6 +94,12 @@ class StatusCollector:
         result["agents"] = []
         result["operation_checks"] = []
         try:
+            ready_nodes = node_readiness(self.run, self.context)
+            if not self.engine_namespace:
+                raise ValueError("engine namespace is not configured")
+            targets = engine_nodes(self.run, self.context, self.engine_namespace, self.engine_selector)
+            if self.required_policies and not targets:
+                raise ValueError("engine nodes are missing")
             pods = self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json")
             if pods.returncode:
                 raise ValueError("Tetragon pods could not be queried")
@@ -120,7 +133,7 @@ class StatusCollector:
                         )
                     ),
                 )
-                for p in pod_docs
+                for p in pod_docs if ready_nodes.get(p.get("spec", {}).get("nodeName"), False)
             )
             if fingerprint != self.spec_fingerprint:
                 self.spec_fingerprint = fingerprint
@@ -148,14 +161,20 @@ class StatusCollector:
             }
             refresh = not self.capabilities or time.monotonic() - self.capabilities_at > 60
             capabilities = []
+            available_nodes = set()
             for pod in pod_docs:
+                if pod.get("metadata", {}).get("deletionTimestamp"):
+                    continue
                 name = pod["metadata"]["name"]
                 node = pod.get("spec", {}).get("nodeName")
                 agent = next(
                     (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
                 )
-                if agent.get("ready") is not True:
-                    raise ValueError("Tetragon 에이전트 준비 상태 확인 중")
+                reason = (
+                    "node_not_ready" if not ready_nodes.get(node, False)
+                    else "agent_not_ready" if agent.get("ready") is not True
+                    else None
+                )
                 ended = agent.get("lastState", {}).get("terminated", {})
                 message = ended.get("message", "")
                 summary = (
@@ -172,11 +191,23 @@ class StatusCollector:
                         "last_exit_code": ended.get("exitCode"),
                         "last_exit_reason": ended.get("reason"),
                         "last_exit_summary": summary,
+                        "query_state": "unavailable" if reason else "ok",
+                        "query_reason": reason,
                     }
                 )
+                if reason:
+                    if node in targets:
+                        raise ValueError("engine node Tetragon agent is unavailable")
+                    continue
                 raw = self.node_read(name, "tetra", "tp", "list", "-o", "json")
                 if raw is None:
-                    raise ValueError("Tetragon node policy query failed")
+                    result["agents"][-1].update(query_state="unavailable", query_reason="policy_query_failed")
+                    if node in targets:
+                        raise ValueError("engine node Tetragon policy query failed")
+                    continue
+                if self.required_policies and node in targets and node in available_nodes:
+                    raise ValueError("engine node Tetragon agent is ambiguous")
+                available_nodes.add(node)
                 for policy in json.loads(raw).get("policies", []):
                     mode = policy.get("mode", "").removeprefix("TP_MODE_").lower()
                     result["policies"].append(
@@ -206,10 +237,19 @@ class StatusCollector:
                         probe=self.node_read(name, "tetra", "probe"),
                     )
                     capabilities.append({"node": node, "checked_at": result["generated_at"], **capability})
+            if targets - available_nodes:
+                raise ValueError("engine node Tetragon policy query is unavailable")
+            loaded = {
+                (p["node"], p["name"]) for p in result["policies"]
+                if p["namespace"] == self.engine_namespace and p["state"] == "enabled"
+                and p["mode"] != "unknown" and p["load_error"] is None
+            }
+            if any((node, name) not in loaded for node in targets for name in self.required_policies):
+                raise ValueError("approved Tetragon policy is not loaded on an engine node")
             if refresh:
                 self.capabilities = capabilities
                 self.capabilities_at = time.monotonic()
-            result["capabilities"] = self.capabilities
+            result["capabilities"] = [c for c in self.capabilities if c.get("node") in available_nodes]
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
             result.update(state="error", error=str(error)[:300])
             # Preserve the previous per-node sample only with an explicit stale state.
@@ -270,6 +310,9 @@ def main():
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--reader-group", type=int)
+    parser.add_argument("--engine-namespace")
+    parser.add_argument("--engine-selector", default="app=serving-engine")
+    parser.add_argument("--require-policy", action="append", default=[])
     parser.add_argument("--interval", type=float, default=5)
     parser.add_argument(
         "--capture-baseline", type=Path, help="현재 정책 spec·모드를 기대값 파일로 저장; 원격 변경 없음"
@@ -307,6 +350,9 @@ def main():
         recovery=recovery,
         public_output=args.public_output,
         reader_gid=args.reader_group,
+        engine_namespace=args.engine_namespace,
+        engine_selector=args.engine_selector,
+        required_policies=args.require_policy,
     )
     while True:
         result = collector.collect()

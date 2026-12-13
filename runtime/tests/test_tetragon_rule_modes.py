@@ -50,7 +50,7 @@ class RuleModeTests(unittest.TestCase):
             {"action": "Override", "argError": -1},
         )
 
-    def test_enforce_golden_and_cli_summary(self) -> None:
+    def test_historical_enforce_renderer_and_product_observation_cli(self) -> None:
         source = document()
         source["tetragon_rule_modes"] = {"TG-SECRET-01": "enforce"}
         intent = parse_intent(source)
@@ -80,7 +80,35 @@ class RuleModeTests(unittest.TestCase):
                 self.assertEqual(
                     main(["enforce", "render", "--intent", str(path), "--out", str(Path(temporary) / "rendered")]), 0
                 )
-            self.assertIn("차단 규칙 1개(미검증)", output.getvalue())
+            self.assertIn("Tetragon 1.7.1 관측 정책", output.getvalue())
+            rendered = Path(temporary) / "rendered"
+            product = json.loads((rendered / "tetragon-tg-secret-01.json").read_text())
+            product_selector = product["spec"]["kprobes"][0]["selectors"][0]
+            self.assertEqual(product_selector["matchArgs"], selector["matchArgs"])
+            self.assertEqual(product_selector["matchActions"], [{"action": "Post"}])
+            self.assertEqual(product["spec"]["options"], [{"name": "policy-mode", "value": "monitor"}])
+            self.assertTrue((rendered / "cilium-engine-egress.json").is_file())
+
+    def test_product_observes_sigkill_hook_and_excludes_lab_probe_policy(self) -> None:
+        from serving_runtime.enforcement.tetragon import has_only_observation_actions, render_observation_manifests
+
+        source = document()
+        source["protected_paths"]["enforce_exact_files"] = [SECRET_PROBE_PATH]
+        source.update(
+            tetragon_mode="enforce_probe",
+            probe_path="/opt/serving/probe/blocked-probe.txt",
+            tetragon_allowed_modes={"TG-SECRET-01": ["monitor", "enforce"]},
+            tetragon_enforce_method="sigkill_fd_install",
+        )
+        intent = parse_intent(source)
+        historical = render_manifests(intent)
+        self.assertIn("Sigkill", json.dumps(historical["tetragon-tg-secret-01.json"]))
+        product = render_observation_manifests(intent)
+        self.assertNotIn("tetragon-tg-deny-01.json", product)
+        self.assertTrue(all(has_only_observation_actions(policy["spec"]) for policy in product.values()))
+        probe = product["tetragon-tg-secret-01.json"]["spec"]["kprobes"][0]
+        self.assertEqual(probe["call"], "fd_install")
+        self.assertEqual(probe["selectors"][0]["matchActions"], [{"action": "Post"}])
 
     def test_rejected_modes_and_directory_paths(self) -> None:
         for modes in (

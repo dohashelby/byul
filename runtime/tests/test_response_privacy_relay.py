@@ -447,15 +447,21 @@ def test_a3_actual_vllm_chat_stream_is_preserved(recorded_vllm_chat_wire, includ
     payloads = [json.loads(line[5:]) for line in wire.splitlines() if line.startswith(b"data:") and b"[DONE]" not in line]
     assert payloads[-1]["choices"]
     if include_usage:
+        document.update(stream=True, stream_options={"include_usage": True})
+        allowed = validate_request(json.dumps(document).encode(), "application/json", load_policy(POLICY))
         usage = b'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\n'
         assert wire.count(b"data: [DONE]") == 1
         wire = wire.replace(b"data: [DONE]", usage + b"data: [DONE]")
     upstream = BackendConnection(BackendResponse([wire[i : i + 31] for i in range(0, len(wire), 31)], stream=True))
     client = RequestIO(body(stream=True))
-    with patch.object(BackendConfig, "connection", return_value=(upstream, "/engine")):
+    with patch.object(BackendConfig, "connection", return_value=(upstream, "/engine")), patch.object(
+        upstream, "request", wraps=upstream.request
+    ) as send:
         decision, outcome, started = Relay(BackendConfig.mock(("localhost", 1)), 1, 1, 2).relay_stream(
             client, "a" * 32, document, allowed, time.monotonic(), lambda: None
         )
+    sent_body = json.loads(send.call_args.kwargs["body"])
+    assert sent_body.get("stream_options") == ({"include_usage": True} if include_usage else None)
     assert (decision.result, outcome, started) == ("ALLOWED", "completed", True)
     assert b"".join(client.chunks) == wire and upstream.closed
 

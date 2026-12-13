@@ -39,6 +39,22 @@ describe("공통 페이지 번호", () => {
     expect(screen.getByTestId("search").textContent).toBe("?filtered=yes");
   });
 
+  it("열 선택에서 표에 표시할 열을 바꾼다", () => {
+    renderAt("/list", "/list", <List count={1} />);
+    const selectColumns = screen.getByRole("button", { name: "열 선택" });
+    fireEvent.click(selectColumns);
+    const column = screen.getByRole("checkbox", { name: "번호" });
+    fireEvent.click(column);
+    expect(screen.queryByRole("columnheader", { name: /번호/ })).toBeNull();
+    fireEvent.click(column);
+    expect(screen.getByRole("columnheader", { name: /번호/ })).toBeTruthy();
+  });
+
+  it("업데이트 화면의 기존 열 표기를 유지한다", () => {
+    renderAt("/update/results", "/update/results", <List count={1} />);
+    expect(screen.getByRole("button", { name: "열 1/1" })).toBeTruthy();
+  });
+
   it("페이지가 많으면 중간 번호를 생략하고 짧은 목록에는 조작부를 숨긴다", () => {
     const view = renderAt("/list?page=6", "/list", <List count={300} />);
     const nav = screen.getByRole("navigation", { name: "페이지 이동" });

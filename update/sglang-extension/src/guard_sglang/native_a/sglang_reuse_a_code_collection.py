@@ -150,19 +150,30 @@ def code_receipts_from_originals(plan,prepared,original,check,values,*,expected,
 
 class SglangReuseACodeTrialCollector:
     def __init__(self,prepared,check,values,*,expected,image_sha256,send_case,capture_native,verify_normal,
-                 private_session_original,target_identity=None):
+                 private_session_original,target_identity=None,code_authority=None):
+        from .sglang_reuse_a_code_authority import SglangReuseACodeAuthority
         validate_session(prepared)
         if (check.id!='SUP-08' or prepared['slot']!='sup08' or not _hash(image_sha256)
-                or not all(callable(v) for v in (send_case,capture_native,verify_normal))):
+                or not all(callable(v) for v in (send_case,capture_native))
+                or code_authority is not None and type(code_authority) is not SglangReuseACodeAuthority
+                or code_authority is not None and verify_normal is not None
+                or code_authority is None and not callable(verify_normal)):
             raise ValueError('SGLANG_CODE_COLLECTOR_DEPENDENCY_INVALID')
         session,_,digest=decode_key(private_session_original)
         if session!=prepared['session'] or digest!=prepared['private_files']['input-path-sup08-key.json']['sha256']:
             raise ValueError('SGLANG_CODE_PRIVATE_SESSION_UNMATCHED')
+        if code_authority is not None:
+            policy_revisions=values.get('approved_code_revisions') if type(values) is dict else None
+            if (type(policy_revisions) is not list
+                    or not set(policy_revisions)<=set(code_authority.approval['approved_revisions'])):
+                raise ValueError('SGLANG_CODE_COLLECTOR_DEPENDENCY_INVALID')
         from .sglang_reuse_a_live_target import checked_target_identity
         self.target_identity=checked_target_identity(target_identity,_expected(expected)['target_sha256'])
         self.prepared=deepcopy(prepared);self.check=check;self.values=deepcopy(values);self.expected=_expected(expected)
         self.image_sha256=image_sha256;self.send_case=send_case;self.capture_native=capture_native
-        self.verify_normal=verify_normal;self.private_session_original=private_session_original
+        self.code_authority=code_authority
+        self.verify_normal=code_authority.verify_capture if code_authority is not None else verify_normal
+        self.private_session_original=private_session_original
         self.lock=threading.Lock();self.attempted=False;self.originals={};self.captures={};self.events=[];self.normal_receipts={};self._native_original=None
 
     def __call__(self,plan):
@@ -172,6 +183,8 @@ class SglangReuseACodeTrialCollector:
         check_code_cohort(plan,self.prepared)
         if plan.policy_sha!=sha256_hex(canonical_json(self.values)):
             raise ValueError('SGLANG_CODE_COHORT_POLICY_UNMATCHED')
+        if self.code_authority is not None:
+            self.code_authority.bind_plan(plan,expected=self.expected)
         normal=[]
         for name,(_,phase) in plan.cases.items():
             body=plan.build_body(name)
@@ -221,4 +234,5 @@ class SglangReuseACodeTrialCollector:
             events=deepcopy(self.events),originals_collected=len(self.originals),
             normal_receipts=deepcopy(self.normal_receipts),requests_retried=False,
             live_target_identity=self.target_identity.descriptor() if self.target_identity is not None else None,
+            code_authority=None if self.code_authority is None else self.code_authority.snapshot(),
             producer_authenticated=False,whole_scope_complete=False)

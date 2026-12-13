@@ -1,0 +1,64 @@
+# JSON patch (RFC 6902). Removes the Gateway inputs that only exist on the engine
+# node: asset manifest (model folder), native receipt observer (3 flags), the
+# management-listener feed and heartbeat, and the GPU state file. Each removal is
+# preceded by a test of the exact base value. Removals run from the highest index
+# down so earlier indexes stay valid. Everything else in the list is kept as is.
+# Container 0 is the gateway container (the only one in the base).
+- op: test
+  path: /spec/template/spec/containers/0/name
+  value: gateway
+- op: test
+  path: /spec/template/spec/containers/0/args/7
+  value: --asset-manifest
+- op: test
+  path: /spec/template/spec/containers/0/args/26
+  value: --native-receipt-feed
+- op: test
+  path: /spec/template/spec/containers/0/args/28
+  value: --native-receipt-reader-gid
+- op: test
+  path: /spec/template/spec/containers/0/args/30
+  value: --native-receipt-producer-sha256
+- op: test
+  path: /spec/template/spec/containers/0/args/32
+  value: --observation-feed
+- op: test
+  path: /spec/template/spec/containers/0/args/33
+  value: management_listener=/srv/serving/runtime/management-access/access.jsonl
+- op: test
+  path: /spec/template/spec/containers/0/args/42
+  value: --gpu-state
+- op: test
+  path: /spec/template/spec/containers/0/args/46
+  value: --observation-heartbeat
+- op: test
+  path: /spec/template/spec/containers/0/args/47
+  value: management_listener=/srv/serving/runtime/management-access/heartbeat.json
+- op: remove
+  path: /spec/template/spec/containers/0/args/47
+- op: remove
+  path: /spec/template/spec/containers/0/args/46
+- op: remove
+  path: /spec/template/spec/containers/0/args/43
+- op: remove
+  path: /spec/template/spec/containers/0/args/42
+- op: remove
+  path: /spec/template/spec/containers/0/args/33
+- op: remove
+  path: /spec/template/spec/containers/0/args/32
+- op: remove
+  path: /spec/template/spec/containers/0/args/31
+- op: remove
+  path: /spec/template/spec/containers/0/args/30
+- op: remove
+  path: /spec/template/spec/containers/0/args/29
+- op: remove
+  path: /spec/template/spec/containers/0/args/28
+- op: remove
+  path: /spec/template/spec/containers/0/args/27
+- op: remove
+  path: /spec/template/spec/containers/0/args/26
+- op: remove
+  path: /spec/template/spec/containers/0/args/8
+- op: remove
+  path: /spec/template/spec/containers/0/args/7

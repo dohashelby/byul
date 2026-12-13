@@ -84,3 +84,35 @@ def profiler_bootstrap_contract(receipt):
     from .bootstrap import observer_bootstrap_contract
     validate_profiler_receipt(receipt)
     return observer_bootstrap_contract('profiler_session' if receipt['schema']==SESSION_SCHEMA else 'profiler')
+
+
+def profiler_session_bootstrap_inputs(receipt):
+    """Bind the opt-in named-session bootstrap to its existing consumers.
+
+    The legacy observer is installed by the same session overlay, so this is
+    one pre-engine combined/session install rather than a second observer.
+    Named profile IDs and the strict session consumer are exposed for main's
+    field runner; nothing here executes a control endpoint or imports an engine.
+    """
+    from .profiler_control import normal_profiler_control_contract
+    validate_profiler_receipt(receipt)
+    if receipt['schema']!=SESSION_SCHEMA:
+        raise ValueError('SGLANG_PROFILER_SESSION_NOT_SELECTED')
+    recipe=profiler_bootstrap_contract(receipt)
+    control=normal_profiler_control_contract(receipt)
+    requests={slot:control['request'](slot) for slot in ('start','next-start')}
+    return {'schema':'guard-sglang-profiler-combined-session-bootstrap-inputs/1',
+        'version':receipt['version'],'session':receipt['session'],
+        'bootstrap':recipe,'control_recipe_sha256':sha256_hex(canonical_json({
+            'session':receipt['session'],'preflight_source_sha256':control['preflight_source_sha256'],
+            'normal_order':control['normal_order']})),
+        'install_order':['legacy_profiler_observer','session_identity_overlay'],
+        'named_profiles':{slot:{'profile_id_sha256':sha256_hex(request['body']['profile_id'].encode()),
+            'output_dir_sha256':sha256_hex(request['body']['output_dir'].encode()),
+            'request_sha256':sha256_hex(canonical_json({'method':request['method'],'path':request['path'],
+                'body':request['body']}))} for slot,request in requests.items()},
+        'consumer':'profiler_session_evidence_inputs',
+        'normal_control_order':list(control['normal_order']),
+        'actual_backend_collection_ended_verified':False,
+        'actual_trace_finalization_verified':False,'gpu_resource_release_verified':False,
+        'runtime_qualified':False,'whole_scope_complete':False}

@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { UpdateExecutionPage } from "../src/pages/UpdateExecutionPage";
 import type { UpdateRun } from "../src/api/updateExecution";
@@ -110,6 +111,27 @@ describe("Update 등록 판본 검증 실행", () => {
     await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
     expect(calls.find((call) => call.method === "POST")!.body).toEqual({ mode: "update", policy: REQUEST.policy,
       baseline: REQUEST.environment, candidate: { id: "environment-one", revision: 2 } });
+  });
+
+  it("관제에서 새로 실행한 비교만 정확한 판본과 해시의 보고서로 이어진다", async () => {
+    api();
+    function Result() {
+      const location = useLocation();
+      return <output aria-label="결과 주소">{location.pathname + location.search}</output>;
+    }
+    renderAt("/update/execute", "*", <Routes>
+      <Route path="/update/execute" element={<UpdateExecutionPage />} />
+      <Route path="/update/results" element={<Result />} />
+    </Routes>);
+    await readyForm();
+    fireEvent.click(screen.getByRole("button", { name: /두 판본 비교/ }));
+    fireEvent.change(screen.getByLabelText("후보 환경"), { target: { value: "environment-one" } });
+    fireEvent.click(await readyForm());
+    const start = await screen.findByRole("button", { name: "검증 실행" });
+    await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(start);
+    expect((await screen.findByLabelText("결과 주소")).textContent)
+      .toBe(`/update/results?report=RPT-fixture&revision=2&sha256=${REPORT_REF.sha256}`);
   });
 
   it("정책과 환경 판본이 다르면 원인을 표시하고 준비 점검을 허용하지 않는다", async () => {

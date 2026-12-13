@@ -17,7 +17,7 @@ import time
 from .sglang_reuse_a_case_cohort import _cases,signed_case_permit
 from .sglang_reuse_a_send_wait import canonical_json,sha256_hex,_hash
 
-UPSTREAM_APP_SHA256='a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555'
+UPSTREAM_APP_SHA256='0da6bf37daa5f89c6733d2642ae2137096494982c882e4bce2b0a8f4eaba5b7f'
 
 
 class SglangOwnedPermitRecords:

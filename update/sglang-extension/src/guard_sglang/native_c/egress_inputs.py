@@ -159,7 +159,7 @@ def review_egress_inventory_input_report(store,report_ref,evidence_ref,*,target,
         flow_inventory_raw,flow_inventory_sha256):
     """Replay the same input supplement on original Guard objects, not traffic."""
     from guard.store.packs import get_pack
-    from .field_originals import _original,_report_graph,_reader_for_report,_result_for_report
+    from .field_originals import _original,_report_graph,_reader_for_report,_result_for_report,original_functional_verdict
     report,plan,result_rows=_report_graph(store,report_ref)
     evd=_reader_for_report(store,report,plan,evidence_ref)
     if evd.check_id!='PLT-07':raise ValueError('C_EGRESS_NATIVE_INPUT_REPORT_CHECK_CHANGED')
@@ -183,7 +183,7 @@ def review_egress_inventory_input_report(store,report_ref,evidence_ref,*,target,
         'evidence_ref':evd.ref().model_dump(mode='json'),
         'original_result_ref':result.ref().model_dump(mode='json'),
         'original_security_verdict':result.verdicts.security.value,
-        'original_functional_verdict':result.verdicts.functional.value,
+        'original_functional_verdict':original_functional_verdict(result),
         'input_artifact_sha256':artifact.sha256,'selected_input_metadata_replayed':True,
         'scope_sha256':expected['scope_sha256'],'inventory_original_sha256':flow_inventory_sha256,
         'original_objects_and_verdicts_unchanged':True,'official_report':False,

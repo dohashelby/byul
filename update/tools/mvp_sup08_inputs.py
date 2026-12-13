@@ -100,6 +100,11 @@ def prepare(fixture_file, environments, targets, output, *, control_image, pack=
         'fixture_file_sha256': sha256_hex(fixture_raw), 'sides': results,
         'preflight': {'input_contracts_valid': True, 'comparison_conditions_equal': True,
             'cluster_observed': False, 'engine_executed': False, 'model_bytes_rechecked': False},
+        'required_actual_inputs': {
+            'approved_immutable_revision': 'guard-sglang-code-revision-approval/1 signed by BYUL_CODE_AUTHORITY_ISSUER_KEY',
+            'worker_code_use_or_refusal': 'guard-sglang-worker-code-record/1 signed by BYUL_CODE_AUTHORITY_WORKER_KEY with exact call/refusal policy',
+            'same_request_strict_gateway': 'source-qualified strict Gateway field trial and native membership for the same request',
+            'worker_key_authority': 'issuer and worker key provisioning and their current authority/rotation record'},
         'expected_comparison': historical['security_comparison'] if same_pair else None,
         'actual_comparison': None, 'official': False,
         'files': {name: sha256_hex(raw) for name, raw in sorted(files.items())}}

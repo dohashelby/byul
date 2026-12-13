@@ -58,6 +58,7 @@
   - `campaign_local_run.sh`·`campaign_update.py`는 #327의 `--release-variant`와 #329의 `--pair`·`projection_window`를 함께 살렸다. `test_campaign_pair.py`의 시작 인자 단언에 `"$variant"`를 더했다.
   - `reviewed-source.json`은 702개 항목이 모두 양쪽 검토본 중 하나와 같고, 고정 범위 파일 바이트와도 일치한다. 이 목록(cf78f31e…)에 검토 기록 1건을 더했다.
   - 이어서 main(97d3e5ed)을 한 번 더 병합했다. 새로 들어온 SGLang PR #339·#342·#340과 겹친 파일은 이 PROGRESS.md뿐이었다. 새 코드는 `update/sglang-extension` 아래라 검토 고정 범위 밖이고, 거기서 쓰는 guard 함수(`canonical_json`·`sha256_hex`·`strict_json`·`is_content_digest`·`get_provider` 등)는 #329에서 바뀌지 않았다. 그래서 검토 목록과 검토 기록은 그대로다.
+  - 세 번째로 main(9c1dd3fa: runtime-v3 #332, Runtime v3 화면 #354, SGLang #344·#345·#346·#347·#348·#349·#350·#352·#353)을 병합하고 충돌 4개 파일을 풀었다. `ReportView.tsx`는 main 판을 그대로 썼다. runtime-v3 통합판이 #329의 binary-v3 표시(`isBinaryV3`·`PassReasonBadge`·비교 참고 코드·사유 있는 PASS 집계)를 모두 이미 담고 있다. `contracts/README.md`의 2026-12-09 항목은 #329의 승인 출처와 main의 PASS 사유 문구를 합쳤다. "이 통합판의 Guard는 binary-v2" 문장은 #329 병합 뒤 사실(기본 binary-v3)로 바꿨다. `test_update_and_store.py`에는 main의 봉인 binary-v3 보고서 읽기 시험을 더했다. `reviewed-source.json`은 703개 항목이 모두 양쪽 검토본 중 하나와 같고 파일 바이트와도 맞다. 이 목록(a1571a3e…)에 검토 기록 1건을 더했다.
 - 테스트 결과: 로컬 실행 없음. PR #329 CI로 확인한다.
 - 다음 단계: 없음. REQ-20 등록·실측 결과는 #329 바이트 그대로라 바뀌지 않는다.
 - 막힌 것: 없음.
@@ -845,6 +846,11 @@
 - 소유 SSE와 요청 수명의 LIF-04·03 관측, LIF-05 교체 세대 결합, 공급·기동 정상 증거와 PLT-08 원본 검증을 추가한다.
 - Linux 3.12.3에서 직접 영향을 받는 회귀를 확인한다. 보관된 기동·증거 아카이브의 판독 회귀 12건이 통과했다.
 - 공용 실행 경로는 통합 검토 대상이다. 실험 배포의 설정과 봉인된 원본은 별도 인계 자료에서 대조한다.
+## 2026-11-26 — 고객 Gateway HTTP 본문 상한 배포 검사
+
+- 기존 39번 팩을 보존하면서 배포 근거 REQ-22를 추가한 40번 DRAFT 생성기와 엔진 중립 실행기·판정 조건을 작성했다.
+- 정확 상한·상한+1 및 앞뒤 정상 요청을 Gateway TLS·최종 원장으로 대조한다. Linux 검증과 실제 대상의 최종 측정은 남았다. [실행 절차](docs/GATEWAY_BODY_BOUNDARY.md)
+
 
 ## 2026-11-25 — #305 Linux 회귀 실패 보수
 
@@ -874,7 +880,7 @@
 - 테스트 결과: `tests/test_engine_sensor_pair_inputs.py` 7건을 추가했다. 로컬 실행 금지 규칙에 따라 PR Linux CI 결과로 확인한다(미확인).
 - 다음 단계: AWS TP2 양쪽 기동에서 콜백 세션 하나씩 설치(`guard prepare-engine-callbacks --lab-kernel-checks`), target 발견 → 이 도구 → J02 설정 → `prepare-update` → `guard update` 실측. GPU 사용 순서는 Codex 순차 실측과 맞춘다.
 - 막힌 것: REQ-15 Gateway 입력. REQ-16 정책 값(기업 또는 EXAMPLE 모의 입력). REQ-21 L4 P2P 부재 시 통신기 비활성 UNKNOWN 가능성(`docs/dev-1/tp2-run-plan.md`).
-- AWS 양판본 시도 4회(2026-11-25, `/Users/doha/Desktop/Buyl/byul-claude-engine-sensor-20261125/aws*`): SUP-09 봉인 소스와 이 도구를 썼다. 0.30.0·0.31.0을 `v1-callback`(GPU 1장씩)으로 함께 띄우고 REQ-14·18(CONFIRMED)과 REQ-16(EXAMPLE)을 돌렸다. 매번 정리를 확인했다(stopped·g6.2xlarge 복원). 가동은 약 64분이다.
+- AWS 양판본 시도 4회(2026-11-25, `LOCAL_HOME/Desktop/Buyl/byul-claude-engine-sensor-20261125/aws*`): SUP-09 봉인 소스와 이 도구를 썼다. 0.30.0·0.31.0을 `v1-callback`(GPU 1장씩)으로 함께 띄우고 REQ-14·18(CONFIRMED)과 REQ-16(EXAMPLE)을 돌렸다. 매번 정리를 확인했다(stopped·g6.2xlarge 복원). 가동은 약 64분이다.
   1. `update_readiness`가 `executor.keys()`를 부르는데 `EngineSensorExecutor`에 이 메서드가 없었다. 그래서 엔진 센서 점검이 입력과 무관하게 준비 실패로 실행 범위에서 빠졌다. → `keys()`를 더하고 회귀 시험을 추가했다. 이 PR이다.
   2. 수정 뒤 세 점검이 처음으로 실행됐다. 기준은 정상 요청 200·위반 없음이었다. REQ-18은 `full_scope=true`까지 찼다. 그러나 콜백 페이지 읽기가 `CALLBACK_CHECKPOINT_UNAVAILABLE`(잘림)이었다. 기본 준비 자산의 옛 `Sink`는 체크포인트를 쓰지 않는데, 현재 페이지 읽기기는 `capture_id`가 있으면 체크포인트를 요구한다. 그 결과 기준이 ABORTED가 됐고, 후보는 `BASELINE_EXECUTION_FAILED`로 실행되지 않았다.
   3. `worker_shards` 모드는 기동 뒤 기록을 봉인해 같은 진단이 났다. `scoped_runner_consumption` 모드에서는 일부 프로세스(pid 1 포함)의 체크포인트 미응답과 `CALLBACK_CAPTURE_NOT_FINALIZED`가 남았다.

@@ -1855,6 +1855,26 @@
       "manifest_sha256": "7f826032583391a8fbf47b509ba6b23af4b231b46686ade653cb85c461f9cfc2",
       "reviewed_by": "Claude / VE-NURI 8번째 개정(SGLang 이미지·기동 승인)과 approved_launch 승인 기동 목록 / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-13T09:11:49+00:00"
+    },
+    {
+      "manifest_sha256": "63ebfd1c7cff751ece2653f5e1f807746a10bd58dc87c0a0db539485544e8432",
+      "reviewed_by": "B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-11-26T15:04:23Z"
+    },
+    {
+      "manifest_sha256": "e8a76e14c8b23611ab2d8c6acd492598845aa89704efe90a2021ce69bdf483b7",
+      "reviewed_by": "Codex / 512081ac + e2b0bc99 REQ-22 merge inventory review / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T01:25:25+09:00"
+    },
+    {
+      "manifest_sha256": "a1571a3e249c40cf2ad3b5fa3f893d55656159eab5cca2f138ea23b1f9a42501",
+      "reviewed_by": "Claude / #329·main(9c1dd3fa) 병합 해시 합침(양쪽 검토본 항목만) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T15:31:15+00:00"
+    },
+    {
+      "manifest_sha256": "6ac1d58f83f02a159d1112c4ba644e84dfb419bd41094c90629b5724770c6483",
+      "reviewed_by": "Claude / #351·#329(a8abca9a) 병합 해시 합침(양쪽 검토본 항목만) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T15:34:35+00:00"
     }
   ]
 }

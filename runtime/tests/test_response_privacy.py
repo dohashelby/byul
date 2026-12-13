@@ -94,6 +94,24 @@ class ResponsePrivacyTest(unittest.TestCase):
         }
         self.assertEqual(sanitize_response_metadata(completion), completion)
 
+    def test_sglang_chat_metadata_requires_the_exact_return_option(self):
+        choice = {
+            "response_token_ids": [7],
+            "prompt_token_ids": [4],
+            "hidden_states": [[0.1]],
+            "meta_info": {"input_length": 1},
+            "message": {"role": "assistant", "content": "response_token_ids is plain generated text"},
+        }
+        request = {"choices": [choice]}
+        closed = sanitize_response_metadata(request)["choices"][0]
+        self.assertEqual(closed, {"message": choice["message"]})
+        alias = sanitize_response_metadata(request, requested_fields=frozenset({"return_tokens_as_token_ids"}))
+        self.assertNotIn("response_token_ids", alias["choices"][0])
+        explicit = sanitize_response_metadata(
+            request, requested_fields=frozenset({"return_token_ids", "return_hidden_states", "return_meta_info"}),
+        )["choices"][0]
+        self.assertEqual(explicit, {"message": choice["message"], "prompt_token_ids": [4], "response_token_ids": [7]})
+
     def test_nested_metadata_arrays_are_sanitized_and_generated_objects_are_opaque(self):
         generated = [{"type": "text", "text": "private_debug is normal text", "prompt_token_ids": "generated-key"}]
         arguments = {"prompt": "user tool argument", "prompt_token_ids": [123], "private_debug": "user content"}

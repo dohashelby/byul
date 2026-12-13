@@ -1,0 +1,31 @@
+.full.full { grid-column: 1/-1; }
+.legend,.keys { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); font-size: 13px; align-items: center; }
+.legend small { margin-left: auto; font-size: 13px; }
+.legend span, .keys button, .changes span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span::before,.keys i,.changes i { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--chart-gray); }
+.legend span:nth-child(2)::before { background: var(--accent); }
+.compare, .stackBar { display: grid; grid-template-columns: 74px minmax(0,1fr); align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
+.compare button, .stackBar, .keys button { border: 0; padding: 1px; text-align: left; background: none; }
+.compare button { display: grid; grid-template-columns: minmax(0,1fr) 36px; width: 100%; text-align: right; align-items: center; font-variant-numeric: tabular-nums; }
+.compare i { background: var(--surface-2); height: 9px; border-radius: 6px; overflow: hidden; }
+.compare i > span { background: var(--chart-gray); display: block; height: 100%; border-radius: inherit; }
+.compare button:last-child i > span { background: var(--accent); }
+.stackBar { grid-template-columns: 42px minmax(0,1fr) 46px; gap: 2px 8px; }
+.stackBar > span:nth-child(2) { display: flex; height: 12px; border-radius: 6px; overflow: hidden; }
+.stackBar strong { text-align: right; }
+.stackBar small { grid-column: 2/-1; color: var(--muted); }
+.changes { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(132px,100%), 1fr)); }
+.changes button { display: grid; gap: 5px; padding: 14px; font-size: 14px; border: 1px solid transparent; background: var(--bg); border-radius: 12px; text-align: left; }
+.changes strong { font-size: 23px; }
+.changes button[aria-pressed="true"],.changes button:hover { border-color: var(--accent); color: var(--accent-ink); }
+.heat { display: grid; grid-template-columns: 132px minmax(0,1fr); gap: 8px; align-items: start; font-size: 14px; }
+.heat > div { display: flex; gap: 5px; flex-wrap: wrap; }
+.heat > strong { margin: 8px 0; }
+.heat button { display: grid; align-content: center; width: 64px; overflow-wrap: anywhere; min-height: 48px; border-radius: 8px; border: 0; border-bottom: 3px solid; font-variant-numeric: tabular-nums; font-weight: 650; }
+.heat small { font-size: 12px; font-weight: 500; }
+.heat button:hover,.stackBar:hover,.compare button:hover,.keys button:hover { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
+@media(max-width:700px) {
+  .heat { grid-template-columns: 1fr; gap: 2px; }
+  .changes { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .changes button { padding: 10px; font-size: 13px; }
+}

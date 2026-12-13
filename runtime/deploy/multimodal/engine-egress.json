@@ -1,0 +1,9 @@
+{
+  "apiVersion": "cilium.io/v2",
+  "kind": "CiliumNetworkPolicy",
+  "metadata": {"name": "multimodal-engine-egress-deny", "namespace": "serving-lab"},
+  "spec": {
+    "endpointSelector": {"matchLabels": {"app": "serving-engine", "byul.io/multimodal": "true"}},
+    "egressDeny": [{"toEntities": ["all"]}]
+  }
+}

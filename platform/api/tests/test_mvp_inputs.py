@@ -45,6 +45,10 @@ def policy():
     return doc
 
 
+def _draft_body(document):
+    return {key: value for key, value in document.items() if key != "approval"}
+
+
 def answer(values=None, *, decision="change", numbers=None):
     return {"decision": decision, "values": values or {}, "numbers": numbers or {}, "basis": "합성 시험 정책", "note": None}
 
@@ -54,7 +58,7 @@ def test_missing_pack_preserves_draft_but_cannot_claim_readiness(store_client, t
     state.settings = replace(state.settings, update_dir=tmp_path / 'missing-update')
     doc = policy()
     doc["framework_values"]["requirements"]["1.4"] = answer({"allowed_devices": [], "require_non_root": False})
-    res = store_client.post("/api/policies", json=doc)
+    res = store_client.post("/api/policies", json=_draft_body(doc))
     assert res.status_code == 201, res.text
     saved = res.json()["saved"]["document"]
     assert saved["verification"]["pack"] == MVP_PACK
@@ -69,11 +73,11 @@ def test_missing_pack_preserves_draft_but_cannot_claim_readiness(store_client, t
 def test_backend_rejects_new_pack_override_and_keeps_legacy_revisions(store_client, revision):
     doc = policy()
     doc["verification"]["pack"]["revision"] = revision
-    assert store_client.post("/api/policies", json=doc).status_code == 422
+    assert store_client.post("/api/policies", json=_draft_body(doc)).status_code == 422
     state = store_client.app.state.byul
     state.policies.append(doc["policy_id"], 1, doc, status="DRAFT", label="1")
     before = store_client.get("/api/policies/mvp-policy/revisions/1").json()
-    res = store_client.post("/api/policies", json=doc)
+    res = store_client.post("/api/policies", json=_draft_body(doc))
     assert res.status_code == 201
     assert res.json()["saved"]["document"]["verification"]["pack"]["revision"] == revision
     assert store_client.get("/api/policies/mvp-policy/revisions/1").json() == before
@@ -102,7 +106,7 @@ def test_mapped_values_survive_save_reload_and_guard_conversion(prepared_client)
         "3.1": answer(numbers={"max_input_tokens": {"value": 4096, "unit": "token", "scope": "요청별", "condition": None, "status": "confirmed"}}),
         "3.2": answer({"approved_code_revisions": ["approved-fixture"]}),
     }
-    response = prepared_client.post("/api/policies", json=doc)
+    response = prepared_client.post("/api/policies", json=_draft_body(doc))
     assert response.status_code == 201, response.text
     saved = response.json()["saved"]["document"]
     assert saved["verification"]["values"]["PLT-01"] == {"allowed_devices": [], "require_non_root": False}
@@ -120,7 +124,7 @@ def test_mapped_values_survive_save_reload_and_guard_conversion(prepared_client)
     assert converted.values == saved["verification"]["values"]
     # 저장 시 생성된 연결값은 이후 카드 편집을 따라 갱신된다.
     saved["framework_values"]["requirements"]["3.1"]["numbers"]["max_input_tokens"]["value"] = 2048
-    edited = prepared_client.post("/api/policies", json=saved)
+    edited = prepared_client.post("/api/policies", json=_draft_body(saved))
     assert edited.status_code == 201, edited.text
     assert edited.json()["saved"]["document"]["verification"]["values"]["REQ-09"]["max_input_tokens"] == 2048
 
@@ -136,7 +140,7 @@ def test_unknown_is_not_false_and_wrong_types_are_rejected(prepared_client, bad)
         assert any("미확인" in g["message"] for g in preview["gaps"])
     else:
         assert preview["errors"]
-        assert prepared_client.post("/api/policies", json=doc).status_code == 422
+        assert prepared_client.post("/api/policies", json=_draft_body(doc)).status_code == 422
 
 
 def test_manual_json_conflict_is_not_overwritten(prepared_client):
@@ -146,7 +150,7 @@ def test_manual_json_conflict_is_not_overwritten(prepared_client):
     preview = prepared_client.post("/api/inputs/policy-preview", json={"document": doc}).json()
     assert preview["errors"]
     assert preview["document"]["verification"]["values"]["PLT-01"]["allowed_devices"] == ["/dev/gpu"]
-    assert prepared_client.post("/api/policies", json=doc).status_code == 422
+    assert prepared_client.post("/api/policies", json=_draft_body(doc)).status_code == 422
 
 
 def test_json_boolean_is_not_silently_replaced_with_an_equal_integer(prepared_client):
@@ -162,8 +166,8 @@ def test_json_boolean_is_not_silently_replaced_with_an_equal_integer(prepared_cl
 def test_keep_materializes_approved_values_and_pending_stays_pending(prepared_client):
     doc = policy()
     doc["framework_values"]["requirements"]["1.4"] = answer({"allowed_devices": ["/dev/gpu"]})
-    assert prepared_client.post("/api/policies", json=doc).status_code == 201
-    approved = prepared_client.post("/api/policies/mvp-policy/confirm", json={"revision": 1, "approved_by": "fixture-user"})
+    assert prepared_client.post("/api/policies", json=_draft_body(doc)).status_code == 201
+    approved = prepared_client.post("/api/policies/mvp-policy/confirm", json={"revision": 1, "allow_unverified_update": True})
     assert approved.status_code == 201
     doc["framework_values"]["requirements"]["1.4"] = answer({"allowed_devices": []}, decision="keep")
     doc["framework_values"]["requirements"]["5.6"] = answer({"cache_timing_max_auc_percent": 90}, decision="needs_confirmation")
@@ -199,7 +203,7 @@ def test_pack_is_assigned_by_backend_without_client_catalog(store_client):
     assert {"key": "reused_field_endpoints", "type": "dict", "required": True} in catalog["parameters"]["REQ-08"]
     doc = policy()
     doc["verification"]["pack"] = {"id": "", "revision": 0}
-    response = store_client.post("/api/policies", json=doc)
+    response = store_client.post("/api/policies", json=_draft_body(doc))
     assert response.status_code == 201, response.text
     assert response.json()["saved"]["document"]["verification"]["pack"] == catalog["pack"] == MVP_PACK
 
@@ -234,4 +238,4 @@ def test_environment_contradiction_and_snapshot_mismatch(store_client):
     saved = store_client.post("/api/environments", json=env).json()["saved"]
     doc = policy()
     doc["environment_ref"] = {"id": env["environment_id"], "revision": 1, "sha256": "f" * 64}
-    assert store_client.post("/api/policies", json=doc).status_code == 422
+    assert store_client.post("/api/policies", json=_draft_body(doc)).status_code == 422

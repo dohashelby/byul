@@ -53,13 +53,17 @@ def read(state,key,nonce):
         dependencies=SimpleNamespace(authorize_read=state.authorize_read,status=lambda:{'EXAMPLE':True}),
         request_header=lambda name:header.get(name),_send_json=lambda status,body:sent.append(status),
         _known_path=lambda:True,_send_read_refusal=lambda status,code,msg:sent.append(status))
+    # Exercise the same management helpers as the current HTTP handler.
+    handler._authorize_get=Handler._authorize_get.__get__(handler)
+    handler._send_management=Handler._send_management.__get__(handler)
     Handler.do_GET(handler);return sent
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 def test_real_gate_returns_principal_and_loaded_config_are_observed_without_modifying_Runtime(version,tmp_path):
     state,monitor,events,scope=setup(tmp_path,version)
-    functions=[RequestFlow._auth_rejection,RequestFlow._authenticate_request,auth.AuthState.authorize_read,Handler.do_GET]
+    functions=[RequestFlow._auth_rejection,RequestFlow._authenticate_request,auth.AuthState.authorize_read,
+               auth.AuthState._authorize_api_role,Handler.do_GET,Handler._authorize_get]
     before=[(fn,fn.__code__) for fn in functions]
     assert monitor.start()['state']=='INSTALLED'
     try:
@@ -83,6 +87,17 @@ def test_real_gate_returns_principal_and_loaded_config_are_observed_without_modi
     for value in [KEY,VIEW,BAD,auth.token_digest(KEY),auth.token_digest(VIEW),'inference-subject','viewer-subject']:
         assert value.encode() not in blob
     assert sys.monitoring.get_tool(monitor.tool) is None
+
+
+def test_shared_api_role_helper_alone_is_not_an_observed_read(tmp_path):
+    state, monitor, events, _ = setup(tmp_path)
+    assert monitor.start()['state'] == 'INSTALLED'
+    try:
+        assert state._authorize_api_role(None, auth.READ_API_ROUTE)[0] == 401
+    finally:
+        summary = monitor.stop()
+    assert summary['unbound_calls'] == 1 and summary['calls'] == 0
+    assert not any(name == 'GATEWAY_AUTH_DECISION' for name, _ in events)
 
 
 def test_tool_ownership_and_changed_scope_do_not_replace_or_steal_other_observers(tmp_path):

@@ -1,0 +1,1 @@
+{"process_exec":{"process":{"pid":100,"tid":101,"binary":"/usr/bin/python3","pod":{"namespace":"serving","name":"engine-1"}}},"node_name":"worker-1","time":"2026-12-02T08:00:11Z"}

@@ -1,0 +1,24 @@
+[Unit]
+Description=BYUL customer Tetragon policy state
+Wants=byul-customer-stream.service byul-customer-identities.service
+After=byul-customer-stream.service byul-customer-identities.service
+
+[Service]
+Type=simple
+WorkingDirectory={working_directory}
+Environment=PYTHONPATH={working_directory}/src
+Environment=KUBECONFIG={kubeconfig}
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+RuntimeDirectory=byul-customer-tetragon-status
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/bin/install -d -m 2750 -g {reader_gid} {snapshot_directory}
+ExecStartPre=/usr/bin/rm -f -- {snapshot}
+ExecStart={command}
+ExecStopPost=/usr/bin/rm -f -- {snapshot}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

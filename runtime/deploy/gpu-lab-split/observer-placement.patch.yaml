@@ -1,0 +1,11 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: serving-observer
+spec:
+  template:
+    spec:
+      nodeSelector:
+        byul.io/role: control
+      tolerations:
+        - {key: byul.io/role, operator: Equal, value: control, effect: NoSchedule}

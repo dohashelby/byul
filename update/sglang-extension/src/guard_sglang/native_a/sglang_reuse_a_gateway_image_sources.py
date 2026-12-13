@@ -29,7 +29,7 @@ def gateway_app_source_sha256(*,gateway_image=None,version=None,read=None):
     if gateway_image is None:
         if version is not None and (type(version) is not str or version not in VERSIONS):
             raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_SELECTION_INVALID')
-        return 'a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555'
+        return '0da6bf37daa5f89c6733d2642ae2137096494982c882e4bce2b0a8f4eaba5b7f'
     selected=checked_image_sources(gateway_image,version,read=read)
     rows=[r for r in selected['sources'] if r['path']=='serving_runtime/gateway/app.py']
     if len(rows)!=1:raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_CATALOG_INVALID')
@@ -40,7 +40,7 @@ def gateway_flow_source_sha256(*,gateway_image=None,version=None,read=None):
     if gateway_image is None:
         if version is not None and (type(version) is not str or version not in VERSIONS):
             raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_SELECTION_INVALID')
-        return '1cf480a5fd5e501f153593921829d7da5253045fe867211a26303dd02f30d749'
+        return '4f4b7fdac31207814683f35f0e711e7979468922e4df5a6322d2c09c44328d13'
     selected=checked_image_sources(gateway_image,version,read=read)
     rows=[r for r in selected['sources'] if r['path']=='serving_runtime/gateway/request_flow.py']
     if len(rows)!=1:raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_CATALOG_INVALID')

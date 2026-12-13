@@ -24,7 +24,7 @@ import time
 from typing import Any, Callable
 
 SCHEMA = "runtime-engine-receipts/1.0"
-PATTERN = re.compile(rb"(?:\b(?:chatcmpl|cmpl)-|\brid=['\"]?|\"rid\":\s*\")([0-9a-f]{32})(?![0-9a-f])")
+PATTERN = re.compile(rb"(?:\b(?:chatcmpl|cmpl|byul-cb)-|\brid=['\"]?|\"rid\":\s*\")([0-9a-f]{32})(?![0-9a-f])")
 STAMP = re.compile(rb"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})) ")
 NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
 SELECTOR = re.compile(r"[A-Za-z0-9./_-]+=[A-Za-z0-9._-]+(,[A-Za-z0-9./_-]+=[A-Za-z0-9._-]+)*")

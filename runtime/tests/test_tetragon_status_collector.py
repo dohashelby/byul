@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -99,6 +100,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_queries_real_node_scope_and_never_changes_policy(self):
         calls = []
+        policy_state = "TP_STATE_ENABLED"
 
         def run(command):
             calls.append(command)
@@ -106,6 +108,10 @@ class CollectorTests(unittest.TestCase):
             def result(value):
                 return SimpleNamespace(returncode=0, stdout=json.dumps(value) if isinstance(value, dict) else value)
 
+            if "nodes" in command:
+                return result({"items": [{"metadata": {"name": "node"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]})
+            if "pods" in command and "app=serving-engine" in command:
+                return result({"items": [{"metadata": {"name": "engine"}, "spec": {"nodeName": "node"}, "status": {"phase": "Running"}}]})
             if "pods" in command:
                 return result(
                     {
@@ -130,7 +136,7 @@ class CollectorTests(unittest.TestCase):
                                 "name": "trial",
                                 "namespace": "test",
                                 "id": "7",
-                                "state": "TP_STATE_ENABLED",
+                                "state": policy_state,
                                 "mode": "TP_MODE_MONITOR_ONLY",
                             }
                         ]
@@ -144,7 +150,8 @@ class CollectorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "state.json"
-            collector = StatusCollector("kind-test", output, Path(directory) / "evidence", runner=run)
+            collector = StatusCollector("kind-test", output, Path(directory) / "evidence", runner=run,
+                                        engine_namespace="test", required_policies=["trial"])
             pending = collector.collect()
             self.assertEqual(pending["state"], "error")
             self.assertFalse(any("list" in command for command in calls))
@@ -154,6 +161,17 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(snapshot["policies"][0]["mode"], "monitor_only")
             self.assertEqual(snapshot["capabilities"][0]["kernel"], "node-kernel")
             self.assertTrue(read_tetragon_state(output, context="kind-test")["fresh"])
+            expires = datetime.fromisoformat(snapshot["generated_at"]) + timedelta(seconds=21)
+            stale = read_tetragon_state(output, context="kind-test", now=expires)
+            self.assertEqual(stale["state"], "stale")
+            self.assertFalse(stale["fresh"])
+            output.unlink()
+            missing = read_tetragon_state(output, context="kind-test")
+            self.assertEqual(missing["state"], "not_configured")
+            self.assertFalse(missing["fresh"])
+            policy_state = "TP_STATE_DISABLED"
+            self.assertEqual(collector.collect()["state"], "error")
+            self.assertFalse(read_tetragon_state(output, context="kind-test")["fresh"])
         self.assertTrue(all(command[:3] == ["kubectl", "--context", "kind-test"] for command in calls))
         self.assertFalse(any(any(x in command for x in ("apply", "delete", "set-mode")) for command in calls))
 

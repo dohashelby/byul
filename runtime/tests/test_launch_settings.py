@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from serving_runtime.target.launch_settings import observe, comparison_rows
+from serving_runtime.target.launch_settings import REVIEWED_IMAGES, observe, comparison_rows
 from serving_runtime.target.target import summarize_pods
 from serving_runtime.policy.revalidation import RevalidationRequests, evaluate_config_drift
 from serving_runtime.gateway.app import GatewayApp
@@ -18,15 +18,17 @@ def pod(args=None, command=None):
         "spec": {"containers": [{"name": "engine", "command": command or ["vllm", "serve"], "args": args or []}]},
         "status": {
             "phase": "Running",
-            "containerStatuses": [{"name": "engine", "containerID": "container", "state": {"running": {}}}],
+            "containerStatuses": [{"name": "engine", "containerID": "container", "imageID": REVIEWED_IMAGES["vllm"], "state": {"running": {}}}],
         },
     }
 
 
 def collected(args=None, engine="vllm"):
+    raw = pod(args)
+    raw["status"]["containerStatuses"][0]["imageID"] = REVIEWED_IMAGES[engine]
     return {
         "state": "ok",
-        "last_value": summarize_pods({"items": [pod(args)]}, "engine", engine),
+        "last_value": summarize_pods({"items": [raw]}, "engine", engine),
         "data_origin": "kubernetes_api",
         "last_success_at": "2026-11-12T00:00:00Z",
     }

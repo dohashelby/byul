@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.sync import sync, RESOURCES
-from serving_runtime.enforcement.tetragon import render_monitor_manifests
+from serving_runtime.enforcement.tetragon import render_observation_manifests
 from tests.test_operations_agent import intent_document, operation
 from serving_runtime.operations.agent import Agent, Config, Rejected
 
@@ -102,7 +102,7 @@ class SyncTests(unittest.TestCase):
         )
 
     def manifests(self):
-        return list(render_monitor_manifests(self.intent).values())
+        return list(render_observation_manifests(self.intent).values())
 
     def test_render_create_replace_unchanged_extra(self):
         desired = self.manifests()
@@ -127,6 +127,58 @@ class SyncTests(unittest.TestCase):
         self.gateway.assert_called_once_with(False)
         self.assertEqual([s["stage"] for s in result["steps"]], ["validation", "render", "dry-run", "apply", "verify"])
 
+    def test_verifies_after_delayed_load_and_keeps_each_daemon_observation(self):
+        elapsed = [0]
+        ticks = 0
+
+        def daemons(names, deadline):
+            nonlocal ticks
+            ticks += 1
+            self.assertEqual(deadline, 180)
+            second_mode = "monitor" if ticks > 11 else None
+            def row(pod, mode):
+                return {"pod": pod, "pod_uid": pod, "daemon_created_at": "created",
+                        "observed_at": str(ticks), "state": "enabled" if mode else "pending", "mode": mode}
+            return {name: (second_mode, [row("first", "monitor"), row("second", second_mode)]) for name in names}
+
+        with patch("serving_runtime.enforcement.sync.time.monotonic", side_effect=lambda: elapsed[0]), patch(
+            "serving_runtime.enforcement.sync.time.sleep",
+            side_effect=lambda duration: elapsed.__setitem__(0, elapsed[0] + duration),
+        ):
+            report = self.sync(execute=True, read_daemons=daemons, include_daemon_evidence=True)
+        self.assertEqual(report["state"], "succeeded")
+        self.assertEqual(ticks, 12)
+        evidence = report["policies"][0]["daemon_observations"]
+        self.assertEqual([item["load_first_observed_at"] for item in evidence], ["1", "12"])
+        self.assertEqual([item["mode_first_confirmed_at"] for item in evidence], ["1", "12"])
+        self.assertEqual(len(self.cluster.mutations), len(self.manifests()))
+
+    def test_retries_unchanged_pending_policy_before_any_mutation(self):
+        policy = self.manifests()[0]
+        self.cluster.put("tetragon", policy)
+        self.cluster.modes[policy["metadata"]["name"]] = None
+        ticks = 0
+
+        def daemons(names, deadline):
+            nonlocal ticks
+            ticks += 1
+            if ticks <= 2:
+                self.assertFalse(self.cluster.mutations)
+            mode = "monitor" if ticks > 1 else None
+            return {name: (mode, [{"pod": "agent", "pod_uid": "agent", "observed_at": str(ticks),
+                                    "state": "enabled" if mode else "pending", "mode": mode}]) for name in names}
+
+        with patch("serving_runtime.enforcement.sync.time.sleep"):
+            preflight = self.sync(execute=False, read_daemons=daemons, include_daemon_evidence=True)
+            self.assertEqual(preflight["state"], "checked")
+            self.assertEqual(preflight["policies"][0]["daemon_observations"][0]["load_first_observed_at"], "2")
+            self.assertFalse(self.cluster.mutations)
+            ticks = 0
+            report = self.sync(execute=True, read_daemons=daemons, include_daemon_evidence=True)
+        self.assertEqual(report["state"], "succeeded")
+        self.assertEqual(report["policies"][0]["action"], "unchanged")
+        self.assertEqual(report["policies"][0]["daemon_observations"][0]["load_first_observed_at"], "2")
+
     def test_dry_run_never_mutates_even_with_cilium_opt_in(self):
         result = self.sync(components=["tetragon", "cilium"], cilium_apply=True)
         self.assertEqual((result["state"], result["code"]), ("checked", "DRY_RUN"))
@@ -135,14 +187,13 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(any("--server-side=true" in c and "--dry-run=server" in c for c in self.cluster.commands))
         self.gateway.assert_not_called()
 
-    def test_enforce_replacement_rejected_unchanged_preserved(self):
+    def test_enforce_is_rejected_even_if_spec_is_unchanged(self):
         for obj in self.manifests():
             self.cluster.put("tetragon", obj)
         name = self.manifests()[0]["metadata"]["name"]
         self.cluster.modes[name] = "enforce"
         result = self.sync(execute=True)
-        self.assertEqual(result["state"], "succeeded")
-        self.assertEqual(result["policies"][0]["mode"], "enforce")
+        self.assertEqual(result["code"], "SAFETY_REJECTED")
         self.cluster.live["tetragon"][name]["spec"]["podSelector"] = {}
         self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
         self.assertFalse(self.cluster.mutations)
@@ -290,9 +341,10 @@ class AgentSyncTests(unittest.TestCase):
     def test_agent_runs_shared_dry_run(self):
         cluster = Cluster()
         self.agent.run, self.agent.sync_mode = cluster.run, cluster.mode
+        self.agent.sync_modes = lambda names, deadline: {name: (cluster.mode(name), []) for name in names}
         result = self.agent.process(self.op)
         self.assertEqual((result["state"], result["code"]), ("checked", "DRY_RUN"), result)
-        self.assertEqual(len(result["policies"]), len(render_monitor_manifests(self.intent)))
+        self.assertEqual(len(result["policies"]), len(render_observation_manifests(self.intent)))
         self.assertFalse(cluster.mutations)
         self.agent.client.request.assert_called_once()
 
@@ -302,13 +354,14 @@ class AgentSyncTests(unittest.TestCase):
         self.agent.config = replace(self.agent.config, execute=True)
         cluster = Cluster()
         self.agent.run, self.agent.sync_mode = cluster.run, cluster.mode
+        self.agent.sync_modes = lambda names, deadline: {name: (cluster.mode(name), []) for name in names}
         self.agent.sync_gateway = Mock()
         result = self.agent.process(self.op)
         self.assertEqual((result["state"], result["code"]), ("succeeded", "OK"), result)
         self.assertFalse(result["dry_run"])
         reports = [c.args[1] for c in self.agent.client.request.call_args_list]
         self.assertEqual([r["state"] for r in reports], ["running", "succeeded"])
-        self.assertEqual(len(cluster.mutations), len(render_monitor_manifests(self.intent)))
+        self.assertEqual(len(cluster.mutations), len(render_observation_manifests(self.intent)))
         self.assertNotIn("private", json.dumps(result))
 
     def test_self_approval_disallowed_even_in_lab(self):
@@ -364,6 +417,35 @@ class SyncEntryTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(output.getvalue())["code"], "DRY_RUN")
             self.assertFalse(cluster.mutations)
+
+    def test_cli_reports_dry_run_safety_prerequisites(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from tempfile import TemporaryDirectory
+
+        from serving_runtime.cli import main
+
+        err = StringIO()
+        with (
+            TemporaryDirectory() as temporary,
+            patch("serving_runtime.operations.agent.Agent.current",
+                  return_value=({"bundle_id": "current"}, parse_intent(intent_document()))),
+            patch("serving_runtime.operations.agent.Agent.verified_bundle",
+                  return_value=Mock(bundle_id="current", sha256="a" * 64)),
+            patch("serving_runtime.operations.agent.Agent.check_target"),
+            patch("serving_runtime.enforcement.sync_cli.sync", return_value={
+                "state": "failed", "code": "SAFETY_REJECTED", "dry_run": True,
+                "steps": [{"stage": "dry-run", "state": "failed"}],
+            }),
+            redirect_stderr(err),
+            redirect_stdout(StringIO()),
+        ):
+            result = main(["enforce", "sync", "--existing", "current", "--bundle-root", temporary,
+                           "--context", "test", "--namespace", "serving-lab",
+                           "--lock-file", temporary + "/lock"])
+        self.assertEqual(result, 1)
+        self.assertIn("Tetragon", err.getvalue())
+        self.assertIn("enforce render", err.getvalue())
 
     def test_live_mode_requires_all_nodes_enabled_and_same_mode(self):
         agent = Agent(Mock(), Config("server", "/unused", "test", "test"))
@@ -439,6 +521,13 @@ class RestoreSafetyTests(unittest.TestCase):
     def test_live_monitor_with_enforce_reload_spec_is_rejected(self):
         obj = self.manifests()[-1]
         obj["spec"]["options"] = [{"name": "policy-mode", "value": "enforce"}]
+        self.cluster.put("tetragon", obj)
+        self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
+        self.assertFalse(self.cluster.mutations)
+
+    def test_latent_enforcement_is_not_a_product_rollback_target(self):
+        obj = self.manifests()[0]
+        obj["spec"]["kprobes"][0]["selectors"][0]["matchActions"].append({"action": "Sigkill"})
         self.cluster.put("tetragon", obj)
         self.assertEqual(self.sync(execute=True)["code"], "SAFETY_REJECTED")
         self.assertFalse(self.cluster.mutations)

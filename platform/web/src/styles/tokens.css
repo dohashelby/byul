@@ -1,86 +1,94 @@
-/* 색·간격 토큰. serving-runtime 대시보드(static/app.css, ea3a78c)의 디자인을 그대로 따른다.
-   보라 강조색 하나 + 회색 단계. 빨강·주황(amber)은 오류·경고에만 쓴다.
-   밝은 테마가 기본이고, OS 설정이 어두우면 어두운 테마. 사용자가 고르면 html[data-theme]가 이긴다. */
-
+/* BYUL의 화면·상태·차트 색상 */
 :root {
-  --bg: #f6f6f8;
-  --surface: #ffffff;
-  --surface-2: #f2f2f5;
-  --border: #e3e3e9;
-  --grid: #ececf1;
-  --text: #17181d;
-  --text-2: #3c3e48;
-  --muted: #6c6f7b;
-  --accent: #5b4fd6;
-  --accent-2: #8f86e6;
-  --accent-3: #c3bdf2;
-  --accent-soft: rgba(91, 79, 214, 0.1);
-  --accent-ink: #4a3fc0;
-  --chart-gray: #a3a6b1;
-  --chart-gray-2: #d3d5dc;
-  --error: #cf3b34;
-  --required: #1f6feb;
-  --error-soft: #fbeceb;
-  --warn: #a8661a;
-  --warn-soft: #f9f0e3;
-  --radius: 6px;
-  --backdrop: rgba(8, 9, 14, 0.4);
+  --bg: #f6f8fa;
+  --surface: #fff;
+  --surface-2: #eff3f7;
+  --border: #dce3ea;
+  --grid: #e7ecf2;
+  --text: #132039;
+  --text-2: #3d4b61;
+  --muted: #55667c;
+  --accent: #295fd7;
+  --accent-2: #27b5bb;
+  --accent-3: #9983eb;
+  --accent-soft: #eaf0ff;
+  --accent-ink: #3055d3;
+  --primary: #2256cb;
+  --primary-hover: #1844ad;
+  --chart-gray: #8498b8;
+  --chart-gray-2: #c3cfdf;
+  --error: #b92640;
+  --required: #3159e2;
+  --error-soft: #ffedf0;
+  --warn: #865000;
+  --warn-soft: #fff3dc;
+  --success: #087359;
+  --radius: 8px;
+  --shadow: 0 1px 2px #112a4a06;
+  --backdrop: rgb(14 25 45 / 35%);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0b0c12;
-    --surface: #111219;
-    --surface-2: #171923;
-    --border: #232633;
-    --grid: #1c1f2a;
-    --text: #e7e8ee;
-    --text-2: #c2c4ce;
-    --muted: #8a8d9b;
-    --accent: #7c70f2;
-    --accent-2: #5a50b8;
-    --accent-3: #3d3780;
-    --accent-soft: rgba(124, 112, 242, 0.16);
-    --accent-ink: #a69ef8;
-    --chart-gray: #5c5f6c;
-    --chart-gray-2: #3a3d48;
-    --error: #ec6a60;
-    --required: #58a6ff;
-    --error-soft: rgba(236, 106, 96, 0.14);
-    --warn: #d9a050;
-    --warn-soft: rgba(217, 160, 80, 0.14);
+    --bg: #0b1018;
+    --surface: #111923;
+    --surface-2: #1b2c40;
+    --border: #293b51;
+    --grid: #213249;
+    --text: #f3f7ff;
+    --text-2: #d1ddf0;
+    --muted: #a9bcd0;
+    --accent: #8bb3f3;
+    --accent-2: #68ced8;
+    --accent-3: #9384dc;
+    --accent-soft: #1d3556;
+    --accent-ink: #a3c2ff;
+    --chart-gray: #8496b9;
+    --chart-gray-2: #506686;
+    --error: #ff9094;
+    --error-soft: #432735;
+    --warn: #ffbf6b;
+    --warn-soft: #413127;
+    --success: #59dbb8;
+    --required: #91b3ff;
+    --primary: #305dcc;
+    --primary-hover: #264fb9;
+    --shadow: 0 1px 3px #06091326;
     color-scheme: dark;
   }
 }
-
 :root[data-theme="dark"] {
-  --bg: #0b0c12;
-  --surface: #111219;
-  --surface-2: #171923;
-  --border: #232633;
-  --grid: #1c1f2a;
-  --text: #e7e8ee;
-  --text-2: #c2c4ce;
-  --muted: #8a8d9b;
-  --accent: #7c70f2;
-  --accent-2: #5a50b8;
-  --accent-3: #3d3780;
-  --accent-soft: rgba(124, 112, 242, 0.16);
-  --accent-ink: #a69ef8;
-  --chart-gray: #5c5f6c;
-  --chart-gray-2: #3a3d48;
-  --error: #ec6a60;
-  --required: #58a6ff;
-  --error-soft: rgba(236, 106, 96, 0.14);
-  --warn: #d9a050;
-  --warn-soft: rgba(217, 160, 80, 0.14);
+  --bg: #0b1018;
+  --surface: #111923;
+  --surface-2: #1b2c40;
+  --border: #293b51;
+  --grid: #213249;
+  --text: #f3f7ff;
+  --text-2: #d1ddf0;
+  --muted: #a9bcd0;
+  --accent: #8bb3f3;
+  --accent-2: #68ced8;
+  --accent-3: #9384dc;
+  --accent-soft: #1d3556;
+  --accent-ink: #a3c2ff;
+  --chart-gray: #8496b9;
+  --chart-gray-2: #506686;
+  --error: #ff9094;
+  --error-soft: #432735;
+  --warn: #ffbf6b;
+  --warn-soft: #413127;
+  --success: #59dbb8;
+  --required: #91b3ff;
+  --primary: #305dcc;
+  --primary-hover: #264fb9;
+  --shadow: 0 1px 3px #06091326;
   color-scheme: dark;
 }
 
 /* 아래는 위 팔레트에서 파생한 별칭이다. 색 값은 위에서만 정한다. */
 :root {
-  --font-sans: Inter, "Pretendard", -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
 
   --space-1: 4px;
@@ -91,16 +99,26 @@
   --space-6: 32px;
   --radius-1: 4px;
   --radius-2: var(--radius);
-  --radius-3: var(--radius);
-  --sidebar-w: 216px;
-  --topbar-h: 52px;
-  --panel-w: 520px;
+  --radius-3: 12px;
+  --page-title: clamp(23px, 2.2vw, 28px);
+  --gutter: clamp(16px, 2.8vw, 44px);
+  --sidebar-w: 240px;
+  --topbar-h: 64px;
+  --panel-w: clamp(480px, 40vw, 664px);
 
   --surface-1: var(--surface);
   --surface-3: var(--surface-2);
   --text-1: var(--text);
   --text-3: var(--muted);
-  --border-strong: var(--border);
+  --border-strong: color-mix(in srgb, var(--muted) 66%, var(--surface));
+  --field-h: 40px;
+  --row-h: 48px;
+  --icon-size: 16px;
+  --speed: 160ms;
+  --radius-popover: 12px;
+  --shadow-raised: 0 12px 36px rgb(4 21 46 / 14%);
+  --success-soft: color-mix(in srgb, var(--success) 10%, var(--surface));
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
   --accent-bg: var(--accent-soft);
   --focus: var(--accent);
   --row-hover: var(--surface-2);
@@ -120,10 +138,10 @@
   --tone-red-fg: var(--error);
 
   /* 그래프 계열 — serving-runtime 대시보드와 같은 배정 */
-  --viz-allowed: var(--accent);
-  --viz-denied: var(--accent-2);
-  --viz-invalid: var(--accent-3);
-  --viz-engine-rejected: var(--chart-gray);
+  --viz-allowed: var(--success);
+  --viz-denied: var(--accent);
+  --viz-invalid: var(--chart-amber);
+  --viz-engine-rejected: var(--accent-3);
   --viz-error: var(--error);
   --viz-unknown: var(--chart-gray-2);
   --viz-detected: var(--warn);
@@ -138,3 +156,7 @@
   --banner-unofficial-bg: var(--error-soft);
   --banner-unofficial-fg: var(--error);
 }
+
+:root { --chart-amber: #d97706; }
+:root[data-theme="dark"] { --chart-amber: #ffc36b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chart-amber: #ffc36b; } }

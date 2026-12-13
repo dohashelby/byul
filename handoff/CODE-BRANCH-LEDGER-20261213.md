@@ -35,15 +35,15 @@
 - 병합 후 `_OBSERVATION_CONTRACTS` 키 중복 0.
 - extension CI(#349): GitHub runner에서 298파일 0 failed.
 - provenance(#350): pin 5개 정합, `functional=None` → `NOT_OBSERVED`.
+- r88 수정본: `6dc38641…`, 88행, `code_ready` 0/88.
 
 ## 4. 남은 작업
 
-1. #344 병합.
-2. 매니페스트를 canonical matrix에 적용 → r88.
-3. CI 정책 결정(required check, private fixture, `fastapi`).
-4. #336 병합 → 플랫폼 요청서 → REQ-03 사전검증 → REQ-03 → REQ-06.
-5. #341 재자격 승인 후 재개.
-6. SUP-04, OBS-04·05, PLT-07·09 입력 확보.
+1. r88 `6dc38641…` 기준 확인. 추가 변경 시 재생성.
+2. CI 정책 결정(required check, private fixture, `fastapi`).
+3. #336 병합 → 플랫폼 요청서 → REQ-03 사전검증 → REQ-03 → REQ-06.
+4. #341 재자격 승인 후 재개.
+5. SUP-04, OBS-04·05, PLT-07·09 입력 확보.
 
 ## 5. 알려진 공백·보류
 

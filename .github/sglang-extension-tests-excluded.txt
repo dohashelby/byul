@@ -1,0 +1,175 @@
+# SGLang extension test files that the CI list does not run (snapshot of origin/main 64b02220).
+#
+# Measured in the same environment as .github/sglang-extension-tests.txt.
+# Columns: file, passed, failed, errored, skipped, reason, first observed message.
+# Passing tests inside these files are not run yet because the file also needs
+# private originals or currently fails against the checked-out Guard/Runtime.
+#
+# Reason codes:
+#   PRIVATE_A_ENV_REQUIRED            reads A's private BYUL_A_* evidence roots.
+#   ENGINE_MOUNT_PATH_ABSENT          needs the engine-side absolute /guard-lifecycle mount.
+#   MISSING_TEST_FIXTURE_MODULE       imports or reads a test helper absent from the repository.
+#   PRIVATE_SGLANG_SOURCE_TREE_REQUIRED  needs update/tests/fixtures/sglang-0.5.2x private sources.
+#   PRIVATE_SIBLING_WORKTREE_REQUIRED needs a private sibling worktree path.
+#   PRIVATE_OUTPUT_ORIGINALS_REQUIRED needs private originals under output/.
+#   OPTIONAL_PLATFORM_DEPENDENCY      imports fastapi, which update does not declare.
+#   ROOT_OWNED_DIRECTORY_REQUIRED     needs a root-owned protected directory.
+#   GUARD_VERDICTS_FUNCTIONAL_NONE    extension reads Verdicts.functional.value, which Guard now leaves None.
+#   RUNTIME_SOURCE_PIN_STALE          extension pins older Runtime bytes than this checkout.
+#   GUARD_SOURCE_PIN_STALE            extension pins older Guard bytes than this checkout.
+#   HELPER_SOURCE_PIN_STALE           test expects an older helper source hash.
+#   EXTENSION_API_DRIFT               extension and tests disagree on an API or field.
+#   TEST_FIXTURE_SIGNATURE_DRIFT      test helper call signature no longer matches.
+#   TEST_EXPECTATION_STALE            test expectation no longer matches current behavior.
+#   UNCLASSIFIED                      not yet classified; see the message.
+#
+# This snapshot: 147 files, 880 of 2293 tests passed.
+# Counts per reason: ENGINE_MOUNT_PATH_ABSENT=17, EXTENSION_API_DRIFT=5, GUARD_SOURCE_PIN_STALE=21, GUARD_VERDICTS_FUNCTIONAL_NONE=18, HELPER_SOURCE_PIN_STALE=1, MISSING_TEST_FIXTURE_MODULE=4, OPTIONAL_PLATFORM_DEPENDENCY=2, PRIVATE_A_ENV_REQUIRED=62, PRIVATE_SGLANG_SOURCE_TREE_REQUIRED=2, PRIVATE_SIBLING_WORKTREE_REQUIRED=2, ROOT_OWNED_DIRECTORY_REQUIRED=1, RUNTIME_SOURCE_PIN_STALE=6, TEST_EXPECTATION_STALE=5, TEST_FIXTURE_SIGNATURE_DRIFT=1
+#
+tests/test_additive_supply.py	22	2	0	0	TEST_EXPECTATION_STALE	assert (9 == 7)
+tests/test_native_a_buffer_additive_api.py	0	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_analysis.py	0	16	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_capture.py	28	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_buffer_gateway_review.py	0	34	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_install.py	0	22	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_lease_scenarios.py	0	20	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_loader.py	0	18	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_membership_join.py	0	30	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_preparation.py	0	34	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_buffer_trials.py	0	18	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_case_snapshot.py	6	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_CASE_SNAPSHOT_PREIMAGE'
+tests/test_native_a_code_gateway_image.py	0	22	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_entity_receiver_bootstrap.py	0	14	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_gateway_case_binding.py	14	1	0	0	TEST_EXPECTATION_STALE	AssertionError: Regex pattern did not match.
+tests/test_native_a_gateway_flow_image.py	10	8	0	0	PRIVATE_A_ENV_REQUIRED	AssertionError: Traceback (most recent call last):
+tests/test_native_a_gateway_image_sources.py	16	12	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_identity_cohort_collection.py	0	10	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_identity_collection.py	0	8	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_identity_gateway_collection.py	0	20	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_identity_gateway_trials.py	0	22	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_identity_guard_cases.py	0	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_identity_installed_entry.py	0	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_identity_stream_cases.py	12	4	0	0	EXTENSION_API_DRIFT	IndexError: list index out of range
+tests/test_native_a_identity_stream_note.py	0	16	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_independent_arrival.py	5	30	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_archive.py	0	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_R41_INPUT_ROOT'
+tests/test_native_a_input_bootstrap.py	11	1	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_input_gateway_api.py	1	6	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_gateway_support.py	0	26	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_length_rules.py	0	26	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_OUTPUT_SKIP_SOURCE_ROOT'
+tests/test_native_a_input_matrix_cohort.py	0	16	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_matrix_identity.py	0	26	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_matrix_native.py	0	30	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_matrix_preparation.py	7	28	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_input_matrix_record_route.py	0	16	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_input_matrix_trials.py	0	32	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_REQ09_CHECK'
+tests/test_native_a_model_archive.py	0	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_R48_INPUT_ROOT'
+tests/test_native_a_model_bootstrap.py	6	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_model_inputs.py	42	2	0	0	HELPER_SOURCE_PIN_STALE	AssertionError: assert '235f6e069905...973e315b60e0a' == '2b50c8e0382d...912aa2dcc5d45'
+tests/test_native_a_normal_code.py	11	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_R41_INPUT_ROOT'
+tests/test_native_a_options_preparation.py	15	17	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_READER_TEMPLATE'
+tests/test_native_a_permit_chain.py	4	26	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_GATEWAY_APP_SOURCE_INVALID
+tests/test_native_a_phase_delivery.py	12	2	0	0	EXTENSION_API_DRIFT	AttributeError: 'Owned' object has no attribute 'method'
+tests/test_native_a_req08_strict_normal.py	10	2	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_FIELD_GATEWAY_SOURCE_BYTES_MISMATCH
+tests/test_native_a_request_lifetime.py	1	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_R29_INPUT_ROOT'
+tests/test_native_a_response_identity.py	8	16	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_GATEWAY_APP_SOURCE_INVALID
+tests/test_native_a_response_report.py	0	4	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_GATEWAY_APP_SOURCE_INVALID
+tests/test_native_a_response_store.py	0	18	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_GATEWAY_APP_SOURCE_INVALID
+tests/test_native_a_retry_collection.py	0	12	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_LIF12_CHECK'
+tests/test_native_a_retry_preparation.py	0	34	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_LIF12_CHECK'
+tests/test_native_a_sampling_auxiliary.py	8	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_ERROR_SOURCE_ROOT'
+tests/test_native_a_sampling_empty_stop.py	27	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_PROCESSING_SOURCE_ROOT'
+tests/test_native_a_sampling_error_site.py	10	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_ERROR_SOURCE_ROOT'
+tests/test_native_a_sampling_gateway_image.py	2	26	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_sampling_info_return.py	17	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_sampling_journal_route.py	28	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_ROUTE_PREIMAGE'
+tests/test_native_a_sampling_minimum_apply.py	16	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_sampling_minimum_return.py	16	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_sampling_processing.py	11	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_PROCESSING_SOURCE_ROOT'
+tests/test_native_a_sampling_request_count.py	25	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_COUNT_SOURCE_ROOT'
+tests/test_native_a_sampling_seed_constructor.py	22	4	0	0	PRIVATE_A_ENV_REQUIRED	AttributeError: 'types.SimpleNamespace' object has no attribute 'current_worker_context_sha256'
+tests/test_native_a_sampling_seed_source.py	0	11	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_PROCESSING_SOURCE_ROOT'
+tests/test_native_a_sampling_session.py	6	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_sampling_trials.py	31	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_sampling_worker.py	10	4	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_SAMPLING_SOURCE_ROOT'
+tests/test_native_a_template_count.py	0	15	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_TEMPLATE_COUNT_SOURCE_ROOT'
+tests/test_native_a_template_gateway_image.py	0	18	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_template_trials.py	18	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_GATEWAY_IMAGE_RAW_ROOT'
+tests/test_native_a_termination_activation.py	23	10	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_R29_INPUT_ROOT'
+tests/test_native_a_token_forward.py	20	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_TOKEN_FORWARD_SOURCE_ROOT'
+tests/test_native_a_token_transfer.py	15	2	0	0	PRIVATE_A_ENV_REQUIRED	KeyError: 'BYUL_A_TOKEN_TRANSFER_SOURCE_ROOT'
+tests/test_native_b_graph.py	13	2	0	0	PRIVATE_SGLANG_SOURCE_TREE_REQUIRED	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-ext-ci-lf/update/tests/fixtures/sglang-0.5.22/full_cuda_graph_backend.py'
+tests/test_native_b_reader_originals.py	20	10	0	0	EXTENSION_API_DRIFT	TypeError: header_trial_evidence_inputs() got an unexpected keyword argument 'stages_capture'
+tests/test_native_b_startup_budget.py	12	1	0	0	EXTENSION_API_DRIFT	assert not True
+tests/test_native_b_worker_log_collection.py	11	4	0	0	PRIVATE_SIBLING_WORKTREE_REQUIRED	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-sglang-dev-first-b-20261203/update'
+tests/test_native_b_worker_log_coverage.py	16	2	0	0	MISSING_TEST_FIXTURE_MODULE	ModuleNotFoundError: No module named 'test_native_b_error_exit_correspondence'
+tests/test_native_b_worker_log_readout_archive.py	8	4	0	0	PRIVATE_SIBLING_WORKTREE_REQUIRED	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-sglang-dev-first-b-20261203/update'
+tests/test_native_c_auth_http.py	1	9	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_auth_http_observed.py	1	8	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_delivery.py	7	1	0	0	ROOT_OWNED_DIRECTORY_REQUIRED	PermissionError: native receipt parent must be root owned and protected
+tests/test_native_c_egress_inventory_graph.py	8	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_field_originals.py	1	6	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_gateway_append_observer.py	2	13	0	0	MISSING_TEST_FIXTURE_MODULE	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-ext-ci-lf/update/tests/test_sglang_reuse_c_obs11_witness.py'
+tests/test_native_c_gateway_append_source_pairs.py	0	2	0	0	MISSING_TEST_FIXTURE_MODULE	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-ext-ci-lf/update/tests/test_sglang_reuse_c_obs11_witness.py'
+tests/test_native_c_gateway_auth.py	0	7	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_gateway_auth_arrival.py	0	2	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_gateway_auth_collection.py	0	2	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_gateway_auth_launch.py	4	7	0	0	ENGINE_MOUNT_PATH_ABSENT	FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle'
+tests/test_native_c_gateway_client_receipts.py	13	2	0	0	MISSING_TEST_FIXTURE_MODULE	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-ext-ci-lf/update/tests/test_sglang_reuse_c_obs11_witness.py'
+tests/test_native_c_gateway_read_effects.py	0	3	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_gateway_read_pipeline.py	0	5	0	0	ENGINE_MOUNT_PATH_ABSENT	FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle/gateway-read-effects-base.py'
+tests/test_native_c_log_collection.py	1	23	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_engine_only.py	6	12	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_file_execution.py	6	6	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_file_reader.py	7	26	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_input_publication.py	6	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_installed_execution.py	12	4	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_installed_factory.py	6	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_kubernetes_reader.py	0	14	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_originals.py	1	6	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_runtime_originals.py	7	4	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_selected_root_factory.py	6	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_target_binding.py	0	18	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_log_unicode.py	0	8	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_management_read_verdict.py	10	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_metadata_handler.py	0	8	0	0	OPTIONAL_PLATFORM_DEPENDENCY	ModuleNotFoundError: No module named 'fastapi'
+tests/test_native_c_native_handler.py	1	19	0	0	ENGINE_MOUNT_PATH_ABSENT	FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle/data'
+tests/test_native_c_native_role_launch.py	0	8	0	0	ENGINE_MOUNT_PATH_ABSENT	FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle/data'
+tests/test_native_c_native_role_pipeline.py	0	2	0	0	ENGINE_MOUNT_PATH_ABSENT	FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle/data'
+tests/test_native_c_permission_effects.py	6	1	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_response_activation.py	0	22	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_event_boundaries.py	0	4	10	0	GUARD_SOURCE_PIN_STALE	failed on setup with "ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED"
+tests/test_native_c_response_execution.py	2	13	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_final_pair.py	0	2	14	0	GUARD_SOURCE_PIN_STALE	failed on setup with "ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED"
+tests/test_native_c_response_gateway_collection.py	0	8	0	0	TEST_FIXTURE_SIGNATURE_DRIFT	TypeError: test_same_case_source_and_header_originals_replay_through_original_EVD_RES_RPT() missing 1 required positional argument: 'full_socket'
+tests/test_native_c_response_gateway_execution.py	0	12	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_gateway_graph.py	0	20	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_gateway_launch.py	8	4	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_gateway_probe.py	8	2	0	0	TEST_EXPECTATION_STALE	Failed: DID NOT RAISE ValueError
+tests/test_native_c_response_header_execution.py	0	4	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_installation.py	23	2	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_logprob_count.py	12	2	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_mailbox.py	4	15	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_native.py	4	15	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_native_posix.py	1	4	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_option_boundaries.py	8	4	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_policy_graph.py	0	16	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_startup.py	1	17	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_startup_inputs.py	2	14	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_response_wire.py	0	19	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_native_c_role_gateway_join.py	2	2	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_role_probe_execution.py	2	2	8	0	ENGINE_MOUNT_PATH_ABSENT	failed on setup with "FileNotFoundError: [Errno 2] No such file or directory: '/guard-lifecycle/data'"
+tests/test_native_c_server_info_handler.py	0	5	0	0	OPTIONAL_PLATFORM_DEPENDENCY	ModuleNotFoundError: No module named 'fastapi'
+tests/test_native_c_startup_log_report.py	6	3	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_native_c_stored_auth_group.py	0	13	0	0	PRIVATE_SGLANG_SOURCE_TREE_REQUIRED	FileNotFoundError: [Errno 2] No such file or directory: '/home/youngjo/byul-ext-ci-lf/update/tests/fixtures/sglang-0.5.23/auth.py'
+tests/test_native_c_usage_activity.py	0	9	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_usage_selection.py	3	2	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_native_c_usage_settings.py	1	2	0	0	ENGINE_MOUNT_PATH_ABSENT	PermissionError: [Errno 13] Permission denied: '/guard-lifecycle'
+tests/test_obs02_release_gate.py	3	3	0	0	EXTENSION_API_DRIFT	ValueError: SGLANG_OBS02_RELEASE_ACTOR_UNVERIFIED
+tests/test_req08_env_s_startup.py	11	1	0	0	TEST_EXPECTATION_STALE	Failed: DID NOT RAISE KubernetesBindingError
+tests/test_req08_gateway_deployment.py	23	2	0	0	RUNTIME_SOURCE_PIN_STALE	ValueError: SGLANG_REQ08_START_INPUT_CHANGED
+tests/test_req13_mailbox_transport.py	2	8	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_req13_run.py	6	9	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_req13_selected_no_temperature.py	2	4	0	0	GUARD_SOURCE_PIN_STALE	ValueError: C_RESPONSE_UPSTREAM_SOURCE_CHANGED
+tests/test_selected_observer_originals.py	3	2	0	0	GUARD_VERDICTS_FUNCTIONAL_NONE	AttributeError: 'NoneType' object has no attribute 'value'
+tests/test_supply_pack.py	5	1	0	0	TEST_EXPECTATION_STALE	AssertionError: assert set() == {('SUP-04', '...4', '0.5.23')}

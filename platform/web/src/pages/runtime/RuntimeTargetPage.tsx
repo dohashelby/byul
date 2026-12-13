@@ -1,3 +1,4 @@
+import { RuntimeWarning } from "./ui/RuntimeIndicator";
 import { Technical, RuntimeOrigin } from "./ui/RuntimeChrome";
 import { CopyId } from "./ui/Panels";
 import { ruleText } from "./ui/eventDisplay";
@@ -6,8 +7,8 @@ import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/Runti
 // 대상·구성. 삭제된 runtime 대시보드 renderTarget()·renderBaseline()·renderRevalidation()을 옮겼다.
 import { useRevalidation, useRuntimeStatus } from "../../api/hooks";
 import type { CompareTable } from "../../api/types";
-import { Badge } from "../../components/Badges";
-import { PageHead, WarningBox } from "../../components/Misc";
+import { Badge } from "./ui/RuntimeIndicator";
+import { PageHead } from "../../components/Misc";
 import { Pagination, usePagination, type PaginationState } from "../../components/Pagination";
 import { AnyValue } from "../../components/Value";
 import { revalidationTriggerText } from "./presentation";
@@ -93,12 +94,12 @@ export function RuntimeTargetPage() {
               <TableCard title={<>대상 등록 <span className="muted small">{regLabel[t.registration] ?? "등록 확인 안 됨"}</span></>}>
                 {t.gateway_hold && (
                   <div style={{ padding: "0 16px 8px" }}>
-                    <WarningBox>신규 추론 요청 보류(503)</WarningBox><Technical><p>{t.gateway_hold.reason_code} · {t.gateway_hold.message}</p></Technical>
+                    <RuntimeWarning>신규 추론 요청 보류(503)</RuntimeWarning><Technical><p>{t.gateway_hold.reason_code} · {t.gateway_hold.message}</p></Technical>
                   </div>
                 )}
                 {t.verification.state === "unavailable" && !t.gateway_hold && (
                   <div style={{ padding: "0 16px 8px" }}>
-                    <WarningBox>대상 미확인, 요청은 처리 중 · 마지막 확인 시각 {formatTime(t.verification.last_confirmed_at)}</WarningBox>
+                    <RuntimeWarning>대상 미확인, 요청은 처리 중 · 마지막 확인 시각 {formatTime(t.verification.last_confirmed_at)}</RuntimeWarning>
                   </div>
                 )}
                 <table className={rt.statusTable}>
@@ -113,9 +114,9 @@ export function RuntimeTargetPage() {
               </TableCard>
               <TableCard title="기준·엔진 실행 설정 비교">
                 {unapprovedLaunchCount > 0 && (
-                  <WarningBox>
+                  <RuntimeWarning>
                     Pod 실행 설정 {unapprovedLaunchCount}개가 승인 묶음의 launch_settings에 없습니다. 묶음 ID·해시 일치와 별개인 설정 범위 경고입니다. 승인 범위를 확인하세요.
-                  </WarningBox>
+                  </RuntimeWarning>
                 )}
                 {s.comparisons.baseline.rows.some((row) => row.source === "kubernetes_spec") && (
                   <Technical title="설정 비교 기준">엔진 실행 설정은 Pod 선언값입니다. 관측할 수 없거나 차이가 나면 대조 상태를 확인합니다.</Technical>

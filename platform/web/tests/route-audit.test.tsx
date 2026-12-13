@@ -21,6 +21,22 @@ it("경로 감사 손실과 파일 조회 범위를 추론 건수와 구분해 �
 it("실제 연결이 없으면 0건 성공으로 표시하지 않는다", async () => {
   mockApi({ "/api/runtime/route-audit": { state: "not_configured", item: null } });
   renderAt("/audit", "/audit", <RouteAuditPanel />);
-  expect(await screen.findByText("실제 runtime 감사 연결이 설정되지 않았습니다.")).toBeTruthy();
+  const notice = await screen.findByText("지원하지 않는 경로의 접근 감사 · 서버 감사 연결이 설정되지 않았습니다.");
+  expect(notice.tagName).toBe("P");
+  expect(screen.queryByRole("table")).toBeNull();
   expect(screen.queryByText(/저장된 경로 거부 기록이 없습니다/)).toBeNull();
+});
+
+it("기록이 없을 때 한 줄로 표시하고 감사 장애와 읽기 한도는 확인할 수 있다", async () => {
+  mockApi({ "/api/runtime/route-audit": { state: "ok", item: {
+    status: { state: "error", attempted_count: 1, recorded_count: 0, overflow_count: 0, write_failure_count: 1 },
+    window: { returned: 0, truncated: true, corrupt_lines: 0, scanned_bytes: 32, max_bytes: 32 },
+    items: [],
+  } } });
+  renderAt("/audit", "/audit", <RouteAuditPanel />);
+  const notice = await screen.findByText("지원하지 않는 경로의 접근 감사 · 최근 읽은 범위에 기록이 없습니다.");
+  expect(notice.closest("details")).toHaveProperty("open", false);
+  expect(notice.closest("details")?.textContent).toContain("저장 실패 1");
+  expect(notice.closest("details")?.textContent).toContain("조회 범위 잘림");
+  expect(screen.queryByRole("table")).toBeNull();
 });

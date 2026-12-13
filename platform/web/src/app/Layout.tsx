@@ -3,10 +3,9 @@ import { Alert, HeadlessMantineProvider } from "@mantine/core";
 import bannerStyle from "../components/ui.module.css";
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { hasLabReportSource, useDocList, useLabReport, useMeta, useRevalidation, useRuntimeStatus } from "../api/hooks";
-import { useRuntimeProblems, type RuntimeProblems } from "../pages/runtime/problems";
+import { hasLabReportSource, useDocList, useLabReport, useMeta, useRuntimeStatus } from "../api/hooks";
 import { observationState } from "../pages/runtime/parts";
-import { Banner } from "../components/Misc";
+import { RuntimeWarning } from "../pages/runtime/ui/RuntimeIndicator";
 import { ApiError } from "../api/client";
 import type { Meta } from "../api/types";
 import { SourceExampleBanner } from "../components/SourceExampleBanner";
@@ -18,15 +17,6 @@ import l from "./Layout.module.css";
 
 const THEME_KEY = "byul-platform-theme";
 const AREA_KEY = "byul-platform-area";
-
-const runtimeBadgeMeaning: Record<string, string> = {
-  requests: "처리 오류 요청",
-  policy: "요청 통제·정책 승인 경고",
-  revalidation: "처리 대기 중인 재검증 요청",
-  observe: "확인이 필요한 수집기",
-  tetragonFlagged: "확인이 필요한 프로세스 실행 기록",
-  cilium: "네트워크 정책 수집 경고",
-};
 
 /** 마지막으로 있던 영역. 두 영역에 걸친 화면(증거 목록)에서 사이드바를 정하는 데만 쓴다. */
 function useArea(pathname: string): AreaKey {
@@ -103,20 +93,9 @@ export function ThemeToggle() {
 function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
-  const reval = useRevalidation();
+  const { pathname } = useLocation();
   const keep = carry(params);
-  const openReval = reval.data?.items.filter((r) => r.status === "open").length ?? 0;
-  const path = useLocation().pathname.replace(/\/$/, "");
-  const routeOwnsEvents = path === "/dashboard" || path === "/runtime/overview" || path === "/runtime/events";
-  const problems = useRuntimeProblems(!routeOwnsEvents);
   const showLabMenu = hasLabReportSource(useLabReport().data);
-  const badgeOf = (key: string | undefined): number => {
-    if (!key || !Object.hasOwn(runtimeBadgeMeaning, key)) return 0;
-    if (key === "revalidation") return openReval;
-    return problems ? (problems[key as keyof RuntimeProblems] as number) || 0 : 0;
-  };
-  // 오류 성격(처리 오류·Gateway 비활성·실패 등)은 빨강, 나머지 경고는 강조색(runtime 대시보드와 같음)
-  const errorBadges = new Set(["requests", "policy", "cilium"]);
 
   return (
     <aside className={l.sidebar}>
@@ -133,7 +112,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
             aria-selected={a.key === current.key}
             className={`${l.areaTab} ${a.key === current.key ? l.areaTabActive : ""}`}
           >
-            {a.short}
+            {areaKey === "runtime" && a.key === "runtime" ? "런타임" : a.short}
           </Link>
         ))}
       </div>
@@ -142,16 +121,11 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
         {current.groups.map((g) => (
           <div key={g.title} className={l.group}>
             <span className={l.groupTitle}>{g.title}</span>
-            {g.items.filter((item) => !item.requiresLab || showLabMenu).map((item) => {
-              const count = badgeOf(item.badge);
-              const meaning = count && item.badge ? `${runtimeBadgeMeaning[item.badge]} ${count}건` : undefined;
-              return <NavLink key={item.path} to={`${item.path}${keep}`} title={meaning ?? item.description}
-                aria-label={meaning ? `${item.label} · ${meaning}` : undefined}
-                className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
-                <span className={l.navLabel}>{item.label}</span>
-                {meaning && <span aria-hidden="true" className={`${l.navBadge} ${errorBadges.has(item.badge ?? "") ? l.navBadgeError : ""}`}>{count}</span>}
-              </NavLink>;
-            })}
+            {g.items.filter((item) => !item.requiresLab || showLabMenu).map((i) => (
+              <NavLink key={i.path} to={`${pathname === "/dashboard" && i.path === "/runtime/overview" ? pathname : i.path}${keep}`} title={i.description} className={({ isActive }) => `${l.link} ${isActive ? l.active : ""}`}>
+                <span className={l.navLabel}>{i.label}</span>
+              </NavLink>
+            ))}
           </div>
         ))}
       </nav>
@@ -296,8 +270,9 @@ export function Layout() {
   const { pathname } = useLocation();
   const areaKey = useArea(pathname);
   const stale = areaKey === "runtime" ? runtimeStale : null;
+  const runtimeBody = pathname === "/dashboard" || pathname.startsWith("/runtime/");
   const status = useRuntimeStatus().data?.item;
-  const unavailable = (pathname.startsWith("/runtime/") || pathname === "/dashboard") && status
+  const unavailable = runtimeBody && status
     ? ([
         ["Hubble", "observation_feed_hubble", "network_flow"],
         ["Tetragon", "observation_feed_tetragon", "process_exec"],
@@ -312,13 +287,15 @@ export function Layout() {
       <div className={l.main}>
         <Pagebar />
         <PasswordChangeWarning />
-        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
-        {unavailable.length > 0 && (
-          <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
-        )}
-        {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
-        {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
-        <main style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
+        {areaKey === "runtime" && <div className={l.runtimeNotices}>
+          <SourceExampleBanner meta={meta.data} />
+          {unavailable.length > 0 && (
+            <RuntimeWarning>관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</RuntimeWarning>
+          )}
+          {meta.isError && !stale && <RuntimeWarning>자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</RuntimeWarning>}
+          {stale && <RuntimeWarning>{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></RuntimeWarning>}
+        </div>}
+        <main className={runtimeBody ? l.runtimeBody : undefined} style={stale ? { opacity: 0.5, transition: "opacity 0.2s" } : undefined}>
           <Outlet />
         </main>
       </div>

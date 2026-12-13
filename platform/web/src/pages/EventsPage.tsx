@@ -1,18 +1,21 @@
 import { errorKind } from "../components/Misc";
 import { useAuth } from "../api/auth";
 import type { RuntimeEvent } from "../api/types";
-import { DataTable, type Column } from "../components/DataTable";
+import { type Column } from "../components/DataTable";
 import { Time } from "../components/Value";
 import { PHASE } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
 import { EventWindowNote } from "./runtime/EventWindowNote";
 import { EventPanel } from "./runtime/ui/EventPanel";
-import { AttributionBadge, attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, outcomeBadge, sourceText } from "./runtime/ui/eventDisplay";
-import { CopyId, EvidenceBadge, Panel, RuntimeState } from "./runtime/ui/Panels";
+import { attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, sourceText } from "./runtime/ui/eventDisplay";
+import { CopyId, RuntimeState } from "./runtime/ui/Panels";
 import { SeriesPlot } from "./runtime/ui/SeriesPanel";
-import { Toolbar, useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
+import { useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
 import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
+import m from "./runtime/ui/mantine-runtime.module.css";
+import { MaintainedSeries, MantineAttribution, MantineResult, MantineRuntime, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
+import { RuntimeEventTable } from "./runtime/ui/RuntimeEventTable";
 
 export function EventsPage() {
   const view = useRuntimeView();
@@ -34,12 +37,11 @@ export function EventsPage() {
     { id: "source", header: "출처", cell: (e) => sourceText(e.source), sort: (e) => e.source },
     { id: "category", header: "분류", cell: (e) => categoryText(e.category), sort: (e) => e.category },
     { id: "title", header: "사건", cell: eventTitle, sort: eventTitle },
-    { id: "outcome", header: "결과", cell: outcomeBadge, sort: (e) => e.outcome },
+    { id: "outcome", header: "결과", cell: (e) => <MantineResult event={e} />, sort: (e) => e.outcome },
     ...(rows.some((e) => attributionFor(e)) ? [{ id: "attribution", header: "귀속", cell: (e: RuntimeEvent) => {
       const attribution = attributionFor(e);
-      return attribution && <AttributionBadge state={attribution.state} />;
+      return attribution && <MantineAttribution state={attribution.state} />;
     } }] : []),
-    ...(rows.some(isExample) ? [{ id: "data_origin", header: "자료", cell: (e: RuntimeEvent) => isExample(e) ? <EvidenceBadge variant="example">예시</EvidenceBadge> : null }] : []),
     ...(rows.some((e) => e.phase) ? [{ id: "phase", header: "단계", hidden: true, cell: (e: RuntimeEvent) => e.phase ? PHASE[e.phase] ?? "확인 안 됨" : null, sort: (e: RuntimeEvent) => e.phase }] : []),
     ...(rows.some((e) => e.rule_ref) ? [{ id: "rule_ref", header: "규칙", hidden: true, cell: (e: RuntimeEvent) => e.rule_ref && ruleText(e.rule_ref), sort: (e: RuntimeEvent) => e.rule_ref }] : []),
     ...(rows.some((e) => e.recorded_at) ? [{ id: "recorded_at", header: "기록 시각", hidden: true, cell: (e: RuntimeEvent) => <Time iso={e.recorded_at} />, sort: (e: RuntimeEvent) => e.recorded_at }] : []),
@@ -47,30 +49,31 @@ export function EventsPage() {
     ...(exporter && rows.some((e) => e.target_ref) ? [{ id: "target", header: "대상", hidden: true, cell: (e: RuntimeEvent) => e.target_ref && <span data-identifier>{e.target_ref}</span>, sort: (e: RuntimeEvent) => e.target_ref }] : []),
   ];
 
-  return <section className={s.surface} aria-label="사건 로그">
-    <Toolbar view={view} updated={q.dataUpdatedAt} targets={all.map((event) => event.target_ref)} retry={retry}>
+  return <MantineRuntime label="사건 로그">
+    <RuntimeTitle title="사건 로그" example={all.some(isExample) || data?.source?.mode === "example"}
+      view={view} updated={q.dataUpdatedAt} retry={retry} />
+    <div className={m.filters} aria-label="사건 필터" data-runtime-align="filters">
+      <TargetFilter view={view} targets={all.map((event) => event.target_ref)} />
       <EventFilters view={view} scoped={scoped} />
       {unknown > 0 && <span className={s.muted}>대상 미확인 {unknown}건</span>}
       {(data?.truncated || Object.keys(data?.source_windows ?? {}).length > 0) && <details className={s.statusDetails} data-technical>
         <summary>조회 범위</summary><EventWindowNote data={data} />
       </details>}
-    </Toolbar>
-    {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : errorKind(q.error) === "forbidden" ? "forbidden" : "error"} retry={retry} /> : <div className={s.grid}>
-      {rows.length > chart.untimed && <Panel title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다.">
-        <SeriesPlot {...chart} series={RESULT_SERIES} onSelect={view.selectRange} height={150} />
-      </Panel>}
-      {rows.length > 0 ? <Panel title="사건 목록" info="행을 선택하면 상세 서랍이 열립니다.">
-        <div className={`${s.tableFrame} ${s.panelTable}`}>
-          <DataTable columns={cols} rows={rows} rowKey={(e) => e.event_id} selectedKey={selected}
+    </div>
+    {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : errorKind(q.error) === "forbidden" ? "forbidden" : "error"} retry={retry} /> : <>
+      {rows.length > chart.untimed && <RuntimeSection title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다." kind="chart">
+        <SeriesPlot {...chart} series={MaintainedSeries} onSelect={view.selectRange} height={120} />
+      </RuntimeSection>}
+      {rows.length > 0 ? <RuntimeSection title="사건 목록" info="행을 선택하면 상세 서랍이 열립니다." kind="table">
+          <RuntimeEventTable columns={cols} rows={rows} rowKey={(e) => e.event_id} selectedKey={selected}
             onRowClick={(e) => view.patch({ sel: e.event_id })} initialSort={{ id: "occurred_at", dir: "desc" }} storageKey="events" />
-        </div>
-      </Panel> : <RuntimeState state="empty" retry={retry} />}
-    </div>}
+      </RuntimeSection> : <RuntimeState state="empty" retry={retry} />}
+    </>}
     {Boolean(data?.invalid?.length) && <details className={s.technical} data-technical>
       <summary>형식 오류 {data!.invalid.length}건</summary>
       {exporter && <ul>{data!.invalid.map((issue, index) => <li key={index}>{issue.errors.join(" · ")}</li>)}</ul>}
     </details>}
     {selected && (current ? <EventPanel event={current} all={all} params={view.params} onClose={() => view.patch({ sel: null })} />
       : data && <RuntimeState state="empty" retry={retry} />)}
-  </section>;
+  </MantineRuntime>;
 }

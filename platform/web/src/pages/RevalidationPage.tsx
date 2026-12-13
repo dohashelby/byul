@@ -4,7 +4,7 @@ import { Technical, RuntimeOrigin } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./runtime/ui/RuntimeChrome";
 import { useRevalidation } from "../api/hooks";
-import { EnumBadge } from "../components/Badges";
+import { EnumBadge } from "./runtime/ui/RuntimeIndicator";
 import { DataTable } from "../components/DataTable";
 import { InvalidRows, PageHead } from "../components/Misc";
 import { AnyValue, Short, Time, Value } from "../components/Value";
@@ -15,9 +15,11 @@ import { matchesTarget, useEnvTarget } from "../lib/filters";
 export function RevalidationPage() {
   const q = useRevalidation();
   const { env, targetRef } = useEnvTarget();
+  const rows = q.data?.items.filter((r) => matchesTarget(r.target_ref, env, targetRef));
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="재검증 요청" />
+      {rows && <p className="muted">재검증 대기 <strong>{rows.filter((r) => r.status === "open").length}건</strong></p>}
       <Query q={q}>
         {(data) => (
           <>
@@ -54,7 +56,7 @@ export function RevalidationPage() {
                 { id: "fingerprint", header: "근거 지문", cell: (r) => <Short value={r.fingerprint} />, hidden: true },
                 { id: "origin", header: "자료 등급", cell: (r) => <RuntimeOrigin origin={r.data_origin} detail={r.origin_detail} /> },
               ]}
-              rows={data.items.filter((r) => matchesTarget(r.target_ref, env, targetRef))}
+              rows={rows ?? []}
               rowKey={(r) => r.revalidation_id}
               initialSort={{ id: "created_at", dir: "desc" }}
               storageKey="revalidation"

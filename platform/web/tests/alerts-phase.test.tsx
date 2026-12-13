@@ -109,7 +109,7 @@ describe("엔진 단계", () => {
 });
 
 describe("통합 개요", () => {
-  it("요청 통제·네트워크 차단 카드가 차단 내역의 해당 구역으로 이동한다", async () => {
+  it("막음 지표 전체에서 차단 내역으로 이동한다", async () => {
     const { DashboardPage } = await import("../src/pages/DashboardPage");
     mockApi({
       "/api/overview": { status: null, requests: null, latest_verification: null, open_revalidation: 0 },
@@ -117,16 +117,15 @@ describe("통합 개요", () => {
       "/api/runtime/events": { items: [], invalid: [], source: SOURCE, truncated: false },
     });
     function Destination() { const location = useLocation(); return <span>{location.pathname}{location.search}</span>; }
-    for (const [button, section] of [["차단 내역의 엔진 미전달 요청 보기", "requests"], ["네트워크 정책 차단 내역 →", "network"]]) {
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/runtime/overview"]}><Routes>
-        <Route path="/runtime/overview" element={<DashboardPage />} />
-        <Route path="/runtime/blocked" element={<Destination />} />
-      </Routes></MemoryRouter></QueryClientProvider>);
-      fireEvent.click(await screen.findByRole("link", { name: button }));
-      expect(await screen.findByText(`/runtime/blocked?section=${section}`)).toBeTruthy();
-      cleanup();
-    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/runtime/overview"]}><Routes>
+      <Route path="/runtime/overview" element={<DashboardPage />} />
+      <Route path="/runtime/blocked" element={<Destination />} />
+    </Routes></MemoryRouter></QueryClientProvider>);
+    expect(screen.queryByRole("link", { name: "네트워크 정책 차단 내역 →" })).toBeNull();
+    fireEvent.click(await screen.findByRole("link", { name: "차단 내역의 엔진 미전달 요청 보기" }));
+    expect(await screen.findByText("/runtime/blocked?section=requests")).toBeTruthy();
+    cleanup();
   });
   it("두 주소가 같은 화면을 가리키고 Gateway 사건을 관측 건수에 다시 더하지 않는다", async () => {
     const { routes } = await import("../src/app/App");

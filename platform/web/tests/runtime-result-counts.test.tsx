@@ -59,7 +59,8 @@ it("uses the same scoped incident counts in both legends and separates request t
   const [, sole, detections, candidates, unknown] = counts!;
   expect(Number(sole) + Number(candidates) + Number(unknown)).toBeLessThanOrEqual(Number(detections));
   const toolbar = within(screen.getByLabelText("런타임 조회 범위"));
-  expect(toolbar.getAllByRole("combobox")).toHaveLength(5);
+  expect(toolbar.getAllByRole("combobox")).toHaveLength(4);
+  expect(screen.getByLabelText("자동 갱신")).toBeTruthy();
   fireEvent.change(toolbar.getByRole("combobox", { name: "결과" }), { target: { value: "network" } });
   expect(await legend()).toEqual({ "네트워크 정책 차단": 1 });
   expect(within(toolbar.getByRole("combobox", { name: "결과" })).getByRole("option", { name: "오류" })).toBeTruthy();

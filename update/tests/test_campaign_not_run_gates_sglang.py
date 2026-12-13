@@ -111,8 +111,19 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     targets, target_paths = {}, {}
     published = tmp_path / "published"
     published.mkdir()
+    # The launch each target records is the front step's own SGLang render of that release row
+    # (`stock.render_side`: stock launch, approved guard chat template, request logging, response store).
+    import stock_capture as stock
+    releases = stock.pair_releases(tuple(VERSIONS[side] for side in SIDES), "sglang")
     for side in SIDES:
-        targets[side] = _stock_target(json.loads(paths[side]["target"].read_bytes()))
+        metadata, _, _, _ = stock.render_side(tmp_path / "render", f"census-sglang-{side}", releases[side],
+                                              tmp_path / "model", approved_template=True, request_logging=True,
+                                              responses_store=True)
+        original = json.loads(paths[side]["target"].read_bytes())
+        original["engine"]["command"] = list(metadata["launch"]["command"])
+        original["comparison_config"] = {**original.get("comparison_config", {}),
+                                         "launch": stock.comparison_launch(metadata)}
+        targets[side] = _stock_target(original)
         target_paths[side] = published / f"{side}-target.json"
     # The candidate target is published only after the baseline dispatch (`after_baseline`).
     target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))

@@ -12,8 +12,9 @@
   - `reviewed-source.json`은 702개 항목이 모두 양쪽 검토본 중 하나와 같고, 고정 범위 파일 바이트와도 일치한다. 이 목록(cf78f31e…)에 검토 기록 1건을 더했다.
   - 이어서 main(97d3e5ed)을 한 번 더 병합했다. 새로 들어온 SGLang PR #339·#342·#340과 겹친 파일은 이 PROGRESS.md뿐이었다. 새 코드는 `update/sglang-extension` 아래라 검토 고정 범위 밖이고, 거기서 쓰는 guard 함수(`canonical_json`·`sha256_hex`·`strict_json`·`is_content_digest`·`get_provider` 등)는 #329에서 바뀌지 않았다. 그래서 검토 목록과 검토 기록은 그대로다.
   - 세 번째로 main(9c1dd3fa: runtime-v3 #332, Runtime v3 화면 #354, SGLang #344·#345·#346·#347·#348·#349·#350·#352·#353)을 병합하고 충돌 4개 파일을 풀었다. `ReportView.tsx`는 main 판을 그대로 썼다. runtime-v3 통합판이 #329의 binary-v3 표시(`isBinaryV3`·`PassReasonBadge`·비교 참고 코드·사유 있는 PASS 집계)를 모두 이미 담고 있다. `contracts/README.md`의 2026-12-09 항목은 #329의 승인 출처와 main의 PASS 사유 문구를 합쳤다. "이 통합판의 Guard는 binary-v2" 문장은 #329 병합 뒤 사실(기본 binary-v3)로 바꿨다. `test_update_and_store.py`에는 main의 봉인 binary-v3 보고서 읽기 시험을 더했다. `reviewed-source.json`은 703개 항목이 모두 양쪽 검토본 중 하나와 같고 파일 바이트와도 맞다. 이 목록(a1571a3e…)에 검토 기록 1건을 더했다.
+  - 이 병합으로 main의 SGLang 확장 시험 CI(#349)가 #329에서 처음 돌았다. 170건이 실패했고, 모두 binary-v3 기본값 때문이었다. 예전에 FAIL(미입증)이던 결과가 사유 태그가 붙은 PASS가 되어 SGLang 시험의 FAIL 기대값과 어긋났다. `update/tests/conftest.py`와 같은 방식으로 `update/sglang-extension/tests/conftest.py`를 더해 SGLang 시험도 binary-v2로 고정했다. 기대값과 SGLang 확장 코드는 바꾸지 않았다. `current_verdict_default` 표시가 붙은 시험만 실제 기본값(binary-v3)으로 돈다.
 - 테스트 결과: 로컬 실행 없음. PR #329 CI로 확인한다.
-- 다음 단계: 없음. REQ-20 등록·실측 결과는 #329 바이트 그대로라 바뀌지 않는다.
+- 다음 단계: SGLang 확장 시험의 기대값을 binary-v3로 옮길지는 SGLang 쪽 작업으로 남긴다(지금은 binary-v2 고정). REQ-20 등록·실측 결과는 #329 바이트 그대로라 바뀌지 않는다.
 - 막힌 것: 없음.
 
 ## 2026-12-13 — SGLang SUP-09·11 승인 정책 소비자와 supconsumption component map 고정

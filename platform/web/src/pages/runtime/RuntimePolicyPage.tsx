@@ -1,4 +1,3 @@
-import { Technical } from "./ui/RuntimeChrome";
 import { CopyId, EvidenceBadge } from "./ui/Panels";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
@@ -26,21 +25,21 @@ export function RuntimePolicyPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="적용 정책" />
-      <Technical title="정책 적용 범위">이 화면의 정책은 Gateway가 추론 요청을 허용·거부하는 규칙입니다. Cilium·Tetragon 정책은 통제 적용에서 확인합니다.</Technical>
+      <p className={rt.context}>Gateway의 추론 요청 허용·거부 규칙입니다. Cilium·Tetragon 정책은 통제 적용에서 확인합니다.</p>
       <Query q={q}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;
           const pol = res.item.policy;
           const badges: [string, boolean, string][] = [
-            ["읽기", pol.loaded, pol.loaded ? "성공" : "실패"],
-            ["Gateway 활성", pol.gateway_active, pol.gateway_active ? "활성" : "비활성"],
+            ["정책 읽기", pol.loaded, pol.loaded ? "성공" : "실패"],
+            ["Gateway", pol.gateway_active, pol.gateway_active ? "활성" : "비활성"],
             ["외부 집행 (Tetragon)", ["enforce", "monitor", "monitor_only", "mixed"].includes(pol.external_enforcement),
               EXTERNAL_ENFORCEMENT[pol.external_enforcement] ?? "현재 상태 미확인"],
           ];
           const store = pol.history_store;
           return (
             <>
-              <div className={rt.stateBadges}>
+              <div className={rt.policyStates}>
                 {badges.map(([k, ok, v]) => (
                   <EvidenceBadge key={k} variant={ok ? "healthy" : "error"}>{`${k}: ${v}`}</EvidenceBadge>
                 ))}
@@ -58,7 +57,9 @@ export function RuntimePolicyPage() {
                     {pol.validity_items.slice(validityPagination.start, validityPagination.end).map((v) => (
                       <tr key={v.item}>
                         <td>{label(VALIDITY_ITEM, v.item)}</td>
-                        <td>{v.state && <Technical title={v.state === "ok" ? "정상" : v.state === "load_failed" ? "읽기 실패" : "상태 확인"}>{v.state}</Technical>}</td>
+                        <td>{v.state && <EvidenceBadge title={v.state} variant={v.state === "ok" ? "healthy" : v.state === "load_failed" ? "error" : "attention"}>
+                          {v.state === "ok" ? "정상" : v.state === "load_failed" ? "읽기 실패" : "상태 확인"}
+                        </EvidenceBadge>}</td>
                         <td>{label(VALIDITY_RESULT, v.result)}</td>
                       </tr>
                     ))}
@@ -83,13 +84,13 @@ export function RuntimePolicyPage() {
                     {pol.history.slice(historyPagination.start, historyPagination.end).map((h, i) => (
                       <tr key={i} className={h.same_version_content_changed ? rt.rowChanged : undefined}>
                         <td>{formatTime(h.at)}</td>
-                        <td><Technical title={h.event === "loaded" ? "읽기 완료" : "정책 이력"}>{h.event}</Technical></td>
+                        <td><span title={h.event}>{h.event === "loaded" ? "읽기 완료" : h.event === "load_failed" ? "읽기 실패" : <code>{h.event}</code>}</span></td>
                         <td>{h.policy_id}</td>
-                        <td>{h.policy_version}</td>
+                        <td className={rt.version}>{h.policy_version ?? "—"}</td>
                         <td className="mono" title={h.sha256 ?? undefined}>
                           {h.sha256 && <CopyId value={h.sha256} />}
                         </td>
-                        <td>{h.previous_version}</td>
+                        <td className={rt.version}>{h.previous_version ?? "—"}</td>
                         <td>{h.same_version_content_changed && "같은 버전 내용 변경"}</td>
                       </tr>
                     ))}

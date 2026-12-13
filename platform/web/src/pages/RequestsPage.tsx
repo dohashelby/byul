@@ -147,23 +147,23 @@ export function RequestsPage() {
       <UnknownTargetNotice environment={env} count={unknownTargetCount(q.data?.items, range)} />
       <PageHead title="요청 목록">
         <Segmented value={filters.outcome} onChange={(v) => patch({ outcome: v })} options={REQUEST_SERIES.map((x) => ({ value: x.key, label: x.label }))} />
+        <form onSubmit={openRequest} className={runtimeUi.lookup}>
+          <input
+            className="input mono"
+            placeholder="32자리 요청 ID"
+            aria-label="전체 요청 ID"
+            aria-invalid={lookupError || undefined}
+            aria-describedby={lookupError ? "request-id-error" : undefined}
+            value={lookup}
+            spellCheck={false}
+            onChange={(event) => {
+              setLookup(event.target.value);
+              setLookupError(false);
+            }}
+          />
+          <button className="btn btn-primary" type="submit">ID로 조회</button>
+        </form>
       </PageHead>
-      <form onSubmit={openRequest} className="row wrap">
-        <input
-          className="input mono"
-          placeholder="32자리 요청 ID"
-          aria-label="전체 요청 ID"
-          aria-invalid={lookupError || undefined}
-          aria-describedby={lookupError ? "request-id-error" : undefined}
-          value={lookup}
-          spellCheck={false}
-          onChange={(event) => {
-            setLookup(event.target.value);
-            setLookupError(false);
-          }}
-        />
-        <button className="btn btn-small" type="submit">ID로 조회</button>
-      </form>
       {(lookupError || (linkedId !== null && !selected)) && (
         <p id="request-id-error" className="small notice" role="alert">요청 ID는 32자리 16진수입니다.</p>
       )}

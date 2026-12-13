@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import type { RuntimeEvent } from "../../../api/types";
 import { Time } from "../../../components/Value";
 import { formatLocal } from "../../../lib/time";
-import { attributionFor, eventResult, eventTitle, isExample, outcomeText, RESULT_SERIES, sourceText, type ResultKey } from "./eventDisplay";
+import { attributionFor, eventResult, eventTitle, isExample, outcomeText, sourceText, type ResultKey } from "./eventDisplay";
 import { Sparkline } from "./Panels";
 import { RuntimeIndicator, RuntimeSourceLabel, type IndicatorTone } from "./RuntimeIndicator";
 import type { useRuntimeView } from "./ViewControls";
@@ -32,7 +32,6 @@ function StatusLabel({ state, children }: { state: RuntimeStatus; children: Reac
   return <RuntimeIndicator state={state} tone={indicatorTones[state]}>{children}</RuntimeIndicator>;
 }
 
-export const MaintainedSeries = RESULT_SERIES.map((item) => ({ ...item, color: item.key === "enforce_attempted" ? item.color : `var(--meaning-${item.key})` }));
 
 function getScheme(): "light" | "dark" {
   const choice = document.documentElement.dataset.theme;
@@ -67,11 +66,12 @@ type Controls = {
   retry: () => void;
 };
 
-export function RuntimeTitle({ title, example, view, updated, retry }: Omit<Controls, "targets"> & { title: string; example: boolean }) {
+export function RuntimeTitle({ title, example, view, updated, retry, filters }: Omit<Controls, "targets"> & { title: string; example: boolean; filters?: ReactNode }) {
   return <Group justify="space-between" gap="sm" data-runtime-align="title">
     <Group gap="xs"><Title order={1} size="h3">{title}</Title>
       {example && <Badge component="span" variant="light" color="gray" radius="xs" className={s.example}>예시 데이터</Badge>}
     </Group>
+    {filters}
     <Group gap="xs" className={s.refresh}>
       {updated > 0 && <time dateTime={new Date(updated).toISOString()}>마지막 갱신 {formatLocal(new Date(updated).toISOString())}</time>}
       <label>자동 갱신 <select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>
@@ -127,15 +127,15 @@ export type Metric = {
 export function RuntimeMetrics({ metrics }: { metrics: Metric[] }) {
   return <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="md" className={s.metrics} aria-label="운영 지표" data-runtime-align="metrics">
     {metrics.map(({ title, value, label, valueLabel, to, detail, samples, basis, info, secondary, meaning = "allowed" }) =>
-      <div key={title}>
-      <Anchor component={Link} to={to} title={info} aria-label={label} className={s.metric}>
+      <div key={title} className={s.statCard} data-result={meaning}>
+      <Anchor component={Link} to={to} title={[info, basis].filter(Boolean).join(" · ")} aria-label={label} className={s.metric}>
         <div className={s.metricCopy}>
           <Text size="sm" fw={600}>{title}</Text>
           {value === null
             ? <Text size="sm" className={s.missing}>미수집</Text>
             : <Stat size="md" classNames={{ value: s.metricNumber }} value={value} prefix={<span className={s.announced}>{valueLabel} </span>} />}
           {detail && <Text size="xs" className={s.missing}>{detail}</Text>}
-          {basis && <Text size="xs" className={s.missing}>{basis}</Text>}
+          {basis && <span className={s.announced}>{basis}</span>}
         </div>
         {value !== null && <div className={s.metricTrend} data-result={meaning}><Sparkline samples={samples} backdrop={s.spark} /></div>}
       </Anchor>
@@ -161,7 +161,7 @@ export function RecentEvents({ events, eventPath, onEvent }: { events: RuntimeEv
           <Table.Td>{sourceText(event.source)}</Table.Td>
           <Table.Td><UnstyledButton type="button" className={s.eventLink}>{eventTitle(event)}</UnstyledButton></Table.Td>
           <Table.Td><MantineResult event={event} />{isExample(event) && <> <RuntimeSourceLabel variant="example">예시</RuntimeSourceLabel></>}</Table.Td>
-          <Table.Td>{attribution && <MantineAttribution state={attribution.state} />}</Table.Td>
+          <Table.Td>{attribution ? <MantineAttribution state={attribution.state} /> : "—"}</Table.Td>
         </Table.Tr>;
       })}</Table.Tbody>
     </Table>

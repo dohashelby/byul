@@ -36,7 +36,7 @@ it("counts API requests and events, retains the observation-scope notice, and op
   mount(`/runtime/overview?${range}`);
   const status = within(await screen.findByRole("region", { name: "통제·관측 현황" }));
   expect(await status.findByText("정상", { exact: true })).toBeTruthy();
-  expect(await status.findByText("조회 범위 안내 →")).toBeTruthy();
+  expect(await status.findByText("조회 범위 안내")).toBeTruthy();
   expect(status.queryByText("통제 장애")).toBeNull();
   const requests = await screen.findByRole("link", { name: "요청 목록 보기" });
   expect(requests.textContent).toContain("합계 2");
@@ -120,9 +120,9 @@ it("keeps control failures and scope notices independently accessible", async ()
   mount(`/runtime/overview?${range}`, { ...fixture.api, [overviewPath]: response });
   const status = within(await screen.findByRole("region", { name: "통제·관측 현황" }));
   expect(await status.findByText("통제 장애")).toBeTruthy();
-  expect(status.getByText("통제 장애 1 →")).toBeTruthy();
+  expect(status.getByText("통제 장애 1")).toBeTruthy();
   expect(status.getByText("요청 통제 꺼짐")).toBeTruthy();
-  expect(await status.findByText("조회 범위 안내 →")).toBeTruthy();
+  expect(await status.findByText("조회 범위 안내")).toBeTruthy();
 });
 
 it("warns when the overview API reports an unavailable status inside HTTP 200", async () => {

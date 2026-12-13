@@ -158,9 +158,11 @@ describe("통합 개요", () => {
     const series = Object.fromEntries(Array.from(legend.querySelectorAll("li")).map((row) =>
       [row.querySelectorAll("span")[1]?.textContent, row.querySelector("strong")?.textContent]));
     expect(series["허용"]).toBe("41");
-    expect(series["정책 거부"]).toBe("15");
+    expect(series["차단"]).toBe("17");
+    const details = within(chart).getByLabelText("세부 분류별 건수", {selector: "ul"});
+    expect(details.textContent).toContain("정책 거부 15");
     expect(series["탐지"]).toBe("3");
-    expect(series["네트워크 정책 차단"]).toBe("2");
+    expect(details.textContent).toContain("네트워크 정책 차단 2");
     expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("56");
     expect(screen.queryByRole("heading", { name: "요청 처리 결과" })).toBeNull();
     const reasons = screen.getByText("거부·오류 사유").closest("article")!;

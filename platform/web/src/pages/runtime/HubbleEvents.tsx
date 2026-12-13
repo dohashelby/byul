@@ -70,7 +70,7 @@ export function HubbleEvents() {
     </FilterBar>
     <Query q={events}>{() => <TableCard>
       <UnknownTargetNotice environment={env} count={unknown} />
-      <table className={rt.statusTable}>
+      <table className={`${rt.statusTable} ${rt.events}`} aria-label="네트워크 이벤트 (Hubble)">
         <thead><tr><th>시각</th><th>환경</th>{paginatedSources && <th>출발</th>}{paginatedDestinations && <th>도착</th>}<th>결과</th><th>사유</th><th>기록</th></tr></thead>
         <tbody>{rows.slice(pagination.start, pagination.end).map((event) => {
           const o = event.observation!;

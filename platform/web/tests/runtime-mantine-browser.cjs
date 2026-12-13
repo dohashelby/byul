@@ -163,18 +163,23 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
   async function inspect(page, kind, scheme, size, role) {
     const root = page.locator(".runtime-mantine");
     const data = await root.evaluate((el, kind) => {
-      const rows = Array.from(el.querySelectorAll("[data-runtime-align]"));
+      const rows = Array.from(el.querySelectorAll("[data-runtime-align]")).filter(n => !n.closest("[data-runtime-align=title] [data-runtime-align=filters]"));
       const x = Object.fromEntries(rows.map(n => [n.getAttribute("data-runtime-align"),n.getBoundingClientRect().left]));
-      const visual = el.querySelector("[data-runtime-align=table]");
+      const visual = el.querySelector("[data-runtime-align=chart]");
+      const recent = el.querySelector("[data-runtime-align=table]");
       const title = el.querySelector("h1");
       const metrics = [...el.querySelectorAll("[data-runtime-align=metrics] > div > a:first-child")];
       const chartAndText = metrics.map(metric => {
         const svg = metric.querySelector("svg");
-        return svg ? svg.getBoundingClientRect().top - metric.firstElementChild.getBoundingClientRect().bottom : null;
+        if (!svg) return null;
+        const value = metric.firstElementChild.children[1];
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        return svg.getBoundingClientRect().left - range.getBoundingClientRect().right;
       });
       const borders = ["filters","status"].map(k => el.querySelector(`[data-runtime-align=${k}]`)).filter(Boolean)
         .map(n => Number.parseFloat(getComputedStyle(n).borderTopWidth));
-      const textSizes = [...el.querySelectorAll("p, dd, a, span")].filter(n => n.textContent.trim()==="미수집" && !n.firstElementChild)
+      const textSizes = [...el.querySelectorAll("p, dd, a, span")].filter(n => n.textContent.trim()==="미수집" && !n.firstElementChild && !n.closest("[data-runtime-align=metrics]"))
         .map(n => parseFloat(getComputedStyle(n).fontSize));
       const badges = [...el.querySelectorAll(".mantine-Badge-root")];
       const indicators = [...el.querySelectorAll("[data-runtime-status]")];
@@ -202,6 +207,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
         return (Math.max(...values) + .05) / (Math.min(...values) + .05);
       });
       return { x, bottom:visual?.getBoundingClientRect().bottom ?? 0, viewport:innerHeight,
+        recentTop:recent?.getBoundingClientRect().top,
         tableRow:tableRow?.getBoundingClientRect().height ?? null,
         tableTitleWeight:heading && getComputedStyle(heading).fontWeight,
         title: title?.textContent, borders, chartAndText, textSizes,
@@ -220,7 +226,7 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
     },kind);
     const aligned = [...Object.values(data.x)];
     assert(Math.max(...aligned)-Math.min(...aligned) <= 1,JSON.stringify(data.x));
-    assert(data.borders.every(n=>n===0));
+    assert.deepEqual(data.borders,kind==="현황" ? [0,1] : data.borders.map(()=>0));
     assert(data.textSizes.every(n=>n<=14));
     assert.equal(data.oneExample,1);
     assert(data.markerSize>=12 && data.markerCorner <= 4);
@@ -244,10 +250,11 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
     });
     assert.deepEqual(visibleViolations, []);
     if (kind === "현황") {
+      assert(data.bottom > 0 && data.recentTop >= data.bottom, "trend must precede recent events");
       assert.equal(data.chartAndText.length,5);
       assert(data.chartAndText.every(delta=>delta!==null && delta>=0));
       assert.equal(data.tableTitleWeight,"400");
-      if (size.name==="1920_125") assert(data.bottom<=data.viewport,`recent events bottom ${data.bottom} > ${data.viewport}`);
+      if (size.name==="1920_125") assert(data.bottom<=data.viewport,`trend bottom ${data.bottom} > ${data.viewport}`);
       const networkLink = root.getByRole("link", {name:"네트워크 정책 차단 내역 →"});
       assert.equal(await networkLink.count(),1);
       assert(new URL(await networkLink.getAttribute("href"), "https://example.test").searchParams.get("section") === "network");
@@ -277,8 +284,13 @@ const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
       const menuLabels = ["현황", "요청", "수집 상태", "재검증 요청", "프로세스·파일 이벤트 (Tetragon)"];
       for (const label of menuLabels) assert.equal(await sidebar.getByRole("link", {name:label, exact:true}).count(), 1);
       assert.equal(await sidebar.getByRole("link", {name:"현황",exact:true}).getAttribute("aria-current"), "page");
+      const currentLink = sidebar.getByRole("link", {name:"현황",exact:true});
+      assert.deepEqual(await currentLink.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.borderLeftWidth, style.boxShadow];
+      }), ["0px", "none"]);
       assert.equal(await navigation.locator("header").getByText(/확인 필요|재검증 대기/).count(), 0);
-      const attention = navigation.locator("main summary").getByText("확인 필요 2건 →");
+      const attention = navigation.locator("main summary").getByText("확인 필요 2건");
       await attention.click();
       for (const [label, route, linkName, screenshot] of [
         ["수집기 이상 1개", "/runtime/observe/collectors", "수집기 이상 1개", "viewer_수집상태_1440_light.png"],

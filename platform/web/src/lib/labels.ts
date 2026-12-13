@@ -303,6 +303,9 @@ export const APPROVAL_DETAIL: Record<string, string> = {
 
 export const VALIDITY_ITEM: Record<string, string> = { period: "기간", revocation: "철회", approval: "승인 확인" };
 export const VALIDITY_RESULT: Record<string, string> = {
+  within: "유효기간 내", "within configured period": "유효기간 내",
+  unbounded: "기간 제한 없음", policy_unavailable: "정책 확인 불가",
+  "before valid_from": "유효기간 시작 전", "valid_until elapsed": "유효기간 만료",
   not_configured: "미설정", POLICY_APPROVAL_VERIFIED: "확인됨",
   not_revoked: "폐기 목록 확인됨 · 해당 정책 폐기 없음", revoked: "폐기된 정책",
   REVOCATIONS_NOT_FOUND: "폐기 목록 파일 없음", REVOCATIONS_READ_ERROR: "폐기 목록 읽기 오류",

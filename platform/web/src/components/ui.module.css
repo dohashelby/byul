@@ -693,3 +693,38 @@ button.metric:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* The same table, filter and detail components also serve Update. */
+:global([data-runtime-ui]) main {
+  .sectionHead {justify-content:flex-start; gap:12px 18px; min-height:34px}
+  .sectionHead h2 {font:700 21px/1.35 var(--font-sans); letter-spacing:-.04em}
+  .segment, .filterField {height:30px; font:500 12px/1.35 var(--font-sans)}
+  .segment[aria-pressed=true], .tab[aria-selected=true] {
+    color:var(--accent-ink); background:var(--accent-soft); font-weight:650;
+  }
+  .filterBar {gap:8px 10px; min-width:0}
+  .filterBar details[open] {flex-basis:100%; min-width:0}
+  .filterBar details[open] .filterBar {padding-block:10px 2px}
+  .filterField {max-width:100%; overflow:hidden}
+  .filterField select {height:28px; min-width:0}
+  .filterKey {white-space:nowrap}
+  .tableWrap {border-radius:8px; min-width:0}
+  .table {font: 13px/1.45 var(--font-sans)}
+  .table thead th {background:var(--surface-2); color:var(--text-2); font-size:12px; font-weight:600}
+  .table :is(th,td) {padding:9px 12px; height:40px}
+  .table tbody tr:hover {background:var(--row-hover)}
+  .table tbody tr[aria-selected=true] {background:var(--row-selected)}
+  .tableFoot {font-size:12px; color:var(--muted); gap:10px; flex-wrap:wrap}
+  .panel {min-width:0; color:var(--text)}
+  .panelHead {padding:16px 18px; background:var(--surface); gap:12px}
+  .panelTitle {font:700 17px/1.4 var(--font-sans); letter-spacing:-.025em}
+  .panelBody {padding:16px 18px 28px; overflow-wrap:anywhere}
+  .panelBody .kv {grid-template-columns:minmax(88px, 30%) minmax(0,1fr); gap:0 12px}
+  .panelBody .kv :is(dt,dd) {border-bottom:1px solid var(--grid); padding-block:8px; min-width:0; margin:0}
+  .panelBody .kv dt {color:var(--muted); font-size:12px; font-weight:500}
+  .panelBody .kv dd {color:var(--text); font-size:13px; overflow-wrap:anywhere}
+  .tabs {gap:4px; padding:6px 12px; background:var(--surface)}
+  .tab {padding:7px 10px; font-size:12px; border-radius:5px; border:0; margin:0}
+  .tab:hover {background:var(--surface-2)}
+  .jsonFold {max-width:100%; overflow:auto}
+}

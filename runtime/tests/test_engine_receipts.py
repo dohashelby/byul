@@ -137,7 +137,9 @@ class CollectorTests(unittest.TestCase):
     def test_window_resets_after_failure_and_output_has_no_text(self):
         clock = iter([NOW, NOW + timedelta(seconds=10), NOW + timedelta(seconds=20), NOW + timedelta(seconds=30)])
         line = f"2026-11-09T02:59:59Z Received request chatcmpl-{RID}: prompt: {PROMPT}\n".encode()
-        run = Run((0, line), (1, b""), subprocess.TimeoutExpired("kubectl", 20), (0, b""))
+        listing = pod_listing(engine_pod("engine-active", "active"))
+        run = Run(listing, (0, line), listing, (1, b""), subprocess.TimeoutExpired("kubectl", 20),
+                  listing, (0, b""), listing)
         c = collector.Collector(
             "ctx", "serving", "app=serving-engine", Path("unused"), since_s=60, runner=run, clock=lambda: next(clock)
         )
@@ -150,12 +152,57 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(last["window_started_at"], "2026-11-09T02:59:30Z")  # restarted after the gap
         self.assertEqual(len(last["receipts"]), 1)  # positive evidence is kept
         self.assertNotIn("secret", json.dumps(last))
-        self.assertIn("--timestamps=true", run.commands[0])
+        self.assertIn("--timestamps=true", run.commands[1])
         self.assertEqual(run.commands[0][run.commands[0].index("-l") + 1], "app=serving-engine")
 
     def test_rejects_unsafe_selector(self):
         with self.assertRaises(SystemExit):
             collector.main(["--context", "c", "--namespace", "serving", "--selector", "app=x;rm", "--output", "/tmp/x"])
+
+
+def engine_pod(name, uid, *, phase="Running", terminating=False):
+    return {
+        "metadata": {"name": name, "uid": uid, "deletionTimestamp": "2026-11-09T03:00:00Z" if terminating else None},
+        "status": {"phase": phase, "conditions": [{"type": "Ready", "status": "True"}]},
+    }
+
+
+def pod_listing(*items):
+    return 0, json.dumps({"items": items}).encode()
+
+
+class ActivePodCollectorTests(unittest.TestCase):
+    def test_terminal_and_terminating_pods_are_skipped(self):
+        listing = pod_listing(
+            engine_pod("engine-active", "active"),
+            engine_pod("engine-completed", "old", phase="Succeeded"),
+            engine_pod("engine-deleting", "old-2", terminating=True),
+        )
+        run = Run(listing, (0, f"2026-11-09T02:59:59Z chatcmpl-{RID}\n".encode()), listing)
+        subject = collector.Collector("ctx", "serving", "app=serving-engine", Path("unused"),
+                                      runner=run, clock=lambda: NOW)
+        result = subject.collect()
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(result["receipts"], [{"request_id": RID, "observed_at": "2026-11-09T02:59:59Z"}])
+        self.assertEqual(len(run.commands), 3)
+        self.assertIn("engine-active", run.commands[1])
+        self.assertNotIn("-l", run.commands[1])
+        self.assertNotIn("engine-active", json.dumps(result))
+
+    def test_partial_active_read_and_target_replacement_do_not_claim_coverage(self):
+        active = engine_pod("engine-active", "first")
+        tests = (
+            (pod_listing(active, engine_pod("engine-peer", "peer")), [(0, b""), (1, b"")], "KUBECTL_FAILED"),
+            (pod_listing(active), [(0, b""), pod_listing(engine_pod("engine-active", "replaced"))], "ACTIVE_PODS_CHANGED"),
+        )
+        for listing, replies, reason in tests:
+            with self.subTest(reason=reason):
+                run = Run(listing, *replies)
+                subject = collector.Collector("ctx", "serving", "app=serving-engine", Path("unused"),
+                                              runner=run, clock=lambda: NOW)
+                result = subject.collect()
+                self.assertEqual((result["state"], result["reason"], result["window_started_at"]),
+                                 ("error", reason, None))
 
 
 class LookupTests(unittest.TestCase):

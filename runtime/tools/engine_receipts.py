@@ -30,6 +30,7 @@ NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
 SELECTOR = re.compile(r"[A-Za-z0-9./_-]+=[A-Za-z0-9._-]+(,[A-Za-z0-9./_-]+=[A-Za-z0-9._-]+)*")
 MAX_LOG_BYTES = 32 * 1024 * 1024
 MAX_IDS = 20000
+MAX_ACTIVE_PODS = 32
 TIMEOUT_S = 20
 
 
@@ -68,6 +69,10 @@ def extract(output: bytes) -> dict[str, str]:
     return found
 
 
+class CollectionError(Exception):
+    pass
+
+
 class Collector:
     def __init__(
         self,
@@ -85,40 +90,71 @@ class Collector:
         self.output, self.since_s, self.run, self.clock = output, since_s, runner, clock
         self.receipts: dict[str, str] = {}
         self.window_started_at: datetime | None = None
+        self._previous_targets: dict[str, str] | None = None
 
-    def command(self) -> list[str]:
-        command = [
-            "kubectl",
-            "--context",
-            self.context,
-            "-n",
-            self.namespace,
-            "logs",
-            "-l",
-            self.selector,
-            "--since",
-            f"{self.since_s}s",
-            "--timestamps=true",
-            "--prefix=false",
-            "--tail=-1",
-            "--max-log-requests=8",
-            "--ignore-errors=false",
-        ]
+    def _command(self, *args: str) -> list[str]:
+        return ["kubectl", "--context", self.context, "-n", self.namespace, *args]
+
+    def _read(self, command: list[str], deadline: float) -> bytes:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(command, TIMEOUT_S)
+        result = self.run(command, capture_output=True, timeout=remaining, check=False)
+        if result.returncode:
+            raise CollectionError("KUBECTL_FAILED")
+        if len(result.stdout) > MAX_LOG_BYTES:
+            raise CollectionError("OUTPUT_TOO_LARGE")
+        return result.stdout
+
+    def _active_pods(self, deadline: float) -> dict[str, str]:
+        output = self._read(self._command("get", "pods", "-l", self.selector, "-o", "json"), deadline)
+        try:
+            items = json.loads(output)["items"]
+            active = {}
+            for item in items:
+                metadata, status = item["metadata"], item["status"]
+                if metadata.get("deletionTimestamp") or status.get("phase") != "Running":
+                    continue
+                if not any(c["type"] == "Ready" and c["status"] == "True" for c in status.get("conditions", [])):
+                    continue
+                name, uid = metadata["name"], metadata["uid"]
+                if not NAME.fullmatch(name) or not isinstance(uid, str) or not uid or name in active:
+                    raise ValueError("invalid Pod identity")
+                active[name] = uid
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as error:
+            raise CollectionError("POD_LIST_INVALID") from error
+        if not active or len(active) > MAX_ACTIVE_PODS:
+            raise CollectionError("ACTIVE_PODS_UNAVAILABLE")
+        return active
+
+    def _logs(self, pod: str, deadline: float) -> bytes:
+        command = self._command(
+            "logs", pod, "--since", f"{self.since_s}s", "--timestamps=true", "--prefix=false", "--tail=-1",
+        )
         if self.container:
             command += ["-c", self.container]
-        return command
+        return self._read(command, deadline)
 
     def collect(self) -> dict[str, Any]:
         now = self.clock()
+        deadline = time.monotonic() + TIMEOUT_S
         reason = None
+        targets = None
         try:
-            result = self.run(self.command(), capture_output=True, timeout=TIMEOUT_S, check=False)
-            if result.returncode:
-                reason = "KUBECTL_FAILED"
-            elif len(result.stdout) > MAX_LOG_BYTES:
-                reason = "OUTPUT_TOO_LARGE"
-            else:
-                found = extract(result.stdout)
+            targets = self._active_pods(deadline)
+            found = {}
+            bytes_read = 0
+            for pod in sorted(targets):
+                output = self._logs(pod, deadline)
+                bytes_read += len(output)
+                if bytes_read > MAX_LOG_BYTES:
+                    raise CollectionError("OUTPUT_TOO_LARGE")
+                for request_id, stamp in extract(output).items():
+                    found[request_id] = min(stamp, found.get(request_id, stamp))
+            if self._active_pods(deadline) != targets:
+                raise CollectionError("ACTIVE_PODS_CHANGED")
+        except CollectionError as error:
+            reason = str(error)
         except subprocess.TimeoutExpired:
             reason = "TIMEOUT"
         except OSError:
@@ -127,8 +163,12 @@ class Collector:
             # A failed read is a coverage gap: the next success restarts the window.
             self.window_started_at = None
         else:
-            if self.window_started_at is None:
+            if self._previous_targets is not None and self._previous_targets != targets:
+                # The old Pod history may be inaccessible. Restart negative coverage at discovery.
+                self.window_started_at = now
+            elif self.window_started_at is None:
                 self.window_started_at = now - timedelta(seconds=self.since_s)
+            self._previous_targets = targets
             for request_id, stamp in found.items():
                 if request_id not in self.receipts or stamp < self.receipts[request_id]:
                     self.receipts[request_id] = stamp

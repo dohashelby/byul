@@ -2,7 +2,7 @@
 from guard.runtime.bounded import strict_json
 import re
 from guard.store.packs import get_pack
-from .field_originals import _original, _report_graph, _reader_for_report, _result_for_report
+from .field_originals import _original, _report_graph, _reader_for_report, _result_for_report, original_functional_verdict
 from .response_preparation import response_case_inputs
 
 
@@ -74,7 +74,7 @@ def review_response_report(store, report_ref, reader_evd_ref):
         'unredacted_capture_digest_recomputed': False,
         'capture_metadata_gaps': capture_gaps,
         'original_security_verdict': result.verdicts.security.value,
-        'original_functional_verdict': result.verdicts.functional.value,
+        'original_functional_verdict': original_functional_verdict(result),
         'original_security_failure_tags': [t.value for t in result.security_failure_tags],
         'private_response_values_replayed': False, 'response_semantics_recomputed': False, 'installed_source_verified': False,
         'actual_reader_or_actor_verified': False, 'whole_check_verified': False,

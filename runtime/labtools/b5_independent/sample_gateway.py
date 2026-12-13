@@ -39,12 +39,25 @@ BASELINE_FILES = {
 }
 
 
-def check_baseline():
+INTEGRATION = "2abba6d4"
+INTEGRATION_FILES = {
+    'gateway/request_flow.py': '4f4b7fdac31207814683f35f0e711e7979468922e4df5a6322d2c09c44328d13',
+    'gateway/request_records.py': '600d98bbe430da57f1718209225924ed5b1f962a1b230c3204372fac0849f6fb',
+    'gateway/relay.py': 'f2699fef413477f7b21019856e1e85211642b6261b9f1e72844dba1c7e14f5de',
+    'gateway/http_handler.py': '3d0ece5a6aaec93934b48e3f10778b22e81ae0821921d1017dcfdf485c2b226c',
+    'gateway/engine_client.py': '91131d14587acf84bef45f0c85a038cb695d127a48e7b508738b1bd6a145842b',
+    'gateway/response_timeout.py': '8a17a5ce1f59320370d41db9a76b76deeddbaa602dd0eae19b38b0b88dc988d8',
+    'observation/store.py': '61ed2d45705d611f4fb2e44a898a3a18721af7220dbe39f908faeb2e1a56634c',
+}
+SUPPORTED_SOURCES = {BASELINE: BASELINE_FILES, INTEGRATION: INTEGRATION_FILES}
+
+
+def check_baseline(revision=BASELINE):
     root = Path(serving_runtime.__file__).resolve().parent
-    mismatched = [name for name, expected in BASELINE_FILES.items()
+    mismatched = [name for name, expected in SUPPORTED_SOURCES[revision].items()
                   if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected]
     if mismatched:
-        raise RuntimeError(f"diagnostic only supports {BASELINE}; changed files: {', '.join(mismatched)}")
+        raise RuntimeError(f"diagnostic source {revision} does not match: {', '.join(mismatched)}")
 
 
 def output_file(path):
@@ -91,7 +104,8 @@ class JournalFile:
 
 
 class Probe:
-    def __init__(self, one_in, limit, seed):
+    def __init__(self, one_in, limit, seed, revision=BASELINE):
+        self.revision = revision
         self.one_in, self.limit, self.seed = one_in, limit, seed
         self.random = random.Random(seed)
         self.local = local()
@@ -297,7 +311,7 @@ class Probe:
         return result
 
     def __enter__(self):
-        check_baseline()
+        check_baseline(self.revision)
         flow = request_flow.RequestFlow
         try:
             self.hook(LimitedThreadingHTTPServer, "process_request_thread", self.connection)
@@ -345,7 +359,7 @@ class Probe:
     def dump(self, stream):
         end = {"monotonic_ns": monotonic_ns(), "realtime_ns": time_ns()}
         stream.write(json.dumps({"type": "meta", "one_in": self.one_in, "seed": self.seed,
-                                 "limit": self.limit, "capture_start": self.anchor, "capture_end": end,
+                                 "limit": self.limit, "source_revision": self.revision, "capture_start": self.anchor, "capture_end": end,
                                  "counts": dict(self.count), "written": len(self.rows)}) + "\n")
         for row in self.rows:
             stream.write(json.dumps(row, separators=(",", ":")) + "\n")
@@ -355,14 +369,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output")
     parser.add_argument("--check-baseline", action="store_true", help="verify installed module bytes; do not serve")
+    parser.add_argument("--source-revision", choices=SUPPORTED_SOURCES, default=BASELINE)
     parser.add_argument("--one-in", type=int, default=8)
     parser.add_argument("--max-samples", type=int, default=512)
     parser.add_argument("--seed", type=int, default=84513)
     parser.add_argument("serve_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    check_baseline()
+    check_baseline(args.source_revision)
     if args.check_baseline:
-        print(f"{BASELINE}: {len(BASELINE_FILES)} installed modules matched")
+        print(f"{args.source_revision}: {len(SUPPORTED_SOURCES[args.source_revision])} installed modules matched")
         return 0
     if not args.output:
         parser.error("passing --output is required when serving")
@@ -374,7 +389,7 @@ def main():
     from serving_runtime.cli import main as runtime_main
 
     with output_file(args.output) as stream:
-        probe = Probe(args.one_in, args.max_samples, args.seed)
+        probe = Probe(args.one_in, args.max_samples, args.seed, args.source_revision)
         try:
             with probe:
                 return runtime_main(serve)

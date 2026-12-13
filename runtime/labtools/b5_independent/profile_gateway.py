@@ -27,6 +27,11 @@ from serving_runtime.gateway.response_timeout import DeadlineWatchdog
 from serving_runtime.observation.store import JsonlStore
 from serving_runtime.policy.policy import load_policy
 
+if __package__:
+    from . import sample_gateway
+else:
+    import sample_gateway
+
 TOKEN = "independent-loopback-profile-token"
 
 
@@ -134,6 +139,10 @@ def gateway_server(control, directory, backend_url, model_id, opts):
             return
         samples = defaultdict(list)
         with ExitStack() as stack:
+            probe = None
+            if opts.get("slot_probe_revision"):
+                probe_stream = stack.enter_context(sample_gateway.output_file(opts["output"] / "slots.jsonl"))
+                probe = stack.enter_context(sample_gateway.Probe(1, opts["requests"], 84513, opts["slot_probe_revision"]))
             install_timers(stack, samples)
             if opts["profiler"] == "viztracer":
                 from viztracer import VizTracer
@@ -157,6 +166,8 @@ def gateway_server(control, directory, backend_url, model_id, opts):
                 if monotonic() >= until:
                     raise RuntimeError("Gateway still holds client handlers after the trial")
                 sleep(0.005)
+            if probe is not None:
+                probe.dump(probe_stream)
         if opts["profiler"].startswith("yappi"):
             stats = yappi.get_func_stats()
             stats.save(str(opts["output"] / "profile.pstat"), type="pstat")
@@ -184,7 +195,8 @@ def request_once(address, tls, body, completion_boundary):
             "Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}", "Connection": "close",
         })
         response = conn.getresponse()
-        row = {"status": response.status, "connect_ns": connected - started, "tls_resumed": tls_reused}
+        row = {"status": response.status, "connect_ns": connected - started,
+               "tls_resumed": tls_reused, "request_id": response.headers.get("X-Request-ID")}
         if response.status != 200:
             row["error"] = json.loads(response.read()).get("error", {}).get("code")
             return row
@@ -209,7 +221,7 @@ def request_once(address, tls, body, completion_boundary):
 
 def run(opts):
     output = opts["output"]
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir="/private/tmp" if Path("/private/tmp").is_dir() else None) as scratch:
         directory = Path(scratch)
         subprocess.run([
@@ -277,8 +289,11 @@ def main():
     parser.add_argument("--concurrency", type=int, choices=(1, 4, 8, 16), default=8)
     parser.add_argument("--words", type=int, choices=(32, 256), default=32)
     parser.add_argument("--requests", type=int, default=120)
+    parser.add_argument("--slot-probe-revision", choices=sample_gateway.SUPPORTED_SOURCES)
     parser.add_argument("--completion-boundary", choices=("done", "eof"), default="eof")
     args = parser.parse_args()
+    if args.slot_probe_revision and not 1 <= args.requests <= 4096:
+        parser.error("the slot probe supports at most 4096 requests per trial")
     if args.requests < args.concurrency:
         parser.error("requests must be at least the configured concurrency")
     run(vars(args))

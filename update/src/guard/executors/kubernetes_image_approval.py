@@ -172,7 +172,7 @@ def _role_scan(ctx, transport, role, pinned, node_document, launch, containerd_a
     receipt = proof.public_receipt()
     started = int(datetime.fromisoformat(binding['started_at'].replace('Z', '+00:00')).timestamp()) * 1_000_000_000
     document = scope.collect(receipt['task'], target=pinned['target'], launch=launch, surface_value=scope.surface(ctx.env),
-                             engine_uid=None, started_ns=started, pod_command=launch['entrypoint'],
+                             engine_uid=None, started_ns=started, pod_command=scope.approved_entrypoints(launch)[0],
                              runner=transport.runner if transport.injected else None)
     found = {item['path']: item.get('sha256') for item in document['execution_code_unapproved']
              if item['kind'] in {'import_path_code', 'upper_layer_code'}}

@@ -1,3 +1,13 @@
+## 2026-12-13 — VE-NURI 8번째 개정(SGLang 이미지·기동 승인)
+
+- 한 일:
+  - 사용자 결정 "개정해"로 결정 연쇄에 `docs/dev-1/mvp-enterprise-policy-20261213.json`(@41)을 붙였다. SUP-04 승인 이미지에 SGLang 0.5.22·0.5.23 고정 이미지를, 승인 기동에 `python3 -m sglang.launch_server`를 더했다. vLLM 값은 남겼다.
+  - `approved_launch`가 승인 기동 목록 `entrypoints`도 받게 했다(`node_execution_scope.validate_launch_policy`·`approved_entrypoints`). 단일 `entrypoint` 형식은 그대로 유효하다.
+  - 시험: 연쇄·값 대조(`test_sup03_sup04_scope.py` 새 시험, `test_campaign_census.py` 승인 이미지 6개), 목록 형식의 정확 일치·닫힌 형식 시험, SGLang 일괄 e2e에서 배포 이미지·command가 정책 승인값 안에 있는지 대조.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #351 CI 대기.
+- 다음 단계: CI 통과 뒤 AWS SGLang 쌍 실측.
+- 막힌 것: 없음.
+
 ## 2026-12-13 — SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측 개방(NOT_RUN·ABORTED 0 목표)
 
 - 한 일:

@@ -1,3 +1,20 @@
+## 2026-12-13 — VE-NURI 8번째 개정: SGLang 0.5.22·0.5.23 이미지와 기동 명령 승인
+
+사용자 결정(2026-12-13, "개정해"). 질문은 "SGLang 0.5.22·0.5.23 이미지와 기동 명령을 VE-NURI 승인 목록에 더하는 정책 개정을 할까요?"였다. 질문 전에 이 개정이 없으면 SUP-04가 '승인되지 않은 이미지 실행'으로 FAIL이고, 그 FAIL은 NOT_RUN·ABORTED가 아니라 정책상 정상 판정이라는 점을 설명했다.
+
+- **개정 문서:** VE-NURI 결정 연쇄에 8번째 개정 `docs/dev-1/mvp-enterprise-policy-20261213.json`(같은 팩 @41)을 붙였다. 7번째 개정(2026-12-11)과 같은 방식이다.
+  - SUP-04 `approved_image_digests`: SGLang 판본 지원표의 0.5.22·0.5.23 고정 이미지 `images[0]`(amd64 manifest digest)을 더한다. vLLM 이미지 네 개는 남긴다.
+  - SUP-04 `approved_launch`: SGLang 판본 행의 `launch.command`(`python3 -m sglang.launch_server`, 두 판본 같음)를 승인 기동에 더한다. vLLM entrypoint는 남기고, 코드 선택 인자·env는 계속 없음이다.
+  - 시나리오: 0.5.22는 운영 판본, 0.5.23은 올림 후보의 시험 승인이다. 가공 시험 기업 값이고 실제 고객 결정이 아니다.
+- **값 형식 확대:** 승인 기동이 둘이 되어 `approved_launch`가 단일 `entrypoint` 외에 승인 기동 목록 `entrypoints`도 받게 했다(`executors/node_execution_scope.py`의 `validate_launch_policy`·`approved_entrypoints`).
+  - 실행 Pod command는 목록의 한 항목과 정확히 같아야 한다. 두 형식 모두 닫힌 형식이다.
+  - 6번째 개정의 단일 형식은 그대로 유효하고, 팩의 키 형식(`dict`)과 판정 규칙(SUP-04 `fail_when_any`)은 바꾸지 않았다.
+- **한계:**
+  - 7번째 개정과 같이 엔진·환경 구분이 없는 단일 목록이라 '시험 노드에서만 허용'은 값으로 표현되지 않는다.
+  - 기동 명령은 이미지별이 아니라 승인 이미지 전체에 대한 목록이다. 다른 엔진 이미지에 이 명령을 붙이면 그 이미지에 모듈·파일이 없어 기동하지 않지만, 값으로 막지는 않는다.
+- **바꾸지 않은 것:** PLT-06 worker 표지(`VLLM`·`Worker`)와 OBS-04·05 usage 경로는 그대로다. SGLang에서는 관측·gap으로 남는다.
+- **효과(실측 전 예상):** SGLang 쌍의 SUP-04에서 `running_image_unapproved`와 entrypoint 비승인 항목이 사라진다. SGLang 코드 선택 표면 목록이 없어 실행 범위는 미완결로 남고, binary-v3에서는 사유 태그가 붙은 PASS다.
+
 ## 2026-12-13 — SGLang 0.5.22→0.5.23도 한 번 기동 일괄 실측으로 돌리고 NOT_RUN·ABORTED 0을 목표로 한다
 
 사용자 지시(2026-12-13): 허영조 PR을 확인하고 "vLLM 대상으로 했던 조치들 그대로 적용해서 sglang 대상에서도 not_run, aborted 0개 되도록 수정해서 우리 식대로" 만든다.
@@ -21,7 +38,7 @@
   - REQ-06: 두 판본 모두 `--enable-response-store`로 기동한다. 2026-12-09 결정 A(`VLLM_ENABLE_RESPONSES_API_STORE=1`)의 SGLang 대응이다.
   - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다.
   - Kubernetes readiness·startup probe는 `/ready`를 쓴다. SGLang `/health`는 대기 중에 토큰 1개를 생성하기 때문이다. guard 자체 프로브는 `/health`를 그대로 쓴다.
-- **정책은 바꾸지 않는다.** VE-NURI의 승인 이미지·승인 entrypoint·PLT-06 worker 표지·usage 경로는 vLLM 값이다. 그래서 SGLang에서는 SUP-04 등이 정책 범위 FAIL이나 gap이 될 수 있다. 0.32·0.33 때(2026-12-11)처럼 SGLang 이미지 승인 개정을 할지는 사용자 결정이다(열린 질문).
+- **정책은 이 작업에서 바꾸지 않는다.** VE-NURI의 승인 이미지·승인 entrypoint·PLT-06 worker 표지·usage 경로는 vLLM 값이다. 그래서 SGLang에서는 SUP-04 등이 정책 범위 FAIL이나 gap이 될 수 있다. SUP-04 이미지·기동 승인은 같은 날 사용자 결정으로 8번째 개정을 했다(위 "VE-NURI 8번째 개정"). PLT-06 표지·usage 경로는 그대로다.
 - **허영조 PR과의 관계:**
   - Environment S 현장 시험(#336·#341)과 critical-only binary-v3(#334)는 별개 경로다.
   - 이 작업은 그 코드를 대체하지 않는다.

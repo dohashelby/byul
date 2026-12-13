@@ -164,7 +164,11 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json",
                         # Same pack (2026-12-11 user decision): VE-NURI also approves the pinned 0.32.0 and 0.33.0
                         # release images (SUP-04) for the non-MVP pair run; the MVP pair images stay approved.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json",
+                        # Same pack (2026-12-13 user decision "개정해"): VE-NURI also approves the pinned SGLang
+                        # 0.5.22 and 0.5.23 release images and the SGLang release launch command (SUP-04) for the
+                        # SGLang pair run; every vLLM image and the vLLM launch stay approved.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):

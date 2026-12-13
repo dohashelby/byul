@@ -1850,6 +1850,11 @@
       "manifest_sha256": "e52ebb8c31513152300d77c49217d17e377aecaf00643f6a2607fe07532d20aa",
       "reviewed_by": "Claude / SGLang 0.5.22→0.5.23 기본 대상 일괄 실측 개방 / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-13T06:25:36+00:00"
+    },
+    {
+      "manifest_sha256": "7f826032583391a8fbf47b509ba6b23af4b231b46686ade653cb85c461f9cfc2",
+      "reviewed_by": "Claude / VE-NURI 8번째 개정(SGLang 이미지·기동 승인)과 approved_launch 승인 기동 목록 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-13T09:11:49+00:00"
     }
   ]
 }

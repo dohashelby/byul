@@ -429,7 +429,7 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
     seen = {}
 
     def execute_update(store, pack, envs, policy, cfg, run_dir, as_of):
-        seen["cfg"], seen["envs"] = cfg, envs
+        seen["cfg"], seen["envs"], seen["policy"] = cfg, envs, policy
         run_dir.mkdir(parents=True)
         (run_dir / "baseline-dispatched.txt").write_text("ATTEMPT\n")
         published = root / "published" / "candidate-target.json"
@@ -468,10 +468,15 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
     engines = [doc for doc in created if doc["kind"] == "Deployment"]
     assert [doc["spec"]["template"]["spec"]["containers"][0]["image"] for doc in engines] == [
         releases[side]["image"] for side in front.SIDES]
+    # The VE-NURI policy (2026-12-13 amendment) approves both pinned SGLang images and the launch the Pods run.
+    from guard.executors import node_execution_scope as scope
+    approved = seen["policy"].values["SUP-04"]
     for doc, version in zip(engines, PAIR):
         launch = sglang_row(version)["launch"]
         container, = doc["spec"]["template"]["spec"]["containers"]
         assert container["command"] == launch["command"]
+        assert sglang_row(version)["images"][0] in approved["approved_image_digests"]
+        assert container["command"] in scope.approved_entrypoints(scope.validate_launch_policy(approved["approved_launch"]))
         assert container["args"][:2] == ["--model-path", "/models"] and container["args"][-4:] == SGLANG_ADDITIONS
         assert "--middleware" not in container["args"] and "--profiler-config" not in container["args"]
         assert not any(entry["name"] in {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"} or entry["name"].startswith("VLLM_")

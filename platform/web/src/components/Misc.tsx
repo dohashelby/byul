@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
@@ -167,6 +168,15 @@ export function InvalidRows({ items, what }: { items: InvalidItem[] | null | und
       </div>
     </details>
   );
+}
+
+export function SearchField({ label, placeholder, value, onChange, type = "search" }: {
+  label: string; placeholder: string; value: string; onChange: (value: string) => void; type?: "text" | "search";
+}) {
+  return <label className={s.search}>
+    <Search size={17} aria-hidden />
+    <input type={type} aria-label={label} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
+  </label>;
 }
 
 export function FilterSelect({

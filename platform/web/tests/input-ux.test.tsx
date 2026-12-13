@@ -8,8 +8,8 @@ import { InputIssueSummary } from "../src/components/InputEditor";
 import { TextField } from "../src/components/Form";
 import { Segmented } from "../src/components/Choice";
 import { hasConfirmedAnswer, inputIssueGroup } from "../src/lib/inputUx";
-import { PolicyEditorPage } from "../src/pages/DocumentsPage";
-import { PolicyForm, newPolicy } from "../src/pages/forms";
+import { EnvironmentEditorPage, PolicyEditorPage } from "../src/pages/DocumentsPage";
+import { PolicyForm, newEnvironment, newPolicy } from "../src/pages/forms";
 import { mockApi, renderAt } from "./helpers";
 
 const catalog: InputCatalog = { pack: { id: "PACK-BASELINE", revision: 34 }, available: false, reason: "Pack 34 준비 미완료", versions: [], bindings: [], parameters: {}, fixed_values: {}, limitations: [] };
@@ -29,6 +29,69 @@ function routes(doc = policy(), preview?: Partial<PolicyInputPreview>) {
 }
 
 describe("input UX boundaries", () => {
+  it("checks identifiers and the engine before posting a new environment", async () => {
+    const calls = mockApi(routes());
+    renderAt("/environments/new", "/environments/new", <EnvironmentEditorPage />);
+    const id = screen.getByLabelText("환경 ID");
+    fireEvent.change(id, { target: { value: "잘못된 ID" } });
+    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    const summary = screen.getByRole("alert", { name: "입력 내용을 확인해 주세요" });
+    expect(within(summary).getAllByRole("button")).toHaveLength(3);
+    fireEvent.click(within(summary).getByRole("button", { name: /환경 ID/ }));
+    expect(document.activeElement).toBe(id);
+    expect(id.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(id, { target: { value: "prod" } });
+    expect(within(summary).getAllByRole("button")).toHaveLength(2);
+    expect(id.getAttribute("aria-invalid")).toBeNull();
+    expect(calls.some(({ method, url }) => method === "POST" && url === "/api/environments")).toBe(false);
+  });
+
+  it("preserves environment changes after rejection and saves the corrected revision", async () => {
+    const doc = newEnvironment();
+    doc.environment_id = "prod";
+    doc.target.target_ref = "original";
+    doc.target.engine.name = "vllm";
+    const first = { ...meta, doc_id: "prod" };
+    mockApi({ ...routes(), "/api/environments/prod/revisions": { items: [first] },
+      "/api/environments/prod/revisions/1": { meta: first, document: doc } });
+    const fallback = globalThis.fetch;
+    const attempts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "/api/environments" || init?.method !== "POST") return fallback(input, init);
+      const submitted = JSON.parse(String(init.body));
+      attempts.push(submitted.target.target_ref);
+      if (attempts.length === 1) return new Response(JSON.stringify({ code: "SCHEMA_INVALID",
+        errors: [{ path: "/target/target_ref", message: "대상 ID를 다시 확인하세요." }] }), { status: 422 });
+      return new Response(JSON.stringify({ saved: { meta: { ...first, revision: 2 },
+        document: { ...submitted, revision: 2 } }, warnings: [] }), { status: 201 });
+    }));
+    renderAt("/environments/prod", "/environments/:id", <EnvironmentEditorPage />);
+    const input = await screen.findByDisplayValue("original") as HTMLInputElement;
+    const save = screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" });
+    fireEvent.change(input, { target: { value: "edited" } });
+    fireEvent.click(save);
+    await screen.findByText("저장 실패 · 입력 확인 필요");
+    expect(input.value).toBe("edited");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(input, { target: { value: "corrected" } });
+    fireEvent.click(save);
+    await screen.findByText("저장된 판본 2");
+    expect(attempts).toEqual(["edited", "corrected"]);
+    expect(input.value).toBe("corrected");
+  });
+
+  it("does not display schema errors on untouched policy fields", async () => {
+    const doc = newPolicy();
+    doc.policy_id = "demo";
+    doc.target_ref = "prod";
+    doc.validity.valid_from = "2026-12-13T00:00:00Z";
+    mockApi(routes(doc, { errors: [{ path: "/runtime/gateway/allowed_models", message: "[] should be non-empty" }] }));
+    renderAt("/", "/", <PolicyForm doc={doc} setDoc={() => {}} isNew issues={[]} warnings={[]} />);
+    await screen.findByText("0개 카드값 연결");
+    expect(screen.queryByText(/should be non-empty|does not match/)).toBeNull();
+    expect(screen.getByLabelText("허용 모델").closest("section")?.id).toBe("pol-basic");
+  });
+
   beforeEach(() => __setAuthForTest({ status: "disabled" }));
   afterEach(() => __setAuthForTest({ status: "loading" }));
 

@@ -72,13 +72,15 @@ export function FieldMessages({ ctx, path, exact }: { ctx: FormCtx; path: string
 }
 
 function Field({ label, ctx, path, children, hint, required }: { label: string; ctx: FormCtx; path: string; children: ReactNode; hint?: string; required?: boolean }) {
+  const hasError = issuesAt(ctx.issues, path).length > 0;
+  const descriptions = [hint && `${fieldMessageId(path)}-hint`, (hasError || issuesAt(ctx.warnings, path).length > 0) && fieldMessageId(path)].filter(Boolean).join(" ");
   return (
     <label className={p.field} data-field-path={path}>
       <span className={required ? p.req : undefined}>{label}</span>
       {Children.map(children, (child) => isValidElement(child) && typeof child.type === "string" && ["input", "select", "textarea"].includes(child.type)
-        ? cloneElement(child as ReactElement<Record<string, unknown>>, { "aria-label": label, "aria-invalid": ctx.issues.some((issue) => issue.path === path || issue.path.startsWith(`${path}/`)) || undefined, "aria-describedby": fieldMessageId(path) }) : child)}
-      {hint && <span className="muted">{hint}</span>}
-      <FieldMessages ctx={ctx} path={path} exact />
+        ? cloneElement(child as ReactElement<Record<string, unknown>>, { "aria-label": label, "aria-invalid": hasError || undefined, "aria-describedby": descriptions || undefined }) : child)}
+      {hint && <span className="muted small" id={`${fieldMessageId(path)}-hint`}>{hint}</span>}
+      <FieldMessages ctx={ctx} path={path} />
     </label>
   );
 }
@@ -116,7 +118,7 @@ export function TextField({
         aria-required={required}
         list={suggestions?.length ? listId : undefined}
         value={typeof v === "string" ? v : ""}
-        placeholder={nullable ? (placeholder ?? "모르면 비워 둠 (null)") : placeholder}
+        placeholder={nullable ? (placeholder ?? "미확인 시 비워 두세요") : placeholder}
         onChange={(e) => ctx.set(path, e.target.value === "" && nullable ? null : e.target.value === "" && optional ? undefined : e.target.value)}
       />
       {!!suggestions?.length && (
@@ -193,7 +195,7 @@ export function ListField({ ctx, path, label, required }: { ctx: FormCtx; path: 
   const [text, setText] = useState(Array.isArray(v) ? v.join(", ") : "");
   useEffect(() => setText(Array.isArray(v) ? v.join(", ") : ""), [JSON.stringify(v)]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Field label={label} ctx={ctx} path={path} hint="쉼표로 구분" required={required}>
+    <Field label={label} ctx={ctx} path={path} hint="여러 개는 쉼표로 구분하세요." required={required}>
       <input
         className={`input ${bad(ctx, path)}`}
         aria-required={required}
@@ -218,7 +220,7 @@ export function DateTimeField({ ctx, path, label, required }: { ctx: FormCtx; pa
   const v = getIn(ctx.doc, path);
   const local = typeof v === "string" ? toLocal(v) : "";
   return (
-    <Field label={label} ctx={ctx} path={path} hint={typeof v === "string" ? `저장 값: ${v}` : "비우면 null"} required={required}>
+    <Field label={label} ctx={ctx} path={path} hint={typeof v === "string" ? `저장 시각(UTC) ${v}` : undefined} required={required}>
       <input
         className={`input ${bad(ctx, path)}`}
         aria-required={required}

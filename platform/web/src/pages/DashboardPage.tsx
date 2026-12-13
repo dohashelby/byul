@@ -2,6 +2,8 @@ import { errorKind } from "../components/Misc";
 import { MantineRuntime, ProtectionBadge, RecentEvents, RuntimeMetrics, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
 import m from "./runtime/ui/mantine-runtime.module.css";
 import { Link } from "react-router-dom";
+import { CollectorGrid } from "./runtime/LiveSummary";
+import layout from "./DashboardPage.module.css";
 import { KeyValue } from "../components/DetailPanel";
 import { GATEWAY_REASON, GATEWAY_PRE_ENGINE_REASONS } from "../lib/labels";
 import { bucketize, inRange } from "../lib/time";
@@ -150,14 +152,14 @@ export function DashboardPage() {
             detail: events.data && `탐지 ${detections.length}건 중 · ${attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}`,
             to: link("/runtime/events", { source: "tetragon", result: "detected" }) },
         ]} />}
-      <div className={m.lower}>
+      <div className={`${m.lower} ${layout.charts}`}>
       {erows.length > chart.untimed && <RuntimeSection title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."
         to={link("/runtime/events")} kind="chart"><ResultTrend {...chart} onSelect={view.selectRange} height={190} /></RuntimeSection>}
       <RuntimeSection title="서빙 상태" info="현재 수집기가 확인한 수치만 표시합니다." to={link("/runtime/target")}>
         <ServingStatus status={status} gpu={!view.selectedTarget || status ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
       </RuntimeSection>
       </div>
-      <div className={m.lower}>
+      <div className={`${m.lower} ${layout.charts}`}>
         <RecentEvents events={important} eventPath={link("/runtime/events")} onEvent={(id) => view.patch({ sel: id })} />
       {top.length > 0 && <RuntimeSection title="거부·오류 사유" info="빈도가 높은 사유를 최대 다섯 건 표시합니다." to={link("/runtime/requests")}>
         <ol className={m.reasons}>{top.map(([reason, total], index) => <li key={reason}><Link to={link("/runtime/requests", { reason })}
@@ -168,6 +170,9 @@ export function DashboardPage() {
       </div>
 
       {status && <>
+        <Fold title="수집기별 마지막 수집" summary={collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}>
+          <CollectorGrid status={status} />
+        </Fold>
         <Fold title="적용 정책" summary={profile ?? (status.policy.loaded ? "적용됨" : "적용 안 됨")}>
           <KeyValue items={[
             ["정책 버전", status.policy.policy_ref?.policy_version ?? "미수집"],

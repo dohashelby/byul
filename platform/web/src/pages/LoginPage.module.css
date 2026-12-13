@@ -6,36 +6,30 @@
   background: var(--bg);
 }
 .box {
-  width: min(360px, 100%);
+  width: min(424px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 24px;
+  gap: 20px;
+  padding: clamp(22px, 5vw, 36px);
 }
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 4px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
 }
-.brandName {
-  font-size: 20px;
-  font-weight: 700;
-}
-.brandTag {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-}
+.box :global(.input) { height: 46px; }
 .title {
   margin: 0;
-  font-size: 16px;
+  font-size: 26px;
+  font-weight: 730;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  gap: 8px;
+  font-weight: 550;
+  font-size: 14px;
 }
 .hint {
   margin: 0;

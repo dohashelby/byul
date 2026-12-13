@@ -1,3 +1,5 @@
+import { getIn } from "../components/Form";
+import { validateId } from "../lib/inputUx";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams as useRouteParams } from "react-router-dom";
 import { ApiError } from "../api/client";
@@ -78,6 +80,11 @@ function rejected(error: unknown): FieldIssue[] {
   return [{ path: "/", message: String(error) }];
 }
 
+function unchangedIssues(issues: FieldIssue[], previous: unknown, next: unknown) {
+  return issues.filter(({ path }) => path && path !== "/" &&
+    JSON.stringify(getIn(previous, path)) === JSON.stringify(getIn(next, path)));
+}
+
 export function EnvironmentEditorPage() {
   const { id } = useRouteParams();
   const isNew = id === undefined;
@@ -104,7 +111,9 @@ export function EnvironmentEditorPage() {
 
   const onSave = () => {
     if (!canWrite || !doc || !fields.current || editor.localIssues.length) return;
-    const missing = missingRequiredInputs(fields.current);
+    const invalid = [...validateId(doc.environment_id, "/environment_id"), ...validateId(doc.target.target_ref, "/target/target_ref")];
+    if (!doc.target.engine.name) invalid.push({ path: "/target/engine/name", message: "사용할 엔진을 선택하세요." });
+    const missing = [...invalid, ...missingRequiredInputs(fields.current).filter(issue => !invalid.some(i => i.path === issue.path))];
     if (missing.length) {
       setIssues(missing);
       return;
@@ -134,7 +143,7 @@ export function EnvironmentEditorPage() {
       <InputIssueSummary issues={[...issues, ...editor.localIssues]} />
       {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
       <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending} aria-label="환경 입력">
-        <EnvironmentForm doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={warnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
+        <EnvironmentForm doc={doc} setDoc={(d) => { setDoc(d); setIssues(old => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={warnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && <History kind="environments" id={id} />}
     </div>
@@ -178,7 +187,9 @@ export function PolicyEditorPage() {
 
   const onSave = () => {
     if (!canWrite || confirm.isPending || !doc || !fields.current || editor.localIssues.length) return;
-    const missing = missingRequiredInputs(fields.current);
+    const invalid = validateId(doc.policy_id, "/policy_id");
+    if (!doc.environment_ref) invalid.push(...validateId(doc.target_ref, "/target_ref"));
+    const missing = [...invalid, ...missingRequiredInputs(fields.current).filter(issue => !invalid.some(i => i.path === issue.path))];
     if (missing.length) {
       setIssues(missing);
       return;
@@ -208,7 +219,7 @@ export function PolicyEditorPage() {
       {canWrite && <PreparationGroup title="저장 후 확인할 내용" note="묶음 발급에 필요한 환경 값은 환경 판본에서 확인하세요." issues={serverWarnings} open />}
       {serverWarnings.length > 0 && <div className="notice">저장했지만 실행 준비는 완료되지 않았습니다. 입력 연결·준비 상태에서 부족한 값을 확인하세요.</div>}
       <fieldset ref={fields} className={p.editorFields} disabled={!canWrite || save.isPending || confirm.isPending} aria-label="정책 입력">
-        <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues([]); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
+        <PolicyForm canPreview={canWrite} doc={doc} setDoc={(d) => { setDoc(d); setIssues(old => unchangedIssues(old, doc, d)); }} issues={[...issues, ...editor.localIssues]} warnings={serverWarnings} isNew={isNew} onLocalIssue={editor.reportIssue} />
       </fieldset>
       {!isNew && id && latest !== null && current.data && (
         <ConfirmPolicy key={`${id}:${latest}`} revision={latest} canWrite={canWrite} stored={current.data.document} edited={doc} onConfirm={approve} pending={save.isPending || confirm.isPending} />

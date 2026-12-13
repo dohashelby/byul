@@ -24,12 +24,12 @@ export function collectorNeedsAttention(collector: Pick<Collector, "source" | "s
   return collector.state === "disconnected" ? collector.source.startsWith("observation_feed") : collector.state !== "ok";
 }
 
-export function useRuntimeProblems(): RuntimeProblems | null {
+export function useRuntimeProblems(pollEvents = true): RuntimeProblems | null {
   const status = useRuntimeStatus().data?.item;
   const summary = useRequestSummary().data;
   const reval = useRevalidation().data;
   const lab = useLabReport().data?.item;
-  const events = useRuntimeEvents().data?.items;
+  const events = useRuntimeEvents(pollEvents).data?.items;
   if (!status || !summary) return null;
 
   const requests = summary.counts.error;

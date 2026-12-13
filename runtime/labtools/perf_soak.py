@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import hashlib
 import http.client
 import json
@@ -93,8 +94,24 @@ def sample_sensor_resources(context: str) -> dict[str, Any]:
 
 def sample_evidence(url: str, token: str | None, sensor_context: str | None = None) -> dict[str, Any]:
     started_at = _utc_now()
+    invalid_fields = []
+
     def read(route):
         return _read_gateway_document(url, route, token) if token is not None else ({}, {"state": "not_configured"})
+
+    def object_at(value, field):
+        if isinstance(value, dict):
+            return value
+        if value is not None:
+            invalid_fields.append(field)
+        return {}
+
+    def array_at(value, field):
+        if isinstance(value, list):
+            return value
+        if value is not None:
+            invalid_fields.append(field)
+        return []
 
     status, status_query = read("/api/status")
     collectors, collector_query = read("/api/collectors")
@@ -104,7 +121,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
     retention = {"state": "unavailable"}
     audit = {"state": "unavailable"}
     relay = {"state": "unavailable"}
-    for row in collectors.get("collectors") or ():
+    for row in array_at(collectors.get("collectors"), "collectors"):
         if not isinstance(row, dict):
             continue
         source = row.get("source")
@@ -123,7 +140,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                     if type(utilization) in (int, float) and 0 <= utilization <= 1:
                         kv = {"state": "sampled", "percent": round(100 * utilization, 2)}
         elif source == "record_retention":
-            limits = value.get("limits") or {}
+            limits = object_at(value.get("limits"), "record_retention.limits")
             files = value.get("files")
             entries = [entry for entry in files.values() if isinstance(entry, dict)] if isinstance(files, dict) else []
             retention = {
@@ -146,18 +163,19 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                 "rotation_reporting_writers": value.get("rotation_reporting_writers"),
                 "rotation_profiles": [
                     {"max_bytes": profile["max_bytes"], "backup_count": profile["backup_count"]}
-                    for profile in (value.get("rotation_profiles") or ())
+                    for profile in array_at(value.get("rotation_profiles"), "engine_audit.rotation_profiles")
                     if isinstance(profile, dict) and type(profile.get("max_bytes")) is int
                     and type(profile.get("backup_count")) is int
                 ],
             }
         elif source == "observation_feed_management_listener":
+            relay_writer = object_at(value.get("writer"), "relay.writer")
             relay = {"state": row.get("state"), "checked_at": row.get("last_success_at"),
-                     "open_gap": bool((value.get("writer") or {}).get("open_gap"))}
+                     "open_gap": bool(relay_writer.get("open_gap")) if relay_writer else None}
         if source not in _FEED_NAMES:
             continue
-        writer = value.get("writer") or {}
-        recording = writer.get("recording") or {}
+        writer = object_at(value.get("writer"), f"{source}.writer")
+        recording = object_at(writer.get("recording"), f"{source}.writer.recording")
         feeds[row["source"]] = {
             "state": row.get("state"),
             "last_success_at": row.get("last_success_at"),
@@ -172,6 +190,7 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
             "writer_write_failed": recording.get("write_failed"),
         }
     sensor_resources = sample_sensor_resources(sensor_context) if sensor_context is not None else None
+    record_store = object_at(status.get("record_store"), "status.record_store")
     return {
         "sample_started_at": started_at,
         "sample_finished_at": _utc_now(),
@@ -185,36 +204,54 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
             "collected_at": gpu.get("collected_at"),
             "devices": [{key: row.get(key) for key in (
                 "index", "utilization_percent", "memory_used_mib", "memory_total_mib",
-            )} for row in (gpu.get("gpus") or []) if isinstance(row, dict)] if gpu.get("fresh") is True else [],
+            )} for row in array_at(gpu.get("gpus"), "gpu.gpus") if isinstance(row, dict)] if gpu.get("fresh") is True else [],
         },
         "kv_cache": kv,
         "retention": retention,
         "engine_audit": audit,
         "relay": relay,
         "observation_session_id": status.get("observation_session_id"),
-        "backend_kind": (status.get("backend") or {}).get("kind", status.get("backend_kind")),
-        "policy_sha256": (status.get("policy") or {}).get("sha256"),
-        "record_store": {key: (status.get("record_store") or {}).get(key) for key in (
+        "backend_kind": object_at(status.get("backend"), "status.backend").get("kind", status.get("backend_kind")),
+        "policy_sha256": object_at(status.get("policy"), "status.policy").get("sha256"),
+        "record_store": {key: record_store.get(key) for key in (
             "state", "last_error_at",
         )},
         "feeds": feeds,
         "sensor_resources": sensor_resources,
         "sensor_context": sensor_context,
+        **({"invalid_fields": invalid_fields} if invalid_fields else {}),
     }
+
+
+def _checked_at(sample):
+    value = sample.get("checked_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return when if when.tzinfo is not None else None
 
 
 def rotation_delta(previous, current):
     count = current.get("rotation_count")
     generation = current.get("rotation_generation_sha256")
-    if current.get("state") != "ok" or type(count) is not int or not generation:
+    checked_at = _checked_at(current)
+    if current.get("state") != "ok" or type(count) is not int or not generation or checked_at is None:
         return {"state": "unavailable"}
     if not previous or not previous.get("rotation_generation_sha256"):
         return {"state": "first_sample"}
     if previous["rotation_generation_sha256"] != generation:
         return {"state": "writer_generation_changed"}
     previous_count = previous.get("rotation_count")
-    if previous.get("state") != "ok" or type(previous_count) is not int:
+    previous_at = _checked_at(previous)
+    if previous.get("state") != "ok" or type(previous_count) is not int or previous_at is None:
         return {"state": "unavailable"}
+    if checked_at == previous_at:
+        return {"state": "same_observation"}
+    if checked_at < previous_at:
+        return {"state": "observation_reordered"}
     if count < previous_count:
         return {"state": "counter_decreased"}
     return {"state": "sampled", "count": count - previous_count}
@@ -265,11 +302,13 @@ def record_soak(
             scheduled, dispatched, task = future
             evidence = task.result()
             audit = evidence.get("engine_audit") or {}
+            delta = rotation_delta(previous_audit, audit)
             _append(output, {
                 "type": "evidence", **evidence, "scheduled_offset_s": scheduled,
-                "dispatch_offset_s": dispatched, "audit_rotation_delta": rotation_delta(previous_audit, audit),
+                "dispatch_offset_s": dispatched, "audit_rotation_delta": delta,
             })
-            previous_audit = audit
+            if delta["state"] not in {"same_observation", "observation_reordered"}:
+                previous_audit = audit
             evidence_samples += 1
 
         while monotonic() - started < SOAK_SECONDS:

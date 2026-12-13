@@ -1,6 +1,7 @@
 """B5 preflights reject missing instrumentation before issuing requests."""
 
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -401,3 +402,72 @@ def test_gateway_cpu_pairs_fit_the_observed_window_and_counter_epoch(benchmark):
     assert benchmark.gateway_cpu([outside, first, last, late], 1.5, 4.5) == ([200000, 700000], 0.5, [2.5, 3.5])
     assert benchmark.gateway_cpu([first, sample(3, 4, 1), sample(4, 4.5, 900000)], 1.5, 4.5) is None
     assert benchmark.gateway_cpu([first, {**last, "gateway_generation": "boot:8"}], 1.5, 4.5) is None
+
+
+@pytest.mark.parametrize("stop_in_preflight", [False, True])
+def test_interrupted_rerun_replaces_only_selected_summary_cells(
+    benchmark, tmp_path, monkeypatch, stop_in_preflight,
+):
+    def configure(_):
+        benchmark.OUT = tmp_path
+        benchmark.args = SimpleNamespace(profile="extended", preflight_only=False)
+        benchmark.PORT = 18000
+        benchmark.REPEATS = (1,)
+        benchmark.INPUTS = ("short", "long")
+        benchmark.CONCURRENCIES = (16,)
+
+    def engine_state():
+        if stop_in_preflight:
+            raise RuntimeError("target unavailable")
+        return {}
+
+    def measure(input_name, concurrency, repeat, *, validate, run_id):
+        assert input_name == "short"
+        result = {
+            "input": input_name, "concurrency": concurrency, "repeat": repeat, "run_id": run_id,
+            "measurement_state": "incomplete", "measurement_issues": ["TARGET_BINDING_LOST"],
+        }
+        benchmark.write_result(tmp_path / "short-c16-r1.json", result)
+        return result
+
+    summary_path = tmp_path / "summary.json"
+    summary_path.write_text(json.dumps([
+        {"input": "short", "concurrency": 16, "repeat": 1, "measurement_state": "complete"},
+        {"input": "long", "concurrency": 16, "repeat": 1, "measurement_state": "complete"},
+        {"input": "long", "concurrency": 16, "repeat": 2, "measurement_state": "complete"},
+    ]))
+    monkeypatch.setattr(benchmark, "configure", configure)
+    monkeypatch.setattr(benchmark, "engine_state", engine_state)
+    monkeypatch.setattr(benchmark, "ready_target", lambda *_: {"name": "fixture"})
+    monkeypatch.setattr(benchmark, "start_forward", lambda *_: object())
+    monkeypatch.setattr(benchmark, "validate_forwards", lambda _: {})
+    monkeypatch.setattr(benchmark, "measure", measure)
+    if stop_in_preflight:
+        with pytest.raises(RuntimeError, match="target unavailable"):
+            benchmark.main([])
+    else:
+        assert benchmark.main([]) == 1
+
+    first, pending, archived = json.loads(summary_path.read_text())
+    assert first["measurement_state"] == pending["measurement_state"] == "incomplete"
+    assert first["run_id"] == pending["run_id"]
+    assert pending["measurement_issues"] == ["MEASUREMENT_NOT_COMPLETED"]
+    assert archived["repeat"] == 2 and archived["measurement_state"] == "complete"
+    if stop_in_preflight:
+        assert first["measurement_issues"] == ["MEASUREMENT_NOT_COMPLETED"]
+    else:
+        assert first == json.loads((tmp_path / "short-c16-r1.json").read_text())
+        assert first["measurement_issues"] == ["TARGET_BINDING_LOST"]
+
+
+def test_engine_sampling_requires_both_timestamps_in_measurement(benchmark):
+    def sample(start, finish, running):
+        return {
+            "engine_started_monotonic_s": start,
+            "engine_finished_monotonic_s": finish,
+            "vllm:num_requests_running": running,
+        }
+
+    valid = sample(10.0, 10.25, 2)
+    samples = [sample(9.5, 10.1, 64), sample(10.5, 11.01, 64), valid]
+    assert benchmark.in_measurement(samples, "engine", 10.0, 11.0) == [valid]

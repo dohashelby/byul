@@ -5,8 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import csv
+import fcntl
 import hashlib
 from http.client import HTTPConnection, HTTPSConnection
+from itertools import product
 import json
 import math
 import os
@@ -16,9 +18,11 @@ import socket
 import ssl
 import statistics
 import subprocess
+from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.request import urlopen
+from uuid import uuid4
 
 
 def configure(argv=None):
@@ -606,7 +610,7 @@ def preflight_only(*, validate=None):
     return checked
 
 
-def measure(input_name, concurrency, repeat, *, validate=None):
+def measure(input_name, concurrency, repeat, *, validate=None, run_id=None):
     if validate is not None:
         validate()
     state, before_metrics, preflight_resources, warmups = preflight_cell(input_name, concurrency, repeat)
@@ -617,7 +621,10 @@ def measure(input_name, concurrency, repeat, *, validate=None):
 
     def sample_engine():
         while not stop.is_set():
+            opened = time.perf_counter()
             engine_sample = engine_metrics()
+            engine_sample['engine_started_monotonic_s'] = opened
+            engine_sample['engine_finished_monotonic_s'] = time.perf_counter()
             engine_sample['sampled_at_utc'] = now()
             sampled_metrics.append(engine_sample)
             stop.wait(0.2)
@@ -658,10 +665,11 @@ def measure(input_name, concurrency, repeat, *, validate=None):
             target_after = validate()
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             binding_error = str(error)
-    running_values = [sample['vllm:num_requests_running'] for sample in sampled_metrics
+    engine_samples = in_measurement(sampled_metrics, 'engine', started, measured_done)
+    running_values = [sample['vllm:num_requests_running'] for sample in engine_samples
                       if isinstance(sample.get('vllm:num_requests_running'), (int, float))
                       and not isinstance(sample['vllm:num_requests_running'], bool)]
-    waiting_values = [sample['vllm:num_requests_waiting'] for sample in sampled_metrics
+    waiting_values = [sample['vllm:num_requests_waiting'] for sample in engine_samples
                       if 'vllm:num_requests_waiting' in sample]
     successes = [r for r in rows if r['success']]
     reuses = sum(row['connection_reused'] for row in rows)
@@ -705,6 +713,7 @@ def measure(input_name, concurrency, repeat, *, validate=None):
                   sum(value >= 16 for value in running_values) / len(running_values)
                   if running_values else None),
               'engine_metric_samples': sampled_metrics,
+              'engine_metric_samples_excluded': len(sampled_metrics) - len(engine_samples),
               'measurement_started_monotonic_s': started, 'measurement_finished_monotonic_s': measured_done,
               'targets_before': target_before, 'targets_after': target_after, 'target_error': binding_error,
               'resource_samples': resource_samples,
@@ -753,7 +762,9 @@ def measure(input_name, concurrency, repeat, *, validate=None):
     result['measurement_state'] = 'incomplete' if issues else 'complete'
     result['measurement_issues'] = issues
     target = OUT / f'{input_name}-c{concurrency}-r{repeat}.json'
-    target.write_text(json.dumps(result, indent=2))
+    if run_id is not None:
+        result['run_id'] = run_id
+    write_result(target, result)
     if args.profile == 'extended':
         csv_path = target.with_suffix('.csv')
         with csv_path.open('w', newline='') as stream:
@@ -766,13 +777,42 @@ def measure(input_name, concurrency, repeat, *, validate=None):
     return result
 
 
+def write_result(path, result):
+    with NamedTemporaryFile(mode='w', dir=path.parent, encoding='utf-8', delete=False) as stream:
+        staged = Path(stream.name)
+        try:
+            json.dump(result, stream, indent=2)
+            stream.close()
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
 def main(argv=None):
     global MEASUREMENT_TARGETS
     configure(argv)
-    state = engine_state()
+    cells = tuple(product(INPUTS, CONCURRENCIES, REPEATS))
     log_suffix = f'-r{REPEATS[0]}' if args.profile == 'extended' and len(REPEATS) == 1 else ''
-    (OUT / f'engine-preflight{log_suffix}.json').write_text(json.dumps(state, indent=2))
     with ExitStack() as forwards:
+        if not args.preflight_only:
+            lock = forwards.enter_context((OUT / '.summary.lock').open('a'))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError('another B5 invocation is using this output folder') from error
+            run_id = uuid4().hex
+            summary_path = OUT / 'summary.json'
+            previous_rows = json.loads(summary_path.read_text()) if summary_path.exists() else []
+            indexed = {(row['input'], row['concurrency'], row['repeat']): row for row in previous_rows}
+            for name, concurrency, repeat in cells:
+                indexed[(name, concurrency, repeat)] = {
+                    'run_id': run_id, 'input': name, 'concurrency': concurrency, 'repeat': repeat,
+                    'measurement_state': 'incomplete', 'measurement_issues': ['MEASUREMENT_NOT_COMPLETED'],
+                }
+            write_result(summary_path, list(indexed.values()))
+
+        state = engine_state()
+        (OUT / f'engine-preflight{log_suffix}.json').write_text(json.dumps(state, indent=2))
         engine = ready_target('serving-engine', 'engine')
         bindings = [(
             start_forward(forwards, engine['name'], 18000, 8000, OUT / f'engine-forward{log_suffix}.log'),
@@ -791,22 +831,19 @@ def main(argv=None):
         if args.preflight_only:
             preflight_only(validate=validate)
             return 0
-        results = []
-        for input_name in INPUTS:
-            for concurrency in CONCURRENCIES:
-                for repeat in REPEATS:
-                    results.append(measure(input_name, concurrency, repeat, validate=validate))
-                    if 'TARGET_BINDING_LOST' in results[-1]['measurement_issues']:
-                        return 1
-        summary_path = OUT / 'summary.json'
-        summary = json.loads(summary_path.read_text()) if summary_path.exists() else []
-        indexed = {(row['input'], row['concurrency'], row['repeat']): row for row in summary}
-        for result in results:
-            indexed[(result['input'], result['concurrency'], result['repeat'])] = {
-                k: v for k, v in result.items() if k not in ('rows', 'engine_metric_samples', 'resource_samples')}
-        summary = list(indexed.values())
-        (OUT / 'summary.json').write_text(json.dumps(summary, indent=2))
-        return 0 if all(result['measurement_state'] == 'complete' for result in results) else 1
+
+        complete = True
+        for cell in cells:
+            result = measure(*cell, validate=validate, run_id=run_id)
+            indexed[cell] = {
+                key: value for key, value in result.items()
+                if key not in ('rows', 'engine_metric_samples', 'resource_samples')
+            }
+            write_result(summary_path, list(indexed.values()))
+            if 'TARGET_BINDING_LOST' in result['measurement_issues']:
+                return 1
+            complete &= result['measurement_state'] == 'complete'
+        return 0 if complete else 1
 
 
 if __name__ == '__main__':

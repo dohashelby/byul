@@ -115,11 +115,15 @@ def render_rotator(args):
     if not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', args.image):
         raise ValueError('rotator requires a pinned customer Python image')
     directory = args.host_directory
-    if (not directory.is_absolute() or '..' in directory.parts or
-        str(directory) not in ('/etc/byul/collector-credentials',
-                               '/etc/byul/observation-credential',
-                               '/etc/byul/status-credential')):
+    relay_directory = Path('/etc/byul/relay-credentials')
+    allowed = {Path('/etc/byul/collector-credentials'), Path('/etc/byul/observation-credential'),
+               Path('/etc/byul/status-credential'), relay_directory}
+    if directory not in allowed:
         raise ValueError('rotator host directory must be the dedicated credential directory')
+    if (sa == 'byul-relay' or directory == relay_directory) and (
+        sa != 'byul-relay' or directory != relay_directory or (args.uid, args.gid) != (10000, 10000)
+    ):
+        raise ValueError('relay token rotation must use only the relay identity and credential directory')
     source = Path(__file__).with_name('collector_token_mirror.py').read_text(encoding='utf-8')
     config = {'apiVersion': 'v1', 'kind': 'ConfigMap',
               'metadata': {'name': name, 'namespace': namespace},

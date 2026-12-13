@@ -100,7 +100,7 @@ import json,sys
 assert 'gateway_cache_isolation' not in json.load(open(sys.argv[1])), 'customer bundle must use the product default'
 PY
 python3.12 -m venv /secure/byul-venv
-/secure/byul-venv/bin/pip install --no-index --no-deps "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl"
+/secure/byul-venv/bin/pip install --no-index --no-deps --force-reinstall "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl"
 /secure/byul-venv/bin/python -m serving_runtime bundle build \
   --policy "$POLICY_FILE" --policy-sha256 "$POLICY_SHA256" \
   --server-values "$SERVER_VALUES_FILE" --intent "$INTENT_FILE" \
@@ -159,7 +159,12 @@ ssh "$ENGINE_NODE_SSH" 'sudo sh -ec "
 
 ### 노드 저장소 설정
 
-Gateway가 쓸 노드에서 승인 묶음을 배포한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID 10000)과 그룹 byul-observe(GID 10010)의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID 10010과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
+Gateway가 쓸 노드에서 승인 묶음을 배포한다. 다른 내용의 묶음은 새 `BUNDLE_ID`로 발급한다.
+업데이트 전에 기존 `current`의 실제 대상, Gateway의 이미지·ConfigMap·번들 해시를 기록한다.
+wheel은 같은 버전 문자열이어도 재설치한다. 설치 직후 Python import 경로와 패키지의
+`runtime/src/serving_runtime/gateway/app.py` 해시를 설치된 파일의 해시와 대조한다.
+승인 묶음 원복 시 기록한 기존 디렉터리를 다시 검증하고 아래 링크 교체를 같은 방식으로 실행한다.
+Gateway 이미지와 ConfigMap은 앞서 기록한 배포 리비전을 다시 적용해 원복을 검증한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID 10000)과 그룹 byul-observe(GID 10010)의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID 10010과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
 
 ```sh
 ssh "$GW_NODE_SSH" 'sudo sh -es' <<'RELAY_IDENTITY' || exit 1
@@ -203,7 +208,7 @@ scp "$RELEASE/wheels/$WHEEL_NAME" "$RELEASE/install_collectors.py" \
   "$RELEASE/check_install.py" "$RELEASE/byul-customer-tetragon-status.service.in" \
   "$GW_NODE_SSH:$BYUL_INSTALL_STAGE/"
 ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
-  sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
+  sudo /opt/byul/runtime/.venv/bin/pip install --no-index --no-deps --force-reinstall '$BYUL_INSTALL_STAGE/$WHEEL_NAME' && \
   sudo install -m 0755 '$BYUL_INSTALL_STAGE/install_collectors.py' '$BYUL_INSTALL_STAGE/install_relay.py' '$BYUL_INSTALL_STAGE/check_install.py' /opt/byul/ && \
   sudo install -m 0644 '$BYUL_INSTALL_STAGE/collector_rbac.py' '$BYUL_INSTALL_STAGE/collector_token_mirror.py' '$BYUL_INSTALL_STAGE/byul-customer-tetragon-status.service.in' /opt/byul/ && \
   rm '$BYUL_INSTALL_STAGE/$WHEEL_NAME' '$BYUL_INSTALL_STAGE/install_collectors.py' \
@@ -213,7 +218,19 @@ ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
-ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json && sudo ln -s '$BUNDLE_ID' '$BUNDLE_ROOT/current'"
+ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json"
+ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -m serving_runtime bundle verify --bundle-dir '$BUNDLE_ROOT/$BUNDLE_ID'"
+ssh "$GW_NODE_SSH" "sudo sh -es -- '$BUNDLE_ROOT' '$BUNDLE_ID'" <<'SWITCH_BUNDLE'
+root=$1
+bundle_id=$2
+current=$root/current
+test ! -e "$current" || test -L "$current"
+staging=$(mktemp -d "$root/.activate.XXXXXXXX")
+trap 'rm -f "$staging/current"; rmdir "$staging"' EXIT
+ln -s "$bundle_id" "$staging/current"
+mv -Tf "$staging/current" "$current"
+test "$(readlink "$current")" = "$bundle_id"
+SWITCH_BUNDLE
 kubectl --context "$BYUL_CONTEXT" create namespace "$BYUL_NAMESPACE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic serving-gateway-auth --from-file=auth.json="$AUTH_FILE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret tls serving-gateway-inference-tls --cert="$TLS_CRT" --key="$TLS_KEY" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
@@ -357,7 +374,7 @@ from pathlib import Path
 settings = {
     "python": "/opt/byul/runtime/.venv/bin/python",
     "runtime_root": "/opt/byul/runtime",
-    "kubeconfig": "/etc/byul/customer-relay.kubeconfig",
+    "kubeconfig": "/etc/byul/relay-credentials/collector.kubeconfig",
     "context": os.environ["BYUL_CONTEXT"],
     "namespace": os.environ["BYUL_NAMESPACE"],
     "engine_node": os.environ["ENGINE_NODE"],
@@ -371,12 +388,26 @@ settings = {
 with Path(sys.argv[1]).open("x") as output:
     json.dump(settings, output, indent=2)
 PY
+ssh "$GW_NODE_SSH" 'sudo install -d -o 10000 -g 10000 -m 0700 /etc/byul/relay-credentials'
 ssh "$GW_NODE_SSH" 'sudo install -m 0600 /dev/stdin /etc/byul/customer-relay.json' < "$RELAY_CONFIG"
 ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   /opt/byul/runtime/.venv/bin/python /opt/byul/install_relay.py install --config /etc/byul/customer-relay.json"
 ```
 
-중계는 Gateway 노드의 승인된 서비스 UID·GID 10000과 보조 그룹 GID 10010으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 자격 만료·에이전트 교체 때는 설치기를 다시 실행해 현재 에이전트와 새 자격을 연결한다.
+중계는 Gateway 노드의 승인된 서비스 UID·GID 10000과 보조 그룹 GID 10010으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 아래 회전 Pod가 토큰을 만료 전에 교체한다. 기존 설치를 전환할 때는
+회전 Pod가 Ready 상태이고 relay가 현재 엔진 노드의 관측을 다시 중계하는지 확인한다.
+에이전트 Pod가 바뀌면 설치기를 다시 실행하여 새 이름에 한정된 exec 권한을 적용한다.
+
+```sh
+export RELAY_ROTATOR=/secure/byul-relay-token-rotator.json
+python3 "$RELEASE/collector_rbac.py" render-rotator --namespace "$BYUL_NAMESPACE" \
+  --node "$GW_NODE" --image "$GW_IMAGE" --name byul-relay-token-rotator \
+  --service-account byul-relay --uid 10000 --gid 10000 \
+  --host-directory /etc/byul/relay-credentials > "$RELAY_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$RELAY_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" apply -f "$RELAY_ROTATOR"
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment/byul-relay-token-rotator --timeout=180s
+```
 
 ## 7. 센서 피드와 신원 수집
 

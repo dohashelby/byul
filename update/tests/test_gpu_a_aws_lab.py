@@ -180,3 +180,88 @@ def test_phi3_vision_can_use_measured_context_length():
     args = deployment['spec']['template']['spec']['containers'][0]['args']
     assert args[args.index('--max-model-len') + 1] == '4096'
     assert record['max_model_len'] == 4096 and record['launch']['argv'] == args
+
+
+# --- SGLang 0.5.22·0.5.23 판본 행 기본 기동(2026-12-13). vLLM 렌더는 그대로다. ---
+SGLANG_VERSIONS = ('0.5.22', '0.5.23')
+
+
+def stock_rendered(version='0.5.22', **options):
+    from guard.adapters.sglang_release_profiles import release_profile
+    row = release_profile(version)
+    options = {'generation': lab.STOCK_GENERATION, 'profile': 'reference', 'run_id': 'sg-run-1',
+               'engine_image': row['images'][0], 'model_revision': REVISION, 'host_root': '/srv/byul-a',
+               'engine': 'sglang', 'engine_version': version, 'release_launch': True, 'max_model_len': 4096, **options}
+    engine_yaml, probe_yaml, record = lab.render(HANDOFF, **options)
+    deployment, service = yaml.safe_load_all(engine_yaml)
+    return row, deployment, service, yaml.safe_load(probe_yaml), record
+
+
+@pytest.mark.parametrize('version', SGLANG_VERSIONS)
+def test_release_stock_render_takes_the_sglang_row_launch(version):
+    row, deployment, service, probe, record = stock_rendered(version, extra_engine_args=['--log-requests'])
+    launch = row['launch']
+    original, original_service = yaml.safe_load_all(lab._fill((HANDOFF / 'engine.yaml.template').read_text(), {
+        'ENGINE_IMAGE': row['images'][0], 'MODEL_REVISION': REVISION, 'CACHE_PATH': record['cache_path'],
+        'LAB_PROFILE': 'reference', 'ENGINE_CPU_REQUEST': '4', 'ENGINE_CPU_LIMIT': '8', 'ENGINE_MEMORY_REQUEST': '12Gi',
+        'ENGINE_MEMORY_LIMIT': '24Gi'}))
+    assert service == original_service
+    pod, base = deployment['spec']['template'], original['spec']['template']
+    engine, = pod['spec']['containers']; base_engine, = base['spec']['containers']
+    assert engine['command'] == record['launch']['command'] == launch['command']
+    assert engine['args'] == record['launch']['argv'] == [
+        '--model-path', '/models', '--served-model-name', 'test-model', '--host', '0.0.0.0', '--port', '8000',
+        '--tp-size', '1', '--context-length', '4096', '--max-running-requests', '2', '--mem-fraction-static', '0.70',
+        '--log-requests']
+    kept = [row_ for row_ in base_engine['env'] if row_['name'] not in launch['removed_env']]
+    assert engine['env'] == kept + [{'name': k, 'value': v} for k, v in sorted(launch['env'].items())]
+    assert not any(row_['name'].startswith('VLLM_') for row_ in engine['env'])
+    for name in ('startupProbe', 'readinessProbe'):
+        assert engine[name]['httpGet'] == {**base_engine[name]['httpGet'], 'path': '/ready'}
+    for key in ('image', 'resources', 'securityContext', 'volumeMounts', 'workingDir', 'ports'):
+        assert engine[key] == base_engine[key]
+    assert pod['spec']['securityContext'] == base['spec']['securityContext'] and pod['spec']['volumes'] == base['spec']['volumes']
+    assert pod['metadata']['labels'] == {**base['metadata']['labels'], 'guard.run': 'sg-run-1',
+                                         'byul.a/generation': lab.STOCK_GENERATION}
+    assert probe['spec']['containers'][0]['image'] == row['images'][0] and probe['spec']['securityContext']['runAsUser'] == 2000
+    assert record['engine'] == 'sglang' and record['generation'] == lab.STOCK_GENERATION
+    assert record['cache_path'].startswith('/srv/serving/cache/sglang/')
+    assert record['launch']['engine'] == launch['engine'] == 'sglang-srt' and record['launch']['env'] == launch['env']
+    assert record['launch']['runner'] == 'engine-default' and record['launch']['prefix_cache'] is None
+    assert record['host_directories'] == {} and 'chat_template' not in record
+
+
+@pytest.mark.parametrize('change,code', [
+    ({'generation': 'v2-default'}, 'AWS_RENDER_INPUT_INVALID'),
+    ({'release_launch': False}, 'AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE'),
+    ({'enforce_eager': True}, 'AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE'),
+    ({'check_id': 'REQ-17'}, 'AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE'),
+    ({'engine_version': None}, 'AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE'),
+    ({'engine': 'SGLang'}, 'AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE'),
+    ({'engine': 'tensorrt-llm'}, 'AWS_RELEASE_LAUNCH_PROFILE_UNAVAILABLE'),
+    ({'engine_image': IMAGE}, 'AWS_RELEASE_LAUNCH_PROFILE_UNAVAILABLE'),
+    ({'extra_engine_args': ['--context-length', '9']}, 'AWS_RENDER_INPUT_INVALID'),
+    ({'extra_engine_args': ['--model-path=/x']}, 'AWS_RENDER_INPUT_INVALID'),
+    ({'extra_engine_args': ['--chat-template', '/x']}, 'AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED'),
+])
+def test_release_stock_render_refuses_anything_outside_the_row_launch(change, code):
+    with pytest.raises(ValueError, match='^' + code + '$'):
+        stock_rendered(**change)
+
+
+def test_the_default_engine_render_is_the_vllm_render():
+    default = lab.render(HANDOFF, generation='v2-default', profile='reference', run_id='a-run-1', engine_image=IMAGE,
+                         model_revision=REVISION, host_root='/srv/byul-a')
+    explicit = lab.render(HANDOFF, generation='v2-default', profile='reference', run_id='a-run-1', engine_image=IMAGE,
+                          model_revision=REVISION, host_root='/srv/byul-a', engine='vllm')
+    assert default == explicit and 'engine' not in default[2]
+    assert default[2]['cache_path'].startswith('/srv/serving/cache/vllm/')
+    deployment, _ = yaml.safe_load_all(default[0])
+    engine, = deployment['spec']['template']['spec']['containers']
+    assert engine['args'][0] == '/models' and '--max-model-len' in engine['args']
+    assert engine['readinessProbe']['httpGet']['path'] == '/health'
+    # The release-row generation is not a vLLM generation.
+    assert lab.STOCK_GENERATION not in lab.GENERATIONS
+    with pytest.raises(ValueError, match='^AWS_RENDER_INPUT_INVALID$'):
+        lab.render(HANDOFF, generation=lab.STOCK_GENERATION, profile='reference', run_id='a-run-1', engine_image=IMAGE,
+                   model_revision=REVISION, host_root='/srv/byul-a')

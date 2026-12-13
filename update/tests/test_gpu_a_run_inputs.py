@@ -405,3 +405,67 @@ def test_only_engine_relaunching_lab_checks_get_the_long_duration(tmp_path):
     assert 'max_duration_seconds = 300' in (out / 'guard.toml').read_text()
     import inspect
     assert "('LIF-13', 'REQ-21')" in inspect.getsource(inputs.check_inputs)
+
+
+# --- SGLang 0.5.22·0.5.23 판본 행 기본 기동의 ENV·target(2026-12-13). vLLM ENV·target은 그대로다. ---
+
+def sglang_deployed(tmp_path, version):
+    from guard.adapters.sglang_release_profiles import release_profile
+    row = release_profile(version)
+    pods, render = deployed(tmp_path, lab.STOCK_GENERATION, engine='sglang', engine_version=version,
+                            engine_image=row['images'][0], release_launch=True, max_model_len=4096)
+    return row, pods, render
+
+
+@pytest.mark.parametrize('version', ('0.5.22', '0.5.23'))
+def test_release_stock_render_binds_an_sglang_env_and_target(tmp_path, version):
+    row, pods, render = sglang_deployed(tmp_path, version)
+    env = inputs.environment(render, gpu_model='NVIDIA L4', driver='EXAMPLE-driver', inventory='b' * 64,
+                             observed_engine_version=version, external_platform='Linux x86_64')
+    assert (env.engine.name, env.engine.version, env.engine.image_digest) == ('sglang', version, row['images'][0])
+    assert env.adapter.name == 'sglang'
+    assert env.runtime.platform == ('Linux x86_64, external Kubernetes; generation=release-stock; profile=dev; '
+                                    'engine_requested=sglang-srt; runner=engine-default; async_requested=None; '
+                                    'engine_version_observed=True; eager=False')
+    assert env.facts['prefix_cache'].value is None
+    namespace = json.loads((tmp_path / 'namespace.json').read_text())
+    target = inputs.target(env, render, namespace, pods['engine'], pods['probe'], context='byul-aws-lab',
+                           observed_engine_version=version)
+    assert target['engine_kind'] == 'sglang' and target['lab'] is False
+    assert target['engine']['image_digest'] == row['images'][0] and target['observed_version'] == version
+    assert target['comparison_config'] == {'engine_selection': 'sglang-srt'}
+    assert target['environment_ref'] == env.ref().model_dump(mode='json')
+    assert target['model_mapping']['served_model_name'] == 'test-model'
+    # The render names the engine; an ENV of another engine is refused.
+    other = env.model_copy(update={'engine': env.engine.model_copy(update={'name': 'vllm'})}).seal()
+    with pytest.raises(ValueError, match='^RUN_INPUTS_ENGINE_NAME_MISMATCH$'):
+        inputs.target(other, render, namespace, pods['engine'], pods['probe'], context='byul-aws-lab')
+
+
+@pytest.mark.parametrize('damage', ('engine-v1', 'engine-missing', 'env', 'image'))
+def test_external_sglang_env_requires_the_reviewed_release_row(tmp_path, damage):
+    row, _, render = sglang_deployed(tmp_path, '0.5.22')
+    if damage == 'engine-v1':
+        render['launch']['engine'] = 'V1'
+    elif damage == 'engine-missing':
+        del render['launch']['engine']
+    elif damage == 'env':
+        render['launch']['env'] = {}
+    else:
+        render['engine_image'] = IMAGE
+    with pytest.raises(ValueError, match='^RUN_INPUTS_EXTERNAL_ENV_REVIEWED_RELEASE_REQUIRED$'):
+        inputs.environment(render, gpu_model='NVIDIA L4', driver='EXAMPLE-driver', external_platform='Linux x86_64')
+
+
+def test_vllm_env_and_target_keep_the_vllm_engine_and_adapter(tmp_path):
+    from guard.adapters.vllm import VllmAdapter
+    release = versions()['candidate']
+    pods, render = deployed(tmp_path, 'v1-callback', engine_version=release['version'], engine_image=release['image'])
+    assert 'engine' not in render
+    env = inputs.environment(render, gpu_model='NVIDIA L4', driver='EXAMPLE-driver', external_platform='Linux x86_64',
+                             observed_engine_version=release['version'])
+    assert env.engine.name == 'vllm' and (env.adapter.name, env.adapter.version) == ('vllm', VllmAdapter().version)
+    namespace = json.loads((tmp_path / 'namespace.json').read_text())
+    target = inputs.target(env, render, namespace, pods['engine'], pods['probe'], context='byul-aws-lab',
+                           observed_engine_version=release['version'])
+    assert target['engine_kind'] == 'vllm' and target['comparison_config']['engine_selection'] == 'V1'

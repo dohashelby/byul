@@ -126,6 +126,22 @@ def test_explicit_empty_representation_cannot_be_inferred_or_override_the_select
     with pytest.raises(ValueError):subject.prepare_plugin_trial_inputs(env,**args)
 
 
+def test_approved_supply_bytes_and_version_are_validated_but_not_measured(monkeypatch,capsys):
+    env,args,approval,packet=inputs(monkeypatch,capsys)
+    entry=packet['value']['entry_points'][0]
+    approval['approved_supply_files']=[{'entrypoint_value_sha256':entry['value_sha256'],
+        'distribution_version_sha256':entry['distribution_version_sha256'],
+        'module_sha256':'d'*64,'module_bytes':10}]
+    args.update(approval_raw=canonical_json(approval),approval_sha256=sha256_hex(canonical_json(approval)))
+    receipt=subject.prepare_plugin_trial_inputs(env,**args)['receipt']
+    assert receipt['approved_supply_files']==approval['approved_supply_files']
+    assert not receipt['actual_entrypoint_module_bytes_verified']
+    assert not receipt['actual_import_hook_or_refusal_verified'] and not receipt['whole_check_verified']
+    approval['approved_supply_files'][0]['entrypoint_value_sha256']='0'*64
+    args.update(approval_raw=canonical_json(approval),approval_sha256=sha256_hex(canonical_json(approval)))
+    with pytest.raises(ValueError):subject.prepare_plugin_trial_inputs(env,**args)
+
+
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
 def test_existing_private_writer_preserves_originals_without_persisting_launch_controls(version,monkeypatch,capsys):
     env,args,_,_=inputs(monkeypatch,capsys,version)

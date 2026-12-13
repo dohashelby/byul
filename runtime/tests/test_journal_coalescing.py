@@ -249,3 +249,39 @@ def test_rollback_failure_quarantines_journal_across_reopen(tmp_path, monkeypatc
     with pytest.raises(AppendRollbackError, match="unreconciled"):
         with JsonlStore(path).read_snapshot():
             pytest.fail("unreconciled journal unexpectedly exposed a committed prefix")
+
+
+def test_coalesced_short_single_write_rolls_back_all_rows(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    path = tmp_path / "audit.jsonl"
+    store = JsonlStore(path, coalesce_appends=True)
+    store.append({"request_id": "durable-prefix"})
+    prefix = path.read_bytes()
+    original = store._open
+    attempts = []
+
+    class ShortWrite:
+        def __init__(self, file):
+            self.file = file
+
+        def fileno(self):
+            return self.file.fileno()
+
+        def write(self, data):
+            attempts.append(data)
+            return self.file.write(data[:len(data) // 2])
+
+    @contextmanager
+    def failing_open(*args, **kwargs):
+        with original(*args, **kwargs) as file:
+            yield ShortWrite(file)
+
+    with monkeypatch.context() as fixture:
+        fixture.setattr(store, "_open", failing_open)
+        with pytest.raises(OSError, match="short journal write"):
+            store.append_batch([{"request_id": "first"}, {"request_id": "second"}])
+    assert len(attempts) == 1 and attempts[0].count(b"\n") == 2
+    assert path.read_bytes() == prefix
+    store.append_batch([{"request_id": "after-rollback"}])
+    assert [record["request_id"] for record in store.read_all()[0]] == ["durable-prefix", "after-rollback"]

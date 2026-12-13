@@ -73,12 +73,12 @@ class _AppendGroup:
         self._condition = threading.Condition()
         self._pending: list[_PendingAppend] = []
         self._writing = False
-        self._max_pending = 16
+        self.max_pending = 16
 
     def append(self, record: dict[str, Any], commit: Callable[[list[dict[str, Any]]], None]) -> None:
         item = _PendingAppend(record)
         with self._condition:
-            self._condition.wait_for(lambda: len(self._pending) < self._max_pending)
+            self._condition.wait_for(lambda: len(self._pending) < self.max_pending)
             self._pending.append(item)
             self._condition.wait_for(
                 lambda: item.done or (not self._writing and self._pending[0] is item)
@@ -276,6 +276,10 @@ class JsonlStore:
         if self._rollback_appends:
             fcntl.flock(fd, fcntl.LOCK_EX)
         start = os.fstat(fd).st_size
+        if self._append_group is not None and 1 < len(data) <= self._append_group.max_pending:
+            # One write for an existing small coalesced batch. Keep the same
+            # checked descriptor, partial-write rollback and durability boundary.
+            data = [b"".join(data)]
         try:
             for row in data:
                 if output.write(row) != len(row):

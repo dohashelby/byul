@@ -3,16 +3,18 @@
   "created_utc": "2026-12-13T05:22:25.076638+00:00",
   "purpose": "Proposed 7-stage evidence mapping for code-complete checks. Does not modify the canonical matrix and promotes no code_ready row.",
   "base": {
-    "main_commit": "2f30dcc8",
+    "main_commit": "295b1e89",
     "canonical_matrix": "integration-snapshot-88-r87-pr-and-dispatch.json",
     "r87_path": "C:\\Users\\dudwh\\Documents\\ChatGPT\\업데이트개발 -1106\\output\\sglang-until-code-ready-20261204-2324\\seoul-req03-req06-site-owners-20261212\\integration-snapshot-88-r87-pr-and-dispatch.json",
-    "note": "All code PRs merged: #335, #337, #338, #339, #340, #342, #345, #346, #347, #348, #349, #350. Open/held: #341 (SUP-13 K8s requalification), #336 (site runner)."
+    "note": "All code and handoff PRs merged through #344 (295b1e89). Open/held: #341 (SUP-13 K8s requalification), #336 (site runner)."
   },
   "rules": [
     "ready requires an evidence ref (commit/branch + test file/command + handoff path).",
     "partial/missing stages keep the exact blocked input name and an external_input_blocked entry.",
     "code_ready is computed only when all 7 stages are ready; this manifest promotes no row.",
-    "REQ-08 remains retained FAIL and REQ-13 remains accepted field complete; neither is changed here."
+    "REQ-08 remains retained FAIL and REQ-13 remains accepted field complete; neither is changed here.",
+    "Do not downgrade a stage that is ready in r87 without an invalidation record; carry forward its references.",
+    "A stage is not ready without an evidence reference; collector/judge is partial until refs exist."
   ],
   "rows": [
     {
@@ -40,7 +42,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -83,7 +87,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -126,7 +132,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -169,7 +177,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -212,7 +222,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -255,7 +267,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -298,7 +312,9 @@
           "state": "missing"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -347,7 +363,9 @@
           "state": "missing"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -396,7 +414,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -445,7 +465,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -494,7 +516,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -541,7 +565,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -588,7 +614,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -635,7 +663,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -682,7 +712,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -729,7 +761,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -776,7 +810,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -823,7 +859,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -870,7 +908,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -916,7 +956,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -962,7 +1004,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1008,7 +1052,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1054,7 +1100,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1101,7 +1149,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1148,7 +1198,9 @@
           "state": "missing"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1194,7 +1246,9 @@
           "state": "missing"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1240,7 +1294,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1288,7 +1344,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1336,7 +1394,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1384,7 +1444,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1432,7 +1494,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1480,7 +1544,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1528,7 +1594,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1577,7 +1645,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1626,7 +1696,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1675,7 +1747,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1724,7 +1798,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1773,7 +1849,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1822,7 +1900,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1871,7 +1951,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1920,7 +2002,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -1968,7 +2052,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2016,7 +2102,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2070,7 +2158,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2124,7 +2214,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2174,7 +2266,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2224,7 +2318,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2275,7 +2371,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2326,7 +2424,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2376,7 +2476,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2426,11 +2528,14 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
-          "state": "partial",
-          "note": "local direct tests only; extension CI coverage pending"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "integration_verified": {
           "state": "ready",
@@ -2478,11 +2583,14 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
-          "state": "partial",
-          "note": "local direct tests only; extension CI coverage pending"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "integration_verified": {
           "state": "ready",
@@ -2530,7 +2638,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2583,7 +2693,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2634,7 +2746,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2685,7 +2799,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2736,7 +2852,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2786,7 +2904,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2833,10 +2953,14 @@
           "state": "partial"
         },
         "test_input_preparer_ready": {
-          "state": "partial"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2884,10 +3008,14 @@
           "state": "partial"
         },
         "test_input_preparer_ready": {
-          "state": "partial"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2935,10 +3063,14 @@
           "state": "partial"
         },
         "test_input_preparer_ready": {
-          "state": "partial"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -2985,10 +3117,14 @@
           "state": "partial"
         },
         "test_input_preparer_ready": {
-          "state": "partial"
+          "state": "ready",
+          "action": "carry_forward_r87",
+          "note": "r87 canonical matrix already records this as ready; preserve its existing references."
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3038,7 +3174,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3082,7 +3220,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3126,7 +3266,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3170,7 +3312,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3214,7 +3358,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3258,7 +3404,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3302,7 +3450,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3346,7 +3496,9 @@
           "state": "partial"
         },
         "collector_and_judge_ready": {
-          "state": "ready"
+          "state": "partial",
+          "reason": "evidence_ref_pending",
+          "note": "Collector/judge code and tests exist, but the canonical matrix requires a per-stage evidence reference (path + sha256 inside the evidence root). None is recorded yet."
         },
         "direct_validation_passed": {
           "state": "partial",
@@ -3374,6 +3526,18 @@
     "merged_rows": 70,
     "branch_rows": 0,
     "all_stages_ready": 0,
-    "code_ready_promotions": 0
+    "code_ready_promotions": 0,
+    "collector_ready_rows": 0,
+    "collector_partial_rows": 70,
+    "collector_reason": "evidence_ref_pending",
+    "carry_forward_ready": {
+      "test_input_preparer_ready": [
+        "PLT-12",
+        "SUP-08"
+      ],
+      "direct_validation_passed": [
+        "SUP-12"
+      ]
+    }
   }
 }

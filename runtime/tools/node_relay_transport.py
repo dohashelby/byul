@@ -47,6 +47,20 @@ class KubectlFetch:
         except OSError as error:
             raise PullFailure("EXEC_FAILED") from error
 
+    @staticmethod
+    def _raise_rejected_request(result: subprocess.CompletedProcess) -> None:
+        if result.returncode == 0:
+            return
+        for line in (result.stderr or "").splitlines():
+            if line.startswith("Error from server (Forbidden):"):
+                raise PullFailure("AGENT_AUTHORIZATION_DENIED")
+            if line.startswith("Error from server (Unauthorized):") or line.startswith(
+                "error: You must be logged in to the server"
+            ):
+                raise PullFailure("AGENT_AUTHENTICATION_REJECTED")
+            if line.startswith("Error from server (NotFound):"):
+                raise PullFailure("AGENT_NOT_FOUND")
+
     def _ready_on_node(self, pod: dict) -> bool:
         status = pod["status"]
         return (pod["spec"].get("nodeName") == self.node and status.get("phase") == "Running"
@@ -56,6 +70,7 @@ class KubectlFetch:
         done = self._run([*self._base(), "get", "pods", "-l", AGENT_LABEL,
                           "--field-selector", f"spec.nodeName={self.node}", "-o", "json"])
         if done.returncode != 0:
+            self._raise_rejected_request(done)
             raise PullFailure("AGENT_LOOKUP_FAILED")
         try:
             items = json.loads(done.stdout)["items"]
@@ -81,6 +96,7 @@ class KubectlFetch:
                  "python", "-I", "-B", ASSETS_PATH if assets else READER_PATH, *args],
                 timeout_s=self.asset_timeout_s if assets else None, stdin=text,
             )
+            self._raise_rejected_request(done)
             try:
                 answer = json.loads(done.stdout)
             except ValueError as error:
@@ -111,6 +127,7 @@ class NamedKubectlFetch(KubectlFetch):
         name = self.agent_pod
         done = self._run([*self._base(), "get", "pod", name, "-o", "json"])
         if done.returncode != 0:
+            self._raise_rejected_request(done)
             raise PullFailure("AGENT_LOOKUP_FAILED")
         try:
             pod = json.loads(done.stdout)

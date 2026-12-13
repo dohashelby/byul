@@ -1836,3 +1836,14 @@ def test_the_gap_log_is_readable_by_its_group_whatever_the_umask(origin, dirs):
     finally:
         os.umask(previous)
     assert stat.S_IMODE(os.stat(dirs["audit"] / "relay-gaps.jsonl").st_mode) == 0o640
+
+
+def test_named_agent_recovers_with_same_selection_after_authentication_rejection():
+    rejection = (1, "", "Error from server (Unauthorized): private diagnostic")
+    runner = FakeRun((0, pinned_agent(), ""), rejection,
+                     (0, pinned_agent(), ""), (0, answer(), ""))
+    fetch = relay_mod.NamedKubectlFetch("agent-1", context="fixture", namespace="test", node=NODE, runner=runner)
+    with pytest.raises(relay_mod.PullFailure, match="^AGENT_AUTHENTICATION_REJECTED$"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"] is True
+    assert [command[6] if command[5] == "exec" else command[7] for command, _ in runner.commands] == ["agent-1"] * 4

@@ -59,6 +59,23 @@ class EngineProvider:
         """
         return None
 
+    def stock_overlay_free(self, version, executor):
+        """True when this release runs `executor` on a stock target that carries no guard overlay.
+
+        Release data, not a target shape: a release whose stock campaign attaches no guard
+        sensor (SGLang rows with a `stock_campaign` admission, 2026-12-13). False by default and
+        for every vLLM release, whose stock targets always declare their overlay.
+        """
+        return False
+
+    def serving_readiness_path(self, version):
+        """HTTP path of the release's declared Kubernetes readiness probe, or None when undeclared.
+
+        OBS-02's normal entry compares the owned Pod's readinessProbe with this engine data
+        instead of a fixed path (2026-12-13); None leaves the probe unverified.
+        """
+        return None
+
     def sandbox_arguments(self, options):
         return {'engine_options': options}
 
@@ -211,7 +228,25 @@ class VllmProvider(EngineProvider):
         if name == "usage_report_source":
             from .vllm_release_profiles import usage_report_profile
             return usage_report_profile(*args)
+        if name == "local_usage_profile":
+            # OBS-04·OBS-05 local observation: the reviewed opt-out names and report paths of every
+            # vLLM release (moved from executors/kubernetes_usage_report.py, 2026-12-13; same values).
+            from .vllm_usage_local import profile
+            return profile()
+        if name == "stored_responses_contract":
+            # REQ-06 Responses request body, projection and reviewed source pins (every vLLM release
+            # keeps the reviewed 0.31 shapes, as before 2026-12-13).
+            from .vllm_stored_responses import REVIEWED_SOURCES, creation_body, response_projection
+            return {"creation_body": creation_body, "response_projection": response_projection,
+                    "sources": dict(REVIEWED_SOURCES)}
+        if name == "stored_responses_source_sets":
+            from .vllm_stored_responses import REVIEWED_SOURCES
+            return [dict(REVIEWED_SOURCES)]
         return super().evidence_contract(name, *args)
+
+    def serving_readiness_path(self, version):
+        # Every reviewed vLLM release serves its Kubernetes readiness probe on GET /health.
+        return '/health'
 
     def sandbox_arguments(self, options):
         # Published callers/fixtures retain their legacy keyword contract.
@@ -425,6 +460,31 @@ class SglangProvider(EngineProvider):
         # SGLang selects it with `--chat-template <path>`. Not a launch or a runtime receipt.
         from .vllm import CHAT_TEMPLATE_SHA256, CHAT_TEMPLATE_CONTAINER_PATH
         return {'sha256': CHAT_TEMPLATE_SHA256, 'container_path': CHAT_TEMPLATE_CONTAINER_PATH}
+
+    def stock_overlay_free(self, version, executor):
+        # The row's stock-campaign admission boots the stock launch only, with no guard sensor or
+        # overlay (`stock_campaign.basis`); the front step publishes no overlay key for it.
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        return admission is not None and executor in admission['executors']
+
+    def serving_readiness_path(self, version):
+        # The release row's readiness probe (`/ready`); `/health` generates a token when idle.
+        path = ((self.release_profile(version) or {}).get('launch') or {}).get('readiness_path')
+        return path if type(path) is str and path.startswith('/') else None
+
+    def evidence_contract(self, name, *args):
+        if name == "stored_responses_contract":
+            # REQ-06 (2026-12-13): the reviewed SGLang Responses shapes and per-release source pins,
+            # kept in core because the extension is not installed on the campaign node.
+            from .sglang_stored_responses import contract
+            return contract(*args)
+        if name == "stored_responses_source_sets":
+            from .sglang_stored_responses import source_sets
+            return source_sets()
+        # No reviewed local usage-report profile (`usage_report_source: null`): the default lookup
+        # answers None for `local_usage_profile` and `usage_report_source`.
+        return super().evidence_contract(name, *args)
 
 
 PROVIDERS = {

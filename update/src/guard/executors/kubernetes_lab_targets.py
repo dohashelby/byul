@@ -26,7 +26,10 @@ stop of initialization (LIF-07), profiler control (LIF-14) and owned stored Resp
 (REQ-06) with the same static declaration here and, inside the executor, the stock
 overlay admission (`sensor_overlay_target.admit`): the running Pod qualified and, for the
 state-changing LIF-14 and REQ-06, every bound role namespace owned (`byul.lab/owned=true`).
-REQ-06 reads no sensor record, so its declaration needs no sensor part.
+REQ-06 reads no sensor record, so its declaration needs no sensor part; since 2026-12-13 it also
+passes with no overlay key at all when the target's declared engine release (`engine_kind`,
+`observed_version`) runs its stock campaign without guard overlay by provider data
+(`sensor_overlay_target.overlay_free_release`: SGLang rows with a `stock_campaign` admission).
 
 OBS-05 under a policy that forbids usage reporting (2026-12-11 user decision, NOT_RUN 0) runs the
 OBS-04 local observation path on the stock target (`local_observation_only`): fixed reads of the
@@ -129,7 +132,12 @@ def lab_target_gap(check_id, executor, section, policy_values=None):
         if registration_gap(check_id, engine.get("image_digest")) is not None:
             return f"{LAB_TARGET_REQUIRED}; {PRODUCER_UNREGISTERED}"
     if (check_id, executor) in STOCK_OVERLAY_PARTS:
-        from .sensor_overlay_target import statically_declared
-        if statically_declared(target, STOCK_OVERLAY_PARTS[(check_id, executor)]):
+        from .sensor_overlay_target import overlay_free_release, statically_declared
+        # The target's declared engine release decides (provider data) whether its stock target may
+        # carry no overlay; the executor re-decides from the sealed ENV before any access.
+        # Only an overlay-free release passes the extra flag; every other call keeps the original shape.
+        extra = ({"overlay_free": True}
+                 if overlay_free_release(target.get("engine_kind"), target.get("observed_version"), executor) else {})
+        if statically_declared(target, STOCK_OVERLAY_PARTS[(check_id, executor)], **extra):
             return None
     return f"{LAB_TARGET_REQUIRED}; {LAB_TARGET_CAUSES[(check_id, executor)]}"

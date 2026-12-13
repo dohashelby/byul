@@ -1,7 +1,7 @@
 # SGLang 44점검 인수인계서 (2026-12-13)
 
 이 문서는 다음 담당자가 **현재 어디까지 왔고, 무엇이 남았고, 어떻게 재현하는지**를 한 번에 이해하도록 만든 인수인계서다.
-기준 시각: 2026-12-13, `origin/main` `97d3e5ed`.
+기준 시각: 2026-12-13, `origin/main` `2f30dcc8`.
 
 ---
 
@@ -13,8 +13,8 @@
 | 행 | 88 (0.5.22 / 0.5.23) |
 | 현장 판정 기록 | 2점검 · 4행 (REQ-13 승인 완료, REQ-08 FAIL 유지) |
 | 코드 완료 | **37점검 · 74행 (84.1%)** |
-| main 병합 | **27점검 · 54행 (61.4%)** |
-| PR/브랜치 대기 | 8점검 · 16행 |
+| main 병합 | **35점검 · 70행 (79.5%)** |
+| PR/브랜치 대기 | **0점검 · 0행** |
 | 입력 대기 | 7점검 · 14행 |
 | `code_ready` | **0/88** |
 | `whole_check_verified` | **0/88** |
@@ -50,7 +50,7 @@
 | `test_input_preparer_ready` | 실제 필드 입력으로 시험 입력 생성 | partial/missing |
 | `collector_and_judge_ready` | 수집기·판정기 계약 + 시험 | 코드 완료 행은 ready |
 | `direct_validation_passed` | Linux CI/직접 검증 | CI 커버리지 공백으로 partial |
-| `integration_verified` | main 병합 + CI | 27점검 ready, 8점검 pending |
+| `integration_verified` | main 병합 + CI | **35점검 ready** |
 | `applicability_probe_ready` | 0.5.22/0.5.23 실제 적용성 | 대부분 missing |
 
 `code_ready`는 **7단계가 모두 ready + 증거 Ref**일 때만 오른다. 필드 결과(PASS/FAIL)와는 별개다.
@@ -65,14 +65,15 @@
 4. PR #339 SUP-07·10 병합 (`30045ef5`).
 5. PR #340 SUP-09·11 병합 (`97d3e5ed`).
 6. PR #342 SUP-12·13 병합 (`fb69482f`).
-7. 남은 8점검은 브랜치로 push 완료, PR 대기.
-8. CI 공백 발견: `update/sglang-extension/tests`는 PR CI에서 실행되지 않음 → CI 브랜치 준비.
+7. PR #345 OBS-11·PLT-06, #346 PLT-12·SUP-08, #347 LIF-14·REQ-01, #348 REQ-07·REQ-11, #349 CI, #350 provenance 병합 (`2f30dcc8`).
+8. CI 공백 발견: `update/sglang-extension/tests`는 PR CI에서 실행되지 않음 → CI 브랜치로 보완.
 9. provenance pin 불일치 발견: extension의 `UPSTREAM_SOURCE` 5개가 현재 main과 불일치 → 재정합 완료(`d3942468`).
 10. PR #341(SUP-13 K8s)은 reviewed transport 변경으로 GPU 재자격이 필요해 보류.
+11. PR #344로 인수인계 자료·매니페스트·preflight 도구를 추가.
 
 ---
 
-## 5. main에 병합된 점검 (27점검 · 54행)
+## 5. main에 병합된 점검 (35점검 · 70행)
 
 | PR | 점검 |
 |---|---|
@@ -82,21 +83,30 @@
 | #339 | SUP-07, SUP-10 |
 | #340 | SUP-09, SUP-11 |
 | #342 | SUP-12, SUP-13 |
+| #345 | OBS-11, PLT-06 |
+| #346 | PLT-12, SUP-08 |
+| #347 | LIF-14, REQ-01 |
+| #348 | REQ-07, REQ-11 |
+| #349 | extension CI |
+| #350 | provenance 재정합 |
 
 ---
 
-## 6. PR/브랜치 대기 (8점검 · 16행)
+## 6. 병합 결과
 
-| 브랜치 | 점검 | 기준 | HEAD | 직접 시험 |
-|---|---|---|---|---|
-| `codex/sglang-obs11plt06-20261212` | OBS-11, PLT-06 | `2a561503` | `0b25e2c5` | 38 / 17+5skip |
-| `codex/sglang-plt12sup08-20261213` | PLT-12, SUP-08 | `512081ac` | `582b93d4` | 64 pass / 1 skip |
-| `codex/sglang-lif14req01-20261212` | LIF-14, REQ-01 | `9bf3de47` | `ee519151` | 186 pass / 4 skip |
-| `codex/sglang-req07req11-20261212` | REQ-07, REQ-11 | `9bf3de47` | `0acec186` | 88 pass |
-| `codex/sglang-ext-ci-20261213` | CI 워크플로 | `64b02220` | `206e36c6` | 5,090 pass / 13 skip |
-| `codex/sglang-prov-20261213` | provenance 재정합 | `30045ef5` | `d3942468` | 112 pass (Win/Linux) |
+- 8점검·16행이 모두 `2f30dcc8`에 병합됐다.
+- 병합 순서: #345 → #346 → #347 → #348 → #349 → #350.
+- `97d3e5ed` 기준 순차 병합에서 충돌 0, 병합 후 계약 키 중복 0을 확인했다.
+- #344(인수인계 자료)만 남아 있다.
 
-`97d3e5ed` 위에서 위 4개 코드 브랜치 + CI 브랜치를 순차 병합한 결과 **충돌 0**을 확인했다.
+| 브랜치 | 점검 | 병합 커밋 |
+|---|---|---|
+| `codex/sglang-obs11plt06-20261212` | OBS-11, PLT-06 | `30d95570` |
+| `codex/sglang-plt12sup08-20261213` | PLT-12, SUP-08 | `f11972cd` |
+| `codex/sglang-lif14req01-20261212` | LIF-14, REQ-01 | `abf72624` |
+| `codex/sglang-req07req11-20261212` | REQ-07, REQ-11 | `875c7169` |
+| `codex/sglang-ext-ci-20261213` | CI | `b9b4c5d3` |
+| `codex/sglang-prov-20261213` | provenance | `2f30dcc8` |
 
 ---
 
@@ -197,13 +207,12 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
 
 > 다음 담당자가 직접 결정할 항목은 `handoff/DECISIONS-FOR-NEXT-20261213.md`에 선택지·영향·권장안으로 정리했다. D1(필드 담당)·D2(플랫폼 채널)만 외부 의존이고, 나머지는 저장소 작업과 병행할 수 있다.
 
-1. **PR 일괄 생성/병합**: OBS-11·PLT-06 → PLT-12·SUP-08 → LIF-14·REQ-01 → REQ-07·REQ-11.
-2. **CI 브랜치 검토**: required check 여부, private fixture 포함 여부 결정.
-3. **provenance 재정합 병합**: pin 5개 판정표 확인.
+1. **#344 병합**: 인수인계 자료·매니페스트가 main에 들어간다.
+2. **매니페스트를 canonical matrix에 적용** → r88 생성. 적용 후에도 `code_ready` 승격은 7단계 충족 행만.
+3. **CI 정책 결정**(D5): required check, private fixture, `fastapi`.
 4. **PR #336 병합** → 플랫폼 요청서 발송 → REQ-03 `--execute` 없이 사전검증 → REQ-03 → REQ-06.
-5. **매니페스트를 canonical matrix에 적용** → r88 생성. 적용 후에도 `code_ready` 승격은 7단계 충족 행만.
-6. **PR #341 재개**: transport 계약 + GPU 재자격 승인 후.
-7. 이후 SUP-04, OBS-04·05, PLT-07·09 입력 확보 → 남은 14행.
+5. **PR #341 재개**: transport 계약 + GPU 재자격 승인 후.
+6. 이후 SUP-04, OBS-04·05, PLT-07·09 입력 확보 → 남은 14행.
 
 ---
 
@@ -221,10 +230,10 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
 
 ## 11. 다음 담당자 첫 30분 체크리스트
 
-1. `git fetch origin && git log --oneline -5 origin/main`로 기준 확인 (`97d3e5ed` 이후 변동 확인).
-2. 이 문서 6장의 브랜치가 PR로 올라갔는지 확인.
-3. `handoff/CODE-BRANCH-LEDGER-20261213.md`로 병합 순서 확인.
+1. `git fetch origin && git log --oneline -5 origin/main`로 기준 확인 (`2f30dcc8` 이후 변동 확인).
+2. 코드 PR(#335~#350)이 모두 main에 있는지 확인. 남은 것은 #344(인수인계), #336(site runner), #341(보류).
+3. `handoff/CODE-BRANCH-LEDGER-20261213.md`로 병합 이력 확인.
 4. `handoff/STAGE-EVIDENCE-MANIFEST-20261212.json`에서 점검별 `blocked_inputs` 확인.
-5. PR #336·#341 상태 확인.
-6. extension 테스트를 Linux 네이티브에서 1회 실행해 환경 정상 여부 확인.
+5. #336·#341 상태 확인.
+6. extension CI를 Linux 네이티브에서 1회 실행해 환경 정상 여부 확인.
 7. `code_ready`/`whole_check`가 0인 이유를 3장으로 확인하고, 승격하지 않는다.

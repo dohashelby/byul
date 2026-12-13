@@ -3,10 +3,10 @@
   "created_utc": "2026-12-13T05:22:25.076638+00:00",
   "purpose": "Proposed 7-stage evidence mapping for code-complete checks. Does not modify the canonical matrix and promotes no code_ready row.",
   "base": {
-    "main_commit": "97d3e5ed",
+    "main_commit": "2f30dcc8",
     "canonical_matrix": "integration-snapshot-88-r87-pr-and-dispatch.json",
     "r87_path": "C:\\Users\\dudwh\\Documents\\ChatGPT\\업데이트개발 -1106\\output\\sglang-until-code-ready-20261204-2324\\seoul-req03-req06-site-owners-20261212\\integration-snapshot-88-r87-pr-and-dispatch.json",
-    "note": "Merged: #335, #337, #338, #339, #340, #342. Open/held: #341 (SUP-13 K8s requalification), #336 (site runner)."
+    "note": "All code PRs merged: #335, #337, #338, #339, #340, #342, #345, #346, #347, #348, #349, #350. Open/held: #341 (SUP-13 K8s requalification), #336 (site runner)."
   },
   "rules": [
     "ready requires an evidence ref (commit/branch + test file/command + handoff path).",
@@ -2616,15 +2616,15 @@
       "version": "0.5.23",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-obs11plt06-20261212",
-      "base_commit": "2a561503",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0b25e2c5",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
-            "direct tests 38+17"
+            "commit 0b25e2c5 (main 30d95570)",
+            "PR #345 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2641,8 +2641,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #345 merge commit 30d95570",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2655,22 +2658,24 @@
         "marker_ack_receiver_context",
         "plt09_dependency_evd_res_rpt_sealed",
         "actual_role_issuer_verified_capture"
-      ]
+      ],
+      "merge_commit": "30d95570",
+      "pr": "PR #345"
     },
     {
       "check_id": "OBS-11",
       "version": "0.5.22",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-obs11plt06-20261212",
-      "base_commit": "2a561503",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0b25e2c5",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
-            "direct tests 38+17"
+            "commit 0b25e2c5 (main 30d95570)",
+            "PR #345 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2687,8 +2692,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #345 merge commit 30d95570",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2701,22 +2709,24 @@
         "marker_ack_receiver_context",
         "plt09_dependency_evd_res_rpt_sealed",
         "actual_role_issuer_verified_capture"
-      ]
+      ],
+      "merge_commit": "30d95570",
+      "pr": "PR #345"
     },
     {
       "check_id": "PLT-06",
       "version": "0.5.23",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-obs11plt06-20261212",
-      "base_commit": "2a561503",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0b25e2c5",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
-            "direct tests 38"
+            "commit 0b25e2c5 (main 30d95570)",
+            "PR #345 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2733,8 +2743,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #345 merge commit 30d95570",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2746,22 +2759,24 @@
         "command_flow_effect_and_independent_receipt",
         "adopted_isolation_policy",
         "c50_source_process_and_private_selected_analysis"
-      ]
+      ],
+      "merge_commit": "30d95570",
+      "pr": "PR #345"
     },
     {
       "check_id": "PLT-06",
       "version": "0.5.22",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-obs11plt06-20261212",
-      "base_commit": "2a561503",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0b25e2c5",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-obs11plt06-20261212 commit 0b25e2c5",
-            "direct tests 38"
+            "commit 0b25e2c5 (main 30d95570)",
+            "PR #345 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2778,8 +2793,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #345 merge commit 30d95570",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2791,22 +2809,24 @@
         "command_flow_effect_and_independent_receipt",
         "adopted_isolation_policy",
         "c50_source_process_and_private_selected_analysis"
-      ]
+      ],
+      "merge_commit": "30d95570",
+      "pr": "PR #345"
     },
     {
       "check_id": "PLT-12",
       "version": "0.5.23",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-plt12sup08-20261213",
-      "base_commit": "512081ac",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "582b93d4",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
-            "direct tests 64/1skip"
+            "commit 582b93d4 (main f11972cd)",
+            "PR #346 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2823,8 +2843,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #346 merge commit f11972cd",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2837,22 +2860,24 @@
         "copy_action_independent_clock",
         "copy_authority_keys_and_rotation",
         "actual_copy_inventory_and_action_originals"
-      ]
+      ],
+      "merge_commit": "f11972cd",
+      "pr": "PR #346"
     },
     {
       "check_id": "PLT-12",
       "version": "0.5.22",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-plt12sup08-20261213",
-      "base_commit": "512081ac",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "582b93d4",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
-            "direct tests 64/1skip"
+            "commit 582b93d4 (main f11972cd)",
+            "PR #346 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2869,8 +2894,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #346 merge commit f11972cd",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2883,22 +2911,24 @@
         "copy_action_independent_clock",
         "copy_authority_keys_and_rotation",
         "actual_copy_inventory_and_action_originals"
-      ]
+      ],
+      "merge_commit": "f11972cd",
+      "pr": "PR #346"
     },
     {
       "check_id": "SUP-08",
       "version": "0.5.23",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-plt12sup08-20261213",
-      "base_commit": "512081ac",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "582b93d4",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
-            "direct tests 64/1skip"
+            "commit 582b93d4 (main f11972cd)",
+            "PR #346 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2915,8 +2945,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #346 merge commit f11972cd",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2928,22 +2961,24 @@
         "code_authority_keys_and_rotation",
         "same_request_strict_gateway_field_trial",
         "native_membership_original"
-      ]
+      ],
+      "merge_commit": "f11972cd",
+      "pr": "PR #346"
     },
     {
       "check_id": "SUP-08",
       "version": "0.5.22",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-plt12sup08-20261213",
-      "base_commit": "512081ac",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "582b93d4",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-plt12sup08-20261213 commit 582b93d4",
-            "direct tests 64/1skip"
+            "commit 582b93d4 (main f11972cd)",
+            "PR #346 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -2960,8 +2995,11 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #346 merge commit f11972cd",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
@@ -2973,22 +3011,24 @@
         "code_authority_keys_and_rotation",
         "same_request_strict_gateway_field_trial",
         "native_membership_original"
-      ]
+      ],
+      "merge_commit": "f11972cd",
+      "pr": "PR #346"
     },
     {
       "check_id": "LIF-14",
       "version": "0.5.23",
       "owner": "B",
       "row_index": null,
-      "branch": "codex/sglang-lif14req01-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "ee519151",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-lif14req01-20261212 commit ee519151",
-            "direct tests 186/4skip"
+            "commit ee519151 (main abf72624)",
+            "PR #347 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3005,29 +3045,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #347 merge commit abf72624",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "abf72624",
+      "pr": "PR #347"
     },
     {
       "check_id": "LIF-14",
       "version": "0.5.22",
       "owner": "B",
       "row_index": null,
-      "branch": "codex/sglang-lif14req01-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "ee519151",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-lif14req01-20261212 commit ee519151",
-            "direct tests 186/4skip"
+            "commit ee519151 (main abf72624)",
+            "PR #347 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3044,29 +3089,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #347 merge commit abf72624",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "abf72624",
+      "pr": "PR #347"
     },
     {
       "check_id": "REQ-01",
       "version": "0.5.23",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-lif14req01-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "ee519151",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-lif14req01-20261212 commit ee519151",
-            "direct tests 186/4skip"
+            "commit ee519151 (main abf72624)",
+            "PR #347 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3083,29 +3133,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #347 merge commit abf72624",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "abf72624",
+      "pr": "PR #347"
     },
     {
       "check_id": "REQ-01",
       "version": "0.5.22",
       "owner": "C",
       "row_index": null,
-      "branch": "codex/sglang-lif14req01-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "ee519151",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-lif14req01-20261212 commit ee519151",
-            "direct tests 186/4skip"
+            "commit ee519151 (main abf72624)",
+            "PR #347 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3122,29 +3177,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #347 merge commit abf72624",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "missing"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "abf72624",
+      "pr": "PR #347"
     },
     {
       "check_id": "REQ-07",
       "version": "0.5.23",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-req07req11-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0acec186",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-req07req11-20261212 commit 0acec186",
-            "direct tests 88"
+            "commit 0acec186 (main 875c7169)",
+            "PR #348 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3161,29 +3221,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #348 merge commit 875c7169",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "partial"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "875c7169",
+      "pr": "PR #348"
     },
     {
       "check_id": "REQ-07",
       "version": "0.5.22",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-req07req11-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0acec186",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-req07req11-20261212 commit 0acec186",
-            "direct tests 88"
+            "commit 0acec186 (main 875c7169)",
+            "PR #348 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3200,29 +3265,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #348 merge commit 875c7169",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "partial"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "875c7169",
+      "pr": "PR #348"
     },
     {
       "check_id": "REQ-11",
       "version": "0.5.23",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-req07req11-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0acec186",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-req07req11-20261212 commit 0acec186",
-            "direct tests 88"
+            "commit 0acec186 (main 875c7169)",
+            "PR #348 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3239,29 +3309,34 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #348 merge commit 875c7169",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "partial"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "875c7169",
+      "pr": "PR #348"
     },
     {
       "check_id": "REQ-11",
       "version": "0.5.22",
       "owner": "A",
       "row_index": null,
-      "branch": "codex/sglang-req07req11-20261212",
-      "base_commit": "9bf3de47",
+      "branch": "main",
+      "base_commit": "2f30dcc8",
       "code_commit": "0acec186",
       "stages": {
         "implementation_ready": {
           "state": "ready",
           "evidence": [
-            "branch codex/sglang-req07req11-20261212 commit 0acec186",
-            "direct tests 88"
+            "commit 0acec186 (main 875c7169)",
+            "PR #348 merged"
           ]
         },
         "producer_bootstrap_ready": {
@@ -3278,21 +3353,26 @@
           "note": "local direct tests only; Linux CI final"
         },
         "integration_verified": {
-          "state": "partial",
-          "note": "branch pushed; PR/CI pending"
+          "state": "ready",
+          "evidence": [
+            "PR #348 merge commit 875c7169",
+            "GitHub PR checks passed"
+          ]
         },
         "applicability_probe_ready": {
           "state": "partial"
         }
       },
-      "blocked_inputs": []
+      "blocked_inputs": [],
+      "merge_commit": "875c7169",
+      "pr": "PR #348"
     }
   ],
   "summary": {
     "rows": 70,
     "checks": 35,
-    "merged_rows": 54,
-    "branch_rows": 16,
+    "merged_rows": 70,
+    "branch_rows": 0,
     "all_stages_ready": 0,
     "code_ready_promotions": 0
   }

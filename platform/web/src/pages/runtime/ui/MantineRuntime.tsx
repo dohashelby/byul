@@ -17,7 +17,7 @@ const theme = createTheme({
   primaryColor: "byul",
   colors: { byul: [...DEFAULT_THEME.colors.indigo.slice(0, 9), "#05123B"] as unknown as MantineColorsTuple },
   primaryShade: { light: 9, dark: 3 },
-  fontFamily: 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif',
+  fontFamily: "var(--font-sans)",
 });
 const refreshOptions = { "0": "끔", "10000": "10초", "30000": "30초", "60000": "1분" };
 type RuntimeStatus = ResultKey | "attention" | "healthy" | "sole" | "candidate";
@@ -66,12 +66,13 @@ type Controls = {
   retry: () => void;
 };
 
-export function RuntimeTitle({ title, example, view, updated, retry, filters }: Omit<Controls, "targets"> & { title: string; example: boolean; filters?: ReactNode }) {
+export function RuntimeTitle({ title, example, view, updated, retry, actions, filters }: Omit<Controls, "targets"> & { title: string; example: boolean; actions?: ReactNode; filters?: ReactNode }) {
   return <Group justify="space-between" gap="sm" data-runtime-align="title">
     <Group gap="xs"><Title order={1} size="h3">{title}</Title>
       {example && <Badge component="span" variant="light" color="gray" radius="xs" className={s.example}>예시 데이터</Badge>}
     </Group>
     {filters}
+    {actions}
     <Group gap="xs" className={s.refresh}>
       {updated > 0 && <time dateTime={new Date(updated).toISOString()}>마지막 갱신 {formatLocal(new Date(updated).toISOString())}</time>}
       <label>자동 갱신 <select value={view.interval} onChange={(e) => view.patch({ refresh: e.target.value })}>

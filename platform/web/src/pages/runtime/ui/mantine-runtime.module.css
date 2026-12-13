@@ -13,11 +13,14 @@
   --meaning-error: var(--mantine-color-red-8);
   --meaning-unknown: var(--mantine-color-gray-6);
   --meaning-sole: var(--mantine-color-byul-9);
-  --ink: var(--mantine-color-byul-9);
-  --soft: var(--mantine-color-gray-7);
-  --surface: var(--mantine-color-white);
-  --line: var(--mantine-color-gray-3);
-  --frame-hover: var(--mantine-color-gray-0);
+  --ink: var(--text);
+  --soft: var(--muted);
+  --line: var(--border);
+  --frame-hover: var(--surface-2);
+  --mantine-font-family-headings: var(--font-sans);
+  --mantine-primary-color-filled: var(--primary);
+  --mantine-color-anchor: var(--accent-ink);
+  --mantine-radius-default: var(--radius);
   --rt-line: var(--line);
   --rt-muted: var(--soft);
   --rt-hover: var(--frame-hover);
@@ -32,11 +35,6 @@
 }
 
 .content[data-mantine-color-scheme="dark"] {
-  --ink: var(--mantine-color-gray-1);
-  --soft: var(--mantine-color-gray-4);
-  --surface: var(--mantine-color-dark-7);
-  --line: var(--mantine-color-dark-4);
-  --frame-hover: var(--mantine-color-dark-6);
   --meaning-denied: var(--mantine-color-blue-4);
   --meaning-engine_rejected: var(--mantine-color-blue-5);
   --meaning-invalid: var(--mantine-color-blue-6);
@@ -120,9 +118,6 @@
 .content {
   --mantine-font-family: var(--font-sans);
   --mantine-font-family-headings: var(--font-sans);
-  --ink: var(--text);
-  --soft: var(--muted);
-  --line: var(--border);
   --accent: var(--accent-ink);
   --meaning-allowed: #4271c1;
   --meaning-observed: #899eb9;
@@ -133,7 +128,6 @@
   --meaning-detected: #11796e;
   --meaning-error: #973249;
   --meaning-sole: #147e99;
-  --frame-hover: #f2f6fc;
   font: 13px/1.45 var(--font-sans);
   letter-spacing: -.018em;
   gap: 14px;

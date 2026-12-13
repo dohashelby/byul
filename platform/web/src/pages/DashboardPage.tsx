@@ -1,3 +1,7 @@
+import { RuntimeConsole } from "../components/spatial/RuntimeConsole";
+import { useSpatialMode } from "../components/spatial/Stage";
+import { useState } from "react";
+import { isNetworkDrop } from "./runtime/presentation";
 import { errorKind } from "../components/Misc";
 import { MantineRuntime, ProtectionBadge, RecentEvents, RuntimeMetrics, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
 import m from "./runtime/ui/mantine-runtime.module.css";
@@ -20,7 +24,10 @@ import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/Even
 import s from "./runtime/ui/runtime-ui.module.css";
 
 export function DashboardPage() {
+  const mode = useSpatialMode("runtime");
+  const [part, setPart] = useState("");
   const view = useRuntimeView();
+  const scopeReady = !view.env || Boolean(view.selectedTarget);
   const requests = useViewRequests(view.refresh);
   const events = useViewEvents(view.refresh);
   const overview = useViewOverview(view.env, view.refresh);
@@ -28,7 +35,7 @@ export function DashboardPage() {
   const o = overview.data;
   const accessDenied = [overview.error, requests.error, events.error].some((error) => errorKind(error) === "forbidden");
   const observedStatus = o?.status?.item;
-  const status = !view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget ? observedStatus : null;
+  const status = scopeReady && (!view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget) ? observedStatus : null;
   const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
   const scopedEvents = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
   const eventFilters = eventFilterValues(view.params);
@@ -37,11 +44,13 @@ export function DashboardPage() {
     Date.parse(b.occurred_at ?? b.recorded_at) - Date.parse(a.occurred_at ?? a.recorded_at)).slice(0, 5);
   const selected = (events.data?.items ?? []).find((event) => event.event_id === view.params.get("sel"));
   const link = (path: string, params: Record<string, string> = {}) => {
-    if (path !== "/runtime/events") return `${path}${carry(view.params, params)}`;
     const activeFilters = Object.fromEntries(Object.entries(eventFilters)
       .filter((entry): entry is [string, string] => entry[1] !== null));
     const target: Record<string, string> = !view.env && view.selectedTarget ? { target: view.selectedTarget } : {};
-    return `${path}${carry(view.params, { ...activeFilters, ...target, ...params })}`;
+    const scoped = path.startsWith("/runtime/") ? target : {};
+    return path === "/runtime/events"
+      ? `${path}${carry(view.params, { ...activeFilters, ...scoped, ...params })}`
+      : `${path}${carry(view.params, { ...scoped, ...params })}`;
   };
   const retry = () => { void overview.refetch(); void events.refetch(); void requests.refetch(); void gpu.refetch(); };
 
@@ -103,7 +112,7 @@ export function DashboardPage() {
   const example = erows.some(isExample) || qrows.some((row) => row.data_origin === "EXAMPLE")
     || events.data?.source?.mode === "example" || overview.data?.status?.source?.mode === "example";
   return <MantineRuntime label="현황">
-    <RuntimeTitle title="현황" example={Boolean(example)} view={view} retry={retry}
+    <RuntimeTitle title="현황" actions={mode.toggle} example={Boolean(example)} view={view} retry={retry}
       updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
       filters={
     <div className={m.filters} aria-label="런타임 조회 범위" data-runtime-align="filters">
@@ -136,27 +145,39 @@ export function DashboardPage() {
         </details>}
       </section>
 
+      {mode.enabled && <RuntimeConsole active={part} select={setPart} href={link}
+        status={overview.isError ? undefined : status}
+        requests={requests.isSuccess && scopeReady ? qrows : undefined}
+        events={events.isSuccess && scopeReady ? erows : undefined}
+        gpu={scopeReady && (!view.selectedTarget || status) ? gpu.data?.item ?? undefined : undefined}
+        gpuFailed={gpu.isError} reasons={requests.isSuccess ? top : []}
+        blocked={qrows.filter(r => r.delivery_attempted === false && ["denied", "invalid", "error"].includes(r.outcome)).length}
+        dropped={erows.filter(isNetworkDrop).length}
+        process={erows.filter(e => e.source === "tetragon" && ["process_exec", "process_exit"].includes(e.observation?.kind ?? "")).length}
+        files={erows.filter(e => e.source === "tetragon" && e.observation?.kind === "file_access").length}
+        processDetected={process} fileDetected={files} />}
+
       {(requests.isPending && events.isPending) ? <RuntimeState state="loading" /> : <RuntimeMetrics metrics={[
-          { title: "요청", basis: requestBasis, info: "선택 기간과 대상에 해당하는 조회 결과의 요청 행을 셉니다.", samples: requestChart.buckets.map((bucket) => bucket.total), valueLabel: "합계", label: "요청 목록 보기", value: requests.data ? qrows.length : null,
-            detail: requests.data && `허용 ${count("allowed")} · 오류 ${count("error")}`, to: link("/runtime/requests") },
+          { title: "요청", basis: requestBasis, info: "선택 기간과 대상에 해당하는 조회 결과의 요청 행을 셉니다.", samples: requestChart.buckets.map((bucket) => bucket.total), valueLabel: "합계", label: "요청 목록 보기", value: requests.isSuccess && scopeReady ? qrows.length : null,
+            detail: requests.isSuccess && scopeReady && `허용 ${count("allowed")} · 오류 ${count("error")}`, to: link("/runtime/requests") },
           { title: "차단", basis: eventBasis, info: "사건 원장의 정책 거부, 엔진 거부와 네트워크 정책 차단을 합산합니다.",
-            secondary: <Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>, samples: chart.buckets.map((bucket) => bucket.denied + bucket.engine_rejected + bucket.network), valueLabel: "합계", label: "차단 내역의 엔진 미전달 요청 보기", value: events.data ? blocks : null,
-            detail: events.data && `정책 ${denied} · 엔진 ${engineRejected} · 네트워크 ${network}`,
+            secondary: <Link to={link("/runtime/blocked", { section: "network" })} aria-label="네트워크 정책 차단 내역 →">네트워크 →</Link>, samples: chart.buckets.map((bucket) => bucket.denied + bucket.engine_rejected + bucket.network), valueLabel: "합계", label: "차단 내역의 엔진 미전달 요청 보기", value: events.isSuccess && scopeReady ? blocks : null,
+            detail: events.isSuccess && scopeReady && `정책 ${denied} · 엔진 ${engineRejected} · 네트워크 ${network}`,
             to: link("/runtime/blocked", { section: "requests" }), meaning: "denied" },
-          { title: "입력 오류", basis: eventBasis, info: "사건 원장의 입력 오류입니다.", meaning: "invalid", samples: chart.buckets.map((bucket) => bucket.invalid), valueLabel: "사건", label: "입력 오류 목록 보기", detail: events.data && "요청 형식·입력값 오류", value: events.data ? inputErrors : null,
+          { title: "입력 오류", basis: eventBasis, info: "사건 원장의 입력 오류입니다.", meaning: "invalid", samples: chart.buckets.map((bucket) => bucket.invalid), valueLabel: "사건", label: "입력 오류 목록 보기", detail: events.isSuccess && scopeReady && "요청 형식·입력값 오류", value: events.isSuccess && scopeReady ? inputErrors : null,
             to: link("/runtime/events", { result: "invalid" }) },
-          { title: "탐지", basis: eventBasis, info: "사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다.", meaning: "detected", samples: chart.buckets.map((bucket) => bucket.detected), valueLabel: "합계", label: "탐지 목록 보기", value: events.data ? detections.length : null,
-            detail: events.data && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`,
+          { title: "탐지", basis: eventBasis, info: "사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다.", meaning: "detected", samples: chart.buckets.map((bucket) => bucket.detected), valueLabel: "합계", label: "탐지 목록 보기", value: events.isSuccess && scopeReady ? detections.length : null,
+            detail: events.isSuccess && scopeReady && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`,
             to: link("/runtime/events", { result: "detected" }) },
           { title: "요청 귀속", basis: eventBasis, info: "탐지 사건 중 요청 귀속 판정이 기록된 건을 셉니다.", meaning: "sole", samples: attributionChart.buckets.map((bucket) => bucket.sole), valueLabel: "단독", label: "요청 귀속 목록 보기", value: attribution.length ? countAttribution("sole") : null,
-            detail: events.data && `탐지 ${detections.length}건 중 · ${attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}`,
+            detail: events.isSuccess && scopeReady && `탐지 ${detections.length}건 중 · ${attribution.length ? `후보 ${countAttribution("candidate")} · 모름 ${countAttribution("unknown")}` : "귀속 판정 미수집"}`,
             to: link("/runtime/events", { source: "tetragon", result: "detected" }) },
         ]} />}
       <div className={`${m.lower} ${layout.charts}`}>
       {erows.length > chart.untimed && <RuntimeSection title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."
         to={link("/runtime/events")} kind="chart"><ResultTrend {...chart} onSelect={view.selectRange} height={190} /></RuntimeSection>}
       <RuntimeSection title="서빙 상태" info="현재 수집기가 확인한 수치만 표시합니다." to={link("/runtime/target")}>
-        <ServingStatus status={status} gpu={!view.selectedTarget || status ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
+        <ServingStatus status={status} gpu={scopeReady && (!view.selectedTarget || status) ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
       </RuntimeSection>
       </div>
       <div className={`${m.lower} ${layout.charts}`}>

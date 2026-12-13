@@ -30,6 +30,8 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, CILIUM_EGRESS_STAT
                                  NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
                                  NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
+                                 NORMAL_PREFIX_TIMING_OPTION, NORMAL_PREFIX_TIMING_SCOPE_ERROR,
+                                 NORMAL_STANDALONE_LIMITS_OPTION, NORMAL_STANDALONE_LIMITS_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_OPTION, NORMAL_REQUEST_LATENCY_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_OPTION, NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_SERVING_READINESS_SCOPE_ERROR,
@@ -98,6 +100,8 @@ from .kubernetes_normal_config_parser import KubernetesNormalConfigParserExecuto
 from .kubernetes_normal_boot_identity import KubernetesNormalBootIdentityExecutor
 from .kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
 from .kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
+from .kubernetes_normal_prefix_timing import KubernetesNormalPrefixTimingExecutor
+from .kubernetes_normal_standalone_limits import KubernetesNormalStandaloneLimitsExecutor
 from .kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
 from .kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
 from .structured_tools_cpu import StructuredToolsCPUExecutor, StructuredToolsTarget031CPUExecutor
@@ -300,6 +304,17 @@ def build_executor(
                 raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
             return KubernetesNormalGraphCaptureExecutor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
+        # REQ-17·18 declared engine-record absence entries (2026-12-13); each refuses every other entry option.
+        for option, executor_type, scope_error in (
+                (NORMAL_PREFIX_TIMING_OPTION, KubernetesNormalPrefixTimingExecutor, NORMAL_PREFIX_TIMING_SCOPE_ERROR),
+                (NORMAL_STANDALONE_LIMITS_OPTION, KubernetesNormalStandaloneLimitsExecutor,
+                 NORMAL_STANDALONE_LIMITS_SCOPE_ERROR)):
+            if type(settings) is dict and option in settings:
+                others = {NORMAL_PREFIX_TIMING_OPTION, NORMAL_STANDALONE_LIMITS_OPTION} - {option}
+                if (impl != "kubernetes" or others & settings.keys()
+                        or cfg.get("lab_activation") or cfg.get("record_attestation")):
+                    raise ValueError(scope_error)
+                return executor_type(settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "supply_boot":
         settings = cfg.get(executor)
         if type(settings) is dict:

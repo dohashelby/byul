@@ -1400,12 +1400,14 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
                  for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER
                  if cid in selected and states[side].get("lifecycle_prepared") is not None]
-    # One callback session per version; the candidate manifests appear with its target.
+    # One callback session per version; the candidate manifests appear with its target. A check on its
+    # declared engine-record absence entry (both releases declare no callback records, 2026-12-13) binds none.
+    absence_entries = campaign.absence_entry_checks(config)
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),
                                             "max_duration_seconds": 300}}, cid)
                   for side in SIDES for cid in CALLBACK_CHECKS
-                  if cid in selected and states[side].get("callback_prepared") is not None]
+                  if cid in selected and cid not in absence_entries and states[side].get("callback_prepared") is not None]
     merged = campaign.merge_fragments(config, pack, fragments)
     # REQ-07 runs its fixed-template challenge on the approved-template launch (2026-12-01).
     req07 = config.get("check_config", {}).get("REQ-07")

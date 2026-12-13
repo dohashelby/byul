@@ -5,6 +5,7 @@
 | 파일/폴더 | 내용 |
 |---|---|
 | `../SGLANG-44-HANDOFF-20261213.md` | **먼저 읽을 문서.** 현재 상태·재현·남은 일 |
+| `DECISIONS-FOR-NEXT-20261213.md` | **다음 담당자가 결정할 8개 항목**(선택지·영향·권장) |
 | `CODE-BRANCH-LEDGER-20261213.md` | 브랜치/PR 원장, 권장 병합 순서 |
 | `STAGE-EVIDENCE-MANIFEST-20261212.md/.json` | 7단계 증거 매니페스트(35점검·70행) |
 | `ROLE-HANDOFF-20261212.md` | Codex/코드 세션 역할 분담 |

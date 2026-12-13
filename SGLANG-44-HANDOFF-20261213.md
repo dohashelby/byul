@@ -195,6 +195,8 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
 
 ## 9. 남은 일 (권장 순서)
 
+> 다음 담당자가 직접 결정할 항목은 `handoff/DECISIONS-FOR-NEXT-20261213.md`에 선택지·영향·권장안으로 정리했다. D1(필드 담당)·D2(플랫폼 채널)만 외부 의존이고, 나머지는 저장소 작업과 병행할 수 있다.
+
 1. **PR 일괄 생성/병합**: OBS-11·PLT-06 → PLT-12·SUP-08 → LIF-14·REQ-01 → REQ-07·REQ-11.
 2. **CI 브랜치 검토**: required check 여부, private fixture 포함 여부 결정.
 3. **provenance 재정합 병합**: pin 5개 판정표 확인.

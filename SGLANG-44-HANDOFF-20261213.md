@@ -18,6 +18,7 @@
 | 입력 대기 | 7점검 · 14행 |
 | `code_ready` | **0/88** |
 | `whole_check_verified` | **0/88** |
+| r88 | **`6dc38641…`** (`output/sglang-until-code-ready-20261204-2324/stage-evidence-r88-corrected-20261213/code-readiness-88-r88.json`) |
 
 **중요**: `code_ready 0/88`은 코드가 없어서가 아니다. 7단계 중 producer 설치·실제 입력·Linux CI·적용성 probe가 아직 `partial`/`missing`이라서다. 자세한 정의는 3장.
 
@@ -218,12 +219,11 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
 
 > 다음 담당자가 직접 결정할 항목은 `handoff/DECISIONS-FOR-NEXT-20261213.md`에 선택지·영향·권장안으로 정리했다. D1(필드 담당)·D2(플랫폼 채널)만 외부 의존이고, 나머지는 저장소 작업과 병행할 수 있다.
 
-1. **#344 병합**: 인수인계 자료·매니페스트가 main에 들어간다.
-2. **매니페스트를 canonical matrix에 적용** → r88 생성. 적용 후에도 `code_ready` 승격은 7단계 충족 행만.
-3. **CI 정책 결정**(D5): required check, private fixture, `fastapi`.
-4. **PR #336 병합** → 플랫폼 요청서 발송 → REQ-03 `--execute` 없이 사전검증 → REQ-03 → REQ-06.
-5. **PR #341 재개**: transport 계약 + GPU 재자격 승인 후.
-6. 이후 SUP-04, OBS-04·05, PLT-07·09 입력 확보 → 남은 14행.
+1. **r88 확인**: `6dc38641…` 수정본이 기준. 추가 매니페스트 변경 시 `guard-sglang code-readiness`로 재생성.
+2. **CI 정책 결정**(D5): required check, private fixture, `fastapi`.
+3. **PR #336 병합** → 플랫폼 요청서 발송 → REQ-03 `--execute` 없이 사전검증 → REQ-03 → REQ-06.
+4. **PR #341 재개**: transport 계약 + GPU 재자격 승인 후.
+5. 이후 SUP-04, OBS-04·05, PLT-07·09 입력 확보 → 남은 14행.
 
 ---
 
@@ -241,10 +241,41 @@ C_AUTH_RUNTIME_VARIANT=lf PYTHONPATH=$PWD/tools \
 
 ## 11. 다음 담당자 첫 30분 체크리스트
 
-1. `git fetch origin && git log --oneline -5 origin/main`로 기준 확인 (`2f30dcc8` 이후 변동 확인).
-2. 코드 PR(#335~#350)이 모두 main에 있는지 확인. 남은 것은 #344(인수인계), #336(site runner), #341(보류).
+1. `git fetch origin && git log --oneline -5 origin/main`로 기준 확인 (`ba4b3ed8` 이후 변동 확인).
+2. 코드·문서 PR(#335~#352)이 모두 main에 있는지 확인. 남은 것은 #336(site runner), #341(보류).
 3. `handoff/CODE-BRANCH-LEDGER-20261213.md`로 병합 이력 확인.
 4. `handoff/STAGE-EVIDENCE-MANIFEST-20261212.json`에서 점검별 `blocked_inputs` 확인.
-5. #336·#341 상태 확인.
-6. extension CI를 Linux 네이티브에서 1회 실행해 환경 정상 여부 확인.
-7. `code_ready`/`whole_check`가 0인 이유를 3장으로 확인하고, 승격하지 않는다.
+5. r88 `6dc38641…`이 `output/.../stage-evidence-r88-corrected-20261213/`에 있는지 확인.
+6. #336·#341 상태 확인.
+7. extension CI를 Linux 네이티브에서 1회 실행해 환경 정상 여부 확인.
+8. `code_ready`/`whole_check`가 0인 이유를 3장으로 확인하고, 승격하지 않는다.
+
+---
+
+## 12. r88 결과 (2026-12-13)
+
+| 항목 | 값 |
+|---|---|
+| 기준 main | `ba4b3ed8` |
+| r88 | `output/sglang-until-code-ready-20261204-2324/stage-evidence-r88-corrected-20261213/code-readiness-88-r88.json` |
+| sha256 | `6dc38641c51c2301950d08e67c653a6178c772965c96da4c8b41789b03b513e9` |
+| 행 | 88 / 44점검 / 2판본 |
+| `code_ready` | 0/88 |
+| `whole_check_verified` | 0/88 |
+
+단계별 ready:
+
+| 단계 | ready |
+|---|---:|
+| 구현 | 72 |
+| 생산자 | 2 |
+| 시험 입력 | 6 |
+| 수집·판정 | 0 (88 partial) |
+| 직접 검증 | 12 |
+| 통합 | 72 |
+| 적용성 | 8 |
+
+- PLT-12·SUP-08 시험 입력, SUP-12 직접 검증은 r87 references를 유지해 복원했다(18개 Ref 검증).
+- 수집·판정 70행은 `evidence_ref_pending`으로 partial.
+- REQ-08 FAIL, REQ-13 승인 완료, 원본 EVD/RES/RPT 보존.
+- r88은 저장소가 아니라 `output/` 아래에 있다. 다음 사람은 이 경로와 sha를 기준으로 확인한다.

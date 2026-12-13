@@ -469,3 +469,27 @@ def test_vllm_env_and_target_keep_the_vllm_engine_and_adapter(tmp_path):
     target = inputs.target(env, render, namespace, pods['engine'], pods['probe'], context='byul-aws-lab',
                            observed_engine_version=release['version'])
     assert target['engine_kind'] == 'vllm' and target['comparison_config']['engine_selection'] == 'V1'
+
+
+@pytest.mark.parametrize('version', ('0.5.22', '0.5.23'))
+def test_release_stock_template_render_binds_the_approved_template_target(tmp_path, version):
+    # REQ-07·SUP-03 on SGLang: the approved template identity and the engine window in the row's spelling.
+    from guard.adapters.engine_provider import get_provider
+    from guard.adapters.sglang_release_profiles import release_profile
+    row = release_profile(version)
+    pods, render = deployed(tmp_path, lab.STOCK_TEMPLATE_GENERATION, engine='sglang', engine_version=version,
+                            engine_image=row['images'][0], release_launch=True, max_model_len=4096)
+    env = inputs.environment(render, gpu_model='NVIDIA L4', driver='EXAMPLE-driver', inventory='b' * 64,
+                             observed_engine_version=version, external_platform='Linux x86_64')
+    assert 'generation=release-stock-template' in env.runtime.platform
+    namespace = json.loads((tmp_path / 'namespace.json').read_text())
+    target = inputs.target(env, render, namespace, pods['engine'], pods['probe'], context='byul-aws-lab',
+                           observed_engine_version=version)
+    launch = target['comparison_config']['launch']
+    identity = {'profile': 'guard-text-chat-v1', 'version': '1', 'sha256': lab.CHAT_TEMPLATE_SHA256,
+                'container_path': lab.CHAT_TEMPLATE_PATH, 'content_format': 'string', 'request_overrides': False}
+    assert launch['chat_template'] == identity and launch['max_model_len'] == 4096
+    assert launch['argv'] == render['launch']['argv'] and launch['argv'].count('--chat-template') == 1
+    assert get_provider('sglang').adapter().supports_template_profile(launch['chat_template']) is True
+    assert target['comparison_config']['engine_selection'] == 'sglang-srt' and target['engine_kind'] == 'sglang'
+    assert target['engine']['command'] == row['launch']['command']

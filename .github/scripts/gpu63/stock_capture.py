@@ -430,12 +430,14 @@ def _check_release_stock_engine(spec, container, model, launch, release_launch, 
     The row's command (the image entrypoint is not used), its model argument first with the read-only
     `/models` mount, one GPU and TP 1 in the row's spelling, none of the row's forbidden arguments, the
     offline environment, none of the row's removed variables, no added code path and exactly the stock mounts.
+    With `chat_template` (the enterprise-approved guard template, REQ-07·SUP-03) the one `--chat-template <path>`
+    selection and its single read-only file mount are the only exception (`_approved_template`, as on vLLM).
     """
     try:
         args = container["args"]
         tp = release_launch["argument_names"]["tensor_parallel_size"]
         model_argument = release_launch["model_argument"]
-        forbidden = set(release_launch["forbidden_args"])
+        forbidden = set(release_launch["forbidden_args"]) - ({"--chat-template"} if chat_template else set())
         removed = set(release_launch["removed_env"])
         selectors = [argument.split("=", 1)[0] for argument in args]
         model_mount, = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == "/models"]
@@ -444,11 +446,13 @@ def _check_release_stock_engine(spec, container, model, launch, release_launch, 
         cache_mount, = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == "/cache"]
         environment = container.get("env", [])
         resources = container["resources"]
-        valid = (container["name"] == "engine" and launch is not None and chat_template is None
+        valid = (container["name"] == "engine" and launch is not None
                  and container.get("command") == launch["command"] == release_launch["command"]
                  and args == launch["argv"]
                  and args[:2] == [model_argument, "/models"] and selectors.count(model_argument) == 1
                  and not forbidden & set(selectors)
+                 and selectors.count("--chat-template") == (1 if chat_template else 0)
+                 and _approved_template(args, container, volumes, chat_template)
                  and [value for key, value in zip(args, args[1:]) if key == tp] == ["1"] and selectors.count(tp) == 1
                  and all(resources.get(kind, {}).get("nvidia.com/gpu") == "1" for kind in ("limits", "requests"))
                  and _env_rows(environment) == expected_environment
@@ -456,7 +460,8 @@ def _check_release_stock_engine(spec, container, model, launch, release_launch, 
                          for key, value in OFFLINE_ENV.items())
                  and not any(entry.get("name") in {"PYTHONPATH", "BYUL_CODE_MARKER_ROOT", *removed}
                              for entry in environment)
-                 and {mount.get("mountPath") for mount in container["volumeMounts"]} == {"/models", "/cache", "/dev/shm"}
+                 and {mount.get("mountPath") for mount in container["volumeMounts"]}
+                 == {"/models", "/cache", "/dev/shm", *([chat_template["container_path"]] if chat_template else [])}
                  and model_mount.get("readOnly") is True
                  and not any(model_mount.get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
                  and model_volume.get("hostPath") == {"path": str(model), "type": "Directory"}
@@ -614,8 +619,10 @@ def responses_store_declaration():
 RESPONSES_STORE_SCHEMA = "byul-campaign-responses-store/1"
 RESPONSES_STORE_ENV = {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}
 
-# The stock launch of a release row (2026-12-13, SGLang): the generation label of its Pods and render record.
+# The stock launch of a release row (2026-12-13, SGLang): the generation label of its Pods and render record,
+# without and with the enterprise-approved guard chat template (REQ-07·SUP-03).
 STOCK_RELEASE_GENERATION = lab.STOCK_GENERATION
+STOCK_RELEASE_TEMPLATE_GENERATION = lab.STOCK_TEMPLATE_GENERATION
 
 
 def _launch_addition(row, key, code):
@@ -645,20 +652,45 @@ def release_responses_store_declaration(row):
     return {"schema": RESPONSES_STORE_SCHEMA, "args": args, "environment": environment}
 
 
-def render_stock_side(host_root, run, release, model, *, collection_probe=False, request_logging=False,
-                      responses_store=False):
+def _approved_template_supported(release, chat_template):
+    """The engine's provider and adapter accept exactly the approved guard template this render selects.
+
+    Engine-neutral data only: `get_provider(engine).template_profile()` names the shipped template (sha256,
+    container path) and the adapter's `supports_template_profile` accepts the full declared identity
+    (`approved_template_identity`); anything else is not an approved template for this engine.
+    """
+    from guard.adapters.engine_provider import get_provider
+    provider = get_provider(release["engine"])
+    try:
+        profile = provider.template_profile()
+        supports = getattr(provider.adapter(), "supports_template_profile", None)
+        return (type(chat_template) is dict and set(chat_template) == {"host_file", "container_path", "sha256"}
+                and profile == {"sha256": chat_template["sha256"], "container_path": chat_template["container_path"]}
+                and callable(supports) and supports(approved_template_identity(chat_template)) is True)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def render_stock_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
+                      request_logging=False, responses_store=False):
     """The stock engine Deployment and probe of a stock-only release row (SGLang 0.5.22·0.5.23, 2026-12-13).
 
     The pinned handoff template rendered with the row's launch (`lab.render(engine=...)`): the row's command,
     model argument and argument spelling, `/ready` probes, uid 2000, read-only `/models` and the `/cache`
     host directory with the row's cache directories created before the boot (`campaign_update.boot`). The
-    request logging and stored Responses additions come from the row as arguments; nothing of guard's own
-    (no sensor, overlay, chat template or startup trace) is added.
+    request logging and stored Responses additions come from the row as arguments. `approved_template` adds
+    the enterprise-approved guard chat template exactly as on vLLM (REQ-07·SUP-03: read-only hostPath file at
+    the template container path and `--chat-template <path>`, `lab.STOCK_TEMPLATE_GENERATION`), only when the
+    engine's provider and adapter accept that template. Nothing else of guard's own (no sensor, overlay or
+    startup trace) is added.
     """
     if type(request_logging) is not bool:
         raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
     if type(responses_store) is not bool:
         raise ValueError("MAIN_RESPONSES_STORE_INVALID")
+    if type(approved_template) is not bool:
+        raise ValueError("MAIN_STOCK_RELEASE_LAUNCH_ONLY")
+    generation = STOCK_RELEASE_TEMPLATE_GENERATION if approved_template else STOCK_RELEASE_GENERATION
     row = release_row(release)
     if row is None:
         raise ValueError("MAIN_RELEASE_ROW_UNAVAILABLE")
@@ -672,7 +704,7 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
                                                       (responses_store, release_responses_store_declaration)) if wanted]
     extra = [arg for addition in additions for arg in addition["args"]]
     raw, probe_raw, metadata = lab.render(
-        UPDATE / "tests/fixtures/aws-handoff-20261026", generation=lab.STOCK_GENERATION, profile="reference",
+        UPDATE / "tests/fixtures/aws-handoff-20261026", generation=generation, profile="reference",
         run_id=run, engine_image=release["image"], engine_version=release["version"],
         model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
         release_launch=True, max_model_len=APPROVED_MAX_MODEL_LEN, extra_engine_args=extra, engine=release["engine"])
@@ -690,8 +722,11 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
     deployment["metadata"]["namespace"] = probe["metadata"]["namespace"] = run
     if service["spec"].get("type") != "ClusterIP" or service["spec"].get("externalIPs"):
         raise ValueError("MAIN_UNEXPECTED_ENGINE_SERVICE_EXPOSURE")
-    if metadata.get("engine") != release["engine"] or metadata["generation"] != STOCK_RELEASE_GENERATION:
+    if (metadata.get("engine") != release["engine"] or metadata["generation"] != generation
+            or ("chat_template" in metadata) is not approved_template):
         raise ValueError("MAIN_RELEASE_LAUNCH_CHANGED")
+    if approved_template and not _approved_template_supported(release, metadata["chat_template"]):
+        raise ValueError("MAIN_APPROVED_TEMPLATE_RELEASE_UNSUPPORTED")
     cache = host_root / "cache" / run
     engine, = template["spec"]["containers"]
     if extra and (metadata["launch"]["argv"][-len(extra):] != extra or engine["args"] != metadata["launch"]["argv"]):
@@ -713,7 +748,8 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
     metadata["outputs_sha256"] = {"engine.yaml": sha256_hex(canonical_json(deployment)),
                                  "probe.yaml": sha256_hex(canonical_json(probe))}
     _check_pod_spec(template, "engine", run, model, metadata["launch"], cache=cache,
-                    expected_environment=metadata["stock_environment"], release_launch=metadata["release_launch"])
+                    expected_environment=metadata["stock_environment"], chat_template=metadata.get("chat_template"),
+                    release_launch=metadata["release_launch"])
     _check_pod_spec(probe, "probe", run, model)
     return metadata, deployment, probe, cache
 
@@ -721,11 +757,13 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
 def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
                 request_logging=False, projection_window=None, responses_store=False):
     if stock_admission(release) is not None:
-        # A stock-only release row (SGLang, 2026-12-13): its own launch, no approved template, no projection boot.
-        if approved_template is not False or projection_window is not None:
+        # A stock-only release row (SGLang, 2026-12-13): its own launch, with or without the approved template;
+        # never a projection boot.
+        if type(approved_template) is not bool or projection_window is not None:
             raise ValueError("MAIN_STOCK_RELEASE_LAUNCH_ONLY")
         return render_stock_side(host_root, run, release, model, collection_probe=collection_probe,
-                                 request_logging=request_logging, responses_store=responses_store)
+                                 approved_template=approved_template, request_logging=request_logging,
+                                 responses_store=responses_store)
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
@@ -970,6 +1008,19 @@ def same_environment(declared, observed):
             == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
 
 
+def approved_template_identity(chat_template):
+    """The declared identity of the enterprise-approved guard chat template a rendered launch selects.
+
+    The shipped engine-neutral text-chat profile (`guard-text-chat-v1`, the asset under guard/adapters/assets/chat):
+    its sha256 and container path come from the render record; the rest is the profile contract that the vLLM
+    adapter and `SGLangAdapter.supports_template_profile` accept exactly.
+    """
+    from guard.adapters import vllm
+    return {"profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": chat_template["sha256"],
+            "container_path": chat_template["container_path"], "content_format": "string",
+            "request_overrides": False}
+
+
 def comparison_launch(metadata):
     """The target's `comparison_config.launch` for one rendered stock engine.
 
@@ -984,11 +1035,8 @@ def comparison_launch(metadata):
         launch["profile"] = vllm.KUBERNETES_REFERENCE_LAUNCH_PROFILE
     if metadata.get("chat_template") is not None:
         # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
-        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
-        launch["chat_template"] = {
-            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
-            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
-            "request_overrides": False}
+        # The full declared identity the engine adapter supports (profile contract), read back by the executors.
+        launch["chat_template"] = approved_template_identity(metadata["chat_template"])
     if metadata.get("request_logging") is not None:
         # The same release-neutral declaration on both versions (the comparison hash includes the
         # launch); OBS-09 admits it only when it equals the reviewed contract of the exact image.

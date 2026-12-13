@@ -91,6 +91,12 @@ _ROUTE = re.compile(r'/[A-Za-z0-9/_-]{0,127}')
 # 고정 템플릿의 엔진 컨테이너를 그 엔진 판본 행(launch)의 명령·인자 이름·환경·준비 경로로 바꾼다. 센서·lab 없음.
 STOCK_GENERATION = 'release-stock'
 STOCK_SPEC = {'sensor': False, 'args': [], 'env': {}}
+# 같은 기본 기동에 기업 승인 guard chat template(REQ-07·SUP-03, vLLM `v2-template`과 같은 읽기 전용 파일 마운트와
+# `--chat-template <경로>`)을 더한 세대. 행의 `forbidden_args`는 그대로 두고 이 세대의 그 한 인자만 예외로 받는다.
+STOCK_TEMPLATE_GENERATION = 'release-stock-template'
+STOCK_GENERATIONS = {STOCK_GENERATION: STOCK_SPEC,
+                     STOCK_TEMPLATE_GENERATION: {'sensor': False, 'template': True,
+                                                 'args': ['--chat-template', CHAT_TEMPLATE_PATH], 'env': {}}}
 # 고정 템플릿(vLLM 철자)의 엔진 인자와 그 의미 이름. 판본 행 `launch.argument_names`가 같은 의미 이름을 그 엔진
 # 철자로 준다. 순서는 템플릿 args의 순서와 같다(첫 자리는 모델 경로).
 TEMPLATE_MODEL_PATH = '/models'
@@ -165,9 +171,9 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
            code_revision=None, extra_engine_args=(), max_model_len=2048, check_id=None, release_launch=False,
            normal_tp2=False, engine='vllm'):
     # `engine`: 기본(vllm)은 아래 vLLM 세대표·판본 profile 그대로다. 다른 엔진은 그 provider 판본 행의 기본 기동
-    # (STOCK_GENERATION, `release_stock_container`)만 렌더링한다(2026-12-13 SGLang 일괄 실측).
+    # (STOCK_GENERATIONS, `release_stock_container`)만 렌더링한다(2026-12-13 SGLang 일괄 실측).
     stock = engine != 'vllm'
-    if ((generation != STOCK_GENERATION if stock else generation not in GENERATIONS)
+    if ((generation not in STOCK_GENERATIONS if stock else generation not in GENERATIONS)
             or profile not in PROFILES or not _RUN_ID.fullmatch(run_id or '')
             or not _IMAGE.fullmatch(engine_image or '') or not re.fullmatch(r'[0-9a-f]{40}', model_revision or '')
             or not _HOST_PATH.fullmatch(host_root or '')):
@@ -210,7 +216,7 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
     deployment, service = yaml.safe_load_all(text)
     if deployment['kind'] != 'Deployment' or service['kind'] != 'Service' or deployment['metadata']['namespace'] != NAMESPACE:
         raise ValueError('AWS_HANDOFF_TEMPLATE_SHAPE_UNEXPECTED')
-    spec = STOCK_SPEC if stock else GENERATIONS[generation]
+    spec = STOCK_GENERATIONS[generation] if stock else GENERATIONS[generation]
     pod = deployment['spec']['template']
     labels = {'guard.run': run_id, 'byul.a/generation': generation}
     pod['metadata']['labels'].update(labels)
@@ -265,9 +271,12 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
         shared_memory, = (volume for volume in pod['spec']['volumes'] if volume['name'] == 'shm')
         shared_memory['emptyDir']['sizeLimit'] = '4Gi'
     unsupported = set(launch_profile.get('unsupported_args', []))
-    if stock:  # A release row's own forbidden arguments (code selection, templates, adapters) never render.
-        unsupported |= set(launch_profile.get('forbidden_args', []))
+    if stock:  # A release row's own forbidden arguments (code selection, templates, adapters) never render,
+        # except the one approved guard chat template selection of the template generation.
+        unsupported |= set(launch_profile.get('forbidden_args', [])) - ({'--chat-template'} if spec.get('template') else set())
     if any(arg.split('=', 1)[0] in unsupported for arg in engine['args']):
+        raise ValueError('AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED')
+    if stock and spec.get('template') and [arg.split('=', 1)[0] for arg in engine['args']].count('--chat-template') != 1:
         raise ValueError('AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED')
     if model_host_snapshot is not None:
         model_volume, = (v for v in pod['spec']['volumes'] if v['name'] == 'model')

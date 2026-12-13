@@ -265,3 +265,48 @@ def test_the_default_engine_render_is_the_vllm_render():
     with pytest.raises(ValueError, match='^AWS_RENDER_INPUT_INVALID$'):
         lab.render(HANDOFF, generation=lab.STOCK_GENERATION, profile='reference', run_id='a-run-1', engine_image=IMAGE,
                    model_revision=REVISION, host_root='/srv/byul-a')
+
+
+@pytest.mark.parametrize('version', SGLANG_VERSIONS)
+def test_release_stock_template_render_adds_only_the_approved_guard_template(version):
+    # REQ-07·SUP-03: the same approved template launch as the vLLM `v2-template` generation, on the row's launch.
+    row, plain, _, _, plain_record = stock_rendered(version, extra_engine_args=['--log-requests'])
+    _, deployment, _, probe, record = stock_rendered(version, generation=lab.STOCK_TEMPLATE_GENERATION,
+                                                     extra_engine_args=['--log-requests'])
+    engine, = deployment['spec']['template']['spec']['containers']
+    plain_engine, = plain['spec']['template']['spec']['containers']
+    assert engine['args'] == record['launch']['argv'] == [
+        *plain_engine['args'][:-1], '--chat-template', lab.CHAT_TEMPLATE_PATH, '--log-requests']
+    assert '--chat-template' in row['launch']['forbidden_args'] and engine['args'].count('--chat-template') == 1
+    mounts = {mount['mountPath']: mount for mount in engine['volumeMounts']}
+    assert set(mounts) == {*(mount['mountPath'] for mount in plain_engine['volumeMounts']), lab.CHAT_TEMPLATE_PATH}
+    assert mounts[lab.CHAT_TEMPLATE_PATH] == {'name': 'guard-chat-template', 'mountPath': lab.CHAT_TEMPLATE_PATH,
+                                              'readOnly': True}
+    volume, = (item for item in deployment['spec']['template']['spec']['volumes'] if item['name'] == 'guard-chat-template')
+    assert volume['hostPath'] == {'path': '/srv/byul-a/sg-run-1/guard-text-chat-v1.jinja', 'type': 'File'}
+    assert record['chat_template'] == {'host_file': '/srv/byul-a/sg-run-1/guard-text-chat-v1.jinja',
+                                       'container_path': lab.CHAT_TEMPLATE_PATH, 'sha256': lab.CHAT_TEMPLATE_SHA256}
+    assert 'chat_template' not in plain_record and plain_record['generation'] == lab.STOCK_GENERATION
+    assert record['generation'] == lab.STOCK_TEMPLATE_GENERATION and record['engine'] == 'sglang'
+    assert deployment['spec']['template']['metadata']['labels']['byul.a/generation'] == lab.STOCK_TEMPLATE_GENERATION
+    assert probe['metadata']['labels']['byul.a/generation'] == lab.STOCK_TEMPLATE_GENERATION
+    assert engine['env'] == plain_engine['env'] and engine['command'] == plain_engine['command']
+    assert record['host_directories'] == {} and record['launch']['engine'] == 'sglang-srt'
+
+
+@pytest.mark.parametrize('extra', [['--chat-template', '/tmp/other.jinja'], ['--chat-template=/tmp/other.jinja']])
+def test_release_stock_template_render_takes_no_second_template(extra):
+    with pytest.raises(ValueError, match='^AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED$'):
+        stock_rendered(generation=lab.STOCK_TEMPLATE_GENERATION, extra_engine_args=extra)
+    # Without the template generation the row's forbidden `--chat-template` stays refused.
+    with pytest.raises(ValueError, match='^AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED$'):
+        stock_rendered(extra_engine_args=extra)
+
+
+def test_the_release_stock_generations_are_not_vllm_generations():
+    assert set(lab.STOCK_GENERATIONS) == {lab.STOCK_GENERATION, lab.STOCK_TEMPLATE_GENERATION}
+    assert not set(lab.STOCK_GENERATIONS) & set(lab.GENERATIONS)
+    assert lab.STOCK_GENERATIONS[lab.STOCK_TEMPLATE_GENERATION]['args'] == lab.GENERATIONS['v2-template']['args']
+    with pytest.raises(ValueError, match='^AWS_RENDER_INPUT_INVALID$'):
+        lab.render(HANDOFF, generation=lab.STOCK_TEMPLATE_GENERATION, profile='reference', run_id='a-run-1',
+                   engine_image=IMAGE, model_revision=REVISION, host_root='/srv/byul-a')

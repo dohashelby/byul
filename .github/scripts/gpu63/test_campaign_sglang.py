@@ -63,38 +63,66 @@ def test_the_installed_version_reader_follows_the_row_package_and_keeps_the_vllm
             stock.version_program(damaged)
 
 
+def _template_identity():
+    from guard.adapters import vllm
+    return {"profile": "guard-text-chat-v1", "version": "1", "sha256": vllm.CHAT_TEMPLATE_SHA256,
+            "container_path": vllm.CHAT_TEMPLATE_CONTAINER_PATH, "content_format": "string", "request_overrides": False}
+
+
 @pytest.mark.parametrize("side", ["baseline", "candidate"])
 def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_path, side):
+    from guard.adapters import vllm
+    from guard.adapters.engine_provider import get_provider
     release, plain, _, _, _ = _render(tmp_path / "plain", side)
-    _, metadata, deployment, probe, cache = _render(tmp_path / "campaign", side, request_logging=True,
-                                                    responses_store=True)
+    _, metadata, deployment, probe, cache = _render(tmp_path / "campaign", side, approved_template=True,
+                                                    request_logging=True, responses_store=True)
     row = sglang_row(release["version"])
     launch = row["launch"]
     pod = deployment["spec"]["template"]
     engine, = pod["spec"]["containers"]
     assert engine["image"] == release["image"] and engine["imagePullPolicy"] == "Never"
     assert engine["command"] == metadata["launch"]["command"] == launch["command"]
-    assert engine["args"] == metadata["launch"]["argv"] == plain["launch"]["argv"] + SGLANG_ADDITIONS
+    template_args = ["--chat-template", vllm.CHAT_TEMPLATE_CONTAINER_PATH]
+    # The campaign launch is the plain row launch, then the approved template selection, then the row additions.
+    assert engine["args"] == metadata["launch"]["argv"] == plain["launch"]["argv"] + template_args + SGLANG_ADDITIONS
     args = engine["args"]
     assert args[:2] == ["--model-path", "/models"]
     for option, value in (("--served-model-name", "test-model"), ("--host", "0.0.0.0"), ("--port", "8000"),
                           ("--tp-size", "1"), ("--context-length", str(stock.APPROVED_MAX_MODEL_LEN)),
-                          ("--max-running-requests", "2"), ("--mem-fraction-static", "0.70")):
+                          ("--max-running-requests", "2"), ("--mem-fraction-static", "0.70"),
+                          ("--chat-template", vllm.CHAT_TEMPLATE_CONTAINER_PATH)):
         assert args.count(option) == 1 and args[args.index(option) + 1] == value
-    assert not {"--max-model-len", "--tensor-parallel-size", "--middleware", "--chat-template", "--profiler-config",
-                "--enable-log-requests", *launch["forbidden_args"]} & set(args)
+    # The row still forbids `--chat-template`; the one approved selection is the only exception.
+    assert "--chat-template" in launch["forbidden_args"]
+    assert not {"--max-model-len", "--tensor-parallel-size", "--middleware", "--profiler-config",
+                "--enable-log-requests", *(set(launch["forbidden_args"]) - {"--chat-template"})} & set(args)
+    assert "--chat-template" not in plain["launch"]["argv"] and "chat_template" not in plain
     environment = {row_["name"]: row_["value"] for row_ in engine["env"]}
     assert not any(name.startswith("VLLM_") or name in {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG", *launch["removed_env"]}
                    for name in environment)
     assert {name: environment[name] for name in launch["env"]} == launch["env"]
     assert environment["HOME"] == "/cache/home" and environment["HF_HUB_OFFLINE"] == "1"
     assert engine["env"] == metadata["stock_environment"] == plain["stock_environment"]
-    assert {mount["mountPath"] for mount in engine["volumeMounts"]} == {"/models", "/cache", "/dev/shm"}
+    # The approved template: one read-only hostPath file mount at the template path (as the vLLM v2-template).
+    assert {mount["mountPath"] for mount in engine["volumeMounts"]} == {"/models", "/cache", "/dev/shm",
+                                                                       vllm.CHAT_TEMPLATE_CONTAINER_PATH}
+    mount, = [row_ for row_ in engine["volumeMounts"] if row_["mountPath"] == vllm.CHAT_TEMPLATE_CONTAINER_PATH]
+    assert mount["readOnly"] is True and not any(mount.get(key) for key in ("subPath", "subPathExpr"))
+    volume, = [row_ for row_ in pod["spec"]["volumes"] if row_["name"] == mount["name"]]
+    assert volume["hostPath"] == {"path": metadata["chat_template"]["host_file"], "type": "File"}
+    assert metadata["chat_template"] == {"host_file": str(tmp_path / "campaign" / "root" / "run-sglang"
+                                                          / "guard-text-chat-v1.jinja"),
+                                         "container_path": vllm.CHAT_TEMPLATE_CONTAINER_PATH,
+                                         "sha256": vllm.CHAT_TEMPLATE_SHA256}
+    assert get_provider("sglang").template_profile() == {"sha256": metadata["chat_template"]["sha256"],
+                                                         "container_path": metadata["chat_template"]["container_path"]}
     for name in ("startupProbe", "readinessProbe"):
         assert engine[name]["httpGet"]["path"] == launch["readiness_path"] == "/ready"
     assert pod["spec"]["securityContext"]["runAsUser"] == front.ENGINE_UID
-    assert pod["metadata"]["labels"]["byul.a/generation"] == metadata["generation"] == stock.STOCK_RELEASE_GENERATION
-    assert probe["metadata"]["labels"]["byul.a/generation"] == stock.STOCK_RELEASE_GENERATION
+    assert (pod["metadata"]["labels"]["byul.a/generation"] == metadata["generation"]
+            == stock.STOCK_RELEASE_TEMPLATE_GENERATION)
+    assert probe["metadata"]["labels"]["byul.a/generation"] == stock.STOCK_RELEASE_TEMPLATE_GENERATION
+    assert plain["generation"] == stock.STOCK_RELEASE_GENERATION
     cache_volume, = [volume for volume in pod["spec"]["volumes"] if volume["name"] == "cache"]
     assert cache_volume["hostPath"] == {"path": str(cache), "type": "Directory"} and metadata["cache_path"] == str(cache)
     assert metadata["engine"] == "sglang" and metadata["release_launch"] == launch
@@ -105,11 +133,14 @@ def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_pa
     assert metadata["responses_store"] == {"schema": stock.RESPONSES_STORE_SCHEMA, "args": ["--enable-response-store"],
                                            "environment": {}}
     assert "request_logging" not in plain and "responses_store" not in plain
-    for key in ("chat_template", "sensor_overlay", "projection_window"):
+    for key in ("sensor_overlay", "projection_window"):
         assert key not in metadata
-    # The target launch names no vLLM reference profile and no chat template; it records the logging declaration.
+    # The target launch names no vLLM reference profile; it binds the approved template identity the SGLang
+    # adapter accepts (REQ-07·SUP-03) and records the logging declaration.
     launch_record = stock.comparison_launch(metadata)
-    assert "profile" not in launch_record and "chat_template" not in launch_record
+    assert "profile" not in launch_record and "chat_template" not in stock.comparison_launch(plain)
+    assert launch_record["chat_template"] == stock.approved_template_identity(metadata["chat_template"]) == _template_identity()
+    assert get_provider("sglang").adapter().supports_template_profile(launch_record["chat_template"]) is True
     assert launch_record["argv"] == args and launch_record["request_logging"] == metadata["request_logging"]
 
 
@@ -118,14 +149,18 @@ def _engine_pod(deployment):
 
 
 @pytest.mark.parametrize("change", [None, "forbidden-arg", "tp2", "image-entrypoint", "python-path", "removed-env",
-                                    "extra-mount", "writable-model", "second-model-argument", "chat-template"])
+                                    "extra-mount", "writable-model", "second-model-argument", "template-undeclared",
+                                    "second-template", "writable-template", "template-elsewhere"])
 def test_the_stock_pod_checks_hold_the_row_launch(tmp_path, change):
-    _, metadata, deployment, _, cache = _render(tmp_path, request_logging=True, responses_store=True)
+    _, metadata, deployment, _, cache = _render(tmp_path, approved_template=True, request_logging=True,
+                                                responses_store=True)
     pod = _engine_pod(deployment)
     container, = pod["spec"]["containers"]
     launch = deepcopy(metadata["launch"])
     expected = deepcopy(metadata["stock_environment"])
-    chat_template = None
+    chat_template = deepcopy(metadata["chat_template"])
+    template_mount, = [mount for mount in container["volumeMounts"]
+                       if mount["mountPath"] == chat_template["container_path"]]
     if change == "forbidden-arg":
         container["args"].append("--trust-remote-code")
         launch["argv"].append("--trust-remote-code")
@@ -148,8 +183,15 @@ def test_the_stock_pod_checks_hold_the_row_launch(tmp_path, change):
     elif change == "second-model-argument":
         container["args"] += ["--model-path", "/models"]
         launch["argv"] += ["--model-path", "/models"]
-    elif change == "chat-template":
-        chat_template = {"container_path": "/guard-assets/chat/guard-text-chat-v1.jinja"}
+    elif change == "template-undeclared":
+        chat_template = None
+    elif change == "second-template":
+        container["args"].append("--chat-template=/tmp/other.jinja")
+        launch["argv"].append("--chat-template=/tmp/other.jinja")
+    elif change == "writable-template":
+        template_mount["readOnly"] = False
+    elif change == "template-elsewhere":
+        chat_template["host_file"] = "/srv/byul-a/other/guard-text-chat-v1.jinja"
 
     def check():
         stock._check_pod_spec(pod, "engine", "run-sglang", tmp_path / "model", launch, cache=cache,
@@ -162,11 +204,35 @@ def test_the_stock_pod_checks_hold_the_row_launch(tmp_path, change):
             check()
 
 
-def test_a_stock_only_release_takes_no_approved_template_or_projection_boot(tmp_path):
-    with pytest.raises(ValueError, match="^MAIN_STOCK_RELEASE_LAUNCH_ONLY$"):
-        _render(tmp_path, approved_template=True)
+def test_the_stock_pod_checks_hold_the_row_launch_without_a_template(tmp_path):
+    _, metadata, deployment, _, cache = _render(tmp_path, request_logging=True, responses_store=True)
+    assert "chat_template" not in metadata
+
+    def check(chat_template):
+        stock._check_pod_spec(_engine_pod(deployment), "engine", "run-sglang", tmp_path / "model", metadata["launch"],
+                              cache=cache, expected_environment=metadata["stock_environment"],
+                              chat_template=chat_template, release_launch=metadata["release_launch"])
+    check(None)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED$"):
+        check({"host_file": "/srv/byul-a/run/guard-text-chat-v1.jinja",
+               "container_path": "/guard-assets/chat/guard-text-chat-v1.jinja", "sha256": "e" * 64})
+
+
+def test_a_stock_only_release_takes_no_projection_boot_or_unclear_template_request(tmp_path):
     with pytest.raises(ValueError, match="^MAIN_STOCK_RELEASE_LAUNCH_ONLY$"):
         _render(tmp_path / "window", projection_window=2048)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_RELEASE_LAUNCH_ONLY$"):
+        _render(tmp_path / "window-template", approved_template=True, projection_window=2048)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_RELEASE_LAUNCH_ONLY$"):
+        _render(tmp_path / "unclear", approved_template="yes")
+
+
+def test_an_engine_without_the_approved_template_profile_gets_no_template_launch(tmp_path, monkeypatch):
+    from guard.adapters.engine_provider import get_provider
+    provider = get_provider("sglang")
+    monkeypatch.setattr(type(provider), "template_profile", lambda self: {})
+    with pytest.raises(ValueError, match="^MAIN_APPROVED_TEMPLATE_RELEASE_UNSUPPORTED$"):
+        _render(tmp_path, approved_template=True)
 
 
 def test_the_vllm_render_is_unchanged_by_the_release_row_path(tmp_path):
@@ -188,6 +254,9 @@ def test_the_vllm_render_is_unchanged_by_the_release_row_path(tmp_path):
         assert metadata["responses_store"] == stock.responses_store_declaration()
         for name in ("startupProbe", "readinessProbe"):
             assert engine[name]["httpGet"]["path"] == "/health"
+        # The vLLM approved-template launch and its target identity are the earlier ones.
+        assert engine["args"].count("--chat-template") == 1
+        assert stock.comparison_launch(metadata)["chat_template"] == _template_identity()
 
 
 def test_the_sglang_gateway_backend_is_the_row_readiness_route_and_vllm_keeps_its_documents():
@@ -333,12 +402,14 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
 
     def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
         deployment, = [doc for doc in created if doc["kind"] == "Deployment" and doc["metadata"]["namespace"] == run]
-        # The created engine Pod passes the stock checks of its release row as it is (no overlay to remove).
-        assert metadata.get("sensor_overlay") is None and metadata.get("chat_template") is None
+        # The created engine Pod passes the stock checks of its release row as it is (no overlay to remove),
+        # with the approved guard chat template the launch selects (REQ-07·SUP-03, as on vLLM).
+        assert metadata.get("sensor_overlay") is None and metadata["chat_template"]["host_file"].endswith(
+            f"/{run}/guard-text-chat-v1.jinja")
         stock._check_pod_spec(deepcopy(deployment["spec"]["template"]), "engine", run, metadata["model_host_snapshot"],
                               metadata["launch"], cache=metadata["cache_path"],
                               expected_environment=metadata["stock_environment"],
-                              release_launch=metadata["release_launch"])
+                              chat_template=metadata["chat_template"], release_launch=metadata["release_launch"])
         env = stock.inputs.environment(metadata, inventory=stock.MODEL_INVENTORY, gpu_model="NVIDIA L4",
                                        driver="580.95.05", observed_engine_version=metadata["engine_version"],
                                        external_platform="Linux x86_64")
@@ -405,9 +476,23 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         assert "--middleware" not in container["args"] and "--profiler-config" not in container["args"]
         assert not any(entry["name"] in {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"} or entry["name"].startswith("VLLM_")
                        for entry in container["env"])
-        assert {mount["mountPath"] for mount in container["volumeMounts"]} == {"/models", "/cache", "/dev/shm"}
+        # The approved guard chat template on both versions: one `--chat-template <path>` and its read-only file.
+        args = container["args"]
+        assert args.count("--chat-template") == 1
+        assert args[args.index("--chat-template") + 1] == _template_identity()["container_path"]
+        assert {mount["mountPath"] for mount in container["volumeMounts"]} == {
+            "/models", "/cache", "/dev/shm", _template_identity()["container_path"]}
+        template_mount, = [mount for mount in container["volumeMounts"]
+                           if mount["mountPath"] == _template_identity()["container_path"]]
+        assert template_mount["readOnly"] is True
         assert container["readinessProbe"]["httpGet"]["path"] == "/ready"
     for side in front.SIDES:
+        # The engine-neutral approved template asset is installed where each version's Pod mounts it.
+        from guard.adapters import vllm
+        from guard.models import sha256_hex
+        installed = root / f"{root.name}-{side}" / "guard-text-chat-v1.jinja"
+        assert installed.read_bytes() == vllm.CHAT_TEMPLATE_ASSET.read_bytes()
+        assert sha256_hex(installed.read_bytes()) == vllm.CHAT_TEMPLATE_SHA256
         cache = root / "cache" / f"{root.name}-{side}"
         assert all((cache / name).is_dir() for name in sglang_row("0.5.22")["launch"]["cache_directories"])
         sender = cache / front.STOCK_RECORD_SUBDIRECTORY
@@ -447,6 +532,12 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
     for key in ("guard_sensor_overlay", "guard_sensor_mounts", "guard_stock_container", "guard_overlay_code"):
         assert key not in candidate
     assert candidate["engine_kind"] == "sglang"
+    # REQ-07·SUP-03 bind the approved template the candidate launch selects (the reviewed entry's target gate).
+    candidate_launch = candidate["comparison_config"]["launch"]
+    assert candidate_launch["chat_template"] == _template_identity()
+    assert candidate_launch["argv"].count("--chat-template") == 1
+    assert candidate_launch["argv"][candidate_launch["argv"].index("--chat-template") + 1] == \
+        candidate_launch["chat_template"]["container_path"]
     handoff = json.loads((root / "export" / "handoff.json").read_bytes())
     assert handoff["candidate_published"] and handoff["baseline_removed"]
     assert set(result["plt07_cilium_errors"]) == set(front.SIDES) == set(result["plt09_transport_errors"])

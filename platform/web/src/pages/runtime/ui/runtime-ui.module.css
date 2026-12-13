@@ -90,7 +90,7 @@
 .serving dd {margin:0; text-align:right}
 .state {display:flex; align-items:center; gap:8px; color:var(--rt-muted); font-size:12px; min-height:32px; padding:4px}
 .state > span {font-weight:700}
-.drawer {position:fixed; right:0; top:0; bottom:0; z-index:25; background:var(--rt-panel); color:var(--rt-ink); width:min(520px,100%); overflow:auto; box-shadow:-6px 0 28px #05123b30; border-left:1px solid var(--rt-line)}
+.drawer {position:fixed; right:0; top:0; bottom:0; z-index:25; background:var(--rt-panel); color:var(--rt-ink); width:min(520px,100%); overflow:auto; box-shadow:-6px 0 28px #05123b30}
 .surface.drawer {padding-inline:12px}
 .drawer > aside {background:var(--rt-panel); color:var(--rt-ink); border:0; height:auto; position:static; max-height:none}
 .verdict {margin-bottom:8px; padding:8px; border:1px solid var(--rt-line); border-radius:8px; background:var(--rt-hover)}
@@ -220,3 +220,9 @@
   .panelHead {padding-inline:10px}
   .panelBody {padding:10px}
 }
+.breakdown {display:flex;gap:6px 14px;align-items:baseline;flex-wrap:wrap;color:var(--rt-muted);font-size:12px;margin-top:10px}
+.breakdown details {margin-left:auto}
+.breakdown summary {color:var(--accent);font-weight:550}
+.breakdown details[open] {flex:1 0 100%;padding:10px 12px;background:var(--frame-hover);border-radius:6px}
+.breakdown ul {list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:0}
+.breakdown strong {color:var(--ink);margin-left:4px}

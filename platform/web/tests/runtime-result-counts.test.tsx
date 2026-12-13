@@ -49,7 +49,13 @@ it("uses the same scoped incident counts in both legends and separates request t
   };
   const dashboard = renderAt("/dashboard" + filter, "/dashboard", <DashboardPage />);
   const totals = await legend();
-  expect(totals).toMatchObject({ 허용: 1, "정책 거부": 1, "엔진 거부": 1, "입력 오류": 1, "네트워크 정책 차단": 1, 탐지: 2, "통제 적용 시도": 3, "기타 관측": 3, 오류: 1, 미기록: 1 });
+  expect(totals).toEqual({ 허용: 1, 차단: 3, 오류: 2, 탐지: 2 });
+  expect(screen.getByText(/그래프 외 기록/).textContent).toContain("통제 적용 시도 3");
+  fireEvent.click(screen.getByText("세부 분류별 건수"));
+  const details = screen.getByRole("list", { name: "세부 분류별 건수" });
+  const breakdown = Object.fromEntries(within(details).getAllByRole("listitem").map(row =>
+    [row.querySelector("span")?.textContent, Number(row.querySelector("strong")?.textContent)]));
+  expect(breakdown).toMatchObject({ 허용: 1, "정책 거부": 1, "엔진 거부": 1, "입력 오류": 1, "네트워크 정책 차단": 1, 탐지: 2, "통제 적용 시도": 3, "기타 관측": 3, 오류: 1, 미기록: 1 });
   expect(screen.getByRole("link", { name: "요청 목록 보기" }).textContent).toContain("합계 1허용 1 · 오류 0");
   expect(screen.getByRole("link", { name: /엔진 미전달 요청/ }).textContent).toContain("합계 3정책 1 · 엔진 1 · 네트워크 1");
   expect(screen.getByRole("link", { name: "입력 오류 목록 보기" }).textContent).toContain("사건 1");
@@ -62,7 +68,8 @@ it("uses the same scoped incident counts in both legends and separates request t
   expect(toolbar.getAllByRole("combobox")).toHaveLength(4);
   expect(screen.getByLabelText("자동 갱신")).toBeTruthy();
   fireEvent.change(toolbar.getByRole("combobox", { name: "결과" }), { target: { value: "network" } });
-  expect(await legend()).toEqual({ "네트워크 정책 차단": 1 });
+  expect(await legend()).toEqual({ 차단: 1 });
+  expect(screen.getByRole("list", {name:"세부 분류별 건수"}).textContent).toContain("네트워크 정책 차단 1");
   expect(within(toolbar.getByRole("combobox", { name: "결과" })).getByRole("option", { name: "오류" })).toBeTruthy();
   dashboard.unmount();
   renderAt("/runtime/events" + filter, "/runtime/events", <EventsPage />);

@@ -9,12 +9,12 @@ import { EventWindowNote } from "./runtime/EventWindowNote";
 import { EventPanel } from "./runtime/ui/EventPanel";
 import { attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, sourceText } from "./runtime/ui/eventDisplay";
 import { CopyId, RuntimeState } from "./runtime/ui/Panels";
-import { SeriesPlot } from "./runtime/ui/SeriesPanel";
+import { ResultTrend } from "./runtime/ui/ResultTrend";
 import { useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
 import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
 import m from "./runtime/ui/mantine-runtime.module.css";
-import { MaintainedSeries, MantineAttribution, MantineResult, MantineRuntime, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
+import { MantineAttribution, MantineResult, MantineRuntime, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
 import { RuntimeEventTable } from "./runtime/ui/RuntimeEventTable";
 
 export function EventsPage() {
@@ -62,7 +62,7 @@ export function EventsPage() {
     </div>
     {q.isPending || q.isError && !data ? <RuntimeState state={q.isPending ? "loading" : errorKind(q.error) === "forbidden" ? "forbidden" : "error"} retry={retry} /> : <>
       {rows.length > chart.untimed && <RuntimeSection title="시간별 사건" info="막대 구간을 드래그하면 해당 기간을 조회합니다." kind="chart">
-        <SeriesPlot {...chart} series={MaintainedSeries} onSelect={view.selectRange} height={120} />
+        <ResultTrend {...chart} onSelect={view.selectRange} height={120} />
       </RuntimeSection>}
       {rows.length > 0 ? <RuntimeSection title="사건 목록" info="행을 선택하면 상세 서랍이 열립니다." kind="table">
           <RuntimeEventTable columns={cols} rows={rows} rowKey={(e) => e.event_id} selectedKey={selected}

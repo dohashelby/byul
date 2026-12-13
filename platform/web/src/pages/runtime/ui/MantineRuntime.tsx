@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import type { RuntimeEvent } from "../../../api/types";
 import { Time } from "../../../components/Value";
 import { formatLocal } from "../../../lib/time";
-import { attributionFor, eventResult, eventTitle, isExample, outcomeText, RESULT_SERIES, sourceText, type ResultKey } from "./eventDisplay";
+import { attributionFor, eventResult, eventTitle, isExample, outcomeText, sourceText, type ResultKey } from "./eventDisplay";
 import { Sparkline } from "./Panels";
 import { RuntimeIndicator, RuntimeSourceLabel, type IndicatorTone } from "./RuntimeIndicator";
 import type { useRuntimeView } from "./ViewControls";
@@ -32,7 +32,6 @@ function StatusLabel({ state, children }: { state: RuntimeStatus; children: Reac
   return <RuntimeIndicator state={state} tone={indicatorTones[state]}>{children}</RuntimeIndicator>;
 }
 
-export const MaintainedSeries = RESULT_SERIES.map((item) => ({ ...item, color: item.key === "enforce_attempted" ? item.color : `var(--meaning-${item.key})` }));
 
 function getScheme(): "light" | "dark" {
   const choice = document.documentElement.dataset.theme;

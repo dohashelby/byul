@@ -1,5 +1,5 @@
 import { errorKind } from "../components/Misc";
-import { MaintainedSeries, MantineRuntime, ProtectionBadge, RecentEvents, RuntimeMetrics, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
+import { MantineRuntime, ProtectionBadge, RecentEvents, RuntimeMetrics, RuntimeSection, RuntimeTitle, TargetFilter } from "./runtime/ui/MantineRuntime";
 import m from "./runtime/ui/mantine-runtime.module.css";
 import { Link } from "react-router-dom";
 import { KeyValue } from "../components/DetailPanel";
@@ -12,7 +12,7 @@ import { engineText, healthText, ServingStatus, Verification } from "./runtime/u
 import { EventPanel } from "./runtime/ui/EventPanel";
 import { attributionFor, eventResult, RESULT_SERIES, isImportant, isExample } from "./runtime/ui/eventDisplay";
 import { CopyId, Fold, RuntimeState } from "./runtime/ui/Panels";
-import { SeriesPlot } from "./runtime/ui/SeriesPanel";
+import { ResultTrend } from "./runtime/ui/ResultTrend";
 import { useRuntimeView, useViewEvents, useViewGpu, useViewOverview, useViewRequests } from "./runtime/ui/ViewControls";
 import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
@@ -152,7 +152,7 @@ export function DashboardPage() {
         ]} />}
       <div className={m.lower}>
       {erows.length > chart.untimed && <RuntimeSection title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."
-        to={link("/runtime/events")} kind="chart"><SeriesPlot {...chart} series={MaintainedSeries} onSelect={view.selectRange} height={190} /></RuntimeSection>}
+        to={link("/runtime/events")} kind="chart"><ResultTrend {...chart} onSelect={view.selectRange} height={190} /></RuntimeSection>}
       <RuntimeSection title="서빙 상태" info="현재 수집기가 확인한 수치만 표시합니다." to={link("/runtime/target")}>
         <ServingStatus status={status} gpu={!view.selectedTarget || status ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
       </RuntimeSection>

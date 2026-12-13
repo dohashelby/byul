@@ -713,7 +713,7 @@ button.metric:hover {
   .table thead th {background:var(--surface-2); color:var(--text-2); font-size:12px; font-weight:600}
   .table :is(th,td) {padding:9px 12px; height:40px}
   .table tbody tr:hover {background:var(--row-hover)}
-  .table tbody tr[aria-selected=true] {background:var(--row-selected); box-shadow:inset 3px 0 var(--accent)}
+  .table tbody tr[aria-selected=true] {background:var(--row-selected)}
   .tableFoot {font-size:12px; color:var(--muted); gap:10px; flex-wrap:wrap}
   .panel {min-width:0; color:var(--text)}
   .panelHead {padding:16px 18px; background:var(--surface); gap:12px}

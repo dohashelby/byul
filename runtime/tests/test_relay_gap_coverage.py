@@ -6,7 +6,7 @@ import json
 import pytest
 
 from serving_runtime.enforcement.events import ObservationQuery
-from serving_runtime.observation.observation_feed import ObservationFeed
+from serving_runtime.observation.observation_feed import ObservationFeed, ObservationFeedIdle
 from serving_runtime.observation.relay_gap_log import GapAwareObservationQuery
 
 MANAGEMENT = "management_access/access.jsonl"
@@ -169,8 +169,9 @@ def feed(tmp_path, audit, kind="management_listener"):
 
 
 def status(item):
-    return item._status(mode="append", processed=0, accepted=0, duplicates=0, rejected=[], out_of_window=0,
-                        first_line=None, heartbeat={"configured": False}, idle=True)
+    with pytest.raises(ObservationFeedIdle) as outcome:
+        item.collect()
+    return outcome.value.last_value
 
 
 def now_stamp(seconds_ago):

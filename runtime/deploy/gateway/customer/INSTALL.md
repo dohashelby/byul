@@ -80,13 +80,15 @@ sudo ctr --namespace k8s.io images ls
 
 ## 3. 고객 정책 묶음 발급·검증
 
-고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 입력 예시는 `customer-bundle-template/server-values.example.json`이다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
+고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. 아래 블록을 실행하기 전에 플랫폼 승인 기록의 값을 `POLICY_SHA256` 환경변수로 내보낸다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 입력 예시는 `customer-bundle-template/server-values.example.json`이다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
 
 ```sh
+(
+set -eu
 export POLICY_FILE=/secure/approved-policy.json
-# 실환경에서는 플랫폼 승인 화면/기록에서 전달받은 CONFIRMED 정책 SHA-256을 지정한다.
-# 아래 계산식은 로컬 파일의 정규화 JSON 해시를 대조할 때만 사용한다.
-export POLICY_SHA256=$(python3 - "$POLICY_FILE" <<'PYCODE'
+: "${POLICY_SHA256:?Set POLICY_SHA256 from the independent platform approval record}"
+
+policy_file_sha256=$(python3 - "$POLICY_FILE" <<'PYCODE'
 import hashlib, json, sys
 from pathlib import Path
 policy = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
@@ -94,6 +96,11 @@ canonical = json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=('
 print(hashlib.sha256(canonical).hexdigest())
 PYCODE
 )
+if [ "$policy_file_sha256" != "$POLICY_SHA256" ]; then
+  printf '%s\n' 'Policy file does not match the independently approved SHA-256' >&2
+  exit 1
+fi
+
 export SERVER_VALUES_FILE=/secure/approved-server-values.json
 export INTENT_FILE=/secure/approved-intent.json
 export BUNDLE_ID=customer-approved-revision
@@ -112,8 +119,20 @@ python3 - "/secure/byul-issued/$BUNDLE_ID/runtime-policy.json" <<'PY'
 import json,sys
 assert json.load(open(sys.argv[1]))['cache_isolation']=='per_principal'
 PY
+)
 ```
 
+로컬 예제의 정규화 JSON 해시를 확인하려면 다음 명령을 별도로 실행한다. 출력은 예제 파일의 대조에 사용한다.
+
+```sh
+python3 - ./example-policy.json <<'PYCODE'
+import hashlib, json, sys
+from pathlib import Path
+example = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+canonical = json.dumps(example, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+print(hashlib.sha256(canonical).hexdigest())
+PYCODE
+```
 
 ## 4. 노드 저장소와 인증 입력
 

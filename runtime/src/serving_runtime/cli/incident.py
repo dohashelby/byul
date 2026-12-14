@@ -44,14 +44,14 @@ def add_parser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParse
 
     stage_latency = actions.add_parser(
         "stage-latency",
-        help="지연 급증 구간과 겹치는 긴 전처리 단계를 조회해 요청·주체로 귀속.",
+        help="지연 급증 구간과 겹치는 긴 전처리 단계를 조회해 근거 수준별 연관 요청·주체 후보와 확인 범위를 출력.",
     )
     _add_common_args(stage_latency)
     stage_latency.add_argument("--min-ms", type=float, default=100.0, help="최소 단계 지속 시간(ms)")
 
     attribute = actions.add_parser(
         "attribute",
-        help="구간 내 Tetragon 사건을 회전된 감사 기록·동기 슬롯으로 귀속.",
+        help="구간 내 Tetragon 사건을 회전된 감사 기록·동기 슬롯과 대조해 근거 수준별 귀속 결과와 확인 범위를 출력.",
     )
     _add_common_args(attribute)
     return parser

@@ -1,4 +1,4 @@
-"""Engine-side audit plugin prototype for request-to-event attribution.
+"""Engine-side audit plugin for request-to-event attribution.
 
 Uses only the Python standard library so it can run inside minimal vLLM
 containers without extra dependencies. Records only stage metadata, thread/PID,

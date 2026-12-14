@@ -13,8 +13,8 @@
 #   systemd-run --user --wait --pipe id -G   # run inside the user manager; 10010 must appear
 # Without it the collector exits 2 with a clear message (no restart loop).
 #
-# Assumes the byul repository at ~/byul (stdlib only, no venv needed), the
-# bundle's kubectl/cilium/hubble in PATH, and /srv/serving/observation owned by
+# Assumes the runtime installation at /opt/byul/runtime with .venv prepared,
+# kubectl/cilium/hubble in PATH, and /srv/serving/observation owned by
 # ubuntu with group 10010 (README.md). The scoped Tetragon stream runs in its own service. Process arguments are removed
 # before the raw file is written.
 #
@@ -22,7 +22,7 @@
 # must stay below the Gateway stale window. These defaults are 5 + 4 + 5 = 14
 # seconds, below 15 seconds; the writer rejects intervals over 5 seconds.
 [Unit]
-Description=byul live Hubble/Tetragon collector (context byul-aws-lab)
+Description=BYUL live Hubble/target/phase collector (context byul-aws-lab)
 
 [Service]
 Type=simple

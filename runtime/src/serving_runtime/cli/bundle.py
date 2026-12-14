@@ -7,7 +7,7 @@ import sys
 
 def add_parser(subparsers):
     commands = subparsers
-    bundle_parser = commands.add_parser("bundle", help="LAB 정책 묶음 확인")
+    bundle_parser = commands.add_parser("bundle", help="정책 묶음 검증·생성·적용·고객 배포")
     bundle_commands = bundle_parser.add_subparsers(dest="bundle_command")
     bundle_verify_parser = bundle_commands.add_parser("verify", help="정책 묶음의 구조·파일·유효성을 확인")
     bundle_verify_parser.add_argument("--bundle-dir", required=True, metavar="DIR")

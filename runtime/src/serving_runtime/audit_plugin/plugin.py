@@ -341,7 +341,8 @@ class AuditSpanWriter:
                     q.task_done()
                 if stop_after:
                     q.task_done()
-                    return
+            if stop_after:
+                return
 
     def flush(self, timeout: float = 2.0) -> None:
         """Wait for queued spans to be written to disk."""

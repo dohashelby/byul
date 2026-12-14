@@ -17,6 +17,7 @@ sudo install -d -o 0 -g 0 -m 0700 /srv/serving/runtime/native-snapshots
  Gateway journal은 원 writer UID 10000의 0600 파일을 root observer가 읽는다. 다음은 기존 host UPDATE venv에서 실행하는 연결 명령의 형태다. 파일 경로와 reader GID는 원 배포의 고정 입력으로 치환한다.
 
 ```sh
+KUBECONFIG="${BYUL_NATIVE_KUBECONFIG:?set the approved native observer kubeconfig}" \
 PYTHONPATH=runtime:runtime/src:update/src /host/venv-update/bin/python -B -m tools.update_engine_link watch \
   --environment /owned/ENV.json --target /owned/target.json \
   --prepared /owned/assets/manifest.json --records /srv/serving/runtime/data/gateway_records.jsonl \
@@ -48,7 +49,7 @@ root 소유·명시 reader mode·정규 파일·NOFOLLOW·inode/내용 안정성
 
 설치 전 기존 승인 절차에서 ENV·전체 target·prepared session과 원 assets를 확정한다. `host/native-observer.example.json`의 네 SHA256 자리에는 승인된 실제 bytes의 해시를 넣는다. ENV·target·manifest는 root 소유 0600 또는 지정 reader GID의 0640 정규 파일로 보관하고 상위 디렉터리의 group/other 쓰기를 막는다. manifest와 같은 디렉터리에 원 assets 전체를 bytes 그대로 보존한다. 이 입력들은 서비스를 재시작해도 고정되며 파일이 바뀌면 새 세대에 자동 결속하지 않고 설정 오류로 멈춘다. 엔진 교체 시 기존 target 비교가 수집 오류를 내고 이전 feed는 stale이 된다. 새 ENV·target·prepared와 해당 해시는 관리자가 승인 절차에서 함께 교체한다.
 
-소스·의존성·UPDATE Python은 승인된 배포 사본을 사용하고 root 실행 중 일반 사용자의 교체를 제한한다. root 전용 kubeconfig `/etc/serving-runtime/kubeconfig`는 기존 host native observer의 명령·컨텍스트 범위를 사용한다. Gateway에는 이 kubeconfig를 마운트하지 않는다. 서비스가 root인 이유는 UID10000의 0600 Gateway 저널, native capture 파일과 기존 Kubernetes native reader를 기존 host 경계에서 읽기 위해서다. 출력은 root:10010/0640이며 Gateway의 기존 RO observation mount만 사용한다.
+소스·의존성·UPDATE Python은 승인된 배포 사본을 사용하고 root 실행 중 일반 사용자의 교체를 제한한다. 서비스 설정 JSON의 `kubeconfig`는 native observer 전용 보호 파일을 가리킨다. 예제 경로는 `/etc/serving-runtime/native-kubeconfig`다. 직접 실행할 때도 같은 환경에 승인된 파일을 `BYUL_NATIVE_KUBECONFIG`로 지정한다. Gateway에는 이 kubeconfig를 마운트하지 않는다. 서비스가 root인 이유는 UID10000의 0600 Gateway 저널, native capture 파일과 기존 Kubernetes native reader를 기존 host 경계에서 읽기 위해서다. 출력은 root:10010/0640이며 Gateway의 기존 RO observation mount만 사용한다.
 
 ```sh
 # 위의 root 소유 feed/snapshot 디렉터리를 먼저 준비한다.
@@ -60,6 +61,8 @@ sudo systemctl status byul-native-receipts.service
 ```
 
 `check`는 설정의 보호 권한·source pin·세 입력의 bytes pin을 확인한다. 실제 native 접근·수집 성공은 시작 후 feed와 Gateway `/api/status`의 `native_receipt_observer`를 함께 확인한다. systemd의 `active`는 수집 성공 판정이 아니다. 중지·오류 뒤에는 마지막 feed의 freshness window가 지나면 현재 관측이 unavailable/stale로 바뀐다. active 미봉인 자료의 수집 상태는 partial, 봉인 자료·한도도달·중단은 현재 관측 오류로 유지한다. 설치는 native session을 새로 만들거나 seal하지 않으며, 과거 봉인 근거는 기존 조회 경로로 보존한다.
+
+서비스 시작이나 변경 후 수집이 실패하면 저널과 기존 feed·snapshot을 보존합니다. 이전 승인 설정과 source pin, 전용 kubeconfig 경로·권한·대상을 대조한 후 서비스를 다시 시작합니다. Gateway 상태에서 새 feed의 시각과 동일 대상인지 확인하고, 승인된 정상 요청의 수신증이 같은 요청 ID에 연결될 때 복구로 기록합니다. 정해진 시간 안에 확인할 수 없으면 마지막 정상 시각과 누락 구간을 남깁니다.
 
 SGLang 설정은 승인된 SGLang ENV·target·prepared를 사용하고 `required_scopes`에서 `engine_core`를 제외한다. 양 엔진 모두 Gateway의 `--native-receipt-producer-sha256`를 설정의 `producer_source_sha256`와 일치시킨다. 실제 서비스 설치·중지·재시작과 엔진/GPU 수집 인수는 배포 환경에서 별도 확인한다.
 

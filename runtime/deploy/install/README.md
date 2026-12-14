@@ -212,6 +212,8 @@ cd /opt/byul/runtime
 
 `byul-observation-feed` template은 기존 Hubble+legacy Tetragon 기본 동작을 유지한다. template을 복사하는 것만으로 Tetragon을 끄지 않는다. 전환 시 기존 observation owner로 다음 한 명령을 실행한다. root system 설치기를 먼저 완료하고, `prepare_tetragon_deployment`로 생성·검토한 정책 이름과 실제 적용 정책·sentinel·현재 context를 대조한다. 이 명령은 클러스터 정책과 canonical 상태 서비스를 변경하지 않는다.
 
+SGLang 호스트 랩의 사용자 feed 템플릿은 [SGLang unit](../gpu-lab-sglang/byul-observation-feed.service)입니다. 저장소의 Runtime 디렉터리를 기준으로 해당 unit을 선택하고, 호스트 경로와 Python 버전을 확인합니다. 단계 시간표를 수집할 때는 `--phase-engine sglang`을 유지합니다. 아래 명령은 설치형 `/opt/byul/runtime`으로 이전하는 절차이며, SGLang을 이전하는 경우 검토용 unit에 같은 엔진 인자를 반영합니다.
+
 기존 user feed가 `/usr/bin/python3`나 `%h` 코드 사본을 사용한다면, 먼저 동일 observation 사용자로 unit만 이행한다. 기존 unit과 실행/enable 상태를 사용자 전용 0700 백업 위치에 보존하고, root 설치기에서 복사한 새 template이 legacy Tetragon을 계속 포함하는지 검토한다. 다음 단계는 새 template의 기존 context·output·reader-group·selector·interval을 해당 서버의 원래 값과 대조한 뒤 수행한다. 값이 다르면 검토된 같은 값으로 조정하고 기존 unit을 덮기 전에 백업한다.
 
 ```sh
@@ -224,7 +226,7 @@ systemctl --user is-enabled byul-observation-feed.service > "$byul_unit_backup/e
 cp /opt/byul/runtime/deploy/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
 ```
 
-`reviewed-feed.service`의 context·output·reader-group·selector·interval을 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다.
+`reviewed-feed.service`의 context·output·reader-group·selector·interval과 SGLang의 엔진 인자를 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다.
 
 ```sh
 cp "$byul_unit_backup/reviewed-feed.service" "$HOME/.config/systemd/user/byul-observation-feed.service"

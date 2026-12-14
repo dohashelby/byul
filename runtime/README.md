@@ -31,12 +31,12 @@ Python 3.12 이상이 필요합니다. 저장소 루트에서 다음 명령을 �
 
 ```bash
 cd runtime
-python3 -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/python -m pip install -e .
-.venv/bin/python -m serving_runtime mvp
+.venv/bin/python -m serving_runtime mvp --policy examples/mvp/policy.json
 ```
 
-다른 터미널에서 정상 요청을 보냅니다. 응답은 HTTP 200이며, `X-Request-ID` 헤더로 요청을 추적할 수 있습니다.
+Gateway를 띄운 터미널은 열어 둡니다. 다른 터미널에서 정상 요청을 보냅니다. 응답은 HTTP 200이며, `X-Request-ID` 헤더로 요청을 추적할 수 있습니다.
 
 ```bash
 curl -i -H 'Content-Type: application/json' \
@@ -44,7 +44,7 @@ curl -i -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/v1/chat/completions
 ```
 
-운영 화면과 함께 실행하려면 위에서 시작한 Gateway를 먼저 종료하고, 저장소 루트에서 아래 통합 스크립트를 실행합니다. `uv`가 필요하며 화면 빌드 파일이 없으면 Node.js와 npm도 필요합니다.
+로컬 검증을 마치려면 Gateway를 실행한 터미널에서 Ctrl+C를 누릅니다. 운영 화면과 함께 실행하려면 위에서 시작한 Gateway를 먼저 종료하고, 저장소 루트에서 아래 통합 스크립트를 실행합니다. `uv`가 필요하며 화면 빌드 파일이 없으면 Node.js와 npm도 필요합니다.
 
 ```bash
 platform/scripts/run-with-runtime.sh
@@ -121,7 +121,7 @@ sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m 
 
 ## 상세 문서
 
-- [인수 담당 실행 순서](docs/인계_안내.md) · [작업 이력](project-context/STATUS.md)
+- [고객 설치 안내](deploy/gateway/customer/INSTALL.md) · [설치 점검과 복구](deploy/install/README.md)
 - [사용법과 설정](docs/상세_안내.md) · [기능별 지원 범위](docs/지원_미지원_목록.md)
 - [정책 묶음 입력과 변환 규칙](docs/정책묶음_변환규칙.md) · [서버에서 정책 적용하기](deploy/gpu-lab/정책_수동적용_절차.md)
 - [vLLM CPU 랩](deploy/cpu-lab/README.md) · [AWS GPU 랩](deploy/gpu-lab/README.md) · [인수 시험 절차](deploy/gpu-lab/ACCEPTANCE.md)

@@ -191,7 +191,7 @@ stat -c '%u:%g %a %n' /journal-pvc /journal-pvc/gateway-journal
 checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-checkpoint "$REPORT_DIR/rolled-back.json"
 ```
 
-새 요청 기록의 활성 묶음 해시와 이전 요청의 세션·당시 묶음 해시·최종 레코드 해시를 각각 대조합니다. 새로 내려받은 전체 증거의 생성 시각은 바뀔 수 있어 파일 해시는 다운로드별로 검증합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown-handling)
+새 요청 기록의 활성 묶음 해시와 이전 요청의 세션·당시 묶음 해시·최종 레코드 해시를 각각 대조합니다. 새로 내려받은 전체 증거의 생성 시각은 바뀔 수 있어 파일 해시는 다운로드별로 검증합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### 별도 백업으로 복원
 

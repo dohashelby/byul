@@ -4,7 +4,7 @@
 
 ## 기존 제한 계정과 실제 API
 
-블록 A의 “기존 제한된 kubeconfig”는 보충 회차 [생성 코드](../../../../../20261203_supplement_reissue_evidence/02-live/create_relay_kubeconfig.py)의 `blocka-relay` ServiceAccount 토큰(`--duration=5400s`)이었다. [당시 Role](../../../../../20261203_supplement_live_evidence/retry-uid2000/01-preflight/relay-rbac.yaml)은 `serving-lab` Pod `get/list`, Pod `exec create`만 허용했다. 수집기 권한으로 재사용하지 않는다. 원장은 이 계정으로 스냅숏 작성기를 복구한 사실만 남긴다. 당시 수집기 전체를 그 계정으로 실행했다는 근거는 없다.
+블록 A 보충 실행에서 제한 계정은 스냅숏 작성기 복구에 사용됐다. 당시 기록상 권한은 대상 namespace의 Pod 조회·목록과 exec 생성이었다. 이 계정을 수집기용으로 재사용하지 않는다. 현행 수집기의 설정과 권한은 [고객 설치 안내](../../gateway/customer/INSTALL.md#7-센서-피드와-신원-수집)와 [RBAC 생성 코드](../../gateway/customer/collector_rbac.py)에서 확인한다. 기존 회차의 수집기 전체 실행은 미확인이다.
 
 | 코드 호출 | 실제 Kubernetes 권한 | 범위 |
 |---|---|---|

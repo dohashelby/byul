@@ -8,6 +8,12 @@
 2. [Update](../update/README.md)에서 시험할 범위를 선택합니다. [설치본 검사](../update/docs/INSTALLED_VERIFICATION.md)는 패키지 구성과 동작을 검사하는 별도 절차입니다.
 3. [보고서 데이터 형식](../contracts/README.md)과 실제 판정 근거를 대조합니다. 선언한 구성값과 직접 관측한 값은 구분해서 읽습니다.
 
+## Runtime 도입 순서
+
+1. [주요 기능과 구조](../runtime/README.md)에서 Gateway, 엔진, 수집기의 역할을 확인합니다.
+2. [지원 환경과 기능별 한계](../runtime/docs/고객_운영_안내.md)에서 vLLM·SGLang과 배포 구성을 대조합니다. 단일 GPU(E0), 다중 엔진 Pod와 노드 분리(E1), 단일 노드 다중 GPU(E2)가 지원 대상입니다. 여러 노드에 걸친 분산 추론(E3)은 지원 범위 밖입니다.
+3. [기능별 시험 결과](validation.md)에서 사용할 엔진과 같은 판본·구성으로 확인한 범위를 살펴봅니다. [첫 설치 준비](../runtime/deploy/install/첫_설치_준비.md)를 마친 뒤 아래 절차를 따릅니다.
+
 ## 설치와 운영
 
 | 작업 | 안내 |

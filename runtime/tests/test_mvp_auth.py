@@ -37,6 +37,7 @@ from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.fake_backend import FakeBackend
 from serving_runtime.gateway.http_handler import Handler
 from serving_runtime.gateway.rate_limit import PrincipalRateLimiter
+from serving_runtime.gateway.request_timing import mark_request_timing
 from serving_runtime.devtools.mock_engine import MockEngine
 from serving_runtime.policy.policy import load_policy
 from serving_runtime.observation.store import JsonlStore
@@ -439,6 +440,19 @@ class GatewayTimingHttpTests(AuthHttpBase):
             gateway = self.start(write_evidence_auth_fixture(Path(self.temporary.name)), max_concurrent_requests=16)
         self.engine.stream_interval_s = 0
         self.engine.header_delay_s = 0.015
+        request_written = Event()
+        wait_for_engine_stop = self.engine._stop_event.wait
+
+        def mark(name):
+            mark_request_timing(name)
+            if name == "engine_request_written":
+                request_written.set()
+
+        def wait_for_engine(timeout=None):
+            if timeout == self.engine.header_delay_s and not request_written.wait(5):
+                raise AssertionError("fixture did not observe the Gateway write mark")
+            return wait_for_engine_stop(timeout)
+
         reached_final = Barrier(concurrency + 1, timeout=8)
         allow_final = Event()
         store = gateway._records.store
@@ -451,10 +465,18 @@ class GatewayTimingHttpTests(AuthHttpBase):
                     raise AssertionError("timed out waiting for test journal gate")
             return append(record)
 
-        with patch.object(store, "append", side_effect=gate_final):
+        with (
+            patch.object(store, "append", side_effect=gate_final),
+            patch.object(self.engine._stop_event, "wait", side_effect=wait_for_engine),
+            patch("serving_runtime.gateway.relay.mark_request_timing", side_effect=mark),
+        ):
             try:
-                # Fill the slots while final writes are held, without depending on the mock server's listen backlog.
-                request_ids = [self._read_done(gateway) for _ in range(concurrency)]
+                # Start the mock header delay after the measured write, even if the server reads first.
+                # Fill the slots while final writes are held, independent of the server's listen backlog.
+                request_ids = []
+                for _ in range(concurrency):
+                    request_written.clear()
+                    request_ids.append(self._read_done(gateway))
                 reached_final.wait()
                 if concurrency == 16:
                     self._assert_full_slot_rejection()

@@ -16,6 +16,6 @@
 
 고정 main의 스키마·원본 예시는 `platform/api/tests/fixtures/contracts-main-3bd6a995/`에 원문 그대로 보관했다. `provenance.json`의 commit·경로·SHA를 검사한다. `test_contract_revision_compatibility.py`는 구판 자료의 현행 수용, 신규 플랫폼 계약 문서의 3bd strict schema 거절, 선택 필드 누락, unknown 보존을 직접 검사한다. 기존 `test_engine_health_events.py`, `test_runtime_query_window.py`, `test_runtime_conversion.py`가 실제 변환·검색 완전성·native detail·선택 lab ID를 검사한다. 이번 수정은 스키마와 수락 범위를 변경하지 않는다.
 
-실제 `/runtime/overview`와 `/dashboard`는 `DashboardPage.tsx`를 사용한다. `pages/runtime/RuntimeOverviewPage.tsx`는 라우터·제품 import가 없고 기존 단독 시험에서만 렌더링된다. 이번에는 실제 Dashboard에 조회된 기록의 기간·환경·대상, 요청 부분 이력의 하한, 원천별 사건 조회 상한을 연결했다. 카드·비율은 조회된 행의 집계다. GPU 패널·로그인·네비게이션·필터 동작은 기존 경로를 유지한다. `RuntimeCheckScope`의 선정37 화면은 현재 조회 사건·연결 증거와 지원 조건을 표시하며 실시간 보안 PASS/FAIL 판정으로 전환하지 않는다.
+실제 `/runtime/overview`와 `/dashboard`는 `DashboardPage.tsx`를 사용한다. `pages/runtime/RuntimeOverviewPage.tsx`는 라우터·제품 import가 없고 기존 단독 시험에서만 렌더링된다. 이 호환 검증에서는 실제 Dashboard에 조회된 기록의 기간·환경·대상, 요청 부분 이력의 하한, 원천별 사건 조회 상한을 연결했다. 카드·비율은 조회된 행의 집계다. GPU 패널·로그인·네비게이션·필터 동작은 기존 경로를 유지한다. `RuntimeCheckScope`의 선정37 화면은 현재 조회 사건·연결 증거와 지원 조건을 표시하며 실시간 보안 PASS/FAIL 판정으로 전환하지 않는다.
 
-검증: 웹 전체 215개 통과·TypeScript 검사·production build 통과, API·호환 계약 관련 92개 통과, 계약13개/예시11종 오류0. 실제 브라우저 시각 확인과 AWS 실행은 이번 확인 범위에 포함하지 않았다.
+검증 결과(PR243 기준): 웹 전체 215개 통과·TypeScript 검사·production build 통과, API·호환 계약 관련 92개 통과, 계약 13개·예시 11종 오류 0. 실제 브라우저 시각 확인과 AWS 실행은 검증 범위에 포함하지 않았다.

@@ -573,9 +573,11 @@ def test_req06_sglang_transport_sends_the_sglang_bodies_and_claims_its_pins(tmp_
     base_env, world, _, _, _ = inputs(tmp_path)
     env = as_sglang(base_env, version)
     world.t = rebind(world.t, env)
+    world.normal_max_output_tokens = sglang_responses.MAX_OUTPUT_TOKENS
     transport = KubernetesStoredResponsesHTTP(world.t, env, scope=scope_value(), credentials={"A": KEY_A, "B": KEY_B},
                                               runner=world.runner)
     created = transport.perform("gateway", "A", "A", "read", "create", "create")
+    assert world.packets[-1][0]["body"]["max_output_tokens"] == 3
     read = transport.perform("gateway", "A", "A", "read", "get", "owner-before")
     assert created["object_shape_verified"] and read["object_shape_verified"] and read["status"] == "completed"
     transport.perform("gateway", "A", "A", "cancel-normal", "create", "create")

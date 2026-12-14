@@ -47,6 +47,8 @@ def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path
     assert "Gateway 노드 이미지 반입" in guide
     assert "kubernetes.io/hostname" in guide
     assert "check_install.py" in guide
+    assert "verify_platform_runtime.py" in guide
+    assert (tmp_path / "verify_platform_runtime.py").is_file()
 
 
 @pytest.mark.parametrize("name", ["runtime/labtools/tool.py", "runtime/audit/lab_adapter.py",

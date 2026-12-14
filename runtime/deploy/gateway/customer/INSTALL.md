@@ -57,10 +57,15 @@ export SENSOR_NAMESPACE=kube-system
 export TETRAGON_SELECTOR='app.kubernetes.io/name=tetragon'
 export HUBBLE_SELECTOR='k8s-app=hubble-relay'
 export HUBBLE_SERVICE=hubble-relay
-test -f "$RELEASE/SHA256SUMS" && (cd "$RELEASE" && sha256sum -c SHA256SUMS)
+(
+set -eu
+cd "$RELEASE"
+test -s SHA256SUMS || { printf '%s\n' 'Missing package SHA256SUMS' >&2; exit 1; }
+sha256sum --strict -c SHA256SUMS
 kubectl --context "$BYUL_CONTEXT" get nodes
 sensor_pods=$(kubectl --context "$BYUL_CONTEXT" get pods -A) && printf '%s\n' "$sensor_pods" | grep -E 'cilium|hubble|tetragon'
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get pods -l "$ENGINE_SELECTOR" -o wide
+)
 ```
 
 `GW_NODE`는 Gateway·증거·중계가 있는 통제 노드, `ENGINE_NODE`는 엔진·읽기 전용 노드 에이전트가 있는 별도 노드다. 두 이름이 같으면 렌더러가 거부한다. 각 변수는 실제 승인 기록·live Pod/노드와 대조한다. Gateway는 단일 복제본과 `Recreate` 배치다. 추론 인증서 SAN에 설치할 Service DNS가 들어 있어야 한다. `AUTH_FILE`은 `runtime-auth/1.0`이며 추론·운영 조회 주체를 분리하고 토큰 원문 대신 SHA-256만 넣는다. `REVOCATIONS_FILE`은 승인된 `runtime-mvp-revocations/1.0` 원본이다. 파일 없음이나 임의 빈 목록 생성으로 대체하지 않는다.
@@ -663,7 +668,7 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/s
 
 ## 플랫폼 설치
 
-Gateway의 운영 조회 주소에 연결할 관리 호스트에서 실행합니다. API와 정적 웹 화면을 함께 제공합니다. 관리 호스트에서 패키지의 파일별 해시를 먼저 검증합니다. 임시 비밀번호 파일과 계정 저장소의 접근을 운영 계정으로 제한합니다. 고객 패키지에서는 합성 화면 자료를 만드는 `byul_platform.demo`를 제외합니다.
+Gateway의 운영 조회 주소에 연결할 관리 호스트에서 API와 정적 웹을 제공합니다. 승인 기록에서 같은 판본에 대응하는 전체 Git 리비전과 Runtime wheel SHA-256을 각각 `APPROVED_PLATFORM_RELEASE_REVISION`과 `APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256` 환경변수로 내보냅니다. 계정 파일은 운영 계정만 읽을 수 있게 합니다.
 
 ```sh
 umask 077
@@ -672,20 +677,37 @@ export BYUL_COOKIE_SECURE=1
 export RUNTIME_BASE_URL="$APPROVED_RUNTIME_QUERY_URL"
 export BYUL_RUNTIME_TARGET_REF="$APPROVED_TARGET_REF"
 export RUNTIME_VIEWER_TOKEN="$(cat "$VIEWER_TOKEN_FILE")"
-unset BYUL_LOGIN_DISABLED
-export PYTHONPATH="$RELEASE/runtime/src"
+unset BYUL_LOGIN_DISABLED PYTHONPATH PYTHONHOME
+export PYTHONSAFEPATH=1
+export BYUL_BUNDLE_RUNTIME_DIR="$RELEASE/runtime"
 export BYUL_BUNDLE_RUNTIME_PYTHON="$RELEASE/platform/api/.venv/bin/python"
+export BYUL_PLATFORM_RUNTIME_WHEEL="$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl"
+
+(
+set -eu
+cd "$RELEASE"
+test -s SHA256SUMS || { printf '%s\n' 'Missing package SHA256SUMS' >&2; exit 1; }
+sha256sum --strict -c SHA256SUMS
+: "${APPROVED_PLATFORM_RELEASE_REVISION:?Set the Git revision from the approval record}"
+: "${APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256:?Set the Runtime wheel digest from the approval record}"
+printf '%s  %s\n' "$APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256" "$BYUL_PLATFORM_RUNTIME_WHEEL" | sha256sum --strict -c -
 uv sync --locked --no-dev --project "$RELEASE/platform/api"
-uv pip install --python "$BYUL_BUNDLE_RUNTIME_PYTHON" --no-deps "$RELEASE/wheels/serving_runtime-0.0.0.dev0-py3-none-any.whl"
+uv pip install --python "$BYUL_BUNDLE_RUNTIME_PYTHON" --no-deps --reinstall "$BYUL_PLATFORM_RUNTIME_WHEEL"
+"$BYUL_BUNDLE_RUNTIME_PYTHON" -B "$RELEASE/verify_platform_runtime.py" \
+  "$BYUL_BUNDLE_RUNTIME_PYTHON" "$BYUL_PLATFORM_RUNTIME_WHEEL" \
+  "$APPROVED_PLATFORM_RELEASE_REVISION" "$APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256"
+)
 ```
+
+점검 출력의 승인 리비전과 wheel SHA-256을 승인 기록에 대조합니다. Python 실행 파일과 실제 모듈은 플랫폼 가상환경의 경로여야 하며, 모듈 파일은 승인 wheel과 일치해야 합니다. 점검이 실패하면 플랫폼 시작을 중단합니다.
 
 ### 최초 설치에서만 계정 생성
 
 필요한 계정이 아직 없고 비밀번호 출력 파일이 없는 것을 확인한 뒤 실행합니다.
 
 ```sh
-uv run --locked --no-dev --project "$RELEASE/platform/api" python -m byul_platform.accounts_cli create --id "$VIEWER_ID" --role viewer --password-file "$PLATFORM_DATA_DIR/viewer.pw"
-uv run --locked --no-dev --project "$RELEASE/platform/api" python -m byul_platform.accounts_cli create --id "$APPROVER_ID" --role approver --password-file "$PLATFORM_DATA_DIR/approver.pw"
+"$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli create --id "$VIEWER_ID" --role viewer --password-file "$PLATFORM_DATA_DIR/viewer.pw"
+"$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli create --id "$APPROVER_ID" --role approver --password-file "$PLATFORM_DATA_DIR/approver.pw"
 ```
 
 ### 재설치에서 기존 계정 유지
@@ -697,7 +719,16 @@ uv run --locked --no-dev --project "$RELEASE/platform/api" python -m byul_platfo
 ### 플랫폼 시작
 
 ```sh
-uv run --locked --no-dev --project "$RELEASE/platform/api" byul-platform
+(
+set -eu
+unset PYTHONPATH PYTHONHOME
+export PYTHONSAFEPATH=1
+cd "$RELEASE/platform/api"
+"$BYUL_BUNDLE_RUNTIME_PYTHON" -B "$RELEASE/verify_platform_runtime.py" \
+  "$BYUL_BUNDLE_RUNTIME_PYTHON" "$BYUL_PLATFORM_RUNTIME_WHEEL" \
+  "$APPROVED_PLATFORM_RELEASE_REVISION" "$APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256"
+exec "$RELEASE/platform/api/.venv/bin/byul-platform"
+)
 ```
 
 HTTPS를 제공하는 관리용 역방향 프록시 뒤에 두고 로그인 화면과 역할별 권한을 확인합니다. 서명된 승인 정책의 묶음 발급은 승인자 세션에서 수행합니다. 반출 연결을 열 경우 서로 다른 조회·반출 토큰을 운영 비밀 저장소에서 주입합니다.

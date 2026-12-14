@@ -63,3 +63,101 @@ def test_customer_issuance_requires_the_independent_digest_before_build(tmp_path
         assert result.returncode != 0
         assert not trace.exists()
         assert not (tmp_path / "byul-venv").exists()
+
+
+@pytest.mark.parametrize("manifest", ["missing", "mismatch", "matching"])
+def test_package_checksums_gate_the_documented_cluster_reads(tmp_path, manifest):
+    section = INSTALL.read_text().split("## 1. 값 고정과 패키지 검증", 1)[1]
+    block = section.split("```sh\n", 1)[1].split("```", 1)[0]
+    block = block.replace("/secure/byul-release", str(tmp_path))
+    payload = tmp_path / "payload"
+    payload.write_bytes(b"approved")
+    if manifest != "missing":
+        digest = hashlib.sha256(payload.read_bytes()).hexdigest() if manifest == "matching" else "a" * 64
+        (tmp_path / "SHA256SUMS").write_text(f"{digest}  payload\n")
+    marker = tmp_path / "cluster-read"
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MARKER"\nprintf "tetragon\\n"\n')
+    kubectl.chmod(0o700)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "MARKER": str(marker)}
+
+    result = subprocess.run(["sh", "-c", block], env=env, capture_output=True, text=True, timeout=10)
+    if manifest == "matching":
+        assert result.returncode == 0, result.stderr
+        assert len(marker.read_text().splitlines()) == 3
+    else:
+        assert not marker.exists(), "cluster reads ran after checksum verification failed"
+        assert result.returncode != 0
+
+
+@pytest.fixture
+def platform_wheel_fixture(tmp_path):
+    import sys
+    from zipfile import ZipFile
+
+    venv = tmp_path / "platform-venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    python = venv / "bin/python"
+    site = Path(subprocess.check_output(
+        [str(python), "-c", 'import sysconfig; print(sysconfig.get_path("purelib"))'], text=True,
+    ).strip())
+    source = tmp_path / "source/serving_runtime"
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text('REVISION = "approved"\n')
+    builder = INSTALL.parents[1] / "build_wheel.py"
+    wheels = tmp_path / "wheels"
+    subprocess.run([sys.executable, str(builder), "--pyproject", str(INSTALL.parents[3] / "pyproject.toml"),
+                    "--src", str(source), "--dist-dir", str(wheels)], check=True, capture_output=True)
+    wheel = next(wheels.glob("*.whl"))
+    with ZipFile(wheel) as archive:
+        archive.extractall(site)
+    return python, wheel, site
+
+
+@pytest.mark.parametrize("case", ["approved", "missing", "wrong_digest", "shadow_source", "stale_install"])
+def test_operator_verifies_the_platform_runtime_import_origin(platform_wheel_fixture, tmp_path, case):
+    python, wheel, site = platform_wheel_fixture
+    verifier = INSTALL.with_name("verify_platform_runtime.py")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    env = {**os.environ, "PYTHONSAFEPATH": "1"}
+    env.pop("PYTHONPATH", None)
+    env.pop("PYTHONHOME", None)
+    origin = site / "serving_runtime/__init__.py"
+    expected_error = None
+    if case == "missing":
+        origin.unlink()
+        expected_error = "resolves outside"
+    elif case == "wrong_digest":
+        digest = "a" * 64
+        expected_error = "does not match the approval record"
+    elif case == "shadow_source":
+        shadow = tmp_path / "shadow/serving_runtime"
+        shadow.mkdir(parents=True)
+        module = shadow / "__init__.py"
+        module.write_text('REVISION = "wrong-source"\n')
+        env["PYTHONPATH"] = str(shadow.parent)
+        observed = subprocess.check_output(
+            [str(python), "-c", "import serving_runtime; print(serving_runtime.__file__)"], env=env, text=True,
+        ).strip()
+        assert Path(observed) == module
+        expected_error = "resolves outside"
+    elif case == "stale_install":
+        origin.write_text('REVISION = "stale-wheel"\n')
+        expected_error = "differ from the approved wheel"
+
+    result = subprocess.run(
+        [str(python), "-B", str(verifier), str(python), str(wheel), "b" * 40, digest],
+        env=env, text=True, capture_output=True, timeout=10,
+    )
+    if expected_error:
+        assert result.returncode != 0
+        assert expected_error in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        evidence = json.loads(result.stdout)
+        assert evidence == {
+            "approved_release_revision": "b" * 40,
+            "wheel_sha256": digest,
+            "runtime_python": str(python),
+            "runtime_module": str(origin),
+        }

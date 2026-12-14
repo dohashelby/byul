@@ -42,6 +42,7 @@ NONCUSTOMER_TOOLS = {
 ROOT_SOURCES = (
     "INSTALL.md", "render_engine_audit_patch.py", "byul-customer-tetragon-status.service.in",
     "byul-customer-gpu-status.service",
+    "verify_platform_runtime.py",
     "check_install.py", "collector.example.json", "collector_rbac.py", "collector_token_mirror.py", "customer_split_full.py", "install_collectors.py", "install_relay.py",
 )
 

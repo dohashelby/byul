@@ -1,4 +1,4 @@
-## 2026-12-14 — SGLang 쌍 첫 AWS 실측 2회와 원인 수정
+## 2026-12-14 — SGLang 0.5.22→0.5.23 쌍 AWS 실측 4회: NOT_RUN·ABORTED 0 달성
 
 - 한 일:
   - 1차 `campaign-59fab93c6f5d`(`49691801`): 0.5.22 엔진은 떴지만 lab Gateway Pod가 `ErrImageNeverPull`로 멈췄다(`MAIN_OWNED_PROCESS_UNAVAILABLE`).
@@ -10,10 +10,16 @@
     - 후보 쪽 ABORTED는 모두 기준 쪽 중단 때문이다(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`).
     - REQ-09·17·18·19·20: SGLang `/tokenize`의 `max_model_len`은 `tokenizer.model_max_length`(Qwen2-VL 32768)라, 서빙 창(`--context-length`)과 같아야 한다는 해석기 조건에 걸려 토큰을 받지 못했다(`*_TOKENIZER_UNAVAILABLE`). 판본 데이터 `http.tokenize_max_model_len`과 `EngineProvider.tokenize_reports_served_window`로 의미를 적고, 서빙 창이 아니면 양의 정수만 확인한다. vLLM은 그대로 같아야 한다.
     - REQ-06: SGLang Responses는 `max_new_tokens = max_output_tokens - 2`라 `max_output_tokens: 1`이 음수 예산으로 400이었다. SGLang 생성 본문을 3으로 올렸다(새 토큰 1개).
+  - 3차 `campaign-9a065cb81569`(`12cdd52f`): 새 영수 행의 검토자 문자열이 133자(제한 128)라 앞단 `source_provenance`가 `SOURCE_REVIEW_RECEIPTS_INVALID`로 멈췄다. `2863af80`에서 줄였다.
+  - 4차 `campaign-f883c8f8af56`(`7900bd34`): 두 판본 모두 43개 COMPLETED, NOT_RUN 0, ABORTED 0.
+    - 보안 FAIL은 PLT-08 하나(두 판본, 평문 직접 API 연결 성공).
+    - PASS 대표 사유: 증거 부족 37, 조건 미충족 3(REQ-01·03, SUP-08), 위반 확인 1(REQ-13, 영향도 MEDIUM: 오류 응답에 정책 밖 필드 `error.request_id`·`error.result`·`error.source`), 검증 1.
+    - 받은 이미지는 이름과 CRI ID 참조까지 지워졌고 kubelet 이미지 정리는 일어나지 않았다.
+    - 오늘 노드 사용: 실측 4회와 점검 세션 2회, 약 133분(약 $2.8).
   - 시험: 가짜 SGLang `/tokenize`가 실제처럼 32768을 돌려주게 바꿨고, REQ-09 SGLang 정상 경로·provider 의미·vLLM 비교 유지·Responses 예산 시험을 더했다.
-- 테스트 결과: 로컬 실행 없음(규칙). PR #351 CI 대기.
-- 다음 단계: CI 통과 뒤 3차 실측.
-- 막힌 것: 시드니 g6.2xlarge 재고 부족이 잦다(2분 간격 재시도).
+- 테스트 결과: 로컬 실행 없음(규칙). `7900bd34`에서 PR #351 CI 6개 workflow 모두 통과.
+- 다음 단계: 사용자 검토·병합.
+- 막힌 것: 없음. 시드니 g6.2xlarge 재고 부족이 잦다(2분 간격 재시도).
 
 ## 2026-12-13 — VE-NURI 8번째 개정(SGLang 이미지·기동 승인)
 

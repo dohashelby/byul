@@ -1,5 +1,6 @@
 """Self-contained MVP acceptance run and human/machine-readable reports."""
 
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1982,6 +1983,51 @@ def _start_s4_auth_gateway(runner: _Runner, data_dir: Path) -> None:
         raise RuntimeError("backend fixture is not running")
 
 
+def _s4_auth_final_audit(
+    data_dir: Path, request_ids: dict[str, str | None], status_text: str
+) -> tuple[bool, dict[str, Any]]:
+    finals = _finals_in(data_dir)
+    known_ids = {request_id for request_id in request_ids.values() if request_id}
+    counts = Counter(record["request_id"] for record in finals if isinstance(record.get("request_id"), str))
+    final_counts = {label: counts[request_id] for label, request_id in request_ids.items()}
+    unexpected_count = sum(
+        not isinstance(record.get("request_id"), str) or record["request_id"] not in known_ids
+        for record in finals
+    )
+    allowed_id = request_ids["allowed"]
+    allowed = next(
+        (record for record in finals if allowed_id and record.get("request_id") == allowed_id),
+        {},
+    )
+    allowed_auth = allowed.get("auth", {})
+    journal_path = data_dir / "gateway_records.jsonl"
+    try:
+        stored = journal_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        stored = ""
+    tokens = (_S4_INFERENCE_TOKEN, _S4_VIEWER_TOKEN, _S4_WRONG_TOKEN)
+    sensitive = (*tokens, *(token_digest(token) for token in tokens))
+    sensitive_found = any(value in stored or value in status_text for value in sensitive)
+    non_delivery_count = sum(record.get("delivery", {}).get("attempted") is False for record in finals)
+    passed = (
+        len(known_ids) == len(request_ids)
+        and all(count == 1 for count in final_counts.values())
+        and unexpected_count == 0
+        and non_delivery_count == 4
+        and allowed.get("decision", {}).get("reason_code") == "REQUEST_ALLOWED"
+        and allowed_auth.get("principal_id") == "s4-client"
+        and allowed_auth.get("method") == "bearer_sha256"
+        and not sensitive_found
+    )
+    return passed, {
+        "final_counts": final_counts,
+        "unexpected_final_count": unexpected_count,
+        "non_delivery_records": non_delivery_count,
+        "allowed_principal_id": allowed_auth.get("principal_id"),
+        "token_or_token_digest_found": sensitive_found,
+    }
+
+
 def _run_s4_01(runner: _Runner) -> AcceptanceResult:
     data_dir = runner.data_dir / "s4-01"
     _start_s4_auth_gateway(runner, data_dir)
@@ -2002,12 +2048,11 @@ def _run_s4_01(runner: _Runner) -> AcceptanceResult:
         ("allowed", _S4_INFERENCE_TOKEN, DEMO_MODEL_NAME, 200, None, ("authenticated", "s4-client")),
     ]
     actual: dict[str, Any] = {}
-    request_ids: list[str] = []
+    request_ids: dict[str, str | None] = {}
     passed = True
     for label, token, model, expected_status, expected_code, expected_auth in cases:
         request_id, observed = _auth_case_observation(runner, token, model)
-        if request_id:
-            request_ids.append(request_id)
+        request_ids[label] = request_id
         actual[label] = observed
         passed = (
             passed
@@ -2017,33 +2062,12 @@ def _run_s4_01(runner: _Runner) -> AcceptanceResult:
             and observed["delivery_attempted"] is (label == "allowed")
         )
 
-    finals = _finals_in(data_dir)
-    allowed = next(
-        (record for record in reversed(finals) if record.get("decision", {}).get("reason_code") == "REQUEST_ALLOWED"),
-        {},
-    )
-    stored = (data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
     status_text = json.dumps(runner.gateway.status()) if runner.gateway else ""
-    sensitive = (
-        _S4_INFERENCE_TOKEN,
-        _S4_VIEWER_TOKEN,
-        _S4_WRONG_TOKEN,
-        token_digest(_S4_INFERENCE_TOKEN),
-        token_digest(_S4_VIEWER_TOKEN),
-        token_digest(_S4_WRONG_TOKEN),
-    )
-    sensitive_found = any(value in stored or value in status_text for value in sensitive)
     backend_receipts = len(runner.engine.receipts)
-    non_delivery_count = sum(record.get("delivery", {}).get("attempted") is False for record in finals)
-    passed = (
-        passed
-        and actual["missing"]["www_authenticate"]
-        and backend_receipts == 1
-        and non_delivery_count == 4
-        and allowed.get("auth", {}).get("principal_id") == "s4-client"
-        and allowed.get("auth", {}).get("method") == "bearer_sha256"
-        and not sensitive_found
-    )
+    # A successful poll sees the first final. Drain the fixture before counting all finals.
+    runner.stop()
+    audit_passed, audit = _s4_auth_final_audit(data_dir, request_ids, status_text)
+    passed = passed and actual["missing"]["www_authenticate"] and backend_receipts == 1 and audit_passed
     return AcceptanceResult(
         "S4-01",
         "인증 없음·불일치·역할 불허·주체 모델 불허·정상 요청과 기록 대조",
@@ -2051,12 +2075,10 @@ def _run_s4_01(runner: _Runner) -> AcceptanceResult:
         {
             "requests": actual,
             "backend_receipts": backend_receipts,
-            "non_delivery_records": non_delivery_count,
-            "allowed_principal_id": allowed.get("auth", {}).get("principal_id"),
-            "token_or_token_digest_found": sensitive_found,
+            **audit,
         },
         passed,
-        request_ids,
+        [request_id for request_id in request_ids.values() if request_id],
     )
 
 

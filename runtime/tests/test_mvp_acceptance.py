@@ -208,7 +208,69 @@ class FullAcceptanceTests(unittest.TestCase):
             self.assertEqual(allowed["http"], 200)
             self.assertEqual(allowed["principal_id"], "s4-client")
             self.assertTrue(allowed["delivery_attempted"])
+            self.assertEqual(result.actual["final_counts"], dict.fromkeys(result.actual["requests"], 1))
+            self.assertEqual(result.actual["unexpected_final_count"], 0)
             self.assertTrue(result.passed, result.actual)
+
+    def test_s4_01_rejects_duplicate_missing_and_wrong_id_final(self) -> None:
+        other_id = "a" * 32
+        faults = (("duplicate", 2, 0), ("late_duplicate", 2, 0), ("missing", 0, 0), ("wrong_id", 0, 1))
+        for fault, count, unexpected in faults:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
+                injected = threading.Event()
+                draining = threading.Event()
+
+                class FaultedRunner(_Runner):
+                    def start(self, *args, **kwargs):
+                        super().start(*args, **kwargs)
+                        append = self.gateway._records.append
+
+                        def inject_final(record):
+                            if (
+                                record.get("phase") != "final"
+                                or record.get("decision", {}).get("reason_code") != "REQUEST_ALLOWED"
+                            ):
+                                return append(record)
+                            try:
+                                if fault == "duplicate":
+                                    append(record)
+                                    return append(record)
+                                if fault == "late_duplicate":
+                                    append(record)
+                                    injected.set()
+                                    if not draining.wait(5):
+                                        raise AssertionError("test did not drain the pending duplicate")
+                                    return append(record)
+                                if fault == "wrong_id":
+                                    return append({**record, "request_id": other_id})
+                            finally:
+                                injected.set()
+
+                        self.gateway._records.append = inject_final
+
+                    def stop(self):
+                        if self.gateway is not None:
+                            draining.set()
+                        super().stop()
+
+                    def json_request(self, *args, **kwargs):
+                        response = super().json_request(*args, **kwargs)
+                        if response[0] == 200 and not injected.wait(3):
+                            raise AssertionError("allowed final audit fixture was not applied")
+                        return response
+
+                runner = FaultedRunner(Path(temporary))
+                try:
+                    result = _run_s4_01(runner)
+                except PermissionError as error:
+                    self.skipTest(f"local sockets are unavailable: {error}")
+                finally:
+                    runner.stop()
+                self.assertTrue(injected.is_set())
+                self.assertEqual(result.actual["requests"]["allowed"]["http"], 200)
+                self.assertFalse(result.passed, result.actual)
+                self.assertEqual(result.actual["final_counts"]["allowed"], count)
+                self.assertEqual(result.actual["unexpected_final_count"], unexpected)
 
     def test_mvp_s1_s2_s3a_and_s4_cases(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

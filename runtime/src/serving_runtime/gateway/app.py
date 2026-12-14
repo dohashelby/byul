@@ -41,7 +41,8 @@ from serving_runtime.observation.cilium_status import CiliumPolicyCollector
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.config.config import DEFAULT_TARGET_STALE_GRACE_S, MVPConfig
 from serving_runtime.gateway.engine_client import EngineClient
-from serving_runtime.gateway.http_handler import HandlerDependencies, LimitedThreadingHTTPServer, create_handler
+from serving_runtime.gateway.connection_server import LimitedThreadingHTTPServer
+from serving_runtime.gateway.http_handler import HandlerDependencies, create_handler
 from serving_runtime.gateway.pod_dispatch import PodDispatch, direct_backend
 from serving_runtime.observation.tetragon_state import read_tetragon_state
 from serving_runtime.observation.gpu_state import read_gpu_state

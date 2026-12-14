@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,7 +13,7 @@ import re
 import stat
 import time
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 from uuid import uuid4
 
 from serving_runtime.common.kube_context import validate_kube_context
@@ -35,6 +36,16 @@ class ObservationFeedIdle(NoCollectionUpdate):
 
 class ObservationFeedFailure(CollectionFailure, OSError):
     """Current feed metadata accompanies an unavailable writer or failed save."""
+
+
+@dataclass(frozen=True)
+class _BatchStatus:
+    processed: int = 0
+    accepted: int = 0
+    duplicates: int = 0
+    rejected: Sequence[dict[str, Any]] = ()
+    out_of_window: int = 0
+    first_line: int | None = None
 
 
 class ObservationFeed:
@@ -458,12 +469,6 @@ class ObservationFeed:
                 message,
                 last_value=self._status(
                     mode="unavailable",
-                    processed=0,
-                    accepted=0,
-                    duplicates=0,
-                    rejected=[],
-                    out_of_window=0,
-                    first_line=None,
                     heartbeat=heartbeat,
                     idle=False,
                 ),
@@ -500,14 +505,9 @@ class ObservationFeed:
         self,
         *,
         mode: str,
-        processed: int,
-        accepted: int,
-        duplicates: int,
-        rejected: list[dict[str, Any]],
-        out_of_window: int,
-        first_line: int | None,
         heartbeat: dict[str, Any],
         idle: bool,
+        batch: _BatchStatus = _BatchStatus(),
     ) -> dict[str, Any]:
         loss_detected: bool | None = None
         lost_total: int | None = None
@@ -539,17 +539,17 @@ class ObservationFeed:
             "path": str(self.path),
             "kind": self.kind,
             "mode": mode,
-            "processed": processed,
-            "accepted": accepted,
-            "duplicates": duplicates,
-            "rejected": len(rejected),
-            "rejected_details": rejected[:20],
+            "processed": batch.processed,
+            "accepted": batch.accepted,
+            "duplicates": batch.duplicates,
+            "rejected": len(batch.rejected),
+            "rejected_details": list(batch.rejected[:20]),
             "corrupt_lines_total": self._corrupt_lines_total,
             "skipped_unsupported_total": self._skipped_unsupported_total,
-            "out_of_window": out_of_window,
+            "out_of_window": batch.out_of_window,
             "out_of_window_total": self._out_of_window_total,
             "offset": self._offset,
-            "first_line": first_line,
+            "first_line": batch.first_line,
             "last_line": self._line_number,
             "checkpoint_reset_reason": self._checkpoint_error,
             "data_origin": self.data_origin,
@@ -584,12 +584,6 @@ class ObservationFeed:
         self._last_storage_operation = operation
         value = self._status(
             mode="save_failed",
-            processed=0,
-            accepted=0,
-            duplicates=0,
-            rejected=[],
-            out_of_window=0,
-            first_line=None,
             heartbeat=heartbeat,
             idle=False,
         )
@@ -690,12 +684,6 @@ class ObservationFeed:
                 self._save_checkpoint(heartbeat)
             value = self._status(
                 mode=mode,
-                processed=0,
-                accepted=0,
-                duplicates=0,
-                rejected=[],
-                out_of_window=0,
-                first_line=None,
                 heartbeat=heartbeat,
                 idle=True,
             )
@@ -854,12 +842,14 @@ class ObservationFeed:
         self._save_checkpoint(heartbeat)
         value = self._status(
             mode=mode,
-            processed=processed,
-            accepted=accepted_count,
-            duplicates=duplicate_count,
-            rejected=rejected,
-            out_of_window=out_of_window_count,
-            first_line=first_line_number,
+            batch=_BatchStatus(
+                processed=processed,
+                accepted=accepted_count,
+                duplicates=duplicate_count,
+                rejected=rejected,
+                out_of_window=out_of_window_count,
+                first_line=first_line_number,
+            ),
             heartbeat=heartbeat,
             idle=False,
         )

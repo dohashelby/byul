@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 import ctypes
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import fcntl
@@ -723,6 +724,19 @@ def deploy_bundle(
     )
 
 
+@dataclass(frozen=True)
+class _GatewayConnection:
+    context: str
+    namespace: str
+    kubeconfig: str | None
+    port: int
+
+    def restart_and_wait(self) -> None:
+        rollout = _kubectl(self.context, self.namespace, self.kubeconfig) + ["rollout"]
+        _run(rollout + ["restart", "deployment/serving-gateway"])
+        _run(rollout + ["status", "deployment/serving-gateway", "--timeout=180s"])
+
+
 def apply_bundle(
     bundle_dir: str | None,
     bundle_root: str,
@@ -754,16 +768,17 @@ def apply_bundle(
     if expected_current is not None and not _ID.fullmatch(expected_current):
         raise ValueError("expected current bundle ID 형식이 잘못되었습니다")
     root = Path(bundle_root)
+    connection = _GatewayConnection(context, namespace, kubeconfig, parsed_url.port)
     lock = nullcontext() if dry_run else _deployment_lock(root)
     with lock:
         return _apply_at_root(
-            root, bundle_dir, existing, context, namespace, kubeconfig, parsed_url.port,
+            root, bundle_dir, existing, connection,
             token_env_file, deployment_guard_path, dry_run, expected_current,
         )
 
 
 def _apply_at_root(
-    root, bundle_dir, existing, context, namespace, kubeconfig, port,
+    root, bundle_dir, existing, connection: _GatewayConnection,
     token_env_file, deployment_guard_path, dry_run, expected_current,
 ):
     current = root / "current"
@@ -790,12 +805,12 @@ def _apply_at_root(
 
         scope = _guarded_target_scope(candidate)
         _, selector = scope
-        if (selector.context, selector.namespace) != (context, namespace):
+        if (selector.context, selector.namespace) != (connection.context, connection.namespace):
             raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
         if scope != installed_scope:
             raise ValueError("적용 target_id, Pod selector 또는 container가 현재 Gateway 대상과 다릅니다")
         result = verify_deployment_guard(candidate, deployment_guard_path)
-        result["deployment_scope"] = {"context": context, "namespace": namespace}
+        result["deployment_scope"] = {"context": connection.context, "namespace": connection.namespace}
         return result
 
     guard_result = guarded(source)
@@ -818,10 +833,10 @@ def _apply_at_root(
         target_document = _strict_json(target_file.content, "target")
         policy_document = _strict_json(policy_file.content, "gateway policy")
         return _checked_status(
-            context,
-            namespace,
-            kubeconfig,
-            port,
+            connection.context,
+            connection.namespace,
+            connection.kubeconfig,
+            connection.port,
             token,
             candidate.bundle_id,
             expected_target_id=candidate.target_ref,
@@ -841,13 +856,14 @@ def _apply_at_root(
             raise ValueError("배치된 묶음이 최초 검증 판본과 다릅니다")
         guard_result = guarded(staged)
         applied_link = _switch_link(current, root / "current.next", source.bundle_id, before_link)
-        base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
-        _run(base + ["restart", "deployment/serving-gateway"])
-        _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
+        connection.restart_and_wait()
         if deployment_guard_path is not None:
             final_verification = guarded_status(source)
         else:
-            _checked_status(context, namespace, kubeconfig, port, token, source.bundle_id)
+            _checked_status(
+                connection.context, connection.namespace, connection.kubeconfig, connection.port,
+                token, source.bundle_id,
+            )
             final_verification = None
         if _link_identity(current) != applied_link:
             raise BundleStateChanged("상태 확인 도중 current 링크가 변경되었습니다")
@@ -877,9 +893,7 @@ def _apply_at_root(
                     _check_deployed_permissions(root / previous, gid)
                 previous_guard = guarded(previous_bundle)
                 restored_link = _switch_link(current, root / "current.rollback", previous, applied_link)
-                base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
-                _run(base + ["restart", "deployment/serving-gateway"])
-                _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
+                connection.restart_and_wait()
                 rollback_verification = guarded_status(previous_bundle) if deployment_guard_path is not None else None
                 if _link_identity(current) != restored_link:
                     raise BundleStateChanged("원복 확인 도중 current 링크가 변경되었습니다")

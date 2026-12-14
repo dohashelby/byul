@@ -15,9 +15,9 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
 import time
 
+from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.operations.safety import recent, SHA
 from serving_runtime.common.enforce_rules import ENFORCE_METHODS
@@ -63,22 +63,12 @@ def read_object(path, *, trusted_owner_uids=()):
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as output:
-            os.fchmod(output.fileno(), 0o600)
-            output.write(canonical(value) + b"\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    write_atomic(
+        path,
+        canonical(value) + b"\n",
+        options=AtomicWriteOptions(mkstemp=True, final_mode=0o600, fsync_dir=True,
+                                   directory_flags=os.O_RDONLY | os.O_DIRECTORY),
+    )
 
 
 def human_reviews(path, *, trusted_owner_uids=()):

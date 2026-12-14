@@ -1,6 +1,6 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Event, get_ident
 import time
 
 import pytest
@@ -285,3 +285,97 @@ def test_coalesced_short_single_write_rolls_back_all_rows(tmp_path, monkeypatch)
     assert path.read_bytes() == prefix
     store.append_batch([{"request_id": "after-rollback"}])
     assert [record["request_id"] for record in store.read_all()[0]] == ["durable-prefix", "after-rollback"]
+
+
+def test_coalesced_append_creates_missing_parent_without_recreating_existing_parent(tmp_path, monkeypatch):
+    parent = tmp_path / "new"
+    journal = JsonlStore(parent / "audit.jsonl", coalesce_appends=True)
+    journal.append({"request_id": "first"})
+
+    def unexpected_mkdir(*args, **kwargs):
+        pytest.fail("append called mkdir for the checked existing parent")
+
+    with monkeypatch.context() as fixture:
+        fixture.setattr(type(parent), "mkdir", unexpected_mkdir)
+        journal.append({"request_id": "second"})
+        journal.check_writable()
+    assert journal.read_all() == ([{"request_id": "first"}, {"request_id": "second"}], [])
+    assert parent.stat().st_mode & 0o077 == 0
+
+
+def test_coalesced_append_rechecks_changed_parent_permissions(tmp_path):
+    parent = tmp_path / "checked"
+    journal = JsonlStore(parent / "audit.jsonl", coalesce_appends=True)
+    journal.append({"request_id": "first"})
+    parent.chmod(0o722)
+    try:
+        with pytest.raises(PermissionError, match="directory owner or write permissions"):
+            journal.append({"request_id": "rejected"})
+    finally:
+        parent.chmod(0o700)
+    assert journal.read_all() == ([{"request_id": "first"}], [])
+
+
+def test_full_coalescing_queue_releases_producers_before_the_new_sync(tmp_path, monkeypatch):
+    store = JsonlStore(tmp_path / "audit.jsonl", coalesce_appends=True)
+    store.check_writable()
+    group = store._append_group
+    group.max_pending = 2
+    first_sync, second_sync, release_first, release_second = (Event() for _ in range(4))
+    real_fsync = os.fsync
+    calls = []
+    overflow_waiting = Event()
+    overflow_worker = []
+    real_wait_for = group._condition.wait_for
+
+    def fsync(fd):
+        calls.append(fd)
+        if len(calls) == 1:
+            first_sync.set()
+            assert release_first.wait(3)
+        elif len(calls) == 2:
+            second_sync.set()
+            assert release_second.wait(3)
+        real_fsync(fd)
+
+    def wait_for_capacity(predicate, timeout=None):
+        if overflow_worker == [get_ident()] and not predicate():
+            overflow_waiting.set()
+        return real_wait_for(predicate, timeout)
+
+    def append_overflow():
+        overflow_worker.append(get_ident())
+        store.append({"request_id": "after"})
+
+    def wait_for_pending(count):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with group._condition:
+                if len(group._pending) == count:
+                    return
+            time.sleep(0.001)
+        pytest.fail(f"expected {count} queued producers")
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(group._condition, "wait_for", wait_for_capacity)
+    with ThreadPoolExecutor(4) as pool:
+        try:
+            leader = pool.submit(store.append, {"request_id": "first"})
+            assert first_sync.wait(3)
+            batch = [pool.submit(store.append, {"request_id": str(i)}) for i in range(2)]
+            wait_for_pending(2)
+            overflow = pool.submit(append_overflow)
+            assert overflow_waiting.wait(3)
+            release_first.set()
+            assert second_sync.wait(3)
+            wait_for_pending(1)
+            assert all(not job.done() for job in (*batch, overflow))
+        finally:
+            release_first.set()
+            release_second.set()
+        for job in (leader, *batch, overflow):
+            job.result(timeout=3)
+    records, corrupt = store.read_all()
+    assert not corrupt
+    assert len(calls) == 3
+    assert records[0]["request_id"] == "first" and records[-1]["request_id"] == "after"

@@ -91,7 +91,10 @@ class _AppendGroup:
                 return
             batch, self._pending = self._pending, []
             self._writing = True
-            self._condition.notify_all()
+            if len(batch) == self.max_pending:
+                # Only producers blocked by a full queue can advance here.
+                # Followers still wait for the durable result.
+                self._condition.notify_all()
         failure = None
         try:
             commit([entry.record for entry in batch])
@@ -130,10 +133,16 @@ class JsonlStore:
         Existing directories and files are never chmod'ed. Shared read access
         requires an explicit reader GID; write access belongs to the writer UID.
         """
+        parent_path = self.path.parent
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         try:
-            if create:
-                self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                directory = os.open(parent_path, directory_flags)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                parent_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                directory = os.open(parent_path, directory_flags)
         except PermissionError:
             raise PermissionError(f"{self.path.name}: record directory access denied") from None
         descriptor = -1

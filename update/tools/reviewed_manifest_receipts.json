@@ -1878,7 +1878,7 @@
     },
     {
       "manifest_sha256": "63f5d27a29e31578221c9cd8b5d3a760c19c9e537269898d96819f50ef6ffcae",
-      "reviewed_by": "Claude / #351 SGLang 2차 실측 원인 수정(/tokenize max_model_len 의미 판본 데이터, Responses 생성 max_output_tokens 3) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_by": "Claude / #351 SGLang 2차 실측 원인 수정(tokenize 창·Responses 예산) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-14T09:03:12+00:00"
     }
   ]

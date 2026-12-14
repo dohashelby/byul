@@ -73,12 +73,68 @@ class FullAcceptanceTests(unittest.TestCase):
             finally:
                 runner.stop()
             self.assertTrue(result.passed, result.actual)
+            self.assertEqual(result.actual["final_audit"], {"normal": "found", "rejected": "found"})
             self.assertTrue(result.actual["backend_values_match"])
             self.assertTrue(result.actual["backend_request_id_matches_recorded_upstream"])
             records, _ = JsonlStore(Path(temporary) / "s4-06" / "gateway_records.jsonl").read_all()
             normal_id = result.evidence_request_ids[0]
             final = next(r for r in records if r.get("request_id") == normal_id and r.get("phase") == "final")
             self.assertEqual(final["upstream_request_id"], "byul-cb-" + normal_id)
+
+    def test_s4_06_accepts_delayed_final_and_rejects_missing_same_id_final(self) -> None:
+        for delayed in (True, False):
+            with self.subTest(delayed=delayed), tempfile.TemporaryDirectory() as temporary:
+                pending = threading.Event()
+                release = threading.Event()
+                main_thread = threading.get_ident()
+                read_all = JsonlStore.read_all
+                seen_before_final = []
+
+                class FinalAuditRunner(_Runner):
+                    def start_vllm(self, *args, **kwargs):
+                        super().start_vllm(*args, **kwargs)
+                        append = self.gateway._records.append
+
+                        def write_final(record):
+                            if record.get("phase") == "final" and record.get("delivery", {}).get("attempted") is True:
+                                pending.set()
+                                if not delayed:
+                                    return append({**record, "request_id": "a" * 32})
+                                if not release.wait(5):
+                                    raise AssertionError("test did not read the pending final audit")
+                            return append(record)
+
+                        self.gateway._records.append = write_final
+
+                runner = FinalAuditRunner(Path(temporary))
+
+                def inspect_before_final(store):
+                    rows, corrupt = read_all(store)
+                    if (
+                        pending.is_set()
+                        and not release.is_set()
+                        and threading.get_ident() == main_thread
+                        and store.path == runner.data_dir / "s4-06" / "gateway_records.jsonl"
+                    ):
+                        seen_before_final.append(True)
+                        release.set()
+                    return rows, corrupt
+
+                try:
+                    with patch.object(JsonlStore, "read_all", inspect_before_final):
+                        result = _run_s4_06(runner)
+                except PermissionError as error:
+                    self.skipTest(f"local sockets are unavailable: {error}")
+                finally:
+                    release.set()
+                    runner.stop()
+                self.assertTrue(seen_before_final)
+                self.assertEqual(result.actual["normal_http"], 200)
+                self.assertEqual(result.actual["rejected"], [400, "N_UNSUPPORTED"])
+                self.assertEqual(result.passed, delayed, result.actual)
+                self.assertEqual(result.actual["final_audit"]["normal"], "found" if delayed else "missing_final")
+                self.assertEqual(result.actual["final_audit"]["rejected"], "found")
+                self.assertEqual(result.actual["backend_request_id_matches_recorded_upstream"], delayed)
 
     def test_s4_07_transfer_cut_keeps_requests_flowing_and_recovers(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

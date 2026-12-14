@@ -2592,6 +2592,32 @@ def _post_zeroday_candidate(
     return runner.json_request("POST", "/v1/chat/completions", body=body)
 
 
+def _wait_s4_06_finals(
+    data_dir: Path, request_ids: dict[str, str | None]
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    expected = {request_id for request_id in request_ids.values() if request_id}
+    found: dict[str, dict[str, Any]] = {}
+
+    def read_finals() -> bool:
+        nonlocal found
+        found = {
+            record["request_id"]: record
+            for record in _finals_in(data_dir)
+            if isinstance(record.get("request_id"), str) and record["request_id"] in expected
+        }
+        return expected <= found.keys()
+
+    if expected:
+        _wait_for(read_finals)
+    evidence = {}
+    status = {}
+    for label, request_id in request_ids.items():
+        record = found.get(request_id) if request_id else None
+        evidence[label] = record or {}
+        status[label] = "found" if record is not None else ("missing_final" if request_id else "missing_request_id")
+    return evidence, status
+
+
 def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     data_dir = runner.data_dir / "s4-06"
     policy_path = runner.data_dir / "s4-06-policy.json"
@@ -2606,16 +2632,19 @@ def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     normal_id = normal_headers.get("X-Request-ID")
     rejected_status, rejected_headers, rejected_document = _post_zeroday_candidate(runner, 3, marker)
     rejected_id = rejected_headers.get("X-Request-ID")
-    normal_final = _final_record(runner, normal_id) if normal_id else {}
-    rejected_final = _final_record(runner, rejected_id) if rejected_id else {}
-    upstream_id = normal_final.get("upstream_request_id") if normal_final else None
+    finals, final_status = _wait_s4_06_finals(data_dir, {"normal": normal_id, "rejected": rejected_id})
+    normal_final, rejected_final = finals["normal"], finals["rejected"]
+    upstream_id = normal_final.get("upstream_request_id")
     normal_matches = [
         item
         for item in runner.fake_backend.requests
         if upstream_id is not None and item.get("request_id") == upstream_id
     ]
     normal_received = normal_matches[0] if len(normal_matches) == 1 else {}
-    stored = (data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
+    try:
+        stored = (data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        stored = ""
     backend_count = runner.fake_backend.request_count
     expected_fields = [
         {"name": "cache_salt", "mode": "passthrough"},
@@ -2623,7 +2652,8 @@ def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     ]
     values = normal_received.get("extra_values", {})
     passed = (
-        normal_status == 200
+        all(status == "found" for status in final_status.values())
+        and normal_status == 200
         and normal_received.get("n") == 2
         and values.get("temperature") == 0.7
         and values.get("cache_salt") == marker
@@ -2644,6 +2674,7 @@ def _run_s4_06(runner: _Runner) -> AcceptanceResult:
         "정상 요청만 fake backend 1회 전달, 이름·모드·n만 기록, n=3은 400 미전달",
         {
             "normal_http": normal_status,
+            "final_audit": final_status,
             "backend_request_id_matches_recorded_upstream": len(normal_matches) == 1,
             "backend_values_match": (
                 values.get("temperature") == 0.7

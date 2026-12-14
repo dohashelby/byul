@@ -190,6 +190,45 @@ class SysAuditHookTests(unittest.TestCase):
         self.assertLessEqual(median_us, 50.0, f"median={median_us:.2f}us > 50us")
         self.assertLessEqual(p95_us, 150.0, f"p95={p95_us:.2f}us > 150us")
 
+    def test_pickle_audit_marker_retains_request_context_without_claiming_kernel_attribution(self):
+        from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, active_batch_context
+        from serving_runtime.enforcement.attribution import timestamp
+        from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+
+        request_id, other_id = "a" * 32, "b" * 32
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "engine_audit.jsonl"
+            with AuditSpanWriter(log_path, options=WriterOptions(async_write=False)) as writer:
+                collector = SysAuditCollector(writer, pod_uid="pod-audit")
+                marker = ("builtins", "set")
+                collector.handle("pickle.find_class", marker)
+                collector.mark_startup_complete()
+                with request_context("chatcmpl-" + request_id):
+                    collector.handle("pickle.find_class", marker)
+                with active_batch_context(["chatcmpl-" + request_id, "chatcmpl-" + other_id]):
+                    collector.handle("pickle.find_class", marker)
+                collector.handle("pickle.find_class", marker)
+            rows = [json.loads(line) for line in log_path.read_text().splitlines()]
+
+        self.assertEqual([row["scope"] for row in rows], ["startup", "request", "batch", "background"])
+        self.assertEqual([row["gateway_request_id"] for row in rows], [None, request_id, None, None])
+        self.assertEqual(rows[1]["detail"], {"module": "builtins", "name": "set"})
+        self.assertEqual(rows[1]["pod_uid"], "pod-audit")
+        self.assertEqual(rows[2]["batch_request_ids"], [request_id, other_id])
+        when = timestamp(rows[1]["wall"])
+        kernel_event = {
+            "event_type": "process_kprobe", "function_name": "tcp_connect",
+            "identity": {"pod_uid": "pod-audit"}, "process": {"pid": rows[1]["pid"], "tid": rows[1]["tid"]},
+        }
+        candidates = [{"request_id": request_id, "upstream_request_id": "chatcmpl-" + request_id}]
+        result = build_plugin_attribution_evidence(kernel_event, candidates, rows, when, when)
+        self.assertEqual(result["tier"], "time_window_only")
+        self.assertEqual(result["plugin_matches"], [])
+        control = {**rows[1], "audit_event": "socket.connect"}
+        matched = build_plugin_attribution_evidence(kernel_event, candidates, [control], when, when)
+        self.assertEqual(matched["tier"], "plugin_matched")
+        self.assertEqual(matched["plugin_match"]["request_id"], request_id)
+
     def test_async_write_defers_json_serialization_off_hook_thread(self) -> None:
         from unittest.mock import patch
         from serving_runtime.audit_plugin.sys_audit import SysAuditCollector

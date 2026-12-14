@@ -100,6 +100,16 @@ def load_holds(path: str | Path | None) -> tuple[set[str], set[str], dict[str, A
     )
 
 
+def _route_run(managed, record):
+    # Legacy route-audit rows stored their run only inside scope.
+    if (managed.name == "gateway_route_rejections.jsonl" and isinstance(record, dict)
+            and record.get("schema_version") == "runtime-route-rejection/1.0"):
+        scope = record.get("scope")
+        if isinstance(scope, dict):
+            return scope.get("run_id")
+    return None
+
+
 @dataclass
 class _Unit:
     newest: datetime | None
@@ -112,6 +122,17 @@ class _Unit:
     final: bool = False
     last_started: datetime | None = None
     run_ids: frozenset[str] = frozenset()
+
+    def add_line(self, managed, line, timestamp, size, held):
+        self.lines.setdefault(managed.name, []).append(line)
+        times = self.times.setdefault(managed.name, [])
+        if timestamp is not None:
+            times.append(timestamp)
+            if self.newest is None or timestamp > self.newest:
+                self.newest = timestamp
+        self.size += size
+        self.held |= held
+        self.classified &= timestamp is not None
 
     def note(self, managed, record, *run_ids):
         for value in run_ids:
@@ -200,17 +221,7 @@ class RecordRetention:
                     key = f"request:{group}"
                 else:
                     key = f"{managed.name}:line:{line_number}"
-                # The first route-audit v1 writer stored its run only in scope.
-                # Preserve existing records and their cross-file request units
-                # when either declared run is held, including conflicting data.
-                route_scope_run = None
-                if (
-                    managed.name == "gateway_route_rejections.jsonl"
-                    and isinstance(record, dict)
-                    and record.get("schema_version") == "runtime-route-rejection/1.0"
-                ):
-                    scope = record.get("scope")
-                    route_scope_run = scope.get("run_id") if isinstance(scope, dict) else None
+                route_scope_run = _route_run(managed, record)
                 held = (
                     (isinstance(run_id, str) and run_id in hold_runs)
                     or (isinstance(route_scope_run, str) and route_scope_run in hold_runs)
@@ -233,24 +244,9 @@ class RecordRetention:
                     continue
                 unit = units.get(key)
                 if unit is None:
-                    units[key] = _Unit(
-                        timestamp,
-                        {managed.name: [line_number]},
-                        {managed.name: [timestamp] if timestamp is not None else []},
-                        len(raw_line),
-                        held,
-                        timestamp is not None,
-                    )
-                else:
-                    unit.lines.setdefault(managed.name, []).append(line_number)
-                    if timestamp is not None:
-                        unit.times.setdefault(managed.name, []).append(timestamp)
-                    unit.size += len(raw_line)
-                    unit.held = unit.held or held
-                    unit.classified = unit.classified and timestamp is not None
-                    if timestamp is not None and (unit.newest is None or timestamp > unit.newest):
-                        unit.newest = timestamp
-                units[key].note(managed, record, run_id, route_scope_run)
+                    unit = units[key] = _Unit(None, {}, {}, 0, False, True)
+                unit.add_line(managed, line_number, timestamp, len(raw_line), held)
+                unit.note(managed, record, run_id, route_scope_run)
                 file_units.add(key)
             positions[managed.name] = (identity.st_size, (identity.st_dev, identity.st_ino))
         return unclassified, identity.st_size, file_units
@@ -334,15 +330,8 @@ class RecordRetention:
             except sqlite3.Error as error:
                 raise OSError("retention planning failed") from error
 
-    def _retention_plan(self, now, observations):
-        hold_runs, hold_requests, hold_state = load_holds(self.hold_path)
-        cutoff = now - self.max_age
-        units: dict[str, _Unit] = {}
-        scanned: dict[str, tuple[int, int, set[str]]] = {}
-        positions = {}
-        for managed in MANAGED_FILES:
-            scanned[managed.name] = self._scan_file(managed, hold_runs, hold_requests, units, positions, observations)
-
+    def _choose_removals(self, now, cutoff, units, total_bytes, observations):
+        """Select age removals first, then merge byte-limit candidates across journals."""
         # A sensor row may only name its run. Keep the run's sensor rows when
         # a linked request is held or still active, without asserting attribution.
         observation_runs = {
@@ -367,7 +356,6 @@ class RecordRetention:
             ):
                 removal[key] = "age"
 
-        total_bytes = sum(size for _unclassified, size, _keys in scanned.values())
         observation_age_bytes = observations.execute(
             "SELECT coalesce(sum(size), 0) FROM observations WHERE removal='age'"
         ).fetchone()[0]
@@ -410,63 +398,10 @@ class RecordRetention:
                     "UPDATE observations SET removal='size' WHERE line IN (SELECT line FROM size_removal)"
                 )
 
-        # A broken hold file must not lead to deleting what it meant to protect.
-        can_delete = self.enforce and hold_state["state"] != "error"
-        files: dict[str, Any] = {}
-        skipped, finished, appended_active_runs = set(), set(), set()
+        return removal, remaining
 
-        def select_unchanged(name, drop):
-            runs, requests, state = load_holds(self.hold_path)
-            if state["state"] == "error":
-                return set()
-            changed, active_runs = self._appended_requests(positions, finished)
-            skipped.update(changed)
-            appended_active_runs.update(active_runs)
-            if name == OBSERVATION_JOURNAL:
-                runs.update(appended_active_runs)
-                for request in requests:
-                    unit = units.get("request:" + request)
-                    if unit is not None:
-                        runs.update(unit.run_ids)
-                observations.execute("CREATE TEMP TABLE IF NOT EXISTS late_holds(kind TEXT, value TEXT, PRIMARY KEY(kind, value))")
-                observations.execute("DELETE FROM late_holds")
-                observations.executemany("INSERT INTO late_holds VALUES (?, ?)",
-                                         ((kind, value) for kind, values in (("run", runs), ("request", requests))
-                                          for value in values))
-                return (
-                    line for (line,) in observations.execute(
-                        "SELECT line FROM observations WHERE removal IS NOT NULL AND NOT EXISTS "
-                        "(SELECT 1 FROM late_holds WHERE (kind='run' AND value=run_id) "
-                        "OR (kind='request' AND value=request_id)) ORDER BY line"
-                    )
-                )
-            skipped.update(
-                key
-                for key in removal
-                if units[key].run_ids & runs or (key.startswith("request:") and key[8:] in requests)
-            )
-            protected = {line for key in skipped if key in units for line in units[key].lines.get(name, [])}
-            return drop - protected
-
-        plans = {}
-        for name, snapshot in scanned.items():
-            if name == OBSERVATION_JOURNAL:
-                unclassified, size, _ = snapshot
-                count, held, age, volume, first, last = observations.execute(
-                    "SELECT count(*), count(*) FILTER(WHERE held=1), count(*) FILTER(WHERE removal='age'), "
-                    "count(*) FILTER(WHERE removal='size'), min(stamp) FILTER(WHERE removal IS NOT NULL), "
-                    "max(stamp) FILTER(WHERE removal IS NOT NULL) FROM observations"
-                ).fetchone()
-                plans[name] = range(age + volume)
-                files[name] = {
-                    "bytes": size, "units": count, "held_units": held, "unclassified_lines": unclassified,
-                    "removable_by_age": age, "removable_by_size": volume, "removable_lines": age + volume,
-                    "removable_range": {"from": datetime.fromisoformat(first).isoformat(),
-                                        "to": datetime.fromisoformat(last).isoformat()} if first is not None else None,
-                    "removed_lines": 0, "durability": "not_applicable",
-                }
-            else:
-                plans[name], files[name] = self._file_removal_plan(name, snapshot, units, removal)
+    def _apply_removals(self, plans, files, can_delete, select_unchanged, finished):
+        """Keep journal write locks across selection, revalidation and rewrites."""
         with ExitStack() as locks:
             if can_delete and any(plans.values()):
                 for managed in MANAGED_FILES:
@@ -490,7 +425,85 @@ class RecordRetention:
                         entry["error"] = f"durability_uncertain:{error.cause_type}"
                     except OSError as error:
                         entry["error"] = type(error).__name__
-                files[name] = entry
+
+    @staticmethod
+    def _observation_removal_plan(snapshot, observations):
+        unclassified, size, _ = snapshot
+        count, held, age, volume, first, last = observations.execute(
+            "SELECT count(*), count(*) FILTER(WHERE held=1), count(*) FILTER(WHERE removal='age'), "
+            "count(*) FILTER(WHERE removal='size'), min(stamp) FILTER(WHERE removal IS NOT NULL), "
+            "max(stamp) FILTER(WHERE removal IS NOT NULL) FROM observations"
+        ).fetchone()
+        return range(age + volume), {
+            "bytes": size, "units": count, "held_units": held, "unclassified_lines": unclassified,
+            "removable_by_age": age, "removable_by_size": volume, "removable_lines": age + volume,
+            "removable_range": {"from": datetime.fromisoformat(first).isoformat(),
+                                "to": datetime.fromisoformat(last).isoformat()} if first is not None else None,
+            "removed_lines": 0, "durability": "not_applicable",
+        }
+
+    @staticmethod
+    def _revalidate_observations(observations, units, appended_active_runs, runs, requests):
+        """Protect observations linked to holds or requests added after the scan."""
+        runs.update(appended_active_runs)
+        for request in requests:
+            unit = units.get("request:" + request)
+            if unit is not None:
+                runs.update(unit.run_ids)
+        observations.execute("CREATE TEMP TABLE IF NOT EXISTS late_holds(kind TEXT, value TEXT, PRIMARY KEY(kind, value))")
+        observations.execute("DELETE FROM late_holds")
+        observations.executemany("INSERT INTO late_holds VALUES (?, ?)",
+                                 ((kind, value) for kind, values in (("run", runs), ("request", requests))
+                                  for value in values))
+        return (
+            line for (line,) in observations.execute(
+                "SELECT line FROM observations WHERE removal IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM late_holds WHERE (kind='run' AND value=run_id) "
+                "OR (kind='request' AND value=request_id)) ORDER BY line"
+            )
+        )
+
+    def _retention_plan(self, now, observations):
+        hold_runs, hold_requests, hold_state = load_holds(self.hold_path)
+        cutoff = now - self.max_age
+        units: dict[str, _Unit] = {}
+        scanned: dict[str, tuple[int, int, set[str]]] = {}
+        positions = {}
+        for managed in MANAGED_FILES:
+            scanned[managed.name] = self._scan_file(managed, hold_runs, hold_requests, units, positions, observations)
+
+        total_bytes = sum(size for _unclassified, size, _keys in scanned.values())
+        removal, remaining = self._choose_removals(now, cutoff, units, total_bytes, observations)
+
+        # A broken hold file must not lead to deleting what it meant to protect.
+        can_delete = self.enforce and hold_state["state"] != "error"
+        files: dict[str, Any] = {}
+        skipped, finished, appended_active_runs = set(), set(), set()
+
+        def select_unchanged(name, drop):
+            runs, requests, state = load_holds(self.hold_path)
+            if state["state"] == "error":
+                return set()
+            changed, active_runs = self._appended_requests(positions, finished)
+            skipped.update(changed)
+            appended_active_runs.update(active_runs)
+            if name == OBSERVATION_JOURNAL:
+                return self._revalidate_observations(observations, units, appended_active_runs, runs, requests)
+            skipped.update(
+                key
+                for key in removal
+                if units[key].run_ids & runs or (key.startswith("request:") and key[8:] in requests)
+            )
+            protected = {line for key in skipped if key in units for line in units[key].lines.get(name, [])}
+            return drop - protected
+
+        plans = {}
+        for name, snapshot in scanned.items():
+            if name == OBSERVATION_JOURNAL:
+                plans[name], files[name] = self._observation_removal_plan(snapshot, observations)
+            else:
+                plans[name], files[name] = self._file_removal_plan(name, snapshot, units, removal)
+        self._apply_removals(plans, files, can_delete, select_unchanged, finished)
         if self.enforce:
             # Enforced runs report actual remaining bytes, including blocked or
             # failed rewrites. Report-only runs retain their projected value.
@@ -587,9 +600,9 @@ class RecordRetention:
                 data_origin="gateway_local",
             )
         from serving_runtime.observation.event_key_index import EventKeyIndex
-        from serving_runtime.observation.window_reader import _discover_streams
+        from serving_runtime.observation.journal_segments import discover_journal_streams
 
-        for stream in _discover_streams(self.data_dir / OBSERVATION_JOURNAL):
+        for stream in discover_journal_streams(self.data_dir / OBSERVATION_JOURNAL):
             for member in stream:
                 EventKeyIndex(JsonlStore(member)).db.close()
         return summary, "gateway_local"

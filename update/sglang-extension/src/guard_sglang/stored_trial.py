@@ -34,9 +34,13 @@ def _write_record(path, value):
 
 def run_owned_normal_trial(store, plan_ref, side, *, journal_root, send, **inputs):
     """Reserve and dispatch one normal CREATE/GET pair. The caller owns the transport."""
+    plan, policy, env = prepared_scope(store, plan_ref, side, ("REQ-06",))
+    return _run_owned_normal_trial(plan, policy, env, side, journal_root=journal_root, send=send, **inputs)
+
+
+def _run_owned_normal_trial(plan, policy, env, side, *, journal_root, send, **inputs):
     if not callable(send):
         raise ValueError("SGLANG_STORED_TRIAL_TRANSPORT_REQUIRED")
-    plan, policy, env = prepared_scope(store, plan_ref, side, ("REQ-06",))
     prepared = prepare_owned_inputs(env=env, policy=policy, side=side, **inputs)
     scope = prepared["scope"]
     binding = {key: scope[key] for key in ("session", "target_sha256", "owner_principal_sha256")}

@@ -39,6 +39,17 @@ them; guard dispatches SUP-05 for that side in the same attempt, and the role na
 run first in the window on one GPU Pod per side (real engine boots; `supply_window.open_gpu`), with
 guard's announcement wait at the product maximum while a GPU check is in the window.
 
+Stock-only release pairs (`--pair 0.5.22,0.5.23 --engine sglang`, 2026-12-13 user instruction "vLLM에 한 조치를
+SGLang에도"): the engine name selects the provider whose release rows (`get_provider(engine).release_profile`)
+name the pair; a row carrying `stock_campaign` (SGLang) boots the row's stock launch only
+(`prepare_stock_side`, `stock.render_stock_side`): uid 2000, read-only `/models`, `/cache` with the row's cache
+directories, `/ready` probes, the row's request logging (OBS-09) and `--enable-response-store` (REQ-06)
+arguments and the enterprise-approved guard chat template (REQ-07·SUP-03, as on vLLM) on both versions, and
+no guard sensor, overlay, `--middleware`, startup trace, engine-callback session or supply window. The ENV
+and target name the engine (`sglang`), the lab Gateway runs the `sglang` backend; OBS-11 collection and the
+PLT-07 Cilium pin are the same as on vLLM. guard's executors read the release's declared engine-record
+absences themselves.
+
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
 
@@ -127,7 +138,8 @@ def sensor_overlay_conditions(states):
     """
     conditions = {}
     for side, state in states.items():
-        args = list(state["overlay"]["args"])
+        # A stock-only release (SGLang, 2026-12-13) carries no overlay: no arguments, no wrapper.
+        args = list((state["overlay"] or {}).get("args", []))
         wrapped = args[:2] == list(LIFECYCLE_MIDDLEWARE_ARGS)
         conditions[side] = {
             "version": state["release"]["version"], "args": args,
@@ -383,6 +395,51 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs, "overlay_hosts": hosts,
             "native_input": native, "requalify": requalify, "projection_window": projection_window}
+
+
+def stock_release_pair(stock, releases):
+    """{side: admission} of a pair whose exact release rows are stock-only (SGLang, 2026-12-13), else {}.
+
+    The admission (`stock_campaign` of the row, `stock.stock_admission`) is release data: the executors that
+    run their HTTP and Kubernetes procedure on the stock target and the engine records the release does not
+    provide. Both versions take the same path; a pair mixing a stock-only row and a sensor-carrying one is
+    refused before anything is prepared.
+    """
+    admissions = {side: stock.stock_admission(releases[side]) for side in SIDES}
+    present = [admission is not None for admission in admissions.values()]
+    if any(present) and not all(present):
+        raise ValueError("CAMPAIGN_ENGINE_PAIR_MIXED")
+    return admissions if all(present) else {}
+
+
+def prepare_stock_side(stock, root, side, release, model_root, *, collection_probe=False):
+    """The stock engine Pod of one version of a stock-only release row (SGLang 0.5.22·0.5.23, 2026-12-13).
+
+    No guard sensor is attached: no lifecycle, callback, profiler or native-input part, no sensor chain, no
+    `--middleware`, no startup trace and no engine-callback session, so the target carries no
+    `guard_sensor_overlay` (its schema has no empty overlay; absent means none) and no `guard_overlay_code`.
+    The launch is the row's stock launch plus the campaign's request logging (OBS-09) and stored Responses
+    (REQ-06) additions spelled by the same row, identical on both versions, and the enterprise-approved guard
+    chat template exactly as on vLLM (REQ-07·SUP-03: read-only file mount and `--chat-template <path>`; the
+    engine-neutral asset is written by `install_approved_template`). The PLT-09 lab receivers and the lab
+    Gateway share the namespace as on vLLM; the engine's PLT-09 sender files go into its own stock `/cache`
+    (`STOCK_RECORD_DIR`, written by `boot`) instead of an added mount.
+    """
+    folder = _owned_directory(root / side, 0o755)
+    run = root.name + "-" + side
+    metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
+                                                           collection_probe=collection_probe, approved_template=True,
+                                                           request_logging=True, responses_store=True)
+    if metadata.get("release_launch") is None:
+        raise ValueError("CAMPAIGN_STOCK_RELEASE_RENDER_REQUIRED")
+    install_approved_template(metadata["chat_template"])
+    record_dirs = record_transport_assets(stock, folder)
+    # The PLT-09 lab receivers and the lab Gateway share the namespace; the stock Pod checks leave them out.
+    metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
+    return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
+            "probe": probe, "cache": cache, "folder": folder, "overlay": None, "stock_only": True,
+            "record_dirs": record_dirs, "overlay_hosts": {}, "session": None, "chain": None, "callback": None,
+            "native_input": None, "requalify": False, "projection_window": None}
 
 
 def prepare_native_input(stock, folder, release):
@@ -823,8 +880,45 @@ def record_network_policies(stock, run):
     }
 
 
-def record_transport_declaration(stock, kubeconfig, run, uid):
-    """The target's `record_transport`: the collector as a bound sender and both segments."""
+# A stock-only release (SGLang, 2026-12-13) gets no guard mount, so the engine's PLT-09 sender files (the
+# lab CA and its client certificate, the same files the vLLM overlay mounts at RECORD_DIR) are written into
+# the engine's own stock `/cache` host directory before its boot (`stock_cache`).
+STOCK_RECORD_SUBDIRECTORY = "byul-record-transport"
+STOCK_RECORD_DIR = "/cache/" + STOCK_RECORD_SUBDIRECTORY
+
+
+def record_engine_dir(state):
+    """Where the engine container reads its PLT-09 sender files."""
+    return STOCK_RECORD_DIR if state.get("stock_only") else RECORD_DIR
+
+
+def stock_cache(state):
+    """The release row's cache directories and the engine's PLT-09 sender files in a stock-only `/cache`.
+
+    Each directory is the engine user's own (0700); the row lists them because the stock environment points
+    TMPDIR, HOME, XDG, Hugging Face, compiler and pycache caches there. Returns the sender folder.
+    """
+    cache = Path(state["cache"])
+    for name in state["metadata"]["cache_directories"]:
+        if not (cache / name).exists():  # `home` is already the engine user's (boot).
+            _owned_directory(cache / name, 0o700, engine=True)
+    sender = _owned_directory(cache / STOCK_RECORD_SUBDIRECTORY, 0o700, engine=True)
+    for path in sorted(Path(state["record_dirs"]["engine"]).iterdir()):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("CAMPAIGN_RECORD_SENDER_FILES_INVALID")
+        copy = sender / path.name
+        with copy.open("xb") as stream:
+            stream.write(path.read_bytes())
+        os.chown(copy, ENGINE_UID, 0)
+        copy.chmod(0o400 if path.name.endswith("-key.pem") else 0o444)
+    return sender
+
+
+def record_transport_declaration(stock, kubeconfig, run, uid, *, engine_dir=RECORD_DIR):
+    """The target's `record_transport`: the collector as a bound sender and both segments.
+
+    `engine_dir`: where the engine container reads its sender files (`record_engine_dir`).
+    """
     namespace = stock.owned_namespace(kubeconfig, run, uid)
     pods = {role: stock.read(kubeconfig, "-n", run, "get", "pod", label) for role, label in RECORD_ROLES.items()}
     bindings = {role: stock.inputs._binding(pod, namespace, role) for role, pod in pods.items()}
@@ -837,7 +931,7 @@ def record_transport_declaration(stock, kubeconfig, run, uid):
 
     # Names follow the confirmed enterprise segments (PLT-09 record_transport_segments).
     return {"pods": {"collector": bindings["collector"]},
-            "segments": [segment("engine-collector", "engine", "collector", RECORD_DIR),
+            "segments": [segment("engine-collector", "engine", "collector", engine_dir),
                          segment("collector-sink", "collector", "sink", RECORD_DIR)]}
 
 
@@ -955,9 +1049,31 @@ def _json_text(value):
     return json.dumps(value, indent=2) + "\n"
 
 
-def gateway_documents(stock, run, image, engine_ip, served_model, engine_version, tokens):
-    """ConfigMap, Gateway Pod (gateway + relay) and external probe Pod for one version."""
+# The runtime Gateway backend of a vLLM version (runtime-backend/1.0 `kind`, health and version routes).
+VLLM_GATEWAY_BACKEND = {"kind": "vllm", "health_path": "/health", "version_path": "/version"}
+
+
+def gateway_backend(state):
+    """The runtime Gateway backend kind and routes of one version.
+
+    vLLM keeps the values above. A stock-only release row (SGLang, 2026-12-13) gives its engine name as the
+    backend kind (the runtime's `vllm`/`sglang` identifiers are the engine identity contract's names), its
+    readiness route as the health route and no version route (`version_path` null: SGLang has no `/version`;
+    runtime/deploy/gpu-lab-sglang/backend-config.patch.yaml).
+    """
+    launch = state["metadata"].get("release_launch")
+    if launch is None:
+        return dict(VLLM_GATEWAY_BACKEND)
+    return {"kind": state["release"]["engine"], "health_path": launch["readiness_path"], "version_path": None}
+
+
+def gateway_documents(stock, run, image, engine_ip, served_model, engine_version, tokens, backend=None):
+    """ConfigMap, Gateway Pod (gateway + relay) and external probe Pod for one version.
+
+    `backend` (`gateway_backend`): the backend kind and routes; None is the vLLM backend.
+    """
     import hashlib
+    backend = dict(VLLM_GATEWAY_BACKEND) if backend is None else backend
     labels = {"guard.run": run, stock.LABEL: run}
     target_id = "campaign-" + run
     validity = {"valid_from": "2026-01-01T00:00:00+00:00", "valid_until": "2027-12-31T23:59:59+00:00"}
@@ -971,7 +1087,7 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
         "approval_ref": "CAMPAIGN-LAB-EXAMPLE", "approved_at": "2026-12-01T00:00:00+00:00",
         "valid_until": validity["valid_until"]}]})
     target = _json_text({"schema_version": "runtime-target/1.0", "target_id": target_id, "target_ref": "CAMPAIGN-" + run,
-                         "engine": {"kind": "vllm", "version": engine_version}, "model": {"id": served_model},
+                         "engine": {"kind": backend["kind"], "version": engine_version}, "model": {"id": served_model},
                          "baseline_ref": None})
     bundle = _json_text({"schema_version": "byul-policy-bundle/0.1", "bundle_id": "bundle-" + target_id,
         "created_at": "2026-12-01T00:00:00+00:00",
@@ -986,9 +1102,11 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
             {"role": "target", "path": "target.json", "schema_version": "runtime-target/1.0",
              "sha256": sha(target), "bytes": len(target.encode())}]})
     engine = f"http://{engine_ip}:8000"
-    backend = _json_text({"schema_version": "runtime-backend/1.0", "kind": "vllm", "base_url": engine,
-                          "model_map": {served_model: served_model}, "health_path": "/health",
-                          "models_path": "/v1/models", "version_path": "/version", "metrics_url": engine + "/metrics",
+    kind = backend["kind"]
+    backend = _json_text({"schema_version": "runtime-backend/1.0", "kind": kind, "base_url": engine,
+                          "model_map": {served_model: served_model}, "health_path": backend["health_path"],
+                          "models_path": "/v1/models", "version_path": backend["version_path"],
+                          "metrics_url": engine + "/metrics",
                           "timeouts": {"relay_timeout_s": 60, "status_timeout_s": 5, "stream_idle_timeout_s": 30,
                                        "request_deadline_s": 120}})
     auth = _json_text({"schema_version": "runtime-auth/1.0", "auth_ref": "CAMPAIGN-AUTH-EXAMPLE",
@@ -1010,7 +1128,7 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
                                             "seccompProfile": {"type": "RuntimeDefault"}},
                         "containers": [
                             {"name": "gateway", "image": image, "imagePullPolicy": "Never",
-                             "args": ["mvp", "--backend", "vllm", "--backend-config", "/etc/serving/backend/backend.json",
+                             "args": ["mvp", "--backend", kind, "--backend-config", "/etc/serving/backend/backend.json",
                                       "--policy-bundle", "/etc/serving/bundle", "--auth-config", "/etc/serving/auth/auth.json",
                                       "--gateway-port", str(GATEWAY_LOOPBACK_PORT), "--data-dir", "/srv/serving/runtime/data",
                                       "--environment", "byul-update-campaign", "--run-id", run],
@@ -1111,9 +1229,12 @@ def start_gateway(stock, kubeconfig, state):
     if len(engines) != 1 or not engines[0]["status"].get("podIP"):
         raise ValueError("CAMPAIGN_GATEWAY_ENGINE_UNAVAILABLE")
     argv = state["metadata"]["launch"]["argv"]
-    served = argv[argv.index("--served-model-name") + 1]
+    # The served-name option in the release row's spelling (a stock-only row), else the vLLM one.
+    names = (state["metadata"].get("release_launch") or {}).get("argument_names") or {}
+    served = argv[argv.index(names.get("served_model_name", "--served-model-name")) + 1]
     for document in gateway_documents(stock, run, GATEWAY_IMAGE, engines[0]["status"]["podIP"], served,
-                                      state["metadata"]["engine_version"], state["gateway_tokens"]):
+                                      state["metadata"]["engine_version"], state["gateway_tokens"],
+                                      backend=gateway_backend(state)):
         stock.create(kubeconfig, document)
     for label in GATEWAY_ROLES.values():
         stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{label}", "--timeout=90s", timeout=95)
@@ -1126,6 +1247,8 @@ def boot(stock, kubeconfig, state, namespaces):
     os.chown(cache, ENGINE_UID, 0)
     (cache / "home").mkdir(mode=0o700)
     os.chown(cache / "home", ENGINE_UID, 0)
+    if state.get("stock_only"):
+        stock_cache(state)
     if state.get("startup_trace") is not None:
         install_startup_trace(cache, state["startup_trace"])
     namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
@@ -1216,13 +1339,16 @@ def target_additions(stock, kubeconfig, state, side, result):
 
     def augment(target, env):
         target = cilium(target, env)
-        try:
-            target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            result.setdefault("overlay_code_errors", {})[side] = stock.diagnostic(error)
+        # A stock-only release puts no guard file on the engine's code paths: nothing to declare (the schema
+        # has no empty declaration; absent means none).
+        if not state.get("stock_only"):
+            try:
+                target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                result.setdefault("overlay_code_errors", {})[side] = stock.diagnostic(error)
         try:
             target = {**target, "record_transport": record_transport_declaration(
-                stock, kubeconfig, state["run"], state["uid"])}
+                stock, kubeconfig, state["run"], state["uid"], engine_dir=record_engine_dir(state))}
         except (KeyError, OSError, TypeError, ValueError) as error:
             result.setdefault("plt09_transport_errors", {})[side] = stock.diagnostic(error)
         try:
@@ -1248,8 +1374,13 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     for name, spec in gateway_network_policies(stock, state["run"]).items():
         stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "startup-prefix-status.json", {"error": prefix_error})
-    stock.save(output, "image-sources-status.json",
-               {"error": image_sources(stock, kubeconfig, captured["target"], output)})
+    if state.get("stock_only"):
+        # IMAGE_SOURCE_PATHS are vLLM package files; no source path list is reviewed for this engine yet.
+        stock.save(output, "image-sources-status.json",
+                   {"error": None, "skipped": "CAMPAIGN_IMAGE_SOURCE_PATHS_NOT_FOR_THIS_ENGINE"})
+    else:
+        stock.save(output, "image-sources-status.json",
+                   {"error": image_sources(stock, kubeconfig, captured["target"], output)})
     state.update(captured=captured, identities=identities)
     return captured
 
@@ -1268,13 +1399,19 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     # Every shared-session member gets the version's lifecycle prepared (2026-12-03 D1). On the stock
     # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay and LIF-07 and LIF-14
     # by the stock overlay admission (2026-12-04, kubernetes_lab_targets); the member order stays unchanged.
+    # A stock-only release (SGLang, 2026-12-13) has no lifecycle or callback session: its executor sections get
+    # the target only, and the executors read the release's declared engine-record absence themselves.
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
-                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
-    # One callback session per version; the candidate manifests appear with its target.
+                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER
+                 if cid in selected and states[side].get("lifecycle_prepared") is not None]
+    # One callback session per version; the candidate manifests appear with its target. A check on its
+    # declared engine-record absence entry (both releases declare no callback records, 2026-12-13) binds none.
+    absence_entries = campaign.absence_entry_checks(config)
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),
                                             "max_duration_seconds": 300}}, cid)
-                  for side in SIDES for cid in CALLBACK_CHECKS if cid in selected]
+                  for side in SIDES for cid in CALLBACK_CHECKS
+                  if cid in selected and cid not in absence_entries and states[side].get("callback_prepared") is not None]
     merged = campaign.merge_fragments(config, pack, fragments)
     # REQ-07 runs its fixed-template challenge on the approved-template launch (2026-12-01).
     req07 = config.get("check_config", {}).get("REQ-07")
@@ -1283,8 +1420,9 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
         if not req07:
             del config["check_config"]["REQ-07"]
     # The boundary search for an enterprise input budget (VE-NURI 1792, 2026-12-03) adds up
-    # tokenize counts past the default 16384; one shared ceiling keeps both versions alike.
-    if "REQ-07" in selected:
+    # tokenize counts past the default 16384; one shared ceiling keeps both versions alike. Written only when
+    # its executor is selected (an entry without its executor would reject the whole configuration).
+    if "REQ-07" in selected and pack.checks["REQ-07"].executor in config["executors"]:
         config.setdefault("check_config", {}).setdefault("REQ-07", {})["max_total_probe_tokens"] = REQ07_PROBE_TOKEN_BUDGET
     # REQ-13 Gateway leg (2026-12-02): each version's target already carries the lab Gateway
     # route declaration, so it is also the route target; the caller is the general principal.
@@ -1428,24 +1566,45 @@ def execute(args):
         policy = campaign_policy(pack, checks, deadline)
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
         pair = getattr(args, "pair", None)
-        # Without a pair the call is exactly the MVP one (the existing stand-ins take only the reference).
-        approved, releases = (stock.preflight(args.reference) if pair is None
-                              else stock.preflight(args.reference, pair=pair))
+        engine = getattr(args, "engine", None)
+        if engine is None:
+            # Without a pair the call is exactly the MVP one (the existing stand-ins take only the reference).
+            approved, releases = (stock.preflight(args.reference) if pair is None
+                                  else stock.preflight(args.reference, pair=pair))
+        else:
+            # An engine-named pair (SGLang 0.5.22,0.5.23, 2026-12-13): that engine provider's release rows.
+            approved, releases = stock.preflight(args.reference, pair=pair, engine=engine)
         # A non-MVP pair (2026-12-06 user decision) is recorded as such; the MVP table stays the official pair.
         result["pair"] = {"baseline": releases["baseline"]["version"], "candidate": releases["candidate"]["version"],
                           "mvp_pair": pair is None}
+        # A stock-only release pair (SGLang): no guard sensor, startup trace, callback session or supply window.
+        admissions = stock_release_pair(stock, releases) if engine is not None else {}
+        stock_only = bool(admissions)
+        if engine is not None:
+            result["engine"] = engine
+        if stock_only:
+            result["stock_admission"] = {side: {"executors": list(row["executors"]),
+                                                "engine_record_absence": {name: item.get("cause") for name, item
+                                                                          in row["engine_records"].items()}}
+                                         for side, row in admissions.items()}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
         remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
         result["phase"] = "host"
         # A removed stale engine may still hold the GPU for a moment: the same bounded wait as a teardown.
         context, devices = release_gpu(stock, kubeconfig, releases)
-        result["phase"] = "prepare-sensors"
-        states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
-                                     collection_probe="OBS-11" in checks) for side in SIDES}
+        if stock_only:
+            result["phase"] = "prepare-stock"
+            states = {side: prepare_stock_side(stock, root, side, releases[side], args.model_root,
+                                               collection_probe="OBS-11" in checks) for side in SIDES}
+        else:
+            result["phase"] = "prepare-sensors"
+            states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
+                                         collection_probe="OBS-11" in checks) for side in SIDES}
         result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
-        stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
-        if set(STARTUP_TRACE_CHECKS) & set(checks):
+        if not stock_only:
+            stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
+        if not stock_only and set(STARTUP_TRACE_CHECKS) & set(checks):
             # One trace session per version, bound to the confirmed policy (SUP-05·09·11 approval).
             for side, state in states.items():
                 try:
@@ -1460,10 +1619,12 @@ def execute(args):
         os.environ.update({ROLE_KEY_ENV[name]: token for name, token in tokens.items()})
         for state in states.values():
             state["gateway_tokens"] = tokens
-        cases = callback_cases(root / "callback-cases")
+        # No callback session on a stock-only release: no REQ-17·18 case manifests either.
+        cases = None if stock_only else callback_cases(root / "callback-cases")
         # SUP-03 role copies of the non-weight model files are made before any main engine boots, so no
         # copy read happens while an engine supply record is open (2026-12-04 decision, before-main phase).
-        before_checks = [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
+        # A stock-only release runs no supply window (its checks keep their main-pass entries).
+        before_checks = [] if stock_only else [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
         copies = supply_window.prepare_copies(root, args.model_root, before_checks) if before_checks else {}
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
@@ -1476,8 +1637,9 @@ def execute(args):
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
         envs = [observed["environment"], declared]
-        callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
-                           baseline["callback_manifests"])
+        if not stock_only:
+            callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
+                               baseline["callback_manifests"])
         # OBS-11: one collection session per version, declared now and exercised on that version's probe.
         obs11 = {side: secrets.token_hex(16) for side in SIDES} if "OBS-11" in checks else {}
         if obs11:
@@ -1486,7 +1648,7 @@ def execute(args):
         result["phase"] = "campaign-config"
         # Supply window (2026-12-04 decision): the role producer exists before guard starts so the
         # recipe binds it; the role files are only named here and published inside the window.
-        window_checks = [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
+        window_checks = [] if stock_only else [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
         window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks,
                                         policy_values=policy.values)
                   if window_checks else None)
@@ -1581,8 +1743,9 @@ def execute(args):
 
         def publish_candidate(captured):
             # Callback manifests name the published target, so they go first; the target last.
-            callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
-                               candidate["callback_manifests"], write=publish)
+            if not stock_only:
+                callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
+                                   candidate["callback_manifests"], write=publish)
             publish(candidate_target, captured["target"])
 
         after_checks = [cid for cid in window_checks if cid not in supply_window.BEFORE_MAIN_CHECKS]
@@ -2575,8 +2738,14 @@ if __name__ == "__main__":
     mode.add_argument("--requalify", action="store_true")
     # Campaign only: a non-MVP comparison pair of catalog releases, "BASELINE,CANDIDATE" (2026-12-06).
     parser.add_argument("--pair", type=lambda value: tuple(value.split(",")))
+    # Campaign pair only: the engine whose provider release rows name the pair (2026-12-13, e.g. sglang).
+    # Omitted, the pair is read from the vLLM rows exactly as before.
+    parser.add_argument("--engine")
     arguments = parser.parse_args()
     if arguments.pair is not None and (arguments.preboot or arguments.requalify):
         parser.error("--pair is for the campaign only")
+    if arguments.engine is not None and (arguments.pair is None
+                                         or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", arguments.engine)):
+        parser.error("--engine names the engine of a campaign --pair")
     step = preboot if arguments.preboot else requalify if arguments.requalify else execute
     sys.exit(0 if step(arguments) else 1)

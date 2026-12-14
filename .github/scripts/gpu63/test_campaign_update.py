@@ -565,8 +565,9 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     checks = campaign.single_gpu_checks(pack)
     policy = front.campaign_policy(pack, checks, datetime.now(timezone.utc) + timedelta(hours=3))
     assert policy.status == PolicyStatus.CONFIRMED and policy.data_origin == DataOrigin.DECLARED
-    # The last amendment (2026-12-11: VE-NURI also approves the 0.32.0·0.33.0 release images) confirms the chain.
-    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-11")
+    # The last amendment (2026-12-13: VE-NURI also approves the SGLang 0.5.22·0.5.23 release images and launch)
+    # confirms the chain.
+    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-13")
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
 
 

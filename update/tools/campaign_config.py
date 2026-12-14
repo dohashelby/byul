@@ -33,7 +33,7 @@ from pathlib import Path
 import secrets
 import tomllib
 
-from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
+from guard.configuration import (REVIEW_ALL_SELECTED, REVIEWED_ABSENCE_CASES, REVIEWED_NORMAL_CASES, REVIEWED_NORMAL_OPTION,
                                  RETRY_NONOCCURRENCE_OPTION, SHARED_LIFECYCLE_OPTION, SHARED_LIFECYCLE_SESSION_ORDER,
                                  SUPPLY_WINDOW_BEFORE_MAIN_CHECKS, SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS, SUPPLY_WINDOW_MODE,
                                  SUPPLY_WINDOW_OPTION, SUPPLY_WINDOW_PHASED_MODE, SUPPLY_WINDOW_SUPPORTED_CHECKS,
@@ -164,7 +164,11 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json",
                         # Same pack (2026-12-11 user decision): VE-NURI also approves the pinned 0.32.0 and 0.33.0
                         # release images (SUP-04) for the non-MVP pair run; the MVP pair images stay approved.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json",
+                        # Same pack (2026-12-13 user decision "개정해"): VE-NURI also approves the pinned SGLang
+                        # 0.5.22 and 0.5.23 release images and the SGLang release launch command (SUP-04) for the
+                        # SGLang pair run; every vLLM image and the vLLM launch stay approved.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
@@ -315,6 +319,36 @@ def input_matrix_dispatch(environments, checks, sides=None):
     return {"matrix": cause is None, "cause": cause, "checks": rows}
 
 
+# REQ-17·18 declared engine-record absence dispatch (2026-12-13 one-boot campaign instruction, NOT_RUN and
+# ABORTED 0 on SGLang 0.5.22→0.5.23). A release whose engine provider declares the check's engine callback
+# records absent (`EngineProvider.engine_record_absence(version, "engine_sensor")`, adapter data) has no
+# callback session, so the callback path of REQ-17/18 could only stop for its missing `prepared`/`manifest`.
+# The campaign writes the check's reviewed HTTP-only entry (`configuration.REVIEWED_ABSENCE_CASES`) only
+# when BOTH sides' providers declare it: the bounded engine_sensor scope requires the entry on both sides,
+# and a release that declares nothing (every vLLM release) keeps its callback path and inputs unchanged.
+def engine_record_absence_dispatch(environments, checks):
+    """`{CID: {"entry": bool, "sides": {SIDE: declared cause or None}}}` over the selected REQ-17/18."""
+    from guard.executors.engine_record_absence import declared
+    selected = set(checks)
+    rows = {}
+    for cid, (executor, _) in sorted(REVIEWED_ABSENCE_CASES.items()):
+        if cid not in selected:
+            continue
+        causes = {}
+        for side, environment in zip(SIDES, environments, strict=True):
+            absence = declared(environment, cid, executor)
+            causes[side] = absence["cause"] if absence is not None else None
+        rows[cid] = {"entry": all(cause is not None for cause in causes.values()), "sides": causes}
+    return rows
+
+
+def absence_entry_checks(config):
+    """Checks whose campaign entry is the declared engine-record absence path (they bind no callback session)."""
+    overlays = config.get("check_config") or {}
+    return frozenset(cid for cid, (_, option) in REVIEWED_ABSENCE_CASES.items()
+                     if type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
+
+
 def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign",
           supply_window=None):
     """guard.toml content (dict) for one all-selected campaign over `checks`.
@@ -349,8 +383,12 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                    "kubernetes_candidate_binding": binding, "allowed_checks": checks,
                    # The one-boot handoff removes the baseline Pod and loads the candidate model.
                    "transition_timeout": MAX_TRANSITION_SECONDS},
+        # A reviewed entry is written only for a check whose executor is selected as `kubernetes`:
+        # an entry without its executor would reject the whole campaign configuration
+        # (`bounded_metadata_scopes`) instead of leaving that one check NOT_RUN with its cause.
         "check_config": {cid: settings for cid in checks
                          if cid in REVIEWED_NORMAL_CASES and cid not in window_checks
+                         and pack.checks[cid].executor in executors
                          and (settings := reviewed_check_settings(cid))}
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
@@ -359,6 +397,10 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
         # Both sides' images are registered and both declare the capture: the original matrix path.
         for cid in INPUT_MATRIX_CHECKS:
             config["check_config"].pop(cid, None)
+    for cid, row in engine_record_absence_dispatch(environments, checks).items():
+        # Both sides declare the engine records absent: the reviewed HTTP-only entry, no callback session.
+        if row["entry"] and REVIEWED_ABSENCE_CASES[cid][0] in executors:
+            config["check_config"][cid] = reviewed_check_settings(cid)
     if window_checks:
         config["update"][SUPPLY_WINDOW_OPTION] = {
             # A before-main check (SUP-03, SUP-04) needs the phased window (2026-12-04).
@@ -394,17 +436,23 @@ def _engine_path(check_id, settings):
     return option is not None and type(settings) is dict and settings.get(option) is True
 
 
-def _executor_files(check, settings):
-    """Executor setting fields (other than `target`) whose file hashes the run binding reads."""
+def _executor_files(check, settings, *, record_absence=False):
+    """Executor setting fields (other than `target`) whose file hashes the run binding reads.
+
+    `record_absence`: the side's release declares the engine records this check's executor reads
+    absent and the side names no `prepared` (`declared_record_absence`, 2026-12-13): no lifecycle
+    prepared manifest exists, so none is asked for.
+    """
     from guard.configuration import REVIEWED_PREPARED_CASES
     from guard.core.reviewed_normal_dispatch import uses_reviewed_entry
     from guard.executors import run_binding
     fields = set()
     if _engine_path(check.id, settings):
-        return [("prepared",)]  # Own lifecycle session; no record, producer or scope file.
-    if check.id in REVIEWED_PREPARED_CASES:
+        # Own lifecycle session; no record, producer or scope file.
+        return [] if record_absence else [("prepared",)]
+    if check.id in REVIEWED_PREPARED_CASES and not record_absence:
         fields.add(("prepared",))
-    if check.id in SHARED_LIFECYCLE_SESSION_ORDER:
+    if check.id in SHARED_LIFECYCLE_SESSION_ORDER and not record_absence:
         fields.add(("prepared",))  # The per-version shared lifecycle session (decision A).
     if not uses_reviewed_entry(check.id, settings):
         # A reviewed normal entry binds only its owned target; other files apply to the ordinary path.
@@ -413,22 +461,26 @@ def _executor_files(check, settings):
                 path, _ = run_binding._source(check.id, key)
             except run_binding.RunBindingUnavailable:
                 continue  # Computed from the ENV or the run, not from a configured file.
-            if path != ("target",):
+            if path != ("target",) and not (record_absence and path == ("prepared",)):
                 fields.add(path)
     return sorted(fields)
 
 
-def operator_declarations(pack, config):
+def operator_declarations(pack, config, environments=None):
     """Per selected check, what the operator must still declare per side.
 
     - `missing`: `[run_binding.<CHECK>]` keys (`run_binding.config_keys`)
     - `executor_files_missing`: executor setting fields the run binding hashes
       (for example `prepared`, `manifest`, `normal.target`)
 
+    `environments` (baseline, candidate ENV): with them a side whose release declares the engine
+    records absent for the check's executor is not asked for the absent prepared input.
     Only existing definitions are read; nothing is filled.
     """
     from guard.configuration import for_check, for_side
     from guard.executors import run_binding
+    from guard.executors.declared_record_absence import declared_branch
+    by_side = dict(zip(SIDES, environments, strict=True)) if environments is not None else {}
     out = {}
     for cid in config["update"]["allowed_checks"]:
         check = pack.checks[cid]
@@ -443,7 +495,9 @@ def operator_declarations(pack, config):
             absent = sorted(required - set(declared if type(declared) is dict else ()))
             if absent:
                 missing[side] = absent
-            fields = _executor_files(check, settings if type(settings) is dict else {})
+            record_absence = (side in by_side and check.executor is not None
+                              and declared_branch(by_side[side], check.executor, cid, settings) is not None)
+            fields = _executor_files(check, settings if type(settings) is dict else {}, record_absence=record_absence)
             files_required.update(".".join(path) for path in fields)
             lacking = []
             for path in fields:
@@ -727,10 +781,11 @@ def main(argv=None):
     scenarios = declare_scenarios(config, pack, environments, args.declare_scenarios) if args.declare_scenarios else {}
     write(config, args.out)
     excluded = sorted({check.id for check in pack.active_checks()} - set(checks))
-    declarations = operator_declarations(pack, config)
+    declarations = operator_declarations(pack, config, environments)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
                       "not_selected": excluded, "fragments": merged, "declared_scenarios": scenarios,
                       "input_matrix_dispatch": input_matrix_dispatch(environments, checks, sides),
+                      "engine_record_absence_dispatch": engine_record_absence_dispatch(environments, checks),
                       "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
                       "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
                                                  if row["executor_files_missing"]}},

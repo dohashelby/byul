@@ -5,8 +5,9 @@ import inspect
 from pathlib import Path
 import re
 
-from guard.configuration import (REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES, REVIEWED_PREPARED_CASES,
-                                 REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES, SHARED_LIFECYCLE_OPTION,
+from guard.configuration import (REVIEWED_ABSENCE_CASES, REVIEWED_NORMAL_CASES, REVIEWED_OPTIONAL_FILES,
+                                 REVIEWED_PREPARED_CASES, REVIEWED_RECORD_CASES, REVIEWED_RECORD_FILES,
+                                 SHARED_LIFECYCLE_OPTION,
                                  SHARED_LIFECYCLE_SESSION_ORDER, reviewed_check_settings, reviewed_optional_setting)
 from guard.models import canonical_json, sha256_hex, utcnow
 
@@ -33,6 +34,9 @@ _TYPES = {
     "REQ-09": ("kubernetes_normal_token_input", "KubernetesNormalTokenInputExecutor"),
     "REQ-10": ("kubernetes_sampling", "KubernetesSamplingExecutor"),
     "REQ-11": ("kubernetes_request_binding", "KubernetesRequestBindingExecutor"),
+    # Declared engine-record absence entries (2026-12-13): eligible only where their option is set.
+    "REQ-17": ("kubernetes_normal_prefix_timing", "KubernetesNormalPrefixTimingExecutor"),
+    "REQ-18": ("kubernetes_normal_standalone_limits", "KubernetesNormalStandaloneLimitsExecutor"),
     "REQ-19": ("kubernetes_normal_kernel_shape", "KubernetesNormalKernelShapeExecutor"),
     "REQ-20": ("kubernetes_normal_graph_capture", "KubernetesNormalGraphCaptureExecutor"),
     "SUP-03": ("kubernetes_template_supply", "KubernetesTemplateSupplyExecutor"),
@@ -59,11 +63,13 @@ def uses_reviewed_entry(check_id, settings):
                for key, value in reviewed_check_settings(check_id).items())
 
 
-def eligible(check, settings, executor):
+def eligible(check, settings, executor, *, record_absence=False):
+    """`record_absence`: the side's release declares the engine records absent and the side names no
+    prepared input (`executors.declared_record_absence`); a prepared case then has only its target."""
     if check.id not in _TYPES or type(settings) is not dict:
         return False
     name = REVIEWED_PREPARED_CASES.get(check.id)
-    fields = {"target", "prepared"} if name is not None else {"target"}
+    fields = {"target", "prepared"} if name is not None and record_absence is not True else {"target"}
     if check.id in REVIEWED_RECORD_FILES:
         fields.add(REVIEWED_RECORD_FILES[check.id])
     # An optional input file is checked like a required one when present (non-empty path).
@@ -71,7 +77,8 @@ def eligible(check, settings, executor):
     if optional_file is not None and optional_file in settings:
         fields.add(optional_file)
     if name is None:
-        name, _ = REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_RECORD_CASES[check.id]
+        name, _ = (REVIEWED_NORMAL_CASES.get(check.id) or REVIEWED_ABSENCE_CASES.get(check.id)
+                   or REVIEWED_RECORD_CASES[check.id])
     module, typename = _TYPES[check.id]
     cls = type(executor)
     expected = reviewed_check_settings(check.id)
@@ -86,11 +93,17 @@ def eligible(check, settings, executor):
             and cls.__module__ == "guard.executors." + module and cls.__qualname__ == typename)
 
 
-def required_input_gap(check, env, values, executor, target_sha256, *, prepared_sha256=None):
-    """Validate required declarations using the existing read-only preparation."""
+def required_input_gap(check, env, values, executor, target_sha256, *, prepared_sha256=None, record_absence=False):
+    """Validate required declarations using the existing read-only preparation.
+
+    `record_absence`: a declared engine-record absence (see `eligible`); no prepared recording exists to
+    pin or read, so only the target pin is a required input.
+    """
     if check.id == "LIF-10":
         if values.get("termination_target_sha256") != target_sha256:
             return "TERMINATION_TARGET_CHANGED"
+        if record_absence is True:
+            return None if prepared_sha256 is None else "TERMINATION_PREPARED_UNEXPECTED"
         if type(prepared_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", prepared_sha256):
             return "TERMINATION_PREPARED_UNAVAILABLE"
         try:

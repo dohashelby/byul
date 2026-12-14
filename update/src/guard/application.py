@@ -24,6 +24,7 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_ST
                                  NORMAL_COMPILE_CACHE_SCOPE_ERROR, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
                                  NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
+                                 NORMAL_PREFIX_TIMING_SCOPE_ERROR, NORMAL_STANDALONE_LIMITS_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_SCOPE_ERROR, NORMAL_SERVING_READINESS_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_STARTUP_LOAD_SCOPE_ERROR,
@@ -37,6 +38,7 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_SCOPE_ERROR, COLLECTION_ST
                                  normal_file_reads_requested,
                                  normal_graph_capture_requested,
                                  normal_kernel_shape_requested,
+                                 normal_prefix_timing_requested, normal_standalone_limits_requested,
                                  normal_request_latency_requested,
                                  normal_safetensors_reader_requested,
                                  normal_serving_readiness_requested,
@@ -225,6 +227,8 @@ def _validate_requested_normal_scopes(cfg, pack, allowed_checks):
             or normal_file_reads_requested(cfg)
             or normal_graph_capture_requested(cfg)
             or normal_kernel_shape_requested(cfg)
+            or normal_prefix_timing_requested(cfg)
+            or normal_standalone_limits_requested(cfg)
             or normal_request_latency_requested(cfg)
             or normal_safetensors_reader_requested(cfg)
             or normal_serving_readiness_requested(cfg)
@@ -290,7 +294,13 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 from guard.executors.kubernetes_gateway_observation import snapshot_owner
                 snapshot_owner(target, binding)
             if scoped_check == "LIF-01":
-                from guard.executors.kubernetes_normal_startup_load import normal_startup_load_transport
+                from guard.executors.kubernetes_normal_startup_load import (normal_startup_load_transport,
+                                                                            startup_source_absence)
+                from guard.executors.supply_source_absence import boot_transport
+                # A release that declares no startup source contract keeps only the owned boot reads.
+                if startup_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("startup_load_source", env) is None:
                     raise ValueError("LIF01_BOOT_SOURCE_UNQUALIFIED")
                 normal_startup_load_transport(target, env, duration=1)
@@ -312,27 +322,55 @@ def _scoped_target_sha256(content, env, *, gateway_snapshot=False, scoped_check=
                 model_window, _, _ = normal_input_transports(target, env, duration=1)
                 if max(LENGTHS) + 1 > model_window:
                     raise ValueError("REQ19_NORMAL_SHAPE_TARGET_UNVERIFIED")
+            elif scoped_check in {"REQ-17", "REQ-18"}:
+                # Declared engine-record absence entries (2026-12-13): only where the provider declares it.
+                from guard.executors import engine_record_absence
+                from guard.executors.kubernetes_normal_prefix_timing import MAX_TOKENS, PREFIX_LENGTH
+                from guard.executors.kubernetes_normal_standalone_limits import LIMITS, PROMPT_LENGTH
+                from guard.executors.kubernetes_normal_token_input import normal_input_transports
+                if engine_record_absence.declared(env, scoped_check) is None:
+                    raise ValueError("ENGINE_RECORD_ABSENCE_UNDECLARED")
+                model_window, _, _ = normal_input_transports(target, env, duration=1)
+                needed = (PREFIX_LENGTH + MAX_TOKENS if scoped_check == "REQ-17"
+                          else PROMPT_LENGTH + max(limit for _, limit in LIMITS))
+                if needed > model_window:
+                    raise ValueError("ENGINE_RECORD_ABSENCE_WINDOW_UNAVAILABLE")
             elif scoped_check == "REQ-20":
-                from guard.executors.kubernetes_normal_graph_capture import normal_graph_capture_transport
-                if get_provider(env.engine.name).evidence_contract("graph_capture_source", env) is None:
-                    raise ValueError("REQ20_CAPTURE_SOURCE_UNQUALIFIED")
-                normal_graph_capture_transport(target, env, duration=1)
+                from guard.executors.kubernetes_normal_graph_capture import (
+                    absence_transports, declared_source_absence, normal_graph_capture_transport)
+                if declared_source_absence(env) is not None:
+                    # No reviewed source contract and a declared absence (2026-12-13): boot prefix and API only.
+                    absence_transports(target, env, duration=1)
+                else:
+                    if get_provider(env.engine.name).evidence_contract("graph_capture_source", env) is None:
+                        raise ValueError("REQ20_CAPTURE_SOURCE_UNQUALIFIED")
+                    normal_graph_capture_transport(target, env, duration=1)
             elif scoped_check == "SUP-07":
-                from guard.executors.kubernetes_normal_compile_cache import normal_compile_cache_transport
+                from guard.executors.kubernetes_normal_compile_cache import (compile_source_absence,
+                                                                             normal_compile_cache_transport)
+                from guard.executors.supply_source_absence import boot_transport
+                if compile_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("compile_cache_source", env) is None:
                     raise ValueError("SUP07_COMPILE_CACHE_SOURCE_UNQUALIFIED")
                 normal_compile_cache_transport(target, env, duration=1)
             elif scoped_check == "SUP-05" and config_parser:
                 from guard.executors.kubernetes_normal_config_parser import parser_transport
-                parser_transport(target, env, duration=1)
+                parser_transport(target, env, duration=1, check_id=scoped_check)
             elif scoped_check in BOOT_IDENTITY_OPTIONS:
                 from guard.executors.kubernetes_normal_config_parser import parser_transport
-                parser_transport(target, env, duration=1)
+                parser_transport(target, env, duration=1, check_id=scoped_check)
             elif scoped_check == "SUP-10":
                 from guard.executors.kubernetes_installed_plugin_inventory import installed_plugin_inventory_transport
                 installed_plugin_inventory_transport(target, env, duration=1)
             elif scoped_check == "SUP-12":
-                from guard.executors.kubernetes_normal_safetensors_reader import normal_safetensors_reader_transport
+                from guard.executors.kubernetes_normal_safetensors_reader import (normal_safetensors_reader_transport,
+                                                                                  reader_source_absence)
+                from guard.executors.supply_source_absence import boot_transport
+                if reader_source_absence(None, env, scoped_check) is not None:
+                    boot_transport(target, env, duration=1)
+                    return sha256_hex(canonical_json(target))
                 if get_provider(env.engine.name).evidence_contract("safetensors_reader_source", env) is None:
                     raise ValueError("SUP12_SAFETENSORS_READER_SOURCE_UNQUALIFIED")
                 normal_safetensors_reader_transport(target, env, duration=1)
@@ -1008,6 +1046,10 @@ def _validation_inputs(env, cfg: dict):
         raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
     if normal_kernel_shape_requested(cfg):
         raise ValueError(NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
+    if normal_prefix_timing_requested(cfg):
+        raise ValueError(NORMAL_PREFIX_TIMING_SCOPE_ERROR)
+    if normal_standalone_limits_requested(cfg):
+        raise ValueError(NORMAL_STANDALONE_LIMITS_SCOPE_ERROR)
     if normal_safetensors_reader_requested(cfg):
         raise ValueError(NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
     if normal_request_latency_requested(cfg):
@@ -1113,7 +1155,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                      change=None, previous_plan=None, source_store=None) -> dict:
     """Read-only preparation check of the full plan and explicit static Kubernetes scope."""
     from guard.core import reviewed_normal_dispatch
-    from guard.executors import registry, run_binding
+    from guard.executors import declared_record_absence, registry, run_binding
     from guard.executors.kubernetes_initialization import KubernetesInitializationExecutor
     from guard.executors.kubernetes_installed_plugin_inventory import KubernetesInstalledPluginInventoryExecutor
     from guard.executors.kubernetes_ipc_product import KubernetesIPCProductExecutor
@@ -1121,6 +1163,8 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
     from guard.executors.kubernetes_normal_compile_cache import KubernetesNormalCompileCacheExecutor
     from guard.executors.kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
     from guard.executors.kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
+    from guard.executors.kubernetes_normal_prefix_timing import KubernetesNormalPrefixTimingExecutor
+    from guard.executors.kubernetes_normal_standalone_limits import KubernetesNormalStandaloneLimitsExecutor
     from guard.executors.kubernetes_normal_request_latency import KubernetesNormalRequestLatencyExecutor
     from guard.executors.kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
     from guard.executors.kubernetes_normal_serving_readiness import KubernetesNormalServingReadinessExecutor
@@ -1305,7 +1349,8 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                         c = {**c, "_supply_prepared_sha256_by_role": {role: digests[role] for role in ("normal", "challenge")}}
                     option = kubernetes_bound_option(item.check_id, settings)
                     explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "OBS-05", "PLT-06", "PLT-07", "REQ-08", "REQ-09",
-                                                           "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                                                           "REQ-17", "REQ-18", "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10",
+                                                           "SUP-12", *BOOT_IDENTITY_OPTIONS}
                                          and type(settings) is dict
                                          and option in settings)
                     config_parser = explicit_observer and option == SUP05_CONFIG_PARSER_OPTION
@@ -1334,10 +1379,18 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                     executor = (registry.build_executor(item.executor, implementation, c,
                                     engine=selected_env.engine.name, version=selected_env.engine.version, factory=factory)
                                 if explicit_observer else factory(c))
+                    # A provider-declared engine-record absence of this side's release (2026-12-13): the
+                    # executor's declared branch asks for no prepared input; policy checks see the side's ENV.
+                    record_absence = (declared_record_absence.declared_branch(
+                        selected_env, item.executor, item.check_id, settings) if kube else None)
+                    bind_environment = getattr(executor, "bind_environment", None)
+                    if callable(bind_environment):
+                        bind_environment(selected_env)
                     if reviewed_record or reviewed_prepared:
-                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor):
+                        if not reviewed_normal_dispatch.eligible(check_def, settings, executor,
+                                                                 record_absence=record_absence is not None):
                             raise ValueError("REVIEWED_NORMAL_EXECUTOR_UNQUALIFIED")
-                    if reviewed_prepared:
+                    if reviewed_prepared and record_absence is None:
                         executor.prepared_recording()
                     if deferred_input:
                         _validate_deferred_inputs(check_def, settings, c, policy)
@@ -1425,6 +1478,14 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                     and isinstance(executor, KubernetesNormalGraphCaptureExecutor)):
                                 executor.prepared_normal_graph_capture(check_def, selected_env, values,
                                                                        expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-17"
+                                    and isinstance(executor, KubernetesNormalPrefixTimingExecutor)):
+                                executor.prepared_normal_prefix_timing(check_def, selected_env, values,
+                                                                       expected_target_sha256=expected_target)
+                            if (prebound and item.check_id == "REQ-18"
+                                    and isinstance(executor, KubernetesNormalStandaloneLimitsExecutor)):
+                                executor.prepared_normal_standalone_limits(check_def, selected_env, values,
+                                                                           expected_target_sha256=expected_target)
                             if (prebound and item.check_id == "PLT-02" and isinstance(executor, KubernetesIPCProductExecutor)
                                     and not c.get("record_attestation") and not c.get("lab_activation")):
                                 executor.prepared_protected_paths(check_def, selected_env, values,

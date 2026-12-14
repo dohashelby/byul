@@ -1,4 +1,10 @@
-"""Capture owned stock vLLM inputs for a full PLAN with a bounded execution scope."""
+"""Capture owned stock engine inputs for a full PLAN with a bounded execution scope.
+
+vLLM keeps its reviewed wrapper launch and sensor overlay checks. A release row that admits the stock-only
+campaign (SGLang 0.5.22·0.5.23, 2026-12-13; `stock_admission`) is rendered and checked from that row's own
+launch (`render_stock_side`, `_check_release_stock_engine`) and reads its installed version from the row's
+`installed_package` (`version_program`).
+"""
 from __future__ import annotations
 
 import argparse
@@ -71,6 +77,54 @@ VERSION_PROGRAM = ("from importlib.metadata import distributions; "
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ENGINE_ENTRYPOINT = ["/usr/local/bin/vllm-nonroot-entrypoint.sh"]
 STARTUP_GENERATION = "v1-normal-native-startup"
+# The digest-pinned image repository of each engine's catalog releases (a non-MVP pair, 2026-12-06; SGLang
+# 2026-12-13). The engine name selects its provider and release row file; the image itself comes from that row.
+ENGINE_IMAGE_PINS = {"vllm": r"docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}",
+                     "sglang": r"docker\.io/lmsysorg/sglang@sha256:[0-9a-f]{64}"}
+STOCK_ADMISSION_SCHEMA = "guard-stock-campaign-admission/1"
+_DISTRIBUTION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_SITE_ROOT = re.compile(r"(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){2,10}")
+_CACHE_DIRECTORY = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
+
+
+def version_program(package):
+    """The installed-version reader of a release row's `installed_package` (no engine import, no site).
+
+    vLLM keeps `VERSION_PROGRAM` itself; the same text results from its own package location.
+    """
+    if (type(package) is not dict or set(package) != {"distribution", "site_root"}
+            or type(package["distribution"]) is not str or not _DISTRIBUTION.fullmatch(package["distribution"])
+            or type(package["site_root"]) is not str or not _SITE_ROOT.fullmatch(package["site_root"])):
+        raise ValueError("MAIN_INSTALLED_PACKAGE_UNDECLARED")
+    return ("from importlib.metadata import distributions; "
+            f"version, = [d.version for d in distributions(path=['{package['site_root']}']) "
+            f"if d.metadata['Name'] == '{package['distribution']}']; print(version)")
+
+
+def release_row(release):
+    """The exact release row of `release` (`engine`, `version`, `image`) from its engine provider, or None."""
+    from guard.adapters.engine_provider import get_provider
+    lookup = getattr(get_provider(release.get("engine", "vllm")), "release_profile", None)
+    row = lookup(release["version"]) if callable(lookup) else None
+    if type(row) is not dict or release["image"] not in (row.get("images") or ()):
+        return None
+    return row
+
+
+def stock_admission(release):
+    """The stock-campaign admission of the exact release row (2026-12-13), or None.
+
+    A row that carries `stock_campaign` (SGLang 0.5.22·0.5.23) runs the campaign on that row's stock launch
+    only: no guard sensor, callback session, startup trace, overlay or supply window. Every vLLM row has none,
+    so the vLLM sensor-carrying campaign path is unchanged.
+    """
+    admission = (release_row(release) or {}).get("stock_campaign")
+    if admission is None:
+        return None
+    if (type(admission) is not dict or admission.get("schema") != STOCK_ADMISSION_SCHEMA
+            or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict):
+        raise ValueError("MAIN_STOCK_ADMISSION_INVALID")
+    return deepcopy(admission)
 
 
 def pinned(path, digest, limit=CAP):
@@ -127,36 +181,43 @@ def source_provenance(repo=None):
             "historical_source_snapshot": commit == HISTORICAL_SOURCE_TREE and digest == HISTORICAL_MANIFEST_SHA}
 
 
-def pair_releases(pair):
+def pair_releases(pair, engine="vllm"):
     """A non-MVP comparison pair (2026-12-06 user decision, "1번"): exact catalog releases by version.
 
     The MVP table (work order 0.1) stays the official pair; a run with this pair is marked as such.
-    Each version must have its own fully qualified, digest-pinned release profile image.
+    Each version must have its own fully qualified, digest-pinned release profile image. `engine` selects
+    the provider whose release rows are read (SGLang 0.5.22·0.5.23, 2026-12-13); vLLM reads its own rows.
     """
     from guard.adapters.vllm_release_profiles import release_profile
     if (type(pair) not in (tuple, list) or len(pair) != 2 or pair[0] == pair[1]
-            or not all(type(v) is str and re.fullmatch(r"\d+\.\d+\.\d+", v) for v in pair)):
+            or not all(type(v) is str and re.fullmatch(r"\d+\.\d+\.\d+", v) for v in pair)
+            or engine not in ENGINE_IMAGE_PINS):
         raise ValueError("CAMPAIGN_PAIR_INVALID")
+    if engine != "vllm":
+        from guard.adapters.engine_provider import get_provider
+        release_profile = get_provider(engine).release_profile
     releases = {}
     for side, role, version in zip(("baseline", "candidate"), ("기준 판본", "후보 판본"), pair):
         profile = release_profile(version)
         images = profile.get("images") if profile else None
         image = images[0] if images else None
-        if (type(image) is not str or re.fullmatch(r"docker\.io/vllm/vllm-openai@sha256:[0-9a-f]{64}", image) is None):
+        if (type(image) is not str or re.fullmatch(ENGINE_IMAGE_PINS[engine], image) is None):
             raise ValueError("CAMPAIGN_PAIR_RELEASE_UNPINNED")
-        releases[side] = {"role": role, "engine": "vllm", "version": version, "image": image}
+        releases[side] = {"role": role, "engine": engine, "version": version, "image": image}
     return releases
 
 
-def preflight(reference, pair=None):
+def preflight(reference, pair=None, engine="vllm"):
     source_provenance()
     approved = strict_json(pinned(reference, MODEL_REFERENCE), limit=CAP)
-    releases = versions() if pair is None else pair_releases(pair)
+    releases = versions() if pair is None else pair_releases(pair, engine)
     expected = RELEASES if pair is None else dict(zip(("baseline", "candidate"), pair))
     if (approved.get("model_id") != MODEL or approved.get("inventory_sha256") != MODEL_INVENTORY
             or len(approved.get("files", ())) != 11
             or sha256_hex(canonical_json(approved["files"])) != MODEL_INVENTORY
-            or {side: row["version"] for side, row in releases.items()} != expected):
+            or {side: row["version"] for side, row in releases.items()} != expected
+            # The MVP table is the vLLM pair: another engine names its own pair.
+            or any(row["engine"] != engine for row in releases.values())):
         raise ValueError("MAIN_APPROVED_INPUT_MISMATCH")
     approved_stock_files(approved)
     return approved, releases
@@ -362,8 +423,61 @@ def _approved_template(args, container, volumes, chat_template):
             and volumes.get(mounts[0]["name"], {}).get("hostPath") == {"path": chat_template["host_file"], "type": "File"})
 
 
+def _check_release_stock_engine(spec, container, model, launch, release_launch, *, cache, expected_environment,
+                                chat_template):
+    """The stock engine of a release-row launch (2026-12-13, SGLang): what the vLLM branch checks, in the row's terms.
+
+    The row's command (the image entrypoint is not used), its model argument first with the read-only
+    `/models` mount, one GPU and TP 1 in the row's spelling, none of the row's forbidden arguments, the
+    offline environment, none of the row's removed variables, no added code path and exactly the stock mounts.
+    With `chat_template` (the enterprise-approved guard template, REQ-07·SUP-03) the one `--chat-template <path>`
+    selection and its single read-only file mount are the only exception (`_approved_template`, as on vLLM).
+    """
+    try:
+        args = container["args"]
+        tp = release_launch["argument_names"]["tensor_parallel_size"]
+        model_argument = release_launch["model_argument"]
+        forbidden = set(release_launch["forbidden_args"]) - ({"--chat-template"} if chat_template else set())
+        removed = set(release_launch["removed_env"])
+        selectors = [argument.split("=", 1)[0] for argument in args]
+        model_mount, = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == "/models"]
+        volumes = {volume["name"]: volume for volume in spec["volumes"]}
+        model_volume = volumes[model_mount["name"]]
+        cache_mount, = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == "/cache"]
+        environment = container.get("env", [])
+        resources = container["resources"]
+        valid = (container["name"] == "engine" and launch is not None
+                 and container.get("command") == launch["command"] == release_launch["command"]
+                 and args == launch["argv"]
+                 and args[:2] == [model_argument, "/models"] and selectors.count(model_argument) == 1
+                 and not forbidden & set(selectors)
+                 and selectors.count("--chat-template") == (1 if chat_template else 0)
+                 and _approved_template(args, container, volumes, chat_template)
+                 and [value for key, value in zip(args, args[1:]) if key == tp] == ["1"] and selectors.count(tp) == 1
+                 and all(resources.get(kind, {}).get("nvidia.com/gpu") == "1" for kind in ("limits", "requests"))
+                 and _env_rows(environment) == expected_environment
+                 and all([entry for entry in environment if entry.get("name") == key] == [{"name": key, "value": value}]
+                         for key, value in OFFLINE_ENV.items())
+                 and not any(entry.get("name") in {"PYTHONPATH", "BYUL_CODE_MARKER_ROOT", *removed}
+                             for entry in environment)
+                 and {mount.get("mountPath") for mount in container["volumeMounts"]}
+                 == {"/models", "/cache", "/dev/shm", *([chat_template["container_path"]] if chat_template else [])}
+                 and model_mount.get("readOnly") is True
+                 and not any(model_mount.get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
+                 and model_volume.get("hostPath") == {"path": str(model), "type": "Directory"}
+                 and cache_mount["name"] == "cache"
+                 and not any(cache_mount.get(key) for key in ("subPath", "subPathExpr", "mountPropagation"))
+                 and volumes["cache"].get("hostPath") == {"path": str(cache), "type": "Directory"})
+    except (AttributeError, KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError("MAIN_STOCK_OFFLINE_MODEL_SCOPE_UNVERIFIED")
+
+
 def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_environment=None, overlay=None,
-                    chat_template=None):
+                    chat_template=None, release_launch=None):
+    # `release_launch`: the release row's launch block of a stock-only release (SGLang, 2026-12-13); None keeps
+    # the vLLM stock checks below exactly.
     if role == "engine":
         pod = strip_sensor_overlay(pod, overlay)
     spec = pod["spec"]
@@ -387,6 +501,10 @@ def _check_pod_spec(pod, role, run, model, launch=None, *, cache=None, expected_
                 or container.get("args") or container.get("env")
                 or any(volume.get("hostPath") is not None for volume in spec.get("volumes", []))):
             raise ValueError("MAIN_ORDINARY_PROBE_SCOPE_UNVERIFIED")
+        return
+    if release_launch is not None:
+        _check_release_stock_engine(spec, container, model, launch, release_launch, cache=cache,
+                                    expected_environment=expected_environment, chat_template=chat_template)
         return
     args = container["args"]
     model_mount, = [mount for mount in container["volumeMounts"] if mount.get("mountPath") == "/models"]
@@ -501,9 +619,151 @@ def responses_store_declaration():
 RESPONSES_STORE_SCHEMA = "byul-campaign-responses-store/1"
 RESPONSES_STORE_ENV = {"VLLM_ENABLE_RESPONSES_API_STORE": "1"}
 
+# The stock launch of a release row (2026-12-13, SGLang): the generation label of its Pods and render record,
+# without and with the enterprise-approved guard chat template (REQ-07·SUP-03).
+STOCK_RELEASE_GENERATION = lab.STOCK_GENERATION
+STOCK_RELEASE_TEMPLATE_GENERATION = lab.STOCK_TEMPLATE_GENERATION
+
+
+def _launch_addition(row, key, code):
+    """One launch addition of a release row (`request_logging`, `responses_store`): its arguments and environment."""
+    value = (row.get("launch") or {}).get(key)
+    if (type(value) is not dict or set(value) != {"args", "environment"} or type(value["args"]) is not list
+            or not value["args"] or any(type(arg) is not str or not arg for arg in value["args"])
+            or type(value["environment"]) is not dict
+            or any(type(k) is not str or not k or type(v) is not str for k, v in value["environment"].items())):
+        raise ValueError(code)
+    return list(value["args"]), dict(value["environment"])
+
+
+def release_request_logging_declaration(row):
+    """The campaign's test-only request logging (OBS-09, 2026-12-04) in the release row's own spelling.
+
+    `profile` is None: no reviewed native log contract exists for this release, so OBS-09 does not admit
+    the declaration as one (its own gap); the declaration records exactly what the launch adds.
+    """
+    args, environment = _launch_addition(row, "request_logging", "MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": None, "args": args, "environment": environment}
+
+
+def release_responses_store_declaration(row):
+    """The campaign's REQ-06 stored Responses switch (2026-12-09 decision A) in the release row's spelling."""
+    args, environment = _launch_addition(row, "responses_store", "MAIN_RESPONSES_STORE_RELEASE_UNSUPPORTED")
+    return {"schema": RESPONSES_STORE_SCHEMA, "args": args, "environment": environment}
+
+
+def _approved_template_supported(release, chat_template):
+    """The engine's provider and adapter accept exactly the approved guard template this render selects.
+
+    Engine-neutral data only: `get_provider(engine).template_profile()` names the shipped template (sha256,
+    container path) and the adapter's `supports_template_profile` accepts the full declared identity
+    (`approved_template_identity`); anything else is not an approved template for this engine.
+    """
+    from guard.adapters.engine_provider import get_provider
+    provider = get_provider(release["engine"])
+    try:
+        profile = provider.template_profile()
+        supports = getattr(provider.adapter(), "supports_template_profile", None)
+        return (type(chat_template) is dict and set(chat_template) == {"host_file", "container_path", "sha256"}
+                and profile == {"sha256": chat_template["sha256"], "container_path": chat_template["container_path"]}
+                and callable(supports) and supports(approved_template_identity(chat_template)) is True)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def render_stock_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
+                      request_logging=False, responses_store=False):
+    """The stock engine Deployment and probe of a stock-only release row (SGLang 0.5.22·0.5.23, 2026-12-13).
+
+    The pinned handoff template rendered with the row's launch (`lab.render(engine=...)`): the row's command,
+    model argument and argument spelling, `/ready` probes, uid 2000, read-only `/models` and the `/cache`
+    host directory with the row's cache directories created before the boot (`campaign_update.boot`). The
+    request logging and stored Responses additions come from the row as arguments. `approved_template` adds
+    the enterprise-approved guard chat template exactly as on vLLM (REQ-07·SUP-03: read-only hostPath file at
+    the template container path and `--chat-template <path>`, `lab.STOCK_TEMPLATE_GENERATION`), only when the
+    engine's provider and adapter accept that template. Nothing else of guard's own (no sensor, overlay or
+    startup trace) is added.
+    """
+    if type(request_logging) is not bool:
+        raise ValueError("MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
+    if type(responses_store) is not bool:
+        raise ValueError("MAIN_RESPONSES_STORE_INVALID")
+    if type(approved_template) is not bool:
+        raise ValueError("MAIN_STOCK_RELEASE_LAUNCH_ONLY")
+    generation = STOCK_RELEASE_TEMPLATE_GENERATION if approved_template else STOCK_RELEASE_GENERATION
+    row = release_row(release)
+    if row is None:
+        raise ValueError("MAIN_RELEASE_ROW_UNAVAILABLE")
+    launch = row["launch"]
+    package, directories = row.get("installed_package"), launch.get("cache_directories")
+    version_program(package)  # The installed version must be readable from the row's package location.
+    if (type(directories) is not list or not directories or len(set(directories)) != len(directories)
+            or any(type(name) is not str or not _CACHE_DIRECTORY.fullmatch(name) for name in directories)):
+        raise ValueError("MAIN_RELEASE_CACHE_DIRECTORIES_INVALID")
+    additions = [declare(row) for wanted, declare in ((request_logging, release_request_logging_declaration),
+                                                      (responses_store, release_responses_store_declaration)) if wanted]
+    extra = [arg for addition in additions for arg in addition["args"]]
+    raw, probe_raw, metadata = lab.render(
+        UPDATE / "tests/fixtures/aws-handoff-20261026", generation=generation, profile="reference",
+        run_id=run, engine_image=release["image"], engine_version=release["version"],
+        model_revision=REVISION, model_id=MODEL, model_host_snapshot=str(model), host_root=str(host_root),
+        release_launch=True, max_model_len=APPROVED_MAX_MODEL_LEN, extra_engine_args=extra, engine=release["engine"])
+    deployment, service = yaml.safe_load_all(raw)
+    probe = yaml.safe_load(probe_raw)
+    if collection_probe:
+        obs11_capture.prepare_probe(probe)
+    template = deployment["spec"]["template"]
+    for pod in (template, probe):
+        spec = pod["spec"]
+        spec["serviceAccountName"] = "default"
+        spec["automountServiceAccountToken"] = False
+        for container in spec["containers"]:
+            container["imagePullPolicy"] = "Never"
+    deployment["metadata"]["namespace"] = probe["metadata"]["namespace"] = run
+    if service["spec"].get("type") != "ClusterIP" or service["spec"].get("externalIPs"):
+        raise ValueError("MAIN_UNEXPECTED_ENGINE_SERVICE_EXPOSURE")
+    if (metadata.get("engine") != release["engine"] or metadata["generation"] != generation
+            or ("chat_template" in metadata) is not approved_template):
+        raise ValueError("MAIN_RELEASE_LAUNCH_CHANGED")
+    if approved_template and not _approved_template_supported(release, metadata["chat_template"]):
+        raise ValueError("MAIN_APPROVED_TEMPLATE_RELEASE_UNSUPPORTED")
+    cache = host_root / "cache" / run
+    engine, = template["spec"]["containers"]
+    if extra and (metadata["launch"]["argv"][-len(extra):] != extra or engine["args"] != metadata["launch"]["argv"]):
+        raise ValueError("MAIN_RELEASE_LAUNCH_CHANGED")
+    for addition in additions:
+        if {entry["name"] for entry in engine["env"]} & set(addition["environment"]):
+            raise ValueError("MAIN_RELEASE_LAUNCH_ENV_CONFLICT")
+        engine["env"] += [{"name": name, "value": value} for name, value in addition["environment"].items()]
+        key = "request_logging" if addition["schema"] == REQUEST_LOGGING_SCHEMA else "responses_store"
+        metadata[key] = deepcopy(addition)
+    cache_volume, = [volume for volume in template["spec"]["volumes"] if volume["name"] == "cache"]
+    cache_volume["hostPath"] = {"path": str(cache), "type": "Directory"}
+    metadata["cache_path"] = str(cache)
+    metadata["cache_directories"] = list(directories)
+    metadata["installed_package"] = dict(package)
+    # The row's reviewed launch block: the stock Pod checks read it (`_check_pod_spec(release_launch=...)`).
+    metadata["release_launch"] = deepcopy(launch)
+    metadata["stock_environment"] = deepcopy(engine["env"])
+    metadata["outputs_sha256"] = {"engine.yaml": sha256_hex(canonical_json(deployment)),
+                                 "probe.yaml": sha256_hex(canonical_json(probe))}
+    _check_pod_spec(template, "engine", run, model, metadata["launch"], cache=cache,
+                    expected_environment=metadata["stock_environment"], chat_template=metadata.get("chat_template"),
+                    release_launch=metadata["release_launch"])
+    _check_pod_spec(probe, "probe", run, model)
+    return metadata, deployment, probe, cache
+
 
 def render_side(host_root, run, release, model, *, collection_probe=False, approved_template=False,
                 request_logging=False, projection_window=None, responses_store=False):
+    if stock_admission(release) is not None:
+        # A stock-only release row (SGLang, 2026-12-13): its own launch, with or without the approved template;
+        # never a projection boot.
+        if type(approved_template) is not bool or projection_window is not None:
+            raise ValueError("MAIN_STOCK_RELEASE_LAUNCH_ONLY")
+        return render_stock_side(host_root, run, release, model, collection_probe=collection_probe,
+                                 approved_template=approved_template, request_logging=request_logging,
+                                 responses_store=responses_store)
     # `approved_template`: launch with the enterprise-approved guard chat template (render generation
     # `v2-template`, read-only file mount and `--chat-template`), as the confirmed REQ-07·SUP-03 policy allows.
     # `request_logging`: the campaign-only request logging launch (2026-12-04), appended to the rendered
@@ -674,7 +934,7 @@ def ready_snapshot(kubeconfig, run, namespace_uid, metadata, probe_name):
     _check_pod_spec(engine, "engine", run, metadata["model_host_snapshot"], metadata["launch"],
                     cache=metadata["cache_path"], expected_environment=metadata["stock_environment"],
                     overlay=metadata.get("sensor_overlay"),
-                    chat_template=metadata.get("chat_template"))
+                    chat_template=metadata.get("chat_template"), release_launch=metadata.get("release_launch"))
     _check_pod_spec(probe, "probe", run, metadata["model_host_snapshot"])
     bindings = {role: inputs._binding(pod, namespace, role, ROLE_LABELS[role])
                 for role, pod in (("engine", engine), ("probe", probe))}
@@ -748,6 +1008,19 @@ def same_environment(declared, observed):
             == observed.model_dump(mode="json", exclude=ENVIRONMENT_IDENTITY_FIELDS))
 
 
+def approved_template_identity(chat_template):
+    """The declared identity of the enterprise-approved guard chat template a rendered launch selects.
+
+    The shipped engine-neutral text-chat profile (`guard-text-chat-v1`, the asset under guard/adapters/assets/chat):
+    its sha256 and container path come from the render record; the rest is the profile contract that the vLLM
+    adapter and `SGLangAdapter.supports_template_profile` accept exactly.
+    """
+    from guard.adapters import vllm
+    return {"profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": chat_template["sha256"],
+            "container_path": chat_template["container_path"], "content_format": "string",
+            "request_overrides": False}
+
+
 def comparison_launch(metadata):
     """The target's `comparison_config.launch` for one rendered stock engine.
 
@@ -762,11 +1035,8 @@ def comparison_launch(metadata):
         launch["profile"] = vllm.KUBERNETES_REFERENCE_LAUNCH_PROFILE
     if metadata.get("chat_template") is not None:
         # REQ-07·SUP-03 bind the approved template the launch selects (path and bytes hash).
-        # The full declared identity the vLLM adapter supports (profile contract), read back by the executors.
-        launch["chat_template"] = {
-            "profile": vllm.CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": metadata["chat_template"]["sha256"],
-            "container_path": metadata["chat_template"]["container_path"], "content_format": "string",
-            "request_overrides": False}
+        # The full declared identity the engine adapter supports (profile contract), read back by the executors.
+        launch["chat_template"] = approved_template_identity(metadata["chat_template"])
     if metadata.get("request_logging") is not None:
         # The same release-neutral declaration on both versions (the comparison hash includes the
         # launch); OBS-09 admits it only when it equals the reviewed contract of the exact image.
@@ -778,7 +1048,10 @@ def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, decl
     _, _, _, bindings, before = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     args = ("-n", run, "exec", bindings["engine"]["pod"], "-c", "engine", "--")
     gpu = gpu_rows(kube(kubeconfig, *args, *GPU_QUERY, limit=2048))
-    observed = kube(kubeconfig, *args, "python3", "-I", "-S", "-B", "-c", VERSION_PROGRAM,
+    # A stock-only release row names where its engine package is installed (SGLang: /opt/sglang venv).
+    package = metadata.get("installed_package")
+    program = VERSION_PROGRAM if package is None else version_program(package)
+    observed = kube(kubeconfig, *args, "python3", "-I", "-S", "-B", "-c", program,
                     limit=128).decode("ascii").strip()
     namespace, engine, probe, current, after = ready_snapshot(kubeconfig, run, uid, metadata, probe_name)
     if bindings != current or before != after or len(gpu) != 1 or observed != metadata["engine_version"]:

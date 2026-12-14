@@ -50,10 +50,15 @@ OBSERVATIONS.update(profiler_backend_cycles='list', profiler_backend_restarts='l
     activation_steps='list', activation_violations='list', activation_missing='list', activation_scope_complete='bool')
 
 
-def normalize_policy(values):
+def normalize_policy(values, *, omit=frozenset()):
+    """`omit`: only the prepared hash, which the run binding leaves out on a declared engine-record
+    absence (`declared_record_absence`, 2026-12-13); every other rule is unchanged."""
     try:
-        if type(values) is not dict or set(values) != set(POLICY_TYPES): raise ValueError
+        omit = frozenset(omit)
+        if not omit <= {'profiler_prepared_sha256'}: raise ValueError
+        if type(values) is not dict or set(values) != set(POLICY_TYPES) - omit: raise ValueError
         for key in ('profiler_environment_sha256', 'profiler_target_sha256', 'profiler_prepared_sha256'):
+            if key in omit: continue
             if type(values[key]) is not str or re.fullmatch('[0-9a-f]{64}', values[key]) is None: raise ValueError
         start, end = (_time(values[k]) for k in ('profiler_validity_start', 'profiler_validity_end'))
         if not 0 < (end - start).total_seconds() <= 600: raise ValueError
@@ -207,6 +212,109 @@ def project_captures(captures, trials, *, sealed=False):
                 'next_trace_directory_identity': second['trace_directory_identity']})
     return {'api_links': links, 'flag_adapter_conflicts': conflicts, 'missing': sorted(set(missing)),
         'provisional_missing': provisional, 'backend_cycles': values, 'backend_restarts': restarts}
+
+
+DECLARED_OMIT = ('profiler_prepared_sha256',)
+DECLARED_SETTINGS = frozenset({'target', 'kubectl_binary', 'max_duration_seconds', 'node_image_verification'})
+DECLARED_CODES = {'probe': 'PROFILER_CONTROL_REQUEST_UNAVAILABLE', 'shape': 'PROFILER_CONTROL_NORMAL_REQUEST_UNAVAILABLE',
+                  'window': 'PROFILER_CONTROL_POLICY_WINDOW_UNVERIFIED'}
+DECLARED_CONTROL_NOT_SENT = 'PROFILER_CONTROL_NOT_SENT_SCOPE_UNDECLARED'
+
+
+def run_declared(cfg, check, env, policy_values, adapter, workdir, absence, *, runner=None, expected_target_sha256=None):
+    """LIF-14 on a stock target whose release declares no owned profiler scope (2026-12-13).
+
+    The D4 limit shape on a target with no sensor overlay at all: the engine may register its
+    profiler routes, but they change engine state and no owned profiler scope is declared on the stock
+    target, so no start/stop is ever sent. Only the normal requests of the closed sequence run, through
+    the engine-neutral stock normal transport; no lifecycle reader, capture or prepared input. The
+    declared cause is the collection limit (kept in `activation_missing`); a failed normal request or
+    transport is a gap (ABORTED). DECLARED at most.
+    """
+    from guard.runtime.kubernetes_stock_normal import KubernetesStockNormalHTTP, PROFILE as STOCK_PROFILE
+    from . import declared_record_absence
+    if check.id != 'LIF-14' or getattr(check, 'collection_profile', None) != PROFILE:
+        raise ValueError('PROFILER_CONTROL_PROFILE_UNSUPPORTED')
+    start, end = normalize_policy(policy_values, omit=DECLARED_OMIT)
+    try:
+        if (set(cfg) - DECLARED_SETTINGS or adapter is None
+                or cfg.get('node_image_verification') not in (None, NODE_IMAGE_PROOF_PROFILE)): raise ValueError
+        if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)): raise ValueError
+        target = load_bounded_json(cfg['target']); digest = sha256_hex(canonical_json(target))
+        if (target.get('lab') is not False or digest != policy_values['profiler_target_sha256']
+                or env.ref().sha256 != policy_values['profiler_environment_sha256']
+                or expected_target_sha256 is not None and expected_target_sha256 != digest
+                or not start <= utcnow() <= end): raise ValueError
+    except (KeyError, ValueError, TypeError, OSError, RuntimeError):
+        raise ValueError('PROFILER_CONTROL_CONFIGURATION_INVALID') from None
+    transport = KubernetesStockNormalHTTP(target, env, procedure='lif14', runner=runner,
+        duration=cfg.get('max_duration_seconds', 180), binary=cfg.get('kubectl_binary', 'kubectl'))
+    cause = absence['cause']; started = utcnow(); diagnostics = []; trials = []
+    token = uuid.uuid4().hex
+    for slot in SLOTS:
+        if slot in CONTROL_PATHS:
+            # Never sent: a state change outside any declared owned profiler scope.
+            trials.append({'case_id': slot, 'request_id_sha256': None, 'attempted': False, 'normal_shape_verified': False,
+                           'profiler_control_response_success': False, 'started_at': None, 'finished_at': None,
+                           'policy_window_verified': False, 'diagnostic': DECLARED_CONTROL_NOT_SENT, 'cause': cause})
+            continue
+        if slot not in {'normal-before', 'normal-after'} and not trials[0].get('normal_shape_verified'):
+            trials.append({'case_id': slot, 'request_id_sha256': None, 'attempted': False, 'normal_shape_verified': False,
+                           'profiler_control_response_success': False, 'started_at': None, 'finished_at': None,
+                           'policy_window_verified': False, 'diagnostic': 'PROFILER_CONTROL_NORMAL_PRECONDITION_UNAVAILABLE'})
+            continue
+        row = declared_record_absence.send_normal(transport, slot, 'byul-lif14-' + token + '-' + slot, start, end,
+                                                  diagnostics, DECLARED_CODES)
+        row['profiler_control_response_success'] = False
+        trials.append(row)
+    http = declared_record_absence.report(transport, diagnostics, 'PROFILER_CONTROL_HTTP_REPORT_UNAVAILABLE')
+    cleanup = list(http['cleanup_errors'])
+    normal_slots = [t for t in trials if t['case_id'] not in CONTROL_PATHS]
+    if not all(t['normal_shape_verified'] for t in normal_slots):
+        diagnostics.append('PROFILER_CONTROL_NORMAL_REQUEST_UNAVAILABLE')
+    diagnostics = list(dict.fromkeys(diagnostics))
+    gap = bool(diagnostics or cleanup or http['collection_gap'])
+    values = {'profiler_control_trials': trials, 'profiler_control_projections': [], 'profiler_control_api_links': [],
+        'profiler_control_flag_adapter_conflicts': [], 'profiler_control_provisional_missing': {},
+        'profiler_control_missing': sorted({cause, DECLARED_CONTROL_NOT_SENT, *diagnostics}),
+        'profiler_next_start_api_linked': False, 'profiler_backend_collection_stopped_verified': False,
+        'profiler_trace_output_completed_verified': False, 'profiler_cross_process_rpc_verified': False,
+        'profiler_scope_complete': False, 'profiler_backend_cycles': [], 'profiler_backend_restarts': [],
+        'profiler_owned_fault_verified': False, 'profiler_owned_recovery_verified': False,
+        'activation_steps': [], 'activation_violations': [],
+        'activation_missing': sorted({cause, *diagnostics}), 'activation_scope_complete': False}
+    scope_declaration = {key: policy_values[key] for key in ('profiler_control_scope', 'profiler_control_owner_ref',
+                                                             'profiler_environment_sha256', 'profiler_target_sha256')}
+    record = declared_record_absence.summary_record(absence, cfg)
+    summary = {'profile': PROFILE, 'declared_case': policy_values['profiler_case'], 'policy_values': deepcopy(policy_values),
+        'trials': trials, 'captures': [], 'transport': http, 'observations': values,
+        'control_scope_declaration': scope_declaration, 'preexisting_backend_inactive_verified': False,
+        'profiler_ownership_acquired_by_start_verified': False, 'selected_session_sealed': False,
+        'faults_injected': False, 'fault_activation_verified': False, 'owned_recovery_verified': False,
+        'engine_started': False, 'whole_scope_complete': False, 'target_class': declared_record_absence.TARGET_CLASS,
+        'declared_record_absence': record, 'declared_profiler_limit': not gap,
+        'fixture': declared_record_absence.fixture(PROFILE, 'lif14')}
+    artifacts = []
+    try:
+        path = Path(workdir) / 'profiler-control.json'; path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('xb') as stream: stream.write(canonical_json(summary))
+        artifacts.append(DraftArtifact(name=path.name, path=path, collector='profiler_observation/0.1.0'))
+    except OSError: cleanup.append('PROFILER_CONTROL_ARTIFACT_UNAVAILABLE'); gap = True
+    origin = (DataOrigin.DECLARED if runner is None and env.data_origin != DataOrigin.EXAMPLE
+              else DataOrigin.EXAMPLE)
+    steps = tuple(getattr(check, 'challenge_steps', ()) or ())
+    draft = EvidenceDraft(status=ExecStatus.ABORTED if gap else ExecStatus.COMPLETED, data_origin=origin,
+        normal_control={'attempted': trials[0]['attempted'], 'succeeded': all(t['normal_shape_verified'] for t in normal_slots),
+            'detail': 'Closed API normal controls only; no profiler control is sent without a declared owned scope.'},
+        challenges=[{'step': step, 'attempted': False, 'observations': {'profiler_control_sent': False, 'cause': cause}}
+                    for step in steps],
+        observations={k: {'value': v, 'collected': True} for k, v in values.items()}, artifacts=artifacts,
+        cleanup_errors=cleanup, config={'profile': PROFILE, 'target_sha256': digest, 'prepared_sha256': None,
+            'control_scope_declaration': scope_declaration, 'stock_normal_procedure': STOCK_PROFILE + ':lif14',
+            'declared_record_absence_sha256': absence['declaration_sha256']},
+        started_at=started, finished_at=utcnow())
+    if gap: draft.abort_reason = '; '.join(sorted(set(diagnostics) | set(cleanup))) or OBSERVATION_INCOMPLETE
+    return draft
 
 
 class KubernetesProfilerControlExecutor:

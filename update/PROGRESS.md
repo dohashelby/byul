@@ -1,3 +1,73 @@
+## 2026-12-14 — SGLang 0.5.22→0.5.23 쌍 AWS 실측 4회: NOT_RUN·ABORTED 0 달성
+
+- 한 일:
+  - 1차 `campaign-59fab93c6f5d`(`49691801`): 0.5.22 엔진은 떴지만 lab Gateway Pod가 `ErrImageNeverPull`로 멈췄다(`MAIN_OWNED_PROCESS_UNAVAILABLE`).
+    - 원인: SGLang 이미지 두 개를 받자 노드 디스크가 85%에 이르렀고, kubelet 이미지 정리가 Gateway·vLLM 0.30.0·0.33.0 잔여 이미지를 지웠다.
+    - 쌍·판본 확인이 받은 이미지를 이름으로만 지워서 CRI ID 참조가 내용을 붙잡고 있었다(`/var/lib/containerd` 156GB).
+    - 고침: `06e3f7d0`(받은 뒤 kubelet 정리 하한 이상이면 앞단 시작 안 함, `PAIR_IMAGE_DISK_OVER_GC_THRESHOLD`), `9572c76c`(지울 때 ID 참조도 지움).
+    - 노드 복구: Gateway 이미지는 `~/.byul/old-instance-inventory-20261202`의 OCI 보관본(sha256 9d3acf6b…)으로, vLLM 0.30.0은 digest로 다시 받았다.
+  - 2차 `campaign-b5fa15cf8ede`(`9572c76c`): 판본마다 43개 실행, NOT_RUN 0, ABORTED 6(REQ-06·09·17·18·19·20), 보안 FAIL 1(PLT-08 평문 직접 API 위반 확인).
+    - 후보 쪽 ABORTED는 모두 기준 쪽 중단 때문이다(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`).
+    - REQ-09·17·18·19·20: SGLang `/tokenize`의 `max_model_len`은 `tokenizer.model_max_length`(Qwen2-VL 32768)라, 서빙 창(`--context-length`)과 같아야 한다는 해석기 조건에 걸려 토큰을 받지 못했다(`*_TOKENIZER_UNAVAILABLE`). 판본 데이터 `http.tokenize_max_model_len`과 `EngineProvider.tokenize_reports_served_window`로 의미를 적고, 서빙 창이 아니면 양의 정수만 확인한다. vLLM은 그대로 같아야 한다.
+    - REQ-06: SGLang Responses는 `max_new_tokens = max_output_tokens - 2`라 `max_output_tokens: 1`이 음수 예산으로 400이었다. SGLang 생성 본문을 3으로 올렸다(새 토큰 1개).
+  - 3차 `campaign-9a065cb81569`(`12cdd52f`): 새 영수 행의 검토자 문자열이 133자(제한 128)라 앞단 `source_provenance`가 `SOURCE_REVIEW_RECEIPTS_INVALID`로 멈췄다. `2863af80`에서 줄였다.
+  - 4차 `campaign-f883c8f8af56`(`7900bd34`): 두 판본 모두 43개 COMPLETED, NOT_RUN 0, ABORTED 0.
+    - 보안 FAIL은 PLT-08 하나(두 판본, 평문 직접 API 연결 성공).
+    - PASS 대표 사유: 증거 부족 37, 조건 미충족 3(REQ-01·03, SUP-08), 위반 확인 1(REQ-13, 영향도 MEDIUM: 오류 응답에 정책 밖 필드 `error.request_id`·`error.result`·`error.source`), 검증 1.
+    - 받은 이미지는 이름과 CRI ID 참조까지 지워졌고 kubelet 이미지 정리는 일어나지 않았다.
+    - 오늘 노드 사용: 실측 4회와 점검 세션 2회, 약 133분(약 $2.8).
+  - 시험: 가짜 SGLang `/tokenize`가 실제처럼 32768을 돌려주게 바꿨고, REQ-09 SGLang 정상 경로·provider 의미·vLLM 비교 유지·Responses 예산 시험을 더했다.
+- 테스트 결과: 로컬 실행 없음(규칙). `7900bd34`에서 PR #351 CI 6개 workflow 모두 통과.
+- 다음 단계: 사용자 검토·병합.
+- 막힌 것: 없음. 시드니 g6.2xlarge 재고 부족이 잦다(2분 간격 재시도).
+
+## 2026-12-13 — VE-NURI 8번째 개정(SGLang 이미지·기동 승인)
+
+- 한 일:
+  - 사용자 결정 "개정해"로 결정 연쇄에 `docs/dev-1/mvp-enterprise-policy-20261213.json`(@41)을 붙였다. SUP-04 승인 이미지에 SGLang 0.5.22·0.5.23 고정 이미지를, 승인 기동에 `python3 -m sglang.launch_server`를 더했다. vLLM 값은 남겼다.
+  - `approved_launch`가 승인 기동 목록 `entrypoints`도 받게 했다(`node_execution_scope.validate_launch_policy`·`approved_entrypoints`). 단일 `entrypoint` 형식은 그대로 유효하다.
+  - 시험: 연쇄·값 대조(`test_sup03_sup04_scope.py` 새 시험, `test_campaign_census.py` 승인 이미지 6개), 목록 형식의 정확 일치·닫힌 형식 시험, SGLang 일괄 e2e에서 배포 이미지·command가 정책 승인값 안에 있는지 대조.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #351 CI 대기.
+- 다음 단계: CI 통과 뒤 AWS SGLang 쌍 실측.
+- 막힌 것: 없음.
+
+## 2026-12-13 — SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측 개방(NOT_RUN·ABORTED 0 목표)
+
+- 한 일:
+  - 사용자 지시(DECISIONS 2026-12-13)로 vLLM 조치를 SGLang에 옮겼다.
+  - 판본 데이터 `adapters/assets/sglang_release_profiles.json`:
+    - amd64 manifest digest, 빌드 커밋
+    - 기동 인자 이름표, `/ready` probe
+    - 요청 로그·응답 저장 인자, 설치 패키지 위치
+    - `stock_campaign`(열 실행기, 엔진 기록 부재 선언)
+  - core `SglangProvider`가 판본 행으로 실행기를 연다. 지원표 `sglang-stock-campaign-http/1`에는 HTTP 정상 절차 기능만 넣었다. 확장 provider는 이를 상속한다.
+  - 점검 묶음별로 엔진 기록 없이 COMPLETED로 끝나는 경로를 만들었다. 미시도 단계는 원인 코드로 남긴다.
+    - LIF-07·10·12·14, REQ-12: 정상 1-token 요청만 보낸다. close·cancel·`/start_profile`은 보내지 않는다.
+    - REQ-17·18: 새 HTTP 정상 진입점 `normal_prefix_timing_only`·`normal_standalone_limits_only`.
+    - REQ-19: 기존 진입점을 쓴다.
+    - REQ-20: 부트 prefix 결속과 정상 요청만 한다.
+    - LIF-01·SUP-05·07·09·11·12: 소유 Pod 시작·Ready와 부트 prefix를 결속한다. 소스 계약 부재를 gap으로 남긴다.
+    - SUP-10: distribution 목록을 읽는다.
+    - LIF-04: 정상 경로 관문을 `stream_buffer`로 바꿨다.
+    - OBS-02: 판본 readiness 경로를 쓴다.
+    - OBS-04·05: usage 프로필을 provider 계약으로 옮겼다. SGLang은 미수집 gap이다.
+    - PLT-06: 정책 표지가 관측되지 않은 것을 관측으로 기록한다.
+    - REQ-06: SGLang 저장 응답 계약을 core로 옮겼다. 오버레이 없는 기본 대상 입장을 허용한다.
+  - 앞단:
+    - `campaign_local_run.sh --pair 0.5.22,0.5.23 --engine sglang`
+    - 판본 행으로 기동한다. guard 센서·startup trace·callback 세션·공급 창은 없다.
+    - 승인 chat template을 쓴다.
+    - Gateway backend는 sglang이다.
+  - 시험 추가:
+    - SGLang NOT_RUN 관문 시험 `tests/test_campaign_not_run_gates_sglang.py`(기대 집합 비움)
+    - 묶음별 단위 시험 `test_sglang_stock_*.py`
+    - 앞단 시험 `test_campaign_sglang.py`
+  - `reviewed-source.json`은 셸(git ls-files·shasum·jq)로 다시 만들었다. 기존 목록을 바이트 그대로 재현하는지 먼저 확인했고, 새 목록은 e52ebb8c…이며 검토 기록 1건을 더했다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다.
+- 다음 단계: CI 수정 → AWS SGLang 쌍 실측 → ABORTED 원인 수정 반복.
+- 막힌 것:
+  - VE-NURI SUP-04 승인 이미지·entrypoint에 SGLang 값이 없다. 그래서 SUP-04는 정책 범위 FAIL이 예상된다. 사용자 결정이 필요하다(0.32·0.33 때의 7번째 개정과 같은 질문).
+
 ## 2026-12-13 — PR #329를 main(#327 포함)에 맞춰 병합: REQ-20 출력 소비 관측은 #329 구현 유지
 
 - 한 일:

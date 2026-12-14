@@ -31,6 +31,10 @@ SHORT_LIVED=6
 
 
 class World(RouteWorld):
+    # The engine contract's ordinary creation budget: vLLM asks for 1; SGLang tests set its own (3, two of
+    # which SGLang keeps as BOS/EOS headroom, 2026-12-14).
+    normal_max_output_tokens=1
+
     def __init__(self,target,mode='enforced'):
         super().__init__(target);self.mode=mode;self.sent=[];self.database={};self.raw_ids=set();self.cleanup_attempts=0;self.execs=[];self.senders=[]
         self.finish_at={}
@@ -52,7 +56,7 @@ class World(RouteWorld):
                 assert body['store'] is True and 'previous_response_id' not in body
                 assert body['max_output_tokens']==BACKGROUND_MAX_OUTPUT_TOKENS and 2048<=body['max_output_tokens']<4096
                 assert body['input']==BACKGROUND_INPUT
-            else:assert body['max_output_tokens']==1 and body['input'] in {'hello','goodbye'}
+            else:assert body['max_output_tokens']==self.normal_max_output_tokens and body['input'] in {'hello','goodbye'}
             oid=body['request_id'];previous=body.get('previous_response_id');key=(origin,oid)
             assert oid.startswith('resp_byul_req06_');self.raw_ids.add(oid)
             previous_row=self.database.get((origin,previous)) if previous else None

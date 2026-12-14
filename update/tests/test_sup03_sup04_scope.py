@@ -163,21 +163,59 @@ def test_pair_amendment_only_adds_the_pinned_032_033_release_images():
     """2026-12-11 user decision: VE-NURI also approves the 0.32.0·0.33.0 release images for the pair run."""
     from guard.adapters.vllm_release_profiles import release_profile
     pair = ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json"
-    assert campaign.ENTERPRISE_DECISIONS[-1] == pair and campaign.ENTERPRISE_DECISIONS[-2] == AMENDMENT
+    index = campaign.ENTERPRISE_DECISIONS.index(pair)
+    assert campaign.ENTERPRISE_DECISIONS[index - 1] == AMENDMENT
     amendment = json.loads(pair.read_bytes())
     assert amendment["status"] == "CONFIRMED" and amendment["authority"]["decided_by"] == "user"
     assert amendment["base_document"]["file_sha256"] == sha256(AMENDMENT.read_bytes()).hexdigest()
     assert amendment["pack_ref"] == json.loads(AMENDMENT.read_bytes())["pack_ref"] == PACK.ref().model_dump(mode="json")
     assert "previous_pack_ref" not in amendment and amendment["engine_executed"] is False
     assert [(row["check_id"], row["key"]) for row in amendment["decisions"]] == [("SUP-04", "approved_image_digests")]
-    earlier = [row["value"] for path in campaign.ENTERPRISE_DECISIONS[:-1]
+    earlier = [row["value"] for path in campaign.ENTERPRISE_DECISIONS[:index]
                for row in json.loads(path.read_bytes())["decisions"]
                if (row["check_id"], row["key"]) == ("SUP-04", "approved_image_digests")][-1]
     added = [release_profile(version)["images"][0] for version in ("0.32.0", "0.33.0")]
     # The MVP pair images stay approved; the only additions are the exact release profile images.
     assert amendment["decisions"][0]["value"] == earlier + added
+    # Later amendments keep every one of them, in order, at the head of the approved list.
     values, _ = campaign.enterprise_policy_values(PACK, campaign.single_gpu_checks(PACK))
-    assert values["SUP-04"]["approved_image_digests"] == earlier + added
+    assert values["SUP-04"]["approved_image_digests"][:len(earlier + added)] == earlier + added
+
+
+def test_sglang_amendment_adds_the_pinned_sglang_images_and_launch_only():
+    """2026-12-13 user decision "개정해": VE-NURI also approves the SGLang 0.5.22·0.5.23 images and launch."""
+    from guard.adapters.sglang_release_profiles import release_profile as sglang_profile
+    previous = ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json"
+    latest = ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json"
+    assert campaign.ENTERPRISE_DECISIONS[-1] == latest and campaign.ENTERPRISE_DECISIONS[-2] == previous
+    assert campaign.decision_chain_reaches(PACK.ref().model_dump(mode="json"))
+    amendment = json.loads(latest.read_bytes())
+    assert amendment["status"] == "CONFIRMED" and amendment["authority"]["decided_by"] == "user"
+    assert amendment["base_document"]["file_sha256"] == sha256(previous.read_bytes()).hexdigest()
+    assert amendment["pack_ref"] == PACK.ref().model_dump(mode="json") and "previous_pack_ref" not in amendment
+    assert amendment["engine_executed"] is False and amendment["observed_values_used_to_relax_policy"] is False
+    decided = {(row["check_id"], row["key"]): row["value"] for row in amendment["decisions"]}
+    assert list(decided) == [("SUP-04", "approved_image_digests"), ("SUP-04", "approved_launch")]
+    chain = campaign.ENTERPRISE_DECISIONS[:-1]
+
+    def before(key):
+        return [row["value"] for path in chain for row in json.loads(path.read_bytes())["decisions"]
+                if (row["check_id"], row["key"]) == ("SUP-04", key)][-1]
+
+    # Every vLLM image stays approved; the only additions are the SGLang release profile images.
+    images = [sglang_profile(version)["images"][0] for version in ("0.5.22", "0.5.23")]
+    assert decided[("SUP-04", "approved_image_digests")] == before("approved_image_digests") + images
+    # The vLLM launch stays approved; the only added launch is the SGLang release launch command.
+    commands = {tuple(sglang_profile(version)["launch"]["command"]) for version in ("0.5.22", "0.5.23")}
+    assert len(commands) == 1
+    vllm_launch = before("approved_launch")
+    launch = scope.validate_launch_policy(decided[("SUP-04", "approved_launch")])
+    assert scope.approved_entrypoints(launch) == [vllm_launch["entrypoint"], list(commands.pop())]
+    assert {key: launch[key] for key in ("code_selection_args", "code_selection_env")} == {
+        key: vllm_launch[key] for key in ("code_selection_args", "code_selection_env")}
+    values, _ = campaign.enterprise_policy_values(PACK, campaign.single_gpu_checks(PACK))
+    assert values["SUP-04"]["approved_image_digests"] == decided[("SUP-04", "approved_image_digests")]
+    assert values["SUP-04"]["approved_launch"] == launch
 
 
 def test_campaign_policy_values_carry_both_new_keys():
@@ -947,6 +985,42 @@ def test_sup04_missing_pod_command_is_a_gap_not_an_unapproved_entrypoint():
     assert "SUP04_LAUNCH_COMMAND_UNAVAILABLE" in out["gaps"]
     assert _classify(_raw(), overlay={}, command=["/other"])["execution_code_unapproved"] == [
         {"kind": "entrypoint", "name": "command"}]
+
+
+SEVERAL = {"entrypoints": [["/usr/local/bin/vllm-nonroot-entrypoint.sh"], ["python3", "-m", "sglang.launch_server"]],
+           "code_selection_args": [], "code_selection_env": []}
+
+
+@pytest.mark.parametrize("command, approved", [(["/usr/local/bin/vllm-nonroot-entrypoint.sh"], True),
+                                               (["python3", "-m", "sglang.launch_server"], True),
+                                               (["python3", "-m", "sglang.launch_server", "--x"], False),
+                                               (["python3", "-m"], False), (["/other"], False)])
+def test_sup04_several_approved_launches_match_only_an_exact_listed_command(command, approved):
+    # 2026-12-13 VE-NURI amendment: more than one approved engine launch, each an exact Pod command.
+    launch = scope.validate_launch_policy(deepcopy(SEVERAL))
+    assert scope.approved_entrypoints(launch) == SEVERAL["entrypoints"]
+    assert scope.approved_entrypoints(LAUNCH) == [LAUNCH["entrypoint"]]
+    out = scope.classify(_raw(), overlay={}, launch=launch, surface_value=REVIEWED,
+                         overlay_args=["--middleware", "guard_lifecycle_sensor.Middleware"], engine_uid=1000,
+                         started_ns=100, pod_command=command)
+    entrypoint_items = [row for row in out["execution_code_unapproved"] if row["kind"] == "entrypoint"]
+    assert entrypoint_items == ([] if approved else [{"kind": "entrypoint", "name": "command"}])
+
+
+@pytest.mark.parametrize("damage", [
+    lambda v: {**v, "entrypoint": ["/usr/local/bin/vllm-nonroot-entrypoint.sh"]},
+    lambda v: {**v, "entrypoints": []},
+    lambda v: {**v, "entrypoints": [["python3"], ["python3"]]},
+    lambda v: {**v, "entrypoints": [[]]},
+    lambda v: {**v, "entrypoints": [["python3", ""]]},
+    lambda v: {**v, "entrypoints": ["python3"]},
+    lambda v: {**v, "entrypoints": [["python3", 1]]},
+    lambda v: {key: value for key, value in v.items() if key != "code_selection_env"},
+    lambda v: {**v, "code_selection_args": ["--x", "--x"]},
+])
+def test_sup04_approved_launch_shapes_stay_closed(damage):
+    with pytest.raises(ValueError):
+        scope.validate_launch_policy(damage(deepcopy(SEVERAL)))
 
 
 def test_callback_prepared_binds_only_as_an_executor_input_not_inside_a_record_input():

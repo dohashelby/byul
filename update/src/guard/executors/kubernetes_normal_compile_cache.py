@@ -111,10 +111,23 @@ def normal_compile_cache_transport(target, env, *, duration, binary="kubectl", r
     return normal_startup_load_transport(target, env, duration=duration, binary=binary, runner=runner)
 
 
-def _compile_profile(adapter, env):
+def _compile_lookup(adapter, env):
+    """The reviewed compile cache contract of the adapter, else of the engine provider (unvalidated)."""
     method = getattr(adapter, "compile_cache_source", None)
-    source = (method(env) if callable(method) else
-              get_provider(env.engine.name).evidence_contract("compile_cache_source", env))
+    return (method(env) if callable(method) else
+            get_provider(env.engine.name).evidence_contract("compile_cache_source", env))
+
+
+def compile_source_absence(adapter, env, check_id="SUP-07"):
+    """The release's declared absence when its startup or compile cache source contract is missing, else None."""
+    from .kubernetes_normal_startup_load import _source_lookup
+    from .supply_source_absence import contract_absence
+    return contract_absence(env, check_id, lambda: (
+        None if _source_lookup(adapter, env) is None or _compile_lookup(adapter, env) is None else True))
+
+
+def _compile_profile(adapter, env):
+    source = _compile_lookup(adapter, env)
     if (type(source) is not dict or source.keys() - {"aot", "log_prefix"} != _SOURCE_KEYS
             or "log_prefix" in source and (type(source["log_prefix"]) is not str
                 or not re.fullmatch(r"\[[A-Za-z0-9_]{1,40}\] ", source["log_prefix"]))
@@ -362,6 +375,15 @@ class KubernetesNormalCompileCacheExecutor:
         source_reader.deadline = metadata_reader.deadline = logs.deadline
         return target_sha, startup, compile_profile, logs, source_reader, metadata_reader
 
+    def _declared_inputs(self, target, env, *, duration, expected_target_sha256):
+        """The exact target and its boot transport when the release declares no compile source contract."""
+        from .supply_source_absence import boot_transport
+        target_sha = sha256_hex(canonical_json(target))
+        if target_sha != expected_target_sha256 or self._expected_target_sha256 not in (None, target_sha):
+            raise ValueError
+        return target_sha, boot_transport(target, env, duration=duration,
+                                          binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self.runner)
+
     def prepared_normal_compile_cache(self, check, env, values, *, expected_target_sha256):
         """Validate the saved boot selector and configured transport without collecting."""
         from guard.adapters.vllm_file_read_sensor import dependency
@@ -370,8 +392,11 @@ class KubernetesNormalCompileCacheExecutor:
         try:
             target = strict_json(dependency(self.cfg["target"], None), limit=65536)
             adapter = get_provider(env.engine.name).adapter()
-            self._target_inputs(target, env, adapter, duration=self.cfg.get("max_duration_seconds", 30),
-                                expected_target_sha256=expected_target_sha256)
+            duration = self.cfg.get("max_duration_seconds", 30)
+            if compile_source_absence(adapter, env, check.id) is not None:
+                self._declared_inputs(target, env, duration=duration, expected_target_sha256=expected_target_sha256)
+                return
+            self._target_inputs(target, env, adapter, duration=duration, expected_target_sha256=expected_target_sha256)
         except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, re.error, KubernetesBindingError):
             raise ValueError("SUP07_COMPILE_TARGET_OR_SOURCE_UNVERIFIED") from None
 
@@ -379,13 +404,27 @@ class KubernetesNormalCompileCacheExecutor:
         self.validate_policy(check, values)
         started = utcnow()
         duration = self.cfg.get("max_duration_seconds", 30)
+        absence = None
         try:
             with Path(self.cfg["target"]).open("rb") as stream:
                 target = strict_json(stream.read(65537), limit=65536)
-            target_sha, startup, compile_profile, logs, source_reader, metadata_reader = self._target_inputs(
-                target, env, adapter, duration=duration, expected_target_sha256=self._expected_target_sha256)
+            absence = compile_source_absence(adapter, env, check.id) if adapter is not None else None
+            if absence is not None:
+                target_sha, logs = self._declared_inputs(target, env, duration=duration,
+                                                         expected_target_sha256=self._expected_target_sha256)
+            else:
+                target_sha, startup, compile_profile, logs, source_reader, metadata_reader = self._target_inputs(
+                    target, env, adapter, duration=duration, expected_target_sha256=self._expected_target_sha256)
         except (AttributeError, KeyError, OSError, TypeError, ValueError, re.error, KubernetesBindingError):
             raise ValueError("SUP07_COMPILE_TARGET_OR_SOURCE_UNVERIFIED") from None
+        if absence is not None:
+            # No reviewed compile cache source for this release (declared): the owned boot reads only.
+            from .supply_source_absence import finish_boot
+            return finish_boot(self, check, env, transport=logs, target=target, target_sha256=target_sha,
+                               absence=absence, gap_prefix="SUP07_COMPILE",
+                               base_missing=[*_MISSING, "ordinary_compile_cache_file_metadata"], option=NORMAL_OPTION,
+                               profile=PROFILE, artifact_name="normal_compile_cache.json", started=started,
+                               workdir=workdir)
 
         prefix = target["startup_log_prefix"]
         observed = source_hashes = retained_compile_report = None

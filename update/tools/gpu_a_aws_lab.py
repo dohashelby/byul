@@ -83,6 +83,28 @@ GENERATIONS = {
 _RUN_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,62}')
 _IMAGE = re.compile(r'[a-z0-9./_-]+@sha256:[a-f0-9]{64}')
 _HOST_PATH = re.compile(r'(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){2,10}')
+# 엔진 식별 계약(소문자 식별자). 기본 엔진(vllm)은 위 세대표와 고정 템플릿을 그대로 쓴다.
+_ENGINE = re.compile(r'[a-z][a-z0-9_.-]{0,63}')
+_OPTION = re.compile(r'--[a-z0-9][a-z0-9-]{0,62}')
+_ROUTE = re.compile(r'/[A-Za-z0-9/_-]{0,127}')
+# 판본 행 기동(2026-12-13, SGLang 기본 대상 일괄 실측): 다른 엔진의 기본 기동은 이 세대 하나로만 렌더링한다.
+# 고정 템플릿의 엔진 컨테이너를 그 엔진 판본 행(launch)의 명령·인자 이름·환경·준비 경로로 바꾼다. 센서·lab 없음.
+STOCK_GENERATION = 'release-stock'
+STOCK_SPEC = {'sensor': False, 'args': [], 'env': {}}
+# 같은 기본 기동에 기업 승인 guard chat template(REQ-07·SUP-03, vLLM `v2-template`과 같은 읽기 전용 파일 마운트와
+# `--chat-template <경로>`)을 더한 세대. 행의 `forbidden_args`는 그대로 두고 이 세대의 그 한 인자만 예외로 받는다.
+STOCK_TEMPLATE_GENERATION = 'release-stock-template'
+STOCK_GENERATIONS = {STOCK_GENERATION: STOCK_SPEC,
+                     STOCK_TEMPLATE_GENERATION: {'sensor': False, 'template': True,
+                                                 'args': ['--chat-template', CHAT_TEMPLATE_PATH], 'env': {}}}
+# 고정 템플릿(vLLM 철자)의 엔진 인자와 그 의미 이름. 판본 행 `launch.argument_names`가 같은 의미 이름을 그 엔진
+# 철자로 준다. 순서는 템플릿 args의 순서와 같다(첫 자리는 모델 경로).
+TEMPLATE_MODEL_PATH = '/models'
+TEMPLATE_ARGUMENTS = (('--served-model-name', 'served_model_name'), ('--host', 'host'), ('--port', 'port'),
+                      ('--tensor-parallel-size', 'tensor_parallel_size'), ('--max-model-len', 'max_model_len'),
+                      ('--max-num-seqs', 'max_num_seqs'), ('--gpu-memory-utilization', 'gpu_memory_utilization'))
+TEMPLATE_PROBE_PATH = '/health'
+TEMPLATE_PROBES = ('startupProbe', 'readinessProbe')
 
 
 def _sha(raw):
@@ -105,14 +127,61 @@ def normal_tp2_release(version, image):
     return any((row['version'], row['image']) == (version, image) for row in versions().values())
 
 
+def release_stock_container(container, release, extra_engine_args):
+    """고정 템플릿의 엔진 컨테이너를 판본 행의 기본 기동으로 바꾼다(제자리). 바꾼 창 길이 인자 이름을 돌려준다.
+
+    명령은 행의 `launch.command`, 모델 경로는 `launch.model_argument` 뒤에 두고, 템플릿의 vLLM 철자 인자는
+    `launch.argument_names`의 같은 의미 이름으로 바꾼다(값은 그대로). 행의 `removed_env`(그 엔진에 없는 환경)를
+    빼고 startup·readiness probe 경로를 행의 `readiness_path`로 둔다. 행·템플릿 모양이 다르면 거부한다.
+    """
+    launch = (release or {}).get('launch') or {}
+    names, model_argument = launch.get('argument_names'), launch.get('model_argument')
+    removed, command, ready = launch.get('removed_env'), launch.get('command'), launch.get('readiness_path')
+    semantic = [name for _, name in TEMPLATE_ARGUMENTS]
+    args = container.get('args')
+    if (type(names) is not dict or sorted(names) != sorted(semantic)
+            or any(type(value) is not str or not _OPTION.fullmatch(value) for value in names.values())
+            or len(set(names.values())) != len(names)
+            or type(model_argument) is not str or not _OPTION.fullmatch(model_argument) or model_argument in names.values()
+            or type(command) is not list or not command or any(type(part) is not str or not part for part in command)
+            or type(removed) is not list or any(type(name) is not str or not name for name in removed)
+            or type(ready) is not str or not _ROUTE.fullmatch(ready)
+            or type(args) is not list or len(args) != 1 + 2 * len(TEMPLATE_ARGUMENTS) or args[0] != TEMPLATE_MODEL_PATH
+            or args[1::2] != [option for option, _ in TEMPLATE_ARGUMENTS]
+            or any(container.get(probe, {}).get('httpGet', {}).get('path') != TEMPLATE_PROBE_PATH
+                   for probe in TEMPLATE_PROBES)):
+        raise ValueError('AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE')
+    # 템플릿이 정하는 인자(모델 경로·의미 이름 인자)는 추가 인자로 다시 줄 수 없다.
+    reserved = {model_argument, *names.values()}
+    if any(arg.split('=', 1)[0] in reserved for arg in extra_engine_args):
+        raise ValueError('AWS_RENDER_INPUT_INVALID')
+    renamed = [model_argument, TEMPLATE_MODEL_PATH]
+    for (_, name), value in zip(TEMPLATE_ARGUMENTS, args[2::2]):
+        renamed += [names[name], value]
+    container['command'] = list(command)
+    container['args'] = renamed
+    container['env'] = [row for row in container['env'] if row['name'] not in set(removed)]
+    for probe in TEMPLATE_PROBES:
+        container[probe]['httpGet']['path'] = ready
+    return names['max_model_len']
+
+
 def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revision, host_root, enforce_eager=False,
            engine_version=None, model_id=None, model_host_snapshot=None,
            code_revision=None, extra_engine_args=(), max_model_len=2048, check_id=None, release_launch=False,
-           normal_tp2=False):
-    if (generation not in GENERATIONS or profile not in PROFILES or not _RUN_ID.fullmatch(run_id or '')
+           normal_tp2=False, engine='vllm'):
+    # `engine`: 기본(vllm)은 아래 vLLM 세대표·판본 profile 그대로다. 다른 엔진은 그 provider 판본 행의 기본 기동
+    # (STOCK_GENERATIONS, `release_stock_container`)만 렌더링한다(2026-12-13 SGLang 일괄 실측).
+    stock = engine != 'vllm'
+    if ((generation not in STOCK_GENERATIONS if stock else generation not in GENERATIONS)
+            or profile not in PROFILES or not _RUN_ID.fullmatch(run_id or '')
             or not _IMAGE.fullmatch(engine_image or '') or not re.fullmatch(r'[0-9a-f]{40}', model_revision or '')
             or not _HOST_PATH.fullmatch(host_root or '')):
         raise ValueError('AWS_RENDER_INPUT_INVALID')
+    if stock and (type(engine) is not str or not _ENGINE.fullmatch(engine) or release_launch is not True
+                  or normal_tp2 is not False or check_id is not None or code_revision is not None
+                  or enforce_eager is not False or engine_version is None):
+        raise ValueError('AWS_RELEASE_STOCK_LAUNCH_UNAVAILABLE')
     if generation == NORMAL_TP2_V1_EAGER_GENERATION and (normal_tp2 is not True or extra_engine_args):
         raise ValueError('AWS_NORMAL_TP2_V1_EAGER_LAUNCH_UNAVAILABLE')
     code_selection = generation in {'v2-code-selection-trust', 'v2-code-selection-notrust'}
@@ -139,7 +208,7 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
         raise ValueError('AWS_HANDOFF_TEST_ACCESS_CHANGED')
     cpu_request, cpu_limit, memory_request, memory_limit = PROFILES[profile]
     cache_suffix = f'{profile}-{run_id}' if code_selection else f'{profile}-profile-01'
-    cache = f'/srv/serving/cache/vllm/{engine_image.rsplit("@sha256:", 1)[1]}/{model_revision}/{cache_suffix}'
+    cache = f'/srv/serving/cache/{engine}/{engine_image.rsplit("@sha256:", 1)[1]}/{model_revision}/{cache_suffix}'
     marker_root = f'/cache/hf/byul-code-markers/{run_id}' if code_selection else None
     text = _fill(raw.decode(), {'ENGINE_IMAGE': engine_image, 'MODEL_REVISION': model_revision, 'CACHE_PATH': cache,
         'LAB_PROFILE': profile, 'ENGINE_CPU_REQUEST': cpu_request, 'ENGINE_CPU_LIMIT': cpu_limit,
@@ -147,16 +216,24 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
     deployment, service = yaml.safe_load_all(text)
     if deployment['kind'] != 'Deployment' or service['kind'] != 'Service' or deployment['metadata']['namespace'] != NAMESPACE:
         raise ValueError('AWS_HANDOFF_TEMPLATE_SHAPE_UNEXPECTED')
-    spec = GENERATIONS[generation]
+    spec = STOCK_GENERATIONS[generation] if stock else GENERATIONS[generation]
     pod = deployment['spec']['template']
     labels = {'guard.run': run_id, 'byul.a/generation': generation}
     pod['metadata']['labels'].update(labels)
     pod['spec']['enableServiceLinks'] = False  # Service 링크 환경 변수가 MP worker 초기화를 깨뜨렸다(첫 실증).
+    engine_name = engine  # `engine` names the container dict from here on (as before).
     engine, = (c for c in pod['spec']['containers'] if c['name'] == 'engine')
-    from guard.adapters.engine_provider import VllmProvider
-    release = VllmProvider().release_profile(engine_version)
+    if stock:
+        from guard.adapters.engine_provider import get_provider
+        lookup = getattr(get_provider(engine_name), 'release_profile', None)
+        release = lookup(engine_version) if callable(lookup) else None
+    else:
+        from guard.adapters.engine_provider import VllmProvider
+        release = VllmProvider().release_profile(engine_version)
     if type(release_launch) is not bool or release_launch and (release is None or engine_image not in release['images']):
         raise ValueError('AWS_RELEASE_LAUNCH_PROFILE_UNAVAILABLE')
+    # The engine window option keeps the template spelling unless the release row renames it.
+    window_option = release_stock_container(engine, release, extra_engine_args) if stock else '--max-model-len'
     if type(normal_tp2) is not bool or normal_tp2 and (
             generation not in NORMAL_TP2_GENERATIONS or not release_launch or release['launch']['engine'] != 'V1'
             or not normal_tp2_release(engine_version, engine_image)
@@ -176,7 +253,7 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
     # Engine selection belongs to the exact image/release profile, not generation names.
     launch_profile = release['launch'] if release and engine_image in release['images'] else {}
     release_env = dict(launch_profile.get('env') or {})
-    engine['args'][engine['args'].index('--max-model-len') + 1] = str(max_model_len)
+    engine['args'][engine['args'].index(window_option) + 1] = str(max_model_len)
     engine['args'] = [*engine['args'], *spec['args'], *(['--enforce-eager'] if enforce_eager else [])]
     engine['args'] += [*(['--code-revision', code_revision] if code_revision else []), *extra_engine_args]
     engine['args'] += [arg for arg in check_args if arg not in engine['args']]
@@ -194,7 +271,12 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
         shared_memory, = (volume for volume in pod['spec']['volumes'] if volume['name'] == 'shm')
         shared_memory['emptyDir']['sizeLimit'] = '4Gi'
     unsupported = set(launch_profile.get('unsupported_args', []))
+    if stock:  # A release row's own forbidden arguments (code selection, templates, adapters) never render,
+        # except the one approved guard chat template selection of the template generation.
+        unsupported |= set(launch_profile.get('forbidden_args', [])) - ({'--chat-template'} if spec.get('template') else set())
     if any(arg.split('=', 1)[0] in unsupported for arg in engine['args']):
+        raise ValueError('AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED')
+    if stock and spec.get('template') and [arg.split('=', 1)[0] for arg in engine['args']].count('--chat-template') != 1:
         raise ValueError('AWS_RELEASE_LAUNCH_ARGUMENT_UNSUPPORTED')
     if model_host_snapshot is not None:
         model_volume, = (v for v in pod['spec']['volumes'] if v['name'] == 'model')
@@ -240,6 +322,8 @@ def render(handoff_dir, *, generation, profile, run_id, engine_image, model_revi
     engine_yaml = yaml.safe_dump_all([deployment, service], sort_keys=False).encode()
     probe_yaml = yaml.safe_dump(probe, sort_keys=False).encode()
     record = {'schema': SCHEMA, 'handoff_zip_sha256': HANDOFF_ZIP_SHA256, 'template_sha256': TEMPLATE_SHA256,
+        # Only another engine's release-row render names its engine; a record without it is a vLLM render.
+        **({'engine': engine_name} if stock else {}),
         'generation': generation, 'profile': profile, 'run_id': run_id, 'engine_image': engine_image,
         'model_revision': model_revision, 'cache_path': cache, 'enforce_eager': enforce_eager,
         'max_model_len': max_model_len,

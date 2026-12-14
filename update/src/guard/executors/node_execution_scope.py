@@ -131,15 +131,36 @@ def overlay_code(target):
         raise NodeScopeError('SUP04_OVERLAY_CODE_DECLARATION_INVALID') from None
 
 
+def _argv(value):
+    return type(value) is list and bool(value) and all(type(item) is str and item for item in value)
+
+
 def validate_launch_policy(value):
-    """`approved_launch`: the approved entrypoint and the approved code-selection items (closed)."""
-    if (type(value) is not dict or set(value) != {'entrypoint', 'code_selection_args', 'code_selection_env'}
-            or type(value['entrypoint']) is not list or not value['entrypoint']
-            or any(type(item) is not str or not item for item in value['entrypoint'])
+    """`approved_launch`: the approved entrypoint(s) and the approved code-selection items (closed).
+
+    Two closed shapes: one approved Pod command (`entrypoint`, Pack@41 2026-12-04), or more than
+    one (`entrypoints`, a list of distinct Pod commands; VE-NURI 2026-12-13 amendment, when the
+    enterprise approves more than one engine's launch). A running Pod command matches only an
+    exact listed command.
+    """
+    keys = set(value) if type(value) is dict else set()
+    single = keys == {'entrypoint', 'code_selection_args', 'code_selection_env'}
+    several = keys == {'entrypoints', 'code_selection_args', 'code_selection_env'}
+    if (not (single or several)
+            or single and not _argv(value['entrypoint'])
+            or several and (type(value['entrypoints']) is not list or not value['entrypoints']
+                            or not all(_argv(item) for item in value['entrypoints'])
+                            or len({tuple(item) for item in value['entrypoints']}) != len(value['entrypoints']))
             or any(type(value[key]) is not list or any(type(item) is not str or not item for item in value[key])
                    or len(set(value[key])) != len(value[key]) for key in ('code_selection_args', 'code_selection_env'))):
-        raise ValueError('approved_launch must be {entrypoint: [str], code_selection_args: [str], code_selection_env: [str]}')
+        raise ValueError('approved_launch must be {entrypoint: [str] or entrypoints: [[str]], '
+                         'code_selection_args: [str], code_selection_env: [str]}')
     return value
+
+
+def approved_entrypoints(launch):
+    """The approved Pod commands of a validated `approved_launch`, in policy order."""
+    return [list(item) for item in launch['entrypoints']] if 'entrypoints' in launch else [list(launch['entrypoint'])]
 
 
 def surface(env):
@@ -562,7 +583,7 @@ def classify(raw, *, overlay, launch, surface_value, overlay_args, engine_uid, s
         # No explicit Pod command (the image entrypoint, covered by the digest) or an unread
         # spec: not a launch fact, so the scope stays incomplete instead of a confirmed item.
         gaps.add('SUP04_LAUNCH_COMMAND_UNAVAILABLE')
-    elif pod_command != launch['entrypoint']:
+    elif pod_command not in approved_entrypoints(launch):
         launch_items.append({'kind': 'entrypoint', 'name': 'command'})
     unapproved.extend({key: value for key, value in item.items() if key != 'pid'} for item in launch_items)
     # 4. executable mappings outside the image root and the classified files.

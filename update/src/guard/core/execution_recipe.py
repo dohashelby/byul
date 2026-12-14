@@ -122,6 +122,7 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
     from guard.executors.kubernetes_response_content import route_target_bytes
     from guard.executors.lifecycle_transition import REDEPLOY_CHECKS, REDEPLOY_SIDE_REUSE, inputs_manifest, redeployment_side_reuse
     from guard.executors.rank_common_input import recipe_source_files
+    from guard.executors.declared_record_absence import declared_branch
     from guard.executors.run_binding import (INITIALIZATION_CHECKS, OBS06_STAGE4_MIN_CHECK_REVISION, SUPPLY_RECORD_CHECKS,
                                              file_hash, initialization_recipe_digests, native_route_preparation_missing,
                                              supply_record_recipe_digests)
@@ -208,7 +209,9 @@ def configuration_sha256(cfg, environments=(), *, target_snapshots=None, normal_
                     continue  # Legacy policy-supplied scenario digests have no file to pin.
                 try:
                     settings = for_check(effective, 'initialization', check_id)['initialization']
-                    digests = initialization_recipe_digests(settings, bindings[check_id])
+                    # A declared engine-record absence of this side's release pins the scenario only.
+                    absent = env is not None and declared_branch(env, 'initialization', check_id, settings) is not None
+                    digests = initialization_recipe_digests(settings, bindings[check_id], prepared=not absent)
                 except (KeyError, TypeError, ValueError, OSError):
                     digests = None
                 init_inputs[side + ':' + check_id] = digests

@@ -203,6 +203,27 @@
       ]
     },
     {
+      "id": "sglang-stock-campaign-http/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "boundary_egress",
+        "log_integrity",
+        "native_input",
+        "observation_state",
+        "request_input_checks",
+        "response_content",
+        "sampling",
+        "stored_responses",
+        "stream_buffer",
+        "template_supply",
+        "unix_ipc"
+      ]
+    },
+    {
       "id": "vllm-configured-lifecycle-rows/1",
       "engine": "vllm",
       "versions": [

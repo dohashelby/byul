@@ -77,6 +77,7 @@ from serving_runtime.observation.retention import RecordRetention
 from serving_runtime.policy.revalidation import RevalidationRequests
 from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
 from serving_runtime.gateway.fair_queue import FairSlotPool
+from serving_runtime.gateway.request_timing import RequestTimings
 from serving_runtime.gateway.request_flow import ConcurrencyLimiter, RequestFlow
 from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.route_rejections import RouteRejections
@@ -350,6 +351,9 @@ class GatewayApp:
             **({"scheduling_policy_priority": self._scheduling_policy_is_priority}
                if self._scheduling_policy_is_priority() else {}),
         )
+
+        if os.environ.get("BYUL_GATEWAY_REQUEST_TIMING") == "1":
+            self._request_flow.request_timings = RequestTimings()
 
         self._server: LimitedThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -1257,6 +1261,9 @@ class GatewayApp:
             incident_query=self.incident_query,
             record_rejected=self._route_rejections.record,
             route_rejections=self._route_rejections.query,
+            request_timing_lookup=(
+                self._request_flow.request_timings.lookup if self._request_flow.request_timings is not None else None
+            ),
         )
         self._server = LimitedThreadingHTTPServer(
             (self.config.host, self.config.gateway_port),

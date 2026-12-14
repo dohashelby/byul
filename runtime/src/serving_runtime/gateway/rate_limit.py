@@ -22,6 +22,7 @@ from time import monotonic_ns
 from typing import Callable
 
 from serving_runtime.gateway.auth import Principal, PrincipalRateLimit
+from serving_runtime.gateway.request_timing import current_request_timing
 
 
 _NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -103,6 +104,10 @@ class PrincipalRateLimiter:
         principal_id = principal.principal_id
         with self._lock:
             now = self._clock_ns()
+            timing = current_request_timing.get()
+            if timing is not None:
+                count = self._in_flight.get(principal_id, 0) if limit.max_concurrent is not None else None
+                timing.principal_checked(count, limit.max_concurrent)
             capacity = limit.burst * _REQUEST_CREDIT
             budget = self._budgets.get(principal_id)
             credit = capacity
@@ -139,6 +144,9 @@ class PrincipalRateLimiter:
             return
         with self._lock:
             self._drop_in_flight(principal.principal_id)
+            timing = current_request_timing.get()
+            if timing is not None:
+                timing.mark("principal_slot_released")
 
     def _drop_in_flight(self, principal_id: str) -> None:
         count = self._in_flight.get(principal_id, 0)

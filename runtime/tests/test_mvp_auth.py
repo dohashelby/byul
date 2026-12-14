@@ -5,10 +5,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from io import BytesIO
+from http.client import HTTPConnection
 from email.message import Message
 import json
 from pathlib import Path
 import tempfile
+from threading import Barrier, Event
 import time
 import unittest
 from types import SimpleNamespace
@@ -409,6 +411,124 @@ class AuthHttpBase(TempFiles, unittest.TestCase):
     def receipts(self) -> int:
         records, _ = JsonlStore(self.data_dir / "engine_receipts.jsonl").read_all()
         return len(records)
+
+
+class GatewayTimingHttpTests(AuthHttpBase):
+    def _read_evidence(self, request_id, token, *, timing=True):
+        suffix = "?gateway_timing=1" if timing else ""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        request = Request(self.url(f"/api/requests/{request_id}/evidence" + suffix), headers=headers)
+        with urlopen(request, timeout=3) as response:
+            return json.load(response)
+
+    def _read_done(self, gateway):
+        with closing(HTTPConnection(*gateway.address, timeout=6)) as connection:
+            payload = {**json.loads(chat()), "stream": True}
+            connection.request(
+                "POST", "/v1/chat/completions", json.dumps(payload),
+                {"Authorization": f"Bearer {INFERENCE_TOKEN}", "Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            with closing(response):
+                self.assertEqual(response.status, 200)
+                self.assertTrue(any(line.strip() == b"data: [DONE]" for line in response))
+                return response.headers["X-Request-ID"]
+
+    def _assert_wave(self, concurrency):
+        with patch.dict("os.environ", {"BYUL_GATEWAY_REQUEST_TIMING": "1"}):
+            gateway = self.start(write_evidence_auth_fixture(Path(self.temporary.name)), max_concurrent_requests=16)
+        self.engine.stream_interval_s = 0
+        self.engine.header_delay_s = 0.015
+        reached_final = Barrier(concurrency + 1, timeout=8)
+        allow_final = Event()
+        store = gateway._records.store
+        append = store.append
+
+        def gate_final(record):
+            if record["phase"] == "final" and record["final_outcome"] == "completed":
+                reached_final.wait()
+                if not allow_final.wait(8):
+                    raise AssertionError("timed out waiting for test journal gate")
+            return append(record)
+
+        with patch.object(store, "append", side_effect=gate_final):
+            try:
+                # Fill the slots while final writes are held, without depending on the mock server's listen backlog.
+                request_ids = [self._read_done(gateway) for _ in range(concurrency)]
+                reached_final.wait()
+                if concurrency == 16:
+                    self._assert_full_slot_rejection()
+            finally:
+                allow_final.set()
+
+        points = (
+            "request_validation_finished", "gateway_slot_decided",
+            "journal_started_append_started", "journal_started_append_finished", "engine_connect_started", "engine_connected",
+            "engine_request_written", "engine_headers_wait_started", "engine_headers_received", "downstream_headers_flushed",
+            "chat_first_data_flushed", "chat_done_flushed", "relay_finished",
+            "journal_final_append_started", "journal_final_append_finished", "gateway_slot_released",
+        )
+        for request_id in request_ids:
+            deadline = time.monotonic() + 3
+            while gateway._request_flow.request_timings.lookup(request_id) is None:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.005)
+            detail = self._read_evidence(request_id, EVIDENCE_TEST_TOKEN)
+            trace = detail["gateway_timing"]
+            self.assertEqual(trace["schema_version"], "gateway-request-timing/1.0")
+            self.assertEqual(trace["journal_appended"], {"started": True, "response_started": True, "final": True})
+            values = [trace["offsets_ns"][point] for point in points]
+            self.assertEqual(values, sorted(values))
+            marks = trace["offsets_ns"]
+            self.assertGreaterEqual(marks["engine_headers_received"] - marks["engine_request_written"], 15_000_000)
+            self.assertIsNone(trace["rejection"])
+            self.assertTrue(trace["gateway_slot"]["granted"])
+            self.assertEqual(set(trace), {"schema_version", "started_monotonic_ns", "offsets_ns", "journal_appended",
+                                          "gateway_slot", "principal_limit", "rejection"})
+
+        self.assertNotIn("gateway_timing", self._read_evidence(request_id, EVIDENCE_TEST_TOKEN, timing=False))
+        for token, status in ((None, 401), (VIEWER_TOKEN, 403), (INFERENCE_TOKEN, 403)):
+            with self.assertRaises(HTTPError) as denied:
+                self._read_evidence(request_id, token)
+            with closing(denied.exception):
+                self.assertEqual(denied.exception.code, status)
+        request = Request(self.url(f"/api/requests/{request_id}?gateway_timing=1"),
+                          headers={"Authorization": f"Bearer {VIEWER_TOKEN}"})
+        with urlopen(request, timeout=3) as response:
+            self.assertNotIn("gateway_timing", json.load(response))
+
+    def _assert_full_slot_rejection(self):
+        code, headers, _body = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual(code, 429)
+        self.assertEqual(headers["Retry-After"], "1")
+        request_id = headers["X-Request-ID"]
+        deadline = time.monotonic() + 3
+        while "gateway_timing" not in (detail := self._read_evidence(request_id, EVIDENCE_TEST_TOKEN)):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+        trace = detail["gateway_timing"]
+        self.assertEqual(trace["gateway_slot"], {"in_flight_before": 16, "limit": 16, "waiting": 0, "granted": False})
+        self.assertEqual(trace["rejection"], {"http_status": 429, "source": "gateway",
+                         "reason_code": "CONCURRENCY_LIMIT", "rule_id": "max_concurrent_requests", "retry_after_s": 1})
+        self.assertEqual(trace["journal_appended"], {"final": True})
+        self.assertNotIn("gateway_slot_released", trace["offsets_ns"])
+        self.assertNotIn("engine_connect_started", trace["offsets_ns"])
+
+    def test_four_requests_join_gateway_timing_to_protected_evidence(self):
+        self._assert_wave(4)
+
+    def test_eight_requests_join_gateway_timing_to_protected_evidence(self):
+        self._assert_wave(8)
+
+    def test_sixteen_requests_hold_slots_after_done_until_final_audit(self):
+        self._assert_wave(16)
+
+    def test_requested_timing_is_absent_when_gateway_timing_is_disabled(self):
+        with patch.dict("os.environ", {"BYUL_GATEWAY_REQUEST_TIMING": "0"}):
+            self.start(write_evidence_auth_fixture(Path(self.temporary.name)))
+        code, headers, _body = self.post(chat(), INFERENCE_TOKEN)
+        self.assertEqual(code, 200)
+        self.assertNotIn("gateway_timing", self._read_evidence(headers["X-Request-ID"], EVIDENCE_TEST_TOKEN))
 
 
 class AuthGatewayHttpTests(AuthHttpBase):

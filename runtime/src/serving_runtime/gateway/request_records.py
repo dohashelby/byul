@@ -11,6 +11,7 @@ from typing import Any, Callable
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import upstream_request_id
+from serving_runtime.gateway.request_timing import current_request_timing
 from serving_runtime.policy.policy import PolicyState, policy_feature_status
 from serving_runtime.observation.store import AppendRollbackError, JsonlStore
 from serving_runtime.gateway.validator import Decision
@@ -125,6 +126,19 @@ class RequestRecords:
             }
 
     def append(self, record: dict[str, Any]) -> bool:
+        timing = current_request_timing.get()
+        if timing is None:
+            return self._append_record(record)
+        phase = record["phase"]
+        timing.mark(f"journal_{phase}_append_started")
+        try:
+            appended = self._append_record(record)
+            timing.journal_appended[phase] = appended
+            return appended
+        finally:
+            timing.mark(f"journal_{phase}_append_finished")
+
+    def _append_record(self, record: dict[str, Any]) -> bool:
         phase = record["phase"]
         attempts = 1 if phase == "started" else 2
         for _ in range(attempts):

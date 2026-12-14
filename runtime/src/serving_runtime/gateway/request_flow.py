@@ -31,6 +31,7 @@ from serving_runtime.policy.policy_state import RevocationState, evaluate_policy
 from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
 from serving_runtime.gateway.relay import Relay, StreamResponse, engine_error
 from serving_runtime.gateway.request_records import RequestRecords
+from serving_runtime.gateway.request_timing import RequestTiming, RequestTimings, current_request_timing, mark_request_timing
 from serving_runtime.gateway.response_timeout import write_response_before
 from serving_runtime.gateway.validator import Decision, attach_image_meta, validate_request
 
@@ -93,16 +94,20 @@ class ConcurrencyLimiter:
 
     def try_acquire(self) -> bool:
         with self._lock:
-            if self._in_flight >= self._limit:
-                return False
-            self._in_flight += 1
-            return True
+            granted = self._in_flight < self._limit
+            timing = current_request_timing.get()
+            if timing is not None:
+                timing.slot_decided(self._in_flight, self._limit, granted)
+            if granted:
+                self._in_flight += 1
+            return granted
 
     def release(self) -> None:
         with self._lock:
             if self._in_flight <= 0:
                 raise RuntimeError("in-flight request counter underflow")
             self._in_flight -= 1
+            mark_request_timing("gateway_slot_released")
 
     def status(self) -> dict[str, int]:
         with self._lock:
@@ -170,6 +175,7 @@ class RequestFlow:
         self._relay = relay
         self._concurrency = concurrency
         self._principal_rates = PrincipalRateLimiter()
+        self.request_timings: RequestTimings | None = None
 
     def finish_without_relay(
         self,
@@ -454,7 +460,22 @@ class RequestFlow:
         request_kind: str,
     ) -> None:
         call = _RequestCall(response, request_id, route, request_kind)
+        timings = self.request_timings
+        if timings is None:
+            self._handle_call(call)
+            return
+        timing = RequestTiming()
+        token = current_request_timing.set(timing)
+        try:
+            self._handle_call(call)
+        finally:
+            current_request_timing.reset(token)
+            timings.remember(request_id, timing)
+
+    def _handle_call(self, call: _RequestCall) -> None:
+        response, request_id, route = call.response, call.request_id, call.route
         prepared = self._prepare_request(call)
+        mark_request_timing("request_validation_finished")
         if prepared is None:
             return
         decision, stream = prepared.decision, prepared.stream
@@ -979,6 +1000,9 @@ class RequestFlow:
             model=decision.model,
             max_tokens=decision.max_tokens,
         )
+        timing = current_request_timing.get()
+        if timing is not None:
+            timing.rejected(limited, retry_after)
         self.finish_without_relay(
             response,
             request_id,
@@ -1201,6 +1225,10 @@ class RequestFlow:
             **({"priority": prepared.priority} if prepared.priority is not None else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
+        mark_request_timing("relay_finished")
+        timing = current_request_timing.get()
+        if timing is not None and not response_started and final_decision.http_status == 429:
+            timing.rejected(final_decision, final_decision.retry_after)
         backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
             request_id, final_outcome, response_started
         )
@@ -1300,6 +1328,10 @@ class RequestFlow:
             **({"downstream": downstream} if isinstance(downstream, socket.socket) else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
+        mark_request_timing("relay_finished")
+        timing = current_request_timing.get()
+        if timing is not None and final_decision.http_status == 429:
+            timing.rejected(final_decision, final_decision.retry_after)
         backend_receipt, sglang_rid = self._backend_response_evidence(
             request_id, deadline=final_decision.reason_code == "ENGINE_DEADLINE"
         )

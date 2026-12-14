@@ -18,6 +18,7 @@ from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
+from serving_runtime.gateway.request_timing import mark_request_timing
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
 from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, ResponseToolCallAccumulator
 from serving_runtime.gateway.validator import Decision, attach_agent_meta, attach_image_meta
@@ -612,7 +613,9 @@ class Relay:
         watchdog = DeadlineWatchdog(connection, deadline_at, connect_slots=self._connect_slots)
         watchdog.start()
         try:
+            mark_request_timing("engine_connect_started")
             watchdog.connect()
+            mark_request_timing("engine_connected")
             if pod_dispatch is not None:
                 pod_dispatch.verify_peer(connection)
             connection.request(
@@ -629,9 +632,12 @@ class Relay:
                 ),
                 headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
             )
+            mark_request_timing("engine_request_written")
             if pod_dispatch is not None:
                 pod_dispatch.note_request_sent()
+            mark_request_timing("engine_headers_wait_started")
             engine_response = self._read_upstream_headers(downstream, connection, watchdog)
+            mark_request_timing("engine_headers_received")
             watchdog.watch_response(engine_response)
             if watchdog.expired():
                 raise _RelayDeadline()
@@ -910,7 +916,9 @@ class Relay:
             call.cache_salt,
         )
         connection, watchdog = (transport.connection, transport.watchdog)
+        mark_request_timing("engine_connect_started")
         watchdog.connect()
+        mark_request_timing("engine_connected")
         if pod_dispatch is not None:
             pod_dispatch.verify_peer(connection)
         connection.request(
@@ -927,12 +935,15 @@ class Relay:
             ),
             headers=self._backend.request_headers(request_id=request_id, content_type="application/json"),
         )
+        mark_request_timing("engine_request_written")
         if pod_dispatch is not None:
             pod_dispatch.note_request_sent()
+        mark_request_timing("engine_headers_wait_started")
         engine_response = (
             self._read_upstream_headers(getattr(call.response, "connection", None), connection, watchdog)
             if route == CHAT_ROUTE else connection.getresponse()
         )
+        mark_request_timing("engine_headers_received")
         watchdog.watch_response(engine_response)
         if watchdog.expired():
             return (
@@ -1288,6 +1299,10 @@ class Relay:
                     response.write_stream_chunk(safe_event)
                 else:
                     liveness.write(safe_event, terminal=terminal)
+                if terminal:
+                    mark_request_timing("chat_done_flushed")
+                elif has_data and not saw_chunk:
+                    mark_request_timing("chat_first_data_flushed")
                 saw_done = saw_done or terminal
                 saw_chunk = saw_chunk or (has_data and not terminal)
         except _RelayBadEvent:

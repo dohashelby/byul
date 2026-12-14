@@ -23,6 +23,7 @@ from serving_runtime.enforcement.events import ObservationQuery
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.observation.query import QueryError, QueryService, RequestNotFoundError, QueryWindowIncompleteError
 from serving_runtime.gateway.request_flow import ChatIO, transport_decision
+from serving_runtime.gateway.request_timing import mark_request_timing
 from serving_runtime.gateway.validator import Decision
 
 
@@ -147,6 +148,7 @@ class HandlerDependencies:
         "status": {"state": "not_configured"},
         "window": {},
     }
+    request_timing_lookup: Callable[[str], dict[str, Any] | None] | None = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -390,6 +392,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Request-ID", request_id)
         self.end_headers()
         self.wfile.flush()
+        mark_request_timing("downstream_headers_flushed")
 
     def write_stream_chunk(self, chunk: bytes) -> None:
         self.wfile.write(chunk)
@@ -494,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, payload if evidence else observations_summary(payload))
 
-    def _request_detail(self, rest: str) -> None:
+    def _request_detail(self, rest: str, *, include_gateway_timing: bool = False) -> None:
         evidence = rest.endswith("/evidence")
         request_id = rest[: -len("/evidence")] if evidence else rest
         if not _REQUEST_ID_PATTERN.fullmatch(request_id):
@@ -520,6 +523,11 @@ class Handler(BaseHTTPRequestHandler):
         if not evidence:
             self._send_json(200, request_summary(detail))
             return
+        lookup = getattr(self.dependencies, "request_timing_lookup", None) if include_gateway_timing else None
+        if lookup is not None:
+            timing = lookup(request_id)
+            if timing is not None:
+                detail = {**detail, "gateway_timing": timing}
         body = json.dumps(detail, ensure_ascii=False, indent=2).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -627,7 +635,8 @@ class Handler(BaseHTTPRequestHandler):
             serve_requests_list(self, parsed.query)
             return
         if path.startswith("/api/requests/"):
-            self._request_detail(path[len("/api/requests/") :])
+            include_timing = path.endswith("/evidence") and parse_qs(parsed.query).get("gateway_timing") == ["1"]
+            self._request_detail(path[len("/api/requests/") :], include_gateway_timing=include_timing)
             return
         if path in {"/v1/chat/completions", "/v1/completions"}:
             self._method_not_allowed()

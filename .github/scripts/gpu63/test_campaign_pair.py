@@ -46,8 +46,63 @@ def test_runner_pair_mode_pulls_runs_the_front_with_the_pair_and_removes_pulled_
     assert 'run_child timeout --signal=TERM --kill-after=210s 240m \\\n' in pair
     assert 'if [ "$stopping" -ne 0 ]; then status=143; fi' in pair
     assert 'ctr -n k8s.io images pull --platform linux/amd64 "$image"' in pair
-    assert 'ctr -n k8s.io images rm "$image"' in pair and 'pulled+=("$image")' in pair
+    assert 'remove_image "$image" "PAIR_IMAGE_REMOVE_FAILED $image" || true' in pair and 'pulled+=("$image")' in pair
     assert 'workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")' in runner
+
+
+def _node_script(name):
+    runner = (Path(__file__).parent / "campaign_local_run.sh").read_text()
+    marker = {"pair": "cat >\"$stage/pair.sh\" <<'PAIR'", "release": "cat >\"$stage/release.sh\" <<'RELEASE'"}[name]
+    return runner.split(marker, 1)[1].split("\n" + name.upper() + "\n", 1)[0]
+
+
+@pytest.mark.parametrize("name,call", [
+    ("pair", 'remove_image "$image" "PAIR_IMAGE_REMOVE_FAILED $image" || true'),
+    ("release", 'remove_image "$image" "RELEASE_IMAGE_REMOVE_FAILED $version" || true'),
+])
+def test_removing_a_pulled_image_also_removes_the_cri_id_references_left_on_it(tmp_path, name, call):
+    """2026-12-14: CRI's `sha256:<config>` reference kept every earlier pulled image's content on the node."""
+    import os
+    import subprocess
+    script = _node_script(name)
+    assert call in script and script.index("remove_image() {") < script.index(call)
+    helper = "remove_image() {" + script.split("remove_image() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+    state = tmp_path / "images"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ctr").write_text(
+        "#!/bin/bash\n"
+        f"state={state}\n"
+        'case "$3 $4" in\n'
+        "  'images rm') awk -v r=\"$5\" '$1 == r {f = 1} END {exit !f}' \"$state\" || exit 1\n"
+        "     awk -v r=\"$5\" '$1 != r' \"$state\" > \"$state.new\" && mv \"$state.new\" \"$state\";;\n"
+        "  'images ls') echo 'REF TYPE DIGEST SIZE PLATFORMS LABELS'; cat \"$state\";;\n"
+        "  *) exit 2;;\n"
+        "esac\n")
+    (bin_dir / "ctr").chmod(0o755)
+    manifest = "application/vnd.oci.image.manifest.v1+json"
+    pulled = "docker.io/lmsysorg/sglang@sha256:" + "a" * 64
+    config_ref = "sha256:" + "c" * 64
+    other_ref = "docker.io/vllm/vllm-openai@sha256:" + "b" * 64
+    other_id = "sha256:" + "d" * 64
+
+    def run(rows, image=pulled):
+        state.write_text("".join(f"{ref} {manifest} {digest} 9.0 GiB linux/amd64 -\n" for ref, digest in rows))
+        reply = subprocess.run(["bash", "-c", f'set -u\n{helper}remove_image "$1" "FAILED $1"; echo rc=$?', "_", image],
+                               capture_output=True, text=True, timeout=30,
+                               env={"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        return reply.stdout.strip(), reply.stderr, [line.split()[0] for line in state.read_text().splitlines()]
+
+    a, b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    # The name and CRI's ID reference on the same digest go; another image and its ID reference stay.
+    assert run([(pulled, a), (config_ref, a), (other_ref, b), (other_id, b)]) == ("rc=0", "", [other_ref, other_id])
+    # Another name on the same digest keeps the content: only the pulled name goes.
+    tag = "docker.io/lmsysorg/sglang:v0.5.22"
+    assert run([(pulled, a), (tag, a), (config_ref, a)]) == ("rc=0", "", [tag, config_ref])
+    # Only the name (no ID reference): as before.
+    assert run([(pulled, a), (other_ref, b)]) == ("rc=0", "", [other_ref])
+    # A name that is not there is reported with the caller's line; nothing else is touched.
+    assert run([(config_ref, a), (other_ref, b)]) == ("rc=1", f"FAILED {pulled}\n", [config_ref, other_ref])
 
 
 def test_pair_mode_starts_no_front_step_past_the_kubelet_image_gc_threshold(tmp_path):

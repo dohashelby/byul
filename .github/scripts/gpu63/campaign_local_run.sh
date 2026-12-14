@@ -610,6 +610,20 @@ if [ "${#versions[@]}" -eq 0 ] || [ "${#versions[@]}" -ne "${#refs[@]}" ]; then
 fi
 child="" stopping=0 status=0
 trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+# CRI keeps its own image ID reference (`sha256:<config digest>`) to the content of a pulled name, so removing the
+# name alone left every pulled image's layers and snapshots on the node (2026-12-14: the image filesystem reached
+# the kubelet's GC threshold, which then removed the lab Gateway and vLLM 0.30.0 images). After the name, the
+# references left on the same digest go too, when every one of them is such an ID reference.
+remove_image() {  # remove_image IMAGE FAILURE_LINE
+    local digest=${1#*@} refs ref
+    ctr -n k8s.io images rm "$1" >/dev/null 2>&1 || { echo "$2" >&2; return 1; }
+    refs=$(ctr -n k8s.io images ls | awk -v d="$digest" 'NR > 1 && $3 == d {print $1}') || { echo "$2" >&2; return 1; }
+    [ -n "$refs" ] || return 0
+    grep -qv '^sha256:[0-9a-f]\{64\}$' <<<"$refs" && return 0
+    for ref in $refs; do
+        ctr -n k8s.io images rm "$ref" >/dev/null 2>&1 || { echo "$2" >&2; return 1; }
+    done
+}
 run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
     local rc=0
     "$@" &
@@ -650,7 +664,7 @@ for index in "${!versions[@]}"; do
     echo "RELEASE_CHECK_EXIT $version $rc"
     [ "$rc" -eq 0 ] || status=$rc
     if [ "$resident" = false ]; then
-        ctr -n k8s.io images rm "$image" >/dev/null || echo "RELEASE_IMAGE_REMOVE_FAILED $version" >&2
+        remove_image "$image" "RELEASE_IMAGE_REMOVE_FAILED $version" || true
     fi
 done
 exit "$status"
@@ -671,6 +685,18 @@ engine_args=()
 [ "$engine" = vllm ] || engine_args=(--engine "$engine")
 child="" stopping=0 status=0 pulled=()
 trap 'stopping=1; if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || true; fi' TERM
+# Same as in release.sh: CRI's own `sha256:<config digest>` reference kept the pulled content after the name went
+# (2026-12-14); after the name, the references left on the same digest go too when all are such ID references.
+remove_image() {  # remove_image IMAGE FAILURE_LINE
+    local digest=${1#*@} refs ref
+    ctr -n k8s.io images rm "$1" >/dev/null 2>&1 || { echo "$2" >&2; return 1; }
+    refs=$(ctr -n k8s.io images ls | awk -v d="$digest" 'NR > 1 && $3 == d {print $1}') || { echo "$2" >&2; return 1; }
+    [ -n "$refs" ] || return 0
+    grep -qv '^sha256:[0-9a-f]\{64\}$' <<<"$refs" && return 0
+    for ref in $refs; do
+        ctr -n k8s.io images rm "$ref" >/dev/null 2>&1 || { echo "$2" >&2; return 1; }
+    done
+}
 run_child() {  # run "$@" in the background so one SIGTERM reaches it; returns its exit status
     local rc=0
     "$@" &
@@ -725,7 +751,7 @@ if [ "$status" -eq 0 ]; then
     echo "PAIR_CAMPAIGN_EXIT $status"
 fi
 for image in ${pulled[@]+"${pulled[@]}"}; do
-    ctr -n k8s.io images rm "$image" >/dev/null 2>&1 || echo "PAIR_IMAGE_REMOVE_FAILED $image" >&2
+    remove_image "$image" "PAIR_IMAGE_REMOVE_FAILED $image" || true
 done
 exit "$status"
 PAIR

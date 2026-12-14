@@ -81,12 +81,13 @@ AWS-08의 Pod 교체 뒤에도 네트워크 통제가 유지되는지 AWS-04·05
   --cases AWS-04,AWS-05
 ```
 
-dev 결과와 수정 사항을 확인한 뒤 AWS 묶음 `COST-PLAN.md` 절차로 reference 환경을 준비하고 정식 실행은 8건을 한 프로세스에 묶는다. 이 도구는 dev/reference를 추정하지 않으므로 실제 host profile은 묶음 증거와 함께 확인한다.
+dev 결과와 수정 사항을 확인한 뒤 AWS 묶음 `COST-PLAN.md` 절차로 reference 환경을 준비하고 정식 실행에서는 `--cases AWS-01,AWS-02,AWS-03,AWS-04,AWS-05,AWS-06,AWS-07,AWS-08`처럼 8건(AWS-01~08)을 한 프로세스에 묶어 실행한다.(`--cases`를 생략하면 AWS-01~11이 선택된다.) 이 도구는 dev/reference를 추정하지 않으므로 실제 host profile은 묶음 증거와 함께 확인한다.
 
 ```bash
 .venv/bin/python -B labtools/aws_lab_acceptance.py \
   --kube-context byul-aws-lab \
   --token-env-file ~/runtime-acceptance.env \
+  --cases AWS-01,AWS-02,AWS-03,AWS-04,AWS-05,AWS-06,AWS-07,AWS-08 \
   --evidence-dir evidence/reference \
   --allow-collector-stop \
   --allow-engine-restart
@@ -181,7 +182,7 @@ AWS-04·05 통과만으로는 규칙 전 연결 가능 여부를 입증하지 �
 
 AWS-07은 `systemctl --user stop/start byul-observation-feed`만 수행한다. stop 뒤 heartbeat `stopped`와 Gateway collector non-ok를 확인하고, target Pod 스냅샷을 포함한 stale 창보다 2초 더 기다려 정상 요청 1건의 HTTP 200, 요청 기록의 `target_snapshot_stale=true`·`target_snapshot_last_confirmed_at` 및 `/api/target.verification.state=unavailable`(gateway_hold 없음)을 판정한다. 마지막 정상 대상 Pod 스냅숏의 `collected_at`부터 설정값 `target_stale_grace_s`(기본 600초) 이내에 발생한 503은 실패다. 설정값 초과 뒤에는 정상 요청 503 `TARGET_UNAVAILABLE`과 엔진 미전달을 별도 판정한다. start 뒤 collector와 target verification이 ok로 돌아오고 `min(stale_after_s + 30초, 90초)` 재시도 창 안에 정상 chat 200·`ALLOWED`·전달 시도가 회복돼야 한다. 정상 SIGTERM의 gap 행은 보조다. **이 기준은 AWS 재시험 전**이며 적용에는 Gateway 이미지 재빌드가 필요하다. AWS-08은 rollout과 target instance/history 확인 뒤, restart 이후 `engine_info`가 ok가 될 때까지 요청을 보내지 않는다. 그 뒤 90초 재시도 창에서 정상 chat 회복을 확인하고 끝까지 실패하면 마지막 status·reason_code를 남긴다. host snapshot stale은 `snapshot_note`에만 남으며 통과로 채우지 않는다. AWS-01~11의 도구 경로는 정책이나 Deployment spec을 바꾸지 않고 AWS-06 임시 파일 외에는 삭제하지 않는다.
 
-## 2026-11-01 dev 실행 기록 (Claude 실행, Codex 교차 검수 전)
+## 2026-11-01 dev 실행 기록 (교차 검수 전 기능 연결 확인 1회)
 
 g6.2xlarge·vLLM 0.31.0에서의 기능 연결 확인 1회이며 정식 평가가 아니다. Gateway `serving-gateway:rt-894dfe7`(코드 `894dfe7`), 묶음 `bundle-aws-lab-dev-894dfe7`의 네 역할(`gateway_policy`·`policy_approvals`·`target`·`enforcement_intent`)을 적용했다. 패킷 차단 주체는 Cilium이고 `/models`의 EROFS는 Kubernetes 읽기 전용 mount의 결과다. runtime은 규칙을 생성·확인·기록한다.
 

@@ -1,15 +1,15 @@
 # AWS GPU lab — runtime 배포 층 (초안)
 
-AWS 공통 GPU 시험환경 설치 묶음(`aws-handoff-20261026`, 이하 "AWS 묶음") **위에 얹는** runtime 쪽 파일이다. 엔진·namespace·계정·엔진 격리 정책은 AWS 묶음이 만들고, 여기서는 Gateway·관리 수신부·observer 자리·추가 통신 정책·intent·호스트 수집기만 더한다. 2026-11-01 g6.2xlarge dev에서 AWS-01~08을 단계별로 통과했다(Claude 실행, Codex 교차 검수 전). 이는 기능 연결 확인 1회이며 reference 정식 평가가 아니다. 적용 규칙·제외 규칙·결과와 한계는 [`ACCEPTANCE.md`](ACCEPTANCE.md)에 있다. 저장소의 서버별 값은 `REPLACE…`로 비워 두고 서버 사본에서 채운다.
+AWS 공통 GPU 시험환경 설치 묶음(`aws-handoff-20261026`, 이하 "AWS 묶음") **위에 얹는** BYUL Runtime 쪽 배포 파일입니다. 엔진·namespace·계정·엔진 격리 정책은 AWS 묶음이 만들고, 여기서는 Gateway·관리 수신부·observer 자리·추가 통신 정책·intent·호스트 수집기를 더합니다. 2026-11-01 `g6.2xlarge` dev에서 AWS-01~08을 단계별로 통과했으나(교차 검수 전 기능 연결 확인 1회), reference 정식 평가는 아닙니다. 적용 규칙·제외 규칙·결과와 한계는 [`ACCEPTANCE.md`](ACCEPTANCE.md)에 있습니다. 저장소의 서버별 값은 `REPLACE…`로 비워 두고 서버 사본에서 채웁니다.
 
-## 다음 회차: 업데이트 전후 검증 자료 연결
+## 업데이트 전후 검증 자료 연결 절차
 
-1순위 Tetragon 상태·Lab 보고서와 함께 확인한다. 명령·후보 형식·승인 게시 절차는 [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)에 있다. 승인 기준은 Claude/사용자가 다음 회차에 결정한다. 이번 저장소 작업에서 AWS 실행·승인 자료 생성은 하지 않았다.
+1순위 Tetragon 상태·Lab 보고서와 함께 확인합니다. 명령·후보 형식·승인 게시 절차는 [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)에 있습니다. 승인 기준은 정책·운영 담당자가 결정합니다.
 
-**12회차 필수 순서: 설치기 재실행으로 폴더 준비 → vLLM 실제 모델 hostPath 확인·Gateway 서버 사본과 일치 → 폐기 목록 승인본 게시 → 사전 점검 성공 → Gateway 적용/재시작.** 저장소의 모델 경로는 SGLang 매니페스트에서 확인한 값이며, vLLM 엔진의 실제 모델 hostPath는 12회차에서 kubectl로 확인 후 일치시킬 것. 모델 교체 때도 같은 절차를 반복한다. 아래 명령은 다음 회차용이며 이번 작업에서는 실행하지 않았다.
+**필수 준비 순서: 설치기 재실행으로 폴더 준비 → vLLM 실제 모델 hostPath 확인·Gateway 서버 사본과 일치 → 폐기 목록 승인본 게시 → 사전 점검 성공 → Gateway 적용/재시작.** 저장소의 모델 경로는 SGLang 매니페스트에서 확인한 값이며, vLLM 엔진의 실제 모델 hostPath는 대상 클러스터에서 `kubectl`로 확인한 뒤 일치시켜야 합니다. 모델을 교체할 때도 같은 절차를 반복합니다.
 
 ```bash
-# 12회차: 엔진의 /models mount 이름과 해당 hostPath를 대조(주소/env/Secret 조회 안 함)
+# 엔진의 /models mount 이름과 해당 hostPath를 대조(주소/env/Secret 조회 안 함)
 kubectl --context byul-aws-lab -n serving-lab get pods -l app=serving-engine -o jsonpath='{range .items[*]}{range .spec.containers[?(@.name=="engine")].volumeMounts[*]}{.name}{" "}{.mountPath}{" subPath="}{.subPath}{"\n"}{end}{range .spec.volumes[*]}{.name}{" hostPath="}{.hostPath.path}{"\n"}{end}{end}'
 # 실제 확인한 값으로 바꾸고, 최종 Gateway 서버 사본의 model.hostPath.path도 동일하게 설정
 MODEL_HOST_PATH=/REPLACE_WITH_CONFIRMED_MODEL_HOSTPATH
@@ -167,7 +167,7 @@ umask 027
 
 **kind 전용 `labtools/k8s_lab_check.py`는 fake engine과 관리 정책을 생성·삭제하므로 AWS 엔진에 사용하지 않는다.** kind의 `--public-report-dir`은 kind 시험 workload·유지보수 복원 절차가 갖춰진 별도 환경에서만 사용한다. AWS에서 Lab 칸을 채우려고 kind checker나 과거 JSON을 실행/복사하지 않는다. 공용 계약 `runtime-lab-report`가 kind L-01~L-08과 AWS-01~AWS-20을 함께 허용하며(2026-11-08 사용자 승인), 웹은 ID·환경·시각을 그대로 표시한다.
 
-Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택한다. 과거 보고서를 복사해 이번 결과로 삼지 말고 화면의 실행 시각·환경을 확인한다. 아직 JSON이 없으면 `missing`으로 표시하며 배포 때 예시를 채우지 않는다. 서버에서는 `stat`으로 상위/하위 폴더 2750·관측 GID와 두 공개 JSON의 0640·GID를 확인하고, Gateway UID 10000/보조 그룹 10010으로 읽기 성공·쓰기 거부, `/api/runtime/tetragon-status`의 fresh/오류·실제 모드 및 `/api/runtime/lab-report`의 missing→실행 결과·시각을 대조한다. 이번 수정에서는 AWS 접속·서버 실행을 하지 않았다.
+Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택한다. 과거 보고서를 복사해 이번 결과로 삼지 말고 화면의 실행 시각·환경을 확인한다. 아직 JSON이 없으면 `missing`으로 표시하며 배포 때 예시를 채우지 않습니다. 서버에서는 `stat`으로 상위/하위 폴더 2750·관측 GID와 두 공개 JSON의 0640·GID를 확인하고, Gateway UID 10000/보조 그룹 10010으로 읽기 성공·쓰기 거부, `/api/runtime/tetragon-status`의 fresh/오류·실제 모드 및 `/api/runtime/lab-report`의 missing→실행 결과·시각을 대조합니다.
 
 ## 순서 (AWS 묶음 01→02→03 성공 뒤)
 
@@ -214,7 +214,7 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
 
    식별 서비스는 Gateway 노드의 부팅 ID와 Gateway Pod·컨테이너 세대를 확인하고, 엔진 노드마다 기존 Tetragon 에이전트를 통해 프로세스 식별 조회 전후의 시각과 가동 시간을 읽는다. `clock_samples`에는 두 시각 읽기의 원자료, 오차 범위와 SHA-256이 들어간다. 시험 근거는 해당 회차에 파일이 갱신되기 전에 별도 증거 폴더로 복사한다. 노드·Gateway 시계가 연속적으로 움직인다는 전제에서 두 읽기 사이의 사건에만 범위를 적용한다. 표본 범위 밖 사건, 수집 시점까지 일치하는 표본을 읽지 못한 사건, 세션 불일치는 귀속을 `unknown`으로 남긴다.
 
-   AWS sentinel은 아래 Gateway 이미지와 같은 태그를 사용하며 `imagePullPolicy: Never`, command `/usr/local/bin/python3.12`로 실행한다. 정책은 기존 로컬 후보 `~/.local/state/serving-runtime/tetragon-monitoring/runtime-tg-health-01-sentinel-v2.json`에서 복사했다. 이번 수정 환경에서는 kind API 소켓 접근이 거부되어 현재 live 정책과의 직접 대조는 미확인이다. `TG-HEALTH-01`의 가짜 파일 읽기·Post 전용 범위를 검토한 뒤 배포한다. Tetragon CRD가 먼저 설치되어 있어야 하며 정책은 `runtime-tg-health-01-sentinel-v2`라는 별도 이름을 사용한다. 운영 스트림을 `tools.tetragon_stream`으로 수집한다면 이 정책 이름도 `--policy`에 포함하고, 기대 정책 baseline은 사람이 검토해 갱신한다. 정책 설치만으로 감시 정상이나 복구 완료로 판정하지 않는다.
+   AWS sentinel은 아래 Gateway 이미지와 같은 태그를 사용하며 `imagePullPolicy: Never`, command `/usr/local/bin/python3.12`로 실행한다. 정책은 기존 로컬 후보 `~/.local/state/serving-runtime/tetragon-monitoring/runtime-tg-health-01-sentinel-v2.json`에서 복사했다. 이번 문서·코드 검증 기준 환경에서는 kind API 소켓 접근이 제한되어 현재 live 정책과의 직접 대조는 미확인 상태입니다. `TG-HEALTH-01`의 가짜 파일 읽기·Post 전용 범위를 검토한 뒤 배포한다. Tetragon CRD가 먼저 설치되어 있어야 하며 정책은 `runtime-tg-health-01-sentinel-v2`라는 별도 이름을 사용한다. 운영 스트림을 `tools.tetragon_stream`으로 수집한다면 이 정책 이름도 `--policy`에 포함하고, 기대 정책 baseline은 사람이 검토해 갱신한다. 정책 설치만으로 감시 정상이나 복구 완료로 판정하지 않는다.
 
    플랫폼의 `BYUL_OPERATION_MONITOR_SECONDS`는 운영 기본 86400초다. LAB에서만 플랫폼 환경에 `BYUL_OPERATION_MONITOR_SECONDS=60`을 주고 에이전트에도 `--monitor-seconds 60`을 지정한다. 에이전트는 자체 최소 기간과 플랫폼 기간 중 큰 값을 사용하므로 한쪽만 줄이면 60초 창으로 통과하지 않는다.
 
@@ -229,7 +229,7 @@ Gateway는 디렉터리의 최신 JSON(mtime, 동률이면 파일명)을 선택�
    ```
    매니페스트는 `serving-gateway:<tag>` + `imagePullPolicy: Never`로 참조한다(레지스트리 digest가 없어 tag 참조). 이 실행에서 `docker inspect Id`와 서버의 `sudo ctr -n k8s.io images ls` digest는 manifest digest였고, Pod의 `imageID`는 다른 config digest였다. `ctr images ls` digest는 빌드 기록의 manifest digest와 대조한다. tar의 `manifest.json`에서 `Config` 파일명을 읽어 `tar -xOf serving-gateway-<tag>.tar <Config 파일명> | sha256sum`으로 config digest를 구하고, 이를 `kubectl get pod -o jsonpath='{..imageID}'`의 `sha256:…`와 대조한다. 두 digest를 직접 같다고 판정하지 않는다. `REPLACE_GATEWAY_TAG`를 `<tag>`로 바꾼다.
 4. **인증 Secret** — 새 추론 토큰의 해시를 담은 `runtime-auth/1.0` 파일을 준비한다. `kubectl --context byul-aws-lab -n serving-lab create secret generic serving-gateway-auth --from-file=auth.json`으로 설치 namespace에 넣는다. 배포는 추론 인증을 켜고 Secret을 읽기 전용 디렉터리로 마운트한다. 위 매니페스트와 같은 소스 판본의 Gateway 이미지를 사용한다. 적용 뒤 같은 정상 입력에서 토큰 생략은 401, 승인된 토큰은 200이며 401 요청은 엔진에 전달되지 않는지 확인한다. 인증 파일을 읽지 못하면 503이다.
-5. **적용** — 위 12회차 순서대로 폴더·실제 모델 경로를 확인하고 승인본을 게시한 뒤 실행한다. `MODEL_HOST_PATH`는 최종 Gateway 서버 사본과 같은 확인값이어야 한다. 점검 실패 시 아래 적용을 진행하지 않는다.
+5. **적용** — 위 준비 순서대로 폴더·실제 모델 경로를 확인하고 승인본을 게시한 뒤 실행합니다. `MODEL_HOST_PATH`는 최종 Gateway 서버 사본과 같은 확인값이어야 합니다. 점검 실패 시 아래 적용을 진행하지 마십시오.
    ```bash
    sudo /opt/byul/runtime/.venv/bin/python -B -m labtools.gpu_lab_gateway_preflight \
      --approved-dir /srv/serving/verification/approved --model-root "$MODEL_HOST_PATH" &&

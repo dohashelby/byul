@@ -13,10 +13,13 @@
 - 인증 주체: `demo-agent-app`(`inference`, `tool_use`, `json_output`), `demo-basic-app`(`inference`)
 - 실행 (`--model`에 정책 승인 모델 별칭을 명시, 필요 시 `--config` JSON으로 `tool_choice`/`ca`/`timeout`/`out` 지정):
   ```bash
+  `runtime/` 디렉터리에서 실행합니다. `--config` 입력 파일과 `out` 결과 파일 경로를 서로 다르게 지정하십시오(같은 경로를 쓰면 결과 JSON이 설정 파일을 덮어씁니다).
+
+  ```bash
   BYUL_AGENT_TOKEN=... BYUL_BASIC_TOKEN=... python3 labtools/agent_demo.py \
-    --url http://127.0.0.1:8080 --model <MODEL_ALIAS> --config /tmp/agent-demo.json
+    --url http://127.0.0.1:8080 --model <MODEL_ALIAS> --config /tmp/agent-demo-config.json
   ```
-  예시 `agent-demo.json`: `{"tool_choice": "named", "out": "/tmp/agent-demo.json"}`
+  예시 `/tmp/agent-demo-config.json`: `{"tool_choice": "named", "out": "/tmp/agent-demo-result.json"}`
 
 ## 2. 공정성 시연 (`max_concurrent` + `--fair-queue-wait`)
 - 정책: `policy.fairness.json`

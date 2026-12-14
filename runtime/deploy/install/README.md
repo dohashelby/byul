@@ -43,7 +43,7 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split](../gpu-lab-split/README.md))에서는 노드마다 역할을 정한다. 기본값 `all`은 지금까지와 같다(한 노드에 전부).
 
-| 역할 | 설치하는 서비스 | 준비하는 폴더 | 하지 않는 것 |
+| 역할 | 설치하는 서비스 | 준비하는 폴더 | 제외 항목 |
 |---|---|---|---|
 | `all` | tetragon-status, gpu-status, monitor-window, agent | 전부 | — |
 | `control` | tetragon-status, monitor-window, agent | 기록(DATA), bundles, verification, 관측 폴더 전부(`gpu-status` 포함: 엔진 노드 GPU 상태를 받아 쓰는 자리) | gpu-status 서비스 |
@@ -102,9 +102,9 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 ## 되돌리기
 
-설치 전 `/etc/systemd/system/serving-runtime-{agent,tetragon-status,monitor-window}.service`, `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 세 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.
+설치 전 역할(`--role`)에 따라 해당되는 서비스 단위(`/etc/systemd/system/serving-runtime-{agent,tetragon-status,gpu-status,monitor-window}.service`, 선택 `byul-cache-observer.service`), `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 각 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.
 
-서비스 세 개를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 세 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
+설치된 서비스(`serving-runtime-agent`, `serving-runtime-tetragon-status`, `serving-runtime-gpu-status`, `serving-runtime-monitor-window` 및 선택 `byul-cache-observer`)를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
 
 근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
 

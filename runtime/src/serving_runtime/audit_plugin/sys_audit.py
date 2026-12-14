@@ -1,4 +1,4 @@
-"""Non-blocking Python sys.addaudithook collector for engine threat attribution (Plan 05 §0-1)."""
+"""Non-blocking Python sys.addaudithook collector for engine threat attribution."""
 
 from __future__ import annotations
 

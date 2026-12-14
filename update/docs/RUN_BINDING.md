@@ -396,7 +396,7 @@ M-A 파일 사전 점검도 공통·쪽별 설정 뒤 `for_check()`를 적용해
 - **정책 값 없음(24개 점검)**: 웹 값 파일에 없는 C(생산자 소스 SHA)·A′(정책 문서 해시)·D(시험 주체)·E(사건 시각·E 키) 값과, 파일에 아예 없는 점검(SUP-05·07·09·10·11·15·16, PLT-03·05, REQ-04·05, OBS-06, SUP-03 등)이다. 입력안내 3절이 "실행 때 채움"으로 둔 값 중 결합으로 옮겨지지 않은 것들이라 지금 자동으로 채울 곳이 없다.
 - **프로필 미지원**: PLT-09(api_transport), SUP-13(template_validation)은 팩 프로필이 Kubernetes 구현과 다르다.
 - **설정 형식**: PLT-02·06(unix_ipc), REQ-01(direct_route 역할 키), REQ-08·09·10·SUP-04는 실행기 칸의 설정(역할·설정 파일)이 있어야 한다.
-- **SUP-08 @36 사전 확인**: `ma8-local-preflight-20261113.json`의 팩 Ref가 34다. 고정 자료(`fixture-manifest.json`, 모델 snapshot)가 다른 기기(WSL `/mnt/c/...`, `/home/youngjo/...`)에 있어 이 기기에서는 다시 돌릴 수 없다. 그 기기에서 `tools/mvp_sup08_inputs.py`(팩 관문 36)로 launch manifest를 다시 만들고 `tools/mvp_sup08_local_audit.py`로 재검증해야 MA7 계획(36)과 맞는다.
+- **SUP-08 @36 사전 확인**: `ma8-local-preflight-20261113.json`의 팩 Ref가 34다. 고정 자료(`fixture-manifest.json`, 모델 snapshot)가 다른 실행 호스트 경로에 있어 이 환경에서는 직접 재실행하지 않았다. 그 기기에서 `tools/mvp_sup08_inputs.py`(팩 관문 36)로 launch manifest를 다시 만들고 `tools/mvp_sup08_local_audit.py`로 재검증해야 MA7 계획(36)과 맞는다.
 
 ## 13. RB3 정책에 남은 실행 결합값 (2026-11-15, 팩 37 이력)
 
@@ -493,7 +493,7 @@ MA7 파일 사전 점검은 결합이 읽는 scope/inventory/subjects/selection�
 
 기존 팩 36 확인 보고서는 원본 증거이므로 수정하지 않는다. 새 소스/팩이 병합되고 승인된 J02 lab 실행을 재개할 때 **lab 서버에서** 아래 순서로 새 보고서를 만든다. 현재 세션은 AWS Start·GPU 기동·다운로드를 수행하지 않았다.
 
-1. 기존 보유자에게 `ma8-local-fixture-manifest.json`이 가리키는 모델 snapshot(14개 파일, 8,295,393,861 bytes), 동일 fixture의 HF 코드 캐시·승인/비승인 코드, `inputs/sup08-rebuild-20261113/launch-inputs-v2` 전체를 받는다. 현재 manifest의 원래 위치는 `/home/youngjo/.cache/byul-sup08-rebuild-20261113/fixture/`다. 저장소의 manifest/과거 보고서는 bytes 신원 자료이며 모델 본체가 아니다. Desktop의 작은 SUP-08 handoff ZIP도 모델을 담고 있지 않다.
+1. 기존 보유자에게 `ma8-local-fixture-manifest.json`이 가리키는 모델 snapshot(14개 파일, 8,295,393,861 bytes), 동일 fixture의 HF 코드 캐시·승인/비승인 코드, `inputs/sup08-rebuild-20261113/launch-inputs-v2` 전체를 받는다. 원본 manifest는 별도 캐시 디렉터리(`sup08-rebuild-20261113/fixture/`)를 기준으로 생성됐다. 저장소의 manifest/과거 보고서는 bytes 신원 자료이며 모델 본체가 아니다. Desktop의 작은 SUP-08 handoff ZIP도 모델을 담고 있지 않다.
 2. 서버 경로가 바뀌면 기존 `tools.prepare_sup08_phi3v_fixture`와 기동 입력 도구로 **새 경로의** manifest를 생성하고 고정 모델·snapshot·코드 신원을 유지한다. 다운로드가 필요하면 기존 승인 범위부터 확인한다. 단순 경로 문자열 치환으로 과거 증거를 고치지 않는다.
 3. 정확한 현재 source/팩 checkout에서 다음 명령을 실행한다. 경로는 1~2에서 확보한 실제 파일로 바꾼다.
 

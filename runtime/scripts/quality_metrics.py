@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BYUL runtime 코드 품질 지표 측정·ratchet 도구 (검토용, 표준 라이브러리만 사용).
+"""BYUL Runtime 코드 품질 지표 측정·ratchet 도구(표준 라이브러리만 사용).
 
 사용:
   python quality_metrics.py --root runtime                    # 지표 출력
@@ -33,7 +33,7 @@ FORBIDDEN = {
 }
 # 이름에 남아 있으면 안 되는 이력·단계 표지
 BAD_NAME_PARTS = ("mvp", "selected_", "aws_lab", "s3b", "aws20")
-# 같은 일을 하는 복붙 구현을 찾는 단서
+# 중복될 수 있는 원자적 파일 쓰기 구현 위치 탐색 단서
 ATOMIC_WRITE_HINTS = ("os.replace(", ".replace(tmp", "renameat2", "os.rename(")
 
 
@@ -41,7 +41,7 @@ LEGACY_SHIM_MARKERS = ('"""Legacy import path.', '"""Legacy package.')
 
 
 def is_legacy_shim(path: Path) -> bool:
-    """WP1 이 만든 옛 import 경로 껍데기(로직 없음)는 지표에서 뺀다."""
+    """하위 호환용 legacy import 경로 모듈은 지표 집계에서 제외한다."""
     with path.open(encoding="utf-8") as handle:
         return handle.readline().startswith(LEGACY_SHIM_MARKERS)
 

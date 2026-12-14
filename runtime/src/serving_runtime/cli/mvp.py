@@ -61,7 +61,7 @@ def _add_arguments_1(mvp_parser, *, production):
     mvp_parser.add_argument(
         "--policy-approvals",
         metavar="PATH",
-        help="LAB 정책 승인 목록(runtime-policy-approvals/1.0)",
+        help="정책 승인 목록(runtime-policy-approvals/1.0)",
     )
     mvp_parser.add_argument(
         "--observation-exceptions",
@@ -125,7 +125,7 @@ def _add_arguments_2(mvp_parser):
     mvp_parser.add_argument(
         "--auth-config",
         metavar="PATH",
-        help="시험용 인증 설정(runtime-auth/1.0). 없으면 인증 미적용",
+        help="인증 설정(runtime-auth/1.0). serve 명령에서는 추론 인증이 필수이며, mvp 명령에서는 생략 시 인증 미적용",
     )
     mvp_parser.add_argument(
         "--require-client-auth",

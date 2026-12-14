@@ -7,5 +7,5 @@ extend-exclude = ["*.md"]
 quote-style = "double"
 
 [lint]
-# 이번에는 보고용. 자동 수정 금지(WP1a 규칙).
+# 정적 검사 규칙 확인용 설정(자동 수정 비활성).
 select = ["F", "E9"]

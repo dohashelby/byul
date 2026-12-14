@@ -510,7 +510,7 @@ PLT-04의 기존 `forbidden_env_names`·`forbidden_mount_paths`는 유지한다.
 
 ## 두 이미지 CPU 업데이트 비교
 
-[두 이미지 비교 안내](UPDATE_VALIDATION.md)에 준비 입력·Windows 명령·수락 기준을 정리했다. `python -m guard.update_validation`의 기본은 읽기 전용 준비 검사이며 실제 기동은 `--execute`가 필요하다. 분석은 `--analyze-existing`으로 원본을 보존한다. 최소 다섯 점검의 보안/기능 구체 판정과 반출·복원·저장 팩 재판정을 확인한다. 후보 미준비로 시험하지 못했던 [도구 구현 당시 기록](UPDATE_VALIDATION.md#이번-검증-결과)과 이후 위 PR #28의 성공 기록을 구분한다. 준비 성공은 시험 수락이 아니다.
+[두 이미지 비교 안내](UPDATE_VALIDATION.md)에 준비 입력·Windows 명령·수락 기준을 정리했다. `python -m guard.update_validation`의 기본은 읽기 전용 준비 검사이며 실제 기동은 `--execute`가 필요하다. 분석은 `--analyze-existing`으로 원본을 보존한다. 최소 다섯 점검의 보안/기능 구체 판정과 반출·복원·저장 팩 재판정을 확인한다. 후보 미준비로 시험하지 못했던 [도구 구현 당시 기록](UPDATE_VALIDATION.md)과 이후 위 PR #28의 성공 기록을 구분한다. 준비 성공은 시험 수락이 아니다.
 
 ## 현행 자동화 보강과 지원 범위
 

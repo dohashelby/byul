@@ -218,7 +218,7 @@ guard update ... --change CHG-... --previous-plan PLAN-...     # 엔진 패치 �
 guard select --env ... --policy ... --previous-plan PLAN-... [--change CHG-...]   # 증분 감사
 ```
 
-## 8. 1차 검증 실험 (2026-10-25, Claude, scratchpad)
+## 8. 1차 검증 실험 (2026-10-25, 로컬 오프라인 검증)
 
 v0.31.0(`db9527a4`, 체크리스트 `implementation_reference`와 같은 커밋) → v0.32.0(`5df63a72`) 실제 vLLM 저장소로 했다. 엔진은 띄우지 않았다. 경로 규칙은 폴더 단위 1차안이며 공지 수정 파일을 겨냥한 규칙은 넣지 않았다. CLI 옵션·환경 변수 단위 비교와 의존성 패키지 표는 하지 않았다.
 
@@ -322,7 +322,7 @@ PR #33 당시 규칙 SHA-256은 `6575db4d5d69d93a7e45415fa38f863cbb694993d9f5a69
 - `git_diff` 0.2.0의 새 artifact는 `guard.engine-source-diff/2`다. `path_classifications`에 baseline/candidate의 경로별 category·제외·미분류를 남긴다. rename 한쪽이 미분류면 다른 쪽의 알려진 category와 별도로 `OTHER/UNKNOWN/unmapped` 사실을 보존해 기존 보수적 선정을 적용한다. 과거 /1 CHG·artifact는 수정하지 않는다.
 - 기존 `counts.classified`는 비제외 레코드 수를 유지한다. `non_excluded`, `recognized`(완전 인식 레코드), `partially_recognized`(미분류에도 포함)를 추가한다. `recognized + unmapped = non_excluded`이며, `path_counts`는 한 레코드 안에서 같은 경로를 한 번만 세고 rename의 두 경로를 구분한다. category별 집합은 서로 겹칠 수 있어 합계를 전체 파일 수로 쓰지 않는다. JSON과 HTML은 같은 집계와 미분류 양쪽 경로를 보인다.
 - 재현: `guard diff --from <tag> --to <tag> --repository <git-cache> --pack packs/PACK-BASELINE --store <output>/store`로 보존한 artifact들을 `uv run python -m tools.evaluate_source_selection --oracle tests/fixtures/u1_source_oracle.json --artifact <artifact> [--artifact <artifact> ...] --selection packs/PACK-BASELINE/change_selection.yaml --source-repository <git-cache> --output <output>/evaluation.json`에 전달한다. 이 도구는 기존 팩 선정 함수를 사용한 **규칙 후보 평가**이며 PLAN·이월·실행 성공을 대신하지 않는다.
-- 정답 후보는 실제 소스·체크리스트를 근거로 에이전트가 작성한 부분 정답이며 **사람 검토 대기**다. 기대 category/필수 점검 누락과 항상 시험·미분류 확대에 의한 구제를 따로 센다. 부분 정답의 미라벨 점검은 무관하다고 간주하지 않고 추가 선정 오탐률을 만들지 않는다. 여섯 기존 릴리스 쌍·보안 공지9건은 회귀 자료다.
+- 정답 후보는 실제 소스·체크리스트를 근거로 작성한 부분 정답이며 **사람 검토 대기**다. 기대 category/필수 점검 누락과 항상 시험·미분류 확대에 의한 구제를 따로 센다. 부분 정답의 미라벨 점검은 무관하다고 간주하지 않고 추가 선정 오탐률을 만들지 않는다. 여섯 기존 릴리스 쌍·보안 공지9건은 회귀 자료다.
 - 독립 평가: 공식 공개 릴리스 조회 당시 최신 정식은 v0.32.0(2026-10-18)이다. v0.32.1rc0은 정식·패치 수락 사례로 대체하지 않는다. §8.1 조건을 만족하는 후속 릴리스 자료가 없어 **독립 평가0건·미수행**, 사람 정답 검토도 미완료다. 회귀 결과만으로 전체 시험 축소 정확성을 입증했다고 하지 않는다.
 - 규칙 v2 SHA-256은 `b5c885d548f3d0b24e5fd8884ead4dca70b4c2c0462e7604666dc136d8768d8d`다. 138개 규칙과 `tests/fixtures/u1_path_rule_basis.json`의 28개 책임 그룹·55개 경로/반례를 보존했고 대표 소스 48개의 원본 해시를 확인했다. source 기반 부분 정답은 `tests/fixtures/u1_source_oracle.json`의 13개 회귀 사례(사람 검토 대기, LF SHA-256 `11699e302c4323573cfebccfe448ba5e34e69e00e58015c69e2d6c96fc94573a`)다. 잔여 template/sampling/lora/metrics 이름 규칙 등은 모두 정밀화한 것이 아니다.
 - 같은 정식 diff에서 레코드 2,583·제외 1,090·비제외 1,493은 그대로다. 완전 인식은 1,058→1,424, 미분류는 435→69다. 기존 미분류 413개를 연결했지만 포괄 GENERIC 46개와 이름 stream 오분류 1개를 걷어내 47개가 새로 드러났다(435−413+47=69). 확장 경로 2,801개는 제외 1,110·인식 1,622·미분류 69이며 제외 목록은 확대하지 않았다. 남은 경로는 설정·공통 엔진·플랫폼·유틸·개발 메타데이터·일부 Rust다. 공백 후보 46→118은 parser 연결·rename 양쪽 경로 복원의 결과이며 공백 해결이 아니다. 118개에는 테스트·fixture도 포함되므로 독립적인 취약성·미지원 기능 118개를 뜻하지 않는다.
@@ -363,7 +363,7 @@ PR #33 당시 규칙 SHA-256은 `6575db4d5d69d93a7e45415fa38f863cbb694993d9f5a69
 
 ### 13.2 사람 확인표
 
-검토 대상은 `tests/fixtures/u1_source_oracle.json`의 각 원본 해시·부분 라벨·`source_review`와 17개 CheckDef의 `check_basis`다. 기존 13사례의 원래 라벨을 보존했다. 아래의 마지막 칸은 사람의 **승인 / 수정 요청 / 판단 유보**를 기다리며, 에이전트의 검토 기록은 승인이 아니다.
+검토 대상은 `tests/fixtures/u1_source_oracle.json`의 각 원본 해시·부분 라벨·`source_review`와 17개 CheckDef의 `check_basis`다. 기존 13사례의 원래 라벨을 보존했다. 아래의 마지막 칸은 사람의 **승인 / 수정 요청 / 판단 유보**를 기다리며, 예비 자동 검토 기록은 승인이 아니다.
 
 | 사례 | 소스·점검 근거 | 제안 라벨 | 이견·미확인 경계 | 사람 판단 |
 | --- | --- | --- | --- | --- |
@@ -395,7 +395,7 @@ python -m tools.evaluate_source_selection --oracle tests/fixtures/u1_source_orac
 
 `--change-store/--change/--pack`은 함께 지정한다. 생략하면 certainty는 미평가다. CAS·소스 commit·규칙 해시·현재 팩 연결·개별 사실과 면의 대응을 확인하고, 기존 CHG에 과거 PACK Ref가 없다는 한계를 `historical_pack_provenance: not_recorded`로 보인다. 현재 팩과 맞는다는 것만으로 과거 승인/공식 대응을 확정하지 않는다. 기본 suite와 실제 소스 재추출·설치본·과거 저장본 검증의 최종 수치 및 후보 집합 차이는 아래에 추가한다. 실제 엔진은 실행하지 않는다.
 
-같은 고정 소스의 직접 검증 결과(2026-10-25, 이번 작업)
+같은 고정 소스의 직접 검증 결과(2026-10-25)
 
 - 규칙 v3 SHA-256: `a74f183c4922304a61ad507d487a08d419a6b021badcb2e8d6d134b685cf8fb6`. 부분 정답 LF SHA-256: `66463c0d3cd7806a94337091f4b46106dbf1df0d2b1bf37280cd32f80a9cb0cf`. 검증 전에 규칙·정답·구현 파일 해시를 외부 snapshot에 기록했다. 집중 검증 뒤 평가 입력 대응의 두 빈틈(CHG fact.unmapped 대응과 누락 면의 미평가 집계)만 보완하고 영향 회귀 118개가 통과했다. 유효한 실제 소스 23사례의 평가 결과는 보완 전후 동일하다.
 

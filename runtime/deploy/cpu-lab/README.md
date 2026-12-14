@@ -2,7 +2,7 @@
 
 이 디렉터리는 새 Docker 컨테이너 `byul-vllm-cpu-031`의 vLLM v0.31.0 CPU 이미지를 통합 저장소 runtime Gateway로 점검하기 위한 비밀값 없는 입력이다. 정식 GPU S3B 결과가 아니며, 서버를 시작한 뒤 `labtools/cpu_vllm_check.py` 한 번으로 CPU-01~CPU-14를 실행한다. 기존 `s3b-vllm-cpu`(v0.29.0) 컨테이너는 삭제하거나 변경하지 않고 정지 상태로 둔다.
 
-이 노트북 CPU에는 AVX2와 AVX-VNNI가 있지만 AVX-512가 없다. 따라서 `vllm/vllm-openai-cpu:v0.31.0-x86_64` 이미지가 시작하지 못할 수 있다. 그 경우 이 CPU 실행은 runtime 기능 실패가 아니라 환경 제약에 따른 `not_run`으로 기록한다.
+AVX2와 AVX-VNNI만 있고 AVX-512가 없는 CPU 환경에서는 `vllm/vllm-openai-cpu:v0.31.0-x86_64` 이미지가 시작하지 못할 수 있습니다. 그 경우 이 CPU 실행은 BYUL Runtime 기능 실패가 아니라 환경 제약에 따른 `not_run`으로 기록합니다.
 
 `backend.json`에는 CPU 사전점검 때 만든 저장소 밖 vLLM 키 파일 `~/.local/state/serving-runtime/s3b-cpu/vllm-api-key`의 경로만 있고 키 값은 없다. 시작 전에 파일이 존재하고 group/other 읽기 권한이 없는지 확인한다. 이 파일은 기존 컨테이너의 API 키와 일치해야 하므로 새 값으로 교체하지 않는다.
 
@@ -18,7 +18,7 @@ test "$(stat -c '%a' "$HOME/.local/state/serving-runtime/s3b-cpu/vllm-api-key")"
 아래 명령은 원문 토큰을 `~/.local/state/serving-runtime/cpu-vllm/tokens.env`에만 0600으로 저장하고, Gateway 인증 설정에는 `serving-runtime auth hash-token`이 출력한 SHA-256만 넣는다. 명령행 인자, 이 저장소, 점검 보고서에는 토큰 원문을 넣지 않는다.
 
 ```bash
-cd /home/bobgy/bobproject/byul/runtime
+cd <저장소_루트>/runtime
 CPU_LAB_STATE="$HOME/.local/state/serving-runtime/cpu-vllm"
 install -d -m 0700 "$CPU_LAB_STATE" "$CPU_LAB_STATE/data" "$CPU_LAB_STATE/evidence"
 umask 077
@@ -63,7 +63,7 @@ unset RUNTIME_INFERENCE_TOKEN RUNTIME_VIEWER_TOKEN INFERENCE_HASH VIEWER_HASH
 묶음의 구조와 각 파일의 bytes/SHA-256은 다음 명령으로 독립 확인한다.
 
 ```bash
-cd /home/bobgy/bobproject/byul/runtime
+cd <저장소_루트>/runtime
 .venv/bin/python -m serving_runtime bundle verify --bundle-dir deploy/cpu-lab/bundle
 ```
 
@@ -129,7 +129,7 @@ docker run -d \
 첫 번째 터미널에서 `/health`가 200이 될 때까지 기다린다. 첫 기동은 CPU 모델 로딩 때문에 수 분 걸릴 수 있다. 컨테이너가 AVX-512 등 CPU 명령어 문제로 종료되면 로그의 오류 class와 exit 상태만 기록하고 점검을 `not_run`으로 끝낸다. 원시 로그를 보고서에 복사하지 않는다.
 
 ```bash
-cd /home/bobgy/bobproject/byul/runtime
+cd <저장소_루트>/runtime
 .venv/bin/python - <<'PY'
 import json
 import time
@@ -158,7 +158,7 @@ PY
 두 번째 터미널에서 새 Gateway를 18180에 foreground로 시작한다. 8080, 8088, 8700, 5173, 18080은 사용하지 않는다.
 
 ```bash
-cd /home/bobgy/bobproject/byul/runtime
+cd <저장소_루트>/runtime
 CPU_LAB_STATE="$HOME/.local/state/serving-runtime/cpu-vllm"
 .venv/bin/python -m serving_runtime mvp \
   --backend vllm \
@@ -174,7 +174,7 @@ CPU_LAB_STATE="$HOME/.local/state/serving-runtime/cpu-vllm"
 세 번째 터미널에서 아래 한 명령을 실행한다. 각 실행은 0700인 새 run 폴더를 만들고 그 안에 0600 JSON·Markdown 보고서를 쓴다. 보고서에는 토큰·프롬프트·응답 본문·원시 Docker 로그를 쓰지 않는다.
 
 ```bash
-cd /home/bobgy/bobproject/byul/runtime
+cd <저장소_루트>/runtime
 .venv/bin/python -B labtools/cpu_vllm_check.py \
   --token-env-file "$HOME/.local/state/serving-runtime/cpu-vllm/tokens.env" \
   --evidence-dir "$HOME/.local/state/serving-runtime/cpu-vllm/evidence"

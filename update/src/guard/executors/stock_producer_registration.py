@@ -74,7 +74,7 @@ SCOPES = {
 RUNNER_SCOPE = 'v1'
 CUDAGRAPH_MODES = frozenset({'NONE', 'PIECEWISE', 'FULL', 'FULL_DECODE_ONLY', 'FULL_AND_PIECEWISE'})
 _IMAGE = re.compile(r'(?:docker\.io/)?[a-z0-9][a-z0-9._/-]{0,254}@sha256:[0-9a-f]{64}')
-# Engine identifier form of the shared contract (no fixed engine list here, CLAUDE.md 1).
+# Engine identifier form of the shared contract (engine-neutral core policy).
 _ENGINE = re.compile(r'[a-z][a-z0-9_.-]{0,63}')
 _SHA = re.compile(r'[0-9a-f]{64}')
 _VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')

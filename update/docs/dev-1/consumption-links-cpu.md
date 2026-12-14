@@ -1,6 +1,6 @@
 # 실제 CPU 소비 연결 — LIF-06·SUP-03·REQ-09·10 (2026-11-08)
 
-사용자 지시에 따라 커밋 없이 기존 구성요소 지원을 실제 엔진 소비 경로로 확장했다.
+기존 구성요소 지원을 로컬 k3d CPU 환경의 실제 엔진 소비 경로까지 연결해 확인한 기록이다.
 기존 GPU 생산자 8종의 등록·B 전용 소비자·판정·팩33·원 GPU Ref/FAIL은 유지한다.
 아래 fixture는 별도 k3d CPU Pod에서 실행한 **EXAMPLE**이며 전체 점검 PASS나 GPU 실측이 아니다.
 
@@ -47,7 +47,7 @@ CPU 이미지 digest `045fb648a61cfcd32d4b9ca5d0c391013afadae0178d2e23ac292597f2
 - `multimodal_processor_model_cpu_20261108.json`: 실제 HF processor→vision→언어 모델→logits 4사례.
   잘못된 image token 수는 실제 ValueError로 언어 모델 전 거부되고 후속 정상 logits가 복원됐다. 별도 랜덤 micro 구성요소 근거다.
 
-원 callback 전체와 stdout/stderr, 모든 실패 시도는 저장소 밖 Codex 산출물의 `consumption-links/`·`mm-model/`에 보존한다.
+원 callback 전체와 stdout/stderr, 모든 실패 시도는 저장소 밖 로컬 산출물 디렉터리의 `consumption-links/`·`mm-model/`에 보존했다.
 초기 ID/weakref/복사 계보 누락, multiprocessing RPC 직렬화 거부, MM constructor 입력 변경에 따른 config hash 불일치,
 CPU head_dim=8 미지원, architecture 미지정으로 pooling 선택된 실패도 보존했다.
 원 엔진을 수정하거나 insecure serialization을 켜지 않고 in-process EngineCore+실제 mp worker 및 명시 generate 설정으로 실행했다.
@@ -72,7 +72,7 @@ uv run python -m tools.multimodal_processor_model_capture --help
 도구는 실패해도 원 stdout/stderr와 가능한 raw callback을 먼저 보존하고 source 종료 실패를 성공 exit로 만들지 않는다.
 
 소비자는 `consumption_links.project`, `multimodal_worker_cpu.project`, `multimodal_processor_model.project`다.
-기존 B 판정에 자동 편입하지 않는 A 지원 계약이다. 원 session/process/call 참조를 유지해 추가 증거로 소비하고
+기존 소비 판정에 자동 편입하지 않는 별도 CPU 입력 지원 계약이다. 원 session/process/call 참조를 유지해 추가 증거로 소비하고
 선택 범위·EXAMPLE·미확인 경계를 보존해야 한다. 원 B 정책·계약을 이 지원 범위에 맞춰 완화하지 않는다.
 
 직접·인접·불변식 423통과/기존제외1(pytest2.16초/부모2.331초). 최초416통과/7실패의 원본과 누락 step 소비 결함 보수를 보존했다. source466파일·팩33 검증 및 offline wheel 별도 설치본의355파일/자산26개·세 실제 fixture 소비가 일치했다. 자원 정리와 전체 suite/Linux CI/GPU 미실행 경계는 PROGRESS 및 continuation에 기록한다.

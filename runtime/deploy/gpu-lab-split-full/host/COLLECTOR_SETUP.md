@@ -88,7 +88,7 @@ Gateway를 재시작하거나 재배포했을 때 수동 Pod·세션 인자 대�
 
 ## (나) 종료와 별도 회수 절차
 
-이번 (나) 승인에서는 (가)의 수집기 설치 상태를 유지한다. 아래 `collector_remove.py` 회수는 민기가 별도로 회수를 지시할 때 실행한다. 이번 종료에는 임시 Gateway 인증과 `/run/byul-collector` staging 자격만 지운다.
+이번 (나) 승인에서는 (가)의 수집기 설치 상태를 유지합니다. 아래 `collector_remove.py` 회수는 운영 책임자의 별도 회수 지시가 있을 때 실행합니다. 이번 종료에서는 임시 Gateway 인증과 `/run/byul-collector` staging 자격만 삭제합니다.
 
 회수는 `sudo python3 collector_remove.py host`로 모든 시험 수집 유닛을 중지하고 두 제한 kubeconfig를 삭제하며 기존 유닛 원본을 복원한다. 기존 관측 원본은 삭제하지 않는다. **제어 노드에서** `python3 collector_remove.py rbac --provisioner-kubeconfig <기존_관리자_kubeconfig> --allow-control-node-admin`을 실행해 정확한 7개 객체를 삭제한다. 사용자 유닛·Secret·토큰·Gateway Pod를 회수한 뒤 API 서버에서 SA 삭제를 재조회한다. 호스트 회수 뒤 `/run/byul-collector/collector.kubeconfig`도 삭제한다.
 

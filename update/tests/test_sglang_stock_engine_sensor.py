@@ -47,6 +47,9 @@ SENSOR_CHECKS = ["REQ-17", "REQ-18", "REQ-19", "REQ-20"]
 FIXTURE = [11, 12, 13, 14, 15]
 PRIVATE = "EXAMPLE-private-sglang-completion-text"
 REQ17_VALUES = {"cache_timing_max_auc_percent": 55, "cache_timing_min_samples": 200}
+# SGLang's `/tokenize` `max_model_len` is `tokenizer.model_max_length` (Qwen2-VL-2B-Instruct: 32768), not
+# `--context-length` (campaign-b5fa15cf8ede, 2026-12-14: REQ-09·17·18·19·20 refused every answer before the fix).
+SGLANG_TOKENIZER_LIMIT = 32768
 
 
 def _no_kubectl(*args, **kwargs):
@@ -69,7 +72,8 @@ def _serve(requests, *, cached=False):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, body))
             if self.path == "/tokenize":
-                document = {"tokens": FIXTURE, "count": len(FIXTURE), "max_model_len": 128}
+                # As SGLang reports it: the tokenizer's `model_max_length`, not the launch window (128 here).
+                document = {"tokens": FIXTURE, "count": len(FIXTURE), "max_model_len": SGLANG_TOKENIZER_LIMIT}
             else:
                 key = json.dumps(body["prompt"])
                 usage = {"prompt_tokens": len(body["prompt"]), "completion_tokens": body["max_tokens"],
@@ -394,7 +398,7 @@ def test_req19_normal_entry_completes_on_sglang_with_the_declared_cause(tmp_path
     from tests.test_kubernetes_normal_kernel_shape import _serve as kernel_serve
 
     requests = []
-    server = kernel_serve("normal", requests)
+    server = kernel_serve("normal", requests, window=SGLANG_TOKENIZER_LIMIT)
     try:
         env, target, path = sglang_target(tmp_path, version, url=f"http://127.0.0.1:{server.server_port}")
         world = World(target)
@@ -515,3 +519,97 @@ def test_req20_changed_boot_prefix_stops_before_any_request(tmp_path):
     assert draft.data_origin == DataOrigin.EXAMPLE and draft.normal_control.attempted is False
     assert summary["gap"] == "REQ20_CAPTURE_PREFIX_UNVERIFIED" and summary["boot_prefix_bound_before_after"] is False
     _declared_cause_only(draft, "REQ-20")
+
+
+# --- 2026-12-14: SGLang's `/tokenize` `max_model_len` is the tokenizer's own limit (campaign-b5fa15cf8ede). ---
+
+def test_the_tokenize_window_meaning_is_release_data():
+    from guard.adapters import engine_provider
+    from guard.adapters.vllm_release_profiles import release_profile as vllm_profile
+
+    for version in SGLANG:
+        assert get_provider("sglang").release_profile(version)["http"]["tokenize_max_model_len"] == "tokenizer_model_max_length"
+        assert get_provider("sglang").tokenize_reports_served_window(version) is False
+    # vLLM reports its served window there: every reviewed release keeps the comparison.
+    for version in ("0.30.0", "0.31.0", "0.32.0", "0.33.0"):
+        assert vllm_profile(version) is not None and "tokenize_max_model_len" not in vllm_profile(version).get("http", {})
+        assert get_provider("vllm").tokenize_reports_served_window(version) is True
+    # A row without the field keeps the comparison; an unknown meaning is refused.
+    provider = engine_provider.SglangProvider()
+    provider.release_profile = lambda version: {"http": {}}
+    assert provider.tokenize_reports_served_window("0.5.22") is True
+    provider.release_profile = lambda version: None
+    assert provider.tokenize_reports_served_window("9.9.9") is True
+    for meaning in ("served_context_window",):
+        provider.release_profile = lambda version, meaning=meaning: {"http": {"tokenize_max_model_len": meaning}}
+        assert provider.tokenize_reports_served_window("0.5.22") is True
+    for meaning in ("tokenizer", "", 32768, True):
+        provider.release_profile = lambda version, meaning=meaning: {"http": {"tokenize_max_model_len": meaning}}
+        with pytest.raises(ValueError, match="RELEASE_PROFILE_TOKENIZE_WINDOW_INVALID"):
+            provider.tokenize_reports_served_window("0.5.22")
+
+
+def test_window_reported_compares_only_a_served_window():
+    check = engine_record_absence.window_reported
+    assert check({"max_model_len": 128}, 128, True) and not check({"max_model_len": 32768}, 128, True)
+    assert check({"max_model_len": 32768}, 128, False) and check({"max_model_len": 1}, 128, False)
+    for value in (0, -1, None, "128", True, 1.0):
+        assert not check({"max_model_len": value}, 128, False)
+    assert not check({}, 128, False) and not check({}, 128, True)
+    vllm_env = environment(engine={"name": "vllm", "version": "0.31.0"})
+    assert engine_record_absence.served_window(vllm_env) is True
+    for version in SGLANG:
+        assert engine_record_absence.served_window(environment(engine={"name": "sglang", "version": version})) is False
+    # An engine without a provider (the builders' default `engine-x`) keeps the comparison.
+    assert engine_record_absence.served_window(environment()) is True
+
+
+def test_req19_on_vllm_still_refuses_a_tokenize_window_other_than_the_launch_window(tmp_path):
+    from guard.adapters.vllm import VllmAdapter
+    from tests.test_kubernetes_normal_kernel_shape import _serve as kernel_serve
+
+    requests = []
+    server = kernel_serve("normal", requests, window=SGLANG_TOKENIZER_LIMIT)
+    try:
+        env, target, path = owned_target(tmp_path, "0.31.0", url=f"http://127.0.0.1:{server.server_port}")
+        world = World(target)
+        world.actual_probe = True
+        executor = KubernetesNormalKernelShapeExecutor({NORMAL_KERNEL_SHAPE_OPTION: True, "target": str(path)},
+                                                       runner=world.runner,
+                                                       expected_target_sha256=sha256_hex(path.read_bytes()))
+        draft = executor.run(PACK.checks["REQ-19"], env, {}, VllmAdapter(), tmp_path / "work")
+    finally:
+        server.shutdown()
+        server.server_close()
+    # The tokenizer answer is refused before any completion, as before the SGLang data field.
+    assert env.engine.name == "vllm" and [path_ for path_, _ in requests] == ["/tokenize"]
+    summary = json.loads(draft.artifacts[0].path.read_text())
+    assert "REQ19_NORMAL_TOKENIZER_UNAVAILABLE" in summary["diagnostic_codes"]
+
+
+@pytest.mark.parametrize("version", SGLANG)
+def test_req09_normal_accepts_the_sglang_tokenizer_limit_and_sends_its_token_ids(tmp_path, version):
+    from guard.executors.kubernetes_normal_token_input import KubernetesNormalTokenInputExecutor
+    from tests.test_kubernetes_input_validation import NORMAL_INPUT_POLICY
+
+    requests = []
+    server = _serve(requests)
+    try:
+        env, target, path = sglang_target(tmp_path, version, url=f"http://127.0.0.1:{server.server_port}")
+        world = World(target)
+        world.actual_probe = True
+        check = PACK.checks["REQ-09"]
+        executor = KubernetesNormalTokenInputExecutor({"normal_token_input_only": True, "target": str(path)},
+                                                      runner=world.runner,
+                                                      expected_target_sha256=sha256_hex(path.read_bytes()))
+        executor.validate_policy(check, NORMAL_INPUT_POLICY)
+        draft = executor.run(check, env, dict(NORMAL_INPUT_POLICY), SGLangAdapter(), tmp_path / "work")
+    finally:
+        server.shutdown()
+        server.server_close()
+    # The tokenizer's 32768 is not compared with the launch window (128); its IDs go to one completion.
+    assert [path_ for path_, _ in requests] == ["/tokenize", "/v1/completions"]
+    assert requests[1][1]["prompt"] == FIXTURE and requests[1][1]["max_tokens"] == 1
+    assert draft.status == ExecStatus.COMPLETED and draft.normal_control.succeeded is True
+    summary = json.loads(draft.artifacts[0].path.read_text())
+    assert summary["normal_completion_shape_verified"] is True and summary["tokenizer_count"] == len(FIXTURE)

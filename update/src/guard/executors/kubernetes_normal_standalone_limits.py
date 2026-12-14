@@ -119,7 +119,8 @@ class KubernetesNormalStandaloneLimitsExecutor:
         def remaining():
             return min(self.cfg.get("request_timeout", 3), tokenizer.deadline - time.monotonic())
 
-        fixture, tokenize, cleanup = absence_entry.tokenize(tokenizer, FIXTURE_PROMPT, model_window, remaining())
+        fixture, tokenize, cleanup = absence_entry.tokenize(tokenizer, FIXTURE_PROMPT, model_window, remaining(),
+                                                            served=absence_entry.served_window(env))
         diagnostics, cases = [], []
         if fixture is None:
             diagnostics.append("REQ18_NORMAL_TOKENIZER_UNAVAILABLE")

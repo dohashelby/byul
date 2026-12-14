@@ -47,14 +47,38 @@ def unattempted(check, absence):
             for step in check.challenge_steps]
 
 
-def tokenize(tokenizer, prompt, model_window, timeout):
-    """One owned `/tokenize` call: (engine-issued token IDs or None, request summary, cleanup errors)."""
+def served_window(env):
+    """Whether the release's `/tokenize` `max_model_len` is the served window (provider data).
+
+    vLLM: yes, and the entry requires it to equal the launch window. A release whose data says it is
+    the tokenizer's own limit (SGLang, 2026-12-14: every `/tokenize` answer was refused because 32768
+    differed from the launch window) is compared with nothing; its prompts stay bounded by the launch
+    window. An engine without a provider keeps the comparison; an invalid release meaning is refused.
+    """
+    try:
+        provider = get_provider(env.engine.name)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return True
+    return provider.tokenize_reports_served_window(env.engine.version) is not False
+
+
+def window_reported(document, model_window, served):
+    """The `/tokenize` `max_model_len` check: the launch window when `served`, else any positive integer."""
+    window = document.get("max_model_len")
+    return type(window) is int and (window == model_window if served else window >= 1)
+
+
+def tokenize(tokenizer, prompt, model_window, timeout, *, served=True):
+    """One owned `/tokenize` call: (engine-issued token IDs or None, request summary, cleanup errors).
+
+    `served`: `served_window(env)` of the side's release (see `window_reported`).
+    """
     body = {"model": tokenizer.api_model, "prompt": prompt, "add_special_tokens": False}
     _, document, summary, cleanup = _normal_exchange(tokenizer, "/tokenize", "tokenize-A", body, timeout)
     tokens = document.get("tokens") if document else None
     valid = (type(tokens) is list and 1 <= len(tokens) <= 256
              and type(document.get("count")) is int and document["count"] == len(tokens)
-             and type(document.get("max_model_len")) is int and document["max_model_len"] == model_window
+             and window_reported(document, model_window, served)
              and all(type(value) is int and 0 <= value < 2**31 for value in tokens))
     return (tokens if valid else None), summary, list(cleanup)
 

@@ -385,7 +385,7 @@ class KubernetesNormalGraphCaptureExecutor:
                 raise ValueError
             failure = ABSENCE_INCOMPLETE
             fixture, tokenize, tokenizer_cleanup = absence_entry.tokenize(
-                tokenizer, ABSENCE_FIXTURE_PROMPT, model_window, remaining())
+                tokenizer, ABSENCE_FIXTURE_PROMPT, model_window, remaining(), served=absence_entry.served_window(env))
             offset = _distinct_offset(fixture) if fixture else None
             if fixture is None:
                 diagnostics.append("REQ20_NORMAL_TOKENIZER_UNAVAILABLE")

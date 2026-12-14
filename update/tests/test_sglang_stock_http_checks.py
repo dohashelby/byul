@@ -511,7 +511,12 @@ def test_req06_sglang_bodies_keep_background_objects_running_and_project_without
     body = sglang_responses.creation_body("fixture-model", "resp_x", background=True)
     assert body["background"] is True and body["store"] is True
     assert body["max_output_tokens"] == sglang_responses.BACKGROUND_MAX_OUTPUT_TOKENS < 4096
-    assert sglang_responses.creation_body("fixture-model", "resp_x")["max_output_tokens"] == 1
+    # SGLang keeps two tokens of headroom (`max_new_tokens = max_output_tokens - 2`) and refuses a negative budget
+    # with 400 (campaign-b5fa15cf8ede, 2026-12-14): every body leaves at least the one new token vLLM's asks for.
+    assert sglang_responses.creation_body("fixture-model", "resp_x")["max_output_tokens"] == 3
+    for kwargs in ({}, {"background": True}, {"previous": "resp_x"}, {"overwrite": "owner"}, {"overwrite": "cross"}):
+        tokens = sglang_responses.creation_body("fixture-model", "resp_z", **kwargs)["max_output_tokens"]
+        assert tokens - sglang_responses.RESPONSE_TOKEN_HEADROOM >= 1
     previous = sglang_responses.creation_body("fixture-model", "resp_y", previous="resp_x")
     assert previous["store"] is False and previous["previous_response_id"] == "resp_x"
     value = {"id": "resp_x", "object": "response", "model": "fixture-model", "status": "completed", "output": [],

@@ -31,11 +31,17 @@ REVIEWED_SOURCES = {
 # `--enable-response-store` and `store: true` (`serving_responses.create_responses`).
 BACKGROUND_MAX_OUTPUT_TOKENS = 3072
 BACKGROUND_INPUT = "Count upward from 1 to 10000, one number per line. Do not stop early and do not write anything else."
+# SGLang 0.5.22/0.5.23 `ResponsesRequest.to_sampling_params` keeps two tokens of BOS/EOS headroom
+# (`max_new_tokens = max_output_tokens - 2`) and the sampling check refuses a negative budget, so the
+# earlier `max_output_tokens: 1` was answered 400 for every creation (campaign-b5fa15cf8ede, 2026-12-14,
+# REQ-06 `STORED_RESPONSE_NORMAL_UNAVAILABLE`). 3 leaves the one new token the vLLM body asks for.
+RESPONSE_TOKEN_HEADROOM = 2
+MAX_OUTPUT_TOKENS = 1 + RESPONSE_TOKEN_HEADROOM
 
 
 def creation_body(model, object_id, *, background=False, previous=None, overwrite=False):
     value = {"model": model, "input": BACKGROUND_INPUT if background else "goodbye" if overwrite == "cross" else "hello",
-             "max_output_tokens": BACKGROUND_MAX_OUTPUT_TOKENS if background else 1,
+             "max_output_tokens": BACKGROUND_MAX_OUTPUT_TOKENS if background else MAX_OUTPUT_TOKENS,
              "temperature": 0, "stream": False, "store": previous is None, "background": background,
              "request_id": object_id, "metadata": {"guard_probe": "owned-cross-overwrite" if overwrite == "cross"
              else "owned-self-overwrite" if overwrite == "owner" else "owned-original"}}

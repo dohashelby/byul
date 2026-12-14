@@ -122,7 +122,8 @@ class KubernetesNormalPrefixTimingExecutor:
 
         nonce = secrets.token_hex(16)
         fixture, tokenize, cleanup = absence_entry.tokenize(tokenizer, nonce + " " + FIXTURE_PROMPT,
-                                                            model_window, remaining())
+                                                            model_window, remaining(),
+                                                            served=absence_entry.served_window(env))
         diagnostics, rows = [], []
         offset = _distinct_offset(fixture) if fixture else None
         if fixture is None:

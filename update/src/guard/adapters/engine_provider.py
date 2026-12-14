@@ -14,6 +14,8 @@ from guard.runtime import generation_readiness
 ENGINE_PORT = CONTAINER_PORT
 CACHE_ENV = {'VLLM_CACHE_ROOT': '/guard-cache/vllm', 'TORCHINDUCTOR_CACHE_DIR': '/guard-cache/torchinductor'}
 NATIVE_LOG_REPLAY_BASELINE_IMAGE = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+# Reviewed meanings of a release row's `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`).
+TOKENIZE_WINDOW_MEANINGS = frozenset({'served_context_window', 'tokenizer_model_max_length'})
 
 
 class EngineProvider:
@@ -75,6 +77,16 @@ class EngineProvider:
         instead of a fixed path (2026-12-13); None leaves the probe unverified.
         """
         return None
+
+    def tokenize_reports_served_window(self, version):
+        """True when the release's `/tokenize` `max_model_len` is the served context window.
+
+        vLLM reports its `--max-model-len` there, so a normal-input entry requires it to equal the
+        launch window. A release whose data declares another meaning (SGLang: the tokenizer's own
+        `model_max_length`, 2026-12-14) answers False; the entry then bounds its prompts by the launch
+        window only and accepts any positive integer in that field.
+        """
+        return True
 
     def sandbox_arguments(self, options):
         return {'engine_options': options}
@@ -472,6 +484,17 @@ class SglangProvider(EngineProvider):
         # The release row's readiness probe (`/ready`); `/health` generates a token when idle.
         path = ((self.release_profile(version) or {}).get('launch') or {}).get('readiness_path')
         return path if type(path) is str and path.startswith('/') else None
+
+    def tokenize_reports_served_window(self, version):
+        # The row's reviewed meaning of the `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`):
+        # SGLang reports the tokenizer's `model_max_length`, not `--context-length` (2026-12-14). A row
+        # without it keeps the served-window comparison; an unknown meaning is refused.
+        meaning = ((self.release_profile(version) or {}).get('http') or {}).get('tokenize_max_model_len')
+        if meaning is None:
+            return True
+        if meaning not in TOKENIZE_WINDOW_MEANINGS:
+            raise ValueError('RELEASE_PROFILE_TOKENIZE_WINDOW_INVALID')
+        return meaning == 'served_context_window'
 
     def evidence_contract(self, name, *args):
         if name == "stored_responses_contract":

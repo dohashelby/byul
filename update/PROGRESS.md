@@ -1,3 +1,20 @@
+## 2026-12-14 — SGLang 쌍 첫 AWS 실측 2회와 원인 수정
+
+- 한 일:
+  - 1차 `campaign-59fab93c6f5d`(`49691801`): 0.5.22 엔진은 떴지만 lab Gateway Pod가 `ErrImageNeverPull`로 멈췄다(`MAIN_OWNED_PROCESS_UNAVAILABLE`).
+    - 원인: SGLang 이미지 두 개를 받자 노드 디스크가 85%에 이르렀고, kubelet 이미지 정리가 Gateway·vLLM 0.30.0·0.33.0 잔여 이미지를 지웠다.
+    - 쌍·판본 확인이 받은 이미지를 이름으로만 지워서 CRI ID 참조가 내용을 붙잡고 있었다(`/var/lib/containerd` 156GB).
+    - 고침: `06e3f7d0`(받은 뒤 kubelet 정리 하한 이상이면 앞단 시작 안 함, `PAIR_IMAGE_DISK_OVER_GC_THRESHOLD`), `9572c76c`(지울 때 ID 참조도 지움).
+    - 노드 복구: Gateway 이미지는 `~/.byul/old-instance-inventory-20261202`의 OCI 보관본(sha256 9d3acf6b…)으로, vLLM 0.30.0은 digest로 다시 받았다.
+  - 2차 `campaign-b5fa15cf8ede`(`9572c76c`): 판본마다 43개 실행, NOT_RUN 0, ABORTED 6(REQ-06·09·17·18·19·20), 보안 FAIL 1(PLT-08 평문 직접 API 위반 확인).
+    - 후보 쪽 ABORTED는 모두 기준 쪽 중단 때문이다(`REVIEWED_NORMAL_BASELINE_CHECK_ABORTED`).
+    - REQ-09·17·18·19·20: SGLang `/tokenize`의 `max_model_len`은 `tokenizer.model_max_length`(Qwen2-VL 32768)라, 서빙 창(`--context-length`)과 같아야 한다는 해석기 조건에 걸려 토큰을 받지 못했다(`*_TOKENIZER_UNAVAILABLE`). 판본 데이터 `http.tokenize_max_model_len`과 `EngineProvider.tokenize_reports_served_window`로 의미를 적고, 서빙 창이 아니면 양의 정수만 확인한다. vLLM은 그대로 같아야 한다.
+    - REQ-06: SGLang Responses는 `max_new_tokens = max_output_tokens - 2`라 `max_output_tokens: 1`이 음수 예산으로 400이었다. SGLang 생성 본문을 3으로 올렸다(새 토큰 1개).
+  - 시험: 가짜 SGLang `/tokenize`가 실제처럼 32768을 돌려주게 바꿨고, REQ-09 SGLang 정상 경로·provider 의미·vLLM 비교 유지·Responses 예산 시험을 더했다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #351 CI 대기.
+- 다음 단계: CI 통과 뒤 3차 실측.
+- 막힌 것: 시드니 g6.2xlarge 재고 부족이 잦다(2분 간격 재시도).
+
 ## 2026-12-13 — VE-NURI 8번째 개정(SGLang 이미지·기동 승인)
 
 - 한 일:

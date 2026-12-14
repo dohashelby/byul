@@ -126,7 +126,7 @@ class KubernetesNormalKernelShapeExecutor:
         fixture = document.get("tokens") if document else None
         tokenized = (type(fixture) is list and 1 <= len(fixture) <= 256
                      and type(document.get("count")) is int and document["count"] == len(fixture)
-                     and type(document.get("max_model_len")) is int and document["max_model_len"] == model_window
+                     and absence_entry.window_reported(document, model_window, absence_entry.served_window(env))
                      and all(type(value) is int and 0 <= value < 2**31 for value in fixture))
         diagnostics, cases = [], []
         if not tokenized:

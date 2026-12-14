@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { Check, ChevronRight, CircleAlert, X } from "lucide-react";
 import type { EnvironmentRevision, ReportCheck, ReportView } from "../../api/types";
 import { AREA, COMPARISON, FAILURE_REASON, VERDICT, entry } from "../../lib/labels";
-import { primaryFailureReason, primaryPassReason, isBinaryV2, isBinaryV3 } from "../../pages/ReportView";
+import { primaryFailureReason, isBinaryV2 } from "../../pages/ReportView";
+import { isBinaryV3, v3Category, v3ComparisonInfo, v3PassReason } from "../../lib/reportCategory";
 import type { Step } from "../Insights";
 import { compareInputs } from "./comparison";
 import { engineLabel, verification } from "./protection";
@@ -177,14 +178,18 @@ function finding(row: ReportCheck, report: ReportView) {
   const update = report.mode === "update";
   const selected = update ? row.candidate : row.single;
   const reason = isBinaryV2(report) ? primaryFailureReason(selected) : null;
-  const pass = isBinaryV3(report) ? primaryPassReason(selected) : null;
+  // binary-v3: 영향 낮은 위반·사유 있는 PASS만 사유를 붙인다. 대표 사유가 증거 부족인 PASS는 그냥 PASS다(2026-12-13 결정).
+  const v3 = isBinaryV3(report);
+  const pass = v3 ? v3PassReason(selected) : null;
   const text = reason
     ? (report.failures.unverified.includes(row.check_id) ? "PASS 미입증 · " : "") + entry(FAILURE_REASON, reason).label
-    : pass
-      ? pass === "CONFIRMED_VIOLATION"
-        ? "위반 확인(FAIL 아님)"
-        : "PASS 사유 · " + entry(FAILURE_REASON, pass).label
-      : row.comparison_reasons?.join(" · ");
+    : v3 && v3Category(selected) === "BELOW_HIGH"
+      ? "영향 낮은 위반"
+      : pass
+        ? "사유 있는 PASS · " + entry(FAILURE_REASON, pass).label
+        : v3
+          ? v3ComparisonInfo(row).join(" · ")
+          : row.comparison_reasons?.join(" · ");
   const manual = report.manual_required?.includes(row.check_id) ? "수동 시험 필요" : null;
   const status = (k?: string | null) => (k ? (VERDICT[k]?.label ?? k) : "미기록");
   if (!update) return [status(row.single?.security), text, manual].filter(Boolean).join(" · ");

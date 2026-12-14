@@ -44,7 +44,7 @@ SC-11-01/02의 공통 행동을 파일 열기 시도로 관측한다. 요청 필
 
 | 대안 | 커널/출력 이벤트량 | 구현·오탐·미탐 | 결정 |
 | --- | --- | --- | --- |
-| 경로 범위 + 확장자 | 모든 open에서 훅을 거치지만 Pod/Prefix/Postfix 일치만 출력 | 상태 저장이 작고 이미지 내부 지연 import 제외. 캐시 JIT 등 정상 코드도 검토 대상이며 범위 밖은 미탐 | 이번 1차 |
+| 경로 범위 + 확장자 | 모든 open에서 훅을 거치지만 Pod/Prefix/Postfix 일치만 출력 | 상태 저장이 작고 이미지 내부 지연 import 제외. 캐시 JIT 등 정상 코드도 검토 대상이며 범위 밖은 미탐 | 채택(1차) |
 | 기동 코드 집합 기준선 | 기동 import 전체를 수집·보관해야 함 | Pod/컨테이너 재시작·수집 공백별 기준선 관리 필요. 추론 중 정상 지연 import는 새 파일 오탐, 기동 때 들어온 위험 코드 재사용은 미탐 | 보류 |
 | 경로 + 기준선 | 범위 내 이벤트량은 같음 | 상태 관리 증가, 기동에 본 캐시 코드를 승인하면 위험을 숨김 | 보류 |
 
@@ -199,7 +199,7 @@ AWS 16회차 후속 수정은 기본 false intent의 렌더·정책 index·커�
 PYTHONPATH=runtime:runtime/tests:runtime/src:update/src:platform/api/src uv run --project platform/api --frozen --with-editable ./runtime --with-editable ./update python -m pytest -q runtime/tests --import-mode=importlib
 ```
 
-임시파일 제약 때문에 TMPDIR/UV_CACHE_DIR는 사용자가 지정한 scratchpad/codex-codeload 내부로 지정하고
+임시파일 제약 때문에 테스트 시 TMPDIR/UV_CACHE_DIR를 별도 쓰기 가능 경로로 지정하고
 PYTHONDONTWRITEBYTECODE=1, UV_LINK_MODE=copy, `-p no:cacheprovider`를 사용했다.
 빈 uv 캐시에서 첫 호출은 PyPI DNS 실패였다. 기존 로컬 캐시를 scratch 안에 복사한 뒤 UV_OFFLINE=1로 실행했다.
 전체 명령은 기존 test_selected_platform_server의 TestClient 진입에서 멈췄다. 15초 faulthandler 스택은
@@ -210,6 +210,3 @@ Starlette TestClient → AnyIO run_sync_from_thread/future 대기를 가리키�
 **1539 passed, 130 skipped, 49 failed, 931 subtests passed**다. 49건 모두 소켓 생성/bind/setsockopt 등의
 `PermissionError: [Errno 1] Operation not permitted`이고, 전체 완전 통과로 간주하지 않는다.
 git diff --check 통과. 실제 공격·AWS/kind/실제 클러스터·커널 정책 적재 시험은 수행하지 않았다.
-
-로그는 `/tmp/claude-1000/-home-bobgy-bobproject-byul/19673862-6388-464e-b937-b09b0f6543a7/scratchpad/codex-codeload/`의
-`targeted-final.log`, `runtime-verified.log`, `runtime-diagnostic.log`에 있다.

@@ -80,10 +80,12 @@ sudo ctr --namespace k8s.io images ls
 
 ## 3. 고객 정책 묶음 발급·검증
 
-고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 SHA-256, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 입력 예시는 `customer-bundle-template/server-values.example.json`이다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
+고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 입력 예시는 `customer-bundle-template/server-values.example.json`이다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
 
 ```sh
 export POLICY_FILE=/secure/approved-policy.json
+# 실환경에서는 플랫폼 승인 화면/기록에서 전달받은 CONFIRMED 정책 SHA-256을 지정한다.
+# 아래 계산식은 로컬 파일의 정규화 JSON 해시를 대조할 때만 사용한다.
 export POLICY_SHA256=$(python3 - "$POLICY_FILE" <<'PYCODE'
 import hashlib, json, sys
 from pathlib import Path

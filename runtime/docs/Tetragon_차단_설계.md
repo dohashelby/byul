@@ -1,5 +1,7 @@
 # Tetragon 선택적 차단 설계안
 
+> 참고: 이 문서는 2026-11-05~11-06 설계·로컬 실측 기록을 보존한 문서입니다. 현재 BYUL Runtime의 운영 범위와 지원 판정은 [`고객_운영_안내.md`](고객_운영_안내.md)와 [`../../docs/validation.md`](../../docs/validation.md)를 기준으로 확인하십시오.
+
 상태: **로컬 kind의 가짜 파일·시험용 Pod 실측과 대시보드 조회 연결, AWS·실제 GPU 엔진 미검증**. `tetragon_rule_modes`의 `TG-SECRET-01: enforce`와 `tetragon_enforce_method`를 함께 지정하면 아래 방식별 후보를 monitor 모드로 렌더한다. `tetragon_mode=enforce_probe`는 기존 시험 쓰기 규칙 `TG-DENY-01`만 제어한다. 이 문서의 이전 4회차 제안 중 정책 delete→apply와 확장자로 파일을 추정하는 절차는 아래 **구현 상태**와 5회차 확인순서로 대체한다.
 
 최신 실측·독립 판정·대시보드 연결 근거는 [2026-11-06 로컬 검증 결과](Tetragon_로컬검증_20261106.md)를 우선한다.

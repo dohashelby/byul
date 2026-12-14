@@ -1,8 +1,8 @@
 # 개발판 Gateway 이미지 빌드 및 LAB 네임스페이스 배포 절차
 
-작성: 2026-11-29 (Gemini) · 대상 브랜치: `runtime-v3/night-20261129`
+기준일: 2026-11-29 (로컬 개발·모의 시험 기준, 실제 AWS LAB 연동 미검증)
 
-이 문서는 **고정 C2a 고객 경로(`serving-lab` 등 기존 승인 배포)를 건드리지 않고**, 별도 LAB 네임스페이스(예: `serving-dev-lab`)에 개발판 Gateway(공정성·귀속 개선 + `agent` 프로필 포함)를 올리는 절차를 정리한다.
+이 문서는 **기존 C2a 고객 경로(`serving-lab` 등 승인된 배포)를 변경하지 않고**, 별도 LAB 네임스페이스(예: `serving-dev-lab`)에 개발판 Gateway(`agent` 프로필 및 공정성·귀속 기능 포함)를 배포하는 절차를 정리합니다.
 
 > [!IMPORTANT]
 > - 이 절차는 **로컬 빌드 및 노드 직접 적재(`imagePullPolicy: Never`)**를 기준으로 한다. 외부 이미지 레지스트리 push는 하지 않는다.

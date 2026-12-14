@@ -7,7 +7,7 @@
 | `cli_add_argument_calls` | 561 | 564 | Tetragon 스트림의 엔진 실행·종료 구독 설정 세 개가 추가됐다. |
 | `files_over_800_lines` | 19 | 19 | 엔진 프로세스 설정, Kubernetes 중계 전송, Pod 일치 조건을 역할별 파일로 분리했다. |
 | `functions_over_80_lines` | 133 | 133 | 사고 조회의 감사 구간 읽기와 슬롯 병합을 별도 함수로 분리했다. |
-| `functions_over_8_args` | 40 | 43 | `attribute_incident_window`, `query_stage_latency_window`, `TetragonStream.__init__`의 기존 호출 형식을 보존한다. 설정 객체 도입과 호출부 통합은 12/8 이후 정리 항목이다. |
+| `functions_over_8_args` | 40 | 43 | `attribute_incident_window`, `query_stage_latency_window`, `TetragonStream.__init__`의 기존 호출 형식을 보존한다. 설정 객체 도입과 호출부 통합은 후속 정리 항목이다. |
 
 ## 새 CLI 인자
 

@@ -29,6 +29,11 @@ def read(path, limit=16 * 1024 * 1024):
     return value
 
 
+def _add_native_projection_limits(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--max-delay-ms", type=int, required=True)
+    parser.add_argument("--required-scopes", nargs="+", required=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -44,8 +49,7 @@ def main(argv=None):
     native = sub.add_parser("termination")
     for name in ("records", "request-id", "packet", "output"):
         native.add_argument("--" + name, required=True)
-    native.add_argument("--max-delay-ms", type=int, required=True)
-    native.add_argument("--required-scopes", nargs="+", required=True)
+    _add_native_projection_limits(native)
     watch = sub.add_parser("watch", help="host-only continuous native proof feed; never seals observer sessions")
     for name in ("environment", "target", "prepared", "records", "output", "capture-dir"):
         watch.add_argument("--" + name, required=True)
@@ -53,8 +57,7 @@ def main(argv=None):
     watch.add_argument("--gateway-writer-uid", type=int, default=10000)
     watch.add_argument("--interval", type=float, default=5)
     watch.add_argument("--duration", type=float, default=30)
-    watch.add_argument("--max-delay-ms", type=int, required=True)
-    watch.add_argument("--required-scopes", nargs="+", required=True)
+    _add_native_projection_limits(watch)
     watch.add_argument("--node-image-verification", choices=["local-containerd-v1"])
     watch.add_argument("--packet", help="original immutable sealed capture, never rewritten")
     watch.add_argument("--packet-sha256")

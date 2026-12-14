@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,15 +23,26 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from serving_runtime.common.checked_file import read_checked_file
+from serving_runtime.operations.bundle_input import (
+    BUNDLE_ID as _ID,
+    SHA256_HEX,
+    BundleInputError as BundleInputError,
+    canonical_json,
+    checked_fields as _fields,
+    gateway_policy_document as _gateway_policy_document,
+    reject_placeholder_values as _check_no_replace,
+    sha256_hex as _sha,
+    validated_platform_policy,
+    validated_server_target,
+)
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
-from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
+from serving_runtime.policy.policy import load_policy
 from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
 from serving_runtime.policy.approval import _parse_entries
 from serving_runtime.enforcement.intent import parse_intent
 
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_SHA = re.compile(r"^[0-9a-f]{64}$")
-_REPLACE = re.compile(r"\bREPLACE(?:_[A-Z0-9]+)*\b")
+_SHA = SHA256_HEX
+_canonical = canonical_json
 
 
 def _read(path: str | Path) -> dict:
@@ -44,14 +54,6 @@ def _read(path: str | Path) -> dict:
 
 def _bytes(value: dict) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def _canonical(value: dict) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _rename_new(source: Path, destination: Path) -> None:
@@ -71,140 +73,15 @@ def _rename_new(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), str(destination))
 
 
-def _check_no_replace(value: object, where: str) -> None:
-    if _REPLACE.search(json.dumps(value, ensure_ascii=False)):
-        raise ValueError(f"{where}: REPLACE 자리값이 남았습니다")
-
-
-def _fields(value: object, required: set[str], optional: set[str], where: str) -> dict:
-    if not isinstance(value, dict) or required - value.keys() or value.keys() - required - optional:
-        raise ValueError(f"{where}: 필수/허용 필드가 맞지 않습니다")
-    return value
-
-
-def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
-    doc = {
-        "schema_version": schema,
-        "policy_id": policy["policy_id"],
-        "policy_version": policy["policy_version"],
-        "target_id": policy["target_ref"],
-    }
-    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
-        doc[name] = gateway[name]
-    doc.update(
-        {
-            "valid_from": policy["validity"]["valid_from"],
-            "valid_until": policy["validity"]["valid_until"],
-            "approval_ref": approval_ref,
-        }
-    )
-    if "max_context_tokens" in gateway:
-        doc["max_context_tokens"] = gateway["max_context_tokens"]
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"}:
-        for name in ("profile", "max_n", "extra_fields"):
-            if name in gateway:
-                doc[name] = gateway[name]
-        doc["cache_isolation"] = server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION)
-    if schema == "runtime-mvp/1.3" and "field_opening" in gateway:
-        doc["field_opening"] = gateway["field_opening"]
-    return doc
-
-
-class BundleInputError(ValueError):
-    """A fixed, operator-facing bundle validation diagnostic."""
-
-
-def _validated_server_target(server: dict, gateway: dict, target_ref: str) -> tuple[str, dict]:
-    """Validate the server schema and its target against the platform policy."""
-    _fields(server, {"schema_version", "gateway_schema_version", "target"}, {"gateway_cache_isolation"}, "서버 값")
-    if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
-        "runtime-mvp/1.1",
-        "runtime-mvp/1.2",
-        "runtime-mvp/1.3",
-    }:
-        raise BundleInputError("서버 값 schema_version 또는 gateway_schema_version 미지원")
-    schema = server["gateway_schema_version"]
-    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
-        raise BundleInputError("field_opening은 Gateway 정책 1.3이 필요합니다")
-    if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
-        raise BundleInputError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
-    if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
-        raise BundleInputError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
-        "off", "per_principal",
-    }:
-        raise BundleInputError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
-    target = _fields(
-        server["target"],
-        {"schema_version", "target_id", "engine", "model", "kubernetes"},
-        {"target_ref", "baseline_ref", "launch_settings"},
-        "서버 target",
-    )
-    if target["schema_version"] != "runtime-target/1.0" or target["target_id"] != target_ref:
-        raise BundleInputError("서버 target_id가 플랫폼 target_ref와 다릅니다")
-    if not isinstance(target["engine"], dict) or not re.fullmatch(
-        r"sha256:[0-9a-f]{64}", str(target["engine"].get("image_digest"))
-    ):
-        raise BundleInputError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
-    if not isinstance(target["model"], dict) or target["model"].get("id") not in gateway["allowed_models"]:
-        raise BundleInputError("서버 model.id가 허용 모델과 다르거나 모호합니다")
-    return schema, target
-
-
 def build_bundle(
     policy_path: str, policy_sha256: str, server_values_path: str, intent_path: str, output_parent: str, bundle_id: str
 ):
     if not _ID.fullmatch(bundle_id):
         raise BundleInputError("bundle_id 형식이 잘못되었습니다")
     policy = _read(policy_path)
-    _fields(
-        policy,
-        {
-            "schema_version",
-            "policy_id",
-            "policy_version",
-            "created_at",
-            "data_origin",
-            "status",
-            "target_ref",
-            "environment_ref",
-            "validity",
-            "approval",
-            "verification",
-            "runtime",
-        },
-        {"framework_values", "update_verification"},
-        "플랫폼 정책",
-    )
-    if policy["schema_version"] != "byul-policy/0.1" or policy["status"] != "CONFIRMED":
-        raise BundleInputError("byul-policy/0.1 CONFIRMED 원본만 받을 수 있습니다")
-    if not isinstance(policy["data_origin"], str) or policy["data_origin"] not in {"MEASURED", "DECLARED", "EXAMPLE"}:
-        raise BundleInputError("플랫폼 data_origin이 유효하지 않습니다")
-    _fields(policy["verification"], {"pack", "values", "scope", "exceptions"}, set(), "verification")
-    if (
-        not isinstance(policy_sha256, str)
-        or not _SHA.fullmatch(policy_sha256)
-        or _sha(_canonical(policy)) != policy_sha256
-    ):
-        raise BundleInputError("플랫폼 정책 정규 JSON SHA-256이 입력 해시와 다릅니다")
-    if not isinstance(policy["policy_version"], str) or not 1 <= len(policy["policy_version"]) <= 64:
-        raise BundleInputError("policy_version이 유효하지 않습니다")
-    for key in ("policy_id", "target_ref"):
-        if not isinstance(policy[key], str) or not _ID.fullmatch(policy[key]):
-            raise ValueError(f"{key}가 유효하지 않습니다")
-    approval = _fields(policy["approval"], {"approved_by", "approved_at", "approval_ref"}, set(), "approval")
-    validity = _fields(policy["validity"], {"valid_from", "valid_until"}, set(), "validity")
-    runtime = _fields(policy["runtime"], {"gateway", "enforcement", "exec_exceptions"}, set(), "runtime")
-    gateway = _fields(
-        runtime["gateway"],
-        {"allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"},
-        {"max_context_tokens", "profile", "max_n", "extra_fields", "field_opening"},
-        "runtime.gateway",
-    )
-    if runtime["exec_exceptions"]:
-        raise BundleInputError("runtime.exec_exceptions 비어 있지 않음: 예외 파일 변환은 미지원")
+    approval, validity, runtime, gateway = validated_platform_policy(policy, policy_sha256)
     server = _read(server_values_path)
-    schema, target = _validated_server_target(server, gateway, policy["target_ref"])
+    schema, target = validated_server_target(server, gateway, policy["target_ref"])
     intent = _read(intent_path)
     if intent.get("schema") != "runtime-enforcement-intent/1.1":
         raise BundleInputError("intent 원본은 runtime-enforcement-intent/1.1이어야 합니다")

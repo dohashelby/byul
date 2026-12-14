@@ -5,8 +5,6 @@ from pathlib import Path
 import shlex
 import unittest
 
-import pytest
-
 from serving_runtime.operations.agent import Config
 
 ROOT = Path(__file__).resolve().parents[1] / "deploy" / "agent"
@@ -15,17 +13,23 @@ ROOT = Path(__file__).resolve().parents[1] / "deploy" / "agent"
 def unit(name):
     parser = configparser.ConfigParser(interpolation=None, strict=True)
     parser.optionxform = str
-    parser.read(ROOT / f"serving-runtime-{name}.service")
+    # systemd accepts multiple Environment entries. Preserve each assignment
+    # while keeping duplicate detection for all other fields.
+    lines = (ROOT / f"serving-runtime-{name}.service").read_text().splitlines()
+    environment = []
+    settings = []
+    for line in lines:
+        if line.startswith("Environment="):
+            environment.extend(shlex.split(line.partition("=")[2]))
+        else:
+            settings.append(line)
+    parser.read_string("\n".join(settings))
+    if environment:
+        parser["Service"]["Environment"] = shlex.join(environment)
     return parser
 
 
 class AgentServicesTest(unittest.TestCase):
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Tetragon unit repeats valid Environment directives that ConfigParser rejects',
-        raises=pytest.RaisesExc(configparser.DuplicateOptionError, match=r"option 'Environment'.*already exists"),
-        strict=False,
-    )
     def test_collectors_are_unprivileged_with_read_only_inputs(self):
         for name, module in (
             ("tetragon-status", "tools.tetragon_status"),
@@ -36,7 +40,10 @@ class AgentServicesTest(unittest.TestCase):
                 self.assertEqual(service["User"], "runtime-agent")
                 self.assertEqual(service["SupplementaryGroups"].split(), ["10000", "10010"])
                 self.assertEqual(service["UMask"], "0022")
-                self.assertEqual(service["Environment"], "KUBECONFIG=/etc/serving-runtime/kubeconfig")
+                expected_env = ["KUBECONFIG=/etc/serving-runtime/kubeconfig"]
+                if name == "tetragon-status":
+                    expected_env.append("BYUL_ENGINE_NAMESPACE=serving-lab")
+                self.assertCountEqual(shlex.split(service["Environment"]), expected_env)
                 self.assertEqual(service["WorkingDirectory"], "/opt/byul/runtime")
                 self.assertEqual(service["ProtectSystem"], "strict")
                 for flag in ("ProtectHome", "PrivateTmp", "NoNewPrivileges"):

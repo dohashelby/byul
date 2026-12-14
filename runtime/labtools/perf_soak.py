@@ -92,30 +92,7 @@ def sample_sensor_resources(context: str) -> dict[str, Any]:
     return result
 
 
-def sample_evidence(url: str, token: str | None, sensor_context: str | None = None) -> dict[str, Any]:
-    started_at = _utc_now()
-    invalid_fields = []
-
-    def read(route):
-        return _read_gateway_document(url, route, token) if token is not None else ({}, {"state": "not_configured"})
-
-    def object_at(value, field):
-        if isinstance(value, dict):
-            return value
-        if value is not None:
-            invalid_fields.append(field)
-        return {}
-
-    def array_at(value, field):
-        if isinstance(value, list):
-            return value
-        if value is not None:
-            invalid_fields.append(field)
-        return []
-
-    status, status_query = read("/api/status")
-    collectors, collector_query = read("/api/collectors")
-    gpu, gpu_query = read("/api/gpu-status")
+def _collector_evidence(collectors, object_at, array_at):
     feeds = dict.fromkeys(_FEED_NAMES)
     kv = {"state": "unavailable", "percent": None}
     retention = {"state": "unavailable"}
@@ -189,6 +166,34 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
             "writer_gap_open": bool(writer.get("open_gap")) if writer.get("configured") else None,
             "writer_write_failed": recording.get("write_failed"),
         }
+    return {"kv_cache": kv, "retention": retention, "engine_audit": audit, "relay": relay, "feeds": feeds}
+
+
+def sample_evidence(url: str, token: str | None, sensor_context: str | None = None) -> dict[str, Any]:
+    started_at = _utc_now()
+    invalid_fields = []
+
+    def read(route):
+        return _read_gateway_document(url, route, token) if token is not None else ({}, {"state": "not_configured"})
+
+    def object_at(value, field):
+        if isinstance(value, dict):
+            return value
+        if value is not None:
+            invalid_fields.append(field)
+        return {}
+
+    def array_at(value, field):
+        if isinstance(value, list):
+            return value
+        if value is not None:
+            invalid_fields.append(field)
+        return []
+
+    status, status_query = read("/api/status")
+    collectors, collector_query = read("/api/collectors")
+    gpu, gpu_query = read("/api/gpu-status")
+    collector_evidence = _collector_evidence(collectors, object_at, array_at)
     sensor_resources = sample_sensor_resources(sensor_context) if sensor_context is not None else None
     record_store = object_at(status.get("record_store"), "status.record_store")
     return {
@@ -206,17 +211,17 @@ def sample_evidence(url: str, token: str | None, sensor_context: str | None = No
                 "index", "utilization_percent", "memory_used_mib", "memory_total_mib",
             )} for row in array_at(gpu.get("gpus"), "gpu.gpus") if isinstance(row, dict)] if gpu.get("fresh") is True else [],
         },
-        "kv_cache": kv,
-        "retention": retention,
-        "engine_audit": audit,
-        "relay": relay,
+        "kv_cache": collector_evidence["kv_cache"],
+        "retention": collector_evidence["retention"],
+        "engine_audit": collector_evidence["engine_audit"],
+        "relay": collector_evidence["relay"],
         "observation_session_id": status.get("observation_session_id"),
         "backend_kind": object_at(status.get("backend"), "status.backend").get("kind", status.get("backend_kind")),
         "policy_sha256": object_at(status.get("policy"), "status.policy").get("sha256"),
         "record_store": {key: record_store.get(key) for key in (
             "state", "last_error_at",
         )},
-        "feeds": feeds,
+        "feeds": collector_evidence["feeds"],
         "sensor_resources": sensor_resources,
         "sensor_context": sensor_context,
         **({"invalid_fields": invalid_fields} if invalid_fields else {}),
@@ -257,6 +262,65 @@ def rotation_delta(previous, current):
     return {"state": "sampled", "count": count - previous_count}
 
 
+class _SoakEvidence:
+    """Track one asynchronous probe and account for its schedule in the journal."""
+
+    def __init__(self, output, executor, probe):
+        self.output = output
+        self.executor = executor
+        self.probe = probe
+        self.pending = None
+        self.next_offset = 0.0
+        self.samples = 0
+        self.missed_intervals = 0
+        self.previous_audit = None
+
+    def _write_gap(self, missed, observed_at):
+        _append(self.output, {
+            "type": "evidence_gap", "first_missing_offset_s": self.next_offset,
+            "missed_intervals": missed, "observed_at_offset_s": observed_at,
+        })
+        self.missed_intervals += missed
+
+    def _save_pending(self):
+        scheduled, dispatched, task = self.pending
+        evidence = task.result()
+        audit = evidence.get("engine_audit") or {}
+        delta = rotation_delta(self.previous_audit, audit)
+        _append(self.output, {
+            "type": "evidence", **evidence, "scheduled_offset_s": scheduled,
+            "dispatch_offset_s": dispatched, "audit_rotation_delta": delta,
+        })
+        if delta["state"] not in {"same_observation", "observation_reordered"}:
+            self.previous_audit = audit
+        self.samples += 1
+        self.pending = None
+
+    def tick(self, offset):
+        if self.pending is not None:
+            if not self.pending[2].done():
+                return
+            self._save_pending()
+        if offset < self.next_offset:
+            return
+        missed = int((offset - self.next_offset) // EVIDENCE_INTERVAL_SECONDS)
+        if missed:
+            self._write_gap(missed, round(offset, 6))
+        scheduled = self.next_offset + missed * EVIDENCE_INTERVAL_SECONDS
+        self.pending = (scheduled, round(offset, 6), self.executor.submit(self.probe))
+        self.next_offset = scheduled + EVIDENCE_INTERVAL_SECONDS
+
+    def finish(self):
+        if self.pending is not None:
+            self._save_pending()
+        # Account for scheduled intervals before the workload boundary, including a long final batch.
+        if self.next_offset < SOAK_SECONDS:
+            missed = (SOAK_SECONDS - 1 - int(self.next_offset)) // EVIDENCE_INTERVAL_SECONDS + 1
+            self._write_gap(missed, SOAK_SECONDS)
+        _append(self.output, {"type": "evidence", **self.probe(), "sample_role": "post_workload"})
+        return {"scheduled_evidence_samples": self.samples, "missed_evidence_intervals": self.missed_intervals}
+
+
 def record_soak(
     plan: PerfPlan,
     *,
@@ -292,42 +356,11 @@ def record_soak(
             **({"evidence_interval_s": EVIDENCE_INTERVAL_SECONDS} if evidence_probe is not None else {}),
         })
         batches = 0
-        pending = None
-        next_evidence_offset = 0.0
-        evidence_samples = missed_intervals = 0
-        previous_audit = None
-
-        def save_probe(future):
-            nonlocal evidence_samples, previous_audit
-            scheduled, dispatched, task = future
-            evidence = task.result()
-            audit = evidence.get("engine_audit") or {}
-            delta = rotation_delta(previous_audit, audit)
-            _append(output, {
-                "type": "evidence", **evidence, "scheduled_offset_s": scheduled,
-                "dispatch_offset_s": dispatched, "audit_rotation_delta": delta,
-            })
-            if delta["state"] not in {"same_observation", "observation_reordered"}:
-                previous_audit = audit
-            evidence_samples += 1
-
+        evidence = _SoakEvidence(output, probes, evidence_probe) if evidence_probe is not None else None
         while monotonic() - started < SOAK_SECONDS:
             batch_started = monotonic()
-            if pending is not None and pending[2].done():
-                save_probe(pending)
-                pending = None
-            offset = batch_started - started
-            if evidence_probe is not None and pending is None and offset >= next_evidence_offset:
-                missed = int((offset - next_evidence_offset) // EVIDENCE_INTERVAL_SECONDS)
-                if missed:
-                    _append(output, {
-                        "type": "evidence_gap", "first_missing_offset_s": next_evidence_offset,
-                        "missed_intervals": missed, "observed_at_offset_s": round(offset, 6),
-                    })
-                    missed_intervals += missed
-                scheduled = next_evidence_offset + missed * EVIDENCE_INTERVAL_SECONDS
-                pending = (scheduled, round(offset, 6), probes.submit(evidence_probe))
-                next_evidence_offset = scheduled + EVIDENCE_INTERVAL_SECONDS
+            if evidence is not None:
+                evidence.tick(batch_started - started)
             phase = "stream" if batches % 2 else "normal"
             summary, _ = _run_phase(
                 plan, mode, phase, batch_size,
@@ -344,23 +377,13 @@ def record_soak(
                 "end_offset_s": round(monotonic() - started, 6),
                 **summary,
             })
-        if pending is not None:
-            save_probe(pending)
-        if evidence_probe is not None:
-            # Account for scheduled intervals before the workload boundary, including a long final batch.
-            if next_evidence_offset < SOAK_SECONDS:
-                missed = (SOAK_SECONDS - 1 - int(next_evidence_offset)) // EVIDENCE_INTERVAL_SECONDS + 1
-                _append(output, {"type": "evidence_gap", "first_missing_offset_s": next_evidence_offset,
-                                 "missed_intervals": missed, "observed_at_offset_s": SOAK_SECONDS})
-                missed_intervals += missed
-            _append(output, {"type": "evidence", **evidence_probe(), "sample_role": "post_workload"})
+        evidence_stats = evidence.finish() if evidence is not None else {}
         _append(output, {
             "type": "end",
             "finished_at": _utc_now(),
             "elapsed_s": round(monotonic() - started, 6),
             "batches": batches,
-            **({"scheduled_evidence_samples": evidence_samples, "missed_evidence_intervals": missed_intervals}
-               if evidence_probe is not None else {}),
+            **evidence_stats,
         })
 
 

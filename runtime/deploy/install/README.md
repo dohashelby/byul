@@ -226,7 +226,7 @@ systemctl --user is-enabled byul-observation-feed.service > "$byul_unit_backup/e
 cp /opt/byul/runtime/deploy/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
 ```
 
-`reviewed-feed.service`의 context·output·reader-group·selector·interval과 SGLang의 엔진 인자를 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다.
+`reviewed-feed.service`의 context·output·reader-group·selector·interval과 SGLang의 엔진 인자를 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다. 아래 검사는 제공된 템플릿처럼 ExecStart 한 줄에 context와 절대 출력 경로를 직접 지정한 경우에 사용한다. 변수·지시자 치환이나 여러 줄을 쓰면 실제 적용값을 먼저 확인한다.
 
 ```sh
 cp "$byul_unit_backup/reviewed-feed.service" "$HOME/.config/systemd/user/byul-observation-feed.service"
@@ -235,21 +235,35 @@ export BYUL_FEED_RESTARTED_AT=$(date +%s)
 systemctl --user restart byul-observation-feed.service
 systemctl --user is-active --quiet byul-observation-feed.service
 # 새 프로세스의 Hubble/Tetragon heartbeat를 최대 30초 기다려 검증한다.
-/opt/byul/runtime/.venv/bin/python - <<'PYVERIFY'
+/opt/byul/runtime/.venv/bin/python - "$byul_unit_backup/reviewed-feed.service" <<'PYVERIFY'
 from datetime import datetime
-import json, os, time
+import json, os, shlex, sys, time
 from pathlib import Path
+command, = [line.split("=", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()
+            if line.startswith("ExecStart=")]
+args = shlex.split(command)
+def option(name):
+    if args.count(name) != 1 or any(x.startswith(name + "=") for x in args):
+        raise SystemExit("Check the reviewed ExecStart arguments")
+    value = args[args.index(name) + 1]
+    if not value or value.startswith("-") or any(c in value for c in "$%"):
+        raise SystemExit("Expected a literal argument")
+    return value
+context = option("--kube-context")
+output = Path(option("--output-dir"))
+if not output.is_absolute():
+    raise SystemExit("Expected an absolute observation directory")
 started = float(os.environ['BYUL_FEED_RESTARTED_AT'])
 for attempt in range(30):
     try:
-        rows = [json.loads((Path('/srv/serving/observation') / (kind+'.heartbeat.json')).read_bytes()) for kind in ('hubble','tetragon')]
+        rows = [json.loads((output / (kind+'.heartbeat.json')).read_bytes()) for kind in ('hubble','tetragon')]
         def valid(row):
             at = datetime.fromisoformat(row['updated_at'].replace('Z','+00:00')).timestamp()
             began = datetime.fromisoformat(row['started_at'].replace('Z','+00:00')).timestamp()
-            return (row['state']=='running' and row['kube_context']=='byul-aws-lab' and started <= began <= at <= time.time() and time.time()-at <= 10 and bool(row['processes']) and all(p['running'] is True for p in row['processes']))
+            return (row['state']=='running' and row['kube_context']==context and started <= began <= at <= time.time() and time.time()-at <= 10 and bool(row['processes']) and all(p['running'] is True for p in row['processes']))
         if all(valid(row) for row in rows):
             break
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     time.sleep(1)
 else:

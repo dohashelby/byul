@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from serving_runtime.audit_plugin.kv_contract import check_kv_signatures, load_kv_contract
-from serving_runtime.audit_plugin.kv_prefix import _install_safely, install_prefix_audit
+from serving_runtime.audit_plugin.kv_observation import install_kv_safely
+from serving_runtime.audit_plugin.kv_prefix import install_prefix_audit
 
 
 def test_installed_vllm_034_signatures():
@@ -33,7 +34,7 @@ def test_signature_mismatch_leaves_engine_methods_unwrapped(monkeypatch):
 
     monkeypatch.setattr(kv_contract, "load_kv_contract", changed_contract)
     writer = SimpleNamespace()
-    assert _install_safely(writer, install_prefix_audit, {}, writer) is None
+    assert install_kv_safely(writer, install_prefix_audit, {}, writer) is None
     assert writer.kv_hook_install_errors == 1
     assert ChangedScheduler.schedule is original
     assert ChangedScheduler().schedule() == "engine still runs"

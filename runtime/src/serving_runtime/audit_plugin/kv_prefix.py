@@ -9,34 +9,7 @@ from inspect import signature
 import os
 from weakref import WeakKeyDictionary, WeakSet
 
-from serving_runtime.audit_plugin.context import external_request_id, gateway_request_id
-from serving_runtime.common.request_ids import vllm_gateway_id
-
-
-def _request_id(request):
-    core_id = request.request_id
-    derived = vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=external_request_id(core_id)))
-    explicit = getattr(request, "external_req_id", None)
-    if not explicit:
-        return derived
-    observed = vllm_gateway_id(gateway_request_id(core_id, explicit_external_id=explicit))
-    return observed if derived is None or derived == observed else None
-
-
-def _audit_safely(writer, callback, *args):
-    try:
-        return callback(*args)
-    except Exception:
-        writer.kv_hook_errors = getattr(writer, "kv_hook_errors", 0) + 1
-        return None
-
-
-def _install_safely(writer, installer, *args):
-    try:
-        return installer(*args)
-    except Exception:
-        writer.kv_hook_install_errors = getattr(writer, "kv_hook_install_errors", 0) + 1
-        return None
+from serving_runtime.audit_plugin.kv_observation import kv_request_id, record_kv_safely
 
 
 class PrefixReuseAudit:
@@ -115,7 +88,7 @@ class PrefixReuseAudit:
             if block.block_hash is None or fingerprint != self.fingerprint(pool, block):
                 self.count("confirm_block_changed")
                 continue
-            source = _request_id(request)
+            source = kv_request_id(request)
             if source is None:
                 self.count("confirm_invalid_id")
             elif fingerprint not in self.origins:
@@ -135,10 +108,10 @@ class PrefixReuseAudit:
                 continue
             request, hits = scope["admissions"][item.req_id]
             self.admitted.add(request)
-            request_id = _request_id(request)
+            request_id = kv_request_id(request)
             if request_id is not None:
                 stats = getattr(request, "prefill_stats", None)
-                _audit_safely(self.writer, self.writer.write_event, {
+                record_kv_safely(self.writer, self.writer.write_event, {
                     "schema_version": "engine-audit-kv/1.0",
                     "record_kind": "kv_prefix_reuse",
                     "request_id": request_id,
@@ -151,19 +124,7 @@ class PrefixReuseAudit:
                 })
 
 
-def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
-    schedule = scheduler_cls.schedule
-    update = scheduler_cls.update_from_output
-    allocate = manager_cls.allocate_slots
-    publish = pool_cls.cache_full_blocks
-    remove = pool_cls._remove_cached_block_hashes
-    reset = pool_cls.reset_prefix_cache
-    allocate_signature = signature(allocate)
-    publish_signature = signature(publish)
-
-    def safe(callback, *args):
-        return _audit_safely(audit.writer, callback, *args)
-
+def _scheduler_wrappers(audit, schedule, update, safe):
     def begin_scope(scheduler):
         scope = {"local": scheduler.connector is None, "admissions": {}, "writes": {}, "live": None}
         audit.scope = scope
@@ -215,6 +176,13 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
             safe(finish)
         return result
 
+    return schedule_wrapped, update_wrapped
+
+
+def _allocation_and_publish_wrappers(audit, allocate, publish, safe):
+    allocate_signature = signature(allocate)
+    publish_signature = signature(publish)
+
     @wraps(allocate)
     def allocate_wrapped(self, request, num_new_tokens, *args, **kwargs):
         def snapshot():
@@ -251,6 +219,10 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
         safe(record)
         return result
 
+    return allocate_wrapped, publish_wrapped
+
+
+def _eviction_wrappers(audit, remove, reset, safe):
     def clear():
         audit.origins = {}
         if audit.scope is not None:
@@ -286,6 +258,23 @@ def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
             safe(clear)
         return result
 
+    return remove_wrapped, reset_wrapped
+
+
+def install_prefix_wrappers(audit, scheduler_cls, manager_cls, pool_cls):
+    schedule = scheduler_cls.schedule
+    update = scheduler_cls.update_from_output
+    allocate = manager_cls.allocate_slots
+    publish = pool_cls.cache_full_blocks
+    remove = pool_cls._remove_cached_block_hashes
+    reset = pool_cls.reset_prefix_cache
+
+    def safe(callback, *args):
+        return record_kv_safely(audit.writer, callback, *args)
+
+    schedule_wrapped, update_wrapped = _scheduler_wrappers(audit, schedule, update, safe)
+    allocate_wrapped, publish_wrapped = _allocation_and_publish_wrappers(audit, allocate, publish, safe)
+    remove_wrapped, reset_wrapped = _eviction_wrappers(audit, remove, reset, safe)
     missing = object()
 
     def restore(cls, name, original):

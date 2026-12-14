@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from serving_runtime.common.observation_cli import add_observation_scope
+from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
 
 
 def _observation_feed(value: str) -> tuple[str, str]:
@@ -42,7 +42,7 @@ def _add_arguments_1(mvp_parser, *, production):
         mvp_parser.add_argument("--inference-tls-key", metavar="PATH", help="추론 수신부 TLS 개인 키")
     mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
     mvp_parser.add_argument("--backend-config", metavar="PATH")
-    mvp_parser.add_argument("--data-dir", metavar="PATH")
+    add_runtime_data_dir(mvp_parser)
     mvp_parser.add_argument("--relay-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--stream-idle-timeout", type=float, default=30.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-deadline", type=float, default=300.0, metavar="SECONDS")

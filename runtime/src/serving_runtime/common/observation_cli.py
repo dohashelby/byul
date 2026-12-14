@@ -29,3 +29,18 @@ def add_observation_scope(parser: ArgumentParser) -> None:
     """Label observations with the same environment and run identifiers."""
     parser.add_argument("--environment", metavar="NAME")
     parser.add_argument("--run-id", metavar="ID")
+
+
+
+def add_snapshot_reader_gid(parser: ArgumentParser) -> None:
+    """Declare the group granted read access to a host-published snapshot."""
+    parser.add_argument("--reader-gid", type=int, required=True)
+
+
+def add_once_mode(parser: ArgumentParser) -> None:
+    parser.add_argument("--once", action="store_true")
+
+
+def add_runtime_data_dir(parser: ArgumentParser, *, required: bool = False, metavar: str = "PATH") -> None:
+    """Select the Runtime data directory holding requests and observations."""
+    parser.add_argument("--data-dir", required=required, metavar=metavar)

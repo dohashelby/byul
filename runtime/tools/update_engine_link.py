@@ -15,6 +15,7 @@ from pathlib import Path
 
 from guard.models.objects import Evidence
 from guard.runtime.bounded import strict_json
+from serving_runtime.common.observation_cli import add_once_mode, add_poll_interval, add_snapshot_reader_gid
 from serving_runtime.bridge_update.update_engine_link import link_evidence, project_termination
 from serving_runtime.target.target import _image_digest
 
@@ -32,6 +33,10 @@ def read(path, limit=16 * 1024 * 1024):
 def _add_native_observer_inputs(parser: argparse.ArgumentParser) -> None:
     for name in ("environment", "target", "prepared"):
         parser.add_argument("--" + name, required=True)
+
+
+def _add_evidence_output(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--output", required=True)
 
 
 def _add_capture_duration(parser: argparse.ArgumentParser) -> None:
@@ -56,7 +61,7 @@ def main(argv=None):
     probe = sub.add_parser("probe")
     probe.add_argument("--requests", required=True, help="existing stream_probe request array; synthetic fixture text")
     probe.add_argument("--timeout", type=float, required=True)
-    probe.add_argument("--output", required=True)
+    _add_evidence_output(probe)
     probe.add_argument("--normal-id")
     probe.add_argument("--max-normal-ms", type=float)
     native = sub.add_parser("termination")
@@ -67,18 +72,18 @@ def main(argv=None):
     _add_native_observer_inputs(watch)
     for name in ("records", "output", "capture-dir"):
         watch.add_argument("--" + name, required=True)
-    watch.add_argument("--reader-gid", type=int, required=True)
+    add_snapshot_reader_gid(watch)
     watch.add_argument("--gateway-writer-uid", type=int, default=10000)
-    watch.add_argument("--interval", type=float, default=5)
+    add_poll_interval(watch)
     _add_capture_duration(watch)
     _add_native_projection_limits(watch)
     _add_image_verification(watch)
     watch.add_argument("--packet", help="original immutable sealed capture, never rewritten")
     watch.add_argument("--packet-sha256")
-    watch.add_argument("--once", action="store_true")
+    add_once_mode(watch)
     capture = sub.add_parser("capture")
     _add_native_observer_inputs(capture)
-    capture.add_argument("--output", required=True)
+    _add_evidence_output(capture)
     _add_capture_duration(capture)
     _add_image_verification(capture)
     capture.add_argument("--rolling", action="store_true", help="read opt-in rolling native segments")

@@ -981,6 +981,20 @@ def isolated(
             engine.stop()
 
 
+def _add_inference_credentials(parser: argparse.ArgumentParser, *, second: bool = False) -> None:
+    parser.add_argument("--inference-token-env", required=True)
+    if second:
+        parser.add_argument("--second-inference-token-env")
+
+
+def _add_viewer_credentials(parser: argparse.ArgumentParser, *, required: bool = True) -> None:
+    parser.add_argument("--viewer-token-env", required=required)
+
+
+def _add_backend_config(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--backend-config", type=Path)
+
+
 def _add_gateway_platform_options(parser: argparse.ArgumentParser, *, require_platform: bool = False) -> None:
     parser.add_argument("--gateway-url", required=True)
     parser.add_argument("--platform-url", required=require_platform)
@@ -998,24 +1012,23 @@ def main(argv=None):
         command.add_argument("--timeout", type=float, default=15)
     live_parser = sub.choices["live"]
     _add_gateway_platform_options(live_parser)
-    live_parser.add_argument("--inference-token-env", required=True)
-    live_parser.add_argument("--second-inference-token-env")
-    live_parser.add_argument("--viewer-token-env")
+    _add_inference_credentials(live_parser, second=True)
+    _add_viewer_credentials(live_parser, required=False)
     live_parser.add_argument("--forbidden-key", action="append", default=[])
     for name in ("requests", "separation", "lifecycle"):
         request_parser = sub.choices[name]
         _add_gateway_platform_options(request_parser)
-        request_parser.add_argument("--inference-token-env", required=True)
-        request_parser.add_argument("--viewer-token-env", required=True)
+        _add_inference_credentials(request_parser)
+        _add_viewer_credentials(request_parser)
     lifecycle_parser = sub.choices["lifecycle"]
     lifecycle_parser.add_argument("--replacement-model", required=True)
     lifecycle_parser.add_argument("--phase", choices=("before", "after"), required=True)
     lifecycle_parser.add_argument("--before-report", type=Path)
-    lifecycle_parser.add_argument("--backend-config", type=Path)
+    _add_backend_config(lifecycle_parser)
     isolated_parser = sub.choices["isolated"]
     isolated_parser.add_argument("--test-data-dir", required=True, type=Path)
     isolated_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
-    isolated_parser.add_argument("--backend-config", type=Path)
+    _add_backend_config(isolated_parser)
     isolated_parser.add_argument("--fixture-count", type=int, default=200)
     isolated_parser.add_argument("--retention-age-seconds", type=float, default=1)
     isolated_parser.add_argument("--retention-max-bytes", type=int, default=4096)
@@ -1028,7 +1041,7 @@ def main(argv=None):
     copies_parser.add_argument("--volume-evidence", type=Path)
     observe_parser = sub.choices["observe"]
     _add_gateway_platform_options(observe_parser, require_platform=True)
-    observe_parser.add_argument("--viewer-token-env", required=True)
+    _add_viewer_credentials(observe_parser)
     observe_parser.add_argument("--source", choices=("hubble", "tetragon"), required=True)
     observe_parser.add_argument("--expected-state", choices=("ok", "partial", "error", "stale", "not_configured"))
     observe_parser.add_argument("--wait-seconds", type=float, default=5)

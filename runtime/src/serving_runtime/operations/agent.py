@@ -23,6 +23,7 @@ import time
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener, HTTPSHandler
 
+from serving_runtime.common.observation_cli import add_once_mode
 from serving_runtime.operations import bundle_tools
 from serving_runtime.operations.bundle_tools import NoRedirect
 from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
@@ -941,7 +942,7 @@ def add_arguments(parser):
     group.add_argument("--execute", action="store_true", help="검증 후 실제 서버 변경")
     parser.add_argument("--sudo-bundle-apply", action="store_true")
     parser.add_argument("--lab-self-approval", action="store_true")
-    parser.add_argument("--once", action="store_true")
+    add_once_mode(parser)
 
 
 def main(args):

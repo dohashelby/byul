@@ -1,8 +1,8 @@
 # VE-NURI 가상헬프데스크(가공 회사·시험용) 입력 예시
 
-이 폴더의 문서는 byul update 업그레이드 비교(vLLM 0.30.0 → 0.31.0)를 시험하려고 만든 **가공 회사**의 환경·정책 입력이다. 실존 회사, 실제 고객, 실제 결정이 아니다. 모든 문서는 `data_origin: EXAMPLE`이고 공식 판정 근거로 쓰지 않는다. 승인은 `VE-NURI 정보보호책임자(가공 역할명·시험용)`라는 가공 역할명으로 적은 자기 신고 기록이며 서명이 아니다. 비밀·계정 ID·공인 IP는 적지 않았다.
+이 폴더의 문서는 BYUL Update 업그레이드 비교(vLLM 0.30.0 → 0.31.0)를 시험하려고 만든 **가공 회사**의 환경·정책 입력이다. 실존 회사, 실제 고객, 실제 결정이 아니다. 모든 문서는 `data_origin: EXAMPLE`이고 공식 판정 근거로 쓰지 않는다. 승인은 `VE-NURI 정보보호책임자(가공 역할명·시험용)`라는 가공 역할명으로 적은 자기 신고 기록이며 서명이 아니다. 비밀·계정 ID·공인 IP는 적지 않았다.
 
-결정 근거: 사용자 지시(2026-12-02) "기업 환경이나 기업 정책은 플렛폼 웹 참고해서, 우리가 가상기업을 만들자 … 테스트용이니까 만들어도 돼". 가상기업 VE-NURI 시험 입력이며 실제 고객 결정이 아니다. 사용자가 값 설계를 위임했고 값은 Claude가 설계했다(개정 기록 `authority.decided_by` "user", `delegation`에 위임과 가공 표시, `designed_by` "Claude"). 결정 연쇄 개정 기록은 `update/docs/dev-1/mvp-enterprise-policy-20261202.json`(POLICY-MVP-VE-NURI-20261202-V4)이다. 이 개정 기록은 캠페인 결정 연쇄(`update/tools/campaign_config.py`의 `ENTERPRISE_DECISIONS`) 4번째로 연결했다(2026-12-03). 다음 실측부터 캠페인 정책값에 반영된다. 2026-12-04 Pack@40 이행(공급 점검 기록 인증 조건을 PASS 규칙에서 뺀 사용자 결정)은 값을 바꾸지 않는 5번째 개정 `mvp-enterprise-policy-20261204.json`(`previous_pack_ref` @39 → `pack_ref` @40)으로 연쇄를 이었고, 예시 정책의 `verification.pack.revision`도 40으로 맞췄다. 같은 날 사용자 결정 "남은 PASS 경로 세 갈래를 연다"에 따른 Pack@41 이행(SUP-03·SUP-04 PASS·FAIL 규칙)은 6번째 개정 `mvp-enterprise-policy-20261204b.json`(`previous_pack_ref` @40 → `pack_ref` @41)이다. 새 정책 키 두 개(SUP-03 `approved_supply_files`, SUP-04 `approved_launch`)는 새 값이 아니라 요구사항 2.1의 기존 값(`approved_files` 파일 행 11개와 `approved_template_sha256`, `approved_settings.entrypoint`와 "코드 선택 인자·env 없음")을 결정이 허락한 대로 해석한 것이다. 예시 정책의 `verification.pack.revision`은 41이고, 두 키 값을 `verification.values`에 넣었다.
+가상기업 VE-NURI 시험 입력이며 실제 고객 환경이나 정책 결정이 아닙니다. 가상 입력 설계 이력은 개정 기록 `authority.decided_by`와 `delegation` 메타데이터에 표시되어 있습니다. 결정 연쇄 개정 기록은 `update/docs/dev-1/mvp-enterprise-policy-20261202.json`(POLICY-MVP-VE-NURI-20261202-V4)이다. 이 개정 기록은 캠페인 결정 연쇄(`update/tools/campaign_config.py`의 `ENTERPRISE_DECISIONS`) 4번째로 연결했다(2026-12-03). 다음 실측부터 캠페인 정책값에 반영된다. 2026-12-04 Pack@40 이행(공급 점검 기록 인증 조건을 PASS 규칙에서 뺀 사용자 결정)은 값을 바꾸지 않는 5번째 개정 `mvp-enterprise-policy-20261204.json`(`previous_pack_ref` @39 → `pack_ref` @40)으로 연쇄를 이었고, 예시 정책의 `verification.pack.revision`도 40으로 맞췄다. 같은 날 사용자 결정 "남은 PASS 경로 세 갈래를 연다"에 따른 Pack@41 이행(SUP-03·SUP-04 PASS·FAIL 규칙)은 6번째 개정 `mvp-enterprise-policy-20261204b.json`(`previous_pack_ref` @40 → `pack_ref` @41)이다. 새 정책 키 두 개(SUP-03 `approved_supply_files`, SUP-04 `approved_launch`)는 새 값이 아니라 요구사항 2.1의 기존 값(`approved_files` 파일 행 11개와 `approved_template_sha256`, `approved_settings.entrypoint`와 "코드 선택 인자·env 없음")을 결정이 허락한 대로 해석한 것이다. 예시 정책의 `verification.pack.revision`은 41이고, 두 키 값을 `verification.values`에 넣었다.
 
 ## 원칙: 판정 결과에 맞춘 값이 아님
 
@@ -25,7 +25,7 @@
 - 모델: 서빙 이름 `test-model`, 실제 가중치 `Qwen/Qwen2-VL-2B-Instruct` rev `895c3a49bc3fa70a340399125c650a463535e71c`(환경 문서 `target.model.id`는 저장소 ID). 오프라인 번들을 hostPath로 `/models`에 읽기 전용 마운트.
 - 네트워크: NetworkPolicy `engine-runtime`은 Ingress를 Gateway의 TCP 8000만 받고, Egress 규칙 없음(DNS 포함 송신 전면 거부). 엔진 컨테이너 포트는 8000뿐이고 관리 포트 8001은 runtime 배치 계획(관리 사이드카)이라 이 시험대에 없다(계약 식별자로만 유지). 회사 집행 의도(`enforcement-intent.json`)는 `metrics_collectors`를 비워 8001 observer ingress를 선언하지 않는다.
 - 요청별 코드 판본 선택(`facts.request_code_revision_selection`)은 모름(null)이다. 10회차 SUP-08에서 `code_revision`·`mm_processor_kwargs.code_revision` 두 필드가 모두 200으로 받아들여졌고(accepted_unverified), Gateway가 이 필드를 넘기지 않는 것은 비노출이지 엔진 기능 비활성이 아니라서 비사용(false)과 비사용 근거(absence claim)를 두지 않았다.
-- Gateway: byul runtime(runtime-mvp/1.1, cache 격리 off), 출력 기본 128·최대 256토큰, max_body 65536, max_context 2048. API 구간 TLS 없음(SSH 터널·kube API TLS는 보완 통제).
+- Gateway: BYUL Runtime(runtime-mvp/1.1, cache 격리 off), 출력 기본 128·최대 256토큰, max_body 65536, max_context 2048. API 구간 TLS 없음(SSH 터널·kube API TLS는 보완 통제).
 - 드라이버 580.178.04는 이전 계정 노드 실측값이며 새 노드에서 다시 확인해야 한다.
 
 ## 업그레이드 절차(가공)
@@ -111,7 +111,7 @@ Pack@39에서 폐기(`retired: true`)된 OBS-07·OBS-08·SUP-01·SUP-02·SUP-14�
 
 ## 열린 결정 해소(2026-12-03)
 
-사용자가 열린 결정을 Claude 판단으로 정하도록 위임했다("열린 결정은 너가 판단해서 정해줘", 2026-12-03). 판정 결과에 맞춰 고른 것은 없다.
+2026-12-03 기준 열린 결정 항목을 시험 목적에 맞게 확정했습니다. 판정 결과에 맞춰 값을 고르지 않았습니다.
 
 1. **OBS-02 어휘: 값 유지, 실행기 어휘는 넓히지 않음.** `observation_state_required_components`는 [http_listener, request_selection, engine_core, worker] 그대로다. 일괄 실측은 normal_serving_readiness 경로라 이 값을 받는다. 비캠페인 composite 경로(observation_state)가 이 값을 거부하는 것은 그대로 둔다. 그 경로는 engine_core·worker의 실제 상태를 독립 관측하지 못하므로, 어휘만 넓혀 받아들이면 관측할 수 없는 요구를 받은 것처럼 보인다. 거부(fail-closed)가 정확한 표현이다. 독립 worker 상태 관측이 생기면 그때 넓힌다.
 2. **REQ-07: 회사 업무 예산 1792로 시험.** `max_rendered_input_tokens`를 127에서 1792로 바꿨다(개정 기록에 결정 추가). 경계 탐색의 tokenize 누적이 기본 관측 예산 16384를 넘으므로, 일괄 실측(`.github/scripts/gpu63/campaign_update.py`)이 `check_config.REQ-07.max_total_probe_tokens`를 65536(실행기 상한)으로 두 판본에 같게 준다. REQ-07 전용 설정이라 같은 실행기를 쓰는 SUP-03(상한 16384)에는 닿지 않는다. 입력 바이트 상한 4096 안에서 1793토큰 입력을 만들 수 있고, Kubernetes 요청 본문 상한(16384바이트) 안이다. REQ-09는 실행기 상한 512 때문에 127을 유지한다.

@@ -1,8 +1,6 @@
 # 수동 증거·업데이트 기능 통합
 
-작성: 2026-10-21, Asia/Seoul.
-통합 브랜치: `codex/gua-integration-20261021`.
-부모: main `d9e9729`와 codex/gua-update-mvp `42a609d`. 기존 두 체크아웃은 보존했다.
+기준일: 2026-10-21 (초기 수동 증거·업데이트 기능 통합 기준: `d9e9729` + `42a609d`).
 
 ## 보존한 기능
 
@@ -41,7 +39,7 @@ uv run guard run --plan PLAN-ID --store /test/store
 uv run guard run --plan PLAN-ID --replace-manual --store /test/store
 # 명시한 경우에만 새 실행 revision을 추가한다. 이전 수동 revision은 남는다.
 uv run guard judge --plan PLAN-ID --store /test/store
-uv run guard report --plan PLAN-ID --store /test/store --json /test/report.json   # 화면: byul platform (UPDATE_REPORTS_DIR)
+uv run guard report --plan PLAN-ID --store /test/store --json /test/report.json   # 화면: BYUL Platform (UPDATE_REPORTS_DIR)
 uv run guard evidence export --store /test/store --output /test/evidence.zip
 uv run guard evidence restore --bundle /test/evidence.zip --destination /test/restored
 uv run guard verify --store /test/restored

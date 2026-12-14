@@ -1,6 +1,6 @@
-# byul platform
+# BYUL Platform
 
-서빙엔진 보안 솔루션의 통합 웹 화면. update(격리 검증)의 실행·결과 조회와 runtime(탐지·차단)의 결과를 한곳에서 보여주고, 기업 환경·정책을 **초안(DRAFT) 판본**으로 저장한다. 초기 구현 지시는 `PROMPT.md`, 데이터 형식은 `../contracts/README.md`를 따른다.
+Platform에서 업데이트 검증을 실행하고 결과를 확인하거나 런타임 요청과 사건을 조회할 수 있습니다. [환경과 정책](docs/MVP_INPUTS.md)을 저장하면 초안이 생깁니다. 저장만으로 운영 중인 Gateway 설정은 바뀌지 않습니다. [계정 관리](docs/로그인_계정관리.md)와 [보고서 형식](../contracts/README.md)도 참고하세요.
 
 ```
 platform/

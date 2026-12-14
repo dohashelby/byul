@@ -1,6 +1,6 @@
 # MVP Pack 입력 연결
 
-새 정책은 서버가 `api/src/byul_platform/inputs.py`의 `MVP_PACK`(현재 PACK-BASELINE@36)을 지정한다.
+서버는 새 정책에 [입력 모듈](../api/src/byul_platform/inputs.py)의 `MVP_PACK`을 지정한다. 이 판본에서는 `PACK-BASELINE@41`을 사용한다.
 판본 표기는 이 상수 하나만 기준이며, 화면·오류 문구도 이 값을 읽는다. 판본을 바꾸는 요청은 거부하고,
 과거 정책 ID의 기존 Pack과 저장된 판본·결과는 보존한다. 새 입력을 위한 Pack 선택 UI는 없다.
 정책 저장은 DRAFT이며 실제 Gateway·엔진 설정이나 시험을 실행하지 않는다.

@@ -7,6 +7,9 @@ import signal
 import sys
 import threading
 
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import add_observation_scope
+
 
 def add_parser(subparsers):
     commands = subparsers
@@ -17,8 +20,7 @@ def add_parser(subparsers):
     source.add_argument("--bundle-dir")
     source.add_argument("--existing")
     sync_parser.add_argument("--bundle-root", default="/srv/serving/bundles")
-    for flag in ("context", "namespace"):
-        sync_parser.add_argument("--" + flag, required=True)
+    add_cli_context(sync_parser, namespace=True)
     for flag in ("kubeconfig", "token-env-file", "status-url"):
         sync_parser.add_argument("--" + flag)
     sync_parser.add_argument("--components", nargs="+", choices=("tetragon", "cilium"), default=["tetragon"])
@@ -34,8 +36,7 @@ def add_parser(subparsers):
     ingest_parser.add_argument("--origin", required=True, choices=("synthetic", "real"))
     ingest_parser.add_argument("--data-dir", required=True, metavar="DIR")
     ingest_parser.add_argument("--intent", metavar="PATH")
-    ingest_parser.add_argument("--environment", metavar="NAME")
-    ingest_parser.add_argument("--run-id", metavar="ID")
+    add_observation_scope(ingest_parser)
     ingest_parser.add_argument("--exceptions", metavar="PATH", help="승인 실행 예외(runtime-exec-exceptions/1.0)")
     ingest_parser.add_argument("--timeline", metavar="PATH", help="단계 시간표(runtime-phase-timeline/1.0)")
     cache_check_parser = enforce_commands.add_parser(

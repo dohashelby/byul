@@ -9,7 +9,10 @@ import json
 from pathlib import Path
 import re
 
-from serving_runtime.common.kube_context import validate_kube_context
+from serving_runtime.common.observation_cli import (
+    add_snapshot_output,
+)
+from serving_runtime.common.kube_context import add_cli_context, validate_kube_context
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.tetragon import render_observation_manifests
 from tools.tetragon_trial import atomic_json
@@ -81,10 +84,10 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
+    add_cli_context(parser)
     parser.add_argument("--intent", type=Path, required=True)
     parser.add_argument("--sentinel-image", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_snapshot_output(parser)
     args = parser.parse_args()
     try:
         record = prepare(args.intent, args.sentinel_image, args.output, context=args.context)

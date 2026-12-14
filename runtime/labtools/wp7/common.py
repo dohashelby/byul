@@ -1,11 +1,20 @@
 """WP7 preparation helpers. Importing this module performs no external action."""
 from __future__ import annotations
 import hashlib, json, os, re, signal, stat, subprocess, time
+from argparse import ArgumentParser
 from datetime import datetime, timezone
 from pathlib import Path
 
 BASELINE = '7741687d7f365bab3ab9681bc536e8c6250f2af6'
 PRICE = 1.2021  # Directive planning estimate; not a fresh price quotation.
+
+def add_operation_authority_args(parser: ArgumentParser) -> None:
+    """The execution mode and approval inputs shared by round and cleanup."""
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--approval-file")
+    parser.add_argument("--config")
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()

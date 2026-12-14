@@ -14,6 +14,10 @@ SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _REPLACE = re.compile(r"\bREPLACE(?:_[A-Z0-9]+)*\b")
 
 
+def pretty_bundle_json(value: dict) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
 def canonical_json(value: dict) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

@@ -10,6 +10,13 @@ from pathlib import Path
 import re
 import time
 
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_poll_interval,
+    add_reader_group,
+    add_snapshot_output,
+    add_watch_mode,
+)
 from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA, qualified_direct_clock_sample
 from serving_runtime.enforcement.clock_history import history_path, read_clock_snapshot, retire_clock_snapshot
 from serving_runtime.enforcement.tetragon import comparable_spec
@@ -517,13 +524,12 @@ class IdentityCollector:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--namespace", required=True)
+    add_cli_context(parser, namespace=True)
     parser.add_argument("--selector", required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--watch", action="store_true")
-    parser.add_argument("--reader-group", type=int)
-    parser.add_argument("--interval", type=float, default=5)
+    add_snapshot_output(parser)
+    add_watch_mode(parser)
+    add_reader_group(parser)
+    add_poll_interval(parser)
     parser.add_argument("--clock-gateway-selector", help="label selector matching the single ready Gateway Pod")
     parser.add_argument("--clock-gateway-pod", help="Gateway Pod on this Linux host, in --namespace")
     parser.add_argument("--clock-gateway-session-id", help="current Gateway observation_session_id")

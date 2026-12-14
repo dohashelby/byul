@@ -3,6 +3,8 @@
 import argparse
 import sys
 
+from serving_runtime.common.observation_cli import add_observation_scope
+
 
 def _observation_feed(value: str) -> tuple[str, str]:
     kind, separator, path = value.partition("=")
@@ -55,8 +57,7 @@ def _add_arguments_1(mvp_parser, *, production):
     mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
     mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
     mvp_parser.add_argument("--request-body-timeout", type=float, default=10.0, metavar="SECONDS")
-    mvp_parser.add_argument("--environment", metavar="NAME")
-    mvp_parser.add_argument("--run-id", metavar="ID")
+    add_observation_scope(mvp_parser)
     mvp_parser.add_argument("--revocations", metavar="PATH")
     mvp_parser.add_argument(
         "--policy-approvals",

@@ -1,7 +1,7 @@
 """Read-only cloud inventory; dry-run is offline and default."""
 from __future__ import annotations
 import argparse,json
-from common import approval,private_json,run
+from common import add_operation_authority_args,approval,private_json,run
 from export_evidence import Sanitizer,leaks
 
 def aws(config,*args,timeout=45):
@@ -41,8 +41,9 @@ def inventory(c):
     return safe
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--execute',action='store_true');p.add_argument('--dry-run',action='store_true')
-    p.add_argument('--approval-file');p.add_argument('--config');a=p.parse_args()
+    p=argparse.ArgumentParser()
+    add_operation_authority_args(p)
+    a=p.parse_args()
     if not a.execute:
         print(json.dumps({'mode':'offline-plan','read_only_calls':['describe-instances','describe-volumes',
             'describe-addresses','describe-snapshots'],'selection':'private existing dev ID or tag value byul-check',

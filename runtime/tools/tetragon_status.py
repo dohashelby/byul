@@ -15,6 +15,13 @@ from tools.tetragon_observation_io import atomic_json, run
 from tools.tetragon_public import public_snapshot
 from tools.tetragon_node_scope import node_readiness, engine_nodes
 from tools.k8s_observation_feed import check_reader_group
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_poll_interval,
+    add_reader_group,
+    add_snapshot_output,
+    add_watch_mode,
+)
 from serving_runtime.enforcement.tetragon import comparable_spec
 from serving_runtime.enforcement.recovery import RecoveryTracker
 
@@ -304,16 +311,16 @@ class StatusCollector:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_cli_context(parser)
+    add_snapshot_output(parser)
     parser.add_argument("--public-output", type=Path, help="읽기 전용 대시보드용 최소 상태 사본(0640); 원본 유지")
     parser.add_argument("--evidence-dir", type=Path, required=True)
-    parser.add_argument("--watch", action="store_true")
-    parser.add_argument("--reader-group", type=int)
+    add_watch_mode(parser)
+    add_reader_group(parser)
     parser.add_argument("--engine-namespace")
     parser.add_argument("--engine-selector", default="app=serving-engine")
     parser.add_argument("--require-policy", action="append", default=[])
-    parser.add_argument("--interval", type=float, default=5)
+    add_poll_interval(parser)
     parser.add_argument(
         "--capture-baseline", type=Path, help="현재 정책 spec·모드를 기대값 파일로 저장; 원격 변경 없음"
     )

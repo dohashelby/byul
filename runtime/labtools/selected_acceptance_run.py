@@ -817,11 +817,11 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     pins = sub.add_parser("pins")
     pins.add_argument("--source", required=True)
-    pins.add_argument("--output", required=True, type=Path)
     joins = sub.add_parser("link")
     joins.add_argument("--run-dir", required=True, type=Path)
     joins.add_argument("--witnesses", required=True, type=Path)
-    joins.add_argument("--output", required=True, type=Path)
+    for report in (pins, joins):
+        report.add_argument("--output", required=True, type=Path)
     for name in ("prepare", "run"):
         command_parser = sub.add_parser(name)
         command_parser.add_argument("--config", required=True, type=Path)

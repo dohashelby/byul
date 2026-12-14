@@ -30,6 +30,7 @@ from serving_runtime.operations.bundle_input import (
     canonical_json,
     checked_fields as _fields,
     gateway_policy_document as _gateway_policy_document,
+    pretty_bundle_json as _bytes,
     reject_placeholder_values as _check_no_replace,
     sha256_hex as _sha,
     validated_platform_policy,
@@ -50,10 +51,6 @@ def _read(path: str | Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"{path}: JSON 객체가 필요합니다")
     return value
-
-
-def _bytes(value: dict) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def _rename_new(source: Path, destination: Path) -> None:

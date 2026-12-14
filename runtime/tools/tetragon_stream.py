@@ -30,6 +30,12 @@ from tools.k8s_observation_feed import (
 )
 from tools.tetragon_observation_io import run, atomic_json
 from tools.tetragon_node_scope import node_readiness, engine_nodes
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_reader_group,
+    add_snapshot_output,
+    add_watched_policies,
+)
 from serving_runtime.target.target import parse_label_selector, validate_kubernetes_name
 
 DEFAULT_ENGINE_LABEL = "app=serving-engine"
@@ -342,15 +348,14 @@ class TetragonStream:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--namespace", required=True)
-    parser.add_argument("--policy", action="append", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_cli_context(parser, namespace=True)
+    add_watched_policies(parser)
+    add_snapshot_output(parser)
     parser.add_argument(
         "--heartbeat-feed-path", type=feed._heartbeat_feed_path_argument, metavar="ABSOLUTE_PATH",
         help="Gateway에서 읽는 Tetragon feed 절대 경로 (기본: 물리 출력 파일 경로)",
     )
-    parser.add_argument("--reader-group", type=int)
+    add_reader_group(parser)
     parser.add_argument("--engine-process-events", action="store_true",
                         help="also collect exec and exit from the selected engine Pods")
     parser.add_argument("--engine-process-namespace", help="namespace for engine exec and exit, defaults to --namespace")

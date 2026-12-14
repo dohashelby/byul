@@ -43,6 +43,7 @@ DEFAULT_STATE = Path.home() / ".local/state/serving-runtime/s3b-cpu"
 PROMPT = "Say hello in one short sentence."
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from serving_runtime.devtools.demo_names import DEMO_MODEL_NAME
 from serving_runtime.gateway.backend import is_valid_credential_value, normalize_credential_value
 
 
@@ -837,7 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gateway", default="http://127.0.0.1:18080", help="vLLM-mode Gateway URL")
     parser.add_argument("--vllm-url", default="http://127.0.0.1:8000", help="vLLM server URL")
     parser.add_argument("--container", default="s3b-vllm-cpu", help="vLLM Docker container name")
-    parser.add_argument("--model-alias", default="test-model", help="policy model name mapped to vLLM")
+    parser.add_argument("--model-alias", default=DEMO_MODEL_NAME, help="policy model name mapped to vLLM")
     parser.add_argument(
         "--metrics-failure-port",
         type=int,

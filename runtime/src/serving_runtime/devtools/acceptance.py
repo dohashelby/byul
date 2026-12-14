@@ -1936,8 +1936,37 @@ def _finals_in(data_dir: Path) -> list[dict[str, Any]]:
     return [record for record in _records_in(data_dir) if record.get("phase") == "final"]
 
 
-def _run_s4_01(runner: _Runner) -> AcceptanceResult:
-    data_dir = runner.data_dir / "s4-01"
+def _auth_case_observation(
+    runner: _Runner, token: str | None, model: str
+) -> tuple[str | None, dict[str, Any]]:
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else None
+    request_body = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": "acceptance"}],
+            "max_tokens": 64,
+            "stream": False,
+        }
+    ).encode("utf-8")
+    status, response_headers, body = runner.json_request(
+        "POST", "/v1/chat/completions", body=request_body, headers=headers
+    )
+    request_id = response_headers.get("X-Request-ID")
+    # The client can read the complete response before the Gateway appends the delivery audit.
+    final = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
+    auth = (final or {}).get("auth", {})
+    delivery_attempted = (final or {}).get("delivery", {}).get("attempted")
+    return request_id, {
+        "http": status,
+        "code": body.get("error", {}).get("code"),
+        "www_authenticate": response_headers.get("WWW-Authenticate", "").startswith("Bearer"),
+        "auth_state": auth.get("state"),
+        "principal_id": auth.get("principal_id"),
+        "delivery_attempted": delivery_attempted,
+    }
+
+
+def _start_s4_auth_gateway(runner: _Runner, data_dir: Path) -> None:
     auth_path = runner.data_dir / "s4-01-auth.json"
     policy_path = runner.data_dir / "s4-01-policy.json"
     _write_s4_auth(auth_path)
@@ -1952,65 +1981,41 @@ def _run_s4_01(runner: _Runner) -> AcceptanceResult:
     if runner.engine is None:
         raise RuntimeError("backend fixture is not running")
 
+
+def _run_s4_01(runner: _Runner) -> AcceptanceResult:
+    data_dir = runner.data_dir / "s4-01"
+    _start_s4_auth_gateway(runner, data_dir)
+
+    # Each request pairs its HTTP outcome with the identity expected in its final audit.
     cases = [
-        ("missing", None, DEMO_MODEL_NAME, 401, "AUTH_REQUIRED"),
-        ("invalid", _S4_WRONG_TOKEN, DEMO_MODEL_NAME, 401, "AUTH_INVALID"),
-        ("role", _S4_VIEWER_TOKEN, DEMO_MODEL_NAME, 403, "ROLE_NOT_ALLOWED"),
+        ("missing", None, DEMO_MODEL_NAME, 401, "AUTH_REQUIRED", ("missing", None)),
+        ("invalid", _S4_WRONG_TOKEN, DEMO_MODEL_NAME, 401, "AUTH_INVALID", ("invalid", None)),
+        ("role", _S4_VIEWER_TOKEN, DEMO_MODEL_NAME, 403, "ROLE_NOT_ALLOWED", ("authenticated", "s4-viewer")),
         (
             "principal_model",
             _S4_INFERENCE_TOKEN,
             "other-model",
             403,
             "PRINCIPAL_MODEL_NOT_ALLOWED",
+            ("authenticated", "s4-client"),
         ),
-        ("allowed", _S4_INFERENCE_TOKEN, DEMO_MODEL_NAME, 200, None),
+        ("allowed", _S4_INFERENCE_TOKEN, DEMO_MODEL_NAME, 200, None, ("authenticated", "s4-client")),
     ]
     actual: dict[str, Any] = {}
     request_ids: list[str] = []
     passed = True
-    expected_auth = {
-        "missing": ("missing", None),
-        "invalid": ("invalid", None),
-        "role": ("authenticated", "s4-viewer"),
-        "principal_model": ("authenticated", "s4-client"),
-        "allowed": ("authenticated", "s4-client"),
-    }
-    for label, token, model, expected_status, expected_code in cases:
-        headers = {"Authorization": f"Bearer {token}"} if token is not None else None
-        request_body = json.dumps(
-            {
-                "model": model,
-                "messages": [{"role": "user", "content": "acceptance"}],
-                "max_tokens": 64,
-                "stream": False,
-            }
-        ).encode("utf-8")
-        status, response_headers, body = runner.json_request(
-            "POST", "/v1/chat/completions", body=request_body, headers=headers
-        )
-        request_id = response_headers.get("X-Request-ID")
+    for label, token, model, expected_status, expected_code, expected_auth in cases:
+        request_id, observed = _auth_case_observation(runner, token, model)
         if request_id:
             request_ids.append(request_id)
-        code = body.get("error", {}).get("code")
-        # The client can read the complete response before the Gateway appends the delivery audit.
-        final = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
-        auth = (final or {}).get("auth", {})
-        delivery_attempted = (final or {}).get("delivery", {}).get("attempted")
-        actual[label] = {
-            "http": status,
-            "code": code,
-            "www_authenticate": response_headers.get("WWW-Authenticate", "").startswith("Bearer"),
-            "auth_state": auth.get("state"),
-            "principal_id": auth.get("principal_id"),
-            "delivery_attempted": delivery_attempted,
-        }
-        passed = passed and status == expected_status and code == expected_code
-        passed = passed and final is not None
-        passed = passed and (auth.get("state"), auth.get("principal_id")) == expected_auth[label]
-        if label != "allowed":
-            passed = passed and delivery_attempted is False
-        else:
-            passed = passed and delivery_attempted is True
+        actual[label] = observed
+        passed = (
+            passed
+            and observed["http"] == expected_status
+            and observed["code"] == expected_code
+            and (observed["auth_state"], observed["principal_id"]) == expected_auth
+            and observed["delivery_attempted"] is (label == "allowed")
+        )
 
     finals = _finals_in(data_dir)
     allowed = next(
@@ -2549,6 +2554,22 @@ def _run_s4_07(runner: _Runner) -> AcceptanceResult:
     )
 
 
+def _post_zeroday_candidate(
+    runner: _Runner, n: int, marker: str
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    body = json.dumps(
+        {
+            "model": DEMO_MODEL_NAME,
+            "messages": [{"role": "user", "content": "zeroday acceptance"}],
+            "max_tokens": 16,
+            "n": n,
+            "temperature": 0.7,
+            "cache_salt": marker,
+        }
+    ).encode("utf-8")
+    return runner.json_request("POST", "/v1/chat/completions", body=body)
+
+
 def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     data_dir = runner.data_dir / "s4-06"
     policy_path = runner.data_dir / "s4-06-policy.json"
@@ -2559,31 +2580,9 @@ def _run_s4_06(runner: _Runner) -> AcceptanceResult:
     if runner.fake_backend is None:
         raise RuntimeError("fake backend is not running")
     marker = "s4-value-must-not-be-recorded"
-    normal_body = json.dumps(
-        {
-            "model": DEMO_MODEL_NAME,
-            "messages": [{"role": "user", "content": "zeroday acceptance"}],
-            "max_tokens": 16,
-            "n": 2,
-            "temperature": 0.7,
-            "cache_salt": marker,
-        }
-    ).encode("utf-8")
-    normal_status, normal_headers, _ = runner.json_request("POST", "/v1/chat/completions", body=normal_body)
+    normal_status, normal_headers, _ = _post_zeroday_candidate(runner, 2, marker)
     normal_id = normal_headers.get("X-Request-ID")
-    rejected_body = json.dumps(
-        {
-            "model": DEMO_MODEL_NAME,
-            "messages": [{"role": "user", "content": "zeroday acceptance"}],
-            "max_tokens": 16,
-            "n": 3,
-            "temperature": 0.7,
-            "cache_salt": marker,
-        }
-    ).encode("utf-8")
-    rejected_status, rejected_headers, rejected_document = runner.json_request(
-        "POST", "/v1/chat/completions", body=rejected_body
-    )
+    rejected_status, rejected_headers, rejected_document = _post_zeroday_candidate(runner, 3, marker)
     rejected_id = rejected_headers.get("X-Request-ID")
     normal_final = _final_record(runner, normal_id) if normal_id else {}
     rejected_final = _final_record(runner, rejected_id) if rejected_id else {}

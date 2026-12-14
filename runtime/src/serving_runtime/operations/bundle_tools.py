@@ -113,6 +113,43 @@ class BundleInputError(ValueError):
     """A fixed, operator-facing bundle validation diagnostic."""
 
 
+def _validated_server_target(server: dict, gateway: dict, target_ref: str) -> tuple[str, dict]:
+    """Validate the server schema and its target against the platform policy."""
+    _fields(server, {"schema_version", "gateway_schema_version", "target"}, {"gateway_cache_isolation"}, "서버 값")
+    if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
+        "runtime-mvp/1.1",
+        "runtime-mvp/1.2",
+        "runtime-mvp/1.3",
+    }:
+        raise BundleInputError("서버 값 schema_version 또는 gateway_schema_version 미지원")
+    schema = server["gateway_schema_version"]
+    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
+        raise BundleInputError("field_opening은 Gateway 정책 1.3이 필요합니다")
+    if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
+        raise BundleInputError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
+    if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
+        raise BundleInputError("gateway_cache_isolation은 1.2 전용입니다")
+    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
+        "off", "per_principal",
+    }:
+        raise BundleInputError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
+    target = _fields(
+        server["target"],
+        {"schema_version", "target_id", "engine", "model", "kubernetes"},
+        {"target_ref", "baseline_ref", "launch_settings"},
+        "서버 target",
+    )
+    if target["schema_version"] != "runtime-target/1.0" or target["target_id"] != target_ref:
+        raise BundleInputError("서버 target_id가 플랫폼 target_ref와 다릅니다")
+    if not isinstance(target["engine"], dict) or not re.fullmatch(
+        r"sha256:[0-9a-f]{64}", str(target["engine"].get("image_digest"))
+    ):
+        raise BundleInputError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
+    if not isinstance(target["model"], dict) or target["model"].get("id") not in gateway["allowed_models"]:
+        raise BundleInputError("서버 model.id가 허용 모델과 다르거나 모호합니다")
+    return schema, target
+
+
 def build_bundle(
     policy_path: str, policy_sha256: str, server_values_path: str, intent_path: str, output_parent: str, bundle_id: str
 ):
@@ -166,38 +203,7 @@ def build_bundle(
     if runtime["exec_exceptions"]:
         raise BundleInputError("runtime.exec_exceptions 비어 있지 않음: 예외 파일 변환은 미지원")
     server = _read(server_values_path)
-    _fields(server, {"schema_version", "gateway_schema_version", "target"}, {"gateway_cache_isolation"}, "서버 값")
-    if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
-        "runtime-mvp/1.1",
-        "runtime-mvp/1.2",
-        "runtime-mvp/1.3",
-    }:
-        raise BundleInputError("서버 값 schema_version 또는 gateway_schema_version 미지원")
-    schema = server["gateway_schema_version"]
-    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
-        raise BundleInputError("field_opening은 Gateway 정책 1.3이 필요합니다")
-    if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
-        raise BundleInputError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
-    if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
-        raise BundleInputError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
-        "off", "per_principal",
-    }:
-        raise BundleInputError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
-    target = _fields(
-        server["target"],
-        {"schema_version", "target_id", "engine", "model", "kubernetes"},
-        {"target_ref", "baseline_ref", "launch_settings"},
-        "서버 target",
-    )
-    if target["schema_version"] != "runtime-target/1.0" or target["target_id"] != policy["target_ref"]:
-        raise BundleInputError("서버 target_id가 플랫폼 target_ref와 다릅니다")
-    if not isinstance(target["engine"], dict) or not re.fullmatch(
-        r"sha256:[0-9a-f]{64}", str(target["engine"].get("image_digest"))
-    ):
-        raise BundleInputError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
-    if not isinstance(target["model"], dict) or target["model"].get("id") not in gateway["allowed_models"]:
-        raise BundleInputError("서버 model.id가 허용 모델과 다르거나 모호합니다")
+    schema, target = _validated_server_target(server, gateway, policy["target_ref"])
     intent = _read(intent_path)
     if intent.get("schema") != "runtime-enforcement-intent/1.1":
         raise BundleInputError("intent 원본은 runtime-enforcement-intent/1.1이어야 합니다")

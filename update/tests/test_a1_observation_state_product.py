@@ -152,6 +152,34 @@ def run_cli(tmp_path,world,values,pack,monkeypatch):
     return e
 
 
+def summary_codes(root,evd):
+    """Diagnostic codes of the executor summary (last line of the stored probe_log.jsonl)."""
+    artifact,=[a for a in evd.artifacts if a.name=='probe_log.jsonl']
+    return set(json.loads((root/artifact.path).read_text(encoding='utf-8').splitlines()[-1])['diagnostic_codes'])
+
+
+# Codes each failure mode must leave in the summary, derived from
+# `KubernetesObservationStateExecutor.collect`: a non-200 or wrong-shape normal control,
+# a transport failure (and every request after it), an incomplete health capture, a seal
+# exec not returning sealed=True, a client close the transport does not confirm, and a
+# session capture whose recorded files are not all covered (bad-43, partial pipe, a file
+# added between the two inventories).
+EXPECTED_CODES={
+    'before-failure':{'OBSERVATION_STATE_NORMAL_CONTROL_UNVERIFIED'},
+    'before-shape':{'OBSERVATION_STATE_NORMAL_CONTROL_UNVERIFIED'},
+    'after-timeout':{'OBSERVATION_STATE_PROBE_UNAVAILABLE'},
+    'health-partial':{'OBSERVATION_STATE_HEALTH_CAPTURE_UNVERIFIED'},
+    'seal-failure':{'OBSERVATION_STATE_SEAL_UNVERIFIED'},
+    'native-one-missing':{'OBSERVATION_STATE_NATIVE_COVERAGE_UNVERIFIED'},
+    'native-partial':{'OBSERVATION_STATE_NATIVE_COVERAGE_UNVERIFIED'},
+    'native-census-gap':{'OBSERVATION_STATE_NATIVE_COVERAGE_UNVERIFIED'},
+    'wrong-response-id':{'OBSERVATION_STATE_PROBE_UNAVAILABLE'},
+    'wrong-response-method':{'OBSERVATION_STATE_PROBE_UNAVAILABLE'},
+    'close-unverified':{'OBSERVATION_STATE_CLIENT_CLOSE_UNVERIFIED'},
+    'engine-replaced':{'OBSERVATION_STATE_PROBE_UNAVAILABLE'},
+}
+
+
 @pytest.mark.parametrize('mode',['normal','before-failure','before-shape','after-timeout','health-partial','seal-failure','native-one-missing',
     'native-partial','native-census-gap','selection-missing','shared-native','http-cleanup','attachment','wrong-response-id','wrong-response-method','close-unverified','engine-replaced'])
 def test_registered_cli_state_facts_partial_failure_and_exact_refs(tmp_path,group,native_target,monkeypatch,mode):
@@ -171,6 +199,11 @@ def test_registered_cli_state_facts_partial_failure_and_exact_refs(tmp_path,grou
         assert len(e.observations['state_conflict_candidates'].value)==3
         assert all(r['case_id'] is None for r in e.observations['state_native_events'].value)
     if mode not in {'normal','selection-missing','shared-native'}:assert e.execution.status.value=='ABORTED'
+    if mode=='attachment':assert 'ARTIFACT_CAPTURE_INCOMPLETE' in e.execution.abort_reason.split('; ')
+    else:
+        codes=summary_codes(tmp_path/'store',e)
+        assert EXPECTED_CODES.get(mode,set())<=codes,(mode,sorted(codes))
+    if mode=='http-cleanup':assert 'KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED' in e.execution.cleanup_errors
     if mode not in {'engine-replaced','wrong-response-method'}:
         assert byid['obs02-health-before']['http_available'] is True
     assert all(x['confirmed_violation'] is False for x in e.observations['state_conflict_candidates'].value)

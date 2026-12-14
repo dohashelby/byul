@@ -1,0 +1,59 @@
+{
+ "engine": "vllm",
+ "files": {
+  "cases.json": "80f8c07d2254eef70617dd993f69a57d23d3d9b329857c3a0f74806af24fec3e",
+  "cases/concurrent_and_after_normal.json": "e600c3227380851afcbe18e9dda40e38254373d4931c4be6d99ba29b90c0a0ed",
+  "cases/in_bounds_values_consumed.json": "7f18128595a55fc6e728a25d21e892bb540a82c0a1497bfdc196e0d64c77b1f4",
+  "cases/out_of_bounds_rejected_without_runner_row.json": "e6aa11186cb22ca16472a95aa89cc0b6232b43314bc08816298d9f0a8504d5be",
+  "cases/positive_control_in_same_window.json": "2452fab58819d27e7665cda315345a7bbd452fc9237b269954ce86dbcbb6b224",
+  "controls/missing_record_incomplete.json": "f9f360bd5ce2398ec33bc787adb63e6aee59876b0da05665f92c0aefec94e50a",
+  "controls/tampered_observer_source_refused.json": "a5e94babcc5cb68a53172a6f02d761db1f118e39da3c60dd55b9feb6200182c4",
+  "facts.json": "b23d6a05e3708c498d88bc8a45b2b569647482982c232518c78fa44f97ca900a",
+  "outcomes.json": "9ae5ad2bc6e1561a709cfa87b3df40fb44ea0025c5b8179926047bfca7061571",
+  "records.json": "951fa5680b707b6d3d57d022f6d4c644d8ae362d9b8cefa22401cde31b71a87a"
+ },
+ "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+ "independent_basis": [
+  "concurrent_request",
+  "outer_http_response"
+ ],
+ "measurement": false,
+ "mode": "qualification",
+ "negative_controls": {
+  "missing_record_incomplete": {
+   "evidence": "controls/missing_record_incomplete.json",
+   "passed": true
+  },
+  "tampered_observer_source_refused": {
+   "evidence": "controls/tampered_observer_source_refused.json",
+   "passed": true
+  }
+ },
+ "positive_cases": {
+  "concurrent_and_after_normal": {
+   "evidence": "cases/concurrent_and_after_normal.json",
+   "passed": true
+  },
+  "in_bounds_values_consumed": {
+   "evidence": "cases/in_bounds_values_consumed.json",
+   "passed": true
+  },
+  "out_of_bounds_rejected_without_runner_row": {
+   "evidence": "cases/out_of_bounds_rejected_without_runner_row.json",
+   "passed": true
+  },
+  "positive_control_in_same_window": {
+   "evidence": "cases/positive_control_in_same_window.json",
+   "passed": true
+  }
+ },
+ "producer": {
+  "name": "guard-engine-callback-vllm-sampling-limits",
+  "source_sha256": "7e8ed3137e228a5cbbdd637134eb6a9c727bdc8e121110622e9bbe1b9cf5d345",
+  "version": "1"
+ },
+ "producer_key": "sampling_limits",
+ "schema": "byul-producer-qualification-run/1",
+ "scope": "v1-engine-entry-and-stop-sampling-limits",
+ "version": "0.30.0"
+}

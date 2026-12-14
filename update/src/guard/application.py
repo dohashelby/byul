@@ -1304,7 +1304,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                         binding_options["expected_supply_record_digests"] = digests
                         c = {**c, "_supply_prepared_sha256_by_role": {role: digests[role] for role in ("normal", "challenge")}}
                     option = kubernetes_bound_option(item.check_id, settings)
-                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "PLT-06", "PLT-07", "REQ-08", "REQ-09",
+                    explicit_observer = (item.check_id in {"LIF-01", "LIF-03", "OBS-02", "OBS-04", "OBS-05", "PLT-06", "PLT-07", "REQ-08", "REQ-09",
                                                            "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                                          and type(settings) is dict
                                          and option in settings)
@@ -1430,7 +1430,7 @@ def update_readiness(pack, envs, policy, cfg: dict, *, single: bool = False,
                                 executor.prepared_protected_paths(check_def, selected_env, values,
                                                                   expected_target_sha256=expected_target)
                                 continue  # The validated metadata reader has no role keys.
-                            if item.check_id == "OBS-04":
+                            if item.check_id in {"OBS-04", "OBS-05"}:
                                 executor.prepared_local_observation(check_def, selected_env, values,
                                                                     expected_target_sha256=expected_target)
                             elif item.check_id == "PLT-06":

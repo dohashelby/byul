@@ -18,6 +18,8 @@ class NativeInputObserver:
         if profile['runtime']!=runtime:raise ValueError('NATIVE_INPUT_RUNTIME_UNAVAILABLE')
         self.profile,self.key,self.emit=profile,key,emit
         self.modules,self.originals,self.installed,self.owners={},{},{},{}
+        # (module, point) -> the declared inner wrapper the slot held at attach (`attach(inner=...)`).
+        self.inner={}
         self.current=ContextVar('owned_native_input_root',default=None)
         self.pid,self.serial,self.lock=os.getpid(),0,threading.RLock()
 
@@ -71,7 +73,15 @@ class NativeInputObserver:
             for point in pin['functions']:
                 original=self.originals[name,point];self._checked(module,point,original)
                 owner,member=self._function_owner(module,point)
-                if vars(owner)[member]is not self.installed.get((name,point),original):
+                installed=self.installed.get((name,point));inner=self.inner.get((name,point))
+                if inner is not None:
+                    # The declared inner wrapper still wraps exactly the checked function; its only
+                    # declared outer wrapper is this observer's own (or none).
+                    outer=vars(inner).get('guard_outer')
+                    if vars(inner).get('__wrapped__')is not original or not(outer is None or outer is installed):
+                        raise ValueError('NATIVE_INPUT_BINDING_CHANGED')
+                expected=installed if installed is not None else inner if inner is not None else original
+                if vars(owner)[member]is not expected:
                     raise ValueError('NATIVE_INPUT_BINDING_CHANGED')
 
     def _root(self,original,args,kwargs,spec):
@@ -184,7 +194,10 @@ class NativeInputObserver:
                     except BaseException:self._gap()
         return wrapped
 
-    def _wrap_validator(self,name,point,original,spec):
+    def _wrap_validator(self,name,point,original,spec,target=None):
+        # `target`: the declared inner wrapper of `original` (`attach(inner=...)`), invoked in its place.
+        # Arguments, owner and exception site are still read against the checked `original`.
+        target=original if target is None else target
         @functools.wraps(original)
         def wrapped(*args,**kwargs):
             root=self.current.get();owner=None;call=None;started=time.monotonic_ns();bound=False
@@ -196,7 +209,7 @@ class NativeInputObserver:
                     if type(owner)is not cls:raise ValueError('NATIVE_INPUT_OWNER_UNAVAILABLE')
                     call=self._call(ipc.base._context());self._row(name,point,owner,'CALL',call,started,root);bound=True
                 except BaseException:self._gap()
-            try:result=original(*args,**kwargs)
+            try:result=target(*args,**kwargs)
             except BaseException as error:
                 if bound:
                     try:
@@ -212,28 +225,52 @@ class NativeInputObserver:
                 return result
         return wrapped
 
-    def attach(self,module):
+    @staticmethod
+    def _declared_inner(module,point,inner):
+        """The checked function a declared inner wrapper wraps (`attach(inner=...)`), or a refusal.
+
+        Only the slot's current value, a plain synchronous function whose `__wrapped__` is a plain
+        synchronous function of this module and that declares no outer wrapper yet, is accepted; the
+        wrapped function then passes the same `_checked` pins as an unwrapped slot.
+        """
+        owner,member=NativeInputObserver._function_owner(module,point)
+        original=vars(inner).get('__wrapped__')if type(inner)is types.FunctionType else None
+        if (vars(owner).get(member)is not inner or type(original)is not types.FunctionType
+                or 'guard_outer'in vars(inner)or any(inspect.iscoroutinefunction(v)or inspect.isasyncgenfunction(v)
+                                                     for v in(inner,original))):
+            raise ValueError('NATIVE_INPUT_INNER_UNAVAILABLE')
+        return owner,original
+
+    def attach(self,module,inner=None):
+        """`inner`: {point: wrapper} the caller declares as the slot's inner wrapper of the pinned function
+        (the sensor chain's callback-inner, native-outer stack). The pinned function is checked through it;
+        a hook wraps and calls it; a non-hook point's slot must keep holding it."""
         name=vars(module)['__name__'];pin=self.profile['sources'][name]
+        inner={}if inner is None else inner
+        if type(inner)is not dict or set(inner)-set(pin['functions']):raise ValueError('NATIVE_INPUT_INNER_UNAVAILABLE')
         source._bytes(vars(module)['__file__'],pin)
-        changes=[]
+        changes=[];declared={}
         for point in pin['functions']:
-            cls,original=self._function(module,point);self.owners[name,point]=cls;self._checked(module,point,original)
+            if point in inner:cls,original=self._declared_inner(module,point,inner[point]);declared[name,point]=inner[point]
+            else:cls,original=self._function(module,point)
+            self.owners[name,point]=cls;self._checked(module,point,original)
             self.originals[name,point]=original
             spec=pin.get('hooks',{}).get(point)
             if spec is None:continue
-            if (spec['kind']=='http-handler'and inspect.iscoroutinefunction(original)
+            if (point not in inner and spec['kind']=='http-handler'and inspect.iscoroutinefunction(original)
                     and not inspect.isasyncgenfunction(original)):
                 wrapper=self._wrap_handler(name,point,original,spec)
             elif spec['kind']=='input-validator'and not inspect.iscoroutinefunction(original)and not inspect.isasyncgenfunction(original):
-                wrapper=self._wrap_validator(name,point,original,spec)
+                wrapper=self._wrap_validator(name,point,original,spec,inner.get(point))
             else:raise ValueError('NATIVE_INPUT_HOOK_UNAVAILABLE')
-            changes.append((cls,point.split('.')[-1],original,wrapper,point))
+            changes.append((cls,point.split('.')[-1],vars(cls)[point.split('.')[-1]],wrapper,point))
         self.modules[name]=module;applied=[]
         try:
-            for cls,member,original,wrapper,point in changes:
-                setattr(cls,member,wrapper);applied.append((cls,member,original));self.installed[name,point]=wrapper
+            for cls,member,previous,wrapper,point in changes:
+                setattr(cls,member,wrapper);applied.append((cls,member,previous));self.installed[name,point]=wrapper
+            self.inner.update(declared)
         except BaseException:
-            for cls,member,original in reversed(applied):setattr(cls,member,original)
+            for cls,member,previous in reversed(applied):setattr(cls,member,previous)
             self.modules.pop(name,None)
             for _,_,_,_,point in changes:self.installed.pop((name,point),None)
             raise

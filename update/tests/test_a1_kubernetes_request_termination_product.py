@@ -99,6 +99,40 @@ def inputs(tmp_path,group,target,mode):
     return world,values,pack,receipt
 
 
+def summary_codes(root,evd):
+    """Diagnostic codes of the executor summary (last line of the stored probe_log.jsonl)."""
+    artifact,=[a for a in evd.artifacts if a.name=='probe_log.jsonl']
+    return set(json.loads((root/artifact.path).read_text(encoding='utf-8').splitlines()[-1])['diagnostic_codes'])
+
+
+# Codes each failure mode must leave in the summary, derived from the executor
+# (`KubernetesRequestTerminationExecutor.collect`) and the legacy projection
+# (`vllm_request_termination.project_native`, profile /8 of this fixture):
+# - a transport failure or a request after one is TERMINATION_PROBE_UNAVAILABLE;
+# - the seal exec not returning sealed=True is TERMINATION_SESSION_SEAL_UNVERIFIED;
+# - a recording that is not read (bad-43, partial pipe) leaves recorded_files_covered False;
+# - with no disconnect sent the selected request is unavailable; with a disconnect sent but
+#   no unique fresh assignment/disconnect pair the unique binding is unavailable.
+EXPECTED_CODES={
+    'after-timeout':{'TERMINATION_PROBE_UNAVAILABLE'},
+    'seal-failure':{'TERMINATION_SESSION_SEAL_UNVERIFIED'},
+    'native-unlinked':{'TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE'},
+    'native-one-missing':{'TERMINATION_NATIVE_COVERAGE_UNVERIFIED'},
+    'native-partial':{'TERMINATION_NATIVE_COVERAGE_UNVERIFIED','TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE'},
+    'before-shape':{'TERMINATION_NORMAL_CONTROL_UNVERIFIED','TERMINATION_SELECTED_REQUEST_UNAVAILABLE'},
+    'already-finished':{'TERMINATION_UNIQUE_NATIVE_DISCONNECT_BINDING_UNAVAILABLE'},
+    'wrong-response-id':{'TERMINATION_PROBE_UNAVAILABLE'},
+    'close-unverified':{'TERMINATION_CLIENT_CLOSE_UNVERIFIED'},
+    'engine-replaced':{'TERMINATION_PROBE_UNAVAILABLE','TERMINATION_SESSION_SEAL_UNVERIFIED','TERMINATION_SELECTED_REQUEST_UNAVAILABLE'},
+    'actual-lab-false':{'TERMINATION_NATIVE_PREFLIGHT_UNAVAILABLE'},
+}
+# Modes whose codes are in the executor's gap set (or whose closed transport reports a
+# collection gap: http-cleanup) end ABORTED with the one reviewed LIF-10 collection reason
+# (`application._REVIEWED_COLLECTION_ABORTS['LIF-10']`).
+INCOMPLETE_MODES={'after-timeout','seal-failure','native-one-missing','native-partial','before-shape',
+    'wrong-response-id','close-unverified','engine-replaced','actual-lab-false','http-cleanup'}
+
+
 @pytest.mark.parametrize('mode',['normal','after-timeout','seal-failure','http-cleanup','attachment','native-unlinked',
     'native-one-missing','native-partial','before-shape','already-finished','wrong-response-id','close-unverified','engine-replaced','actual-lab-false'])
 def test_registered_cli_native_deadline_candidates_and_exact_ref_roundtrip(tmp_path,group,native_target,monkeypatch,mode):
@@ -145,6 +179,16 @@ def test_registered_cli_native_deadline_candidates_and_exact_ref_roundtrip(tmp_p
         assert all(c['scope']=='worker_batch' and c['declared_elapsed_ns']>20_000_000 for c in candidates)
     else:assert not candidates
     assert bool(e.execution.cleanup_errors)==(mode=='http-cleanup')
+    if mode=='http-cleanup':assert 'KUBERNETES_PROBE_PARENT_CLEANUP_UNVERIFIED' in e.execution.cleanup_errors
+    if mode=='attachment':
+        assert e.execution.status.value=='ABORTED' and 'ARTIFACT_CAPTURE_INCOMPLETE' in e.execution.abort_reason.split('; ')
+    else:
+        codes=summary_codes(tmp_path/'store',e)
+        assert EXPECTED_CODES.get(mode,set())<=codes,(mode,sorted(codes))
+        # A unique binding is only reported by the projection's full path, which always ends with this code.
+        if linked:assert 'TERMINATION_FULL_RESOURCE_RECLAIM_UNVERIFIED' in codes
+    if mode in INCOMPLETE_MODES:
+        assert e.execution.status.value=='ABORTED' and e.execution.abort_reason=='TERMINATION_OBSERVATION_INCOMPLETE'
     assert PRIVATE not in canonical_json(e.to_dict()).decode()
     for a in e.artifacts:assert PRIVATE.encode() not in (tmp_path/'store'/a.path).read_bytes()
     objects=[o for kind in ('ENV','POL','PLAN','EVD','RES','RPT') for o in store.iter_kind(kind)];assert len(objects)==6

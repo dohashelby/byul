@@ -13,7 +13,7 @@ AXES = ("security", "functional", "performance")
 
 
 class JudgeOutput(Strict):
-    verdicts: dict[str, Verdict]  # 축별. binary-v2 코어는 보안 축만 읽고, PASS가 아니면 FAIL(미입증)로 둔다
+    verdicts: dict[str, Verdict]  # 축별. binary-v2·v3 코어는 보안 축만 읽는다. v2는 PASS가 아니면 FAIL(미입증), v3는 영향도 HIGH 위반 확인만 FAIL
     reasons: list[str] = Field(default_factory=list)
     missing_observations: list[str] = Field(default_factory=list)
     security_failure_tags: list[SecurityFailureTag] = Field(default_factory=list)

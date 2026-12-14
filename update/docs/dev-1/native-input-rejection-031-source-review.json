@@ -1,0 +1,59 @@
+{
+  "schema": "guard-native-input-rejection-source-review/1",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_at": "2026-12-07",
+  "scope": "REQ-08/09 original rejection-site row (adapters/assets/native_input_rejection_profiles.json): which installed function and which raise statement is the original rejection of each challenge case, reviewed for the 0.31.0 GPU image against the committed 0.30.0 row. Review of source text only: no engine import, no run, not evidence, not a PASS. tools/native_input_rejection_row.py derives source_sha256, body_code_sha256, source_line and code_offset from the fixture bytes; this record holds no digests, lines or offsets. The row carries no error message or HTTP status field: the projection binds a RAISE row to the exact instruction only, and the challenge status codes come from the run policy (rejection_codes), not from this row.",
+  "versions": {
+    "0.30.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "fixtures": "tests/fixtures/vllm-0.30.0"
+    },
+    "0.31.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "fixtures": "tests/fixtures/vllm-0.31.0"
+    }
+  },
+  "profile": {
+    "engine": "vllm",
+    "runtime": "cpython-3.12.3",
+    "validation_exception": {
+      "module": "vllm.exceptions",
+      "class": "VLLMValidationError"
+    }
+  },
+  "site_rule": "The rejection site of a case is the single `raise` statement that is a direct statement of the body of the single `if` whose test (ast.unparse) equals `guard`, inside `point`. source_line is that raise statement's line; code_offset is the offset of the single RAISE_VARARGS instruction of the compiled `point` code at that line (dis.get_instructions(show_caches=True), the traceback tb_lasti the observer records). Anchoring by the guard, not by raise order or line, keeps the site meaning when unrelated raises are added before it.",
+  "cases": {
+    "token_id": {
+      "source_module": "vllm.v1.engine.input_processor",
+      "point": "InputProcessor._validate_model_input",
+      "guard": "max_input_id > max(tokenizer.max_token_id, model_vocab_size - 1)",
+      "parameter": null,
+      "meaning": "positive-token-id-above-model-and-tokenizer-vocabulary",
+      "function_raise_count": {
+        "0.30.0": 3,
+        "0.31.0": 4
+      },
+      "same_function_text": false,
+      "same_guarded_raise": true,
+      "change": "0.31.0 adds, before the multimodal and vocabulary checks, an embeds-only check `if is_token_ids is not None and len(is_token_ids) != prompt_len: raise VLLMValidationError(..., parameter='prompt_is_token_ids')`. The function now has four raise statements instead of three and the vocabulary raise moves down (0.30.0 line 547, 0.31.0 line 624 in the fixture text); its line and bytecode offset therefore differ and are re-derived, not carried over.",
+      "site_meaning_holds": true,
+      "reasoning": "The guarded raise is unchanged: same guard `max_input_id > max(tokenizer.max_token_id, model_vocab_size - 1)`, same `VLLMValidationError(f'Token id {max_input_id} is out of vocabulary')` expression, still inside `if prompt_ids and tokenizer is not None:` after the separate negative-id raise (`min_input_id < 0`), which stays a different site. The added prompt_is_token_ids raise is reached only for embeds input (prompt_ids is None there), never for the token-id challenge, and it is a different instruction, so the projection's exact (source_line, code_offset, direct_raise) binding cannot take it for this case."
+    },
+    "length": {
+      "source_module": "vllm.renderers.params",
+      "point": "TokenizeParams._token_len_check",
+      "guard": "len(tokens) > max_input_tokens",
+      "parameter": "input_tokens",
+      "meaning": "tokenized-prompt-length-above-selected-input-limit",
+      "function_raise_count": {
+        "0.30.0": 1,
+        "0.31.0": 1
+      },
+      "same_function_text": true,
+      "same_guarded_raise": true,
+      "change": "",
+      "site_meaning_holds": true,
+      "reasoning": "Function text identical; the module above it is shorter in 0.31.0, so only the absolute line moves (0.30.0 line 507, 0.31.0 line 498 in the fixture text). Same single raise `VLLMValidationError(<context-length message>, parameter='input_tokens', value=token_count)` under `if len(tokens) > max_input_tokens:`."
+    }
+  }
+}

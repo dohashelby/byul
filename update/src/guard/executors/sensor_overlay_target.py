@@ -100,14 +100,21 @@ def declaration(target, parts=READER_PARTS):
         overlay_env, overlay_args = sensor_overlay(target)
     except ValueError:
         raise SensorOverlayTargetError(['SENSOR_OVERLAY_DECLARATION_INVALID']) from None
-    # Only the env names the parts: `lifecycle-data` comes with the callback part as well.
+    # The env names the env-visible parts: `lifecycle-data` comes with the callback part as well.
     declared_parts = execution_scope._overlay_parts(overlay_env)
-    if not set(parts) <= declared_parts:
-        raise SensorOverlayTargetError(['SENSOR_OVERLAY_PART_UNDECLARED'])
     try:
         mounts = execution_scope.declared_sensor_mounts(target)
     except ValueError:
-        raise SensorOverlayTargetError(['SENSOR_OVERLAY_MOUNTS_INVALID']) from None
+        mounts = False
+    # A part the env never names (native input, owned worker probe) is declared only by every
+    # one of its mounts in the hashed mount declaration.
+    if mounts:
+        declared_parts |= {part for part in sensor_chain.MOUNT_DECLARED_PARTS
+                           if sensor_chain.PART_MOUNTS[part] <= set(mounts[0])}
+    if not set(parts) <= declared_parts:
+        raise SensorOverlayTargetError(['SENSOR_OVERLAY_PART_UNDECLARED'])
+    if mounts is False:
+        raise SensorOverlayTargetError(['SENSOR_OVERLAY_MOUNTS_INVALID'])
     if mounts is None:
         raise SensorOverlayTargetError(['SENSOR_OVERLAY_MOUNTS_UNDECLARED'])
     needed = set(sensor_chain.REQUIRED_MOUNTS).union(*(sensor_chain.PART_MOUNTS[part] for part in declared_parts))
@@ -208,11 +215,12 @@ def _raw_engine_pod(transport):
     return transport._verify()['engine']
 
 
-def for_reader(target, transport, summary):
+def for_reader(target, transport, summary, *, parts=READER_PARTS):
     """None for a lab target (unchanged path); the qualification for a stock target, or None with codes.
 
     On failure `SENSOR_OVERLAY_TARGET_UNQUALIFIED` and the detail codes go into `summary`;
     the reader then refuses the stock target as before (`KUBERNETES_CAPTURE_TARGET_INVALID`).
+    `parts` names the sensor records the reader reads (default: the lifecycle records).
     """
     if type(target) is dict and target.get('lab') is True:
         return None
@@ -221,8 +229,8 @@ def for_reader(target, transport, summary):
     try:
         # The static declaration first: a target without it is refused with its own code
         # and no Kubernetes read.
-        declaration(target)
-        value = qualify(target, _raw_engine_pod(transport), transport.binding['engine']['container'])
+        declaration(target, parts)
+        value = qualify(target, _raw_engine_pod(transport), transport.binding['engine']['container'], parts=parts)
         if value['pod_uid'] != transport.binding['engine']['pod_uid']:
             raise SensorOverlayTargetError(['SENSOR_OVERLAY_TARGET_POD_CHANGED'])
     except SensorOverlayTargetError as error:
@@ -236,7 +244,7 @@ def for_reader(target, transport, summary):
     return None
 
 
-def recheck(qualification, target, transport, summary):
+def recheck(qualification, target, transport, summary, *, parts=READER_PARTS):
     """After the reads: the same Pod still qualifies with the same document (TOCTOU bound).
 
     Pod command, args, env and mounts are immutable after creation, and every reader exec
@@ -246,7 +254,8 @@ def recheck(qualification, target, transport, summary):
     if qualification is None:
         return True
     try:
-        ok = qualify(target, _raw_engine_pod(transport), transport.binding['engine']['container']) == qualification
+        ok = qualify(target, _raw_engine_pod(transport), transport.binding['engine']['container'],
+                     parts=parts) == qualification
     except Exception:
         ok = False
     summary['sensor_overlay_target']['recheck_verified'] = ok

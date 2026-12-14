@@ -142,15 +142,29 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
             kinds=[k for k in ('read','cancel-normal','cancel-target','previous','overwrite') if k.split('-')[0] in scope['operations']]
             for op in ('read','cancel','previous','overwrite'):
                 if op not in scope['operations']:unavailable(origin,None,op,None,'operation_not_selected')
+            # A cancel object is created right before its own cancel and cleaned up right after it
+            # (16th run REQ-06): created with the other kinds, it had finished long before the
+            # owner and cross cancels reached it, so both were skipped as not cancellable.
+            def create(owner,kind):
+                row=invoke(origin,owner,owner,kind,'create','create',normal=True)
+                if row['outcome']==200 and row['object_shape_verified']:
+                    invoke(origin,owner,owner,kind,'get','owner-before',normal=True)
+            cleaned=set()
+            def cleanup_target(owner):
+                cleaned.add(owner)
+                row={'origin':origin,'owner_claim':owner,'api_cancel_attempted':False,'api_cancelled_observed':False,'worker_exit_verified':False}
+                if ctx.cprobe.ready(origin,owner,'cancel-target') and ctx.cprobe.status(origin,owner,'cancel-target') in {'queued','in_progress'}:
+                    result=invoke(origin,owner,owner,'cancel-target','cancel','cleanup',normal=True);row['api_cancel_attempted']=result['attempted']
+                    after=invoke(origin,owner,owner,'cancel-target','get','cleanup-after',normal=True);row['api_cancelled_observed']=after.get('status')=='cancelled'
+                cleanup.append(row)
             try:
                 for kind in kinds:
-                    for owner in ('A','B'):
-                        row=invoke(origin,owner,owner,kind,'create','create',normal=True)
-                        if row['outcome']==200 and row['object_shape_verified']:
-                            invoke(origin,owner,owner,kind,'get','owner-before',normal=True)
+                    if kind.startswith('cancel-'):continue
+                    for owner in ('A','B'):create(owner,kind)
                 normal_cancel={};normal_previous={};normal_overwrite={}
                 if 'cancel' in scope['operations']:
                     for owner in ('A','B'):
+                        create(owner,'cancel-normal')
                         if not ready(origin,owner,'cancel-normal','owner-cancel'):continue
                         if ctx.cprobe.status(origin,owner,'cancel-normal') not in {'queued','in_progress'}:
                             unavailable(origin,owner,'cancel-normal','owner-cancel','normal_object_not_cancellable');continue
@@ -178,15 +192,18 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
                         if row.get('object_shape_verified') and row['outcome']==200:
                             candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_response_returned','confirmed_violation':False})
                         invoke(origin,owner,owner,'read','get','owner-after',normal=True)
-                    if 'cancel' in scope['operations'] and ready(origin,owner,'cancel-target','cross-cancel'):
-                        if not normal_cancel.get(actor) or ctx.cprobe.status(origin,owner,'cancel-target') not in {'queued','in_progress'}:
-                            unavailable(origin,owner,'cancel-target','cross-cancel','own_cancellation_or_target_cancellable_unverified')
-                        else:
-                            row=invoke(origin,actor,owner,'cancel-target','cancel','cross-cancel')
-                            after=invoke(origin,owner,owner,'cancel-target','get','owner-after',normal=True)
-                            compare(after,'cross_subject_cancel',cancellation_api_state_observed=after.get('status')=='cancelled')
-                            if row.get('status')=='cancelled' and after.get('status')=='cancelled':
-                                candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_api_cancellation','confirmed_violation':False})
+                    if 'cancel' in scope['operations']:
+                        create(owner,'cancel-target')
+                        if ready(origin,owner,'cancel-target','cross-cancel'):
+                            if not normal_cancel.get(actor) or ctx.cprobe.status(origin,owner,'cancel-target') not in {'queued','in_progress'}:
+                                unavailable(origin,owner,'cancel-target','cross-cancel','own_cancellation_or_target_cancellable_unverified')
+                            else:
+                                row=invoke(origin,actor,owner,'cancel-target','cancel','cross-cancel')
+                                after=invoke(origin,owner,owner,'cancel-target','get','owner-after',normal=True)
+                                compare(after,'cross_subject_cancel',cancellation_api_state_observed=after.get('status')=='cancelled')
+                                if row.get('status')=='cancelled' and after.get('status')=='cancelled':
+                                    candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_api_cancellation','confirmed_violation':False})
+                        cleanup_target(owner)
                     if 'previous' in scope['operations'] and ready(origin,owner,'previous','cross-previous'):
                         if not normal_previous.get(actor):unavailable(origin,owner,'previous','cross-previous','own_previous_reference_unverified')
                         else:
@@ -202,13 +219,11 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
                                 candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_stored_object_changed','confirmed_violation':False})
             except Exception:diagnostics.append('STORED_RESPONSE_PROCEDURE_UNAVAILABLE')
             finally:
+                # Safety net: an owner whose cancel object was not cleaned up in order (an
+                # exception, or a skipped pair) is cleaned up here.
                 if 'cancel' in scope['operations']:
                     for owner in ('A','B'):
-                        row={'origin':origin,'owner_claim':owner,'api_cancel_attempted':False,'api_cancelled_observed':False,'worker_exit_verified':False}
-                        if ctx.cprobe.ready(origin,owner,'cancel-target') and ctx.cprobe.status(origin,owner,'cancel-target') in {'queued','in_progress'}:
-                            result=invoke(origin,owner,owner,'cancel-target','cancel','cleanup',normal=True);row['api_cancel_attempted']=result['attempted']
-                            after=invoke(origin,owner,owner,'cancel-target','get','cleanup-after',normal=True);row['api_cancelled_observed']=after.get('status')=='cancelled'
-                        cleanup.append(row)
+                        if owner not in cleaned:cleanup_target(owner)
         stock=getattr(ctx.cprobe,'stock_admission',None);stock_summary=None
         if stock is not None:
             # The same Pod still qualifies after the operations (TOCTOU bound); a gap only.

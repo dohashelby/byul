@@ -1,0 +1,48 @@
+{
+ "engine": "vllm",
+ "files": {
+  "cases.json": "80f8c07d2254eef70617dd993f69a57d23d3d9b329857c3a0f74806af24fec3e",
+  "cases/in_bounds_values_consumed.json": "8bb6b2b2724181ce3385e591f2a294b18f96b3f2010ee5dc61e84d6b2687b2c8",
+  "cases/join_exactly_one_fingerprint.json": "b7d8e14c8aeeacdd245b35d372b9c597759432341dfad55d76bdb43818e3c99b",
+  "controls/missing_record_incomplete.json": "f5435d3894443ad7230004a2f8e13feda0e99b2e9fe53ea477d16d1fc5a37b25",
+  "controls/tampered_observer_source_refused.json": "1a46ed5e2bcaecb41a5c71e1e556c64c471baf7d6d0649705a6f10c1ba7a04e3",
+  "facts.json": "b23d6a05e3708c498d88bc8a45b2b569647482982c232518c78fa44f97ca900a",
+  "outcomes.json": "9ae5ad2bc6e1561a709cfa87b3df40fb44ea0025c5b8179926047bfca7061571",
+  "records.json": "8695fc67b100e897c12dcd2d7d8f3bdb7088299dc0904a05f92d6ada39cd02ac"
+ },
+ "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+ "independent_basis": [
+  "outer_http_response"
+ ],
+ "measurement": false,
+ "mode": "qualification",
+ "negative_controls": {
+  "missing_record_incomplete": {
+   "evidence": "controls/missing_record_incomplete.json",
+   "passed": true
+  },
+  "tampered_observer_source_refused": {
+   "evidence": "controls/tampered_observer_source_refused.json",
+   "passed": true
+  }
+ },
+ "positive_cases": {
+  "in_bounds_values_consumed": {
+   "evidence": "cases/in_bounds_values_consumed.json",
+   "passed": true
+  },
+  "join_exactly_one_fingerprint": {
+   "evidence": "cases/join_exactly_one_fingerprint.json",
+   "passed": true
+  }
+ },
+ "producer": {
+  "name": "guard-engine-callback-runner-consumption",
+  "source_sha256": "409d849f93041a544e2b261284e2301169ef68f68926dc4c0a5009da98ba094f",
+  "version": "1"
+ },
+ "producer_key": "runner_consumption",
+ "schema": "byul-producer-qualification-run/1",
+ "scope": "v1-runner-received-and-sampler-applied-values",
+ "version": "0.31.0"
+}

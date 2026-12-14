@@ -101,8 +101,8 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 | REQ-05 (9개 밖, 회귀) | prepared가 함께 돌아옴 | reader에 자격을 넘기면 실행됨 | DECLARED | 넘기지 않으면 `kubernetes_model_authorization.py:147-154` reader가 lab:false를 거부하고, `MODEL_NATIVE_PREFLIGHT_UNAVAILABLE`로 요청 없이 끝남 |
 | LIF-07 | 뺌 | NOT_RUN 유지(원인 코드 구체화) | — | 초기화 HTTP lab 관문(`runtime/kubernetes_initialization.py:19`), 출처 EXAMPLE 고정(:251), `activation_scope_complete` False 고정(:60). TP=1 multiproc 여부는 저장소에 0.31.0 실행기 선택 원본이 없어 코드로 확정하지 못했습니다. 이번 결정으로 실행 전 NOT_RUN이므로 판정에 영향은 없습니다 |
 | LIF-14 | 뺌 | NOT_RUN 유지 | — | profiler start/stop은 상태 변경. 출처 EXAMPLE 고정(:330), scope False 고정(:313). profiler 인자의 `--middleware`가 모든 ASGI 요청을 감쌈(`vllm_campaign_lifecycle_sensor.py:158-166`). D4로 profiler 인자를 붙이지 않으므로 middleware가 없고 시간 측정 영향도 없습니다(2026-12-04 결정으로 대체됨: 두 판본 모두 lifecycle middleware만 붙이므로 모든 요청이 감싸이고, 시간 점검은 두 판본 모두 이 wrapper를 포함한 값으로 읽습니다. 아래 D4 참고) |
-| REQ-06 | 범위 밖 | NOT_RUN 유지 | — | 저장 Responses 생성·보존이라는 상태 변경(`stored_response_contract.py:28`). lab이어도 EXAMPLE(:158), PASS 관측값 False 고정(:152-153) |
-| OBS-05 | 범위 밖 | NOT_RUN 유지. 원인에 "정책 분기 비활성" 추가 | — | VE-NURI `usage_allowed=false`. 엔진 env와 sink Pod가 필요하고, native target `lab: True`가 하드코딩됨(`kubernetes_usage_report.py:396-397`) |
+| REQ-06 | 범위 밖 | NOT_RUN 유지 | — | 저장 Responses 생성·보존이라는 상태 변경(`stored_response_contract.py:28`). lab이어도 EXAMPLE(:158), PASS 관측값 False 고정(:152-153) (2026-12-09 결정으로 대체: 엔진 직접 경로와 `VLLM_ENABLE_RESPONSES_API_STORE=1`로 실행하고, 2026-12-11 취소 대상 응답을 길게 생성·생성 직후 취소하도록 고쳐 17차에서 두 판본 COMPLETED) |
+| OBS-05 | 범위 밖 | NOT_RUN 유지. 원인에 "정책 분기 비활성" 추가 | — | VE-NURI `usage_allowed=false`. 엔진 env와 sink Pod가 필요하고, native target `lab: True`가 하드코딩됨(`kubernetes_usage_report.py:396-397`) (2026-12-11 결정으로 대체: `usage_allowed=false`이면 OBS-04와 같은 본 대상 로컬 경로로 실행해 17차에서 두 판본 COMPLETED. 허용 정책은 lab 원인을 유지하고 별도 결정이 필요) |
 | REQ-08 | 2단계로 분리 | 이번에는 NOT_RUN | — | 아래 5.4. capture 관문 `native_input_link.py:44`, reused 자격 0건(`kubernetes_reused_input_matrix.py:119`), 0.31.0 프로필 없음 |
 | REQ-19 | 범위 밖 | 원인 기록한 UNKNOWN/NOT_RUN 유지 | — | `ENGINE_SENSOR_KERNEL_CHECKS_REQUIRE_LAB`(`engine_sensor.py:463-465`), GPU 동기화 부작용. 확인 결과: 앞단이 `VLLM_USE_V2_MODEL_RUNNER=0`으로 V1 runner를 고르고(`stock_capture.py` `render_side`), callback 센서는 V2 runner 모듈(`vllm.v1.worker.gpu.states`·`sample.sampler`)이 import될 때만 감쌉니다(`adapters/vllm_engine_callback_sensor.py` `SLOT_V2_*`, V2 경로 주석). 기본 기동에서는 그 지점이 불리지 않습니다 |
 
@@ -275,8 +275,8 @@ reader의 file, context, inventory 읽기와 seal은 모두 엔진 컨테이너 
 - **D6 원인 분류**
   - LIF-07과 LIF-14는 `LAB_TARGET_CHECKS`에 추가합니다.
   - 나머지 원인은 다음처럼 나눠 기록합니다.
-    - REQ-06: 상태 변경 필요
-    - OBS-05: 정책 분기 비활성(usage_allowed=false)과 sink·env 필요
+    - REQ-06: 상태 변경 필요 (2026-12-09·12-11 결정 뒤 실행됨, 위 표 참고)
+    - OBS-05: 정책 분기 비활성(usage_allowed=false)과 sink·env 필요 (2026-12-11 결정 뒤 금지 정책이면 본 대상 로컬 경로로 실행됨, 위 표 참고)
     - REQ-19: 상태 변경과 V1 runner
   - 선택지
     - (가) 원인 코드는 `KUBERNETES_LAB_TARGET_REQUIRED`로 유지하고 점검별 사유를 덧붙입니다.

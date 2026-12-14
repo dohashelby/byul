@@ -1,0 +1,24 @@
+{
+ "case": "missing_record_incomplete",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "added_gaps": [
+   "NATIVE_INPUT_CALL_NOT_CLOSED",
+   "NATIVE_INPUT_SNAPSHOT_SEQUENCE_GAP"
+  ],
+  "baseline_gaps": [],
+  "dropped": "pid-1-8084-237.json",
+  "gaps": [
+   "NATIVE_INPUT_CALL_NOT_CLOSED",
+   "NATIVE_INPUT_SNAPSHOT_SEQUENCE_GAP"
+  ]
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "native_input",
+ "schema": "byul-requalify-case/1"
+}

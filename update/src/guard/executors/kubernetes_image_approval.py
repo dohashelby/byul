@@ -110,6 +110,7 @@ SCOPE_LIMITATIONS = [
     'Execution scope: code outside the approved image lower layers is observed on the node (upper layer, import paths, process launch, executable mappings) against the enterprise-approved launch.',
     'Guard overlay code counts as declared overlay only on an exact path and SHA-256 match with the hashed target declaration.',
     'Compile-cache artifacts (engine UID, changed after start, artifact form) and driver libraries bound to the containerd spec are recorded as unverified runtime code, not approved code.',
+    'GPU runtime driver injection: upper-layer mount placeholders, driver library symlinks and the regenerated linker cache count as runtime-injected driver files only when written by root before the container start and bound to the OCI spec the task bundle executed (read-only driver library bind mounts, live at the exact path, and a toolkit hook); otherwise they stay unapproved code.',
     'Challenge: GPU-less role Pods on the approved image (no engine GPU boot); the challenge role carries one harmless marker package in its user site; detection is the same node scan.',
     'Processes outside the container and the image environment (covered by the digest) are outside this scan; origin stays DECLARED at most.',
 ]

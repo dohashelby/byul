@@ -27,6 +27,17 @@ OBSERVATIONS={"termination_attempts":"list","termination_native_events":"list",
 
 # activation_missing row of the cancel case the transport does not send (see `termination_challenges`).
 CANCEL_MISSING="termination_cancel_case_not_sent"
+# Final report boundaries: a failing transport/reader report after the requests were sent is a
+# recorded collection gap, never an executor exception that drops the facts already projected.
+HTTP_REPORT_UNAVAILABLE="TERMINATION_HTTP_REPORT_UNAVAILABLE"
+READER_REPORT_UNAVAILABLE="TERMINATION_READER_REPORT_UNAVAILABLE"
+
+
+def final_report(report,diagnostics,code,fallback):
+    """Call a final `report()`; on failure record `code` and return `fallback` (no exception text)."""
+    try:return report()
+    except Exception:
+        diagnostics.append(code);return fallback
 
 
 def termination_challenges(steps,replies,*,captured):
@@ -302,9 +313,11 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                         prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
                 except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_CAPTURE_UNAVAILABLE")
                 sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
+                native_transport=final_report(reader.report,summary["diagnostic_codes"],READER_REPORT_UNAVAILABLE,
+                    {"collection_gap":True,"report_unavailable":True})
                 summary["native"]={"closure_basis":"live_checkpoint" if shared else "seal","session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),"sealed":sealed,
                     "recorded_files_covered":bool(packet and packet["recorded_files_covered"]),
-                    "live_census_stable":bool(packet and packet["live_census_stable"]),"transport":reader.report(),
+                    "live_census_stable":bool(packet and packet["live_census_stable"]),"transport":native_transport,
                     "recordings":[{"pid":r["pid"],"start_ticks":r["start_ticks"],"captured":r["capture"] is not None,
                         "capture_sha256":r["capture"]["provenance"]["capture_sha256"] if r["capture"] else None,
                         "image_digest_verified":r["capture"]["image_digest_verified"] if r["capture"] else False,
@@ -351,7 +364,11 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
         else:
             projected=project_native(packet,request_sha,ctx.policy_values["termination_max_delay_ms"],ctx.policy_values["termination_required_scopes"],request_hmac=request_hmac)
         summary["native_projection"]=projected;summary["diagnostic_codes"].extend(projected["diagnostic_codes"])
-        summary["http_transport"]=ctx.cprobe.report()
+        summary["http_transport"]=final_report(ctx.cprobe.report,summary["diagnostic_codes"],HTTP_REPORT_UNAVAILABLE,
+            {"collection_gap":True,"cleanup_errors":[HTTP_REPORT_UNAVAILABLE]})
+        # None: the reader's final report failed, so its parent cleanup is not shown.
+        parent_report=(final_report(reader.report,summary["diagnostic_codes"],READER_REPORT_UNAVAILABLE,None)
+                       if reader is not None else {})
         summary["diagnostic_codes"]=list(dict.fromkeys(summary["diagnostic_codes"]))
         # Missing actual resource proof is UNKNOWN, not a transport execution failure.
         gaps={"TERMINATION_NATIVE_PREFLIGHT_UNAVAILABLE","TERMINATION_PROBE_UNAVAILABLE","TERMINATION_SESSION_SEAL_UNVERIFIED",
@@ -359,10 +376,12 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "TERMINATION_NORMAL_CONTROL_UNVERIFIED","TERMINATION_NATIVE_COVERAGE_UNVERIFIED",
             "TERMINATION_NATIVE_PACKET_UNAVAILABLE","TERMINATION_EVENT_BOUND_REACHED",
             "TERMINATION_NATIVE_PROCESS_BINDING_UNVERIFIED","TERMINATION_REQUEST_BINDING_KEY_UNAVAILABLE","TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED",
-            sensor_overlay_target.RECHECK_UNVERIFIED}
+            sensor_overlay_target.RECHECK_UNVERIFIED,HTTP_REPORT_UNAVAILABLE,READER_REPORT_UNAVAILABLE}
         ctx._termination_gap=bool(gaps.intersection(summary["diagnostic_codes"]) or summary["http_transport"]["collection_gap"])
         ctx._termination_cleanup=list(summary["http_transport"]["cleanup_errors"])
-        if reader is not None and reader.report().get("parent_cleanup_unverified"):
+        if parent_report is None:
+            ctx._termination_cleanup.append(READER_REPORT_UNAVAILABLE);ctx._termination_gap=True
+        elif parent_report.get("parent_cleanup_unverified"):
             ctx._termination_cleanup.append("TERMINATION_NATIVE_PARENT_CLEANUP_UNVERIFIED");ctx._termination_gap=True
         values={"termination_attempts":summary["attempts"],"termination_native_events":projected["events"],
             "termination_deadline_conflict_candidates":projected["deadline_conflict_candidates"],

@@ -91,13 +91,59 @@ SHARED_MEMBER_CHECK_CONFIG = {cid: {SHARED_LIFECYCLE_OPTION: True} for cid in SH
 # same place SUP-04 already proves the running image through the node runtime (`sudo -n ctr`, the
 # pinned grpcurl from 03-campaign-node.sh). The lifecycle readers of these shared-session members
 # use the same read-only proof so their captures can carry `image_digest_verified`; the proof
-# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization) keeps its lab-only rule.
+# receipt of a `lab: false` target stays DECLARED. LIF-07 (initialization, the first shared-session
+# member) takes the same proof since the 2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정
+# 5건", LIF-07): its former lab-only rule is lifted for the stock target, because without the proof every
+# recording stays `image_digest_verified: false` and its checkpoint coverage can never hold (14th and
+# 15th runs). REQ-05 keeps its own reader without the proof.
 # LIF-14 (profiler_control, the last shared-session member) reads the same session with its own
 # lifecycle reader and takes the same proof (14th campaign ABORTED analysis A3): without it every
 # recording stays `image_digest_verified: false` and its exit-closed coverage can never hold.
 NODE_IMAGE_PROOF_PROFILE = "local-containerd-v1"
-NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE}
-                                 for cid in ("LIF-10", "LIF-12", "REQ-12", "LIF-14")}
+# Reader time budget (2026-12-07 survey, 14th run LIF-12·REQ-12 ABORTED): one lifecycle reader has a
+# single deadline (`max_duration_seconds`, default 120, LIF-14 180) for its requests, settling and the
+# node image proof of every recording (each `min(30, remaining)`). With five requests and six recordings
+# the default can run out before the last proof, so the recording stays `image_digest_verified: false`.
+# 300 is the transport upper bound (`transport_options.valid_kubectl_options`); both versions get the
+# same value. LIF-10 gets it too (2026-12-07 user decision "LIF-10 기록 읽기 예산"): its reviewed entry
+# accepts `max_duration_seconds` within that transport bound as an optional setting
+# (`configuration.REVIEWED_OPTIONAL_SETTINGS`); every other key still leaves its reviewed path.
+READER_DURATION_SECONDS = 300
+# LIF-07 (2026-12-09): the 15th run had eight recordings; up to 30 s of proof each does not fit 120 s.
+READER_DURATION_CHECKS = ("LIF-07", "LIF-10", "LIF-12", "REQ-12", "LIF-14")
+NODE_IMAGE_PROOF_CHECK_CONFIG = {cid: {"node_image_verification": NODE_IMAGE_PROOF_PROFILE,
+                                       "max_duration_seconds": READER_DURATION_SECONDS}
+                                 for cid in READER_DURATION_CHECKS}
+
+# REQ-08·09 registration-aware dispatch (15th campaign analysis, REQ-08/09 item (1)b; within the
+# 2026-12-08 decision that REQ-08·09 stay FAIL with a recorded cause until their projection rows are
+# registered). The campaign keeps both reviewed normal-only entries (`normal_reused_token_only`,
+# `normal_token_input_only`) unless every selected one of the two has its projection qualification
+# registered for BOTH sides' images (`reused_input_qualification` for REQ-08,
+# `native_input_rejection_qualification` for REQ-09) AND both sides declare the original matrix
+# capture (`native_input_capture`, the prepared native-input part). Only then do the two entries leave
+# `[check_config]` so the checks take their original matrix executor path
+# (`kubernetes_input_matrix` / `kubernetes_reused_input_matrix`).
+# - All-or-nothing over the two checks and the two sides: the reviewed input_validation scope
+#   (`configuration.bounded_metadata_scopes`) requires the normal entries of REQ-08 and REQ-09 to be
+#   present together and on both sides, so a partial switch would stop the whole campaign.
+# - The capture is never added here: mounting the native-input part on the main boot is a pending
+#   decision. Without a declared capture a registered pair keeps the normal path (its FAIL stays a
+#   completed "not established"), instead of turning into a run that stops for missing input.
+# - An unreadable registry counts as not registered; its code is reported, never silently upgraded.
+# - The matrix path on a stock target also needs the live stock-producer row of `native_input` for the
+#   image (`stock_producer_registration`, the same gate `kubernetes_lab_targets.lab_target_gap` applies
+#   before the run); without it the switched check would stop as NOT_RUN
+#   (`LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`), so it counts as not registered with that registry's cause.
+INPUT_MATRIX_CHECKS = ("REQ-08", "REQ-09")
+INPUT_MATRIX_CAPTURE_SETTING = "native_input_capture"
+INPUT_MATRIX_UNREGISTERED = "INPUT_MATRIX_QUALIFICATION_UNREGISTERED"
+INPUT_MATRIX_IMAGE_UNDECLARED = "INPUT_MATRIX_IMAGE_UNDECLARED"
+INPUT_MATRIX_QUALIFICATION_UNREADABLE = "INPUT_MATRIX_QUALIFICATION_UNREADABLE"
+INPUT_MATRIX_CAPTURE_UNDECLARED = "INPUT_MATRIX_CAPTURE_UNDECLARED"
+INPUT_MATRIX_PAIR_INCOMPLETE = "INPUT_MATRIX_PAIR_OR_SIDE_UNREGISTERED"
+INPUT_MATRIX_DECLARED_UNREGISTERED = "CAMPAIGN_INPUT_MATRIX_CAPTURE_WITHOUT_REGISTRATION"
+_INPUT_MATRIX_INVALID_CODES = frozenset({"REUSED_INPUT_QUALIFICATION_INVALID", "NATIVE_REJECTION_QUALIFICATION_INVALID"})
 
 # Checks whose run binding asks only for this run's own label: the session names the
 # objects that run creates (REQ-06 owned Responses) and is kept as a hash. No external
@@ -115,7 +161,10 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         ROOT / "docs/dev-1/mvp-enterprise-policy-20261204.json",
                         # PACK-BASELINE@41 (2026-12-04 user decision "남은 PASS 경로 세 갈래를 연다"): SUP-03
                         # approved_supply_files and SUP-04 approved_launch, read from the existing VE-NURI 2.1 values.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261204b.json",
+                        # Same pack (2026-12-11 user decision): VE-NURI also approves the pinned 0.32.0 and 0.33.0
+                        # release images (SUP-04) for the non-MVP pair run; the MVP pair images stay approved.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
@@ -193,6 +242,79 @@ def kubernetes_selection(pack, environments, checks):
                                              version=env.engine.version) is not None for env in environments)}
 
 
+def _projection_registration(check_id, environment):
+    """`{"registered": bool, "cause": code or None}` of one check's projection qualification for one ENV."""
+    from guard.collectors import native_input_rejection_qualification, reused_input_qualification
+    module = reused_input_qualification if check_id == "REQ-08" else native_input_rejection_qualification
+    engine = environment.engine
+    if type(engine.image_digest) is not str or not engine.image_digest:
+        return {"registered": False, "cause": INPUT_MATRIX_IMAGE_UNDECLARED}
+    try:
+        registered = module.status(engine.name, engine.version, engine.image_digest).get("registered") is True
+    except (OSError, AttributeError, KeyError, TypeError, ValueError) as error:
+        code = str(error) if isinstance(error, ValueError) and str(error) in _INPUT_MATRIX_INVALID_CODES else None
+        return {"registered": False, "cause": code or INPUT_MATRIX_QUALIFICATION_UNREADABLE}
+    if not registered:
+        return {"registered": False, "cause": INPUT_MATRIX_UNREGISTERED}
+    # The stock-target admission gate of the matrix path (never raises for a registry problem: a cause).
+    from guard.executors import stock_producer_registration
+    gap = stock_producer_registration.registration_gap(check_id, engine.image_digest)
+    return {"registered": gap is None, "cause": gap}
+
+
+def _matrix_capture_declared(declared, check_id):
+    """Whether one side's operator declarations name the matrix capture for `check_id` (shape only).
+
+    The capture itself is validated by `native_input_link.Capture` in the run; this only decides
+    whether the original matrix path has the input it needs at all.
+    """
+    if type(declared) is not dict:
+        return False
+    overlays = declared.get("check_config")
+    sections = (declared.get("input_validation"), overlays.get(check_id) if type(overlays) is dict else None)
+    for section in sections:
+        spec = section.get(INPUT_MATRIX_CAPTURE_SETTING) if type(section) is dict else None
+        if (type(spec) is dict and {"prepared_dir", "prepared_sha256"} <= set(spec)
+                and all(type(spec[key]) is str and spec[key] for key in ("prepared_dir", "prepared_sha256"))):
+            return True
+    return False
+
+
+def input_matrix_dispatch(environments, checks, sides=None):
+    """Whether REQ-08/09 leave their reviewed normal-only entries for the original matrix path.
+
+    Returns `{"matrix": bool, "cause": code or None, "checks": {CID: {SIDE: {"registered", "cause",
+    "capture_declared"}}}}` over the selected ones of REQ-08/09. `matrix` is True only when every
+    selected one is registered and has its capture declared on both sides (see INPUT_MATRIX_CHECKS).
+    A declared capture without registration is refused: it would turn the reviewed normal entry
+    into an unqualified one.
+    """
+    selected = [cid for cid in INPUT_MATRIX_CHECKS if cid in set(checks)]
+    rows = {cid: {} for cid in selected}
+    for side, environment in zip(SIDES, environments, strict=True):
+        declared = (sides or {}).get(side)
+        for cid in selected:
+            rows[cid][side] = {**_projection_registration(cid, environment),
+                               "capture_declared": _matrix_capture_declared(declared, cid)}
+    cells = [cell for by_side in rows.values() for cell in by_side.values()]
+    if any(cell["capture_declared"] and not cell["registered"] for cell in cells):
+        raise ValueError(INPUT_MATRIX_DECLARED_UNREGISTERED)
+    if not cells:
+        return {"matrix": False, "cause": None, "checks": rows}
+    registered = all(cell["registered"] for cell in cells)
+    captured = all(cell["capture_declared"] for cell in cells)
+    if registered and captured:
+        cause = None
+    elif not any(cell["registered"] for cell in cells):
+        causes = sorted({cell["cause"] for cell in cells})
+        cause = causes[0] if len(causes) == 1 else INPUT_MATRIX_PAIR_INCOMPLETE
+    elif registered:
+        cause = INPUT_MATRIX_CAPTURE_UNDECLARED
+    else:
+        cause = INPUT_MATRIX_PAIR_INCOMPLETE
+    return {"matrix": cause is None, "cause": cause, "checks": rows}
+
+
 def build(pack, environments, checks, targets, *, sides=None, binding="after_baseline", store=".guard-campaign",
           supply_window=None):
     """guard.toml content (dict) for one all-selected campaign over `checks`.
@@ -233,6 +355,10 @@ def build(pack, environments, checks, targets, *, sides=None, binding="after_bas
                          | {cid: dict(settings) for cid, settings in ENGINE_PATH_CHECK_CONFIG.items() if cid in checks},
         "sides": {},
     }
+    if input_matrix_dispatch(environments, checks, sides)["matrix"]:
+        # Both sides' images are registered and both declare the capture: the original matrix path.
+        for cid in INPUT_MATRIX_CHECKS:
+            config["check_config"].pop(cid, None)
     if window_checks:
         config["update"][SUPPLY_WINDOW_OPTION] = {
             # A before-main check (SUP-03, SUP-04) needs the phased window (2026-12-04).
@@ -604,6 +730,7 @@ def main(argv=None):
     declarations = operator_declarations(pack, config)
     print(json.dumps({"out": str(args.out), "selected": len(checks), "executors": sorted(config["executors"]),
                       "not_selected": excluded, "fragments": merged, "declared_scenarios": scenarios,
+                      "input_matrix_dispatch": input_matrix_dispatch(environments, checks, sides),
                       "run_binding_missing": {cid: row["missing"] for cid, row in declarations.items() if row["missing"]},
                       "executor_files_missing": {cid: row["executor_files_missing"] for cid, row in declarations.items()
                                                  if row["executor_files_missing"]}},

@@ -104,6 +104,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                 if case in {"disconnect","replacement"} and not all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]):continue
                 if case=="replacement" and not bycase.get("disconnect",{}).get("expected_client_close"):continue
                 group="normal" if case.startswith("normal-") else "shared" if case in {"disconnect","replacement"} else "after"
+                # The "-shared" A/B ID is the output delivery member's declared selector
+                # (`vllm_output_delivery_sensor.SELECTOR`, 2026-12-08); only A and B are tracked.
                 rid="byul-req12-"+token+"-"+group;session="byul-req12-"+token+"-"+case
                 body={"model":ctx.api_model,"prompt":"hello","max_tokens":8 if case=="disconnect" else 1,"temperature":0,
                     "stream":case=="disconnect","session_id":session}
@@ -199,7 +201,9 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "request_attempt_asgi_events":projected["asgi_events"],"asgi_invocation_binding_observed":projected["asgi_invocation_binding_observed"],
             "request_attempt_output_events":projected["output_events"],"request_attempt_output_links":projected["output_links"],
             "native_output_collector_binding_observed":projected["native_output_collector_binding_observed"],
-            "late_delivery_verified":False,"automatic_retry_verified":False,"request_attempt_scope_complete":False}
+            # Only the OUTPUT_DELIVERY projection sets it (2026-12-07); every other source leaves it false.
+            "late_delivery_verified":projected.get("late_delivery_verified") is True,
+            "automatic_retry_verified":False,"request_attempt_scope_complete":False}
         # REQ-12 activation_* from the original engine records (2026-12-04 user decision).
         values.update(project_activation(projected,summary["trials"],gap=bool(ctx._termination_gap)))
         summary["captured"]=packet is not None

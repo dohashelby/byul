@@ -83,6 +83,8 @@ def test_registry_sends_only_usage_profiles_to_the_new_executor_and_rejects_unkn
 
 LOCAL_PATHS = ['/root/usage.jsonl', '/home/guard/.config/vllm/usage_stats.json']
 LOCAL_VALUES = {'usage_allowed': False, 'usage_report_paths': LOCAL_PATHS, 'usage_settings_fresh_process': True}
+# OBS-05 under a usage-forbidding policy (VE-NURI): the same local path, its allowed lists explicitly empty.
+SCOPE_VALUES = {**LOCAL_VALUES, 'allowed_usage_fields': [], 'allowed_usage_sinks': []}
 PRIVATE = 'EXAMPLE-USAGE-RAW-MUST-NOT-PERSIST'
 CACHE_PATH = '/cache/config/vllm/usage_stats.json'
 CACHE_ENV = b'HOME=/cache/home\0XDG_CONFIG_HOME=/cache/config\0'
@@ -524,19 +526,71 @@ def test_local_usage_runs_only_owned_reads_and_one_normal_control(tmp_path, monk
         assert [report['path_sha256'] for report in reports] == [sha256_hex(LOCAL_PATHS[0].encode())]
 
 
-@pytest.mark.parametrize('change', ['missing-hash', 'wrong-hash', 'lab', 'sink', 'path', 'allowed', 'sibling'])
+@pytest.mark.parametrize('mode,completed,new_report', [('absent', True, False), ('new', True, True),
+                                                       ('optout-missing', False, False)])
+def test_obs05_local_entry_claims_only_the_forbidding_policy_and_local_reads(tmp_path, monkeypatch, mode, completed,
+                                                                             new_report):
+    # 2026-12-11 (NOT_RUN 0): OBS-05 under a usage-forbidding policy runs OBS-04's local path on the stock
+    # target. Its allowed-branch observations need a sink and stay uncollected; none of its steps runs here.
+    env, target = full_inputs()
+    target['lab'] = False
+    world = LocalUsageWorld(target, mode)
+    monkeypatch.setattr(module, 'get_provider', lambda _name: SimpleNamespace(evidence_contract=lambda *_: None))
+    target_path = tmp_path / 'target.json'
+    target_path.write_bytes(canonical_json(target))
+    pack = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE')
+    check = pack.checks['OBS-05']
+    assert check.collection_profile == module.SCOPE_PROFILE
+    cfg = {'target': str(target_path), 'local_observation_only': True, 'usage_wait_seconds': 0}
+    digest = sha256_hex(canonical_json(target))
+    executor = module.kubernetes_boundary_egress(cfg, expected_target_sha256=digest)
+    executor.prepared_local_observation(check, env, SCOPE_VALUES, expected_target_sha256=digest)
+    draft = module.KubernetesUsageReportExecutor(cfg, runner=world.runner, expected_target_sha256=digest).run(
+        check, env, SCOPE_VALUES, VllmAdapter(), tmp_path / 'work')
+    assert world.controls == (1 if completed else 0)
+    assert draft.status == (ExecStatus.COMPLETED if completed else ExecStatus.ABORTED)
+    observations = {key: value.model_dump() for key, value in draft.observations.items()}
+    assert observations['usage_policy_forbidden'] == {'value': True, 'collected': True}
+    for key in ('usage_fields_seen', 'usage_sinks_seen', 'usage_report_observed', 'usage_sink_receipts'):
+        assert observations[key] == {'value': None, 'collected': False}, key
+    assert observations['usage_send_sensor_available'] == {'value': False, 'collected': True}
+    assert {item.key for item in check.required_observations} <= set(observations)
+    assert [challenge.step for challenge in draft.challenges] == check.challenge_steps
+    assert not any(challenge.attempted for challenge in draft.challenges)
+    assert all(not challenge.observations for challenge in draft.challenges)
+    assert draft.normal_control.attempted is completed
+    reports = observations['usage_new_local_reports']['value']
+    assert bool(reports) is new_report
+    summary = next(row for row in map(json.loads, draft.artifacts[0].path.read_text().splitlines()) if row.get('summary'))
+    assert summary['profile'] == summary['fixture']['profile'] == module.SCOPE_PROFILE
+    assert summary['local_observation_only'] is True and summary['send_observation_available'] is False
+    # A new local report under the forbidding policy is not an OBS-05 violation: its fail rules read the allowed
+    # branch only (OBS-04 keeps that finding), so no verdict here claims a field or destination.
+    result = judge_evidence(check, evidence(status=draft.status, check_id='OBS-05', observations=observations,
+                                          normal=draft.normal_control.model_dump()),
+                            policy(pack.ref(), values={'OBS-05': SCOPE_VALUES}), T0)
+    assert result.verdicts.security.value == 'UNKNOWN'
+
+
+@pytest.mark.parametrize('change', ['missing-hash', 'wrong-hash', 'lab', 'sink', 'path', 'allowed',
+                                    # OBS-05 without its own policy keys, OBS-04 with OBS-05's.
+                                    'sibling', 'silence-with-scope-values',
+                                    # OBS-05's local entry: only the usage-forbidding branch, no sink, owned paths.
+                                    'scope-sink', 'scope-path', 'scope-allowed', 'scope-extra-key'])
 def test_local_usage_rejects_non_admitted_configuration_before_kubectl(tmp_path, change):
     env, target = full_inputs()
     target['lab'] = change == 'lab'
     target_path = tmp_path / 'target.json'
     target_path.write_bytes(canonical_json(target))
     pack = load_pack(Path(__file__).resolve().parents[1] / 'packs/PACK-BASELINE')
-    check = pack.checks['OBS-05' if change == 'sibling' else 'OBS-04']
+    scope = change == 'sibling' or change.startswith('scope-')
+    check = pack.checks['OBS-05' if scope else 'OBS-04']
     cfg = {'target': str(target_path), 'local_observation_only': True}
-    values = dict(LOCAL_VALUES)
-    if change == 'sink': cfg['sink_target'] = str(tmp_path / 'sink.json')
-    if change == 'path': values['usage_report_paths'] = ['/etc/passwd']
-    if change == 'allowed': values['usage_allowed'] = True
+    values = dict(SCOPE_VALUES if change.startswith('scope-') or change == 'silence-with-scope-values' else LOCAL_VALUES)
+    if change.endswith('sink'): cfg['sink_target'] = str(tmp_path / 'sink.json')
+    if change.endswith('path'): values['usage_report_paths'] = ['/etc/passwd']
+    if change.endswith('allowed'): values['usage_allowed'] = True
+    if change == 'scope-extra-key': values['usage_report_period_seconds'] = 600
     digest = None if change == 'missing-hash' else '0' * 64 if change == 'wrong-hash' else sha256_hex(canonical_json(target))
     calls = []
     executor = module.KubernetesUsageReportExecutor(cfg, runner=lambda *a, **kw: calls.append(a), expected_target_sha256=digest)

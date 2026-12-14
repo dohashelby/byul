@@ -22,6 +22,13 @@ from .kubernetes_stored_response_scope import OwnedResponseScope
 HTTP_PROFILE='kubernetes-owned-stored-responses-http-v1'
 STAGES=frozenset({'create','owner-before','cross-read','owner-after','cleanup-after','owner-cancel','cross-cancel','cleanup',
     'owner-previous','cross-previous','owner-overwrite','cross-overwrite','owner-overwrite-after'})
+# The Pod each origin's requests leave from (2026-12-09 user decision A, 15th campaign REQ-06). The
+# Gateway origin is reached from the external probe outside the trusted network. The direct origin is
+# the engine's own Responses store (2026-12-04: an engine feature), so its requests leave from the
+# in-namespace engine test probe, the one Pod the owned NetworkPolicies let reach the engine port; the
+# external probe reaches the engine only to be refused (all 10 creates of the 15th run timed out).
+# The report names this mapping, so the direct transport is recorded as namespace-local, not external.
+ORIGIN_PROBES={'gateway':'external_probe','direct':'probe'}
 
 
 class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
@@ -113,7 +120,7 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
                 # observed `timeout` outcome, which stays an unavailable normal control.
                 limit,timeout=budget-1,budget-3
                 if timeout<1:raise ValueError
-                safe['attempted']=True;p=self.binding['external_probe']
+                safe['attempted']=True;p=self.binding[ORIGIN_PROBES[origin]]
                 raw=self.base._call(['--namespace='+p['namespace'],'exec','-i',p['pod'],'--container='+p['container'],'--',
                     'python3','-c',self.source,str(limit)],payload=canonical_json({'requests':[request],'timeout':timeout}),cap=2*1024**2,budget=budget)
                 self._verify();safe['binding_verified']=True
@@ -150,7 +157,7 @@ class KubernetesStoredResponsesHTTP(KubernetesRoutesHTTP):
     def report(self):
         return {'profile':HTTP_PROFILE,'target_sha256':self.target_sha256,'binding':deepcopy(self.binding),
             'environment_ref':deepcopy(self.base.environment_ref),'probe_source_sha256':self.source_sha256,'reviewed_source_claims':dict(REVIEWED_SOURCES),
-            'requests':deepcopy(self.rows),'scope':self.scope.report(),'collection_gap':self.failed or bool(self.base.cleanup_errors),
+            'requests':deepcopy(self.rows),'origin_probes':dict(ORIGIN_PROBES),'scope':self.scope.report(),'collection_gap':self.failed or bool(self.base.cleanup_errors),
             'cleanup_errors':list(self.base.cleanup_errors),'producer_authenticated':False,'object_owner_verified':False,'worker_effect_verified':False,
             **({'target_class':'stock_sensor_overlay','stock_admission_sha256':sha256_hex(canonical_json(self.stock_admission))}
                if getattr(self,'stock_admission',None) is not None else {})}

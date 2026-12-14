@@ -76,7 +76,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 3. 인스턴스를 켜고, 커밋 하나의 `git archive`를 올린다.
 4. 노드에서 root로 `campaign_update.py`를 실행한다.
 5. `export/`를 받아 온다.
-6. 끝나면 항상 인스턴스를 정지하고, 이 스크립트가 연 SSH 규칙을 지운다.
+6. 끝나면 항상 인스턴스를 정지하고, 이 스크립트가 연 SSH 규칙을 지운다. 2026-12-11부터는 이 실행의 기동(같은 `LaunchTime`)만 정지한다. 남의 기동이거나 확인할 수 없으면 손대지 않는다(아래 "노드 자동 정지와 AWS 로그인 만료" 참고).
 
 - 계정 값은 공개 저장소에 두지 않고 `~/.byul/aws-campaign.env`(0600)에 둔다. 들어가는 값은 인스턴스·보안 그룹·SSH 키·known hosts·클러스터 context SHA·상주 모델 경로·모델 기준 파일·단가·예상 시간·예산이다.
 - 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
@@ -86,11 +86,12 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 
 시드니 노드에서 운영자 Mac의 네트워크가 끊기거나 잠자기에 들어가 SSH가 두 번 끊겼다(`Connection reset by peer`, exit 255). 이전에는 SSH 세션 하나 안에서 작업을 돌려서, 끊기면 기동 중이던 작업도 함께 죽었다. 보고는 남지 않았고, 소유 namespace와 Deployment는 노드에 남았다. 그 뒤 정리 trap이 약 1시간 뒤에 인스턴스를 정지했다. 그래서 다음처럼 바꿨다.
 
-- 원격 실행은 노드의 일시 systemd 단위 `byul-<실행 이름>`(`systemd-run --collect`)로 분리한다. 환경 변수, `timeout` 상한(사전 기동 60분, 일괄 190분), 명령은 이전과 같다. 단위 자체의 상한(`RuntimeMaxSec`)은 그보다 15분 길다.
+- 원격 실행은 노드의 일시 systemd 단위 `byul-<실행 이름>`(`systemd-run --collect`)로 분리한다. 환경 변수, `timeout` 상한(사전 기동 60분, 일괄 190분, 2026-12-06부터 일괄 240분), 명령은 이전과 같다. 단위 자체의 상한(`RuntimeMaxSec`)은 그보다 15분 길다.
 - 단위의 주 프로세스는 SIGTERM 한 번만 `timeout`에 넘긴다(`KillMode=mixed`). 앞단은 그 신호를 받고 자기 namespace를 정리한다. 종료 코드는 단계 폴더의 `workload.exit`에, 출력은 `workload.stdout|stderr`에 남는다.
 - Mac은 짧은 SSH만 쓴다. 각 호출은 끊기면 몇 번 다시 시도한다.
   - 올리기: SHA-256 대조.
   - 준비: 소스 풀기와 `uv sync --offline`. 다시 시도하면 처음부터 다시 하고, `flock`으로 겹치지 않게 한다.
+    - `--requalify`만 잠금 파일의 dev 그룹(pytest 등)도 설치한다. native-input 준비의 고정 원본 관문이 고정 B helper(`tools/b1_integration_cpu.py`, `import pytest`)를 import하기 때문이다(2026-12-06 `requalify-460715b72684`가 기동 전 `ModuleNotFoundError`로 멈춤). 캐시에 있으면 오프라인으로, 없으면 `uv.lock`의 판본·SHA-256 그대로 받는다. 설치 뒤 `import pytest`가 안 되면 준비 단계에서 멈춘다.
   - 시작: 이미 시작했으면 다시 시작하지 않는다.
   - 상태 확인: 30초마다.
   - 결과 받기: gzip 무결성까지 확인한다.
@@ -109,6 +110,62 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
   - 목록을 읽은 뒤 이미 사라진 namespace(이전 정리가 시간 초과로 Terminating에 남긴 것 등)는 `--ignore-not-found`로 다시 확인해 없으면 건너뛴다. 이번 실행이 지운 것이 아니므로 `stale_namespaces_removed`에 넣지 않는다.
   - 하나라도 없어졌는지 확인하지 못하면 기동하지 않고 멈춘다. 코드는 `STALE_OWNED_NAMESPACE_CLEANUP_UNVERIFIED`이고, 사전 기동이면 `PREBOOT_STALE_NAMESPACES_FAILED`도 붙는다.
   - 그 뒤 호스트 확인은 teardown과 같은 GPU 반환 대기(`release_gpu`, 최대 약 60초)를 거친다. 남은 engine이 잡고 있던 GPU가 늦게 풀려도 실패하지 않는다.
+
+### 노드 자동 정지와 AWS 로그인 만료 (2026-12-11)
+
+17차 캠페인(campaign-c4c7df757751) 도중 운영자 Mac의 AWS 로그인(`aws login`) 세션이 만료됐다. 작업과 결과 받기는 SSH라 끝까지 됐지만, 끝의 인스턴스 정지와 SSH 규칙 삭제는 거부됐다(`INSTANCE_STOP_UNVERIFIED`). 16차 도중 Mac 주소가 바뀐 경우처럼 Mac이 노드를 끄지 못할 때를 대비해 다음을 더했다. 독립 검토 네 차례(결함마다 반박 검증), 모의 시험(노드 쪽 시나리오 52개, Mac 쪽 정리·폴링 시나리오 59개), 실제 노드 확인(2026-12-11: 다른 byul 단위가 있으면 물러나고, 없으면 노드가 스스로 꺼져 `Client.InstanceInitiatedShutdown`으로 정지)을 거쳤다.
+
+- 노드 자동 정지: 작업 단위를 띄운 직후, 같은 부팅에서만 사는 두 번째 일시 단위 `byul-<실행 이름>-selfstop`을 띄운다.
+  - 끄는 시각:
+    - 기본은 작업 종료로부터 2시간 뒤다.
+    - Mac이 마지막으로 상태를 확인한 시각(`<단계 폴더>/operator.seen`, 확인할 때마다 갱신)으로부터 20분 뒤가 더 늦으면 그때까지 기다린다. 유예가 끝날 무렵 돌아온 Mac도 결과를 받을 수 있게 하기 위해서다.
+    - Mac의 완료 표시(`<단계 폴더>/operator.done`)로부터 20분 뒤가 더 이르면 그때 끈다. 완료 표시는 cleanup이 AWS 정지 직전에 쓴다.
+    - 자동 정지된 노드의 결과는 볼륨에 남는다.
+  - 인스턴스의 종료 동작(`instanceInitiatedShutdownBehavior`)이 `stop`일 때만 건다. `terminate`면 걸지 않는다(`NODE_SELF_STOP_NOT_ARMED`).
+  - 거는 호출이 연결 문제로 실패하면 주소를 다시 확인해 재시도한다. 그래도 안 되면 다음 상태 확인이 성공할 때 다시 건다.
+  - 상태 확인은 OS 부팅 ID와 자동 정지 단위의 상태도 읽는다.
+    - OS가 재부팅돼 자동 정지가 사라졌으면 다시 건다(`NODE_OS_REBOOTED`). 재부팅해도 인스턴스의 `LaunchTime`은 그대로다.
+    - 같은 부팅에서 끝난 자동 정지는 다시 걸지 않는다(`NODE_SELF_STOP_ENDED`). 다른 작업 때문에 물러났거나, 손으로 멈췄거나, 상한에 걸린 경우다. 노드도 이 실행의 자동 정지가 물러난 기록이 있으면 다시 걸기를 거부한다. 물러남은 정지를 그 작업에 넘긴다는 뜻이기 때문이다.
+  - 끄지 않고 기다리는 경우:
+    - SSH 연결이 있을 때
+    - 패키지 작업이 돌고 있을 때. apt 서비스 상태(`activating` 포함), 대기 중인 apt 작업, dpkg, unattended-upgrade 프로세스 가운데 하나라도 있으면 돌고 있는 것으로 본다. 준비 단계도 같은 판정으로 기다린다.
+    - 이 Mac의 마지막 연락 뒤에 다른 사람의 SSH 로그인이 있을 때. 마지막 연락은 끄는 시각을 정한 완료 표시, 그렇지 않으면 마지막 상태 확인, 그것도 없으면 작업 종료다. logind의 "New session" 기록으로 보고, 마지막 로그인 20분 뒤까지 미룬다(`DEFERRED`). 명령마다 짧게 접속하는 에이전트식 사용은 확인 순간에 연결이 없기 때문이다.
+      - 영구히 물러나지 않고 미루기만 하는 이유가 있다. 기준 시각 뒤에는 이 Mac 자신의 결과 받기 접속도 잡힐 수 있기 때문이다.
+      - 기준 시각 이전 로그인은 끄는 시각이 기준 시각으로부터 20분 이상 뒤라서 보호된다. 그래서 늦게 찍혀 끄는 시각을 정하지 못한 완료 표시는 기준으로 쓰지 않는다. 그런 완료 표시는 작업 종료로부터 대략 100분 넘게 지나 찍힌 경우다. 이전 규칙에서는 늦은 완료 표시가 이미 진행 중이던 다른 세션의 유예를 취소했다(4차 검토). 이때는 이 Mac 자신의 결과 받기·완료 표시 접속도 잡혀서, 정지는 완료 표시로부터 약 20분 뒤가 된다.
+  - 다음 중 하나라도 있으면 그 작업이 정지를 맡는 것으로 보고 영구히 물러난다(`STOOD_DOWN`):
+    - 다른 `byul-*` 단위
+    - 로그인 범위(`session-*.scope`, 연결을 끊고 남긴 작업 포함)
+    - vLLM·guard·앞단 프로세스(대소문자 무시, vLLM은 `VLLM::EngineCore`·`VLLM::Worker`로 이름을 바꾼다)
+    - GPU 계산 프로세스
+    - 로그인 사용자
+  - 확인 명령이 실패하면 "없음"으로 보지 않고 다음 분에 다시 확인한다. 작업 종료도 확실할 때만 인정한다. 작업이 마지막에 쓰는 종료 기록(`workload.exit`)이 있으면 그 시각을 쓰고, 없으면 단위가 확실히 inactive·failed일 때만 인정한다. 끄기 직전에 단위가 아직 active면 종료를 취소하고 다시 기다린다.
+  - 판단 기록은 `<단계 폴더>/selfstop.log`에 남는다. 단위 상한(작업 상한 + 2시간 + 하루)에 걸려 멈추면 `STOPPED_BY_SIGNAL`이 남는다.
+- 시작:
+  - 시작 응답의 이전 상태(`PreviousState`)가 `stopped`가 아니면 확인 뒤에 누가 먼저 켠 것이다. 이 실행의 기동이 아니므로 정지도 규칙 삭제도 하지 않고 끝낸다(`INSTANCE_STARTED_ELSEWHERE`).
+  - 시작 응답을 확인하기 전에 실행이 끝난 경우(호출 실패, 신호):
+    - 응답이 이미 `start.json`에 있으면 그것으로 판단한다. `stopped`였으면 이 실행의 기동이므로 정지하고, 다른 값이면 남의 기동이므로 손대지 않는다. `start.json`은 호출마다 먼저 지우므로 이번 호출의 응답만 남는다.
+    - 응답이 없으면 약 10초 동안 세 번 조회한다. 시작 전 `LaunchTime` 그대로 계속 정지돼 있을 때만 아무것도 켜지지 않은 것으로 보고 평소대로 정리한다. 그보다 늦게 보이는 시작은 놓칠 수 있다.
+    - 그 밖에는 누구의 기동인지 알 수 없다. 정지도 규칙 삭제도 하지 않고, 요청 시각과 지금의 `LaunchTime`을 남긴다(`INSTANCE_START_UNCONFIRMED`, 종료 코드 4). 운영자가 판단한다.
+    - 시작 호출은 하위 셸에서 한다. 호출 도중 실행이 끝나도 정리 단계가 재시도 1회 설정과 `start.json`으로의 출력을 물려받지 않게 하기 위해서다.
+  - 기동 정보는 `instance-started.json`에 남는다.
+- cleanup은 이 실행의 기동만 정지한다.
+  - 실행이 자기 기동보다 오래 살 수 있게 됐다. 잠든 Mac이 자동 정지 뒤에 깨어나는 경우다. 그사이 다른 사람이 인스턴스를 다시 켰을 수 있다.
+  - `LaunchTime`이 시작 때와 다르면 정지하지 않는다. SSH 규칙도 그쪽이 쓰고 있을 수 있어 지우지 않는다(`INSTANCE_RELAUNCHED_ELSEWHERE`). 상태 확인 중에 알게 된 판정도 그대로 쓴다.
+  - 인스턴스 조회가 세 번 다 실패하면 실패 쪽으로 닫는다. 이 Mac이 15분 안에 확인한 기동(시작, 또는 같은 기동의 상태 확인)만 정지한다. 자동 정지는 마지막 상태 확인 뒤 20분이 지나야 끄므로, 그 기동은 아직 이 실행의 것이다. 그 밖에는 정지도 규칙 삭제도 하지 않는다(`INSTANCE_IDENTITY_UNVERIFIED`).
+  - 이 기동이 더는 실행 중이 아니면 기다리지 않고 끝낸다(`NODE_BOOT_ENDED`, 결과 위치는 `OUTPUT_LEFT_ON_NODE_VOLUME`). 이 확인은 상태 확인이 10번 실패할 때마다, Mac 시계가 5분 넘게 건너뛰었을 때(잠자기), 기한이 지났을 때 한다.
+  - 이 실행의 기동이 아직 `pending`이면(시작 직후에 실행이 끝난 경우) 실행 중이 될 때까지 기다린 뒤 정지한다. EC2는 `pending` 인스턴스의 정지를 거부한다(`IncorrectInstanceState`).
+  - 정지 대기(40×15초)는 인스턴스가 아직 `stopping`이면 두 번 더 한다. 16·17차 모두 정지에 약 8분 걸렸다.
+  - 정지를 확인하지 못하면 마지막 AWS 오류가 로그인 만료인지 본다. 만료면 `PROVIDER_LOGIN_EXPIRED`와 다시 로그인하는 명령을 남긴다.
+  - 마지막 상태 확인에서 자동 정지가 살아 있었으면 `NODE_SELF_STOP_PENDING`을 남긴다. 아니면 `NODE_SELF_STOP_NOT_CONFIRMED`를 남긴다. 다른 작업이 노드를 쓰면 자동 정지는 물러나거나 미루므로, 다시 로그인한 뒤 인스턴스 상태를 확인한다.
+- 결과 폴더 확인이 연결 문제(ssh 255)로 실패하면 "없음"과 구분해 `EXPORT_FETCH_FAILED unreachable` 등으로 남긴다.
+- SSH 규칙:
+  - 시작할 때 남은 규칙을 정리한다. 먼저 인스턴스가 정지돼 있고 다른 GPU 인스턴스가 없음을 확인한다.
+    - 대상은 이 스크립트 형식(`byul-<모드>-<12자리 hex>`) 설명이 붙은 22번 포트 규칙뿐이다. 설명이 다른 규칙은 건드리지 않는다.
+    - 이 Mac 주소의 규칙은 지웠다 다시 만들지 않고 이번 실행의 규칙으로 넘겨받는다(`STALE_SSH_RULE_ADOPTED`). EC2 조회는 바로 반영되지 않기 때문이다.
+    - 나머지는 지운다(`STALE_SSH_RULE_REMOVED`).
+  - 연결이 실패하면 주소가 같아도 이 주소의 규칙이 있는지 다시 보고, 없으면 다시 만든다(`SSH_RULE_RESTORED`). 아직 폴링 중인 이전 실행이 넘겨받은 규칙을 지울 수 있기 때문이다.
+- 새 기록 이름: `NODE_SELF_STOP_ARMED`, `NODE_SELF_STOP_NOT_ARMED`, `NODE_SELF_STOP_ENDED`, `NODE_SELF_STOP_PENDING`, `NODE_SELF_STOP_NOT_CONFIRMED`, `NODE_OS_REBOOTED`, `PROVIDER_LOGIN_EXPIRED`, `INSTANCE_STARTED_ELSEWHERE`, `INSTANCE_START_UNCONFIRMED`, `INSTANCE_RELAUNCHED_ELSEWHERE`, `INSTANCE_IDENTITY_UNVERIFIED`, `NODE_BOOT_ENDED`, `OUTPUT_LEFT_ON_NODE_VOLUME`, `STALE_SSH_RULE_ADOPTED`, `STALE_SSH_RULE_REMOVED`, `STALE_SSH_RULE_REMOVE_FAILED`, `SSH_RULE_RESTORED`. 노드의 `selfstop.log`: `ARMED`, `WORKLOAD_ENDED`, `DEFERRED`, `STOOD_DOWN`, `PROBE_FAILED`, `POWEROFF`, `STOPPED_BY_SIGNAL`.
+- 로그인이 만료됐을 때 운영자는 `aws login --profile <프로필>`로 다시 로그인한다. 다른 작업이 없으면 노드는 자동 정지가 끄고, 남은 규칙은 다음 실행이 정리한다. 노드를 바로 끄려면 두 가지를 확인한 뒤 정지한다: `instance-started.json`의 `LaunchTime`과 같은 기동인지, 노드에 다른 작업이 없는지.
 
 ### GPU 사전 기동 (2026-12-03, CI·GPU 확인 전)
 
@@ -133,6 +190,23 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - 결과는 `~/.byul/runs/preboot-<id>/preboot.tar.gz`로 받는다. 안에 판본별 `preboot-<판본>.json`과 전체 `preboot.json`(`PREBOOT_READY` 또는 `PREBOOT_FAILED`, 사유 코드)이 있다. 모든 보고에 `evidence: false`, `measurement: false`, `counts_as_run: false`가 붙는다.
 - 시간 상한이나 운영자가 SIGTERM을 보내면 `PREBOOT_INTERRUPTED`를 적고, 만든 namespace를 지운 뒤 `preboot.json`을 남긴다. 판본 단계에서 예외가 나면 사유 코드는 `PREBOOT_VERSION_BASELINE_FAILED`·`PREBOOT_VERSION_CANDIDATE_FAILED`다. 사유 없이 끝나지 않은 경우는 `PREBOOT_INCOMPLETE`다.
 - 시작 로그 앞부분 수집 오류(`startup_log_prefix_error`)는 기록만 하고 준비 판정에 넣지 않는다. 일괄도 그 오류로 멈추지 않는다.
+
+### MVP 밖 비교 쌍 실행 (`--pair`, 2026-12-06 결정, 2026-12-11 #329로 이식)
+
+MVP 표(0.30.0→0.31.0)가 아닌 카탈로그 판본 쌍으로 같은 일괄 실측을 돌린다(`DECISIONS.md` 2026-12-06). MVP 표는 공식 쌍으로 그대로다.
+
+```bash
+.github/scripts/gpu63/campaign_local_run.sh --config ~/.byul/aws-campaign-3h.env --estimate --pair 0.32.0,0.33.0
+.github/scripts/gpu63/campaign_local_run.sh --config ~/.byul/aws-campaign-3h.env --commit <40자 SHA> --confirm-estimate <추정 USD> --pair 0.32.0,0.33.0
+```
+
+- 판본 이미지는 그 커밋의 `vllm_release_profiles.json`에서 판본별 `images[0]`을 고른다. 고정 digest가 없으면 시작 전에 `CAMPAIGN_RELEASE_IMAGE_UNPINNED`로 멈춘다.
+- 노드에서는 `pair.sh`가 다음 순서로 돈다. 한도는 일괄보다 40분 길다(280분).
+  1. 노드에 없는 이미지만 당긴다. 당기기 전에 `/var/lib/containerd` 여유가 40GiB 이상인지 보고, 개당 20분 안에 끝나야 한다.
+  2. `campaign_update.py --pair`를 돌린다.
+  3. 자기가 당긴 이미지만 지운다.
+- `result.json`에 `pair`가 남는다(`mvp_pair: false`). 보고서는 같은 제품 경로(EVD→RES→RPT)로 만든다.
+- VE-NURI 정책은 2026-12-11 7번째 개정부터 0.32.0·0.33.0 이미지도 승인한다. 다른 판본 쌍을 돌리면 SUP-04가 "승인 안 된 이미지 실행"으로 FAIL일 수 있다.
 
 ## 새 계정 실측 노드 구축 (2026-12-02)
 

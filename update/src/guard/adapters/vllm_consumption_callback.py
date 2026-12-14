@@ -12,6 +12,7 @@ V1 runner 경로다(CPU, GPU에서는 `VLLM_USE_V2_MODEL_RUNNER=0`). V2 runner �
 from __future__ import annotations
 
 from . import vllm_cache_callback as cache
+from .vllm_observer_pin_rows import candidate_sources
 
 INPUT = 'vllm.v1.engine.input_processor'
 RUNNER = 'vllm.v1.worker.gpu_model_runner'
@@ -66,6 +67,11 @@ def _prompt(ids):
 
 class ConsumptionObserver(cache.CacheCallbackObserver):
     targets = TARGETS
+    # Exact reviewed rows of its own targets (`vllm_observer_pin_rows`): the 0.30.0 image rows and the
+    # release rows whose every target point is equal. `cache.SOURCES` adds rows only for the cache
+    # targets; without this the API/runner points kept the 0.31.0 pin alone and were refused on other
+    # images. Same expression as `ScopedConsumptionObserver`; both engine-callback sensor classes inherit it.
+    sources = candidate_sources(cache.SOURCES, TARGETS)
     schema = SCHEMA
     profile = 'source-bound-consumption-callback-candidate-v1'
 

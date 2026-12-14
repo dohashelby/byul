@@ -28,6 +28,12 @@ overlay admission (`sensor_overlay_target.admit`): the running Pod qualified and
 state-changing LIF-14 and REQ-06, every bound role namespace owned (`byul.lab/owned=true`).
 REQ-06 reads no sensor record, so its declaration needs no sensor part.
 
+OBS-05 under a policy that forbids usage reporting (2026-12-11 user decision, NOT_RUN 0) runs the
+OBS-04 local observation path on the stock target (`local_observation_only`): fixed reads of the
+engine's report files and one normal inference, no sink and no engine env change. This gate passes
+that entry only when the run's policy has `usage_allowed` false (the executor checks the same again);
+under an allowing policy the entry keeps this gate and its cause.
+
 The code stays `KUBERNETES_LAB_TARGET_REQUIRED`; a per-check cause code follows it after
 "; " (2026-12-03 user decision D6).
 """
@@ -76,26 +82,35 @@ SENSOR_OVERLAY_CHECKS = frozenset(STOCK_OVERLAY_PARTS)
 REGISTERED_PRODUCER_CHECKS = frozenset({("REQ-08", "input_validation"), ("REQ-09", "input_validation"),
                                         ("REQ-10", "sampling_validation"), ("REQ-19", "engine_sensor"),
                                         ("REQ-20", "engine_sensor")})
+# Checks whose local observation entry (`local_observation_only`) needs no lab target.
+LOCAL_USAGE_CHECKS = frozenset({("OBS-05", "boundary_egress")})
 
 
 def _normal_only(check_id, section):
-    """The reviewed normal-only entry of REQ-08·09·10·19·20 (`configuration._NORMAL_ONLY_CASES`) is not this path."""
+    """The reviewed normal-only entry of REQ-08·09·10·19·20 (`configuration._NORMAL_ONLY_CASES`) and OBS-05's
+    local observation entry are not this path."""
     from guard.configuration import KUBERNETES_BOUND_CHECK_OPTIONS
     option = KUBERNETES_BOUND_CHECK_OPTIONS.get(check_id)
     return option is not None and section.get(option) is True
 
 
-def lab_target_gap(check_id, executor, section):
+def lab_target_gap(check_id, executor, section, policy_values=None):
     """`LAB_TARGET_REQUIRED; <cause>` when the configured target is readable and not admitted.
 
     An absent or unreadable target is left to the executor's own configuration check.
     For the re-qualified producers the registration comes first: without a registry row
     of the current producer SHA-256 for the target's engine image the cause is
     `LAB_CAUSE_STOCK_PRODUCER_UNREGISTERED`, whatever the overlay declaration says.
+    OBS-05's local observation entry passes only while the run's policy forbids usage reporting
+    (`usage_allowed` exactly false): an allowing policy keeps the lab cause as NOT_RUN instead of
+    reaching the executor's local-scope refusal as an executor failure.
     """
     if (check_id, executor) not in LAB_TARGET_CHECKS or type(section) is not dict:
         return None
     if (check_id, executor) in REGISTERED_PRODUCER_CHECKS and _normal_only(check_id, section):
+        return None
+    if ((check_id, executor) in LOCAL_USAGE_CHECKS and _normal_only(check_id, section)
+            and type(policy_values) is dict and policy_values.get("usage_allowed") is False):
         return None
     path = section.get("target")
     if type(path) is not str or not path:

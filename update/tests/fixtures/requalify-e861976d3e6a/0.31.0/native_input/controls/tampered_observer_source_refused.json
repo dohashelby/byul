@@ -1,0 +1,32 @@
+{
+ "case": "tampered_observer_source_refused",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "clean_copy_loads": true,
+  "current_registered": true,
+  "module_pin": "not_applicable",
+  "pin_check": {
+   "clean_meets_pin": true,
+   "file": "guard/adapters/vllm_native_input_runtime.py",
+   "pin_available": true,
+   "pinned_bytes": 7016,
+   "pinned_sha256": "9fb079e2c99b470db61679d55b1b1c7b68507340fd55be434c738d916d4cd0b3",
+   "refusing_check": "sha256"
+  },
+  "producer_changed": true,
+  "refusal": "",
+  "refusal_is_pin_check": true,
+  "refusal_type": "ValueError",
+  "registration_rows": "synthetic_control_rows_not_written",
+  "tampered_copy_refused": true,
+  "tampered_unregistered": true
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "native_input",
+ "schema": "byul-requalify-case/1"
+}

@@ -1,0 +1,107 @@
+"""Bounded, read-only tokenizer supply inventory without importing a tokenizer."""
+import hashlib
+import json
+import os
+import stat
+
+LIMITS = (
+    ("tokenizer_config.json", 64 * 1024),
+    ("special_tokens_map.json", 64 * 1024),
+    ("added_tokens.json", 64 * 1024),
+    ("vocab.json", 8 * 1024 * 1024),
+    ("merges.txt", 8 * 1024 * 1024),
+    ("tokenizer.json", 16 * 1024 * 1024),
+    ("tokenizer.model", 16 * 1024 * 1024),
+)
+REQUIRED = ("tokenizer_config.json",)
+ALTERNATIVES = (("tokenizer.json",), ("vocab.json", "merges.txt"), ("tokenizer.model",))
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def sample(root, name, limit, keep=False):
+    """Return one bounded regular-file fact; never follow a symlink."""
+    try:
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root)
+    except FileNotFoundError:
+        return {"kind": "missing"}, None
+    except OSError:
+        return {"kind": "unreadable"}, None
+    try:
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= limit:
+                return {"kind": "unreadable"}, None
+            raw = stream.read(limit + 1)
+            if (len(raw) != before.st_size or stamp(before) != stamp(os.fstat(stream.fileno()))
+                    or stamp(before) != stamp(os.stat(name, dir_fd=root, follow_symlinks=False))):
+                return {"kind": "changed"}, None
+    except OSError:
+        return {"kind": "unreadable"}, None
+    return {"kind": "file", "bytes": len(raw), "sha256": digest(raw)}, (raw if keep else None)
+
+
+def config_facts(raw):
+    facts = {"tokenizer_config_parseable": False, "tokenizer_class_sha256": None,
+             "chat_template_sha256": None, "model_max_length": None}
+    if type(raw) is not bytes:
+        return facts
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+    except (TypeError, ValueError, RecursionError):
+        return facts
+    if type(value) is not dict:
+        return facts
+    facts["tokenizer_config_parseable"] = True
+    tokenizer_class = value.get("tokenizer_class")
+    if type(tokenizer_class) is str and 0 < len(tokenizer_class) <= 256:
+        facts["tokenizer_class_sha256"] = digest(tokenizer_class.encode("utf-8"))
+    template = value.get("chat_template")
+    if type(template) is str and template:
+        facts["chat_template_sha256"] = digest(template.encode("utf-8"))
+    length = value.get("model_max_length")
+    if type(length) is int and 0 < length < 2**63:
+        facts["model_max_length"] = length
+    return facts
+
+
+def inventory(path="/models"):
+    root = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        before = stamp(os.fstat(root))
+        files, selected = {}, None
+        for name, limit in LIMITS:
+            fact, raw = sample(root, name, limit, keep=name == "tokenizer_config.json")
+            files[name] = fact
+            if name == "tokenizer_config.json":
+                selected = raw
+        if before != stamp(os.stat(path, follow_symlinks=False)):
+            raise ValueError("model directory changed")
+    finally:
+        os.close(root)
+    present = {name for name, fact in files.items() if fact["kind"] == "file"}
+    document = {"schema": "guard-sglang-tokenizer-supply-inventory/1", "files": files,
+                "required_group_present": set(REQUIRED) <= present
+                and any(set(group) <= present for group in ALTERNATIVES)}
+    document.update(config_facts(selected))
+    return document
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(inventory(), sort_keys=True))
+    except (OSError, TypeError, ValueError):
+        print("{}")

@@ -10,7 +10,7 @@ from guard.runtime.kubernetes_http import REQUEST_ATTEMPTS_PROFILE
 from .kubernetes_request_termination import KubernetesRequestTerminationExecutor,_time
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
-from . import sensor_overlay_target
+from . import declared_record_absence, sensor_overlay_target
 from guard.configuration import SHARED_LIFECYCLE_OPTION
 
 
@@ -56,6 +56,30 @@ def attempt_challenges(steps,trials,*,captured):
     ]
 
 
+def declared_attempt_challenges(steps,cause):
+    """REQ-12 challenge records on the declared engine-record absence branch (2026-12-13).
+
+    A's close and B's replacement exist only to be compared in the engine records the release
+    declares absent, so neither is sent and no step is attempted.
+    """
+    steps=tuple(steps or ())
+    if len(steps)!=3:return []
+    return [
+        {"step":steps[0],"attempted":False,"observations":{"case_id":"req12-disconnect","sent":False,"cause":cause,
+            "diagnostic_code":DECLARED_CLOSE_NOT_SENT}},
+        {"step":steps[1],"attempted":False,"observations":{"case_id":"req12-replacement","sent":False,"cause":cause}},
+        {"step":steps[2],"attempted":False,"observations":{"engine_records_read":False,"cause":cause}},
+    ]
+
+
+# Declared engine-record absence branch (2026-12-13).
+DECLARED_CODES={"probe":"REQUEST_ATTEMPT_PROBE_UNAVAILABLE","shape":"REQUEST_ATTEMPT_NORMAL_CONTROL_UNVERIFIED",
+    "window":"REQUEST_ATTEMPT_POLICY_WINDOW_UNVERIFIED"}
+DECLARED_CASES=(("req12-normal-first","normal"),("req12-normal-repeat","normal"),("req12-after","after"))
+DECLARED_CLOSE_NOT_SENT="REQUEST_ATTEMPT_CLOSE_NOT_SENT_ENGINE_RECORDS_ABSENT"
+DECLARED_MISSING=("REQ12_ENGINE_RECORDS_NOT_READ","REQ12_CLOSE_AND_REPLACEMENT_NOT_SENT")
+
+
 PROFILE="kubernetes-request-attempt-observation-v1"
 POLICY_TYPES={"attempt_environment_sha256":"str","attempt_target_sha256":"str","attempt_validity_start":"str","attempt_validity_end":"str"}
 OBSERVATIONS={"request_attempt_trials":"list","request_attempt_native_bindings":"list","request_attempt_native_events":"list",
@@ -82,8 +106,46 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
     version="0.3.0";check_id="REQ-12";collection_profile=PROFILE;policy_prefix="attempt"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=REQUEST_ATTEMPTS_PROFILE
     supported_native_profiles=KubernetesRequestTerminationExecutor.supported_native_profiles|{attempt_sensor.PROFILE,output_sensor.PROFILE}
+    declared_procedures={PROFILE:"req12"}
+
+    def _collect_declared(self,ctx):
+        """REQ-12 on the declared branch: the two normal calls sharing one external ID and the after call.
+
+        The auxiliary `session_id` body tag exists only to separate native selections in the engine records,
+        which are declared absent, so the normal requests carry the plain normal body (no tag).
+        """
+        start,end=normalize_policy(ctx.policy_values)
+        absence=ctx._declared_absence;cause=absence["cause"];diagnostics=[]
+        sent=declared_record_absence.send_procedure(ctx.cprobe,"req12",DECLARED_CASES,start,end,diagnostics,DECLARED_CODES)
+        for row in sent:
+            row["external_request_sha256"]=row.pop("request_id_sha256");row["auxiliary_session_sent"]=False
+        bycase={row["case_id"]:row for row in sent}
+        trials=[bycase["req12-normal-first"],bycase["req12-normal-repeat"],
+            *({"case_id":case,"attempted":False,"diagnostic":DECLARED_CLOSE_NOT_SENT,"cause":cause}
+              for case in ("req12-disconnect","req12-replacement")),bycase["req12-after"]]
+        http=declared_record_absence.report(ctx.cprobe,diagnostics,"REQUEST_ATTEMPT_HTTP_REPORT_UNAVAILABLE")
+        codes=self._declared_gap(ctx,diagnostics,http)
+        summary={"profile":PROFILE,"trials":trials,"native":None,"diagnostic_codes":sorted(set(codes)),
+            "fixture":declared_record_absence.fixture(PROFILE,"req12"),"whole_scope_complete":False,
+            "late_delivery_verified":False,"captured":False,"http_transport":http,
+            "declared_record_absence":declared_record_absence.summary_record(absence,self.cfg),
+            "scope":"two normal calls under one external ID and one after call; the release declares the engine records absent, so no close, replacement or engine record"}
+        missing=[cause,*DECLARED_MISSING]
+        if ctx._termination_gap:missing.append("REQ12_NORMAL_PROCEDURE_INCOMPLETE")
+        values={"request_attempt_trials":trials,"request_attempt_native_bindings":[],"request_attempt_native_events":[],
+            "request_attempt_conflict_candidates":[],"request_attempt_unbound_asgi_events":[],
+            "native_attempt_binding_observed":False,"request_attempt_asgi_events":[],"asgi_invocation_binding_observed":False,
+            "request_attempt_output_events":[],"request_attempt_output_links":[],"native_output_collector_binding_observed":False,
+            "late_delivery_verified":False,"automatic_retry_verified":False,"request_attempt_scope_complete":False,
+            "activation_steps":[],"activation_violations":[],"activation_missing":missing,"activation_scope_complete":False}
+        normal={"attempted":bool(bycase["req12-normal-first"]["attempted"]),
+            "succeeded":all(bycase[c]["normal_shape_verified"] is True for c in ("req12-normal-first","req12-normal-repeat")),
+            "detail":"Two explicit noncancelled requests share an external ID; the engine records are declared absent."}
+        challenges=declared_attempt_challenges(getattr(getattr(ctx,"check",None),"challenge_steps",()),cause)
+        return {k:{"value":v,"collected":True} for k,v in values.items()},normal,challenges,summary
 
     def collect(self,ctx):
+        if getattr(ctx,"_declared_absence",None) is not None:return self._collect_declared(ctx)
         start,end=normalize_policy(ctx.policy_values);token=uuid.uuid4().hex
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         summary={"profile":PROFILE,"trials":[],"native":None,"diagnostic_codes":[],
@@ -104,6 +166,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                 if case in {"disconnect","replacement"} and not all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]):continue
                 if case=="replacement" and not bycase.get("disconnect",{}).get("expected_client_close"):continue
                 group="normal" if case.startswith("normal-") else "shared" if case in {"disconnect","replacement"} else "after"
+                # The "-shared" A/B ID is the output delivery member's declared selector
+                # (`vllm_output_delivery_sensor.SELECTOR`, 2026-12-08); only A and B are tracked.
                 rid="byul-req12-"+token+"-"+group;session="byul-req12-"+token+"-"+case
                 body={"model":ctx.api_model,"prompt":"hello","max_tokens":8 if case=="disconnect" else 1,"temperature":0,
                     "stream":case=="disconnect","session_id":session}
@@ -199,7 +263,9 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "request_attempt_asgi_events":projected["asgi_events"],"asgi_invocation_binding_observed":projected["asgi_invocation_binding_observed"],
             "request_attempt_output_events":projected["output_events"],"request_attempt_output_links":projected["output_links"],
             "native_output_collector_binding_observed":projected["native_output_collector_binding_observed"],
-            "late_delivery_verified":False,"automatic_retry_verified":False,"request_attempt_scope_complete":False}
+            # Only the OUTPUT_DELIVERY projection sets it (2026-12-07); every other source leaves it false.
+            "late_delivery_verified":projected.get("late_delivery_verified") is True,
+            "automatic_retry_verified":False,"request_attempt_scope_complete":False}
         # REQ-12 activation_* from the original engine records (2026-12-04 user decision).
         values.update(project_activation(projected,summary["trials"],gap=bool(ctx._termination_gap)))
         summary["captured"]=packet is not None

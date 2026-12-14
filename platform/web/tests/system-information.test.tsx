@@ -12,7 +12,7 @@ const STATUS = Object.values(import.meta.glob("../../../contracts/examples/runti
 
 function Ready() { return useMeta().data ? <span>설정 확인 완료</span> : null; }
 
-function renderState(connection: string, example = false) {
+function renderState(connection: string, example = false, path = "/runtime/overview") {
   const status = structuredClone(STATUS);
   status.collectors = [];
   mockApi({
@@ -20,7 +20,7 @@ function renderState(connection: string, example = false) {
       sources: [{ name: "runtime", mode: example ? "example" : "live" }, { name: "store", mode: example ? "example" : "file" }] },
     "/api/runtime/status": { item: status, source: SOURCE, invalid: null },
   });
-  renderAt("/runtime/overview", "/runtime/overview", <><Layout /><Ready /></>);
+  renderAt(path, path, <><Layout /><Ready /></>);
 }
 
 describe("기본 화면의 정보 우선순위", () => {
@@ -35,8 +35,8 @@ describe("기본 화면의 정보 우선순위", () => {
     expect(screen.getByRole("link", { name: "시스템 정보" }).getAttribute("href")).toBe("/runtime/settings#system-info");
   });
 
-  it("예시 안내는 한 번만 표시하고 검증에서 제외됨을 명확히 알린다", async () => {
-    renderState("example", true);
+  it("요청 화면의 예시 안내는 한 번만 표시하고 자료 출처로 연결한다", async () => {
+    renderState("example", true, "/runtime/requests");
     await screen.findByText("설정 확인 완료");
     expect(screen.getAllByText("예시 화면")).toHaveLength(1);
     const banner = screen.getByText("예시 화면").closest('[role="status"]')! as HTMLElement;

@@ -76,21 +76,44 @@ def cases(preset, *, media_text_after=None):
     raise ValueError('RUN_INPUTS_CASE_PRESET_UNKNOWN')
 
 
+def _render_engine(render):
+    """The engine of a render record: a release-row render of another engine names it; every other record is vLLM."""
+    return render.get('engine', 'vllm')
+
+
+def _release_row(engine, version):
+    """The release row of `version` from the engine's own provider (`get_provider(engine).release_profile`)."""
+    from guard.adapters.engine_provider import get_provider
+
+    lookup = getattr(get_provider(engine), 'release_profile', None)
+    return lookup(version) if callable(lookup) else None
+
+
 def _external_platform(render, launch, platform):
     from guard.adapters.engine_provider import VllmProvider
 
     if (type(platform) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,127}', platform)
             or platform != platform.strip()):
         raise ValueError('RUN_INPUTS_EXTERNAL_PLATFORM_INVALID')
-    release = VllmProvider().release_profile(render.get('engine_version'))
+    engine = _render_engine(render)
+    if engine == 'vllm':
+        release = VllmProvider().release_profile(render.get('engine_version'))
+        # vLLM: only the reviewed V1 engine selection is an external comparison ENV.
+        reviewed, code = 'V1', 'RUN_INPUTS_EXTERNAL_ENV_REVIEWED_V1_REQUIRED'
+    else:
+        # Another engine: the engine selection its exact release row names (e.g. SGLang `sglang-srt`).
+        release = _release_row(engine, render.get('engine_version'))
+        reviewed = ((release or {}).get('launch') or {}).get('engine')
+        code = 'RUN_INPUTS_EXTERNAL_ENV_REVIEWED_RELEASE_REQUIRED'
     hashes = render.get('outputs_sha256')
     engine_hash = hashes.get('engine.yaml') if type(hashes) is dict else None
     if (render.get('schema') != 'byul-gpu-a-aws-render/2' or type(launch) is not dict
-            or launch.get('engine') != 'V1' or release is None or render.get('engine_image') not in release['images']
+            or type(reviewed) is not str or launch.get('engine') != reviewed
+            or release is None or render.get('engine_image') not in release['images']
             or release['launch']['engine'] != launch['engine'] or launch.get('env') != release['launch']['env']
             or type(engine_hash) is not str or not re.fullmatch(r'[0-9a-f]{64}', engine_hash)
             or type(render.get('run_id')) is not str or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,62}', render['run_id'])):
-        raise ValueError('RUN_INPUTS_EXTERNAL_ENV_REVIEWED_V1_REQUIRED')
+        raise ValueError(code)
     return f'{platform}, external Kubernetes'
 
 
@@ -144,9 +167,17 @@ def environment(render, *, model_id=None, inventory=None, gpu_model, driver, obs
     elif any(value is not None for value in (engine_pod, namespace, observed_gpu_count)):
         raise ValueError('RUN_INPUTS_NORMAL_TP2_RENDER_REQUIRED')
     origin = DataOrigin(data_origin)
+    engine = _render_engine(render)
+    if engine == 'vllm':
+        adapter = {'name': 'vllm', 'version': VllmAdapter().version}
+    else:
+        # A release-row render (2026-12-13, SGLang): the engine's own provider adapter, never the vLLM one.
+        from guard.adapters.engine_provider import get_provider
+        found = get_provider(engine).adapter()
+        adapter = {'name': found.name, 'version': found.version}
     env = Environment(id=new_id('ENV'), data_origin=origin,
-        engine={'name': 'vllm', 'version': version, 'image_digest': render['engine_image']},
-        adapter={'name': 'vllm', 'version': VllmAdapter().version},
+        engine={'name': engine, 'version': version, 'image_digest': render['engine_image']},
+        adapter=adapter,
         runtime=runtime,
         model={'id': model_id, 'revision': render['model_revision'], 'inventory_sha256': inventory},
         facts={'prefix_cache': {'value': launch['prefix_cache'], 'origin': origin, 'source': 'render.json#launch.prefix_cache'}}).seal()
@@ -243,6 +274,8 @@ def target(env, render, namespace, engine_pod, probe_pod, *, context, api_model=
         raise ValueError('RUN_INPUTS_PROBE_IMAGE_MISMATCH')
     if env.engine.version != render.get('engine_version', '0.31.0'):
         raise ValueError('RUN_INPUTS_ENGINE_VERSION_MISMATCH')
+    if 'engine' in render and env.engine.name != render['engine']:
+        raise ValueError('RUN_INPUTS_ENGINE_NAME_MISMATCH')
     if 'normal_tp2' in render:
         from tools.gpu_a_aws_lab import NORMAL_TP2_V1_EAGER_GENERATION
 
@@ -286,7 +319,8 @@ def target(env, render, namespace, engine_pod, probe_pod, *, context, api_model=
                 for item in spec.get('env', [])):
             raise ValueError('RUN_INPUTS_CODE_MARKER_ROOT_MISMATCH')
     value = {'schema': TARGET_SCHEMA, 'lab': bool(render['lab_namespace_owner_label_required']),
-        'topology': 'kubernetes-owned-direct', 'engine_kind': 'vllm', 'origins': {'trusted': {'network': 'kubernetes-probe'}},
+        'topology': 'kubernetes-owned-direct', 'engine_kind': _render_engine(render),
+        'origins': {'trusted': {'network': 'kubernetes-probe'}},
         'engine': {'trusted_url': f"http://{engine['pod_ip']}:8000", 'image_digest': env.engine.image_digest},
         'kubernetes': {'context': context, 'run_id': run_id, 'engine': engine, 'probe': probe},
         'environment_ref': env.ref().model_dump(mode='json'),
@@ -315,8 +349,16 @@ def target(env, render, namespace, engine_pod, probe_pod, *, context, api_model=
             raise ValueError('RUN_INPUTS_CHAT_TEMPLATE_MISMATCH')
         value['engine']['command'] = list(container['command'])
         value['observed_version'] = env.engine.version
+        # A release-row render spells the engine window option as its row does (SGLang `--context-length`).
+        window = '--max-model-len'
+        if 'engine' in render:
+            names = ((_release_row(render['engine'], render.get('engine_version')) or {}).get('launch') or {}).get(
+                'argument_names') or {}
+            window = names.get('max_model_len')
+            if type(window) is not str or window not in container['args']:
+                raise ValueError('RUN_INPUTS_RENDERED_LAUNCH_MISMATCH')
         value['comparison_config'] = {'launch': {'argv': list(container['args']), 'chat_template': identity,
-            'max_model_len': int(container['args'][container['args'].index('--max-model-len') + 1])}}
+            'max_model_len': int(container['args'][container['args'].index(window) + 1])}}
     if 'normal_tp2' in render:
         value['engine']['command'] = list(render['launch']['command'])
         value.setdefault('comparison_config', {}).setdefault('launch', {}).update(

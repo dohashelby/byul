@@ -15,9 +15,13 @@ def source():
 
 def capture(transport,prepared_path):
     from guard.collectors.worker_security import load_prepared,validate_packet,qualification
+    from guard.models import DataOrigin,ORIGIN_STRENGTH
+    # Overlay sensor evidence (decision D2): DECLARED at most even on a real stock target
+    # (`process_observation_origin` is MEASURED there); a lab or injected transport stays EXAMPLE.
+    origin=min(DataOrigin(transport.process_observation_origin),DataOrigin.DECLARED,key=lambda v:ORIGIN_STRENGTH[v])
     result={'profile':'kubernetes-owned-worker-security-v1','available':False,'records':[],
         'whole_selected_tp_roster_verified':False,'qualified_registered':False,
-        'target_sha256':transport.target_sha256,'data_origin':transport.process_observation_origin,
+        'target_sha256':transport.target_sha256,'data_origin':origin.value,
         'started_at':utcnow().isoformat(),'finished_at':None,'diagnostic_codes':[]}
     try:
         prepared,cfg=load_prepared(prepared_path)

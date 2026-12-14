@@ -14,6 +14,7 @@ from guard.adapters import vllm_initialization_sensor as init_member
 from guard.adapters import vllm_lifecycle_profiles as profiles
 from guard.adapters import vllm_lifecycle_release_sensor as release
 from guard.adapters import vllm_lifecycle_sensor as base8
+from guard.adapters import vllm_output_delivery_sensor as delivery_member
 from guard.adapters import vllm_profiler_sensor as profiler_member
 from guard.adapters import vllm_release_observation_sensor as release_observation
 from guard.adapters import vllm_termination_sensor as termination_member
@@ -24,7 +25,7 @@ PROFILE = campaign.CAMPAIGN_031_PROFILE
 BOTH = (campaign.CAMPAIGN_030_PROFILE, campaign.CAMPAIGN_031_PROFILE)
 SHIPPED = {'guard_lifecycle_base.py': base8, 'guard_lifecycle_release.py': release,
            'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
-           'guard_lifecycle_termination.py': termination_member}
+           'guard_lifecycle_termination.py': termination_member, 'guard_lifecycle_output.py': delivery_member}
 
 
 @pytest.mark.parametrize('profile', BOTH)
@@ -57,7 +58,8 @@ def test_source_rows_per_version():
         **base8.SOURCE_SHA, **init_member.SOURCE_ADDITIONS, **profiler_member.SOURCE_ADDITIONS,
         **termination_member.SOURCE_ADDITIONS}
     assert profiles.source_hashes(campaign.CAMPAIGN_030_PROFILE) == {
-        **profiles.source_hashes(init_release.PROFILE), **release_observation.PROFILER_ROWS}
+        **profiles.source_hashes(init_release.PROFILE), **campaign.RELEASE030_LIFECYCLE_ROWS, **campaign.RELEASE030_LOADER_ROWS,
+        **release_observation.PROFILER_ROWS}
     assert profiles.public_commit(campaign.CAMPAIGN_030_PROFILE) == release.COMMIT
 
 
@@ -72,7 +74,9 @@ def test_members_stack_on_one_private_base(tmp_path, monkeypatch, profile):
     assert base.__file__ == str(root) + '/guard_lifecycle_sensor.py'
     assert base.SOURCE_SHA == profiles.source_hashes(profile)
     observations = {cls.__name__ for cls in inspect.getmro(base.Observer)}
-    assert {'InitializationObservation', 'ProfilerObservation'} <= observations
+    assert {'InitializationObservation', 'ProfilerObservation', 'DeliveryObservation'} <= observations
+    # REQ-12 output delivery points (2026-12-07) over the base add_request point, both variants.
+    assert base.POINTS[delivery_member.MODULE]['RequestOutputCollector'] == ('put', 'get', 'get_nowait')
     # Only 0.31.0 carries the termination body observation; both write checkpoints.
     assert ('TerminationObservation' in observations) is (profile == campaign.CAMPAIGN_031_PROFILE)
     assert 'CheckpointWriterMixin' in {cls.__name__ for cls in inspect.getmro(base.Writer)}

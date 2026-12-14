@@ -377,3 +377,44 @@ def test_req19_and_req20_normal_entries_share_the_engine_sensor_campaign():
     req20_only["check_config"].pop("REQ-19")
     with pytest.raises(ValueError, match=f"^{NORMAL_GRAPH_CAPTURE_SCOPE_ERROR}$"):
         scopes(req20_only)
+
+
+def test_obs05_local_observation_entry_joins_obs04_on_the_egress_campaign():
+    """2026-12-11 (NOT_RUN 0): OBS-05 runs OBS-04's local observation entry on the main target, both versions."""
+    from guard.configuration import CILIUM_EGRESS_STATUS_SCOPE_ERROR, bounded_metadata_scopes, for_side
+    from tests.builders import environment
+    envs = [environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})] * 2
+    targets = {side: Path(f"/owned/{side}-target.json") for side in ("baseline", "candidate")}
+    checks = ["OBS-04", "OBS-05", "PLT-07"]
+    config = campaign.build(PACK, envs, checks, targets)
+    assert config["executors"]["boundary_egress"] == "kubernetes"
+    # One common entry: the same reviewed mode reaches both sides; no sink or engine setting is added.
+    assert config["check_config"]["OBS-05"] == config["check_config"]["OBS-04"] == {"local_observation_only": True}
+    for side in ("baseline", "candidate"):
+        assert "check_config" not in config["sides"][side]
+        assert config["sides"][side]["boundary_egress"] == {"target": str(targets[side])}
+
+    def scopes(value):
+        return bounded_metadata_scopes([for_side(value, side) for side in ("baseline", "candidate")],
+                                       PACK, frozenset(checks))
+
+    for scoped in scopes(config):
+        assert {"OBS-04", "OBS-05", "PLT-07"} <= set(scoped)
+        assert scoped["OBS-05"][0]["local_observation_only"] is True
+    missing = deepcopy(config)
+    missing["check_config"].pop("OBS-05")
+    in_base = deepcopy(config)
+    for side in ("baseline", "candidate"):
+        in_base["sides"][side]["boundary_egress"]["local_observation_only"] = True
+    other_target = deepcopy(config)
+    other_target["check_config"]["OBS-05"]["target"] = "/owned/other-target.json"
+    sink = deepcopy(config)
+    sink["check_config"]["OBS-05"]["sink_target"] = "/owned/sink-target.json"
+    bound = deepcopy(config)
+    for side in ("baseline", "candidate"):
+        bound["sides"][side]["run_binding"] = {"OBS-05": {"record_session": SESSION}}
+    one_side = deepcopy(config)
+    one_side["sides"]["candidate"]["check_config"] = {"OBS-05": {"local_observation_only": False}}
+    for invalid in (missing, in_base, other_target, sink, bound, one_side):
+        with pytest.raises(ValueError, match=f"^{CILIUM_EGRESS_STATUS_SCOPE_ERROR}$"):
+            scopes(invalid)

@@ -1,0 +1,10 @@
+{
+  "in_place_slot": {"file": "engine_audit.api.pid100.slots", "offset": 8192, "replacement": {"seq": 67}},
+  "rotation": {
+    "file": "audit.jsonl",
+    "initial": [1],
+    "writes_after_initial_pull": [[2], [3], [4]],
+    "missing_suffix": ".2",
+    "visible_after_gap": [1, 3, 4]
+  }
+}

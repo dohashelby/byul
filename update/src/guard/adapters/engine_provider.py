@@ -14,6 +14,8 @@ from guard.runtime import generation_readiness
 ENGINE_PORT = CONTAINER_PORT
 CACHE_ENV = {'VLLM_CACHE_ROOT': '/guard-cache/vllm', 'TORCHINDUCTOR_CACHE_DIR': '/guard-cache/torchinductor'}
 NATIVE_LOG_REPLAY_BASELINE_IMAGE = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+# Reviewed meanings of a release row's `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`).
+TOKENIZE_WINDOW_MEANINGS = frozenset({'served_context_window', 'tokenizer_model_max_length'})
 
 
 class EngineProvider:
@@ -49,6 +51,42 @@ class EngineProvider:
 
     def executor_gap(self, version, executor):
         return None
+
+    def engine_record_absence(self, version, executor):
+        """Declared absence of engine-internal records for an admitted stock executor, or None.
+
+        None means the executor keeps its own observation path (every vLLM release). A dict
+        (`cause`, `checks`, `next`) means this release runs the executor's HTTP and Kubernetes
+        procedure only; the engine-record steps stay not attempted with that cause.
+        """
+        return None
+
+    def stock_overlay_free(self, version, executor):
+        """True when this release runs `executor` on a stock target that carries no guard overlay.
+
+        Release data, not a target shape: a release whose stock campaign attaches no guard
+        sensor (SGLang rows with a `stock_campaign` admission, 2026-12-13). False by default and
+        for every vLLM release, whose stock targets always declare their overlay.
+        """
+        return False
+
+    def serving_readiness_path(self, version):
+        """HTTP path of the release's declared Kubernetes readiness probe, or None when undeclared.
+
+        OBS-02's normal entry compares the owned Pod's readinessProbe with this engine data
+        instead of a fixed path (2026-12-13); None leaves the probe unverified.
+        """
+        return None
+
+    def tokenize_reports_served_window(self, version):
+        """True when the release's `/tokenize` `max_model_len` is the served context window.
+
+        vLLM reports its `--max-model-len` there, so a normal-input entry requires it to equal the
+        launch window. A release whose data declares another meaning (SGLang: the tokenizer's own
+        `model_max_length`, 2026-12-14) answers False; the entry then bounds its prompts by the launch
+        window only and accepts any positive integer in that field.
+        """
+        return True
 
     def sandbox_arguments(self, options):
         return {'engine_options': options}
@@ -170,6 +208,11 @@ class VllmProvider(EngineProvider):
     def reviewed_contract_row(self, name, *args):
         # Rows derived from installed bytes by a line derivation tool with a recorded review
         # (for example REQ-11 0.30.0); the adapter's own pinned contracts are consulted first.
+        if name == "native_log_contract":
+            # OBS-09 rows reviewed from installed bytes (for example 0.30.0, review record
+            # assets/vllm_obs09_030_native_log_review.json).
+            from .vllm_native_log_rows import reviewed_contract as native_log_row
+            return native_log_row(name, *args)
         from .vllm_consumer_contract_rows import reviewed_contract
         return reviewed_contract(name, *args)
 
@@ -197,7 +240,25 @@ class VllmProvider(EngineProvider):
         if name == "usage_report_source":
             from .vllm_release_profiles import usage_report_profile
             return usage_report_profile(*args)
+        if name == "local_usage_profile":
+            # OBS-04·OBS-05 local observation: the reviewed opt-out names and report paths of every
+            # vLLM release (moved from executors/kubernetes_usage_report.py, 2026-12-13; same values).
+            from .vllm_usage_local import profile
+            return profile()
+        if name == "stored_responses_contract":
+            # REQ-06 Responses request body, projection and reviewed source pins (every vLLM release
+            # keeps the reviewed 0.31 shapes, as before 2026-12-13).
+            from .vllm_stored_responses import REVIEWED_SOURCES, creation_body, response_projection
+            return {"creation_body": creation_body, "response_projection": response_projection,
+                    "sources": dict(REVIEWED_SOURCES)}
+        if name == "stored_responses_source_sets":
+            from .vllm_stored_responses import REVIEWED_SOURCES
+            return [dict(REVIEWED_SOURCES)]
         return super().evidence_contract(name, *args)
+
+    def serving_readiness_path(self, version):
+        # Every reviewed vLLM release serves its Kubernetes readiness probe on GET /health.
+        return '/health'
 
     def sandbox_arguments(self, options):
         # Published callers/fixtures retain their legacy keyword contract.
@@ -376,9 +437,82 @@ class VllmProvider(EngineProvider):
         return conditions
 
 
+class SglangProvider(EngineProvider):
+    """SGLang release data and stock-campaign admission (2026-12-13, one-boot campaign on SGLang).
+
+    Admission is the reviewed executor list of the exact release row
+    (`assets/sglang_release_profiles.json` `stock_campaign`), not a feature claim: an admitted
+    executor runs its HTTP and Kubernetes procedure, and `engine_record_absence` tells it which
+    engine-internal records this release does not provide. The installable extension
+    (`guard.engine_providers` entry point) may replace this provider with a subclass.
+    """
+
+    def __init__(self, name='sglang', adapter_factory=SGLangAdapter):
+        super().__init__(name, adapter_factory)
+
+    def release_profile(self, version):
+        from .sglang_release_profiles import release_profile
+        return release_profile(version)
+
+    def allows_legacy_native(self, version, *, executor=None):
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        return admission is not None and executor in admission['executors']
+
+    def engine_record_absence(self, version, executor):
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        if admission is None or executor not in admission['executors']:
+            return None
+        row = admission['engine_records'].get(executor)
+        return dict(row) if row is not None else None
+
+    def template_profile(self):
+        # The shipped engine-neutral guard text-chat template (`SGLangAdapter.supports_template_profile`);
+        # SGLang selects it with `--chat-template <path>`. Not a launch or a runtime receipt.
+        from .vllm import CHAT_TEMPLATE_SHA256, CHAT_TEMPLATE_CONTAINER_PATH
+        return {'sha256': CHAT_TEMPLATE_SHA256, 'container_path': CHAT_TEMPLATE_CONTAINER_PATH}
+
+    def stock_overlay_free(self, version, executor):
+        # The row's stock-campaign admission boots the stock launch only, with no guard sensor or
+        # overlay (`stock_campaign.basis`); the front step publishes no overlay key for it.
+        from .sglang_release_profiles import stock_campaign
+        admission = stock_campaign(version)
+        return admission is not None and executor in admission['executors']
+
+    def serving_readiness_path(self, version):
+        # The release row's readiness probe (`/ready`); `/health` generates a token when idle.
+        path = ((self.release_profile(version) or {}).get('launch') or {}).get('readiness_path')
+        return path if type(path) is str and path.startswith('/') else None
+
+    def tokenize_reports_served_window(self, version):
+        # The row's reviewed meaning of the `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`):
+        # SGLang reports the tokenizer's `model_max_length`, not `--context-length` (2026-12-14). A row
+        # without it keeps the served-window comparison; an unknown meaning is refused.
+        meaning = ((self.release_profile(version) or {}).get('http') or {}).get('tokenize_max_model_len')
+        if meaning is None:
+            return True
+        if meaning not in TOKENIZE_WINDOW_MEANINGS:
+            raise ValueError('RELEASE_PROFILE_TOKENIZE_WINDOW_INVALID')
+        return meaning == 'served_context_window'
+
+    def evidence_contract(self, name, *args):
+        if name == "stored_responses_contract":
+            # REQ-06 (2026-12-13): the reviewed SGLang Responses shapes and per-release source pins,
+            # kept in core because the extension is not installed on the campaign node.
+            from .sglang_stored_responses import contract
+            return contract(*args)
+        if name == "stored_responses_source_sets":
+            from .sglang_stored_responses import source_sets
+            return source_sets()
+        # No reviewed local usage-report profile (`usage_report_source: null`): the default lookup
+        # answers None for `local_usage_profile` and `usage_report_source`.
+        return super().evidence_contract(name, *args)
+
+
 PROVIDERS = {
     'vllm': VllmProvider(),
-    'sglang': EngineProvider('sglang', SGLangAdapter),
+    'sglang': SglangProvider(),
     'tensorrt-llm': EngineProvider('tensorrt-llm', TensorRTAdapter),
 }
 _PLUGINS_LOADED = False
@@ -404,7 +538,11 @@ def get_provider(name):
 
 def register_provider(provider, *, replace_unmanaged=False):
     existing = PROVIDERS.get(provider.name) if isinstance(provider, EngineProvider) else None
-    replaceable = replace_unmanaged and type(existing) is EngineProvider and not existing.executor_factories and not existing.managed_available
+    # An installed extension replaces the built-in unmanaged provider of its engine: the plain base
+    # provider, or a built-in data provider (SglangProvider) the extension's provider subclasses.
+    base = existing is not None and (type(existing) is EngineProvider or (
+        type(existing) in (SglangProvider,) and type(provider) is not type(existing) and isinstance(provider, type(existing))))
+    replaceable = replace_unmanaged and base and not existing.executor_factories and not existing.managed_available
     if not isinstance(provider, EngineProvider) or existing is not None and not replaceable:
         raise ValueError('ENGINE_PROVIDER_DUPLICATE_OR_INVALID')
     PROVIDERS[provider.name] = provider

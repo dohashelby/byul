@@ -48,6 +48,7 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, GATEWAY_RECORD_SNA
                                  NORMAL_COMPILE_CACHE_OPTION, NORMAL_FILE_READS_OPTION, NORMAL_REQUEST_LATENCY_OPTION,
                                  NORMAL_GRAPH_CAPTURE_OPTION,
                                  NORMAL_KERNEL_SHAPE_OPTION,
+                                 NORMAL_PREFIX_TIMING_OPTION, NORMAL_STANDALONE_LIMITS_OPTION,
                                  NORMAL_SAFETENSORS_READER_OPTION,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_STARTUP_LOAD_OPTION,
                                  NORMAL_STREAM_OPTION, RETRY_NONOCCURRENCE_OPTION, RETRY_RECORD_SNAPSHOT_OPTION,
@@ -68,6 +69,9 @@ _TARGET_ONLY_NORMAL_MODES = {
     'LIF-03': ('stream_buffer', NORMAL_REQUEST_LATENCY_OPTION, 'buffer_target_sha256'),
     'OBS-02': ('observation_state', NORMAL_SERVING_READINESS_OPTION, 'observation_state_target_sha256'),
     'PLT-07': ('boundary_egress', CILIUM_EGRESS_STATUS_OPTION, 'egress_target_sha256'),
+    # REQ-17·18 declared engine-record absence entries (2026-12-13): no callback prepared or manifest file.
+    'REQ-17': ('engine_sensor', NORMAL_PREFIX_TIMING_OPTION, 'sensor_target_sha256'),
+    'REQ-18': ('engine_sensor', NORMAL_STANDALONE_LIMITS_OPTION, 'sensor_target_sha256'),
     'REQ-19': ('engine_sensor', NORMAL_KERNEL_SHAPE_OPTION, 'sensor_target_sha256'),
     'REQ-20': ('engine_sensor', NORMAL_GRAPH_CAPTURE_OPTION, 'sensor_target_sha256'),
     'SUP-07': ('supply_boot', NORMAL_COMPILE_CACHE_OPTION, 'supply_target_sha256'),
@@ -496,7 +500,7 @@ def _issuer_event(check_id, path):
     return digest, {f'{_EVENT_PREFIX[check_id]}_{k}': v for k, v in event.items()}
 
 
-def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None):
+def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_until=None, *, env=None):
     """Return (file hashes, values, validity) for the stage-3 keys of this check."""
     cid, files, values, validity = check.id, {}, {}, None
     for entry, key in PRODUCERS_3.get(cid, {}).items():
@@ -513,8 +517,11 @@ def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_unt
             raise RunBindingUnavailable('RUN_BINDING_CONFIG_INVALID')
         values.update({f'observation_{role}_actor_sha256': _hex(digest) for role, digest in actors.items()})
     elif cid == 'REQ-06':
-        from guard.executors.stored_response_contract import REVIEWED_SOURCES
-        values.update({f'stored_{name}_source_sha256': REVIEWED_SOURCES[name] for name in _STORED_SOURCES})
+        # The release's reviewed Responses source pins (provider contract, 2026-12-13); a release
+        # without its own contract keeps the original reviewed adapter pins.
+        from guard.executors.stored_response_contract import REVIEWED_SOURCES, reviewed_sources
+        sources = reviewed_sources(env) if env is not None else dict(REVIEWED_SOURCES)
+        values.update({f'stored_{name}_source_sha256': sources[name] for name in _STORED_SOURCES})
     elif cid in _EVENT_FIELDS:
         files['issuer_event_sha256'], event = _issuer_event(cid, run_cfg['issuer_event'])
         values.update(event)
@@ -525,10 +532,16 @@ def _stage_3(check, executor_cfg, run_cfg, issued_at, valid_from=None, valid_unt
     return files, values, validity
 
 
-def initialization_recipe_digests(executor_cfg, run_cfg):
-    """Commit bounded raw input bytes separately from the published JSON digests."""
+def initialization_recipe_digests(executor_cfg, run_cfg, *, prepared=True):
+    """Commit bounded raw input bytes separately from the published JSON digests.
+
+    `prepared=False`: the side's release declares the engine records absent and the side names no
+    prepared input (`declared_record_absence`, 2026-12-13); only the scenario is committed.
+    """
     from guard.adapters.vllm_file_read_sensor import dependency
 
+    if not prepared:
+        return {'scenario': sha256_hex(dependency(run_cfg['scenario'], None))}
     return {'prepared': sha256_hex(dependency(executor_cfg['prepared'], None)),
             'scenario': sha256_hex(dependency(run_cfg['scenario'], None))}
 
@@ -680,10 +693,18 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
     values, files, extra = {}, {}, {}
     start = end = basis = None
     validity = None
+    # Declared engine-record absence (2026-12-13): the side names no prepared input, so the prepared
+    # hash is neither computed nor given to the executor (its declared branch validates the rest).
+    from .declared_record_absence import PREPARED_POLICY_KEYS, declared_branch
+    try:
+        omitted = (PREPARED_POLICY_KEYS.get(check.id)
+                   if declared_branch(env, getattr(check, 'executor', None), check.id, executor_cfg) is not None else None)
+    except ValueError as exc:
+        raise RunBindingUnavailable('RUN_BINDING_' + str(exc)) from None
     try:
         expected_prepared = expected_scenario = None
         if expected_initialization_digests is not None:
-            expected_prepared = expected_initialization_digests['prepared']
+            expected_prepared = expected_initialization_digests.get('prepared')
             expected_scenario = expected_initialization_digests['scenario']
         if 2 in stages:
             stage_files, extra = _stage_2(check, executor_cfg, run_cfg, issued_at,
@@ -698,7 +719,8 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
                     raise RunBindingUnavailable('RUN_BINDING_TRANSITION_GENERATIONS_INVALID') from None
             files.update(stage_files)
         if 3 in stages:
-            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until)
+            stage_files, stage_values, validity = _stage_3(check, executor_cfg, run_cfg or {}, issued_at, valid_from, valid_until,
+                                                           env=env)
             if (supply_digests is not None
                     and stage_values['supply_record_source_sha256'] != supply_digests['record_producer']):
                 raise RunBindingUnavailable('RUN_BINDING_SUPPLY_RECORD_PRODUCER_CHANGED')
@@ -747,6 +769,8 @@ def compute(check, executor_cfg, env, *, side, attempt_id, issued_at, valid_from
             validate_target(target, env)
             keys = tuple(key for key in keys if key not in POLICY_TYPES)
         for key in keys:
+            if key == omitted:
+                continue
             if key.endswith('environment_sha256'):
                 values[key] = env.ref().sha256
             elif key.endswith('validity_start'):

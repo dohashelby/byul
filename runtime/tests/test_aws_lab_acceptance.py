@@ -694,6 +694,35 @@ class DecisionTests(unittest.TestCase):
             self.assertIsNone(facts["false_warnings_zero"])
             self.assertFalse(evidence["warning_list_complete"])
 
+    def test_event_summary_preserves_verdict_and_distinguishes_phase_evidence(self) -> None:
+        started = "2026-11-02T10:00:00Z"
+        event = {
+            "kind": "file_access",
+            "code_load_verdict": "detected",
+            "observed_at": "2026-11-02T10:00:01Z",
+            "phase": ["inferring"],
+            "phase_basis": ["engine_signal"],
+            "phase_trusted": [],
+            "phase_timeline_fresh": True,
+        }
+        summarize = AWSAcceptance._event_summary
+        summary = summarize(event, started)
+        self.assertEqual(summary["code_load_verdict"], "detected")
+        self.assertEqual(summary["phase_evidence_trust"], "unverified")
+        self.assertEqual(summary["detection_delay_s"], 1)
+        self.assertEqual(
+            summarize({**event, "phase_basis": ["declared"], "phase_trusted": ["inferring"]}, started)[
+                "phase_evidence_trust"
+            ],
+            "trusted",
+        )
+        self.assertEqual(
+            summarize({**event, "phase_timeline_fresh": False}, started)["phase_evidence_trust"],
+            "unknown",
+        )
+        self.assertEqual(summarize({"kind": "process_exec"}, started)["phase_evidence_trust"], "unknown")
+        self.assertEqual(summarize({"kind": "network_flow"}, started)["phase_evidence_trust"], "not_applicable")
+
     def test_aws11_unknown_without_valid_phase(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "observation").mkdir()

@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.request import urlopen
@@ -52,6 +53,57 @@ class AssetIntegrityTests(unittest.TestCase):
         self.assertEqual(result["counts"]["changed"], 1)
         self.assertEqual(result["counts"]["missing"], 1)
         self.assertEqual(result["extra_files"], ["new.txt"])
+
+    def test_model_inventory_refuses_unapproved_special_file(self) -> None:
+        os.mkfifo(self.model / "unexpected")
+        result = check(load_manifest(self.manifest_path))
+        self.assertFalse(result["intact"])
+        self.assertEqual(result["walk_error_count"], 1)
+        self.assertEqual(result["walk_errors"][0]["path"], "unexpected")
+        with self.assertRaisesRegex(ValueError, "traversal was incomplete"):
+            snapshot(self.model)
+
+    def test_path_identity_disagreement_cannot_report_intact(self) -> None:
+        from serving_runtime.target import assets
+
+        manifest = load_manifest(self.manifest_path)
+        real_stat = os.stat
+
+        def inconsistent_inventory(path, *args, **kwargs):
+            info = real_stat(path, *args, **kwargs)
+            if path == "sub/weights.bin" and "dir_fd" in kwargs:
+                return SimpleNamespace(
+                    st_dev=info.st_dev, st_ino=info.st_ino + 1, st_mode=info.st_mode,
+                    st_size=info.st_size, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns,
+                )
+            return info
+
+        with patch.object(assets.os, "stat", side_effect=inconsistent_inventory):
+            result = check(manifest)
+        self.assertFalse(result["intact"])
+        self.assertEqual(result["counts"]["unreadable"], 1)
+
+    def test_verify_cli_uses_exact_digest_and_model_root(self) -> None:
+        approved = load_manifest(self.manifest_path)["manifest_sha256"]
+        scenarios = [
+            (approved, self.model, 0, "ASSET_VERIFIED"),
+            ("f" * 64, self.model, 1, "ASSET_APPROVAL_MISMATCH"),
+            (approved, self.base, 1, "ASSET_ROOT_MISMATCH"),
+        ]
+        for digest, root, code, reason in scenarios:
+            with self.subTest(reason=reason), redirect_stdout(io.StringIO()) as output:
+                result = main(["assets", "verify", "--manifest", str(self.manifest_path),
+                               "--manifest-sha256", digest, "--root", str(root)])
+                self.assertEqual(result, code)
+                self.assertEqual(json.loads(output.getvalue()), {"intact": code == 0, "reason_code": reason})
+        (self.model / "config.json").write_text('{"a": 2}', encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as output:
+            result = main(["assets", "verify", "--manifest", str(self.manifest_path),
+                           "--manifest-sha256", approved, "--root", str(self.model)])
+        self.assertEqual(result, 1)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "intact": False, "reason_code": "ASSET_CONTENT_MISMATCH",
+        })
 
     def test_unwalked_root_reports_unknown_walk_counts(self) -> None:
         document = load_manifest(self.manifest_path)
@@ -215,6 +267,30 @@ class AssetIntegrityTests(unittest.TestCase):
         while asset_item()["last_value"]["intact"] and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(asset_item()["last_value"]["counts"]["changed"], 1)
+
+        def read_asset_conditions():
+            with urlopen(f"http://{host}:{port}/api/revalidation", timeout=3) as response:
+                return [row for row in json.load(response)["requests"] if row["trigger"] == "asset_changed"]
+
+        deadline = time.monotonic() + 5
+        conditions = read_asset_conditions()
+        while not conditions and time.monotonic() < deadline:
+            time.sleep(0.05)
+            conditions = read_asset_conditions()
+        changed, = conditions
+        self.assertEqual(changed["condition_state"], "current")
+        self.assertEqual(changed["data_origin"], "local_file")
+        self.assertEqual(changed["evidence"]["paths"]["changed"], ["config.json"])
+        self.assertEqual(changed["evidence"]["manifest_sha256"], load_manifest(self.manifest_path)["manifest_sha256"])
+
+        (self.model / "config.json").write_text('{"a": 1}', encoding="utf-8")
+        deadline = time.monotonic() + 5
+        current, = read_asset_conditions()
+        while current["current_evidence_present"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+            current, = read_asset_conditions()
+        self.assertEqual(current["revalidation_id"], changed["revalidation_id"])
+        self.assertEqual(current["last_event"], "condition_cleared")
 
     def test_large_asset_check_does_not_delay_status_or_engine_health(self) -> None:
         large = self.model / "large.bin"

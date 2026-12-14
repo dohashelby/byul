@@ -143,6 +143,8 @@ class CodeSelectionBoundaryTests(unittest.TestCase):
                             "error": {
                                 "code": reason,
                                 "message": path,
+                                "type": "invalid_request_error",
+                                "param": None,
                                 "result": "INVALID",
                                 "source": "gateway",
                                 "request_id": "a" * 32,

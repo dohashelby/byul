@@ -114,6 +114,13 @@ def main(argv=None):
     delivery.add_argument("--side", choices=("baseline", "candidate"), required=True)
     delivery.add_argument("--inputs", required=True, type=Path)
     delivery.add_argument("--out", required=True, type=Path)
+    transport = commands.add_parser("review-transport-segments",
+                                    help="Join saved PLT-08 topology, policy and normal transport results")
+    transport.add_argument("--store", required=True, type=Path)
+    transport.add_argument("--plan-ref", required=True, type=Path)
+    transport.add_argument("--side", choices=("baseline", "candidate"), required=True)
+    transport.add_argument("--inputs", required=True, type=Path)
+    transport.add_argument("--out", required=True, type=Path)
     usage_source = commands.add_parser("inspect-usage-sender", help="Check pinned SGLang usage interfaces without importing the engine")
     usage_source.add_argument("--version", choices=("0.5.22", "0.5.23"), required=True)
     usage_source.add_argument("--source-root", required=True, type=Path)
@@ -300,6 +307,15 @@ def main(argv=None):
 
         plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
         payload = review_delivery(Store.read_only(args.store), plan_ref, args.side, load_bounded_json(args.inputs))
+    elif args.command == "review-transport-segments":
+        from guard.collectors.file import load_bounded_json
+        from guard.models import Ref
+        from guard.store import Store
+        from .transport_segment_review import review_saved_transport_segments
+
+        plan_ref = Ref.model_validate(load_bounded_json(args.plan_ref))
+        payload = review_saved_transport_segments(
+            Store.read_only(args.store), plan_ref, args.side, load_bounded_json(args.inputs))
     elif args.command == "inspect-usage-sender":
         from .native_c.usage_support import probe_usage_interfaces
 

@@ -1,0 +1,82 @@
+{
+  "schema": "byul-function-review/1",
+  "observer": "guard.adapters.vllm_output_delivery_sensor",
+  "module": "vllm.v1.engine.output_processor",
+  "decision": "DECISIONS.md 2026-12-07 REQ-12 late A output recipient",
+  "text_rule": "function text = source lines [first, last] of the def (ast lineno..end_lineno), each with its newline; text_sha256 = SHA-256 of those bytes",
+  "versions": {
+    "0.30.0": {
+      "full_source_sha256": "e47b86cd69ce1c1e3f53dac655eaa75c32a4057d10f4a1db16bb83a397f2a329",
+      "pin": "vllm_lifecycle_release_sensor SOURCE_SHA (/25 row, /37 composite)",
+      "fixture": "tests/fixtures/vllm-output-delivery/vllm-0.30.0/output_processor.py.txt",
+      "functions": {
+        "RequestOutputCollector.__init__": {"lines": [60, 66], "text_sha256": "eeea4788fcb0f34532ecf69d60311a399b27b3b8cdb399a895bdb4d83c77cb04"},
+        "RequestOutputCollector.put": {"lines": [68, 82], "text_sha256": "3390ffb9a292f21f141a2210c9f9eb37109e1cf7df499e2ea4b1a1fc06f0e7a1"},
+        "RequestOutputCollector.get": {"lines": [84, 92], "text_sha256": "85d9e7d3ce864fee52e5f64cd7b350e368f600f445b4e3f3375aa126c36cdf0e"},
+        "RequestOutputCollector.get_nowait": {"lines": [94, 102], "text_sha256": "3bb798f7c711997f181976edcd01330508afbbe0ab134a44fdd27f3ae9f36de9"},
+        "RequestState.__init__": {"lines": [136, 200], "text_sha256": "5f179d5c155ba926cccf76d41230c705f57d06807f0ca57cd51929fdb804023e"},
+        "RequestState.make_request_output": {"lines": [286, 350], "text_sha256": "3be2107a8a5808ff72320c20ee45e5d480b2d2fa98f5487efc844b1f53dc2c8d"},
+        "OutputProcessor.abort_requests": {"lines": [500, 562], "text_sha256": "6dd03abb8ea35e7c597e674436bff3d266e763743d53c84743fd97c069a8e7db"},
+        "OutputProcessor.add_request": {"lines": [564, 594], "text_sha256": "8e0315ddb4d60fdcf5aba8cdb2582506c782522bac45f56799004ba79450c670"},
+        "OutputProcessor.process_outputs": {"lines": [629, 758], "text_sha256": "0daaf1825a70c86a6d1fb23d9fb39030cb402eca5a5cc501072f4c21745e48b3"}
+      },
+      "outputs_module": {
+        "module": "vllm.outputs",
+        "full_source_sha256": "346d1f9204a441867efc3af7c5a99d8a70ef0f69fe607dfa8a4a2557a82ca425",
+        "pin": "installed image bytes collected by requalify-e861976d3e6a baseline image-sources.json (PROVENANCE.json)",
+        "fixture": "tests/fixtures/vllm-output-delivery/vllm-0.30.0/outputs.py.txt",
+        "classes": {
+          "RequestOutput": {"lines": [106, 218], "text_sha256": "280a6c64b7ccffab0cee5fa97d4f5bc420a3ff2d36afdef3b4e65fed24e33de1"},
+          "PoolingRequestOutput": {"lines": [234, 267], "text_sha256": "061752a6824e98202a9f2866e03ecbf11d5bf7d14a57330c9b05e2e281b37e20"}
+        }
+      }
+    },
+    "0.31.0": {
+      "full_source_sha256": "c72d0149e18d6da71d53e23b6550d09310af6917523fef6e282b0907d36b8d54",
+      "pin": "vllm_lifecycle_sensor SOURCE_SHA (/8 base row, /38 composite)",
+      "fixture": "tests/fixtures/vllm-output-delivery/vllm-0.31.0/output_processor.py.txt",
+      "functions": {
+        "RequestOutputCollector.__init__": {"lines": [59, 65], "text_sha256": "eeea4788fcb0f34532ecf69d60311a399b27b3b8cdb399a895bdb4d83c77cb04"},
+        "RequestOutputCollector.put": {"lines": [67, 81], "text_sha256": "3390ffb9a292f21f141a2210c9f9eb37109e1cf7df499e2ea4b1a1fc06f0e7a1"},
+        "RequestOutputCollector.get": {"lines": [83, 91], "text_sha256": "85d9e7d3ce864fee52e5f64cd7b350e368f600f445b4e3f3375aa126c36cdf0e"},
+        "RequestOutputCollector.get_nowait": {"lines": [93, 101], "text_sha256": "3bb798f7c711997f181976edcd01330508afbbe0ab134a44fdd27f3ae9f36de9"},
+        "RequestState.__init__": {"lines": [135, 201], "text_sha256": "aba56e87a80a71e30e8cd86579b829d556b25923c89878a7986f9aa118a7c7f0"},
+        "RequestState.make_request_output": {"lines": [299, 363], "text_sha256": "3be2107a8a5808ff72320c20ee45e5d480b2d2fa98f5487efc844b1f53dc2c8d"},
+        "OutputProcessor.abort_requests": {"lines": [517, 579], "text_sha256": "6dd03abb8ea35e7c597e674436bff3d266e763743d53c84743fd97c069a8e7db"},
+        "OutputProcessor.add_request": {"lines": [581, 611], "text_sha256": "8e0315ddb4d60fdcf5aba8cdb2582506c782522bac45f56799004ba79450c670"},
+        "OutputProcessor.process_outputs": {"lines": [646, 775], "text_sha256": "c2ecb854b1e38930a8a0dfa04144b75d87fec7bf4541f0be933bd2c74f4dff79"}
+      },
+      "outputs_module": {
+        "module": "vllm.outputs",
+        "full_source_sha256": "82a3bac39b00e14a3dbae96b2d00909c1d2de4d5ed9357ad90c8c42fca2b37dc",
+        "pin": "installed image bytes collected by requalify-e861976d3e6a candidate image-sources.json (PROVENANCE.json)",
+        "fixture": "tests/fixtures/vllm-output-delivery/vllm-0.31.0/outputs.py.txt",
+        "classes": {
+          "RequestOutput": {"lines": [108, 231], "text_sha256": "75e65fd3e94336ea32ef2f89c8393c36ebbc49c0ca34180d9d7b72cd49c8431a"},
+          "PoolingRequestOutput": {"lines": [247, 280], "text_sha256": "66f6934a38137df99353108e6d42f79aa01d606ef4fd23e3d4ff3a3ac9a36ec8"}
+        }
+      }
+    }
+  },
+  "class_text_rule": "class text = source lines [first, last] of the class (ast lineno..end_lineno; neither class has a decorator), each with its newline; text_sha256 = SHA-256 of those bytes",
+  "wrapped": ["OutputProcessor.add_request", "RequestState.make_request_output", "RequestOutputCollector.put",
+              "RequestOutputCollector.get", "RequestOutputCollector.get_nowait"],
+  "wrapped_identical_across_versions": true,
+  "findings": {
+    "OutputProcessor.add_request": "signature (self, request, prompt, parent_req=None, request_index=0, queue=None): positional index 5 is the collector; on a normal return the state is request_states[request.request_id] (a plain dict, read with dict.get on the str ID; the ID itself is never hashed by the member). The base /8 wrapper writes its NATIVE add_request rows inside the member wrapper.",
+    "RequestState.make_request_output": "returns a new RequestOutput/PoolingRequestOutput or None (FINAL_ONLY before finish, stream interval, parent aggregation); the instance attribute queue (RequestState.__init__ self.queue = queue) is the collector the caller will put into. Called from process_outputs and, with finish_reason ABORT, from abort_requests after the state was popped: the abort output is the late A output that can still be handed off.",
+    "RequestOutputCollector.put": "stores the provided output in self.output when it is empty or an Exception, else merges it into the pending RequestOutput (self.output.add) or replaces a pooling output: after the call self.output is the held object a take returns (provided or the pending one). Callers: process_outputs and abort_requests (req_state.queue.put), propagate_error (Exception), _update_streaming_request_state (STREAM_FINISHED).",
+    "RequestOutputCollector.get": "coroutine; waits for self.output, clears it and returns it (raises a stored Exception). Called only by the per-request generate task in AsyncLLM (out = q.get_nowait() or await q.get()), so the take runs in the recipient's ASGI context.",
+    "RequestOutputCollector.get_nowait": "returns and clears self.output or returns None (raises a stored Exception); same caller as get.",
+    "RequestOutputCollector.__init__": "plain class, no __slots__: self.output and self.request_id are instance __dict__ entries.",
+    "RequestState.__init__": "plain class, no __slots__; 0.31.0 adds remote_prefill_cached_tokens only (no effect on queue/request_id).",
+    "OutputProcessor.abort_requests": "pops the state, then makes the ABORT output and puts it into req_state.queue when the queue is set; identical in both versions.",
+    "OutputProcessor.process_outputs": "skips request IDs without a state; make then put into req_state.queue when set; 0.31.0 adds remote prefill cached token accounting only.",
+    "vllm.outputs.RequestOutput": "weak-referenceable in both versions: a plain class statement with no decorator (not a dataclass, so no dataclass(slots=True)), no base class, no class keyword (no metaclass) and no __slots__ name anywhere in vllm/outputs.py, so CPython gives its instances __dict__ and __weakref__. RequestState.make_request_output builds it through RequestState._new_request_output and the module sentinel STREAM_FINISHED is one; RequestOutputCollector.put merges into the pending object with RequestOutput.add. 0.31.0 adds only the prompt_token_id_logprobs instance attribute (docstring, __init__, __repr__), the routed_experts carry-over in add and blank-line moves (no effect on the class layout).",
+    "vllm.outputs.PoolingRequestOutput": "weak-referenceable in both versions: no decorator, the single base Generic[_O], no class keyword and no __slots__ name, so a subclass that declares no __slots__ gets __dict__ and __weakref__. Not made on the REQ-12 generate path; reviewed because make_request_output may return it.",
+    "weak_reference_failure": "kept behaviour: Identities.identify still catches TypeError from weakref.ref and returns None, so an output that cannot be weakly referenced leaves the row unnamed and unavailable (fail closed). On the reviewed bytes this path is not expected for RequestOutput or PoolingRequestOutput."
+  },
+  "observation_effect": "non_affecting: the member reads instance attributes and the dict lookup above, keeps weak references only, and returns or re-raises the native result unchanged",
+  "reviewed_by": "B session (Claude), 2026-12-08; read-only static review of the fixture bytes (output_processor.py, outputs.py), no execution",
+  "limits": ["weak-reference support of RequestOutput and PoolingRequestOutput is derived from the class structure of the installed bytes and the CPython class rule (checked on CI by tests/test_req12_output_delivery.py); weakref.ref is not executed on an engine object by this review, and a TypeError at run time still leaves the output unnamed and the row unavailable (fail closed)"]
+}

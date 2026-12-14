@@ -410,3 +410,17 @@ class ModeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_product_monitor_transition_never_restores_enforce():
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+
+    previous = {"id": "7", "state": "enabled", "mode": "enforce"}
+    run = Mock(return_value=SimpleNamespace(returncode=1))
+    with patch("tools.tetragon_mode._read_policy", side_effect=[previous, previous]):
+        result = switch_mode("test", "test", "runtime-tg-secret-01", "monitor", run=run, observation_only=True)
+    assert result["ok"] is False
+    assert result["rollback_ok"] is False
+    run.assert_called_once()
+    assert run.call_args.args[0][-1] == "monitor"

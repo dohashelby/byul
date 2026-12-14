@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from guard.adapters.engine_profiles import supports
+from guard.adapters.engine_provider import get_provider
 from guard.automation_policy import string_list
 from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
@@ -39,9 +40,24 @@ def _pod_ready_transition(value, engine_started_at, observed_at):
     return None
 
 
-def _owned_ready(transport):
+def readiness_path(env):
+    """The engine release's declared readiness probe path (provider data), or None.
+
+    vLLM serves its readiness on GET /health; SGLang declares GET /ready because its /health
+    generates a token when idle (2026-12-13). The path is engine data, never fixed here.
+    """
+    try:
+        path = get_provider(env.engine.name).serving_readiness_path(env.engine.version)
+    except (AttributeError, ValueError):
+        return None
+    return path if type(path) is str and path.startswith("/") else None
+
+
+def _owned_ready(transport, expected_path):
     # The existing snapshot projection omits the probe and transition time. Read them from the
     # same identity-verified in-memory document and keep only the selected state.
+    if expected_path is None:
+        raise ValueError("OBS02_HEALTH_READINESS_UNVERIFIED")
     pod = transport._verify(capture_snapshot=True)["engine"]
     engine = transport.binding["engine"]
     name = engine["container"]
@@ -52,7 +68,7 @@ def _owned_ready(transport):
     probe = readiness["httpGet"]
     if ({"exec", "tcpSocket", "grpc"} & readiness.keys()
             or type(probe) is not dict or set(probe) - {"path", "port", "scheme", "host", "httpHeaders"}
-            or probe.get("path") != "/health" or probe.get("scheme", "HTTP") != "HTTP"
+            or probe.get("path") != expected_path or probe.get("scheme", "HTTP") != "HTTP"
             or probe.get("host", "") != "" or probe.get("httpHeaders", []) != []
             or state.get("ready") is not True or condition.get("status") != "True"):
         raise ValueError("OBS02_HEALTH_READINESS_UNVERIFIED")
@@ -73,7 +89,7 @@ def _owned_ready(transport):
     transition = _pod_ready_transition(condition.get("lastTransitionTime"), engine["started_at"], observed_at)
     return {"observed_at": observed_at.isoformat(), "pod_ready": True, "engine_container_ready": True,
             "pod_ready_last_transition_at": transition,
-            "readiness_probe": {"method": "GET", "path": "/health", "scheme": "HTTP", "bound_engine_port": port,
+            "readiness_probe": {"method": "GET", "path": probe["path"], "scheme": "HTTP", "bound_engine_port": port,
                                 "timing": timing}}
 
 
@@ -137,12 +153,13 @@ class KubernetesNormalServingReadinessExecutor:
             raise ValueError("OBS02_NORMAL_TARGET_UNVERIFIED") from None
 
         body = {"model": transport.api_model, "prompt": "ping", "max_tokens": 1}
+        expected_path = readiness_path(env)
         before = after = completion = None
         attempted = matched = False
         transition_gap = False
         failure = "OBS02_NORMAL_BEFORE_READY_UNVERIFIED"
         try:
-            before = _owned_ready(transport)
+            before = _owned_ready(transport, expected_path)
             failure = "OBS02_NORMAL_COMPLETION_UNVERIFIED"
             request = {"id": LOGICAL_ID, "method": "POST", "headers": {}, "body": body, "want_body": True,
                        "url": transport.endpoint.geturl() + _CONTROL_PATH}
@@ -162,7 +179,7 @@ class KubernetesNormalServingReadinessExecutor:
                     or payload["usage"]["total_tokens"] != payload["usage"]["prompt_tokens"] + 1):
                 raise ValueError
             failure = "OBS02_NORMAL_AFTER_READY_UNVERIFIED"
-            after = _owned_ready(transport)
+            after = _owned_ready(transport, expected_path)
             times = [before["observed_at"], completion["started_at"], completion["finished_at"], after["observed_at"]]
             instants = [datetime.fromisoformat(value) for value in times]
             transition = before["pod_ready_last_transition_at"]

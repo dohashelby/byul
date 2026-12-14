@@ -1,17 +1,21 @@
 {
   "schema": "runtime-perf-plan/1.0",
   "modes": {
+    "DIRECT": {
+      "engine_url": "http://127.0.0.1:19079",
+      "description": "같은 엔진·모델·GPU에 접속하는 승인된 직접 경로"
+    },
     "B0": {
       "gateway_url": "http://127.0.0.1:19080",
       "description": "같은 Gateway·CNI·mount를 유지하고 추가 센서·판정·통신 규칙을 끈 기준 구성"
     },
     "B1": {
       "gateway_url": "http://127.0.0.1:19081",
-      "description": "관측·수집을 켜고 Tetragon 규칙을 monitor로 둔 구성"
+      "description": "B0에 Hubble·Tetragon 관측과 수집을 추가한 구성"
     },
     "B2": {
       "gateway_url": "http://127.0.0.1:19082",
-      "description": "요청 옵션·작업 통신·선정 개별 거부를 추가한 구성"
+      "description": "B1에 Gateway 요청 제한과 Cilium 통신 제한을 추가한 구성"
     }
   },
   "model": "replace-with-approved-model-alias",

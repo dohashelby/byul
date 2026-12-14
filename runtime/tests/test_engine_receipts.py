@@ -62,7 +62,7 @@ class ResponseIdTests(unittest.TestCase):
             found, value = stream.feed(chunk)
             if found:
                 ids.note(RID, value)
-        self.assertEqual(ids.pop(RID), "engine_response_id_matched")
+        self.assertEqual(ids.pop(RID), ("engine_response_id_matched", None))
         self.assertEqual(stream.pending, b"")
 
     def test_chat_stream_without_id_and_oversized_line_are_bounded(self):
@@ -93,14 +93,18 @@ class ResponseIdTests(unittest.TestCase):
         ids = _ResponseIds(limit=2)
         ids.note(RID, f"chatcmpl-{RID}")
         ids.note(RID, "other")
-        self.assertEqual(ids.pop(RID), "engine_response_id_matched")
-        self.assertEqual(ids.pop(RID), "not_available")
+        self.assertEqual(ids.pop(RID), ("engine_response_id_matched", None))
+        self.assertEqual(ids.pop(RID), ("not_available", None))
         for index in range(3):
             ids.note(f"{index}" * 32, None)
-        self.assertEqual(ids.pop("0" * 32), "not_available")  # bounded
+        self.assertEqual(ids.pop("0" * 32), ("not_available", None))  # bounded
 
 
 class ExtractTests(unittest.TestCase):
+    def test_reads_gateway_tagged_engine_request_id(self):
+        output = f"2026-11-09T03:00:01Z INFO Received request byul-cb-{RID}".encode()
+        self.assertEqual(collector.extract(output), {RID: "2026-11-09T03:00:01Z"})
+
     def test_keeps_ids_only_never_log_text(self):
         output = "\n".join(
             [
@@ -186,6 +190,17 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(
             receipts.lookup(OTHER, "2026-11-09T02:55:00Z", now=NOW + timedelta(minutes=5))["status"], "unavailable"
         )
+
+    def test_tagged_and_bare_receipts_share_the_earliest_observation(self):
+        self.publish(receipts=[
+            {"request_id": f"byul-cb-{RID}", "observed_at": "2026-11-09T02:55:01Z"},
+            {"request_id": RID, "observed_at": "2026-11-09T02:55:02Z"},
+        ])
+        receipts = EngineReceipts(self.path)
+        for request_id in (RID, f"byul-cb-{RID}"):
+            result = receipts.lookup(request_id, "2026-11-09T02:55:00Z", now=NOW)
+            self.assertEqual(result["status"], "observed")
+            self.assertEqual(result["observed_at"], "2026-11-09T02:55:01Z")
 
     def test_error_state_and_invalid_files_never_claim_absence(self):
         receipts = EngineReceipts(self.path)

@@ -149,11 +149,14 @@ class KubernetesNormalTokenInputExecutor:
         tokenize_body = {"model": tokenizer.api_model, "prompt": "ping", "add_special_tokens": False,
                          "return_token_strs": False}
         _, document, tokenize, cleanup = _normal_exchange(tokenizer, "/tokenize", "tokenize-A", tokenize_body, remaining())
+        # The release's meaning of the reported `max_model_len` (provider data, 2026-12-14); imported here
+        # because `engine_record_absence` imports this module's exchange helper.
+        from .engine_record_absence import served_window, window_reported
         token_ids = document.get("tokens") if document else None
         count = len(token_ids) if type(token_ids) is list else None
         tokenized = (count is not None and 1 <= count <= min(values["max_input_tokens"], 64)
                      and type(document.get("count")) is int and document["count"] == count
-                     and type(document.get("max_model_len")) is int and document["max_model_len"] == model_window
+                     and window_reported(document, model_window, served_window(env))
                      and count + 1 <= model_window
                      and all(type(value) is int and 0 <= value < 2**31 for value in token_ids))
         result = None

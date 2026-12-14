@@ -4,7 +4,9 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
-from guard.adapters.engine_provider import EngineProvider
+# The built-in SGLang provider carries the release data and stock-campaign admission
+# (2026-12-13); this extension adds its owned contracts on top of it.
+from guard.adapters.engine_provider import SglangProvider
 from guard.adapters.openai_engine import SGLangAdapter
 
 from .catalog import (
@@ -146,6 +148,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_kubernetes_log_originals": (".native_c.log_kubernetes_reader", "collect_kubernetes_log_originals"),
     "sglang_owned_kubernetes_log_report": (".native_c.log_kubernetes_reader", "review_kubernetes_log_report"),
     "sglang_owned_req13_native_report": (".native_c.response_native_review", "review_native_response_report"),
+    "sglang_owned_code_authority": (".native_a.sglang_reuse_a_code_authority", "load_code_authority"),
+    "sglang_owned_code_revision_approval": (".native_a.sglang_reuse_a_code_authority", "prepare_approval"),
+    "sglang_owned_worker_code_record": (".native_a.sglang_reuse_a_code_authority", "prepare_worker_record"),
     "sglang_owned_obs02_process_tree_input": (".native_b.process_tree", "prepare_process_tree_input"),
     "sglang_owned_obs02_process_tree_recipe": (".native_b.process_tree", "process_tree_recipe"),
     "sglang_owned_obs02_process_tree_collection": (".native_b.process_tree", "collect_process_tree"),
@@ -230,6 +235,9 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_profiler_trace_correspondence": (".native_b.profiler_trace", "correlate_profiler_trace"),
     "sglang_owned_profiler_session": (".native_b.profiler_session", "profiler_session_evidence_inputs"),
     "sglang_owned_profiler_session_trace": (".native_b.profiler_session", "correlate_session_trace"),
+    "sglang_owned_profiler_session_bootstrap": (".native_b.profiler", "profiler_session_bootstrap_inputs"),
+    "sglang_owned_profiler_control_join": (".native_b.profiler_control_join", "profiler_control_join_evidence_inputs"),
+    "sglang_owned_req01_direct_route_join": (".native_c.req01_originals", "req01_join_evidence_inputs"),
     "sglang_owned_graph_runner_source_inventory": (".native_b.graph_runner_inventory", "graph_runner_source_inventory_contract"),
     "sglang_owned_native_collection": (".native_b.collector", "collect_native_session"),
     "sglang_owned_model_input_collection": (".native_b.collector", "collect_model_inputs"),
@@ -242,6 +250,10 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_reader_trial_inputs": (".native_b.reader_trials", "prepare_trial_input"),
     "sglang_owned_reader_trial_recipe": (".native_b.reader_trial_analysis", "reader_trial_contract"),
     "sglang_owned_reader_trial_evidence": (".native_b.reader_trial_analysis", "header_trial_evidence_inputs"),
+    "sglang_owned_sup12_reader_approval": (".native_b.supply_reader_effects", "prepare_reader_approval"),
+    "sglang_owned_sup12_reader_effect_review": (".native_b.supply_reader_effects", "review_reader_effects"),
+    "sglang_owned_sup13_template_approval": (".native_b.template_supply_session", "prepare_template_approval"),
+    "sglang_owned_sup13_template_session_review": (".native_b.template_supply_session", "review_template_sessions"),
     "sglang_owned_selected_installation_inventory": (".supply_pod", "collect_supply_inventory"),
     "sglang_owned_selected_artifact_inventory": (".native_b.artifacts", "artifact_contract"),
     "sglang_owned_bound_artifact_inventory": (".supply_pod", "collect_supply_artifacts"),
@@ -260,6 +272,11 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_store_observation_support": (".native_c.owned_contract_probe", "probe_store_observation_contract"),
     "sglang_owned_copy_inputs": (".native_c.copy_inputs", "prepare_copy_inputs"),
     "sglang_owned_copy_review": (".native_c.copy_inputs", "review_copy_action_inputs"),
+    "sglang_owned_copy_action_approval": (".native_c.copy_action_authority", "prepare_approval"),
+    "sglang_owned_copy_action_publisher": (".native_c.copy_action_authority", "prepare_publisher"),
+    "sglang_owned_copy_action_enforcer": (".native_c.copy_action_authority", "prepare_enforcer"),
+    "sglang_owned_copy_action_clock": (".native_c.copy_action_authority", "prepare_clock"),
+    "sglang_owned_copy_action_authority_review": (".native_c.copy_action_authority", "review_copy_action_authority"),
     "sglang_owned_field_original_review": (".native_c.field_scope", "review_field_original"),
     "sglang_owned_recorded_gateway_role_review": (".native_c.gateway_role_review", "review_recorded_gateway_roles"),
     "sglang_owned_native_auth_support": (".native_c.native_auth", "probe_native_auth_source"),
@@ -280,13 +297,21 @@ _OBSERVATION_CONTRACTS = {
     "sglang_owned_worker_permission_preparation": (".native_c.worker_permission_binding", "prepare_worker_permission"),
     "sglang_owned_worker_permission_review": (".native_c.worker_permission_binding", "review_worker_permission"),
     "sglang_owned_worker_trust_markers": (".native_c.worker_trust_markers", "review_worker_trust_markers"),
+    "sglang_owned_obs11_five_record_closure": (".obs11_closure", "review_five_record_closure"),
+    "sglang_owned_worker_protocol_effect_join": (".native_c.worker_protocol_effect", "review_worker_protocol_effects"),
     "sglang_owned_channel_policy_binding": (".native_c.channel_peers", "bind_channel_policy"),
     "sglang_owned_channel_inventory_preparation": (".native_c.channel_inventory", "prepare_channel_inventory"),
     "sglang_owned_channel_inventory_review": (".native_c.channel_inventory", "review_channel_inventory"),
+    "sglang_owned_model_code_policy_approval": (".native_b.model_code_policy", "prepare_model_code_approval"),
+    "sglang_owned_model_code_policy_review": (".native_b.model_code_policy", "review_model_code_policy"),
+    "sglang_owned_model_code_policy_original_review": (".native_b.model_code_policy", "review_model_code_policy_original"),
+    "sglang_owned_python_mode_policy_approval": (".native_b.python_mode_policy", "prepare_python_mode_approval"),
+    "sglang_owned_python_mode_policy_review": (".native_b.python_mode_policy", "review_python_mode_policy"),
+    "sglang_owned_python_mode_policy_original_review": (".native_b.python_mode_policy", "review_python_mode_policy_original"),
 }
 
 
-class SGLangProvider(EngineProvider):
+class SGLangProvider(SglangProvider):
     def __init__(self):
         super().__init__("sglang", SGLangAdapter)
 
@@ -382,6 +407,11 @@ class SGLangProvider(EngineProvider):
             from .native_b.profiler_originals import profiler_trace_original_factory
 
             return profiler_trace_original_factory
+        if (implementation == "sglang-owned-req01-direct-route-originals-v1"
+                and executor == "direct_route" and version in RELEASES.values()):
+            from .req01_originals_executor import req01_originals_factory
+
+            return req01_originals_factory
         if (implementation == "sglang-owned-plugin-actor-originals-v1" and executor == "supply_boot"
                 and version in RELEASES.values()):
             from .native_b.plugin_originals import plugin_actor_original_factory
@@ -472,6 +502,10 @@ class SGLangProvider(EngineProvider):
             from .native_b.inventory import plugin_inventory_contract
 
             return plugin_inventory_contract(*args, **kwargs)
+        if name == "sglang_owned_plugin_supply_preflight":
+            from .native_b.plugin_policy import plugin_supply_preflight
+
+            return plugin_supply_preflight(*args, **kwargs)
         if name == "sglang_owned_recording_capture":
             from .native_b.collection import recording_capture_contract
             from .native_c.asset_sources import asset_bytes

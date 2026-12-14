@@ -1,0 +1,88 @@
+name: SGLang extension tests
+
+# The default update suite only collects update/tests (update/pyproject.toml
+# testpaths), so the SGLang extension tests need their own entry point.
+# The selected files are measured on a clean checkout; see
+# .github/sglang-extension-tests.txt and .github/sglang-extension-tests-excluded.txt.
+
+on:
+  push:
+    branches: [main, "codex/**", byul_update]
+    paths:
+      - ".github/workflows/sglang-extension-tests.yml"
+      - ".github/sglang-extension-tests.txt"
+      - ".github/sglang-extension-tests-excluded.txt"
+      - "update/sglang-extension/**"
+      # The extension pins Guard and Runtime source bytes that it imports.
+      - "update/src/**"
+      - "update/pyproject.toml"
+      - "update/uv.lock"
+      - "runtime/src/**"
+  pull_request:
+    paths:
+      - ".github/workflows/sglang-extension-tests.yml"
+      - ".github/sglang-extension-tests.txt"
+      - ".github/sglang-extension-tests-excluded.txt"
+      - "update/sglang-extension/**"
+      - "update/src/**"
+      - "update/pyproject.toml"
+      - "update/uv.lock"
+      - "runtime/src/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sglang-extension-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sglang-extension:
+    name: Selected SGLang extension tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          # The extension pins exact CPython patch releases for its native observers.
+          python-version: "3.12.3"
+      - run: python -m pip install uv==0.12.11
+      - name: Sync the update environment
+        working-directory: update
+        run: uv sync --frozen
+      - name: Install the extension and Runtime packages
+        working-directory: update
+        run: uv pip install --python .venv/bin/python --no-deps --editable ./sglang-extension --editable ../runtime
+      - name: Verify every listed test file exists
+        working-directory: update/sglang-extension
+        env:
+          TEST_LIST: ${{ github.workspace }}/.github/sglang-extension-tests.txt
+        run: |
+          set -eu
+          test -s "$TEST_LIST"
+          missing=0
+          while IFS= read -r line; do
+            case "$line" in
+              ''|'#'*) continue ;;
+            esac
+            if [ ! -f "$line" ]; then
+              echo "::error file=update/sglang-extension/$line::listed test file is missing"
+              missing=1
+            fi
+          done < "$TEST_LIST"
+          test "$missing" -eq 0
+          echo "listed test files: $(grep -cv -e '^[[:space:]]*$' -e '^#' "$TEST_LIST")"
+      - name: Run the selected SGLang extension tests
+        working-directory: update/sglang-extension
+        env:
+          PYTHONPATH: ${{ github.workspace }}/update/sglang-extension/tools
+          # The checkout is LF; the two explicit variant tests require the selector.
+          C_AUTH_RUNTIME_VARIANT: lf
+        run: |
+          set -eu
+          mapfile -t files < <(grep -v -e '^[[:space:]]*$' -e '^#' "$GITHUB_WORKSPACE/.github/sglang-extension-tests.txt")
+          test "${#files[@]}" -gt 0
+          ../.venv/bin/python -m pytest -q --basetemp "$RUNNER_TEMP/byul-sglang-extension-pytest" "${files[@]}"

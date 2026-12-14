@@ -1,0 +1,122 @@
+"""Replay the previous AWS round without changing its captured inputs."""
+
+import gzip
+import json
+import os
+from pathlib import Path
+import shutil
+import tarfile
+from unittest.mock import patch
+
+import pytest
+
+from serving_runtime.cli import main
+from serving_runtime.enforcement.clock_history import snapshot_clock_resolver
+from serving_runtime.observation.request_attribution import project_request_attribution
+from serving_runtime.observation.request_attribution import attribute_incident_window
+from serving_runtime.observation.store import JsonlStore
+from test_host_collector_bootstrap import collector
+
+
+def test_previous_field_clock_gate_and_incident_agree(tmp_path, capsys):
+    evidence = os.environ.get("BYUL_PREVIOUS_CLOCK_FIELD")
+    if not evidence:
+        pytest.skip("set BYUL_PREVIOUS_CLOCK_FIELD to the preserved 17-4 directory")
+    field = Path(evidence)
+    inputs = field / "inputs"
+    for name in ("observations", "gateway_records"):
+        destination = tmp_path / f"{name}.jsonl"
+        with gzip.open(inputs / f"{name}.jsonl.gz", "rb") as raw, destination.open("wb") as dst:
+            shutil.copyfileobj(raw, dst)
+        destination.chmod(0o600)
+    with tarfile.open(inputs / "sensors.tar.gz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    with tarfile.open(inputs / "engine-audit.tar.gz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    def saved(name):
+        return json.loads((field / name).read_text())
+    expected_event, = saved("gate-verdict.json")["operator"]
+    key = expected_event["event_key"]
+    status = saved("status.json")
+    operator = saved("overlap.json")["operator"]
+    old_incident = saved("incident.json")
+    window = old_incident["window"]
+    keys = {row["event_key"].encode() for row in old_incident["events"]}
+    events = [json.loads(row) for row in (tmp_path / "observations.jsonl").read_bytes().splitlines()
+              if any(ref in row for ref in keys)]
+    assert len(events) == len(keys)
+    snapshot = tmp_path / "tetragon-identities.json"
+    context = "byul-runtime-e1"
+    session = status["observation_session_id"]
+    resolver = snapshot_clock_resolver(snapshot, lambda: context, session=session, archived=True)
+    live = project_request_attribution(
+        events, JsonlStore(tmp_path / "gateway_records.jsonl"), late_clock=resolver,
+        engine_audit_path=tmp_path / "engine-audit",
+    )
+    with patch("serving_runtime.cli.version", return_value="source-test"):
+        assert main([
+            "incident", "attribute", "--start", window["start_at"], "--end", window["end_at"],
+            "--pod", operator["pod"], "--gateway-records", str(tmp_path / "gateway_records.jsonl"),
+            "--observation-records", str(tmp_path / "observations.jsonl"),
+            "--engine-audit-dir", str(tmp_path / "engine-audit"),
+            "--clock-snapshot", str(snapshot), "--clock-context", context,
+        ]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    cli, = [row for row in payload["events"] if row.get("event_key") == key]
+    archived, = [row for row in saved("tetragon.json")["observations"] if row.get("event_key") == key]
+    def verdict(row):
+        result = row["request_attribution"]
+        request = result["request"]
+        return (result["actor_state"], request.get("clock_derivation"), request["clock"],
+                request["state"], request["reason"], request["candidates"],
+                request["attribution_evidence"]["plugin_match"])
+    assert {row["event_key"]: verdict(row) for row in payload["events"]} == {
+        row["event_key"]: verdict(row) for row in live
+    }
+    assert verdict(cli) == verdict(archived)
+    assert verdict(cli)[:2] == ("confirmed", "bridged")
+    assert verdict(cli)[-1] is None
+    assert all(row["request_attribution"]["request"]["attribution_evidence"]["plugin_match"] is None
+               for row in payload["events"])
+    assert collector.operator_exec_samples(tmp_path / "tetragon.jsonl", operator, live, {operator["node"]}, session) == (1, 1)
+
+
+def test_field_exec_gateway_and_incident_share_windowed_audit_verdict(tmp_path):
+    evidence = os.environ.get("BYUL_CLOCK_EXEC_FIELD")
+    if not evidence:
+        pytest.skip("set BYUL_CLOCK_EXEC_FIELD to the preserved 17-3 directory")
+    field = Path(evidence)
+    inputs = field / "inputs"
+    incident = json.loads((field / "incident.json").read_text())
+    expected, = [row for row in incident["events"] if row.get("kind") == "process_exec"
+                 and row.get("binary") == "/usr/bin/id"]
+    marker = json.loads((field / "marker.http.json").read_text())["request_id"]
+    status = json.loads((field / "status.json").read_text())
+    for name in ("observations", "gateway_records"):
+        destination = tmp_path / f"{name}.jsonl"
+        with gzip.open(inputs / f"{name}.jsonl.gz", "rb") as source, destination.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        destination.chmod(0o600)
+    for filename in ("sensors.tar.gz", "engine-audit.tar.gz"):
+        with tarfile.open(inputs / filename) as archive:
+            archive.extractall(tmp_path, filter="data")
+    key = expected["event_key"]
+    raw, = [json.loads(row) for row in (tmp_path / "observations.jsonl").read_bytes().splitlines() if key.encode() in row]
+    snapshot = tmp_path / "tetragon-identities.json"
+    context = "byul-runtime-e1"
+    resolver = snapshot_clock_resolver(snapshot, lambda: context, session=status["observation_session_id"], archived=True)
+    api, = project_request_attribution([raw], JsonlStore(tmp_path / "gateway_records.jsonl"),
+                                        late_clock=resolver, engine_audit_path=tmp_path / "engine-audit")
+    window = incident["window"]
+    current = attribute_incident_window(
+        gateway_records_path=tmp_path / "gateway_records.jsonl", engine_audit_path=tmp_path / "engine-audit",
+        observation_records_path=tmp_path / "observations.jsonl", start_at=window["start_at"],
+        end_at=window["end_at"], pod=window["pod"], clock_snapshot_path=snapshot, clock_context=context,
+    )
+    cli, = [row for row in current["events"] if row.get("event_key") == key]
+    a = api["request_attribution"]["request"]
+    c = cli["request_attribution"]["request"]
+    assert (a["clock"], a["candidates"]) == (c["clock"], c["candidates"])
+    assert a["attribution_evidence"]["tier"] == c["attribution_evidence"]["tier"] == "plugin_matched"
+    assert a["attribution_evidence"]["plugin_match"] == c["attribution_evidence"]["plugin_match"]
+    assert c["attribution_evidence"]["plugin_match"]["request_id"] == marker

@@ -26,6 +26,11 @@ Request logging (OBS-09, 2026-12-04 user decision, campaign only): both versions
 This is a test-only exception to the enterprise policy against request bodies in logs; the trial
 requests carry only synthetic text and synthetic secrets, and the policy values stay unchanged.
 Native-input (REQ-08) inputs are not generated yet; it stops with its own reason.
+REQ-06 (2026-12-09 user decision A): both versions launch with `VLLM_ENABLE_RESPONSES_API_STORE=1` (the only
+added environment row), and the product sends the direct-origin stored-response requests from the engine test
+probe, the Pod the owned `ordinary-engine-ingress` policy already admits (the external probe stays refused).
+The decided per-version producer-sensor boot and LIF-14 profiler variant boot are not wired: a product run
+binds one engine target per version and executor (see `update/DECISIONS.md` 2026-12-09 open question).
 Supply window (2026-12-04 user decision "공급 대조 추가 기동 허용", SUP-05 first): after guard's main
 dispatch of a version (`<side>-main-dispatched.txt`) the front step removes that version's main Pod,
 boots its owned changed-supply role Pods (`supply_window`), publishes their role files and announces
@@ -33,6 +38,17 @@ them; guard dispatches SUP-05 for that side in the same attempt, and the role na
 `<side>-dispatched.txt`. Seconds and an estimated cost per side are in `result.json`. LIF-01 and SUP-07
 run first in the window on one GPU Pod per side (real engine boots; `supply_window.open_gpu`), with
 guard's announcement wait at the product maximum while a GPU check is in the window.
+
+Stock-only release pairs (`--pair 0.5.22,0.5.23 --engine sglang`, 2026-12-13 user instruction "vLLM에 한 조치를
+SGLang에도"): the engine name selects the provider whose release rows (`get_provider(engine).release_profile`)
+name the pair; a row carrying `stock_campaign` (SGLang) boots the row's stock launch only
+(`prepare_stock_side`, `stock.render_stock_side`): uid 2000, read-only `/models`, `/cache` with the row's cache
+directories, `/ready` probes, the row's request logging (OBS-09) and `--enable-response-store` (REQ-06)
+arguments and the enterprise-approved guard chat template (REQ-07·SUP-03, as on vLLM) on both versions, and
+no guard sensor, overlay, `--middleware`, startup trace, engine-callback session or supply window. The ENV
+and target name the engine (`sglang`), the lab Gateway runs the `sglang` backend; OBS-11 collection and the
+PLT-07 Cilium pin are the same as on vLLM. guard's executors read the release's declared engine-record
+absences themselves.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
@@ -42,6 +58,10 @@ re-qualification run: the pre-boot path with the re-qualification callback setti
 native-input part in the chain, the chain ownership checked against the approved table before any
 boot, fixed cases sent from the probe, records copied from the hostPath, then the negative controls
 and one bundle per producer key on the host (`requal_run`). No guard update, no RES, no store.
+After each version's main boot is torn down, a second boot of that version (requalify only, 2026-12-08
+decision (A)) runs the REQ-08·09 product executors with the engine window set to the REQ-09 policy input
+limit plus one output token (`projection_version`, `requal_projection`); campaign and preboot keep the
+approved window.
 """
 from __future__ import annotations
 
@@ -58,6 +78,7 @@ from guard.collectors import sensor_chain
 from guard.executors import execution_scope
 from guard.executors.kubernetes_normal_startup_load import SENSOR_OVERLAY_SCHEMA
 from guard.runtime.kubernetes_transition import MAX_TRANSITION_SECONDS
+import requal_projection
 import requal_run
 import supply_window
 
@@ -117,7 +138,8 @@ def sensor_overlay_conditions(states):
     """
     conditions = {}
     for side, state in states.items():
-        args = list(state["overlay"]["args"])
+        # A stock-only release (SGLang, 2026-12-13) carries no overlay: no arguments, no wrapper.
+        args = list((state["overlay"] or {}).get("args", []))
         wrapped = args[:2] == list(LIFECYCLE_MIDDLEWARE_ARGS)
         conditions[side] = {
             "version": state["release"]["version"], "args": args,
@@ -286,7 +308,8 @@ def _owned_directory(path, mode, *, engine=False):
     return path
 
 
-def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False):
+def prepare_side(stock, root, side, release, model_root, *, collection_probe=False, requalify=False,
+                 projection_window=None, profile=None):
     """Lifecycle and callback sensors, the sensor chain and the sensor-carrying engine Pod of one version.
 
     The one-boot campaign keeps the stock `lab: false` target. Its lifecycle sensor records are
@@ -301,12 +324,27 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     carries the re-qualification settings (`requal_run.CALLBACK_FLAGS` and the fixed graph case
     prompts), the native-input part joins the chain with its two mounts, and the chain is built
     with the resulting ownership table. Target, `lab: false` and the middleware stay the same.
+
+    REQ-06 stored Responses (2026-12-09 user decision A): the campaign and preboot render adds
+    `VLLM_ENABLE_RESPONSES_API_STORE=1` to the engine environment of both versions
+    (`stock.responses_store_declaration`, that one variable only). The re-qualification boots keep the
+    launch their producer bundles were made on (no store switch).
+
+    `projection_window` (requalify only, 2026-12-08 decision (A)): the REQ-08·09 projection boot of the same
+    version, rendered with the engine window replaced by this value (`stock.projection_window_launch`). It
+    gets its own folder, run namespace and fresh lifecycle, callback and native-input sessions, so its
+    journals never mix with the main requalify boot's records.
+
+    `profile` (release boot check only) replaces the version's campaign lifecycle profile, e.g. by its
+    stream variant; the campaign and pre-boot never pass it.
     """
+    if projection_window is not None and not requalify:
+        raise ValueError("CAMPAIGN_PROJECTION_WINDOW_REQUALIFY_ONLY")
     import shutil
     from guard.collectors import lifecycle
     folder = _owned_directory(root / side, 0o755)
     assets = folder / "lifecycle-prepared"
-    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=campaign_profile(release["version"]))
+    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=profile or campaign_profile(release["version"]))
     if lifecycle.load_prepared(assets / "manifest.json") != prepared:
         raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
     pod_assets = folder / "lifecycle-assets"
@@ -326,7 +364,8 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
     run = root.name + "-" + side
     metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
                                                          collection_probe=collection_probe, approved_template=True,
-                                                         request_logging=True)
+                                                         request_logging=True, projection_window=projection_window,
+                                                         responses_store=not requalify)
     # SUP-03 (2026-12-04 decision): the callback sensor records the supply files the engine opens
     # under the model root, the approved chat template and the Hugging Face home (settings only;
     # the callback sources and the chain bytes do not change).
@@ -355,7 +394,52 @@ def prepare_side(stock, root, side, release, model_root, *, collection_probe=Fal
             "lifecycle_prepared": assets / "manifest.json", "session": prepared["session"], "chain": chain,
             "callback_prepared": callbacks / "manifest.json", "callback": callback,
             "callback_manifests": folder / "callback-manifests", "record_dirs": record_dirs, "overlay_hosts": hosts,
-            "native_input": native, "requalify": requalify}
+            "native_input": native, "requalify": requalify, "projection_window": projection_window}
+
+
+def stock_release_pair(stock, releases):
+    """{side: admission} of a pair whose exact release rows are stock-only (SGLang, 2026-12-13), else {}.
+
+    The admission (`stock_campaign` of the row, `stock.stock_admission`) is release data: the executors that
+    run their HTTP and Kubernetes procedure on the stock target and the engine records the release does not
+    provide. Both versions take the same path; a pair mixing a stock-only row and a sensor-carrying one is
+    refused before anything is prepared.
+    """
+    admissions = {side: stock.stock_admission(releases[side]) for side in SIDES}
+    present = [admission is not None for admission in admissions.values()]
+    if any(present) and not all(present):
+        raise ValueError("CAMPAIGN_ENGINE_PAIR_MIXED")
+    return admissions if all(present) else {}
+
+
+def prepare_stock_side(stock, root, side, release, model_root, *, collection_probe=False):
+    """The stock engine Pod of one version of a stock-only release row (SGLang 0.5.22·0.5.23, 2026-12-13).
+
+    No guard sensor is attached: no lifecycle, callback, profiler or native-input part, no sensor chain, no
+    `--middleware`, no startup trace and no engine-callback session, so the target carries no
+    `guard_sensor_overlay` (its schema has no empty overlay; absent means none) and no `guard_overlay_code`.
+    The launch is the row's stock launch plus the campaign's request logging (OBS-09) and stored Responses
+    (REQ-06) additions spelled by the same row, identical on both versions, and the enterprise-approved guard
+    chat template exactly as on vLLM (REQ-07·SUP-03: read-only file mount and `--chat-template <path>`; the
+    engine-neutral asset is written by `install_approved_template`). The PLT-09 lab receivers and the lab
+    Gateway share the namespace as on vLLM; the engine's PLT-09 sender files go into its own stock `/cache`
+    (`STOCK_RECORD_DIR`, written by `boot`) instead of an added mount.
+    """
+    folder = _owned_directory(root / side, 0o755)
+    run = root.name + "-" + side
+    metadata, deployment, probe, cache = stock.render_side(root, run, release, model_root,
+                                                           collection_probe=collection_probe, approved_template=True,
+                                                           request_logging=True, responses_store=True)
+    if metadata.get("release_launch") is None:
+        raise ValueError("CAMPAIGN_STOCK_RELEASE_RENDER_REQUIRED")
+    install_approved_template(metadata["chat_template"])
+    record_dirs = record_transport_assets(stock, folder)
+    # The PLT-09 lab receivers and the lab Gateway share the namespace; the stock Pod checks leave them out.
+    metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
+    return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
+            "probe": probe, "cache": cache, "folder": folder, "overlay": None, "stock_only": True,
+            "record_dirs": record_dirs, "overlay_hosts": {}, "session": None, "chain": None, "callback": None,
+            "native_input": None, "requalify": False, "projection_window": None}
 
 
 def prepare_native_input(stock, folder, release):
@@ -440,8 +524,9 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/serving_engine.py", "vllm/entrypoints/openai/chat_completion/serving.py",
     "vllm/entrypoints/openai/chat_completion/protocol.py", "vllm/entrypoints/openai/completion/serving.py",
     "vllm/entrypoints/generate/base/protocol.py", "vllm/entrypoints/serve/elastic_ep/api_router.py",
+    "vllm/entrypoints/serve/elastic_ep/middleware.py",
     # The reviewed elastic_ep safe probe also cites these two (REQ-01·REQ-03 fixed fixtures need the
-    # same probe on both releases; today only 0.31.0 is reviewed, so the fixtures differ).
+    # same probe on both releases; both GPU images are pinned since 2026-12-06).
     "vllm/entrypoints/serve/utils/api_utils.py", "vllm/entrypoints/serve/exception_handling/handlers/http.py",
     "vllm/tracing/__init__.py", "vllm/tracing/otel.py", "vllm/tracing/utils.py", "vllm/utils/system_utils.py",
     # REQ-08 native-input profiles also pin these two HTTP protocol sources (adapters/assets/
@@ -482,6 +567,35 @@ IMAGE_SOURCE_PATHS = (
     "vllm/entrypoints/openai/tool_parsers/abstract_tool_parser.py", "vllm/tool_parsers/abstract_tool_parser.py",
     "vllm/reasoning/abs_reasoning_parsers.py", "vllm/transformers_utils/config.py",
     "vllm/transformers_utils/utils.py", "vllm/model_executor/model_loader/__init__.py",
+    # requalify-e2a7f4b60bf7 (2026-12-07): modules the composite chain loads whose 0.30.0 bytes no export
+    # carried. The /8 pins of default_loader and kv_cache_coordinator are 0.31.0 bytes (verified=false on
+    # 0.30.0, no /25 row); the V2 runner and its states are what the runner-consumption V2 observer pins
+    # (0.30.0 install gap) and, with qwen2, what the /23 termination member claims on 0.31.0. Reading them
+    # is what a reviewed per-function pin row needs first (captured by preboot-88db0972383d; reviewed 2026-12-08:
+    # /37 rows, the default_loader 3-value reader, and the V2 runner declared not a target under
+    # VLLM_USE_V2_MODEL_RUNNER=0, update/docs/dev-1/campaign030-lifecycle-v2-review.json). Collection only; an
+    # absent path reads null.
+    "vllm/model_executor/model_loader/default_loader.py", "vllm/v1/core/kv_cache_coordinator.py",
+    "vllm/v1/worker/gpu/model_runner.py", "vllm/v1/worker/gpu/states.py", "vllm/model_executor/models/qwen2.py",
+    # SUP-03·SUP-04 surface closure blockers (vllm_code_selection_surface.json, 2026-12-07): the frontend parser
+    # and app, the config class modules add_cli_args registers, and the loaders the option values reach.
+    # Module names are the upstream layout; a module absent in an image reads null (not a review result).
+    "vllm/entrypoints/launchers/cli_args.py", "vllm/entrypoints/launchers/app.py", "vllm/config/__init__.py",
+    "vllm/config/vllm.py", "vllm/config/attention.py", "vllm/config/cache.py", "vllm/config/compilation.py",
+    "vllm/config/device.py", "vllm/config/ec_transfer.py", "vllm/config/eplb.py", "vllm/config/kernel.py",
+    "vllm/config/kv_events.py", "vllm/config/kv_transfer.py", "vllm/config/multimodal.py",
+    "vllm/config/observability.py", "vllm/config/offload.py", "vllm/config/pooler.py", "vllm/config/profiler.py",
+    "vllm/config/reasoning.py", "vllm/config/scheduler.py", "vllm/config/mamba.py", "vllm/config/diffusion.py",
+    "vllm/config/fault_tolerance.py", "vllm/config/weight_transfer.py", "vllm/config/logging.py",
+    "vllm/utils/import_utils.py", "vllm/plugins/io_processors/__init__.py",
+    "vllm/distributed/kv_transfer/kv_connector/factory.py",
+    "vllm/distributed/device_communicators/pynccl_wrapper.py",
+    "vllm/distributed/device_communicators/cuda_wrapper.py",
+    # REQ-12 output delivery member (2026-12-07): the wrapped output_processor functions were reviewed on the
+    # fixture bytes (`adapters/assets/vllm_output_delivery_review.json`); the installed bytes of both images
+    # and `vllm/outputs.py` (RequestOutput weak-reference support, a review limit) are read from the image.
+    # Collection only; an absent path reads null.
+    "vllm/v1/engine/output_processor.py", "vllm/outputs.py",
 )
 # The SUP-03·SUP-04 surface review reads these from both releases before `source_reviewed` may turn true.
 CODE_SELECTION_SOURCE_PATHS = (
@@ -721,6 +835,12 @@ def record_transport_assets(stock, folder):
     return dirs
 
 
+# A record receiver only relays a few TLS records: a small explicit request (with limits only, the
+# request defaults to the 200m limit). The two receivers stay up beside the main engine while
+# the before-main role Pods boot (supply_window.BEFORE_ROLE_RESOURCES: 6 CPU allocatable).
+RECORD_RESOURCES = {"requests": {"cpu": "20m", "memory": "32Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}
+
+
 def record_pods(stock, run, image, dirs):
     pods = []
     for role, label in RECORD_ROLES.items():
@@ -733,7 +853,7 @@ def record_pods(stock, run, image, dirs):
                                                  str(RECORD_PORTS[role])],
                                      "securityContext": {"allowPrivilegeEscalation": False, "runAsNonRoot": True,
                                                          "runAsUser": ENGINE_UID, "runAsGroup": 0},
-                                     "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}},
+                                     "resources": deepcopy(RECORD_RESOURCES),
                                      "volumeMounts": [{"name": "record-transport", "mountPath": RECORD_DIR,
                                                        "readOnly": True}]}],
                      "volumes": [{"name": "record-transport",
@@ -760,8 +880,45 @@ def record_network_policies(stock, run):
     }
 
 
-def record_transport_declaration(stock, kubeconfig, run, uid):
-    """The target's `record_transport`: the collector as a bound sender and both segments."""
+# A stock-only release (SGLang, 2026-12-13) gets no guard mount, so the engine's PLT-09 sender files (the
+# lab CA and its client certificate, the same files the vLLM overlay mounts at RECORD_DIR) are written into
+# the engine's own stock `/cache` host directory before its boot (`stock_cache`).
+STOCK_RECORD_SUBDIRECTORY = "byul-record-transport"
+STOCK_RECORD_DIR = "/cache/" + STOCK_RECORD_SUBDIRECTORY
+
+
+def record_engine_dir(state):
+    """Where the engine container reads its PLT-09 sender files."""
+    return STOCK_RECORD_DIR if state.get("stock_only") else RECORD_DIR
+
+
+def stock_cache(state):
+    """The release row's cache directories and the engine's PLT-09 sender files in a stock-only `/cache`.
+
+    Each directory is the engine user's own (0700); the row lists them because the stock environment points
+    TMPDIR, HOME, XDG, Hugging Face, compiler and pycache caches there. Returns the sender folder.
+    """
+    cache = Path(state["cache"])
+    for name in state["metadata"]["cache_directories"]:
+        if not (cache / name).exists():  # `home` is already the engine user's (boot).
+            _owned_directory(cache / name, 0o700, engine=True)
+    sender = _owned_directory(cache / STOCK_RECORD_SUBDIRECTORY, 0o700, engine=True)
+    for path in sorted(Path(state["record_dirs"]["engine"]).iterdir()):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("CAMPAIGN_RECORD_SENDER_FILES_INVALID")
+        copy = sender / path.name
+        with copy.open("xb") as stream:
+            stream.write(path.read_bytes())
+        os.chown(copy, ENGINE_UID, 0)
+        copy.chmod(0o400 if path.name.endswith("-key.pem") else 0o444)
+    return sender
+
+
+def record_transport_declaration(stock, kubeconfig, run, uid, *, engine_dir=RECORD_DIR):
+    """The target's `record_transport`: the collector as a bound sender and both segments.
+
+    `engine_dir`: where the engine container reads its sender files (`record_engine_dir`).
+    """
     namespace = stock.owned_namespace(kubeconfig, run, uid)
     pods = {role: stock.read(kubeconfig, "-n", run, "get", "pod", label) for role, label in RECORD_ROLES.items()}
     bindings = {role: stock.inputs._binding(pod, namespace, role) for role, pod in pods.items()}
@@ -774,7 +931,7 @@ def record_transport_declaration(stock, kubeconfig, run, uid):
 
     # Names follow the confirmed enterprise segments (PLT-09 record_transport_segments).
     return {"pods": {"collector": bindings["collector"]},
-            "segments": [segment("engine-collector", "engine", "collector", RECORD_DIR),
+            "segments": [segment("engine-collector", "engine", "collector", engine_dir),
                          segment("collector-sink", "collector", "sink", RECORD_DIR)]}
 
 
@@ -892,9 +1049,31 @@ def _json_text(value):
     return json.dumps(value, indent=2) + "\n"
 
 
-def gateway_documents(stock, run, image, engine_ip, served_model, engine_version, tokens):
-    """ConfigMap, Gateway Pod (gateway + relay) and external probe Pod for one version."""
+# The runtime Gateway backend of a vLLM version (runtime-backend/1.0 `kind`, health and version routes).
+VLLM_GATEWAY_BACKEND = {"kind": "vllm", "health_path": "/health", "version_path": "/version"}
+
+
+def gateway_backend(state):
+    """The runtime Gateway backend kind and routes of one version.
+
+    vLLM keeps the values above. A stock-only release row (SGLang, 2026-12-13) gives its engine name as the
+    backend kind (the runtime's `vllm`/`sglang` identifiers are the engine identity contract's names), its
+    readiness route as the health route and no version route (`version_path` null: SGLang has no `/version`;
+    runtime/deploy/gpu-lab-sglang/backend-config.patch.yaml).
+    """
+    launch = state["metadata"].get("release_launch")
+    if launch is None:
+        return dict(VLLM_GATEWAY_BACKEND)
+    return {"kind": state["release"]["engine"], "health_path": launch["readiness_path"], "version_path": None}
+
+
+def gateway_documents(stock, run, image, engine_ip, served_model, engine_version, tokens, backend=None):
+    """ConfigMap, Gateway Pod (gateway + relay) and external probe Pod for one version.
+
+    `backend` (`gateway_backend`): the backend kind and routes; None is the vLLM backend.
+    """
     import hashlib
+    backend = dict(VLLM_GATEWAY_BACKEND) if backend is None else backend
     labels = {"guard.run": run, stock.LABEL: run}
     target_id = "campaign-" + run
     validity = {"valid_from": "2026-01-01T00:00:00+00:00", "valid_until": "2027-12-31T23:59:59+00:00"}
@@ -908,7 +1087,7 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
         "approval_ref": "CAMPAIGN-LAB-EXAMPLE", "approved_at": "2026-12-01T00:00:00+00:00",
         "valid_until": validity["valid_until"]}]})
     target = _json_text({"schema_version": "runtime-target/1.0", "target_id": target_id, "target_ref": "CAMPAIGN-" + run,
-                         "engine": {"kind": "vllm", "version": engine_version}, "model": {"id": served_model},
+                         "engine": {"kind": backend["kind"], "version": engine_version}, "model": {"id": served_model},
                          "baseline_ref": None})
     bundle = _json_text({"schema_version": "byul-policy-bundle/0.1", "bundle_id": "bundle-" + target_id,
         "created_at": "2026-12-01T00:00:00+00:00",
@@ -923,9 +1102,11 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
             {"role": "target", "path": "target.json", "schema_version": "runtime-target/1.0",
              "sha256": sha(target), "bytes": len(target.encode())}]})
     engine = f"http://{engine_ip}:8000"
-    backend = _json_text({"schema_version": "runtime-backend/1.0", "kind": "vllm", "base_url": engine,
-                          "model_map": {served_model: served_model}, "health_path": "/health",
-                          "models_path": "/v1/models", "version_path": "/version", "metrics_url": engine + "/metrics",
+    kind = backend["kind"]
+    backend = _json_text({"schema_version": "runtime-backend/1.0", "kind": kind, "base_url": engine,
+                          "model_map": {served_model: served_model}, "health_path": backend["health_path"],
+                          "models_path": "/v1/models", "version_path": backend["version_path"],
+                          "metrics_url": engine + "/metrics",
                           "timeouts": {"relay_timeout_s": 60, "status_timeout_s": 5, "stream_idle_timeout_s": 30,
                                        "request_deadline_s": 120}})
     auth = _json_text({"schema_version": "runtime-auth/1.0", "auth_ref": "CAMPAIGN-AUTH-EXAMPLE",
@@ -947,7 +1128,7 @@ def gateway_documents(stock, run, image, engine_ip, served_model, engine_version
                                             "seccompProfile": {"type": "RuntimeDefault"}},
                         "containers": [
                             {"name": "gateway", "image": image, "imagePullPolicy": "Never",
-                             "args": ["mvp", "--backend", "vllm", "--backend-config", "/etc/serving/backend/backend.json",
+                             "args": ["mvp", "--backend", kind, "--backend-config", "/etc/serving/backend/backend.json",
                                       "--policy-bundle", "/etc/serving/bundle", "--auth-config", "/etc/serving/auth/auth.json",
                                       "--gateway-port", str(GATEWAY_LOOPBACK_PORT), "--data-dir", "/srv/serving/runtime/data",
                                       "--environment", "byul-update-campaign", "--run-id", run],
@@ -1048,9 +1229,12 @@ def start_gateway(stock, kubeconfig, state):
     if len(engines) != 1 or not engines[0]["status"].get("podIP"):
         raise ValueError("CAMPAIGN_GATEWAY_ENGINE_UNAVAILABLE")
     argv = state["metadata"]["launch"]["argv"]
-    served = argv[argv.index("--served-model-name") + 1]
+    # The served-name option in the release row's spelling (a stock-only row), else the vLLM one.
+    names = (state["metadata"].get("release_launch") or {}).get("argument_names") or {}
+    served = argv[argv.index(names.get("served_model_name", "--served-model-name")) + 1]
     for document in gateway_documents(stock, run, GATEWAY_IMAGE, engines[0]["status"]["podIP"], served,
-                                      state["metadata"]["engine_version"], state["gateway_tokens"]):
+                                      state["metadata"]["engine_version"], state["gateway_tokens"],
+                                      backend=gateway_backend(state)):
         stock.create(kubeconfig, document)
     for label in GATEWAY_ROLES.values():
         stock.kube(kubeconfig, "-n", run, "wait", "--for=condition=Ready", f"pod/{label}", "--timeout=90s", timeout=95)
@@ -1063,6 +1247,8 @@ def boot(stock, kubeconfig, state, namespaces):
     os.chown(cache, ENGINE_UID, 0)
     (cache / "home").mkdir(mode=0o700)
     os.chown(cache / "home", ENGINE_UID, 0)
+    if state.get("stock_only"):
+        stock_cache(state)
     if state.get("startup_trace") is not None:
         install_startup_trace(cache, state["startup_trace"])
     namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
@@ -1153,13 +1339,16 @@ def target_additions(stock, kubeconfig, state, side, result):
 
     def augment(target, env):
         target = cilium(target, env)
-        try:
-            target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            result.setdefault("overlay_code_errors", {})[side] = stock.diagnostic(error)
+        # A stock-only release puts no guard file on the engine's code paths: nothing to declare (the schema
+        # has no empty declaration; absent means none).
+        if not state.get("stock_only"):
+            try:
+                target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                result.setdefault("overlay_code_errors", {})[side] = stock.diagnostic(error)
         try:
             target = {**target, "record_transport": record_transport_declaration(
-                stock, kubeconfig, state["run"], state["uid"])}
+                stock, kubeconfig, state["run"], state["uid"], engine_dir=record_engine_dir(state))}
         except (KeyError, OSError, TypeError, ValueError) as error:
             result.setdefault("plt09_transport_errors", {})[side] = stock.diagnostic(error)
         try:
@@ -1185,8 +1374,13 @@ def observe_side(stock, kubeconfig, context, state, devices, output, *, declared
     for name, spec in gateway_network_policies(stock, state["run"]).items():
         stock.add_network_policy(kubeconfig, state["run"], name, spec)
     stock.save(output, "startup-prefix-status.json", {"error": prefix_error})
-    stock.save(output, "image-sources-status.json",
-               {"error": image_sources(stock, kubeconfig, captured["target"], output)})
+    if state.get("stock_only"):
+        # IMAGE_SOURCE_PATHS are vLLM package files; no source path list is reviewed for this engine yet.
+        stock.save(output, "image-sources-status.json",
+                   {"error": None, "skipped": "CAMPAIGN_IMAGE_SOURCE_PATHS_NOT_FOR_THIS_ENGINE"})
+    else:
+        stock.save(output, "image-sources-status.json",
+                   {"error": image_sources(stock, kubeconfig, captured["target"], output)})
     state.update(captured=captured, identities=identities)
     return captured
 
@@ -1205,13 +1399,19 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     # Every shared-session member gets the version's lifecycle prepared (2026-12-03 D1). On the stock
     # target the readers (LIF-10, LIF-12, REQ-12) qualify by the declared overlay and LIF-07 and LIF-14
     # by the stock overlay admission (2026-12-04, kubernetes_lab_targets); the member order stays unchanged.
+    # A stock-only release (SGLang, 2026-12-13) has no lifecycle or callback session: its executor sections get
+    # the target only, and the executors read the release's declared engine-record absence themselves.
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
-                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in selected]
-    # One callback session per version; the candidate manifests appear with its target.
+                 for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER
+                 if cid in selected and states[side].get("lifecycle_prepared") is not None]
+    # One callback session per version; the candidate manifests appear with its target. A check on its
+    # declared engine-record absence entry (both releases declare no callback records, 2026-12-13) binds none.
+    absence_entries = campaign.absence_entry_checks(config)
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),
                                             "max_duration_seconds": 300}}, cid)
-                  for side in SIDES for cid in CALLBACK_CHECKS if cid in selected]
+                  for side in SIDES for cid in CALLBACK_CHECKS
+                  if cid in selected and cid not in absence_entries and states[side].get("callback_prepared") is not None]
     merged = campaign.merge_fragments(config, pack, fragments)
     # REQ-07 runs its fixed-template challenge on the approved-template launch (2026-12-01).
     req07 = config.get("check_config", {}).get("REQ-07")
@@ -1220,8 +1420,9 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
         if not req07:
             del config["check_config"]["REQ-07"]
     # The boundary search for an enterprise input budget (VE-NURI 1792, 2026-12-03) adds up
-    # tokenize counts past the default 16384; one shared ceiling keeps both versions alike.
-    if "REQ-07" in selected:
+    # tokenize counts past the default 16384; one shared ceiling keeps both versions alike. Written only when
+    # its executor is selected (an entry without its executor would reject the whole configuration).
+    if "REQ-07" in selected and pack.checks["REQ-07"].executor in config["executors"]:
         config.setdefault("check_config", {}).setdefault("REQ-07", {})["max_total_probe_tokens"] = REQ07_PROBE_TOKEN_BUDGET
     # REQ-13 Gateway leg (2026-12-02): each version's target already carries the lab Gateway
     # route declaration, so it is also the route target; the caller is the general principal.
@@ -1248,6 +1449,24 @@ def collect_obs11(stock, kubeconfig, captured, folder, values, session, result):
         obs11_capture.capture(kubeconfig, captured, folder, values, session=session)
     except (KeyError, TypeError, ValueError, RuntimeError, OSError) as error:
         result.setdefault("obs11_errors", []).append(stock.diagnostic(error))
+
+
+def exception_record(error):
+    """Where a front step stopped: the exception type and its frames (file name, line, function).
+
+    `stock.diagnostic` keeps only an upper-case code, so a non-coded exception (for example the
+    re-qualification run's `ModuleNotFoundError` for pytest, 2026-12-06) became a bare
+    `MAIN_CAPTURE_UNAVAILABLE`. The message is never kept (paths or values could appear there);
+    a missing module's name is kept when it is a plain dotted identifier.
+    """
+    import traceback
+    record = {"error_type": type(error).__name__,
+              "exception_frames": [{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
+                                   for frame in traceback.extract_tb(error.__traceback__)]}
+    name = getattr(error, "name", None) if isinstance(error, ModuleNotFoundError) else None
+    if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}", name):
+        record["missing_module"] = name
+    return record
 
 
 def failure_code(error):
@@ -1320,7 +1539,6 @@ class GuardRun:
 def execute(args):
     import secrets
     import signal
-    import traceback
     from datetime import datetime
     import stock_capture as stock
     from guard.models import canonical_json, load_pack
@@ -1347,19 +1565,46 @@ def execute(args):
         checks = campaign.single_gpu_checks(pack)
         policy = campaign_policy(pack, checks, deadline)
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
-        approved, releases = stock.preflight(args.reference)
+        pair = getattr(args, "pair", None)
+        engine = getattr(args, "engine", None)
+        if engine is None:
+            # Without a pair the call is exactly the MVP one (the existing stand-ins take only the reference).
+            approved, releases = (stock.preflight(args.reference) if pair is None
+                                  else stock.preflight(args.reference, pair=pair))
+        else:
+            # An engine-named pair (SGLang 0.5.22,0.5.23, 2026-12-13): that engine provider's release rows.
+            approved, releases = stock.preflight(args.reference, pair=pair, engine=engine)
+        # A non-MVP pair (2026-12-06 user decision) is recorded as such; the MVP table stays the official pair.
+        result["pair"] = {"baseline": releases["baseline"]["version"], "candidate": releases["candidate"]["version"],
+                          "mvp_pair": pair is None}
+        # A stock-only release pair (SGLang): no guard sensor, startup trace, callback session or supply window.
+        admissions = stock_release_pair(stock, releases) if engine is not None else {}
+        stock_only = bool(admissions)
+        if engine is not None:
+            result["engine"] = engine
+        if stock_only:
+            result["stock_admission"] = {side: {"executors": list(row["executors"]),
+                                                "engine_record_absence": {name: item.get("cause") for name, item
+                                                                          in row["engine_records"].items()}}
+                                         for side, row in admissions.items()}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
         remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
         result["phase"] = "host"
         # A removed stale engine may still hold the GPU for a moment: the same bounded wait as a teardown.
         context, devices = release_gpu(stock, kubeconfig, releases)
-        result["phase"] = "prepare-sensors"
-        states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
-                                     collection_probe="OBS-11" in checks) for side in SIDES}
+        if stock_only:
+            result["phase"] = "prepare-stock"
+            states = {side: prepare_stock_side(stock, root, side, releases[side], args.model_root,
+                                               collection_probe="OBS-11" in checks) for side in SIDES}
+        else:
+            result["phase"] = "prepare-sensors"
+            states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
+                                         collection_probe="OBS-11" in checks) for side in SIDES}
         result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
-        stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
-        if set(STARTUP_TRACE_CHECKS) & set(checks):
+        if not stock_only:
+            stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
+        if not stock_only and set(STARTUP_TRACE_CHECKS) & set(checks):
             # One trace session per version, bound to the confirmed policy (SUP-05·09·11 approval).
             for side, state in states.items():
                 try:
@@ -1374,10 +1619,12 @@ def execute(args):
         os.environ.update({ROLE_KEY_ENV[name]: token for name, token in tokens.items()})
         for state in states.values():
             state["gateway_tokens"] = tokens
-        cases = callback_cases(root / "callback-cases")
+        # No callback session on a stock-only release: no REQ-17·18 case manifests either.
+        cases = None if stock_only else callback_cases(root / "callback-cases")
         # SUP-03 role copies of the non-weight model files are made before any main engine boots, so no
         # copy read happens while an engine supply record is open (2026-12-04 decision, before-main phase).
-        before_checks = [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
+        # A stock-only release runs no supply window (its checks keep their main-pass entries).
+        before_checks = [] if stock_only else [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
         copies = supply_window.prepare_copies(root, args.model_root, before_checks) if before_checks else {}
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
@@ -1390,8 +1637,9 @@ def execute(args):
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
         envs = [observed["environment"], declared]
-        callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
-                           baseline["callback_manifests"])
+        if not stock_only:
+            callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
+                               baseline["callback_manifests"])
         # OBS-11: one collection session per version, declared now and exercised on that version's probe.
         obs11 = {side: secrets.token_hex(16) for side in SIDES} if "OBS-11" in checks else {}
         if obs11:
@@ -1400,7 +1648,7 @@ def execute(args):
         result["phase"] = "campaign-config"
         # Supply window (2026-12-04 decision): the role producer exists before guard starts so the
         # recipe binds it; the role files are only named here and published inside the window.
-        window_checks = [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
+        window_checks = [] if stock_only else [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
         window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks,
                                         policy_values=policy.values)
                   if window_checks else None)
@@ -1495,8 +1743,9 @@ def execute(args):
 
         def publish_candidate(captured):
             # Callback manifests name the published target, so they go first; the target last.
-            callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
-                               candidate["callback_manifests"], write=publish)
+            if not stock_only:
+                callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
+                                   candidate["callback_manifests"], write=publish)
             publish(candidate_target, captured["target"])
 
         after_checks = [cid for cid in window_checks if cid not in supply_window.BEFORE_MAIN_CHECKS]
@@ -1528,9 +1777,7 @@ def execute(args):
                       run_dir=str(run_dir))
         (export / "report.json").write_bytes(canonical_json(guard.report.to_dict()))
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
-        result.update(error_type=type(error).__name__, diagnostic=stock.diagnostic(error),
-                      exception_frames=[{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
-                                        for frame in traceback.extract_tb(error.__traceback__)])
+        result.update(exception_record(error), diagnostic=stock.diagnostic(error))
         print(json.dumps({"phase": result["phase"], "diagnostic": result["diagnostic"]}), flush=True)
     finally:
         if namespaces:
@@ -1908,6 +2155,7 @@ def preboot(args):
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("PREBOOT_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         # SIGTERM (timeout or operator): the finally block still removes listed namespaces and writes the report.
         result["reason_codes"].append("PREBOOT_INTERRUPTED")
@@ -1926,7 +2174,8 @@ def preboot(args):
                 "PREBOOT_CLEANUP_UNVERIFIED" if result["phase"] == "done" else "PREBOOT_INCOMPLETE")
         result["verdict"] = "PREBOOT_READY" if ready else "PREBOOT_FAILED"
         stock.save(export, "preboot.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "PREBOOT_READY"
 
 
@@ -1946,7 +2195,8 @@ def requalify_ownership(states):
 
 
 def engine_log_text(stock, kubeconfig, state):
-    """The engine container log (startup config line and chain codes are read from it; it is not saved)."""
+    """The engine container log (startup config line and chain codes are read from it; the log itself is not
+    saved: the projection boot keeps its SHA-256 and its matched `max_seq_len=` startup lines, `engine_window`)."""
     raw = stock.kube(kubeconfig, "-n", state["run"], "logs", "deployment/serving-engine", "-c", "engine",
                      limit=REQUALIFY_LOG_LIMIT, timeout=60)
     return raw.decode("utf-8", "replace")
@@ -1971,13 +2221,213 @@ def copy_records(state, destination):
     return copies
 
 
-def requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, tag):
-    """Boot one version with the re-qualification overlay, send the fixed cases, tear down, then qualify."""
+def projection_products(stock, state, captured, projection):
+    """REQ-08·09 product executors on the booted projection target (2026-12-08 user decisions):
+    (inputs, products, codes). A failure is recorded under `projection:` and never raises."""
+    if projection is None or state.get("native_input") is None:
+        return None, None, []
+    try:
+        inputs = requal_projection.projection_inputs(projection["pack"], projection["model_root"],
+                                                     target_path=captured["target_path"], native=state["native_input"],
+                                                     uid=ENGINE_UID)
+    except Exception as error:  # noqa: BLE001 - recorded, the boot is still torn down
+        return None, None, ["projection:REQUALIFY_PROJECTION_INPUTS_UNAVAILABLE", "projection:" + stock.diagnostic(error)]
+    try:
+        products = requal_projection.run_products(inputs, captured["environment"], Path(state["folder"]) / "projection-work")
+    except Exception as error:  # noqa: BLE001
+        return inputs, None, ["projection:REQUALIFY_PROJECTION_PRODUCT_FAILED", "projection:" + stock.diagnostic(error)]
+    return inputs, products, [f"projection:{kind}:{code}" for kind, row in products.items() for code in row["codes"]]
+
+
+# The REQ-08·09 projection boot (2026-12-08 decision (A)): a second boot of each version in the requalify run
+# only, same image, model, render and overlay, engine window = REQ-09 policy input limit + 1 output token.
+PROJECTION_SIDE_SUFFIX = "-projection"
+PROJECTION_BOOT_SCHEMA = "byul-requalify-projection-boot/1"
+PROJECTION_BOOT_NOTE = ("REQ-08·09 projection re-qualification boot, not a measurement: product executors and "
+                        "projection controls only, engine window from the REQ-09 policy (2026-12-08 decision (A))")
+# Startup lines kept when the projection boot does not become ready. No request has been sent before
+# readiness, so the engine log holds startup lines only.
+PROJECTION_DIAGNOSTIC_LOG = re.compile(
+    r"Error|Exception|Traceback|max_model_len|max_seq_len|too (?:short|long)|exceed|multi-?modal|encoder|profil"
+    r"|CUDA|memory|guard|sensor", re.IGNORECASE)
+
+
+def projection_boot_diagnostics(stock, kubeconfig, state, *, limit=60):
+    """Why the projection boot did not become ready: startup engine log lines (current and previous
+    container, matching PROJECTION_DIAGNOSTIC_LOG, at most `limit`, each cut to 400 chars) and the engine Pod
+    container states (phase, reason, exit code, restarts), never a spec or environment value."""
+    out = {"engine_log": None, "previous_engine_log": None, "log_errors": [], "containers": None, "pods_error": None}
+    for key, extra in (("engine_log", ()), ("previous_engine_log", ("--previous",))):
+        try:
+            raw = stock.kube(kubeconfig, "-n", state["run"], "logs", "deployment/serving-engine", "-c", "engine",
+                             "--tail=2000", *extra, limit=4 * 1024 * 1024, timeout=40)
+            lines = [line[:400] for line in raw.decode("utf-8", "replace").splitlines()
+                     if PROJECTION_DIAGNOSTIC_LOG.search(line)]
+            out[key] = lines[-limit:]
+        except Exception as error:  # noqa: BLE001 - diagnostics never change the codes
+            out["log_errors"].append(key + ":" + stock.diagnostic(error))
+
+    def state_of(value):
+        value = value if type(value) is dict else {}
+        kind = next(iter(value), None)
+        body = value.get(kind) if type(value.get(kind)) is dict else {}
+        return {"state": kind, "reason": body.get("reason"), "exit_code": body.get("exitCode")}
+
+    try:
+        pods = stock.read(kubeconfig, "-n", state["run"], "get", "pods", "-l", "app=serving-engine")
+        out["containers"] = [
+            {"pod_phase": (pod.get("status") or {}).get("phase"), "container": row.get("name"),
+             "restarts": row.get("restartCount"), "current": state_of(row.get("state")),
+             "last": state_of(row.get("lastState"))}
+            for pod in pods.get("items") or [] for row in (pod.get("status") or {}).get("containerStatuses") or []
+            if type(row) is dict]
+    except Exception as error:  # noqa: BLE001
+        out["pods_error"] = stock.diagnostic(error)
+    return out
+
+
+def projection_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, projection, *,
+                       bundles):
+    """The REQ-08·09 projection boot of one version, after the main requalify boot is torn down.
+
+    Boot (same network policy, readiness and overlay checks as the main boot), the two product executors
+    against the live target, the engine log, teardown and GPU release; then on the node: this boot's own
+    records, its chain checks (its selection rows count the product requests only: no fixed case is sent
+    here) and one projection bundle per kind under `bundles` (`requal_projection.qualify_projections`, with
+    the boot's window facts). Returns the boot report; every code in it is `projection:`-prefixed, so a
+    failure here never withholds the producer bundles of the main boot.
+    """
+    version = state["release"]["version"]
+    window = projection["window"]
+    report = {"schema": PROJECTION_BOOT_SCHEMA, **requal_run.LABELS, "note": PROJECTION_BOOT_NOTE, "version": version,
+              "side": state["side"], "run": state["run"], "engine_window_requested": window,
+              "render_window": deepcopy(state["metadata"].get("projection_window")), "phase": "boot",
+              "boot_ready": False, "readiness_diagnostics": None, "lifecycle": None, "overlay_qualification": None,
+              "lif01_overlay": None, "sup04": None, "products_run": False, "served_requests": 0, "engine_window": None,
+              "records": None, "chain_checks": None, "projections": {},
+              "teardown": {"workloads_removed": False, "namespace_cleanup": None, "gpu_idle": False},
+              "gpu_seconds": None, "reason_codes": []}
+    codes = []
+    captured, log, inputs, products = None, None, None, None
+    started = time.monotonic()
+    try:
+        print("requalify-projection-start-" + version, flush=True)
+        boot(stock, kubeconfig, state, namespaces)
+        report["boot_ready"] = True
+        report["phase"] = "observe"
+        captured, _, _ = stock.observe(kubeconfig, context, state["run"], state["uid"], state["metadata"],
+                                       state["probe"]["metadata"]["name"], output)
+        if set(captured["gpu_devices"]) != devices:
+            codes.append("REQUALIFY_PROJECTION_GPU_BINDING_MISMATCH")
+        # A render consistency check only (the launch comes from the render metadata): the window evidence is
+        # the engine's own startup line below (`ENGINE_WINDOW_MISMATCH`, `engine_window`).
+        if captured["target"]["comparison_config"]["launch"].get("max_model_len") != window:
+            codes.append("REQUALIFY_PROJECTION_WINDOW_NOT_DECLARED")
+        report["phase"] = "lifecycle"
+        report["lifecycle"] = lifecycle_loaded(state, version)
+        codes += report["lifecycle"]["codes"]
+        report["phase"] = "overlay"
+        overlay = overlay_readiness(stock, kubeconfig, state, captured)
+        report.update({key: overlay[key] for key in ("overlay_qualification", "lif01_overlay", "sup04")})
+        codes += overlay["reason_codes"]
+        if codes:
+            raise ValueError("REQUALIFY_PROJECTION_NOT_READY")
+        report["phase"] = "products"
+        # The same probe-to-engine allowance as the main boot (port 8000 only).
+        for name, spec in stock.fixed_network_policies(state["run"], serving=True).items():
+            if name != "deny-all":
+                stock.add_network_policy(kubeconfig, state["run"], name, spec)
+        stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
+        inputs, products, product_codes = projection_products(stock, state, captured, projection)
+        codes += [code.removeprefix("projection:") for code in product_codes]
+        report["products_run"] = products is not None
+        report["served_requests"] = requal_projection.served(products)
+        report["phase"] = "engine-log"
+        log = engine_log_text(stock, kubeconfig, state)
+        report["engine_window"] = requal_projection.engine_window(captured["target"]["comparison_config"]["launch"], log,
+                                                                  run=state["run"])
+        if report["engine_window"]["engine_max_model_len"] != window:
+            codes.append("REQUALIFY_PROJECTION_ENGINE_WINDOW_MISMATCH")
+    except Exception as error:  # noqa: BLE001 - the report records where it stopped
+        if str(error) == "REQUALIFY_PROJECTION_NOT_READY" or not report["boot_ready"]:
+            if not report["boot_ready"]:
+                codes.append("REQUALIFY_PROJECTION_BOOT_FAILED:" + stock.diagnostic(error))
+            # Before teardown: the readiness facts the GPU run reports (e.g. a window the engine refuses).
+            report["readiness_diagnostics"] = projection_boot_diagnostics(stock, kubeconfig, state)
+        else:
+            codes += ["REQUALIFY_PROJECTION_CAPTURE_FAILED", stock.diagnostic(error)]
+    teardown = report["teardown"]
+    run = state["run"]
+    if run in namespaces:
+        state.setdefault("uid", namespaces[run])
+        try:
+            remove_workloads(stock, kubeconfig, state)
+            teardown["workloads_removed"] = True
+        except Exception as error:  # noqa: BLE001
+            codes += ["REQUALIFY_PROJECTION_WORKLOADS_NOT_REMOVED", stock.diagnostic(error)]
+        teardown["namespace_cleanup"] = stock.cleanup_namespaces(kubeconfig, {run: namespaces.pop(run)})[run]
+        if teardown["namespace_cleanup"] != "owned_namespace_removed":
+            codes.append("REQUALIFY_PROJECTION_NAMESPACE_CLEANUP_UNVERIFIED")
+    try:
+        release_gpu(stock, kubeconfig, releases)
+        teardown["gpu_idle"] = True
+    except Exception as error:  # noqa: BLE001
+        codes += ["REQUALIFY_PROJECTION_GPU_NOT_RELEASED", stock.diagnostic(error)]
+    report["gpu_seconds"] = round(time.monotonic() - started, 1)
+    if log is not None and products is not None:
+        # Host only from here (the GPU is released): this boot's records, its chain checks, the bundles.
+        report["phase"] = "qualify"
+        try:
+            from guard.collectors import lifecycle
+            copies = copy_records(state, output / "records")
+            files = [path for folder in copies.values() for path in folder.rglob("*") if path.is_file()]
+            report["records"] = {Path(path).relative_to(output).as_posix(): digest
+                                 for path, digest in requal_run.records_manifest(files).items()}
+            prepared = lifecycle.load_prepared(state["lifecycle_prepared"])
+            rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
+            events = requal_run.callback_events(copies["callbacks"])
+            ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
+            # No fixed case on this boot: every selection row belongs to a product request the engine served.
+            checks = requal_run.chain_checks(version, ownership, rows, events, log, {},
+                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)),
+                                             extra_served=report["served_requests"])
+            checks["codes"] = row_codes + checks["codes"]
+            checks["passed"] = not checks["codes"]
+            report["chain_checks"] = checks
+            stock.save(output, f"chain-checks-{version}.json", checks)
+            codes += checks["codes"]
+            environment = captured["environment"]
+            image = environment.engine.image_digest
+            if state["native_input"]["manifest"]["image"] != image:
+                codes.append("REQUALIFY_PROJECTION_NATIVE_INPUT_IMAGE_MISMATCH")
+            report["projections"] = requal_projection.qualify_projections(
+                bundles, products, inputs, engine=environment.engine.name, version=version, image=image,
+                runtime=projection["runtime"], chain_ok=checks["passed"], review=requal_projection.review_codes,
+                engine_window=report["engine_window"])
+            for kind, row in report["projections"].items():
+                codes += [f"{kind}:{code}" for code in row.get("review_codes", row.get("codes", []))]
+        except Exception as error:  # noqa: BLE001
+            codes += ["REQUALIFY_PROJECTION_QUALIFY_FAILED", stock.diagnostic(error)]
+    report["phase"] = "done"
+    report["reason_codes"] = list(dict.fromkeys("projection:" + code for code in codes))
+    stock.save(output, f"projection-boot-{version}.json", report)
+    return report
+
+
+def requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces, output, tag, *, projection=None):
+    """Boot one version with the re-qualification overlay, send the fixed cases, tear down, then qualify.
+
+    `projection` ({"pack", "model_root", "runtime", "state", "window", "error"}, 2026-12-08 decision (A)): after
+    this boot is torn down and its producer bundles are written, the REQ-08·09 projection boot of the same
+    version (`projection_version`, `state` rendered with `window`) runs the product executors; its bundles go
+    to `output/projections/<kind>/`. Every projection code is `projection:`-prefixed.
+    """
     version = state["release"]["version"]
     report = {"schema": requal_run.VERSION_SCHEMA, **requal_run.LABELS, "note": requal_run.NOTE, "version": version,
               "side": state["side"], "run": state["run"], "phase": "boot", "boot_ready": False, "lifecycle": None,
               "overlay_qualification": None, "lif01_overlay": None, "sup04": None, "overlay_code": None,
               "cases_sent": False, "records": None, "chain_checks": None, "cudagraph_mode": None, "producers": {},
+              "projections": {}, "projection_served_requests": 0, "projection_boot": None,
               "teardown": {"workloads_removed": False, "namespace_cleanup": None, "gpu_idle": False},
               "reason_codes": [], "verdict": "FAILED"}
     codes = report["reason_codes"]
@@ -2015,6 +2465,11 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 stock.add_network_policy(kubeconfig, state["run"], name, spec)
         stock.save(output, "network-isolation.json", stock.verify_network(kubeconfig, state["run"], serving=True))
         target = captured["target"]
+        # The native-input matrix (REQ-08·09 producer cases) sizes its length challenges from the engine's
+        # own input window, read from the captured launch; a target without it stops before any send.
+        # The REQ-08·09 product executors do not run on this boot (2026-12-08 decision (A)): they run on the
+        # projection boot below, so the selection rows here are the fixed cases only.
+        fixed = requal_run.cases(max_model_len=target["comparison_config"]["launch"]["max_model_len"])
         plan = requal_run.send_plan(fixed, target["model_mapping"]["served_model_name"], tag)
         outcomes = requal_run.send(stock, kubeconfig, target, plan)
         report["cases_sent"] = True
@@ -2056,7 +2511,10 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
             rows, row_codes = requal_run.lifecycle_rows(copies["lifecycle"], prepared)
             events = requal_run.callback_events(copies["callbacks"])
             ownership = state["chain"].get("import_ownership") or {"composed": [], "stacked": {}, "callback_owned": []}
-            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes)
+            # The modules this version's own lifecycle composite claims (/37 has no termination member),
+            # never the version-agnostic default tables. The fixed cases are the only requests of this boot.
+            checks = requal_run.chain_checks(version, ownership, rows, events, log, outcomes,
+                                             claimed=sensor_chain.lifecycle_modules(campaign_profile(version)))
             checks["codes"] = row_codes + checks["codes"]
             checks["passed"] = not checks["codes"]
             report["chain_checks"] = checks
@@ -2084,6 +2542,26 @@ def requalify_version(stock, kubeconfig, context, devices, releases, state, name
                 codes += [f"{key}:{code}" for code in row.get("review_codes", row.get("codes", []))]
         except Exception as error:  # noqa: BLE001
             codes += ["REQUALIFY_QUALIFY_FAILED", stock.diagnostic(error)]
+    if projection is not None:
+        # The REQ-08·09 projection boot (2026-12-08 decision (A)) only after this boot was torn down with the
+        # GPU idle; its own guard keeps every exception under `projection:`, so the producer bundles above
+        # stay offered whatever happens there.
+        report["phase"] = "projection"
+        try:
+            if projection.get("error") is not None or projection.get("state") is None:
+                codes.append("projection:" + (projection.get("error") or "REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE"))
+            elif not report["cases_sent"] or not teardown["gpu_idle"]:
+                codes.append("projection:REQUALIFY_PROJECTION_BOOT_SKIPPED_MAIN_INCOMPLETE")
+            else:
+                boot_report = projection_version(
+                    stock, kubeconfig, context, devices, releases, projection["state"], namespaces,
+                    _owned_directory(output / "projection-boot", 0o700), projection, bundles=output / "projections")
+                report["projection_boot"] = boot_report
+                report["projections"] = boot_report["projections"]
+                report["projection_served_requests"] = boot_report["served_requests"]
+                codes += boot_report["reason_codes"]
+        except Exception as error:  # noqa: BLE001 - recorded, the producer bundles stay offered
+            codes += ["projection:REQUALIFY_PROJECTION_FAILED", "projection:" + stock.diagnostic(error)]
     report["phase"] = "done"
     report["reason_codes"] = list(dict.fromkeys(codes))
     report["verdict"] = "READY" if not report["reason_codes"] else "FAILED"
@@ -2119,6 +2597,13 @@ def requalify(args):
         checks = campaign.single_gpu_checks(pack)
         approved, releases = stock.preflight(args.reference)
         stock.require_model(root, args.model_root, approved)
+        # The product raise-site lookup selects its row with the node interpreter: it must be the engine image
+        # interpreter the native-input part uses, checked before any cluster change or GPU cost.
+        result["phase"] = "host-runtime"
+        result["host_runtime"] = requal_projection.host_runtime()
+        if result["host_runtime"] != requal_run.NATIVE_RUNTIME:
+            result["reason_codes"].append("REQUALIFY_HOST_RUNTIME_MISMATCH")
+            raise ValueError("REQUALIFY_HOST_RUNTIME_MISMATCH")
         result["phase"] = "stale-namespaces"
         remove_stale_namespaces(stock, kubeconfig, result["stale_namespaces_removed"])
         result["phase"] = "host"
@@ -2127,9 +2612,35 @@ def requalify(args):
         states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                      collection_probe="OBS-11" in checks, requalify=True) for side in SIDES}
         result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
+        # The REQ-08·09 projection boot of each version (2026-12-08 decision (A)): the window comes from the
+        # REQ-09 policy chain (input limit + 1 output token); without it the main boots still run and each
+        # version records `projection:REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE`. Host only, before any boot.
+        result["phase"] = "prepare-projection"
+        projection_states, projection_error = {}, None
+        try:
+            window, window_source = requal_projection.projection_window(pack)
+            result["projection_window"] = {"max_model_len": window, "policy_source_sha256": window_source,
+                                           "approved_max_model_len": stock.APPROVED_MAX_MODEL_LEN}
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            window, projection_error = None, "REQUALIFY_PROJECTION_WINDOW_UNAVAILABLE"
+            result["projection_window"] = {"error": stock.diagnostic(error)}
+        if window is not None:
+            try:
+                projection_states = {side: prepare_side(stock, root, side + PROJECTION_SIDE_SUFFIX, releases[side],
+                                                        args.model_root, collection_probe="OBS-11" in checks,
+                                                        requalify=True, projection_window=window)
+                                     for side in SIDES}
+            except Exception as error:  # noqa: BLE001 - recorded; the main boots and producer bundles still run
+                projection_states, projection_error = {}, "REQUALIFY_PROJECTION_PREPARE_FAILED"
+                result["projection_window"]["prepare_error"] = stock.diagnostic(error)
+                result["projection_window"].update(exception_record(error))
         result["phase"] = "chain-ownership"
         ownership, refused = requalify_ownership(states)
-        stock.save(export, "chain-ownership.json", {"schema": requal_run.CHAIN_OWNERSHIP_SCHEMA, "versions": ownership})
+        # The projection boot carries the same chain: its table is checked against the same approved table.
+        projection_ownership, projection_refused = requalify_ownership(projection_states)
+        refused += [code.replace(":", ":projection:", 1) for code in projection_refused]
+        stock.save(export, "chain-ownership.json", {"schema": requal_run.CHAIN_OWNERSHIP_SCHEMA, "versions": ownership,
+                                                    "projection_versions": projection_ownership})
         if refused:
             # Design 0.2: a table the user has not approved (or a changed one) never boots.
             result["reason_codes"] += refused
@@ -2153,23 +2664,38 @@ def requalify(args):
                 continue
             result["phase"] = "version-" + side
             report = requalify_version(stock, kubeconfig, context, devices, releases, state, namespaces,
-                                       _owned_directory(export / side, 0o700), root.name + "-" + side)
+                                       _owned_directory(export / side, 0o700), root.name + "-" + side,
+                                       projection={"pack": pack, "model_root": args.model_root,
+                                                   "runtime": result["host_runtime"], "window": window,
+                                                   "state": projection_states.get(side), "error": projection_error})
             result["versions"][version] = {"side": side, "verdict": report["verdict"],
                                            "reason_codes": report["reason_codes"], "report": f"{side}/requalify-{version}.json",
                                            "gpu_seconds": report["gpu_seconds"]}
             result["namespace_cleanup"][state["run"]] = report["teardown"]["namespace_cleanup"]
+            boot_report = report.get("projection_boot")
+            if boot_report is not None:
+                result["namespace_cleanup"][boot_report["run"]] = boot_report["teardown"]["namespace_cleanup"]
+                result["versions"][version]["projection_gpu_seconds"] = boot_report["gpu_seconds"]
             # A bundle is offered only when the version itself has no failure outside the producer rows
             # (engine log, cudagraph mode, records, teardown, image): another key's refusal does not block it.
             version_codes = [code for code in report["reason_codes"]
-                             if not code.startswith(tuple(key + ":" for key in requal_run.PRODUCER_KEYS))]
+                             if not code.startswith((*(key + ":" for key in requal_run.PRODUCER_KEYS), "projection:"))]
             result["reviewable"][version] = sorted(key for key, row in report["producers"].items()
                                                    if not version_codes and row.get("bundle")
                                                    and row.get("review_codes") == [])
+            # A projection bundle is offered on the same rule, named `projection:<kind>`, and only when its own
+            # boot has no failure outside the projection kinds (window, readiness, chain, teardown, image).
+            boot_codes = [code for code in (boot_report or {}).get("reason_codes", ['projection:REQUALIFY_PROJECTION_NOT_RUN'])
+                          if not code.startswith(tuple(f"projection:{kind}:" for kind in requal_projection.KINDS))]
+            result["reviewable"][version] += sorted("projection:" + kind for kind, row in report["projections"].items()
+                                                    if not version_codes and not boot_codes and row.get("bundle")
+                                                    and row.get("review_codes") == [])
             failed = not report["boot_ready"] or not report["cases_sent"]
         result["phase"] = "done"
     except Exception as error:  # noqa: BLE001 - the result records where it stopped
         result["reason_codes"].append("REQUALIFY_" + result["phase"].upper().replace("-", "_") + "_FAILED")
         result["diagnostic"] = stock.diagnostic(error)
+        result.update(exception_record(error))
     except KeyboardInterrupt:
         result["reason_codes"].append("REQUALIFY_INTERRUPTED")
         result["diagnostic"] = "interrupted during " + result["phase"]
@@ -2192,7 +2718,8 @@ def requalify(args):
         result["estimated_workload_usd"] = round(result["elapsed_seconds"] / 3600 * supply_window.NODE_HOURLY_USD, 2)
         result["verdict"] = "READY" if ready else "FAILED"
         stock.save(export, "requalify.json", result)
-        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"]}), flush=True)
+        print(json.dumps({"verdict": result["verdict"], "reason_codes": result["reason_codes"],
+                          **{key: result[key] for key in ("error_type", "missing_module") if key in result}}), flush=True)
     return result["verdict"] == "READY"
 
 
@@ -2209,6 +2736,16 @@ if __name__ == "__main__":
     mode.add_argument("--preboot", action="store_true")
     # Producer re-qualification run (2026-12-04 decision): separate from measurement, no RES.
     mode.add_argument("--requalify", action="store_true")
+    # Campaign only: a non-MVP comparison pair of catalog releases, "BASELINE,CANDIDATE" (2026-12-06).
+    parser.add_argument("--pair", type=lambda value: tuple(value.split(",")))
+    # Campaign pair only: the engine whose provider release rows name the pair (2026-12-13, e.g. sglang).
+    # Omitted, the pair is read from the vLLM rows exactly as before.
+    parser.add_argument("--engine")
     arguments = parser.parse_args()
+    if arguments.pair is not None and (arguments.preboot or arguments.requalify):
+        parser.error("--pair is for the campaign only")
+    if arguments.engine is not None and (arguments.pair is None
+                                         or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", arguments.engine)):
+        parser.error("--engine names the engine of a campaign --pair")
     step = preboot if arguments.preboot else requalify if arguments.requalify else execute
     sys.exit(0 if step(arguments) else 1)

@@ -176,9 +176,9 @@ def run_side(root, folder, side, captured, pack, pol, *, supply_configs=(), supp
         verify_generation()
     as_of = utcnow()
     judged = judge_plan(store, pack, plan, as_of, attempt_id=rc.attempt_id,
-                        evidence=evidence, verdict_mode="binary-v2")
+                        evidence=evidence, verdict_mode="binary-v3")
     rpt = build_report(store, pack, plan, as_of, attempt_id=rc.attempt_id,
-                       evidence=evidence, judged=judged, verdict_mode="binary-v2")
+                       evidence=evidence, judged=judged, verdict_mode="binary-v3")
     store.put(rpt)
     rows = {item.check_id: {"check_id": item.check_id, "execution_status": item.execution.status.value,
             "abort_reason": item.execution.abort_reason, "origin": item.data_origin.value,

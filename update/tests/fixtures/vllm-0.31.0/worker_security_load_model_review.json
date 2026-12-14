@@ -1,0 +1,32 @@
+{
+  "schema": "guard-worker-security-body-review/1",
+  "function": "Worker.load_model",
+  "module": "vllm.v1.worker.gpu_worker",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_on": "2026-12-07",
+  "sources": {
+    "0.30.0": {
+      "file": "vllm-0.30.0/vllm/v1/worker/gpu_worker.py.txt",
+      "sha256": "6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347",
+      "bytes": 65620,
+      "function_lines": [500, 518],
+      "function_span_sha256": "d05732336a386a59fa7274d983b632e03cd206f48c38db3d26dbcc859a953769"
+    },
+    "0.31.0": {
+      "file": "vllm-0.31.0/vllm/v1/worker/gpu_worker.py.txt",
+      "sha256": "43bd01925cd84f7d8a1d4a2ec30e289014a485fe4492a5343cbc893e8ed2f518",
+      "bytes": 68382,
+      "function_lines": [538, 561],
+      "function_span_sha256": "149e800c4f2f29dceff2f8f562a38027cdef0835a4e294e8b73bb3b02ad2d29d",
+      "shared_lines": [538, 556],
+      "shared_span_sha256": "d05732336a386a59fa7274d983b632e03cd206f48c38db3d26dbcc859a953769",
+      "added_lines": [558, 561],
+      "added_span_sha256": "2e9c909e469e74b756417b235ecd757e9ceb1dbd7a027511be14b4a60cda56f0",
+      "added_token": "set_torch_threads_for_runtime()"
+    }
+  },
+  "comparison": "Lines 538-556 of 0.31.0 are byte-identical to the whole 0.30.0 function (500-518): same signature (keyword-only load_dummy_weights=False, no defaults, no closure), the same memory-pool, vllm-config and allocator contexts around model_runner.load_model, the EC transfer start and the weight transfer engine. 0.31.0 only appends one call, set_torch_threads_for_runtime() (imported from vllm.utils.torch_utils at line 80; 0.30.0 calls the same helper elsewhere in the file), which sets the torch thread count after loading.",
+  "observation_meaning": "Unchanged. The observer wraps Worker.load_model and probes after the native call returns without load_dummy_weights (scope selected-owned-tp-worker-after-load-model); the probe reads process identity, capabilities, mounts, environment names, device descriptors and the configured credential, sentinel and permission paths. Setting the torch thread count changes none of these, and the wrapper's accepted callable shape is the same in both releases.",
+  "body_code_status": "No BODY_CODES row is added for 0.31.0. The body digest is a compilation of this function on the observer runtime (cpython-3.12.3, the image runtime); it is computed on that runtime (CI or the requalification run), not by hand, and the row is added together with the worker security producer requalification because it changes the producer source hash.",
+  "export": "preboot-0a0c19afa46a candidate/image-sources.json (byul-image-sources/1, python 3.12.3), export SHA256 eb7bc485f00544c02a2000ab1453d3afad79134daef04f8535d413b61dd9f399; not a run, not evidence"
+}

@@ -110,6 +110,7 @@ SCOPE_LIMITATIONS = [
     'Execution scope: code outside the approved image lower layers is observed on the node (upper layer, import paths, process launch, executable mappings) against the enterprise-approved launch.',
     'Guard overlay code counts as declared overlay only on an exact path and SHA-256 match with the hashed target declaration.',
     'Compile-cache artifacts (engine UID, changed after start, artifact form) and driver libraries bound to the containerd spec are recorded as unverified runtime code, not approved code.',
+    'GPU runtime driver injection: upper-layer mount placeholders, driver library symlinks and the regenerated linker cache count as runtime-injected driver files only when written by root before the container start and bound to the OCI spec the task bundle executed (read-only driver library bind mounts, live at the exact path, and a toolkit hook); otherwise they stay unapproved code.',
     'Challenge: GPU-less role Pods on the approved image (no engine GPU boot); the challenge role carries one harmless marker package in its user site; detection is the same node scan.',
     'Processes outside the container and the image environment (covered by the digest) are outside this scan; origin stays DECLARED at most.',
 ]
@@ -171,7 +172,7 @@ def _role_scan(ctx, transport, role, pinned, node_document, launch, containerd_a
     receipt = proof.public_receipt()
     started = int(datetime.fromisoformat(binding['started_at'].replace('Z', '+00:00')).timestamp()) * 1_000_000_000
     document = scope.collect(receipt['task'], target=pinned['target'], launch=launch, surface_value=scope.surface(ctx.env),
-                             engine_uid=None, started_ns=started, pod_command=launch['entrypoint'],
+                             engine_uid=None, started_ns=started, pod_command=scope.approved_entrypoints(launch)[0],
                              runner=transport.runner if transport.injected else None)
     found = {item['path']: item.get('sha256') for item in document['execution_code_unapproved']
              if item['kind'] in {'import_path_code', 'upper_layer_code'}}

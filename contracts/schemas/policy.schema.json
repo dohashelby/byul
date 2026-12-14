@@ -22,6 +22,119 @@
     "approval": {
       "oneOf": [{ "$ref": "common.schema.json#/$defs/approval" }, { "type": "null" }]
     },
+    "update_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "engine",
+        "report_ref"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "report_found",
+            "unverified_allowed"
+          ]
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version",
+            "image_digest"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "image_digest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "report_ref": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "id",
+                "revision",
+                "sha256"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "RPT"
+                },
+                "id": {
+                  "$ref": "common.schema.json#/$defs/local_id"
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sha256": {
+                  "$ref": "common.schema.json#/$defs/sha256"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "const": "report_found"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "report_ref": {
+            "type": "object"
+          },
+          "engine": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "image_digest": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "report_ref": {
+            "type": "null"
+          }
+        }
+      }
+    },
     "verification": {
       "description": "serving-guard POL 고유 필드와 같다(SPEC §4.2).",
       "type": "object",

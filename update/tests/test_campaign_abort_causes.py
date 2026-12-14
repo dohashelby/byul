@@ -31,7 +31,7 @@ def test_stock_target_is_a_recorded_lab_requirement(tmp_path, check, executor):
 def test_overlay_admitted_checks_and_the_remaining_lab_only_checks():
     # 2026-12-04 user decision: LIF-07, LIF-14 and REQ-06 join the readers LIF-12 and REQ-12 behind the
     # static overlay declaration; REQ-08·09·10·19·20 open behind the declaration and a producer
-    # registration (third branch); OBS-05 stays lab-only.
+    # registration (third branch); OBS-05 stays lab-only outside its local observation entry (2026-12-11).
     opened = {('LIF-07', 'initialization'), ('LIF-14', 'profiler_observation'), ('REQ-06', 'stored_responses'),
               ('LIF-12', 'request_termination'), ('REQ-12', 'request_termination'),
               *REGISTERED_PRODUCER_CHECKS}

@@ -70,7 +70,16 @@ def collect(ctx):
     missing = sorted(set(markers) - set(groups))
     cleanup = list(record['cleanup_errors'] if record else ctx.cprobe.cleanup_errors)
     ctx._ipc_metadata_cleanup = cleanup
-    ctx._ipc_metadata_gap = not mapping or bool(cleanup)
+    # A stable process inventory in which no process carries a declared marker is a real observation
+    # (2026-12-13, e.g. SGLang `sglang::*` processes under the VE-NURI markers): it completes with
+    # `WORKER_TRUST_MARKERS_NOT_OBSERVED` and every marker missing. An unstable read, an ambiguous
+    # match or a cleanup failure still stops the collection. The absence claim needs every stable row
+    # fully identified (a row without its name could be the marked one) and a stable PID inventory.
+    identified = all(row[key] is not None for row in stable_rows
+                     for key in ('name', 'uid_effective', 'start_ticks', 'mount_namespace_inode'))
+    no_marker_observed = bool(stable_rows and identified and not ambiguous and scope_gap is None and not groups
+                              and record['packet'].get('pid_inventory_stable') is True)
+    ctx._ipc_metadata_gap = (not mapping and not no_marker_observed) or bool(cleanup)
     diagnostics = list(record['diagnostic_codes']) if record else []
     if scope_gap:
         diagnostics.append(scope_gap)
@@ -104,6 +113,7 @@ def collect(ctx):
                'process_capture_diagnostics': capture_diagnostics,
                'process_inventory_stable': bool(stable_rows and record['packet']['pid_inventory_stable']),
                'stable_process_rows': len(stable_rows), 'ambiguous_processes': ambiguous, 'diagnostic_codes': diagnostics,
+               'declared_markers_absent_from_stable_processes': no_marker_observed,
                'reader_pid_namespace_sha256': sha256_hex(canonical_json(subject['pid_namespace_inode'])) if subject else None,
                'reader_mount_namespace_sha256': sha256_hex(canonical_json(subject['mount_namespace_inode'])) if subject else None,
                'marker_mount_namespace_relations': mount_relations,

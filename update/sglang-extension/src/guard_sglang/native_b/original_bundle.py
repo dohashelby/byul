@@ -50,7 +50,8 @@ def _format(kind):
     required={'receipt_raw','envelope_raw','reader_template','asset_inventory_template','review'}
     optional=set()
     if kind=='config_use':
-        required.add('approved_raw');optional={'stage_receipt_raw','stage_envelope_raw','decision_policy'}
+        required.add('approved_raw');optional={'stage_receipt_raw','stage_envelope_raw','decision_policy',
+            'changed_receipt_raw','changed_envelope_raw','official_run_selection_raw','approval_authentication_raw'}
     if kind=='consumption':
         optional={'decision_policy',*(slot+'_'+part for slot in ('stage_bundle','reader_bundle') for part in ('receipt_raw','envelope_raw'))}
     if kind=='cache_artifacts':required|={'artifact_config_raw','artifact_envelope_raw'}
@@ -75,7 +76,7 @@ def _manifest(raw,*,kind,manifest_sha256):
             or type(value['originals']) is not dict or not required<=set(value['originals'])
             or set(value['originals'])-required-optional):raise ValueError('SGLANG_ORIGINAL_BUNDLE_MANIFEST_INVALID')
     for pair in [('status_records_raw','status_final_raw','status_envelope_raw'),('stage_receipt_raw','stage_envelope_raw'),('stage_bundle_receipt_raw','stage_bundle_envelope_raw'),
-            ('reader_bundle_receipt_raw','reader_bundle_envelope_raw')]:
+            ('reader_bundle_receipt_raw','reader_bundle_envelope_raw'),('changed_receipt_raw','changed_envelope_raw')]:
         if sum(k in value['originals'] for k in pair) not in (0,len(pair)):raise ValueError('SGLANG_ORIGINAL_BUNDLE_PAIR_INCOMPLETE')
     source_keys={'decision_source_'+n+'_raw' for n in ('probe_config','probe_envelope','approved','modules')}|{'decision_source_limits'}
     if set(value['originals'])&source_keys and not source_keys<=set(value['originals']):

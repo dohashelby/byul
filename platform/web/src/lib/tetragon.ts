@@ -23,4 +23,22 @@ export function isTetragonExecDenyAttempt(event: RuntimeEvent): boolean {
     && (record.action_raw === "KPROBE_ACTION_OVERRIDE" || record.action === "KPROBE_ACTION_OVERRIDE");
 }
 
-export const isTetragonBlockAttempt = (event: RuntimeEvent): boolean => isTetragonOverride(event) || isTetragonSigkill(event) || isTetragonExecDenyAttempt(event);
+function isSummaryAttempt(event: RuntimeEvent, kind: "file_access" | "process_exec") {
+  return event.source === "tetragon" && event.native.schema_version == null
+    && event.outcome === "enforce_attempted" && event.observation?.kind === kind
+    && event.observation.action_mode === "enforce";
+}
+
+export const isTetragonExecAttempt = (event: RuntimeEvent): boolean =>
+  isTetragonExecDenyAttempt(event) || (isSummaryAttempt(event, "process_exec")
+    && event.observation?.exec_verdict === "deny_attempted");
+
+export const isTetragonBlockAttempt = (event: RuntimeEvent): boolean =>
+  isTetragonOverride(event) || isTetragonSigkill(event) || isTetragonExecAttempt(event)
+  || isSummaryAttempt(event, "file_access");
+
+export function tetragonBlockAction(event: RuntimeEvent): string {
+  if (isTetragonSigkill(event)) return "Sigkill · 프로세스 종료 규칙";
+  if (isTetragonOverride(event) || isTetragonExecDenyAttempt(event)) return "Override · 오류 반환 규칙";
+  return "차단 시도 · 세부 동작은 반출 역할에서 확인";
+}

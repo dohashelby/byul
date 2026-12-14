@@ -68,6 +68,15 @@ def original_executor_inputs(*,kind,manifest_sha256,environment_ref,target_sha25
         for name in ('receipt','envelope'):
             inputs[slot][name+'_raw']=raw[prefix+name+'_raw']
             inputs[slot][name+'_sha256']=hashes[prefix+name+'_raw']
+    if kind=='config_use' and 'changed_receipt_raw' in raw:
+        inputs['changed_bundle']={}
+        for name in ('receipt','envelope'):
+            inputs['changed_bundle'][name+'_raw']=raw['changed_'+name+'_raw']
+            inputs['changed_bundle'][name+'_sha256']=hashes['changed_'+name+'_raw']
+    if kind=='config_use':
+        for name in ('official_run_selection','approval_authentication'):
+            if name+'_raw' not in raw:continue
+            inputs[name+'_raw']=raw[name+'_raw'];inputs[name+'_sha256']=hashes[name+'_raw']
     if kind=='worker_reader' and 'status_records_raw' in raw:
         inputs['status_bundle']={}
         for name in ('records','final','envelope'):

@@ -1,0 +1,35 @@
+{
+ "case": "tampered_observer_source_refused",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "clean_copy_loads": true,
+  "current_registered": true,
+  "module_pin": {
+   "changed_bytes_refused": true,
+   "image_bytes_pinned": true
+  },
+  "pin_check": {
+   "clean_meets_pin": true,
+   "file": "guard_engine_callbacks/vllm_sampling_limits_callback.py",
+   "pin_available": true,
+   "pinned_bytes": null,
+   "pinned_sha256": "ac8b02c0c48e9c1bb27a41569d43f4e28125da7946a2918c334392e946b08253",
+   "refusing_check": "sha256"
+  },
+  "producer_changed": true,
+  "refusal": "ENGINE_CALLBACK_PREPARED_INVALID",
+  "refusal_is_pin_check": true,
+  "refusal_type": "ValueError",
+  "registration_rows": "synthetic_control_rows_not_written",
+  "tampered_copy_refused": true,
+  "tampered_unregistered": true
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "sampling_limits",
+ "schema": "byul-requalify-case/1"
+}

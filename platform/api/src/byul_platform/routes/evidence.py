@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from ..auth import is_evidence_exporter
 
 from ..models import EvidenceList
 from ..state import AppState, get_state
@@ -48,6 +50,10 @@ def evidence_for_refs(state: AppState, refs: set[str]) -> list[dict[str, Any]]:
 
 
 @router.get("/evidence", response_model=EvidenceList)
-def evidence(state: AppState = Depends(get_state)) -> dict[str, Any]:
+def evidence(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
+    if (state.settings.login_enabled or state.settings.runtime_base_url or state.settings.protect_evidence_export
+            or state.settings.evidence_index_paths or state.settings.examples_override):
+        if not is_evidence_exporter(request):
+            raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 조회 권한이 필요합니다"})
     entries, invalid = _entries(state)
     return {"items": entries, "invalid": invalid, "source": state.source("evidence")}

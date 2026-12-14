@@ -1,0 +1,25 @@
+{
+ "case": "missing_record_incomplete",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "added_missing": [
+   "positive_control_unavailable",
+   "served_case_join_unavailable"
+  ],
+  "baseline_missing": [],
+  "missing": [
+   "positive_control_unavailable",
+   "served_case_join_unavailable"
+  ],
+  "removed_rows": 42,
+  "violations": []
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "sampling_limits",
+ "schema": "byul-requalify-case/1"
+}

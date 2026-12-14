@@ -130,6 +130,25 @@ class SGLangAdapter(OpenAIEngineAdapter):
         return ["python3", "-m", "sglang.launch_server", "--model-path", spec.model,
             "--host", "0.0.0.0", "--port", str(spec.port)]
 
+    def supports_template_profile(self, metadata: dict) -> bool | None:
+        """The shipped engine-neutral guard text-chat template only, never arbitrary Jinja (2026-12-13).
+
+        SGLang selects a Jinja file with `--chat-template <path>`; the guard template uses only
+        `messages`, `add_generation_prompt` and `raise_exception`, so it is not vLLM-specific.
+        SGLang has no content-format launch option: `content_format: "string"` declares that this
+        template renders each message content as one string. Like the vLLM adapter this is the
+        declared profile contract only; the executors still verify the owned container's argv,
+        read-only mount and file bytes, and the HTTP projection separately. Any other metadata has
+        no contract here (None), which is not a refusal proof.
+        """
+        from .vllm import CHAT_TEMPLATE_CONTAINER_PATH, CHAT_TEMPLATE_PROFILE, CHAT_TEMPLATE_SHA256
+        expected = {"profile": CHAT_TEMPLATE_PROFILE, "version": "1", "sha256": CHAT_TEMPLATE_SHA256,
+                    "container_path": CHAT_TEMPLATE_CONTAINER_PATH, "content_format": "string",
+                    "request_overrides": False}
+        if type(metadata) is dict and metadata == expected and metadata["request_overrides"] is False:
+            return True
+        return None
+
 
 @dataclass
 class TensorRTAdapter(OpenAIEngineAdapter):

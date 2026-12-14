@@ -1,4 +1,4 @@
-"""Per-principal vLLM prefix-cache isolation without secret disclosure."""
+"""Per-principal prefix-cache isolation without secret disclosure."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ from serving_runtime.gateway.auth import AuthState
 CACHE_SALT_KEY_ENV = "SERVING_RUNTIME_CACHE_SALT_KEY"
 MINIMUM_KEY_BYTES = 32
 _DOMAIN = b"serving-runtime/cache-salt/v1\x00"
+
+SGLANG_CACHE_ISOLATION_VERSION = "0.5.23"
+SGLANG_CACHE_ISOLATION_IMAGE = "sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5"
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,7 @@ class CacheSaltKey:
         return cls("configured", value)
 
     def derive(self, principal_id: str) -> str:
-        """Return a vLLM-compatible deterministic salt for one principal."""
+        """Return an engine-compatible deterministic salt for one principal."""
 
         if self._value is None:
             raise RuntimeError("cache isolation key is unavailable")
@@ -54,6 +57,8 @@ def isolation_status(
     auth_state: AuthState,
     backend_kind: str,
     key: CacheSaltKey,
+    *,
+    sglang_route_verified: bool = False,
 ) -> dict[str, Any]:
     """Return only non-secret readiness information for status APIs."""
 
@@ -71,7 +76,7 @@ def isolation_status(
         reason = "CACHE_ISOLATION_KEY_TOO_SHORT"
     elif key.state == "invalid":
         reason = "CACHE_ISOLATION_KEY_INVALID"
-    elif backend_kind != "vllm":
+    elif not (backend_kind == "vllm" or (backend_kind == "sglang" and sglang_route_verified)):
         reason = "CACHE_ISOLATION_BACKEND_UNSUPPORTED"
     else:
         reason = None
@@ -91,5 +96,5 @@ def unavailable_message(reason_code: str | None) -> str:
         "CACHE_ISOLATION_KEY_MISSING": "cache isolation key is unavailable",
         "CACHE_ISOLATION_KEY_TOO_SHORT": ("cache isolation key does not meet the minimum requirements"),
         "CACHE_ISOLATION_KEY_INVALID": "cache isolation key is invalid",
-        "CACHE_ISOLATION_BACKEND_UNSUPPORTED": ("cache isolation requires a supported vllm backend"),
+        "CACHE_ISOLATION_BACKEND_UNSUPPORTED": ("cache isolation requires a supported engine route"),
     }.get(reason_code, "cache isolation is unavailable")

@@ -45,9 +45,11 @@ def test_actual_chat_exposure_prepares_twelve_exact_signed_possible_native_cases
     assert all(name in mapping for name in ('temperature-boundary','temperature-single-invalid','top_p-boundary','top_p-single-invalid'))
     assert 'min_tokens-boundary' not in mapping and 'min_tokens-single-invalid' not in mapping
     assert plan.probe['options']['temperature']['invalid_vector_gateway_rejection']==dict(status=400,reason_code='INVALID_EXTRA_FIELD',message='extra field temperature violates min')
-    assert plan.probe['options']['top_p']['invalid_vector_gateway_rejection'] is None
-    # validate mode alone never implies that the invalid vector is blocked.
-    assert validate_request(canonical_json(plan.body('top_p-single-invalid')),'application/json',state).result=='ALLOWED'
+    decision=validate_request(canonical_json(plan.body('top_p-single-invalid')),'application/json',state)
+    assert decision.result=='INVALID' and decision.reason_code=='INVALID_EXTRA_FIELD'
+    assert decision.message=='extra field top_p violates min_exclusive'
+    assert plan.probe['options']['top_p']['invalid_vector_gateway_rejection']==dict(
+        status=decision.http_status,reason_code=decision.reason_code,message=decision.message)
     assert validate_request(canonical_json(plan.body('temperature-single-invalid')),'application/json',state).reason_code=='INVALID_EXTRA_FIELD'
     assert validate_request(canonical_json(plan.body('min_tokens-boundary')),'application/json',state).reason_code=='UNSUPPORTED_FIELD'
     for logical,native in mapping.items():
@@ -59,6 +61,35 @@ def test_actual_chat_exposure_prepares_twelve_exact_signed_possible_native_cases
     assert len(set(mapping.values()))==len(mapping) and not cohort['native_requests_sent']
     unsupported=SglangReuseASamplingRequest('not-native','a'*64,'POST',plan.scope['path'],'b'*64,{})
     with pytest.raises(ValueError,match='NOT_NATIVE_SELECTED'):unsupported.observation_request()
+
+
+@pytest.mark.parametrize('kind', ['chat', 'completions'])
+def test_v3_builtin_limits_match_the_original_validator_without_extra_rules(tmp_path, kind):
+    from serving_runtime.gateway.validator import validate_request
+    from serving_runtime.policy.policy import load_policy
+    from serving_runtime.policy.selected_profile import SAMPLING_FIELDS
+
+    base, _, _, raw, _, _ = setup(tmp_path)
+    policy = json.loads(raw)
+    policy.pop('extra_fields')
+    path = tmp_path / 'no-extras.json'
+    path.write_bytes(canonical_json(policy))
+    state = load_policy(path)
+    assert state.ok
+    scope = {**base.scope, 'path': '/v1/chat/completions' if kind=='chat' else '/v1/completions'}
+    plan = SglangReuseASamplingPlan(scope, base.values, model_alias='owned-model',
+        policy_original=path.read_bytes(), installed_gateway_files=source_files())
+    assert set(plan.probe['exposed_extra_fields']) == SAMPLING_FIELDS
+    for field in ('top_p', 'temperature'):
+        def validate(case):
+            return validate_request(canonical_json(plan.body(field + case)), 'application/json',
+                                    state, request_kind=kind)
+        assert validate('-boundary').result == 'ALLOWED'
+        refusal = validate('-single-invalid')
+        assert refusal.result == 'INVALID'
+        assert plan.probe['options'][field]['invalid_vector_gateway_rejection'] == dict(
+            status=refusal.http_status, reason_code=refusal.reason_code, message=refusal.message)
+    assert plan.probe['options']['min_tokens']['gateway_exposed'] is False
 
 
 def rejected_original(tmp_path,plan,state,expected,target):

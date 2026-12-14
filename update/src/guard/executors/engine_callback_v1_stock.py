@@ -29,7 +29,11 @@ REQ-19 kernel/shape fixing needs observed tagged steps, the length-boundary step
 case sent and both sides of the capture boundary observed, the reference-output comparison
 needs the recomputation read; REQ-20 capture baseline needs a checked replay, the "other
 input, same buffer" step needs two cases on checked replays, and the consecutive replay /
-output-consumption order is outside the declared V1 points, so it is never attempted here.
+output-consumption step (2026-12-07 user decision, CONSUME point
+`GPUModelRunner._bookkeeping_sync`) needs a checked replay and no
+`graph_output_consumption_unobserved` in the projection's missing set, i.e. every counted
+replay step had a consumption row with the same output object, no forward in between and an
+unchanged row digest.
 """
 from __future__ import annotations
 
@@ -103,7 +107,10 @@ def attempted_steps(check, result, trials, cases):
                  observed and 'kernel_output_unread' not in missing and 'kernel_terminal_unobserved' not in missing]
     else:
         replayed = sent and result.get('replays_checked', 0) > 0
-        flags = [replayed, replayed and len(result.get('covered_cases') or ()) >= 2, False]
+        # The consecutive replay / output consumption step (2026-12-07 CONSUME point): attempted only
+        # when every counted replay step had its consumption row (the projection then clears it).
+        flags = [replayed, replayed and len(result.get('covered_cases') or ()) >= 2,
+                 replayed and 'graph_output_consumption_unobserved' not in missing]
     steps = list(check.challenge_steps)
     flags = (flags + [False] * len(steps))[:len(steps)]
     return [{'step': step, 'attempted': flag} for step, flag in zip(steps, flags)]

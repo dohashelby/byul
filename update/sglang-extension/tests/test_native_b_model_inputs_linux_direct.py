@@ -33,8 +33,24 @@ def run(output):
     assert hashlib.sha256(template).hexdigest()=='4c380de2f6db884b829bffd6afa9615b3f33b3c4321f08301f969a71817b6c7e'
     original={'__name__':'_EXAMPLE_own_model_templates'};exec(compile(template,'exact-model-template-reader','exec'),original)
     inventory=original['inventory'](str(folder))
+    tokenizer_reader=(native/'assets/sglang_tokenizer_supply_inventory_v1.py.txt').read_bytes()
+    assert hashlib.sha256(tokenizer_reader).hexdigest()=='24199ec5f3866ac9957614fa6977d7dd0ec8d2ca274c71e01e2fcbe6dfbd6af5'
+    tokens={'__name__':'_EXAMPLE_own_tokenizer_supply'};exec(compile(tokenizer_reader,'exact-tokenizer-supply-reader','exec'),tokens)
+    partial=tokens['inventory'](str(folder))
+    assert partial['required_group_present'] is False and partial['tokenizer_config_parseable']
+    assert partial['files']['tokenizer.json']=={'kind':'missing'}
+    (folder/'tokenizer.json').write_text(json.dumps({'model':{'type':'BPE'},'private':'EXAMPLE-not-returned'}))
+    (folder/'special_tokens_map.json').write_text(json.dumps({'private':'EXAMPLE-not-returned'}))
+    complete=tokens['inventory'](str(folder))
+    assert complete['required_group_present'] is True
+    assert complete['files']['tokenizer.json']['sha256']==hashlib.sha256((folder/'tokenizer.json').read_bytes()).hexdigest()
     # Exact new production consumer functions, without Guard core dependency.
     host={'deepcopy':deepcopy,'TEMPLATE_FILES':{'chat_template.json','tokenizer_config.json'},
+        'TOKENIZER_FILES':('tokenizer_config.json','tokenizer.json','special_tokens_map.json','vocab.json',
+            'merges.txt','tokenizer.model','added_tokens.json'),
+        'TOKENIZER_LIMITS':{'tokenizer_config.json':64*1024,'special_tokens_map.json':64*1024,'added_tokens.json':64*1024,
+            'vocab.json':8*1024*1024,'merges.txt':8*1024*1024,'tokenizer.json':16*1024*1024,'tokenizer.model':16*1024*1024},
+        'TOKENIZER_SCHEMA':'guard-sglang-tokenizer-supply-inventory/1',
         '_hash':lambda v:type(v) is str and re.fullmatch('[0-9a-f]{64}',v) is not None,
         'CONFIG':{'bytes':1373,'sha256':'7ed3eed5be6924cc800e8a5e53fc405c1aab1aaf36bad65c33403b36c56827f5'}}
     nodes=[n for n in ast.parse((native/'model_inputs.py').read_bytes()).body if isinstance(n,ast.FunctionDef) and n.name in {'_config','_templates'}]
@@ -44,11 +60,14 @@ def run(output):
     templates=host['_templates'](inventory,declared,{})
     assert not cfg['approved_config_bytes_match'] # Actual own fixture is not the fixed model config.
     assert templates['approved_file_bytes_match'] and templates['template_text_digests_equal']
-    assert 'EXAMPLE-not-returned' not in repr((cfg,templates))
+    assert 'EXAMPLE-not-returned' not in repr((cfg,templates,partial,complete))
     report={'schema':'byul-native-b-actual-model-file-direct/1','runtime':sys.version.split()[0],
         'config_reader_sha256':hashlib.sha256(raw).hexdigest(),'template_reader_sha256':hashlib.sha256(template).hexdigest(),
+        'tokenizer_reader_sha256':hashlib.sha256(tokenizer_reader).hexdigest(),
         'consumer_sha256':hashlib.sha256((native/'model_inputs.py').read_bytes()).hexdigest(),
         'own_actual_file_digest_and_descriptor_gates':True,'template_file_count':len(templates['files']),
+        'tokenizer_partial_required_group_present':partial['required_group_present'],
+        'tokenizer_complete_required_group_present':complete['required_group_present'],
         'own_config_not_relabelled_as_fixed_model':True,'original_fixture_folder':str(folder),
         'actual_model_worker_or_renderer_verified':False,'new_engine_or_GPU_execution':False}
     Path(output).write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))

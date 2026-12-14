@@ -73,3 +73,44 @@ def test_unqualified_source_role_or_locked_tag_difference_keeps_explicit_missing
     assert not r['required_source_selection_inputs_present'] and r['missing']
     if damage=='role':assert r['policy']['auto_config_source_sha256'] is None
     else:assert 'hf_source_approval_differs_from_locked_sglang_source' in r['missing']
+
+
+def session_receipt(contract, *, helpers=True):
+    assets={'supconsumption-supply-settings.json':{'bytes':128,'sha256':'b'*64},
+            'guard_supply_sensor.py':{'bytes':64,'sha256':'c'*64}}
+    if helpers:
+        for name,raw in contract['assets'].items():
+            assets['guard_'+name]={'bytes':len(raw),'sha256':contract['asset_sha256'][name]}
+    return {'slot':'supconsumption','version':contract['policy']['version'],'session':'a'*32,'assets':assets}
+
+
+def test_decision_producer_installation_binds_exact_helpers_to_one_current_session():
+    args=approval();r=subject.prepare_approved_config_decision(**args)
+    contract=r['bootstrap']
+    plan=config_decision.bind_config_decision_bootstrap(r['policy'],session_receipt(contract))
+    assert plan['session']=='a'*32 and plan['settings_sha256']=='b'*64
+    assert plan['session_assets_bound'] and len(plan['installation_assets'])==2
+    assert not plan['root_bootstrap_registered'] and not plan['producer_bootstrap_ready']
+    assert plan['missing']==['current_supply_sensor_decision_install_entry']
+    assert not plan['actual_import_or_policy_effect_verified'] and not plan['whole_check_verified']
+    bound=subject.prepare_approved_config_decision(**args,supply_session_receipt=session_receipt(contract))
+    assert bound['installation']['session_assets_bound'] and not bound['installation']['producer_bootstrap_ready']
+
+
+def test_decision_producer_installation_names_missing_session_assets():
+    args=approval();r=subject.prepare_approved_config_decision(**args)
+    plan=config_decision.bind_config_decision_bootstrap(r['policy'],session_receipt(r['bootstrap'],helpers=False))
+    assert not plan['session_assets_bound']
+    assert 'session_decision_asset_not_installed:guard_config_decision_observation.py' in plan['missing']
+    assert 'session_decision_asset_not_installed:guard_config_import_observation.py' in plan['missing']
+    assert 'current_supply_sensor_decision_install_entry' in plan['missing']
+    assert not plan['producer_bootstrap_ready']
+
+
+def test_decision_producer_installation_rejects_a_different_session_scope():
+    args=approval();r=subject.prepare_approved_config_decision(**args)
+    receipt=session_receipt(r['bootstrap'])
+    for damage,value in (('slot','sup12'),('session','short'),('version','0.5.21')):
+        broken={**receipt,damage:value}
+        with pytest.raises(ValueError,match='INSTALLATION_SESSION_UNVERIFIED'):
+            config_decision.bind_config_decision_bootstrap(r['policy'],broken)

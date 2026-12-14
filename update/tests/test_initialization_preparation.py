@@ -377,3 +377,40 @@ def test_lif07_stock_overlay_preparation_reads_no_pod(external, tmp_path, monkey
     else:
         with pytest.raises(ValueError, match='^KUBERNETES_HTTP_BINDING_UNAVAILABLE$'):
             executor.prepared_inputs(check, env, values)
+
+
+@pytest.mark.parametrize('lab,proof,accepted', [
+    (False, 'local-containerd-v1', True),
+    (False, 'local-k3s-containerd-v1', False),
+    (False, True, False),
+    # A lab target keeps its rule: the proof only with the canonical ready-endpoint profile.
+    (True, 'local-containerd-v1', False),
+])
+def test_lif07_stock_reader_takes_the_node_image_proof(external, tmp_path, monkeypatch, lab, proof, accepted):  # noqa: F811
+    # 2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정 5건", LIF-07): the stock LIF-07 reader
+    # may ask for the read-only node image proof and the 300-second reader budget like the other
+    # shared-session members; only the exact proof profile is accepted. The check reads no Pod here.
+    from tests.test_sensor_overlay_target import stock_target
+    monkeypatch.setattr(subprocess, 'Popen', _forbidden)
+    monkeypatch.setattr('guard.executors.kubernetes_initialization.KubernetesInitializationHTTP', _forbidden)
+    pack, envs, pol, cfg = _paired_inputs(external, 'LIF-07', None)
+    check = pack.checks['LIF-07']
+    env = envs[1]
+    settings = cfg['sides']['candidate']['initialization']
+    target_path = Path(settings['target'])
+    target = json.loads(target_path.read_bytes())
+    if not lab:
+        target['lab'] = False
+        stock = stock_target()
+        target.update({key: stock[key] for key in ('guard_sensor_overlay', 'guard_sensor_mounts', 'guard_stock_container')})
+        target_path.write_bytes(canonical_json(target))
+    _, values = run_binding.effective_values(check, settings, env, dict(pol.values['LIF-07']), side='candidate',
+        attempt_id=None, issued_at=utcnow(), run_cfg=cfg['run_binding']['LIF-07'])
+    executor = KubernetesInitializationExecutor(
+        {**settings, 'node_image_verification': proof, 'max_duration_seconds': 300}, runner=_forbidden)
+    if accepted:
+        bound_target, _, transport = executor.prepared_inputs(check, env, values)
+        assert bound_target == target and transport is None
+    else:
+        with pytest.raises(ValueError, match='^INITIALIZATION_CONFIGURATION_INVALID$'):
+            executor.prepared_inputs(check, env, values)

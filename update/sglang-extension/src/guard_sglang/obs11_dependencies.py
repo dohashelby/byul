@@ -12,6 +12,7 @@ from .obs11_originals import (
 )
 from guard.models import DataOrigin, ExecStatus, SecurityFailureTag, Side, Verdict, canonical_json, sha256_hex, weakest_origin
 from guard.runtime.bounded import strict_json
+from .native_c.collection_capture import VerifiedCapture
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -71,10 +72,10 @@ def _verified_original(store, evidence, projection, required_records):
     return True
 
 
-def _verified_witness(store, evidence):
+def _verified_witness(store, evidence, *, role_issuers=None):
     matches = [artifact for artifact in evidence.artifacts if artifact.name == WITNESS_ARTIFACT]
     if not matches:
-        return None
+        return None, False
     artifact, = matches
     with (store.root / artifact.path).open("rb") as stream:
         raw = stream.read(_STATUS_CAP + 1)
@@ -83,11 +84,14 @@ def _verified_witness(store, evidence):
     review = strict_json(raw, limit=_STATUS_CAP)
     witness = review["witness"]
     original, = [item for item in evidence.artifacts if item.name == STATUS_ORIGINAL_ARTIFACT]
+    status_original_sha = original.sha256
     if (review["review_sha256"] != sha256_hex(canonical_json(witness))
             or review["attempt_id"] != evidence.execution.attempt_id or witness["data_origin"] != "EXAMPLE"
-            or witness["status_original_sha256"] != original.sha256):
+            or witness["status_original_sha256"] != status_original_sha):
         raise ValueError("COLLECTION_WITNESS_REVIEW_INVALID")
     roles = set()
+    issuer_verified = type(role_issuers) is dict and bool(role_issuers)
+    issuer_processes = []
     for capture in witness["verified_producer_captures"]:
         role = capture["role"]
         name = receipt_artifact(role)
@@ -97,9 +101,21 @@ def _verified_witness(store, evidence):
         if (role in roles or not 0 < len(receipt) <= CAPTURE_RECEIPT_LIMIT or len(receipt) != original.bytes
                 or sha256_hex(receipt) != original.sha256 or original.sha256 != capture["verification_receipt_sha256"]):
             raise ValueError("COLLECTION_WITNESS_RECEIPT_CHANGED")
+        issuer = role_issuers.get(role) if issuer_verified else None
+        if (type(issuer) is not VerifiedCapture or issuer.role != role
+                or issuer.scope_sha256 != witness["scope_sha256"]
+                or issuer.originals_sha256 != frozenset((status_original_sha, capture["verification_receipt_sha256"]))
+                or issuer.verification_receipt_sha256 != capture["verification_receipt_sha256"]
+                or issuer.source_sha256 != capture["source_sha256"]
+                or issuer.boot_sha256 != capture["boot_sha256"]
+                or type(issuer.process_identity_sha256) is not str
+                or re.fullmatch("[0-9a-f]{64}", issuer.process_identity_sha256) is None):
+            issuer_verified = False
+        else:
+            issuer_processes.append(issuer.process_identity_sha256)
         roles.add(role)
     if witness["access_producer_authenticated"] is not True or witness["access_independent_event_verified"] is not True:
-        return None
+        return None, False
     for name in ("collection_producer_authenticated", "collection_independent_event_verified"):
         observation = evidence.observations.get(name)
         if observation is None or not observation.collected or observation.value is not witness[name]:
@@ -107,7 +123,8 @@ def _verified_witness(store, evidence):
     if (roles != set(CAPTURE_ROLES) or witness["supported_records"] != ["access"]
             or type(witness["clock_uncertainty_ms"]) is not int or witness["clock_uncertainty_ms"] < 0):
         raise ValueError("COLLECTION_WITNESS_CAPTURE_SCOPE_INVALID")
-    return review
+    issuer_verified = issuer_verified and len(set(issuer_processes)) == len(CAPTURE_ROLES)
+    return review, issuer_verified
 
 
 def _status(record, rows, values, evidence, result, observation):
@@ -136,8 +153,10 @@ def _status(record, rows, values, evidence, result, observation):
     return "PASS_WITHHELD"
 
 
-def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of):
+def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of, role_issuers=None):
     notes = []
+    issuer_states = []
+    dependencies = []
     for (_, side), source in sorted(evds.items(), key=lambda item: (item[0][0], item[0][1].value)):
         if source.check_id != "OBS-11":
             continue
@@ -154,11 +173,14 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
         except (OSError, TypeError, ValueError, KeyError):
             notes.append(f"{prefix} COLLECTION_DEPENDENCY_ARTIFACT_UNVERIFIED")
             continue
+        source_issuers = role_issuers.get(source.id) if type(role_issuers) is dict else None
         try:
-            witness = _verified_witness(store, source) if verified_original else None
+            witness, issuer_verified = (_verified_witness(store, source, role_issuers=source_issuers)
+                                        if verified_original else (None, False))
         except (OSError, TypeError, ValueError, KeyError):
             notes.append(f"{prefix} COLLECTION_WITNESS_RECEIPTS_UNVERIFIED")
-            witness = None
+            witness, issuer_verified = None, False
+        issuer_states.append({"evidence": source.id, "verified": bool(issuer_verified)})
         for record, binding in sorted(declared["declarations"].items()):
             check_id, observation = binding["check_id"], binding["observation"]
             evidence = evds.get((check_id, side))
@@ -192,6 +214,13 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
                 error = record_witness["clock_uncertainty_ms"]
                 rows = [{**row, "clock_uncertainty_ms": max(row["clock_uncertainty_ms"], error)} for row in rows]
             status = _status(record, rows, values, evidence, result, observation)
+            dependencies.append({
+                "source_evidence": source.ref().model_dump(mode="json"),
+                "record": record, "check_id": check_id, "observation": observation,
+                "evidence": evidence.ref().model_dump(mode="json") if evidence is not None else None,
+                "result": result.ref().model_dump(mode="json") if result is not None else None,
+                "same_attempt": bool(current), "attempt_id": attempt_id,
+                "as_of": as_of.isoformat()})
             origins = [DataOrigin.DECLARED, source.data_origin]
             if result is not None:
                 origins.append(result.data_origin)
@@ -202,15 +231,23 @@ def report_notes(store, pack, plan, policy, evds, results, *, attempt_id, as_of)
             if record_witness is not None and evidence is not None and result is not None:
                 if same_witness_event and witnessed_status == status:
                     details += " collection_live_witness_receipts=VERIFIED collection_live_witness_scope=access"
+                    if issuer_verified:
+                        details += " collection_live_witness_issuer=VERIFIED"
                 else:
                     details += " collection_live_witness_dependency=UNVERIFIED"
             notes.append(f"{prefix} record={record} dependent={check_id}.{observation} {status}"
                          f" origin={verified_origin.value}{details}")
-    return notes
+    return notes, issuer_states, dependencies
 
 
-def review_report(store, ref):
-    """Re-evaluate only the exact SGLang artifacts already cited by a sealed RPT."""
+def review_report(store, ref, *, role_issuers=None):
+    """Re-evaluate only the exact SGLang artifacts already cited by a sealed RPT.
+
+    `role_issuers` maps an OBS-11 source EVD ID to role -> VerifiedCapture
+    objects issued by the existing actual collector callback.  Each capture
+    must bind the status original and its own receipt original.  A supplied
+    JSON label is not an issuer and is not accepted.
+    """
     from guard.models import Kind
     from guard.store.packs import get_pack
 
@@ -255,13 +292,17 @@ def review_report(store, ref):
                     or result.as_of != report.as_of):
                 raise ValueError("SGLANG_OBS11_REPORT_RESULT_SCOPE_INVALID")
             results[slot] = result
+    notes, issuer_states, dependencies = report_notes(store, pack, plan, policy, evds, results,
+        attempt_id=report.execution_attempt_id, as_of=report.as_of, role_issuers=role_issuers)
     return {
         "schema": "guard-sglang-obs11-report-supplement/1",
         "source_report": ref.model_dump(mode="json"),
         "source_plan": plan_ref.model_dump(mode="json"),
         "attempt_id": report.execution_attempt_id,
         "as_of": report.as_of.isoformat(),
-        "dependency_notes": report_notes(store, pack, plan, policy, evds, results,
-                                         attempt_id=report.execution_attempt_id, as_of=report.as_of),
+        "dependency_notes": notes,
+        "dependencies": dependencies,
+        "issuer_states": issuer_states,
+        "actual_issuer_verified": bool(issuer_states) and all(row["verified"] for row in issuer_states),
         "official_report": False,
     }

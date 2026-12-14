@@ -5,6 +5,8 @@ from __future__ import annotations
 import posixpath
 import unicodedata
 
+from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
+
 from .intent import EnforcementIntent
 
 RULE_ID = "TG-CODE-01"
@@ -51,7 +53,10 @@ def clean_path(raw: str | None) -> tuple[str | None, bool]:
 def classify_code_open(record: dict, event: dict, policy, identity: dict | None) -> None:
     """Use the existing phase evidence; execution allowlists do not approve imports."""
     path, valid = clean_path(record.get("path"))
-    record.update(path=path, phase=["unknown"], code_load_verdict="unknown", reason="phase_unavailable")
+    record.update(
+        path=path, phase=["unknown"], phase_evidence_trust="unknown",
+        code_load_verdict="unknown", reason="phase_unavailable",
+    )
     if policy is None:
         return
     process = event.get("process") if isinstance(event.get("process"), dict) else {}
@@ -80,7 +85,8 @@ def classify_code_open(record: dict, event: dict, policy, identity: dict | None)
     # Reuse heartbeat, Pod generation, interval and engine-signal checks. Only
     # phase evidence is copied; binary approval/exception verdicts are discarded.
     phase = policy.classify_exec(
-        binary=record["binary"], parent=None, image=None, observed_at=record["observed_at"], pod_uid=pod["uid"]
+        binary=record["binary"], parent=None, image=None, observed_at=record["observed_at"], pod_uid=pod["uid"],
+        scope_ref=confirmed_identity_scope_ref(identity, pod),
     )
     record.update({key: value for key, value in phase.items() if key.startswith("phase")})
     file_args = [
@@ -112,4 +118,4 @@ def apply_collection_evidence(record: dict, heartbeat: dict) -> None:
     if record.get("rule_id") != RULE_ID:
         return
     if not heartbeat.get("configured") or heartbeat.get("state") != "running" or heartbeat.get("open_gap"):
-        record.update(code_load_verdict="unknown", reason="collector_unavailable")
+        record.update(code_load_verdict="unknown", reason="collector_unavailable", phase_evidence_trust="unknown")

@@ -1,0 +1,39 @@
+{
+  "schema": "guard-vllm-native-log-contract-rows/1",
+  "note": "Each row repeats the row of its review record (bound by SHA-256) and is served as VllmAdapter.native_log_contract would serve a NATIVE_LOG_RELEASES row: fixed_native_log_profile(\"request-info-v1\") with the row logger/formatter digests and sources, no other keys. Values were computed from the pre-boot export bytes (preboot-512ccf67a06e) with shell tools, not by running Python; tests/test_obs09_030_native_log_row.py recomputes them from the fixture copies. Do not edit by hand.",
+  "rows": [
+    {
+      "name": "native_log_contract",
+      "engine": "vllm",
+      "version": "0.30.0",
+      "status": "reviewed_source_review",
+      "images": [
+        "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+        "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+      ],
+      "request_logger_line": 63,
+      "logger_sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+      "formatter_sha256": "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c",
+      "sources": [
+        {
+          "path": "vllm/logger.py",
+          "sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+          "lines": "22-69,173-202"
+        },
+        {
+          "path": "vllm/logging_utils/formatter.py",
+          "sha256": "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c",
+          "lines": "59-75"
+        },
+        {
+          "path": "vllm/entrypoints/serve/utils/request_logger.py",
+          "sha256": "c4212c34eafb043be73503079d0cbb880148b5fb476b5264736865e4667cb83e",
+          "lines": "35-68"
+        }
+      ],
+      "contract_sha256": "db9a4969aad6e704a7f6923da2ca2c3f37412b21794bebc73e47942144564173",
+      "review_record": "vllm_obs09_030_native_log_review.json",
+      "review_record_sha256": "d5cdc78ffa6036b5a76d7261e9e53f7858c628d25d48a571c045bcfff376d695"
+    }
+  ]
+}

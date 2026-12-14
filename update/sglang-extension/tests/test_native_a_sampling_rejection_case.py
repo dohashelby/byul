@@ -73,8 +73,19 @@ def upstream_fixture(tmp_path,version):
     from serving_runtime.gateway.validator import validate_request
     from serving_runtime.gateway.relay import engine_rejection
     plan,prepared,state,policy,expected,target=setup(tmp_path,version);name='top_p-single-invalid'
-    admitted=validate_request(canonical_json(plan.body(name)),'application/json',state)
-    assert admitted.result=='ALLOWED'
+    body=canonical_json(plan.body(name))
+    decision=validate_request(body,'application/json',state)
+    assert (decision.result,decision.reason_code,decision.message)==(
+        'INVALID','INVALID_EXTRA_FIELD','extra field top_p violates min_exclusive')
+    # Historical EXAMPLE decision captured from c932ab19's validate_request
+    # for this exact body and policy. Only the legacy two-record consumer
+    # is exercised here. V3 refuses this request before dispatch.
+    from serving_runtime.gateway.validator import Decision
+    assert sha256_hex(body)=='ebfbaf4f43117c2ba3faf246f2413a5540986b7a8d3062f2944dc3e4332df30c'
+    assert sha256_hex(policy)=='90d691ab0fbc3909b73920cf9e1c33bdbfa5d7a4f01072872b0fadf2299bdd31'
+    admitted=Decision(result='ALLOWED',http_status=200,reason_code='REQUEST_ALLOWED',
+        rule_id=None,message='request is allowed',model='owned-model',max_tokens=1,
+        extra_fields=(('top_p','validate'),))
     rejected=engine_rejection(400,b'PRIVATE-ENGINE-ERROR-NOT-EXPORTED',admitted,truncated=False)
     recorder=RequestRecords(tmp_path/'records',expected['observation_session_id'],lambda:state,'sglang',
         environment='S',run_id=expected['run_id'],target_context=lambda:target)
@@ -101,7 +112,7 @@ def upstream_fixture(tmp_path,version):
 
 
 @pytest.mark.parametrize('version',['0.5.22','0.5.23'])
-def test_original_gateway_allowed_then_engine_scalar_rejection_requires_independent_response_and_native_receipts(tmp_path,version):
+def test_legacy_admission_then_engine_rejection_requires_independent_response_and_native_receipts(tmp_path,version):
     plan,name,original,expected,native,capture,_,_=upstream_fixture(tmp_path,version)
     assert not review_sampling_case(plan,name,original,expected=expected)['qualified']
     result=review_sampling_upstream_rejection(plan,name,original,expected=expected,native_review=native,capture=capture)

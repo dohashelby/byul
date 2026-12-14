@@ -1,27 +1,45 @@
+import { Technical } from "./ui/RuntimeChrome";
+import { EvidenceBadge } from "./ui/Panels";
+import runtimeUi from "./ui/runtime-ui.module.css";
+import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
+import { useAuth } from "../../api/auth";
+import { UnknownTargetNotice, unknownTargetCount } from "../../components/UnknownTargetNotice";
+import { matchesTarget, useEnvTarget } from "../../lib/filters";
+import { carry, useGlobalFilters, useParams } from "../../lib/url";
+import { inRange } from "../../lib/time";
 import { HubbleEvents } from "./HubbleEvents";
 // 통신·행위 관측. 삭제된 runtime 대시보드 renderCollectors()·collectorSummary()·renderObservations()를 옮겼다.
 import type { ReactNode } from "react";
 import { RouteAuditPanel } from "./RouteAuditPanel";
-import { useParams as useRouteParams } from "react-router-dom";
+import { Link, useParams as useRouteParams } from "react-router-dom";
 import { useRuntimeEvents, useRuntimeStatus } from "../../api/hooks";
 import type { Collector, RuntimeEvent } from "../../api/types";
-import { Badge } from "../../components/Badges";
+import { Badge } from "./ui/RuntimeIndicator";
 import { Pagination, usePagination } from "../../components/Pagination";
-import { PageHead, Query, StateView } from "../../components/Misc";
+import { PageHead } from "../../components/Misc";
 import { Value } from "../../components/Value";
 import { CACHE_GENERATION, EXEC_VERDICT, METRIC_STATE, PARENT_ATTRIBUTION, PARENT_CHECK, PHASE, SUSPECT_CONTEXT, label } from "../../lib/labels";
-import { isTetragonBlockAttempt, isTetragonSigkill } from "../../lib/tetragon";
-import { useRuntimeProblems } from "./problems";
+import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon";
+import { collectorNeedsAttention, useRuntimeProblems } from "./problems";
 import { EventWindowNote } from "./EventWindowNote";
 import { RuntimeCheckScope } from "./RuntimeCheckScope";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
-const gib = (bytes: number | null) => `${((bytes ?? 0) / 1024 ** 3).toFixed(2)}GiB`;
+function storageSize(bytes: number | null | undefined) {
+  if (bytes == null) return "미확인";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+}
 
 function OperatingIdentity({ event }: { event: RuntimeEvent }) {
   const raw = event.native.record.identity;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    const verdict = event.native.record.attribution_state;
+    return typeof verdict === "string" ? <div className="small muted">귀속 판정 {verdict}</div> : null;
+  }
   const identity = raw as Record<string, unknown>;
   return <div className="small muted">
     {identity.state === "confirmed" ? "대상 확인" : identity.state === "conflict" ? "대상 정보 충돌" : identity.state === "ambiguous" ? "대상 후보 중복" : "대상 미확인"}
@@ -29,22 +47,83 @@ function OperatingIdentity({ event }: { event: RuntimeEvent }) {
   </div>;
 }
 
+const collectorNames: Record<string, string> = {
+  engine_health: "엔진 상태", engine_info: "엔진 정보", metrics: "엔진 지표",
+  record_retention: "기록 보존", asset_integrity: "모델 파일 검사", engine_audit_health: "엔진 감사 상태",
+  native_receipt_observer: "엔진 수신증", observation_feed_hubble: "Hubble 통신 관측",
+  observation_feed_tetragon: "Tetragon 행위 관측", cache_integrity: "캐시 검사",
+  observation_feed_management_listener: "관리 관측 피드",
+  cilium_policy: "Cilium 정책", target_pods: "대상 Pod",
+};
+
+const collectorError: Record<string, string> = {
+  stale: "최근 수집 기록이 오래됐습니다.", missing: "수집 기록이 누락됐습니다.",
+  disconnected: "수집기에 연결하지 못했습니다.", partial: "일부 기록을 가져오지 못했습니다.",
+  degraded: "수집 범위가 줄었습니다.", error: "기록을 수집하지 못했습니다.",
+};
+
+function CollectorError({ collector, exporter }: { collector: Collector; exporter: boolean }) {
+  const managementError = collector.source === "observation_feed_management_listener" && collector.state !== "ok";
+  const summary = managementError
+    ? collector.last_error?.includes("OBSERVATION_FEED_PATH_MISMATCH")
+      ? "관리 관측 피드 경로가 수집기 생존 신호와 일치하지 않습니다."
+      : "관리 관측 피드를 읽지 못했습니다. 오류 원인을 확인하세요."
+    : collectorError[collector.state];
+  if (!summary && !collector.last_error) return null;
+  return <div className={["stale", "missing", "error", "degraded", "partial"].includes(collector.state) ? rt.problem : undefined}>
+    <span>{summary ?? "수집기가 최근 오류를 보고했습니다."}</span>
+    {exporter && collector.last_error && <details className="small"><summary>오류 원문</summary><code>{collector.last_error}</code></details>}
+  </div>;
+}
+
 function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
-  if (!d) return null;
+  if (!d) {
+    return c.source === "engine_audit_health"
+      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음<br />vLLM 감사 훅 오류 관측 없음 · SGLang 감사 훅 오류 미수집</div>
+      : null;
+  }
   const lines: [ReactNode, boolean][] = [];
+  if (d.kind === "engine_audit_health") {
+    const rotation = d.rotation_profiles?.map((profile) =>
+      `${storageSize(profile.max_bytes)} · 보관본 ${profile.backup_count}개`).join(" / ");
+    lines.push([`감사 폴더 사용량 ${storageSize(d.audit_storage_bytes)} · 회전 ${rotation || "미확인"}`, false]);
+    lines.push([
+      <>누락된 감사 구간 <Value v={d.dropped_spans} /> · 보고 중인 작성자 {d.active_writers}</>,
+      c.state === "degraded",
+    ]);
+    lines.push([
+      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "관측 없음"} · 자원 누락 {d.kv_resource_omitted ?? "관측 없음"}
+        <br />KV 훅 오류 {d.kv_hook_errors ?? "관측 없음"} · 설치 오류 {d.kv_hook_install_errors ?? "관측 없음"}</>,
+      [d.kv_prefix_omitted, d.kv_resource_omitted, d.kv_hook_errors, d.kv_hook_install_errors].some((count) => (count ?? 0) > 0),
+    ]);
+    lines.push([
+      <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "관측 없음"}</>,
+      (d.vllm_hook_errors ?? 0) > 0,
+    ]);
+    lines.push([
+      <>SGLang 감사 훅 오류 {d.sglang_hook_errors ?? "미수집"}</>,
+      (d.sglang_hook_errors ?? 0) > 0,
+    ]);
+    if (d.unapproved_import_count !== undefined) {
+      lines.push([
+        <>승인 밖 모듈 적재 <Value v={d.unapproved_import_count} />종{d.import_coverage_complete === false && " · 일부만 집계"}</>,
+        (d.unapproved_import_count ?? 0) > 0 || d.import_coverage_complete === false,
+      ]);
+    }
+  }
   if (d.kind === "native_receipt") {
     const state: Record<string, string> = { active: "미봉인 관측", closed: "봉인 자료(과거)", bound_reached: "기록 한도 도달", stopped: "기록 종료", unavailable: "수집 미확인" };
     lines.push([
-      <>native 상태 {state[d.capture_state ?? "unavailable"]} · reader 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 실제 capture 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
+      <>엔진 수신증 상태 {state[d.capture_state ?? "unavailable"]} · 읽기 도구 갱신 <Value v={d.producer_updated_at ? formatTime(d.producer_updated_at) : null} /> · 수집 기록 읽기 <Value v={d.capture_observed_at ? formatTime(d.capture_observed_at) : null} /></>,
       d.capture_state !== "active",
     ]);
     lines.push([
-      <>reader 신선도 <Value v={d.producer_fresh} /> · 활성 capture 신선도 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · native 발생 시각 신선도 미확인</>,
+      <>읽기 도구 최신성 <Value v={d.producer_fresh} /> · 수집 기록 최신성 <Value v={d.capture_fresh} /> · 향후 감시 가능성 <Value v={d.future_observation_available} /> · 보존된 요청 근거 <Value v={d.historical_receipts} />건 · 엔진 사건의 발생 시각 최신성 미확인</>,
       true,
     ]);
     lines.push([
-      <>feed 범위 최근 최대 100요청·4MiB · 생산자 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
+      <>수집 범위 최근 최대 100요청·4MiB · 원천 기록 잘림 <Value v={d.truncated ?? null} /> · 저널 {d.historical_storage_state === "connected" ? "연결" : d.historical_storage_state === "memory_only" ? "메모리 보관" : d.historical_storage_state === "error" ? "오류" : "미확인"}</>,
       d.truncated === true || d.historical_storage_state === "error",
     ]);
     lines.push([
@@ -52,7 +131,7 @@ function CollectorSummary({ c }: { c: Collector }) {
       (d.historical_pending_dropped ?? 0) > 0 || (d.historical_pending_receipts ?? 0) > 0,
     ]);
     lines.push([
-      <>원 단조시각 {d.source_event_times.slice(0, 3).map((e) => `PID ${e.pid}/${e.start_ticks}: ${e.monotonic_ns}ns`).join(" · ") || "미확인"} (각 프로세스의 단조시계 원값)</>,
+      <>원 단조시각 {(d.source_event_times ?? []).slice(0, 3).map((e) => `PID ${e.pid}/${e.start_ticks}: ${e.monotonic_ns}ns`).join(" · ") || "미확인"} (각 프로세스의 단조시계 원값)</>,
       false,
     ]);
   }
@@ -100,36 +179,36 @@ function CollectorSummary({ c }: { c: Collector }) {
         d.checkpoint_pending === true || c.state === "error",
       ]);
     }
-    if (d.rejected_details.length) lines.push([d.rejected_details.map((x) => `#${x.line}: ${x.reason}`).join(" · "), true]);
+    if (d.rejected_details?.length) lines.push([d.rejected_details.map((x) => `#${x.line}: ${x.reason}`).join(" · "), true]);
     lines.push([
-      d.writer.configured
+      d.writer?.configured
         ? `수집기 ${d.writer.state} · 생존 신호 ${formatTime(d.writer.updated_at)}${d.idle ? " · 신규 이벤트 없음" : ""}`
         : "수집기 생존 신호 미설정 · 수집기 상태 확인 불가",
-      !d.writer.configured,
+      !d.writer?.configured,
     ]);
-    if (d.writer.open_gap) {
-      const gap = d.writer.open_gap;
+    if (d.writer?.open_gap) {
+      const gap = d.writer?.open_gap;
       lines.push([
         `연결 중단 ${formatTime(gap.opened_at)}부터 · 재연결 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
         true,
       ]);
     }
-    if (d.writer.last_gap) {
-      const gap = d.writer.last_gap;
+    if (d.writer?.last_gap) {
+      const gap = d.writer?.last_gap;
       lines.push([
-        `재연결 ${d.writer.reconnect_count ?? 0}회 · 최근 연결 단절 구간 ${formatTime(gap.opened_at)} ~ ${formatTime(gap.closed_at)} · 복구 ${gap.backfill === "requested_unverified" ? "재수집 요청·완전성 미확인" : gap.backfill ?? "미확인"} · 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
+        `재연결 ${d.writer?.reconnect_count ?? 0}회 · 최근 연결 단절 구간 ${formatTime(gap.opened_at)} ~ ${formatTime(gap.closed_at)} · 복구 ${gap.backfill === "requested_unverified" ? "재수집 요청·완전성 미확인" : gap.backfill ?? "미확인"} · 시도 ${gap.attempts ?? "–"}회 · 구간 ${gap.gap_id ?? "미확인"}`,
         true,
       ]);
     }
   }
   if (d.kind === "record_retention") {
     lines.push([
-      `${d.mode === "enforce" ? "삭제 적용" : "보고만(삭제 안 함)"} · ${d.max_age_days ?? "–"}일/${gib(d.max_bytes)} · 현재 ${gib(d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
+      `${d.mode === "enforce" ? "삭제 적용" : d.mode === "report_only" ? "보고만" : "정리 방식 미확인"} · ${d.max_age_days ?? "–"}일/${storageSize(d.max_bytes)} · 저널 사용량 ${storageSize(d.current_bytes ?? d.total_bytes)} · 한도 초과 대상 ${d.removable_lines}줄`,
       d.over_size_limit || d.removable_lines > 0,
     ]);
-    if (d.holds_state === "error") lines.push([`보존 목록 오류: ${d.holds_error} — 삭제하지 않음`, true]);
-    if (d.errors.length) lines.push([`정리 오류: ${d.errors.join(" · ")}`, true]);
-    if (d.last_deletion)
+    if (d.holds_state === "error") lines.push(["보존 목록을 읽지 못해 삭제를 건너뛰었습니다.", true]);
+    if (d.errors?.length) lines.push([`기록 정리 오류 ${d.errors.length}건`, true]);
+    if (d.last_deletion?.files?.length)
       lines.push([
         `최근 정리 ${formatTime(d.last_deletion.ran_at)}: ${d.last_deletion.files
           .map((f) => `${f.name} ${f.removed_lines}줄 (${formatTime(f.from)}~${formatTime(f.to)})${f.durability === "uncertain" ? " · 교체됨, 디렉터리 fsync 실패로 내구성 불확실" : ""}`)
@@ -138,7 +217,7 @@ function CollectorSummary({ c }: { c: Collector }) {
       ]);
   }
   if (d.kind === "metrics") {
-    for (const f of d.fields) {
+    for (const f of d.fields ?? []) {
       const parts = [`${f.name}: ${METRIC_STATE[f.state] ?? f.state}`, `선언 형식 ${f.declared_type ?? "없음"}`];
       if (f.counter_reset_now) parts.push("counter 감소 감지(엔진 재시작 가능성)");
       else if (f.last_counter_reset_at) parts.push(`최근 counter 감소 ${formatTime(f.last_counter_reset_at)}`);
@@ -164,7 +243,8 @@ function pod(ns: string | null, name: string | null) {
 
 function tetragonKind(e: RuntimeEvent) {
   const o = e.observation!;
-  let kind = o.kind === "process_exec" ? "프로세스" : `파일 ${o.access ?? "other"}`;
+  let kind = o.kind === "process_exit" ? "프로세스 종료"
+    : o.kind === "process_exec" ? "프로세스 실행" : `파일 ${o.access ?? ""}`.trim();
   if (o.cache_generation) kind += ` · ${CACHE_GENERATION[o.cache_generation] ?? o.cache_generation}`;
   const attr = [];
   if (o.pod_attribution === "unavailable") attr.push("pod 미확인");
@@ -172,7 +252,7 @@ function tetragonKind(e: RuntimeEvent) {
   return { kind: attr.length ? `${kind} · ${attr.join(" · ")}` : kind, attr: attr.join(" · ") };
 }
 
-// 계약 observation에는 부모 필드가 없지만 native.record에는 runtime 정규화 원본이 보존된다.
+// 이전 Gateway의 상세 응답에서만 부모 필드가 제공된다.
 function parentInfo(e: RuntimeEvent) {
   const record: Record<string, unknown> = e.native.record;
   const field = (key: string) => typeof record[key] === "string" ? record[key] as string : null;
@@ -187,35 +267,47 @@ function parentInfo(e: RuntimeEvent) {
 }
 
 export function RuntimeObservePage() {
+  const auth = useAuth();
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const { sub = "collectors" } = useRouteParams();
   const status = useRuntimeStatus();
   const events = useRuntimeEvents();
   const problems = useRuntimeProblems();
+  const { env, targetRef } = useEnvTarget();
+  const { range } = useGlobalFilters();
+  const [params, patch] = useParams();
+  const kind = params.get("kind");
+  const kindFilter = kind === "process" || kind === "file_access" || kind === "process_exec" || kind === "process_exit" ? kind : "";
+  const scope: Record<string, string> = !env && targetRef ? { target: targetRef } : {};
   const observations = (events.data?.items ?? []).filter((e) => e.observation);
   // Hubble은 DROPPED를 먼저 보여준다.
-  const hubbleAll = observations.filter((e) => e.source === "hubble");
-  const hubble = [...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() === "dropped"), ...hubbleAll.filter((e) => e.observation!.verdict?.toLowerCase() !== "dropped")];
-  const tetragon = observations.filter((e) => e.source === "tetragon");
+  const hubble = observations.filter((e) => e.source === "hubble"
+    && inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const tetragonAll = observations.filter((e) => e.source === "tetragon");
+  const scoped = tetragonAll.filter((e) => inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const tetragon = scoped.filter((e) => kindFilter === "process"
+    ? ["process_exec", "process_exit"].includes(e.observation!.kind) : !kindFilter || e.observation!.kind === kindFilter);
   const item = status.data?.item;
   const pagination = usePagination(sub === "hubble" ? hubble.length : sub === "tetragon" ? tetragon.length : item?.collectors.length ?? 0);
   return (
-    <div className="page">
+    <div className={runtimeUi.surface}>
       <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
-        {sub === "collectors" && item && (
-          <span className="row small muted" style={{ gap: 12 }}>
-            <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
-            <span>손상 줄 {item.observations.corrupt_lines}</span>
-          </span>
-        )}
+        {sub !== "hubble" && <Technical title="관측 범위">관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</Technical>}
+        {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
       </PageHead>
-      {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
-      {sub !== "hubble" && <details className="small muted"><summary>관측 범위</summary><p>관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</p></details>}
+      {sub === "collectors" && item && (
+        <div className={rt.collectorStats}>
+          <strong>수집기 이상 {item.collectors.filter(collectorNeedsAttention).length}개</strong>
+          <span>{item.observations.counts_lower_bound ? "최근 조회 범위 · " : ""}네트워크 이벤트 {item.observations.by_source.hubble ?? 0}건 · 프로세스·파일 이벤트 {item.observations.by_source.tetragon ?? 0}건</span>
+          <span>읽지 못한 기록 {item.observations.corrupt_lines}</span>
+        </div>
+      )}
       <Subtabs
         tabs={[
           { to: "/runtime/observe/checks", label: "점검 범위", active: sub === "checks" },
-          { to: "/runtime/observe/collectors", label: "수집 상태", badge: problems?.observe, title: problems?.collectorProblems.join(" · "), active: sub === "collectors" },
-          { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: hubble.length, active: sub === "hubble" },
-          { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: tetragon.length, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
+          { to: "/runtime/observe/collectors", label: "수집 상태", active: sub === "collectors" },
+          { to: "/runtime/observe/hubble", label: "네트워크 이벤트 (Hubble)", count: events.isSuccess ? hubble.length : undefined, active: sub === "hubble" },
+          { to: "/runtime/observe/tetragon", label: "프로세스·파일 이벤트 (Tetragon)", count: events.isSuccess ? scoped.length : undefined, badge: problems?.tetragonFlagged, title: problems?.tetragonFlagged ? `허용 목록 외 실행·의심·확인 필요 실행 ${problems.tetragonFlagged}건` : undefined, active: sub === "tetragon" },
           { to: "/runtime/observe/phases", label: "엔진 실행 단계", active: sub === "phases" },
         ]}
       />
@@ -226,7 +318,9 @@ export function RuntimeObservePage() {
             !res.item ? (
               <StateView kind="invalid" />
             ) : (
-              <TableCard title="수집 상태">
+              <section className={runtimeUi.tableSection} aria-labelledby="collector-table-heading">
+                <h3 id="collector-table-heading">수집기 목록</h3>
+                <div className={runtimeUi.tableBorder}>
                 <table className={rt.statusTable}>
                   <thead>
                     <tr><th>관측 연결</th><th>상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
@@ -235,21 +329,23 @@ export function RuntimeObservePage() {
                     {res.item.collectors.slice(pagination.start, pagination.end).map((c) => (
                       <tr key={c.source}>
                         <td>
-                          <span className="mono">{c.source}</span>
-                          <CollectorSummary c={c} />
+                          <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
+                          <Technical title="수집 정보"><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
+                          {(c.detail?.kind === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>
-                        <td>{c.last_error ?? "–"}</td>
+                        <td><CollectorError collector={c} exporter={exporter} /></td>
                         <td>
-                          <Badge tone={c.origin_detail === "mock" ? "muted" : "neutral"}>{c.origin_detail === "mock" ? "모의" : c.origin_detail ?? "–"}</Badge>
+                          {c.origin_detail && <EvidenceBadge variant={["mock", "synthetic"].includes(c.origin_detail) ? "example" : "allowed"}>{({ mock: "예시", synthetic: "예시", local_file: "저장 파일", kubernetes_api: "쿠버네티스", real: "실측" } as Record<string, string>)[c.origin_detail] ?? "출처 확인 안 됨"}</EvidenceBadge>}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <Pagination state={pagination} />
-              </TableCard>
+              </section>
             )
           }
         </Query>
@@ -257,10 +353,21 @@ export function RuntimeObservePage() {
       {sub === "collectors" && <RouteAuditPanel />}
       {sub === "hubble" && <HubbleEvents />}
       {sub === "tetragon" && (
-        <TableCard title="프로세스·파일 이벤트 (Tetragon)">
-          <table className={rt.statusTable}>
+        <Query q={events}>{() =>
+        <TableCard>
+          <label className="row card-pad">이벤트 종류
+            <select value={kindFilter} onChange={e => patch({ kind: e.target.value || null, page: null })}>
+              <option value="">전체</option>
+              <option value="process">프로세스 전체</option>
+              <option value="process_exec">프로세스 실행</option>
+              <option value="process_exit">프로세스 종료</option>
+              <option value="file_access">파일 접근</option>
+            </select>
+          </label>
+          <UnknownTargetNotice environment={env} count={unknownTargetCount(tetragonAll, range)} />
+          <table className={`${rt.statusTable} ${rt.events}`} aria-label="프로세스·파일 이벤트 (Tetragon)">
             <thead>
-              <tr><th>시각</th><th>환경·실행</th><th>종류</th><th>실행 파일·경로</th><th>판정</th><th>단계</th><th>부모 확인</th><th>규칙·행위</th><th>출처</th></tr>
+              <tr><th>시각·출처</th><th>환경·실행</th><th>종류·경로</th><th>판정·단계</th><th>부모 확인</th><th>규칙·행위</th></tr>
             </thead>
             <tbody>
               {tetragon.slice(pagination.start, pagination.end).map((e) => {
@@ -271,15 +378,20 @@ export function RuntimeObservePage() {
                 const mode = o.action_mode === "enforce" ? "차단 시도 기록(enforce)" : o.action_mode === "monitor" ? "감시만(monitor)" : "알 수 없음";
                 return (
                   <tr key={e.event_id} className={flagged ? rt.rowFlagged : undefined}>
-                    <td>{formatTime(e.occurred_at)}</td>
+                    <td><Link to={`/runtime/events${carry(params, { ...scope, source: "tetragon", sel: e.event_id })}`}>
+                      <time>{formatTime(e.occurred_at ?? e.recorded_at)}</time>
+                    </Link><ObservationOriginBadge origin={e.origin_detail} /></td>
                     <td><ScopeBadges environment={e.scope.environment} runId={e.scope.run_id} /></td>
-                    <td>{kind}</td>
-                    <td className="mono" title={attr || pod(o.pod_namespace, o.pod_name)}>{o.path ?? o.binary ?? "–"}<OperatingIdentity event={e} /></td>
-                    <td>{blocked ? <><Badge tone="caution" title="원시 차단 시도 기록; 실제 결과는 Lab 시험에서 확인">차단 시도</Badge> {isTetragonSigkill(e) ? "Sigkill · 프로세스 종료 규칙" : "Override · 오류 반환 규칙"}</> : o.exec_verdict ? `${label(EXEC_VERDICT, o.exec_verdict)}${o.exec_verdict === "exception" && o.exception_id ? ` · ${o.exception_id}` : ""}` : "–"}</td>
-                    <td>{o.phases.length ? o.phases.map((phase) => label(PHASE, phase)).join(" + ") : "–"}</td>
+                    <td title={attr || pod(o.pod_namespace, o.pod_name)}>
+                      <div>{kind}</div>
+                      {(o.path || o.binary) && <code>{o.path || o.binary}</code>}
+                      <OperatingIdentity event={e} />
+                    </td>
+                    <td>{blocked ? <><Badge tone="caution" title="원시 차단 시도 기록; 실제 결과는 Lab 시험에서 확인">차단 시도</Badge> {tetragonBlockAction(e)}</> : o.exec_verdict ? `${label(EXEC_VERDICT, o.exec_verdict)}${o.exec_verdict === "exception" && o.exception_id ? ` · ${o.exception_id}` : ""}` : "–"}
+                      {o.phases.length > 0 && <div className="small muted">{o.phases.map((phase) => label(PHASE, phase)).join(" + ")}</div>}
+                    </td>
                     <td>{parentInfo(e)}</td>
                     <td className="mono" title={o.action_raw ?? "원본 action 미기록"}>{`${o.rule_id ?? "–"} · ${mode}`}</td>
-                    <td><ObservationOriginBadge origin={e.origin_detail} /></td>
                   </tr>
                 );
               })}
@@ -291,6 +403,7 @@ export function RuntimeObservePage() {
             프로세스·파일 이벤트 (Tetragon)의 Override는 차단 시도 기록입니다. 실제 EPERM 결과는 「검증 시험 (Lab)」의 L-05 결과에서 확인합니다.
           </p>
         </TableCard>
+        }</Query>
       )}
     </div>
   );

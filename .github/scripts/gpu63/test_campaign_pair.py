@@ -50,6 +50,40 @@ def test_runner_pair_mode_pulls_runs_the_front_with_the_pair_and_removes_pulled_
     assert 'workload=(/bin/bash "$stage/pair.sh" "$stage" "$campaign" "$model" "$releases" "$images")' in runner
 
 
+def test_pair_mode_starts_no_front_step_past_the_kubelet_image_gc_threshold(tmp_path):
+    """campaign-59fab93c6f5d (2026-12-14): the kubelet image GC removed the lab Gateway image after the pulls."""
+    import os
+    import subprocess
+    runner = (Path(__file__).parent / "campaign_local_run.sh").read_text()
+    pair = runner.split("cat >\"$stage/pair.sh\" <<'PAIR'", 1)[1].split("\nPAIR\n", 1)[0]
+    gate = pair.split("# The kubelet removes unused images", 1)[1].split('if [ "$status" -eq 0 ]; then\n    echo', 1)[0]
+    assert '$1 == "imageGCLowThresholdPercent"' in gate and '|| low=80' in gate
+    assert 'df --output=pcent /var/lib/containerd' in gate
+    # The gate runs after the pulls and before the front step; the pulled images are still removed after it.
+    assert pair.index("PAIR_IMAGE_DISK_OVER_GC_THRESHOLD") < pair.index('echo "PAIR_CAMPAIGN_START')
+    assert pair.index("PAIR_IMAGE_DISK_OVER_GC_THRESHOLD") > pair.index("PAIR_IMAGE_PULL_FAILED")
+    block = "if [ \"$status\" -eq 0 ]; then\n" + gate.split('if [ "$status" -eq 0 ]; then\n', 1)[1]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    def run(percent, config):
+        (bin_dir / "df").write_text(f"#!/bin/bash\necho ' Use%'\necho ' {percent}%'\n")
+        (bin_dir / "df").chmod(0o755)
+        script = block.replace("/var/lib/kubelet/config.yaml", str(config))
+        reply = subprocess.run(["bash", "-c", f"status=0\n{script}\necho status=$status"], capture_output=True,
+                               text=True, timeout=30, env={"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        return reply.stdout.strip().splitlines()[-1], reply.stderr
+
+    absent = tmp_path / "absent.yaml"
+    assert run(79, absent) == ("status=0", "")
+    assert run(80, absent) == ("status=5", "PAIR_IMAGE_DISK_OVER_GC_THRESHOLD 80% low=80%\n")
+    assert run("-", absent)[0] == "status=5"
+    config = tmp_path / "config.yaml"
+    config.write_text("kind: KubeletConfiguration\nimageGCHighThresholdPercent: 90\nimageGCLowThresholdPercent: 70\n")
+    assert run(69, config) == ("status=0", "")
+    assert run(70, config) == ("status=5", "PAIR_IMAGE_DISK_OVER_GC_THRESHOLD 70% low=70%\n")
+
+
 def test_front_records_whether_the_pair_is_the_mvp_pair():
     front = (Path(__file__).parent / "campaign_update.py").read_text()
     assert 'else stock.preflight(args.reference, pair=pair))' in front

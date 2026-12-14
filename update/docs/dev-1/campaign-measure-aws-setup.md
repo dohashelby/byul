@@ -203,6 +203,8 @@ MVP 표(0.30.0→0.31.0)가 아닌 카탈로그 판본 쌍으로 같은 일괄 �
 - 판본 이미지는 그 커밋의 `vllm_release_profiles.json`에서 판본별 `images[0]`을 고른다. 고정 digest가 없으면 시작 전에 `CAMPAIGN_RELEASE_IMAGE_UNPINNED`로 멈춘다.
 - 노드에서는 `pair.sh`가 다음 순서로 돈다. 한도는 일괄보다 40분 길다(280분).
   1. 노드에 없는 이미지만 당긴다. 당기기 전에 `/var/lib/containerd` 여유가 40GiB 이상인지 보고, 개당 20분 안에 끝나야 한다.
+     - 두 이미지가 올라온 뒤 `/var/lib/containerd` 사용률이 kubelet 이미지 정리 하한(`imageGCLowThresholdPercent`, 기본 80%) 미만이어야 한다. 넘으면 앞단을 돌리지 않고 `PAIR_IMAGE_DISK_OVER_GC_THRESHOLD`로 멈춘다.
+     - 이유: 상한(기본 85%)을 넘으면 kubelet이 쓰이지 않는 이미지를 지운다. 2026-12-14 SGLang 첫 실측(`campaign-59fab93c6f5d`)에서 두 이미지(압축 15.6·16.1GB)를 받은 뒤 사용률이 85%가 됐다. kubelet이 lab Gateway 이미지와 vLLM 0.33.0 이미지를 지웠고, Gateway Pod가 뜨지 못해 실측이 멈췄다.
   2. `campaign_update.py --pair`를 돌린다.
   3. 자기가 당긴 이미지만 지운다.
 - `result.json`에 `pair`가 남는다(`mvp_pair: false`). 보고서는 같은 제품 경로(EVD→RES→RPT)로 만든다.

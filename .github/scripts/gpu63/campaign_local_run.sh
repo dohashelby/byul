@@ -699,6 +699,18 @@ for image in "${refs[@]}"; do
 done
 # A SIGTERM during the pulls starts no front step and is reported as the stop it is.
 if [ "$stopping" -ne 0 ]; then status=143; fi
+# The kubelet removes unused images once the image filesystem passes its high threshold (campaign-59fab93c6f5d,
+# 2026-12-14: 85% after the two SGLang pulls; it removed the lab Gateway image, whose Pods then could not start
+# with imagePullPolicy Never, and a resident release image). With the pair resident the usage must stay under
+# the kubelet's low threshold, so the run's own writes do not reach the high one; otherwise no front step runs.
+if [ "$status" -eq 0 ]; then
+    low=$(awk -F': *' '$1 == "imageGCLowThresholdPercent" {print $2}' /var/lib/kubelet/config.yaml 2>/dev/null)
+    [[ "$low" =~ ^[0-9]+$ ]] || low=80
+    used=$(df --output=pcent /var/lib/containerd | tail -n 1 | tr -d " %")
+    if ! [[ "$used" =~ ^[0-9]+$ ]] || [ "$used" -ge "$low" ]; then
+        echo "PAIR_IMAGE_DISK_OVER_GC_THRESHOLD ${used}% low=${low}%" >&2; status=5
+    fi
+fi
 if [ "$status" -eq 0 ]; then
     echo "PAIR_CAMPAIGN_START $pair pulled=${#pulled[@]}"
     # The front step runs under its own `timeout` (its own process group, as in release.sh): the unit's

@@ -3,7 +3,7 @@
 A gap is a stretch of an observation stream that did not arrive. Two kinds:
 - a lost stretch (source replaced, truncated, removed, a rotated generation missing): over the moment
   the relay sees it, so it is recorded already closed and never stays open;
-- a broken transport: open until a pull works again.
+- a broken transport: open until the saved streams have caught up.
 Every event is also one line of `relay-gaps.jsonl` in the audit directory (append only). The lines are
 queued in the relay state first, so a write that fails is tried again on a later cycle, also after a restart.
 """
@@ -34,6 +34,33 @@ class GapLogMixin:
     state: dict[str, Any]
     audit_dir: Any
     _append_error: type[Exception]
+
+    def _open_gap(self, cause: str, error: str, now: datetime, attempts: int = 0) -> dict:
+        gap = new_gap(cause, error, now, self.state["last_ok_at"], attempts)
+        self.state["gaps"].append(gap)
+        self._log_gap(gap, None, None, None)
+        return gap
+
+    def _transport_gap(self) -> dict | None:
+        return next((g for g in self.state["gaps"] if g["cause"][0]["name"] == "transport"), None)
+
+    def _transport_failed(self, code: str, now: datetime) -> None:
+        gap = self._transport_gap()
+        if gap is None:
+            self._open_gap("transport", code, now, attempts=1)
+        else:
+            gap["attempts"] += 1
+            gap["cause"][0]["error"] = code
+
+    def _transport_recovered(self, now: datetime) -> None:
+        gap = self._transport_gap()
+        if gap is None:
+            return
+        gap.update(closed_at=now.isoformat(), backfill="resumed_from_saved_offset")
+        self.state["gaps"].remove(gap)
+        self.state["last_gap"] = gap
+        self._log_gap(gap, None, None, None)
+        self.state["reconnect_count"] += 1
 
     def _lose(self, key: str, cause: str, error: str, now: datetime, before: int, after: int) -> None:
         """A stretch of one stream is gone: record it as already closed (it does not stay open)."""

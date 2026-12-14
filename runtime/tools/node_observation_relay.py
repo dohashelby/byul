@@ -43,7 +43,7 @@ from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from serving_runtime.observation.audit_time_index import index_append, index_path
 from serving_runtime.observation.audit_health import AUDIT_HEARTBEAT_MAX_BYTES, AUDIT_HEARTBEAT_SUFFIX, parse_audit_heartbeat
 from tools import node_agent_reader as reader
-from tools.node_relay_gaplog import GapLogMixin, new_gap
+from tools.node_relay_gaplog import GapLogMixin
 from tools.node_relay_transport import KubectlFetch, NamedKubectlFetch, PullFailure
 
 STATE_SCHEMA = "node-observation-relay-state/1.0"
@@ -209,35 +209,6 @@ class Relay(GapLogMixin):
         except FileNotFoundError:
             pass
         self._atomic(live, b"", 0o640)
-
-    # --- gaps ----------------------------------------------------------------------------
-
-    def _open_gap(self, cause: str, error: str, now: datetime, attempts: int = 0) -> dict:
-        gap = new_gap(cause, error, now, self.state["last_ok_at"], attempts)
-        self.state["gaps"].append(gap)
-        self._log_gap(gap, None, None, None)
-        return gap
-
-    def _transport_gap(self) -> dict | None:
-        return next((g for g in self.state["gaps"] if g["cause"][0]["name"] == "transport"), None)
-
-    def _transport_failed(self, code: str, now: datetime) -> None:
-        gap = self._transport_gap()
-        if gap is None:
-            self._open_gap("transport", code, now, attempts=1)
-        else:
-            gap["attempts"] += 1
-            gap["cause"][0]["error"] = code
-
-    def _transport_recovered(self, now: datetime) -> None:
-        gap = self._transport_gap()
-        if gap is None:
-            return
-        gap.update(closed_at=_iso(now), backfill="resumed_from_saved_offset")
-        self.state["gaps"].remove(gap)
-        self.state["last_gap"] = gap
-        self._log_gap(gap, None, None, None)
-        self.state["reconnect_count"] += 1
 
     # --- streams -------------------------------------------------------------------------
 

@@ -7,9 +7,15 @@ import threading
 from unittest.mock import patch
 import unittest
 
-import pytest
-
-from serving_runtime.devtools.acceptance import execute_acceptance, write_reports, _Runner, _run_s4_06, _run_s4_07, _run_s1_06
+from serving_runtime.devtools.acceptance import (
+    _Runner,
+    _run_s1_06,
+    _run_s4_01,
+    _run_s4_06,
+    _run_s4_07,
+    execute_acceptance,
+    write_reports,
+)
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.policy.policy import load_policy
@@ -148,12 +154,62 @@ class FullAcceptanceTests(unittest.TestCase):
             self.assertTrue(result.actual["final_records_ready"])
             self.assertEqual(result.actual["duplicate_final_ids"], [])
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='S4-01 expects auth and delivery journal fields missing from the baseline projection',
-        raises=pytest.RaisesExc(AssertionError, match='S4-01'),
-        strict=False,
-    )
+    def test_s4_01_waits_for_allowed_final_after_buffered_response(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            read_before_append = threading.Event()
+            waiting = threading.Event()
+            main_thread = threading.get_ident()
+            read_all = JsonlStore.read_all
+
+            class DelayedRunner(_Runner):
+                def start(self, *args, **kwargs):
+                    super().start(*args, **kwargs)
+                    append = self.gateway._records.append
+
+                    def delayed_final(record):
+                        allowed = record.get("decision", {}).get("reason_code") == "REQUEST_ALLOWED"
+                        if record.get("phase") == "final" and allowed:
+                            waiting.set()
+                            if not read_before_append.wait(3):
+                                raise AssertionError("test did not inspect the pending final audit")
+                        return append(record)
+
+                    self.gateway._records.append = delayed_final
+
+            runner = DelayedRunner(Path(temporary))
+            observed_missing = []
+
+            def read_before_allowed_final(store):
+                rows, corrupt = read_all(store)
+                if (
+                    threading.get_ident() == main_thread
+                    and store.path == runner.data_dir / "s4-01" / "gateway_records.jsonl"
+                    and waiting.is_set()
+                    and not read_before_append.is_set()
+                ):
+                    observed_missing.append(not any(
+                        row.get("phase") == "final"
+                        and row.get("decision", {}).get("reason_code") == "REQUEST_ALLOWED"
+                        for row in rows
+                    ))
+                    read_before_append.set()
+                return rows, corrupt
+
+            try:
+                with patch.object(JsonlStore, "read_all", read_before_allowed_final):
+                    result = _run_s4_01(runner)
+            except PermissionError as error:
+                self.skipTest(f"local sockets are unavailable: {error}")
+            finally:
+                read_before_append.set()
+                runner.stop()
+            self.assertEqual(observed_missing, [True])
+            allowed = result.actual["requests"]["allowed"]
+            self.assertEqual(allowed["http"], 200)
+            self.assertEqual(allowed["principal_id"], "s4-client")
+            self.assertTrue(allowed["delivery_attempted"])
+            self.assertTrue(result.passed, result.actual)
+
     def test_mvp_s1_s2_s3a_and_s4_cases(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             data_dir = Path(temporary) / "data"

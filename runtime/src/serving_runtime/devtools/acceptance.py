@@ -1992,7 +1992,8 @@ def _run_s4_01(runner: _Runner) -> AcceptanceResult:
         if request_id:
             request_ids.append(request_id)
         code = body.get("error", {}).get("code")
-        final = _final_record(runner, request_id) if request_id else None
+        # The client can read the complete response before the Gateway appends the delivery audit.
+        final = _wait_for(lambda: _final_record(runner, request_id)) if request_id else None
         auth = (final or {}).get("auth", {})
         delivery_attempted = (final or {}).get("delivery", {}).get("attempted")
         actual[label] = {

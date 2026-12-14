@@ -26,6 +26,7 @@ from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter
 from serving_runtime.observation.observation_feed import ObservationFeed
 from serving_runtime.target import assets as asset_lib
+from tests.test_collector_token_rotation import bootstrap, mirror, token
 from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 from tools import node_observation_relay as relay_mod
@@ -1239,10 +1240,15 @@ def test_stable_agent_recovers_with_same_name_and_controller_after_pod_uid_chang
                or command[5:7] == ["exec", "byul-node-agent-0"] for command, _ in run.commands)
 
 
-def test_stable_agent_replacement_resumes_collection_from_saved_offset(origin, dirs):
+def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, dirs, tmp_path):
+    projected, credential = bootstrap(tmp_path)
+    accepted_token = projected.read_text()
     pod_uid = "before"
 
     def run(command, **kwargs):
+        current = json.loads(credential.read_text())["users"][0]["user"]["token"]
+        if current != accepted_token:
+            return subprocess.CompletedProcess(command, 1, "", "Error from server (Unauthorized): expired fixture token")
         if command[5] == "get":
             assert command[5:8] == ["get", "pod", "byul-node-agent-0"]
             if pod_uid is None:
@@ -1263,11 +1269,24 @@ def test_stable_agent_replacement_resumes_collection_from_saved_offset(origin, d
     origin.record(2)
     assert relay.run_once()["ok"]
     old_bytes = out(dirs).read_bytes()
+    accepted_token = token(600)
     pod_uid = None
     origin.record(3)
     clock.advance(2)
-    assert relay.run_once()["transport_failed"]
+    rejected = relay.run_once()
+    assert rejected["transport_failed"]
+    assert rejected["failures"] == ["AGENT_AUTHENTICATION_REJECTED"]
     assert out(dirs).read_bytes() == old_bytes
+    gap = relay.state["gaps"][0]
+
+    projected.write_text(accepted_token)
+    changed, _ = mirror.sync(projected, credential)
+    assert changed
+    clock.advance(2)
+    assert relay.run_once()["transport_failed"]
+    assert relay.state["gaps"][0]["gap_id"] == gap["gap_id"]
+    assert out(dirs).read_bytes() == old_bytes
+
     pod_uid = "after"
     clock.advance(2)
     assert relay.run_once()["ok"]

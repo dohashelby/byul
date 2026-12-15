@@ -10,6 +10,8 @@
     - SGLang SUP-07·SUP-12 공급 창: 일괄 앞단의 창을 점검·판본 데이터(`stock_campaign.supply_window`)로 켠다. vLLM은 지금처럼 전체 창이다. 탐침은 `supply_engine_profiles.json`으로 엔진을 고른다. SUP-12는 GPU 없는 역할 Pod에서 SGLang 기본 적재기를 구동하고(태그 소스 후보 고정값, seccomp 없으면 닫힌 실패), SUP-07은 창 GPU Pod에서 SGLang 엔진을 소유 캐시로 cold·warm·표식 재기동한다. Python이 다시 읽는 캐시 파일이 없으면 위반을 지어내지 않고 원인 코드(`SUP07_SGLANG_NO_PYTHON_VISIBLE_CACHE` 등)로 남긴다.
   - 결정 없이: REQ-12 0.32·0.33 /41·/42 출력 전달 구성원과 0.32·0.33 검토 기록, 0.33 REQ-17 `get_computed_blocks` 행(2026-12-08 결정, REQ-10 재등록과 함께).
   - 소스 고정 목록은 셸(find·shasum·jq)로 다시 만들었다. main에서 같은 방법이 바이트 그대로 재현됨을 먼저 확인했다.
+  - REQ-10 재등록: requalify-fed50ee708c1(소스 목록 b6299558, 0.30.0·0.31.0, GPU 약 8분). runner_consumption 새 신원 d8b104c6(이전 409d849f)의 두 판본 묶음이 양성 2·음성 대조 2를 모두 통과했다. 이 두 묶음만 고정 자료로 옮기고, 셸로 도출한 행(기존 0.30.0 행을 바이트 그대로 재현하는 방법)을 등록부에 더했다. 나머지 생산자는 등록된 신원 그대로라 행을 더하지 않았다(같은 생산자·신원·이미지 두 행은 등록부가 거부). 실행 전체 판정 FAILED는 별도 REQ-08·09 투영 기동(reused_input 사례 3개)의 실패이고, 이번 등록과 무관하다.
+  - AWS: 시드니 g6.2xlarge 재고 부족으로 5회 재시도 뒤 시작(약 13분).
 - 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다. REQ-17 행 때문에 REQ-10 등록 추적 시험은 GPU 재등록 전까지 실패가 예상된다.
 - 다음 단계: SGLang 공급 창 통합 → CI → AWS로 REQ-10 requalify(0.30·0.31) → 등록 행 → vLLM 0.32→0.33 쌍·SGLang 쌍 실측.
 - 막힌 것: AWS 로그인 만료(사용자 재로그인 필요). 0.33 REQ-11은 새 결정과 추가 bytes가 필요하다.

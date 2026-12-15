@@ -1890,6 +1890,11 @@
       "manifest_sha256": "b9643fea8f6403984f4544d2d52a13add81dd3e072d87cf0e3e9f1bb82c24d2e",
       "reviewed_by": "Claude / 12-15 개선(SGLang SUP-07·SUP-12 공급 창 판본 행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-15T10:01:56+00:00"
+    },
+    {
+      "manifest_sha256": "089238a0d6bbfee310363ead5ec34c96df84937d2962a93b66603c6213802599",
+      "reviewed_by": "Claude / 12-15 REQ-10 재등록(requalify-fed50ee708c1 runner_consumption 2행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-15T10:31:20+00:00"
     }
   ]
 }

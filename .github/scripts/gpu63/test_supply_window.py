@@ -760,7 +760,7 @@ def test_engine_profiles_are_data_and_name_only_after_main_window_checks():
         assert not checks & set(window.BEFORE_MAIN_CHECKS)
     # An engine without a profile row has no window probe.
     assert window.engine_profile_checks("EXAMPLE-unknown") == frozenset()
-    assert window.engine_profile_checks("vllm") == {"SUP-07", "SUP-12"}
+    assert window.engine_profile_checks("vllm") == window.engine_profile_checks("sglang") == {"SUP-07", "SUP-12"}
 
 
 def test_prepare_bundles_the_pair_engine_into_both_producers(tmp_path):

@@ -2,10 +2,10 @@
 
 The SGLang stock Pod has no reviewed installed-source contract (log call sites, trace points,
 file pins, plugin groups). Its release data declares that absence for `supply_boot`, so LIF-01,
-SUP-05·07·09·10·11 take only their engine-neutral Kubernetes reads and finish COMPLETED with
+SUP-05·09·10·11 take only their engine-neutral Kubernetes reads and finish COMPLETED with
 an explicit gap code; a failed read stays ABORTED. Every vLLM release keeps its reviewed path.
 The checks the rows turn on in the supply window (`stock_campaign.supply_window`, 2026-12-15 user
-decision: SUP-12) are no longer declared absent: their role probes run in owned window Pods, and
+decision: SUP-07·SUP-12) are no longer declared absent: their role probes run in owned window Pods, and
 their normal-only main-pass entry is refused on SGLang (no reviewed source contract), so the window
 is their only path.
 EXAMPLE targets and kubectl fixtures only; no engine, cluster or network is used.
@@ -56,9 +56,9 @@ PACK = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
 RELEASES = ("0.5.22", "0.5.23")
 VLLM_RELEASES = ("0.7.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0")
 CAUSE = "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT"
-DECLARED_CHECKS = ("LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11")
+DECLARED_CHECKS = ("LIF-01", "SUP-05", "SUP-09", "SUP-10", "SUP-11")
 # Checks the SGLang rows run in the supply window (2026-12-15 user decision), no longer declared absent.
-WINDOW_CHECKS = ("SUP-12",)
+WINDOW_CHECKS = ("SUP-07", "SUP-12")
 # A window check's normal-only entry on SGLang: the code its executor refuses with (no reviewed source contract).
 WINDOW_ENTRY_REFUSALS = {"SUP-07": "SUP07_COMPILE_TARGET_OR_SOURCE_UNVERIFIED",
                          "SUP-12": "SUP12_READER_TARGET_OR_SOURCE_UNVERIFIED"}

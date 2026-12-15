@@ -52,7 +52,7 @@ def test_the_sglang_rows_admit_the_stock_only_campaign_and_the_vllm_rows_do_not(
 
 
 # The window checks the SGLang rows turn on (2026-12-15 user decision), in the window order.
-SGLANG_WINDOW = ("SUP-12",)
+SGLANG_WINDOW = ("SUP-07", "SUP-12")
 
 
 def test_the_sglang_rows_turn_on_their_window_checks_only():

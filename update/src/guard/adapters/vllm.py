@@ -584,9 +584,10 @@ class VllmAdapter:
                 "header_request_id": True, "header_precedence": True,
                 "consumer_prompt_ids": True, "consumer_prompt_text": True,
                 **({"launch_profile": "gpu-bounded-v1"} if reviewed != CHAT_REVIEWED_IMAGE else {}),
-                # Only the 0.31.0 manifest the one-boot campaign runs is bound to its stock launch.
+                # The GPU manifests the one-boot campaign runs are bound to its stock launch: 0.31.0, and
+                # 0.32.0 by the 2026-12-15 user decision (same consumer sources, stock k8s-reference-v1 launch).
                 **({"launch_profiles": ["gpu-bounded-v1", KUBERNETES_REFERENCE_LAUNCH_PROFILE]}
-                   if reviewed == REQUEST_BINDING_GPU_IMAGE else {}),
+                   if reviewed in (REQUEST_BINDING_GPU_IMAGE, REQUEST_BINDING_GPU_032_IMAGE) else {}),
                 "sources": ([
                     {"path": "vllm/entrypoints/serve/engine/serving.py", "sha256": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4", "lines": "133-143"},
                     {"path": "vllm/entrypoints/openai/chat_completion/serving.py", "sha256": "5e619c0a6866758a247c76e7b8c472f6e008ddbc720f7efe47cc6776cb986d4f", "lines": "310-405,540-573,749-791,1115-1128,1189-1205"},

@@ -1,7 +1,9 @@
 """SGLang 0.5.22→0.5.23 one-boot campaign front step (2026-12-13): stock release-row path, no cluster.
 
 The SGLang rows (`adapters/assets/sglang_release_profiles.json`) carry `stock_campaign`: the front step boots
-the row's stock launch only, with no guard sensor, overlay, startup trace, callback session or supply window.
+the row's stock launch only, with no guard sensor, overlay, startup trace or callback session. Its supply
+window runs only the checks the rows name (`stock_campaign.supply_window`, 2026-12-15 user decision), in owned
+window Pods whose probes take the SGLang engine profile from the producer bundle.
 The vLLM path keeps its own render and checks; the assertions here pin that the vLLM outputs did not change.
 """
 from __future__ import annotations
@@ -47,6 +49,73 @@ def test_the_sglang_rows_admit_the_stock_only_campaign_and_the_vllm_rows_do_not(
     assert front.stock_release_pair(stock, versions()) == {}
     with pytest.raises(ValueError, match="^CAMPAIGN_ENGINE_PAIR_MIXED$"):
         front.stock_release_pair(stock, {"baseline": versions()["baseline"], "candidate": releases["candidate"]})
+
+
+# The window checks the SGLang rows turn on (2026-12-15 user decision), in the window order.
+SGLANG_WINDOW = ("SUP-07", "SUP-12")
+
+
+def test_the_sglang_rows_turn_on_their_window_checks_only():
+    admissions = front.stock_release_pair(stock, _releases())
+    assert {side: row["supply_window"] for side, row in admissions.items()} == dict.fromkeys(front.SIDES,
+                                                                                             list(SGLANG_WINDOW))
+    assert front.campaign_window_checks(admissions, "sglang") == SGLANG_WINDOW
+    # Each is an after-main window check with an SGLang probe profile; none is declared engine-record absent.
+    assert set(SGLANG_WINDOW) <= front.supply_window.engine_profile_checks("sglang")
+    for side, row in admissions.items():
+        assert not set(SGLANG_WINDOW) & set(row["engine_records"]["supply_boot"]["checks"])
+
+
+def test_the_window_is_per_check_and_release_and_every_vllm_pair_keeps_the_full_window(monkeypatch):
+    """2026-12-15: the former all-or-nothing switch (`stock_only` -> no window) is per check and release data."""
+    from tools.mvp_versions import versions
+    assert front.campaign_window_checks({}, "vllm") == front.SUPPLY_WINDOW_CHECKS
+    assert front.campaign_window_checks(front.stock_release_pair(stock, versions()), "vllm") == \
+        front.SUPPLY_WINDOW_CHECKS
+    profiled = {"EXAMPLE": frozenset({"SUP-03", "SUP-07", "SUP-12"})}
+    monkeypatch.setattr(front.supply_window, "engine_profile_checks", lambda engine: profiled.get(engine, frozenset()))
+    row = {"schema": stock.STOCK_ADMISSION_SCHEMA, "executors": [], "engine_records": {}}
+
+    def pair(baseline, candidate):
+        return {"baseline": {**row, "supply_window": baseline}, "candidate": {**row, "supply_window": candidate}}
+
+    # The rows' list, in the window order (the GPU check first), the same on both sides.
+    assert front.campaign_window_checks(pair(["SUP-12", "SUP-07"], ["SUP-07", "SUP-12"]), "EXAMPLE") == (
+        "SUP-07", "SUP-12")
+    assert front.campaign_window_checks(pair(["SUP-12"], ["SUP-12"]), "EXAMPLE") == ("SUP-12",)
+    # A row that names no window check runs no window.
+    assert front.campaign_window_checks({"baseline": row, "candidate": row}, "EXAMPLE") == ()
+    for baseline, candidate, engine, code in (
+            (["SUP-07"], ["SUP-12"], "EXAMPLE", "MIXED"),
+            # No probe profile row for the check (SUP-05) or the engine; a before-main check needs the callback session.
+            (["SUP-05"], ["SUP-05"], "EXAMPLE", "INVALID"),
+            (["SUP-07"], ["SUP-07"], "EXAMPLE-other", "INVALID"),
+            (["SUP-03"], ["SUP-03"], "EXAMPLE", "INVALID"),
+            ("SUP-07", "SUP-07", "EXAMPLE", "INVALID"),
+            ([{"check": "SUP-07"}], [{"check": "SUP-07"}], "EXAMPLE", "INVALID")):
+        with pytest.raises(ValueError, match=f"^CAMPAIGN_STOCK_SUPPLY_WINDOW_{code}$"):
+            front.campaign_window_checks(pair(baseline, candidate), engine)
+
+
+@pytest.mark.parametrize("window", ["SUP-07", ["SUP-07", "SUP-07"], [7], {"SUP-07": True}])
+def test_a_malformed_row_window_list_refuses_the_admission(monkeypatch, window):
+    row = deepcopy(sglang_row("0.5.22"))
+    row["stock_campaign"]["supply_window"] = window
+    monkeypatch.setattr(stock, "release_row", lambda release: row)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_ADMISSION_INVALID$"):
+        stock.stock_admission(_releases()["baseline"])
+
+
+def test_the_window_pods_read_the_installed_version_from_the_row_package():
+    from tools.mvp_versions import versions
+    for release in versions().values():
+        assert stock.release_version_program(release) == stock.VERSION_PROGRAM
+    for release in _releases().values():
+        assert stock.release_version_program(release) == stock.version_program(
+            sglang_row(release["version"])["installed_package"]) != stock.VERSION_PROGRAM
+    # Another release's image is not that row: the vLLM reader stays.
+    other = {**_releases()["baseline"], "image": _releases()["candidate"]["image"]}
+    assert stock.release_version_program(other) == stock.VERSION_PROGRAM
 
 
 def test_the_installed_version_reader_follows_the_row_package_and_keeps_the_vllm_program():
@@ -454,11 +523,24 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         admission = result["stock_admission"][side]
         assert admission["executors"] == sglang_row(version)["stock_campaign"]["executors"]
         assert admission["engine_record_absence"]["engine_sensor"] == "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT"
+        assert admission["supply_window"] == list(SGLANG_WINDOW)
         condition = result["sensor_overlay_conditions"][side]
         assert condition["args"] == [] and condition["request_path_wrapped_by"] is None
-    # No guard sensor, startup trace, overlay code or supply window anywhere.
-    for key in ("startup_trace_sessions", "startup_trace_errors", "supply_window", "overlay_code_errors"):
+    # No guard sensor, startup trace or overlay code anywhere.
+    for key in ("startup_trace_sessions", "startup_trace_errors", "overlay_code_errors"):
         assert key not in result
+    # The supply window runs only the rows' checks (2026-12-15), with a producer bundle that selects SGLang.
+    import zipfile
+    assert result["supply_window"]["checks"] == list(SGLANG_WINDOW)
+    assert result["supply_window"]["estimate_per_side"] == front.supply_window.estimate(list(SGLANG_WINDOW))
+    for side in front.SIDES:
+        producer = root.resolve() / "supply-window-producer" / side / "producer.pyz"
+        assert result["supply_window"]["producer_sha256"][side] == front.supply_window.file_sha256(producer)
+        with zipfile.ZipFile(producer) as bundle:
+            assert json.loads(bundle.read("supply-engine.json"))["engine"] == "sglang"
+    # The fake guard writes no main-dispatch marker: the baseline window ends with its dispatch, nothing boots.
+    assert result["supply_window"]["baseline"]["skipped"] == "SIDE_DISPATCHED_WITHOUT_WINDOW"
+    assert not result["supply_window"]["candidate"]["opened"]
     assert not (root / "export" / "sensor-chains.json").exists() and not (root / "callback-cases").exists()
     for side in front.SIDES:
         for name in ("sensor-chain", "lifecycle-prepared", "lifecycle-assets", "engine-callbacks", "callback-manifests"):
@@ -521,12 +603,21 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         ("sglang", version, releases[side]["image"]) for side, version in zip(front.SIDES, PAIR)]
     assert [env.adapter.name for env in envs] == ["sglang", "sglang"]
     assert all("engine_requested=sglang-srt" in env.runtime.platform for env in envs)
-    # The campaign TOML: the SGLang adapter, no supply window, no lifecycle or callback session file.
+    # The campaign TOML: the SGLang adapter, the rows' window checks only, no lifecycle or callback session file.
     cfg = seen["cfg"]
-    assert cfg["adapter"] == {"name": "sglang"} and "supply_window" not in cfg["update"]
+    assert cfg["adapter"] == {"name": "sglang"}
+    assert cfg["update"]["supply_window"] == {"mode": "after_main", "checks": sorted(SGLANG_WINDOW),
+                                              "wait_seconds": front.supply_window.guard_wait_seconds(SGLANG_WINDOW)}
     for side in front.SIDES:
         sections = cfg["sides"][side]
         assert sections["run_binding"]["OBS-11"]["record_session"]
+        for check in SGLANG_WINDOW:
+            # The window check drops its normal-only entry for paired role files published inside the window.
+            assert check not in cfg["check_config"]
+            assert sections["check_config"][check] == front.supply_window.role_paths(
+                root.resolve() / "published", side, check)
+            assert sections["run_binding"][check]["record_producer"] == str(
+                root.resolve() / "supply-window-producer" / side / "producer.pyz")
         for name, section in sections.items():
             if name in ("check_config", "run_binding"):
                 assert not any("prepared" in (value or {}) or "manifest" in (value or {})

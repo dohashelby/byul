@@ -8,7 +8,10 @@ step runs with `--pair 0.5.22,0.5.23 --engine sglang`:
   overlay (the front step attaches none on a stock-only release: no lifecycle, callback or profiler part);
 - the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (no
   lifecycle prepared, no callback session), the OBS-11 record session and REQ-13 route target and roles;
-  no supply window (it is off for a stock-only release, its checks run their main-pass reviewed entries);
+  the supply window on for exactly the checks the release rows name (`stock_campaign.supply_window`,
+  2026-12-15 user decision; `campaign_update.campaign_window_checks`), role files named and the role producer
+  present as the front step does; those checks are dispatched inside the per-version window after the front
+  step announces their role files, so they are not dispatched here (main pass only, as on vLLM);
 - the confirmed enterprise policy the front step runs (`campaign_update.campaign_policy`);
 - the product's own update preparation, the recipe-bound PLAN and `run_plan_locked` with the per-side
   target pins the transition sets.
@@ -133,15 +136,30 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))
     # Stock-only states: no lifecycle prepared, no callback session (front step `prepare_stock_side`).
     states = {side: {} for side in SIDES}
-    sides = {side: {"run_binding": {"OBS-11": {"record_session": secrets.token_hex(16)}}} for side in SIDES}
+    # Supply window (2026-12-15): the release rows' checks, planned as the front step plans them; the role
+    # producer exists before guard starts and the role files are only named (published inside the window).
+    window = [cid for cid in front.campaign_window_checks(front.stock_release_pair(stock, releases), "sglang")
+              if cid in checks]
+    assert window
+    producers = {}
+    for side in SIDES:
+        producer = tmp_path / "supply-window-producer" / side / "producer.pyz"
+        producer.parent.mkdir(parents=True)
+        producer.write_bytes(b"census producer placeholder\n")
+        producers[side] = producer
+    sides = front.supply_window.merge_sides(
+        {side: {"run_binding": {"OBS-11": {"record_session": secrets.token_hex(16)}}} for side in SIDES},
+        front.supply_window.side_declarations(published, producers, window,
+                                              extras=front.supply_window.before_extras(states, window)))
     store_root = tmp_path / "guard-store"
     config, _ = front.campaign_configuration(
         pack, envs, checks, target_paths, states, store_root, tmp_path / "scenarios", sides=sides,
         roles=front.role_settings(policy.values), functional_roles=front.functional_role_settings(policy.values),
-        supply_window=None)
+        supply_window={"checks": window, "wait_seconds": front.supply_window.guard_wait_seconds(window)})
     config = tomllib.loads(campaign.write(config, tmp_path / "campaign.toml"))
     assert config["update"]["allowed_checks"] == checks
-    assert "supply_window" not in config["update"]
+    assert config["update"]["supply_window"]["checks"] == sorted(window)
+    main = frozenset(checks) - set(window)
 
     for name in front.ROLE_KEY_ENV.values():
         monkeypatch.setenv(name, secrets.token_urlsafe(24))
@@ -198,12 +216,12 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
         pin = sha256_hex(canonical_json(targets[side.value]))
         side_cfg.kubernetes_target_pins = dict.fromkeys(reviewed_normal_executors(side_cfg.raw), pin)
         try:
-            evidence = run.run_plan_locked(store, pack, plan, rc, only_side=side, check_ids=frozenset(checks))
+            evidence = run.run_plan_locked(store, pack, plan, rc, only_side=side, check_ids=main)
         except ValueError as exc:
             pytest.fail(f"{side.value} main dispatch stopped before any check: {exc}")
         rows.update({(e.check_id, e.side.value): e for e in evidence})
-    assert set(rows) == {(cid, side) for cid in checks for side in SIDES}
-    return pack, checks, rows, artifact_reads, config
+    assert set(rows) == {(cid, side) for cid in main for side in SIDES}
+    return pack, checks, window, rows, artifact_reads, config
 
 
 def test_sglang_campaign_admits_every_executor_of_the_43_checks(sglang_sources):  # noqa: F811
@@ -216,7 +234,7 @@ def test_sglang_campaign_admits_every_executor_of_the_43_checks(sglang_sources):
 
 
 def test_sglang_campaign_has_no_not_run(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F811
-    pack, checks, rows, artifact_reads, _ = _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources)
+    pack, checks, window, rows, artifact_reads, _ = _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources)
     assert len(checks) == 43
     actual = {key: evd.execution.abort_reason for key, evd in rows.items()
               if evd.execution.status == ExecStatus.NOT_RUN}
@@ -234,6 +252,13 @@ def test_sglang_campaign_has_no_not_run(tmp_path, monkeypatch, front, sglang_sou
     lines = [f"  {cid} [{side}] ({pack.checks[cid].executor}): {reason}"
              for (cid, side), reason in sorted(unexpected.items())]
     assert not lines, "SGLang NOT_RUN (check [side] (executor): cause):\n" + "\n".join(lines)
+    # The window checks are not dispatched in the main pass; each has an implemented window path and is
+    # not declared engine-record absent on either release (2026-12-15).
+    from guard.configuration import SUPPLY_WINDOW_SUPPORTED_CHECKS
+    assert set(window) <= SUPPLY_WINDOW_SUPPORTED_CHECKS and not set(window) & set(EXPECTED_NOT_RUN)
+    provider = get_provider("sglang")
+    for version in VERSIONS.values():
+        assert not set(window) & set(provider.engine_record_absence(version, "supply_boot")["checks"])
 
 
 def test_sglang_release_rows_declare_the_engine_record_absences_the_campaign_relies_on():

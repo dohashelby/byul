@@ -2,8 +2,12 @@
 
 The SGLang stock Pod has no reviewed installed-source contract (log call sites, trace points,
 file pins, plugin groups). Its release data declares that absence for `supply_boot`, so LIF-01,
-SUP-05·07·09·10·11·12 take only their engine-neutral Kubernetes reads and finish COMPLETED with
+SUP-05·09·10·11 take only their engine-neutral Kubernetes reads and finish COMPLETED with
 an explicit gap code; a failed read stays ABORTED. Every vLLM release keeps its reviewed path.
+The checks the rows turn on in the supply window (`stock_campaign.supply_window`, 2026-12-15 user
+decision: SUP-07·SUP-12) are no longer declared absent: their role probes run in owned window Pods, and
+their normal-only main-pass entry is refused on SGLang (no reviewed source contract), so the window
+is their only path.
 EXAMPLE targets and kubectl fixtures only; no engine, cluster or network is used.
 """
 
@@ -52,7 +56,12 @@ PACK = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
 RELEASES = ("0.5.22", "0.5.23")
 VLLM_RELEASES = ("0.7.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0")
 CAUSE = "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT"
-DECLARED_CHECKS = ("LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+DECLARED_CHECKS = ("LIF-01", "SUP-05", "SUP-09", "SUP-10", "SUP-11")
+# Checks the SGLang rows run in the supply window (2026-12-15 user decision), no longer declared absent.
+WINDOW_CHECKS = ("SUP-07", "SUP-12")
+# A window check's normal-only entry on SGLang: the code its executor refuses with (no reviewed source contract).
+WINDOW_ENTRY_REFUSALS = {"SUP-07": "SUP07_COMPILE_TARGET_OR_SOURCE_UNVERIFIED",
+                         "SUP-12": "SUP12_READER_TARGET_OR_SOURCE_UNVERIFIED"}
 SOURCE_CONTRACTS = ("startup_load_source", "config_parser_source", "compile_cache_source", "safetensors_reader_source")
 APPROVAL = "9" * 64
 PRIVATE = "EXAMPLE-private-sglang-startup-text"
@@ -61,7 +70,7 @@ SGLANG_LOG = (f"2026-10-26T00:00:03.324Z [2026-10-26 00:00:03] server_args=Serve
 SGLANG_ARGS = ["--model-path", "/models", "--served-model-name", "fixture-model", "--host", "0.0.0.0", "--port", "8000",
                "--tp-size", "1", "--context-length", "4096"]
 # check -> (executor class, reviewed option, policy values, gap prefix, artifact name)
-BOOT_CASES = {
+ENTRY_CASES = {
     "LIF-01": (KubernetesNormalStartupLoadExecutor, NORMAL_STARTUP_LOAD_OPTION, STARTUP_VALUES, "LIF01_BOOT",
                "startup_load_cost.json"),
     "SUP-05": (KubernetesNormalConfigParserExecutor, SUP05_CONFIG_PARSER_OPTION, {}, "SUP05_CONFIG_PARSER",
@@ -75,6 +84,8 @@ BOOT_CASES = {
     "SUP-12": (KubernetesNormalSafetensorsReaderExecutor, NORMAL_SAFETENSORS_READER_OPTION,
                {"supply_allowed_readers": ["safetensors"]}, "SUP12_READER", "normal_safetensors_reader.json"),
 }
+# The declared-absence boot cases: every entry case that is not a window check.
+BOOT_CASES = {cid: case for cid, case in ENTRY_CASES.items() if cid not in WINDOW_CHECKS}
 # The main-pass supply checks of the SGLang campaign and their selected executors.
 CAMPAIGN_CHECKS = ("LIF-01", "PLT-01", "REQ-07", "SUP-03", "SUP-04", "SUP-05", "SUP-07", "SUP-08", "SUP-09", "SUP-10",
                    "SUP-11", "SUP-12")
@@ -119,7 +130,7 @@ def boot_world(tmp_path, version, *, prefix=True, fault=None):
 
 
 def boot_executor(check_id, path, runner):
-    executor_type, option, _, _, _ = BOOT_CASES[check_id]
+    executor_type, option, _, _, _ = ENTRY_CASES[check_id]
     options = {"runner": runner, "expected_target_sha256": sha256_hex(path.read_bytes())}
     if issubclass(executor_type, KubernetesNormalConfigParserExecutor):
         options["expected_approval_sha256"] = APPROVAL
@@ -150,8 +161,11 @@ def test_sglang_release_rows_admit_and_declare_supply_boot(version):
     env = sglang_env(version)
     for check_id in DECLARED_CHECKS:
         assert supply_source_absence.declared(env, check_id) == {"cause": CAUSE, "next": row["next"]}
-    for check_id in ("PLT-01", "SUP-03", "SUP-04", "SUP-08", "REQ-07"):
+    for check_id in ("PLT-01", "SUP-03", "SUP-04", "SUP-08", "REQ-07", *WINDOW_CHECKS):
         assert supply_source_absence.declared(env, check_id) is None
+    # The window checks (2026-12-15) are the row's own list, never declared absent.
+    assert admission["supply_window"] == list(WINDOW_CHECKS)
+    assert not set(WINDOW_CHECKS) & set(row["checks"])
     # The provider has no reviewed source contract for the release (None, never a TypeError).
     provider = get_provider("sglang")
     for name in SOURCE_CONTRACTS:
@@ -173,7 +187,7 @@ def test_vllm_releases_never_declare_an_absence_or_run_an_extra_lookup(version):
         def __getattr__(self, name):
             pytest.fail("a release without a declaration must not look up its source contract")
 
-    for check_id in DECLARED_CHECKS:
+    for check_id in (*DECLARED_CHECKS, *WINDOW_CHECKS):
         assert supply_source_absence.declared(env, check_id) is None
         assert supply_source_absence.contract_absence(env, check_id, lambda: pytest.fail("lookup")) is None
     assert startup_source_absence(Untouched(), env, "LIF-01") is None
@@ -361,14 +375,46 @@ def _no_kubectl(*args, **kwargs):
 
 
 @pytest.mark.parametrize("version", RELEASES)
-@pytest.mark.parametrize("check_id,parser", [("LIF-01", False), ("SUP-05", True), ("SUP-07", False), ("SUP-09", False),
-                                             ("SUP-10", False), ("SUP-11", False), ("SUP-12", False)])
+@pytest.mark.parametrize("check_id,parser", [(cid, cid == "SUP-05") for cid in DECLARED_CHECKS])
 def test_scoped_target_pin_admits_the_declared_absence(tmp_path, version, check_id, parser):
     from guard.application import _scoped_target_sha256
 
     env, target, _, _ = boot_world(tmp_path, version)
     content = canonical_json(target)
     assert _scoped_target_sha256(content, env, scoped_check=check_id, config_parser=parser) == sha256_hex(content)
+
+
+# --- window checks (2026-12-15): the normal-only main-pass entry is refused, the window is the only path ---
+
+
+@pytest.mark.parametrize("version", RELEASES)
+@pytest.mark.parametrize("check_id", WINDOW_CHECKS)
+def test_a_window_check_normal_entry_is_refused_on_sglang(tmp_path, version, check_id):
+    from guard.application import _scoped_target_sha256
+
+    env, target, path, world = boot_world(tmp_path, version)
+    with pytest.raises(ValueError, match="^KUBERNETES_SCOPED_TARGET_INVALID$"):
+        _scoped_target_sha256(canonical_json(target), env, scoped_check=check_id, config_parser=False)
+    # No declared absence and no reviewed SGLang source contract: the executor refuses before any engine read.
+    assert supply_source_absence.declared(env, check_id) is None
+    executor = boot_executor(check_id, path, world.runner)
+    with pytest.raises(ValueError, match=f"^{WINDOW_ENTRY_REFUSALS[check_id]}$"):
+        executor.run(PACK.checks[check_id], env, deepcopy(ENTRY_CASES[check_id][2]), SGLangAdapter(),
+                     tmp_path / "work")
+    assert not world.execs and not world.hash_calls
+
+
+@pytest.mark.parametrize("check_id", WINDOW_CHECKS)
+def test_the_sglang_campaign_runs_a_window_check_only_through_its_paired_roles(tmp_path, check_id):
+    from guard.configuration import supply_window_checks
+    envs = [sglang_env(version) for version in RELEASES]
+    targets = {"baseline": str(tmp_path / "baseline-target.json"), "candidate": str(tmp_path / "candidate-target.json")}
+    config = campaign.build(PACK, envs, list(CAMPAIGN_CHECKS), targets,
+                            supply_window={"checks": list(WINDOW_CHECKS)})
+    assert supply_window_checks(config) == set(WINDOW_CHECKS)
+    # The normal-only entry the declared absence used is gone; the role files come from the window.
+    assert check_id not in config["check_config"]
+    assert config["update"]["supply_window"]["mode"] == "after_main"
 
 
 @pytest.mark.parametrize("version", RELEASES)

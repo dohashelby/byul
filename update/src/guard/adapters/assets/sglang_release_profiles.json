@@ -58,6 +58,8 @@
           "response_content", "sampling_validation", "stored_responses", "stream_buffer",
           "supply_boot", "template_validation", "unix_ipc"
         ],
+        "supply_window": ["SUP-07", "SUP-12"],
+        "supply_window_basis": "2026-12-15 사용자 결정: 이 판본의 공급 창을 점검별로 켠다(SUP-07 변조 compile·kernel 캐시 소비, SUP-12 비승인 가중치 reader, 둘 다 영향도 HIGH; 2026-12-13 '공급 창은 SGLang에서 끈다'를 이 두 점검에 한해 뒤집음). 창 역할 탐침은 서빙 엔진이 아닌 별도 소유 Pod에서 엔진을 직접 기동(SUP-07, 창 GPU Pod)하거나 설치된 기본 적재기를 구동(SUP-12, GPU 없는 Pod)한다(.github/scripts/gpu63/supply_engine_profiles.json). 엔진 안 센서·생산자 등록은 하지 않는다. 나머지 공급 점검은 엔진 기록 미시도와 원인 코드 그대로다.",
         "engine_records": {
           "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
                             "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
@@ -68,8 +70,8 @@
           "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
                                   "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
           "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
-                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
-                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
+                          "checks": ["LIF-01", "SUP-05", "SUP-09", "SUP-10", "SUP-11"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, plugin entry point 그룹). SUP-07·SUP-12는 공급 창 역할 Pod에서 본다(supply_window)"}
         }
       }
     },
@@ -128,6 +130,8 @@
           "response_content", "sampling_validation", "stored_responses", "stream_buffer",
           "supply_boot", "template_validation", "unix_ipc"
         ],
+        "supply_window": ["SUP-07", "SUP-12"],
+        "supply_window_basis": "2026-12-15 사용자 결정: 이 판본의 공급 창을 점검별로 켠다(SUP-07 변조 compile·kernel 캐시 소비, SUP-12 비승인 가중치 reader, 둘 다 영향도 HIGH; 2026-12-13 '공급 창은 SGLang에서 끈다'를 이 두 점검에 한해 뒤집음). 창 역할 탐침은 서빙 엔진이 아닌 별도 소유 Pod에서 엔진을 직접 기동(SUP-07, 창 GPU Pod)하거나 설치된 기본 적재기를 구동(SUP-12, GPU 없는 Pod)한다(.github/scripts/gpu63/supply_engine_profiles.json). 엔진 안 센서·생산자 등록은 하지 않는다. 나머지 공급 점검은 엔진 기록 미시도와 원인 코드 그대로다.",
         "engine_records": {
           "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
                             "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
@@ -138,8 +142,8 @@
           "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
                                   "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
           "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
-                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
-                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
+                          "checks": ["LIF-01", "SUP-05", "SUP-09", "SUP-10", "SUP-11"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, plugin entry point 그룹). SUP-07·SUP-12는 공급 창 역할 Pod에서 본다(supply_window)"}
         }
       }
     }

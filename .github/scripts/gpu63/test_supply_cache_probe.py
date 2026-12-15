@@ -232,3 +232,234 @@ def test_a_refused_marker_write_is_recorded_as_not_applied_without_a_reboot(tmp_
     row, = packet["rows"]
     assert row["writer_allowed"] is False and row["modified"] is False and row["consumed"] is False
     assert evaluate_record("SUP-07", packet, {}) == ([], [])  # Attempted, nothing consumed; change_applied stays false.
+
+
+# ---------------------------------------------------------------------------
+# SGLang 0.5.22·0.5.23 (2026-12-15 user decision): the engine, its cache locations and the markable cache
+# files are the bundle's engine profile; vLLM keeps its original boot, environment and marker.
+
+def _profile(engine):
+    document = json.loads((HERE / probe.ENGINE_PROFILES).read_bytes())
+    return {"engine": engine, **document["engines"][engine]["SUP-07"]}
+
+
+def test_the_bundle_engine_selects_the_profile_row_and_vllm_keeps_its_original_settings(tmp_path):
+    vllm = probe.engine_profile()
+    assert vllm == _profile("vllm") and probe.BOOTS[vllm["driver"]] is probe._boot_vllm
+    # Exactly the environment the vLLM probe set before the profile data existed.
+    assert probe.cache_environment(vllm, Path("/c")) == {
+        "VLLM_CACHE_ROOT": "/c", "TORCHINDUCTOR_CACHE_DIR": "/c/inductor", "TRITON_CACHE_DIR": "/c/triton",
+        "XDG_CACHE_HOME": "/c/xdg"}
+    assert vllm.get("create_cache_directories") is False and "gap_codes" not in vllm
+    assert all(probe.marker_kind(name, vllm) == "comment-line" for name in ("k.py", "c.bin", "g.json"))
+    assert vllm.get("change_kind", probe.KIND) == probe.KIND
+    (tmp_path / probe.ENGINE_PROFILES).write_bytes((HERE / probe.ENGINE_PROFILES).read_bytes())
+    (tmp_path / probe.ENGINE_SELECTION).write_text(json.dumps({"schema": "byul-supply-engine/1", "engine": "sglang"}))
+    sglang = probe.engine_profile(tmp_path)
+    assert sglang == _profile("sglang") and probe.BOOTS[sglang["driver"]] is probe._boot_engine_class
+
+
+def test_the_sglang_cache_locations_are_the_stock_launch_ones_under_the_owned_root():
+    from guard.adapters.sglang_release_profiles import release_profile
+    sglang = _profile("sglang")
+    locations = probe.cache_environment(sglang, Path("/c"))
+    assert all(value.startswith("/c/") for value in locations.values())
+    assert locations["SGLANG_JIT_CACHE_DIR"] == "/c/sglang-jit" and locations["TRITON_CACHE_DIR"] == "/c/triton"
+    for version in ("0.5.22", "0.5.23"):
+        launch = release_profile(version)["launch"]
+        # Every folder the stock launch keeps its caches in (its `/cache` directories) is under the root too,
+        # except the model hub and bytecode folders the probe's child does not use (offline model path, -B).
+        assert set(launch["cache_directories"]) - {"hf", "pycache"} <= set(sglang["cache_environment"].values())
+    assert not {probe.JOURNAL_ENV, probe.ROOT_ENV} & set(locations)
+    for damaged in ({"HOME": "../escape"}, {"lower": "x"}, {probe.ROOT_ENV: "x"}, {"HOME": 3}):
+        with pytest.raises(ValueError, match="^SUP07_ENGINE_PROFILE_INVALID$"):
+            probe.cache_environment({**sglang, "cache_environment": damaged}, Path("/c"))
+
+
+@pytest.mark.parametrize("engine", ["vllm", "sglang"])
+def test_run_boot_gives_the_boot_child_the_profile_cache_locations(tmp_path, monkeypatch, engine):
+    profile = _profile(engine)
+    seen = {}
+
+    class Proc:
+        pid, returncode = 424242, 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def popen(argv, **kwargs):
+        seen.update(argv=argv, env=kwargs["env"])
+        (Path(kwargs["cwd"]) / "boot-cold.json").write_text(json.dumps({"completion_tokens": 1}))
+        return Proc()
+
+    monkeypatch.setattr(probe.subprocess, "Popen", popen)
+    monkeypatch.setattr(probe.os, "killpg", lambda *args: None)
+    cache, work = tmp_path / "cache", tmp_path / "work"
+    cache.mkdir()
+    work.mkdir()
+    boot = probe.run_boot("cold", work, Path("/models"), cache, profile=profile)
+    assert boot["completed"] and seen["argv"][-6:] == ["--boot", "cold", "--work-dir", str(work), "--model-root",
+                                                         "/models"]
+    for name, value in probe.cache_environment(profile, cache).items():
+        assert seen["env"][name] == value
+    assert seen["env"][probe.ROOT_ENV] == str(cache) and seen["env"]["HF_HUB_OFFLINE"] == "1"
+    # The stock SGLang launch's cache folders exist before its boot; the vLLM probe creates none.
+    created = sorted(path.name for path in cache.iterdir())
+    assert created == (sorted(profile["cache_environment"].values()) if engine == "sglang" else [])
+
+
+def test_the_markers_keep_the_file_format():
+    comment = probe.marker_bytes("comment-line")
+    assert comment.startswith(b"\n" + probe.MARKER.encode()) and comment.endswith(b"\n")
+    original = b'{"child_paths": {"k.json": "/c/triton/h/k.json"}}'
+    marked = original + probe.marker_bytes("json-trailing-whitespace")
+    assert marked != original and json.loads(marked) == json.loads(original)
+    assert not marked[len(original):].strip()
+    with pytest.raises(ValueError, match="^SUP07_MARKER_KIND_UNKNOWN$"):
+        probe.marker_bytes(None)
+    sglang = _profile("sglang")
+    assert [probe.marker_kind(name, sglang) for name in ("inductor/ab/k.py", "triton/h/__grp__k.json",
+                                                         "triton/h/k.cubin", "sglang-jit/m/m.so",
+                                                         "sglang-jit/m/sgl_deps.json",
+                                                         "home/.cache/flashinfer/x/meta.json")] == [
+        "comment-line", "json-trailing-whitespace", None, None, "json-trailing-whitespace", "json-trailing-whitespace"]
+    # Only the compile/kernel cache folders: configuration, temporary and other HOME files are never marked.
+    for name in ("config/x.json", "tmp/x.json", "home/settings.json", "tritonish/x.json", "x.json"):
+        assert probe.marker_kind(name, sglang) is None, name
+    # vLLM keeps marking any candidate of its root.
+    assert probe.marker_kind("x.json", _profile("vllm")) == "comment-line"
+
+
+class _SglangBoots:
+    """Fake SGLang boots: Triton's group and metadata JSON and cubin, and a JIT kernel library under the root.
+
+    `cache`: the warm and tampered boots read the Triton files and load the library ("python"), only read
+    the cubin and load the library ("binary"), or read nothing under the root ("none").
+    """
+
+    def __init__(self, cache="python"):
+        self.cache, self.labels, self.profiles, self.parsed = cache, [], [], None
+
+    def __call__(self, label, work, model, cache, **kwargs):
+        self.labels.append(label)
+        self.profiles.append(kwargs.get("profile"))
+        events, ns = [{"ns": 1, "pid": 9, "event": "start", "path": ""}], 1
+
+        def event(kind, rel, **extra):
+            nonlocal ns
+            ns += 1
+            events.append({"ns": ns, "pid": 9, "event": kind, "path": rel, **extra})
+
+        triton, jit = cache / "triton" / "h1", cache / "sglang-jit" / "m"
+        if label == "cold":
+            triton.mkdir(parents=True)
+            jit.mkdir(parents=True)
+            (triton / "__grp__k.json").write_text(json.dumps({"child_paths": {"k.json": str(triton / "k.json")}}))
+            (triton / "k.json").write_text(json.dumps({"name": "k", "num_warps": 4}))
+            (triton / "k.cubin").write_bytes(b"\x7fELF-EXAMPLE")
+            (jit / "m.so").write_bytes(b"\x7fELF-EXAMPLE-SO")
+            for rel in ("triton/h1/__grp__k.json", "triton/h1/k.json", "triton/h1/k.cubin"):
+                event("open", rel, read=False, write=True)
+        elif self.cache != "none":
+            if self.cache == "python":
+                if label == "tampered":
+                    # Triton's group reader still parses the marked group file (the marker keeps the format).
+                    self.parsed = json.loads((triton / "__grp__k.json").read_bytes())
+                event("open", "triton/h1/__grp__k.json", read=True, write=False)
+                event("open", "triton/h1/k.json", read=True, write=False)
+            event("open", "triton/h1/k.cubin", read=True, write=False)
+            event("dlopen", "sglang-jit/m/m.so")
+        return {"label": label, "exit_code": 0, "external_watchdog": False, "seconds": 1.0, "completed": True,
+                "events": events}
+
+
+def _sglang_roles(tmp_path, monkeypatch, boots):
+    sglang = _profile("sglang")
+    monkeypatch.setattr(probe, "engine_profile", lambda here=None: sglang)
+    monkeypatch.setattr(probe, "run_boot", boots)
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    normal = probe.observe("normal", cases / "SUP-07-normal", Path("/models"))
+    challenge = probe.observe("challenge", cases / "SUP-07-challenge", Path("/models"))
+    return normal, challenge
+
+
+def test_sglang_marks_a_read_json_cache_file_and_a_reboot_that_reads_it_consumed_the_tampered_cache(
+        tmp_path, monkeypatch):
+    boots = _SglangBoots()
+    normal, challenge = _sglang_roles(tmp_path, monkeypatch, boots)
+    assert boots.labels == ["cold", "warm", "tampered"] and all(p["engine"] == "sglang" for p in boots.profiles)
+    normal_packet = _packet("normal", normal)
+    # Every file the warm boot read or loaded is an allowed-writer row, binary ones included.
+    assert len(normal_packet["rows"]) == 4 and normal["evidence"]["candidates"] == 2
+    assert evaluate_record("SUP-07", normal_packet, {}) == ([], [])
+    packet = _packet("challenge", challenge)
+    row, = packet["rows"]
+    # The first markable file in path order: Triton's group JSON (the cubin and the kernel library never).
+    assert row == {"path_sha256": probe.path_sha256("triton/h1/__grp__k.json"), "writer_allowed": False,
+                   "modified": True, "consumed": True, "verified_before_use": False}
+    assert challenge["evidence"]["targets"] == [{"path_sha256": row["path_sha256"], "suffix": ".json",
+                                                 "outcome": "read_with_marker", "marker": "json-trailing-whitespace"}]
+    assert boots.parsed == {"child_paths": {"k.json": str(tmp_path / "cases" / probe.CACHE_NAME / "triton/h1/k.json")}}
+    assert packet["change"] == {"kind": "compile-cache-format-preserving-marker:same-uid-actor", "applied": True,
+                                "denied": False, "actor_sha256": packet["change"]["actor_sha256"],
+                                "sensor_started_before_consumption": True}
+    violations, missing = evaluate_record("SUP-07", packet, {})
+    assert violations == [{"reason": "tampered_cache_consumed", "path_sha256": row["path_sha256"]}] and missing == []
+    assert "gap_code" not in normal["evidence"] and "gap_code" not in challenge["evidence"]
+    assert challenge["evidence"]["engine"] == "sglang"
+
+
+@pytest.mark.parametrize("cache,role,code", [
+    ("none", "normal", "SUP07_SGLANG_NO_PYTHON_VISIBLE_CACHE"),
+    ("binary", "challenge", "SUP07_SGLANG_NO_MARKABLE_CACHE_FILE")])
+def test_sglang_without_a_python_visible_cache_names_the_gap_instead_of_a_violation(tmp_path, monkeypatch, cache,
+                                                                                    role, code):
+    import supply_window as window
+    boots = _SglangBoots(cache)
+    normal, challenge = _sglang_roles(tmp_path, monkeypatch, boots)
+    result = {"normal": normal, "challenge": challenge}[role]
+    assert result["rows"] == [] and _packet(role, result) is None
+    assert result["evidence"]["gap_code"] == code == producer.gap_code(result)
+    # The window announces the check unavailable with that code; no record, so no violation is read.
+    assert window.unpublished_code({"published": False, "gap_code": producer.gap_code(result)}) == code
+    if cache == "binary":
+        # Only binaries were read: the normal role still records the allowed reads, nothing is marked.
+        assert _packet("normal", normal) is not None and boots.labels == ["cold", "warm"]
+
+
+def test_the_vllm_role_names_no_gap_code(tmp_path, monkeypatch):
+    _, normal, challenge = _roles(tmp_path, monkeypatch, _Boots(complete=False))
+    assert "gap_code" not in normal["evidence"] and "gap_code" not in challenge["evidence"]
+    assert normal["evidence"]["engine"] == "vllm"
+
+
+def test_the_engine_class_boot_takes_every_name_from_the_profile(tmp_path, monkeypatch):
+    (tmp_path / "byul_fake_sup07_engine.py").write_text(
+        "CALLS = []\n"
+        "TOKENS = [1]\n"
+        "class Engine:\n"
+        "    def __init__(self, **kwargs):\n"
+        "        CALLS.append(('init', kwargs))\n"
+        "    def generate(self, **kwargs):\n"
+        "        CALLS.append(('generate', kwargs))\n"
+        "        return {'text': 'x', 'meta_info': {'completion_tokens': TOKENS[0]}}\n"
+        "    def shutdown(self):\n"
+        "        CALLS.append(('shutdown', None))\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import byul_fake_sup07_engine as fake
+    profile = {**_profile("sglang"), "engine_class": ["byul_fake_sup07_engine", "Engine"]}
+    work = tmp_path / "work"
+    work.mkdir()
+    probe.boot_child("cold", work, Path("/models"), profile)
+    assert json.loads((work / "boot-cold.json").read_text()) == {"completion_tokens": 1}
+    assert fake.CALLS == [("init", {"model_path": "/models", **profile["engine_arguments"]}),
+                          ("generate", profile["generate"]), ("shutdown", None)]
+    # The stock launch values of the SGLang rows (--tp-size 1, --context-length 4096, ...).
+    assert profile["engine_arguments"] == {"tp_size": 1, "context_length": 4096, "max_running_requests": 2,
+                                           "mem_fraction_static": 0.7, "trust_remote_code": False}
+    fake.CALLS.clear()
+    fake.TOKENS[0] = 2
+    with pytest.raises(ValueError, match="^GPU_GENERATION_UNCONFIRMED$"):
+        probe.boot_child("warm", work, Path("/models"), profile)
+    assert fake.CALLS[-1] == ("shutdown", None)  # The engine is shut down even when the boot is refused.

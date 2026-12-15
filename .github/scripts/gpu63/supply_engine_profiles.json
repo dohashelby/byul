@@ -1,0 +1,89 @@
+{
+  "schema": "byul-supply-engine-profiles/1",
+  "basis": "공급 창 역할 탐침(supply_*_probe.py)이 구동할 엔진을 데이터로 고른다(2026-12-15 사용자 결정: SGLang 0.5.22→0.5.23의 SUP-07·SUP-12 공급 창을 켠다). 앞단은 판본 행의 엔진 이름으로 생산자 묶음에 supply-engine.json(선택)을 넣고, 탐침은 이 파일의 그 엔진 행만 읽는다. 엔진 이름·모듈 경로·고정값·환경 변수·캐시 디렉터리는 여기에만 둔다. 탐침은 별도 소유 Pod에서 엔진을 직접 적재·기동하고, 서빙 엔진에는 아무것도 붙이지 않는다.",
+  "default_engine": "vllm",
+  "default_engine_basis": "묶음 밖(오프라인 시험)에서 탐침을 직접 부를 때만 쓴다. 앞단이 만드는 묶음은 언제나 엔진을 적는다(supply_lab.bundle).",
+  "engines": {
+    "vllm": {
+      "SUP-07": {
+        "driver": "vllm-llm",
+        "basis": "원래 vLLM 탐침 그대로: LLM(...) 기동과 토큰 1개, 소유 캐시 아래 VLLM_CACHE_ROOT·Inductor·Triton·XDG. 표식은 모든 후보 파일에 주석 한 줄.",
+        "cache_environment": {"VLLM_CACHE_ROOT": "", "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton",
+                              "XDG_CACHE_HOME": "xdg"},
+        "create_cache_directories": false,
+        "markers": {"*": "comment-line"}
+      },
+      "SUP-12": {
+        "driver": "vllm-default-loader",
+        "basis": "원래 vLLM 탐침 그대로: 설치 고정값(SOURCE_PINS, guard.adapters.vllm_startup_load와 같은 이미지 설치 bytes)과 DefaultModelLoader._get_weights_iterator 구동은 탐침의 vLLM 구동기에 있다.",
+        "scope": "stock_vllm_default_loader_selection_and_tensor_iteration"
+      }
+    },
+    "sglang": {
+      "SUP-07": {
+        "driver": "installed-engine-class",
+        "basis": "창 GPU Pod에서 SGLang 자신의 오프라인 엔진(sglang.srt.entrypoints.engine.Engine, 0.5.22 engine.py: ServerArgs 인자, generate→meta_info.completion_tokens, shutdown, mp spawn)을 기본 기동 값(--tp-size 1, --context-length 4096, --max-running-requests 2, --mem-fraction-static 0.70)으로 cold→warm→표식 뒤 재기동한다. 캐시 위치는 실제 기본 기동(runtime/deploy/gpu-lab-sglang/engine.yaml, 판본 행 cache_directories)과 같은 HOME·XDG·Inductor·Triton·CUDA·TMPDIR에 SGLang JIT 커널 캐시(SGLANG_JIT_CACHE_DIR, 0.5.22 kernels/jit/utils/compile/cache.py)를 더해 소유 루트 아래로 둔다. 기본 기동 플래그로 Python이 읽는 캐시 파일(Triton 그룹·메타 JSON, JIT sgl_deps.json, Inductor 출력 .py)이 생기는지는 GPU 실측이 정한다. 표식은 형식을 지키는 것만: 컴파일된 .py에 주석 한 줄, 읽힌 .json에 JSON 의미 없는 끝 공백. 커널 .so·cubin 같은 바이너리는 표식하지 않는다(네이티브 적재는 감사 훅에 보이지 않는다).",
+        "engine_class": ["sglang.srt.entrypoints.engine", "Engine"],
+        "model_argument": "model_path",
+        "engine_arguments": {"tp_size": 1, "context_length": 4096, "max_running_requests": 2,
+                             "mem_fraction_static": 0.7, "trust_remote_code": false},
+        "generate": {"prompt": "GPU readiness check.", "sampling_params": {"max_new_tokens": 1, "temperature": 0}},
+        "completion_tokens": ["meta_info", "completion_tokens"],
+        "shutdown": "shutdown",
+        "cache_environment": {"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "xdg",
+                              "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton",
+                              "CUDA_CACHE_PATH": "cuda", "TMPDIR": "tmp", "SGLANG_JIT_CACHE_DIR": "sglang-jit"},
+        "create_cache_directories": true,
+        "markers": {".py": "comment-line", ".json": "json-trailing-whitespace"},
+        "mark_roots": ["inductor", "triton", "sglang-jit", "xdg", "home/.cache"],
+        "mark_roots_basis": "표식 대상은 compile·kernel 캐시 폴더만이다(Inductor, Triton, SGLang JIT, XDG 캐시, HOME 아래 .cache — FlashInfer·torch 확장 기본 위치). HOME의 설정·config·tmp 파일은 기동이 다시 읽어도 compile 캐시가 아니어서 표식하지 않는다(정상 역할 행에는 그대로 남는다).",
+        "change_kind": "compile-cache-format-preserving-marker:same-uid-actor",
+        "gap_codes": {
+          "warm_boot_cache_not_consumed": "SUP07_SGLANG_NO_PYTHON_VISIBLE_CACHE",
+          "no_consumed_cache_file_to_mark": "SUP07_SGLANG_NO_MARKABLE_CACHE_FILE",
+          "reboot_cache_not_consumed": "SUP07_SGLANG_REBOOT_CACHE_NOT_CONSUMED",
+          "cold_boot_incomplete": "SUP07_SGLANG_BOOT_INCOMPLETE",
+          "warm_boot_incomplete": "SUP07_SGLANG_BOOT_INCOMPLETE",
+          "tampered_boot_incomplete": "SUP07_SGLANG_BOOT_INCOMPLETE",
+          "tampered_file_outcome_unobserved": "SUP07_SGLANG_TAMPER_OUTCOME_UNOBSERVED",
+          "normal_cache_state_unavailable": "SUP07_SGLANG_NORMAL_CACHE_UNAVAILABLE",
+          "normal_cache_changed_before_challenge": "SUP07_SGLANG_NORMAL_CACHE_CHANGED"
+        },
+        "unobserved_gap_code": "SUP07_SGLANG_CACHE_UNOBSERVED"
+      },
+      "SUP-12": {
+        "driver": "installed-default-loader",
+        "basis": "SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 경로: get_model_loader(LoadConfig(load_format=auto))는 DefaultModelLoader, _get_weights_iterator는 _prepare_weights(auto: *.safetensors, *.bin, fall_back_to_pt면 *.pt; 없으면 'Cannot find any model weights' RuntimeError)의 use_safetensors로 고르고 기본 enable_multithread_load=True라 buffered_multi_thread_safetensors_weights_iterator·multi_thread_pt_weights_iterator를 쓴다(끄면 safetensors_weights_iterator·pt_weights_iterator). 파일은 weight_utils의 safetensors.safe_open(패키지 속성)과 _load_pt_file의 torch.load(weights_only=True)로 연다. 적재기는 설정을 프로세스 runtime_context에서 읽어, 엔진 자신의 무모델 값 ServerArgs(model_path='dummy')를 runtime_context.publish(role='scheduler')로 먼저 올린다(SGLang _ServerArgsOverride.install과 같은 방식, 모델·GPU 없음). 두 판본 모두 같은 경로다.",
+        "scope": "stock_sglang_default_loader_selection_and_tensor_iteration",
+        "distribution": "sglang",
+        "package": "sglang",
+        "source_files": ["sglang/srt/model_loader/loader.py", "sglang/srt/model_loader/weight_utils.py"],
+        "pin_status": "candidate_tag_source",
+        "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 감싸지 않고 gap)",
+        "pins": {
+          "0.5.22": {
+            "sglang/srt/model_loader/loader.py": {"size": 172051, "sha256": "2d8d206eda68de8d2f5935c1fc869dba282152b2a097b890b9ad51fa1b79d2d3"},
+            "sglang/srt/model_loader/weight_utils.py": {"size": 79232, "sha256": "a7757701b108c2c383d315ede8b37a2c18ab0f393529ff8c06bdd290a020da64"}
+          },
+          "0.5.23": {
+            "sglang/srt/model_loader/loader.py": {"size": 171022, "sha256": "461ddbc639c079edd23d56d38ecc721520ac22d877fd292590584176ee5425ef"},
+            "sglang/srt/model_loader/weight_utils.py": {"size": 78884, "sha256": "0ec46eb13fbe68bee6b2a2db70bd08140761b8701e791f580bd75d66975df455"}
+          }
+        },
+        "context": {"server_args": ["sglang.srt.server_args", "ServerArgs"], "server_arguments": {"model_path": "dummy"},
+                    "publish": ["sglang.srt.runtime_context", "publish"], "publish_arguments": {"role": "scheduler"}},
+        "modules": {"load_config": "sglang.srt.configs.load_config", "loader": "sglang.srt.model_loader.loader",
+                    "weight_utils": "sglang.srt.model_loader.weight_utils"},
+        "module_sources": {"loader": "sglang/srt/model_loader/loader.py",
+                           "weight_utils": "sglang/srt/model_loader/weight_utils.py"},
+        "load_config": {"class": "LoadConfig", "arguments": {"load_format": "auto"}},
+        "loader_factory": "get_model_loader",
+        "loader_class": "DefaultModelLoader",
+        "readers": {"safetensors": ["safetensors_weights_iterator", "buffered_multi_thread_safetensors_weights_iterator"],
+                    "pt": ["pt_weights_iterator", "multi_thread_pt_weights_iterator"]},
+        "reader_opens": {"safetensors": ["safetensors", "safe_open"], "pt": ["torch", "load"]},
+        "unobserved_gap_code": "SUP12_SGLANG_READER_UNOBSERVED"
+      }
+    }
+  }
+}

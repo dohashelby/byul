@@ -35,6 +35,15 @@ then are the role namespaces removed.
   `load_format=auto` in fresh network-denied CPU children (no model copy is read, no engine GPU boot).
   LIF-01, SUP-07, SUP-09, SUP-10, SUP-11 and SUP-12 take the product's default lifecycle manifest
   of the role session as their prepared input.
+- Engine choice is data (2026-12-15 user decision, SGLang 0.5.22→0.5.23 SUP-07·SUP-12): the producer
+  bundle carries the release row's engine (`supply-engine.json`) beside the probes' engine profiles
+  (`supply_engine_profiles.json`); a probe with a profile row drives that engine's own boot or loader
+  (SUP-07: an owned engine boot on the window GPU Pod; SUP-12: the installed default loader in a GPU-less
+  Pod). A stock-only release row names the checks its window runs (`stock_campaign.supply_window`,
+  `campaign_update.campaign_window_checks`); every vLLM row keeps the full window. Nothing is attached
+  to the served engine. The window Pods read the installed version from the row's package location
+  (`stock.release_version_program`). A probe may name why it published no record (`gap_code`); that
+  code replaces SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED in the announcement (`unpublished_code`).
 - Each GPU-less check has its own two role Pods (namespace `<root>-<side>-w<check><role initial>`).
 - Every role request carries the side's confirmed enterprise (VE-NURI) policy values of its check.
 - Role targets are `lab: true` owned producer targets (the supply-boot executor accepts only
@@ -53,10 +62,17 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 ANNOUNCEMENT_SCHEMA = "byul-supply-window/1"
 REPORT_SCHEMA = "byul-supply-window-front/1"
+# The role probes' engine profiles (2026-12-15): the engine a probe drives comes from this data and the
+# bundle's selection (`supply_lab.bundle(engine=...)`), never from an engine name in shared code.
+ENGINE_PROFILES = Path(__file__).resolve().with_name("supply_engine_profiles.json")
+ENGINE_PROFILES_SCHEMA = "byul-supply-engine-profiles/1"
+UNPUBLISHED = "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"
+_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,117}")
 # Checks this front step can produce role inputs for (guard SUPPLY_WINDOW_SUPPORTED_CHECKS), in
 # production order: the GPU checks first, while no GPU-less role Pod is up yet.
 WINDOW_CHECKS = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
@@ -269,22 +285,38 @@ def window_step(run_dir, side, *, guard_alive, open_window, close_window, deadli
 # ---------------------------------------------------------------------------
 # On the owned L4: the role Pods of one side.
 
-def prepare(published, folder, reference, checks, policy_values=None):
+def engine_profiles():
+    """The role probes' engine profiles (`supply_engine_profiles.json`, data bundled with the producer)."""
+    document = json.loads(ENGINE_PROFILES.read_bytes())
+    if (type(document) is not dict or document.get("schema") != ENGINE_PROFILES_SCHEMA
+            or type(document.get("engines")) is not dict):
+        raise ValueError("SUPPLY_ENGINE_PROFILES_INVALID")
+    return document
+
+
+def engine_profile_checks(engine):
+    """After-main window checks whose role probes carry a profile row for `engine` (data, not code)."""
+    row = engine_profiles()["engines"].get(engine)
+    return frozenset(cid for cid in row if cid in WINDOW_CHECKS) if type(row) is dict else frozenset()
+
+
+def prepare(published, folder, reference, checks, policy_values=None, *, engine):
     """Before guard starts: the role producer bundle and its path per side (bound by the recipe).
 
     `policy_values` are the confirmed enterprise policy values guard judges with (the VE-NURI
     decision chain, the same for both versions); each role request carries its check's values
-    (LIF-01: the stage budgets its producer sizes the bounded metadata change from).
+    (LIF-01: the stage budgets its producer sizes the bounded metadata change from). `engine` is the
+    pair's engine (the release rows'); the bundle carries it as the probes' engine selection.
     """
     import supply_lab
     producers, sources = {}, None
     for side in ("baseline", "candidate"):
         directory = Path(folder) / side
         directory.mkdir(mode=0o755, parents=True)
-        archive, sources = supply_lab.bundle(directory, Path(reference))
+        archive, sources = supply_lab.bundle(directory, Path(reference), engine=engine)
         producers[side] = archive
     values = policy_values or {}
-    return {"checks": list(checks), "producers": producers, "sources": sources,
+    return {"checks": list(checks), "engine": engine, "producers": producers, "sources": sources,
             "digest": {side: file_sha256(path) for side, path in producers.items()},
             "policy": {cid: json.loads(json.dumps(values.get(cid, {}))) for cid in checks},
             "roles": {side: {cid: role_paths(published, side, cid) for cid in checks}
@@ -667,8 +699,9 @@ def _lab_target(stock, kubeconfig, context, run, uid, env, release):
     from guard.runtime.kubernetes_binding import validate_capture_target
     import supply_lab
     binding, owner = supply_lab.snapshot(kubeconfig, run, uid)
+    # The release row's installed package location (SGLang); every vLLM row keeps `VERSION_PROGRAM`.
     version = stock.kube(kubeconfig, "-n", run, "exec", "engine", "-c", "engine", "--",
-                         "python3", "-I", "-S", "-B", "-c", stock.VERSION_PROGRAM).decode().strip()
+                         "python3", "-I", "-S", "-B", "-c", stock.release_version_program(release)).decode().strip()
     if version != env.engine.version or version != release["version"]:
         raise ValueError("SUPPLY_WINDOW_ENGINE_VERSION_CHANGED")
     target = {"schema": "guard-kubernetes-lifecycle-target/1", "run_id": run, "lab": True,
@@ -677,6 +710,17 @@ def _lab_target(stock, kubeconfig, context, run, uid, env, release):
     validate_capture_target(target, env)
     raw = canonical_json(target)
     return {"target": target, "raw": raw, "sha256": sha256(raw).hexdigest(), "binding": binding, "owner": owner}
+
+
+def unpublished_code(receipt):
+    """Why a role record was not published: the probe's own cause code when its producer receipt carries one
+    (`gap_code`, e.g. a profile-declared SGLang gap, 2026-12-15), else SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED.
+
+    The code only names the cause in the announcement's `unavailable_checks`; guard still aborts the check
+    with SUPPLY_WINDOW_UNAVAILABLE and never reads a violation from it.
+    """
+    code = receipt.get("gap_code") if type(receipt) is dict else None
+    return code if type(code) is str and _CODE.fullmatch(code) else UNPUBLISHED
 
 
 def _role_record(*args, **kwargs):
@@ -730,7 +774,7 @@ def _role_record_into(out, stock, kubeconfig, run, side, check_id, role, env, wi
             or receipt.get("check_id") != check_id):
         raise ValueError("SESSION_RECORD_CUSTODY_CHANGED")
     if not receipt.get("published"):
-        raise ValueError("SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED")
+        raise ValueError(unpublished_code(receipt))
     raw = (retained / "boot-record.json").read_bytes()
     validate_record(json.loads(raw), check_id=check_id, role=role, environment_ref=lab["target"]["environment_ref"],
                     target_sha256=lab["sha256"], source_sha256=window["digest"][side])

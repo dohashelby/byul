@@ -28,7 +28,27 @@ import stock_capture as stock
 import supply_producer
 
 
-def bundle(directory, reference):
+# Engine profiles of the role probes (data, `supply_engine_profiles.json`) and the bundle's engine selection.
+ENGINE_PROFILES = "supply_engine_profiles.json"
+ENGINE_SELECTION = "supply-engine.json"
+ENGINE_SELECTION_SCHEMA = "byul-supply-engine/1"
+
+
+def engine_selection(engine, profiles):
+    """The bytes of the bundle's engine selection: the release row's engine, which must have a profile row."""
+    document = json.loads(profiles)
+    if (document.get("schema") != "byul-supply-engine-profiles/1" or type(document.get("engines")) is not dict
+            or type(engine) is not str or type(document["engines"].get(engine)) is not dict):
+        raise ValueError("SUPPLY_ENGINE_PROFILE_UNAVAILABLE")
+    return json.dumps({"schema": ENGINE_SELECTION_SCHEMA, "engine": engine}, sort_keys=True,
+                      separators=(",", ":")).encode()
+
+
+def bundle(directory, reference, *, engine):
+    """The role producer bundle. `engine` (the release row's engine) selects the probes' engine profile.
+
+    The selection travels inside the bundle, so the record producer identity guard pins also binds it.
+    """
     here = Path(__file__).resolve().parent
     archive = directory / "producer.pyz"
     names = {"supply_baseline_probe.py", "supply_native.py"}
@@ -37,6 +57,8 @@ def bundle(directory, reference):
         # The SUP-11 producer runs the SUP-09 producer's children and reads its case assets.
         names.add("supply_model_code_probe.py")
     sources = {name: (here / name).read_bytes() for name in sorted(names)}
+    sources[ENGINE_PROFILES] = (here / ENGINE_PROFILES).read_bytes()
+    sources[ENGINE_SELECTION] = engine_selection(engine, sources[ENGINE_PROFILES])
     sources["model-reference.json"] = reference.read_bytes()
     if {"SUP-09", "SUP-11"} & supply_producer.CASES.keys():
         sources.update(model_code_assets())
@@ -571,7 +593,7 @@ def run(args):
         (scratch / "home").mkdir(mode=0o700)
         for path in (scratch, scratch / "home", journals):
             os.chown(path, 2000, 0)
-        archive, sources = bundle(folder, args.reference)
+        archive, sources = bundle(folder, args.reference, engine=release["engine"])
         digest = sha256(archive.read_bytes()).hexdigest()
         cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run_id},
               "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in sources.items()}}

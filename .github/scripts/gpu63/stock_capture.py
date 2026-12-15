@@ -3,7 +3,7 @@
 vLLM keeps its reviewed wrapper launch and sensor overlay checks. A release row that admits the stock-only
 campaign (SGLang 0.5.22·0.5.23, 2026-12-13; `stock_admission`) is rendered and checked from that row's own
 launch (`render_stock_side`, `_check_release_stock_engine`) and reads its installed version from the row's
-`installed_package` (`version_program`).
+`installed_package` (`version_program`, `release_version_program` for the supply window Pods).
 """
 from __future__ import annotations
 
@@ -115,16 +115,30 @@ def stock_admission(release):
     """The stock-campaign admission of the exact release row (2026-12-13), or None.
 
     A row that carries `stock_campaign` (SGLang 0.5.22·0.5.23) runs the campaign on that row's stock launch
-    only: no guard sensor, callback session, startup trace, overlay or supply window. Every vLLM row has none,
-    so the vLLM sensor-carrying campaign path is unchanged.
+    only: no guard sensor, callback session, startup trace or overlay. Its supply window runs only the checks
+    the row names in `supply_window` (2026-12-15 user decision, SGLang SUP-07·SUP-12): their role probes boot
+    or load the engine in separate owned Pods, never in the served one. Every vLLM row has no admission, so the
+    vLLM sensor-carrying campaign path is unchanged.
     """
     admission = (release_row(release) or {}).get("stock_campaign")
     if admission is None:
         return None
+    window = admission.get("supply_window", []) if type(admission) is dict else None
     if (type(admission) is not dict or admission.get("schema") != STOCK_ADMISSION_SCHEMA
-            or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict):
+            or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict
+            or type(window) is not list or any(type(check) is not str for check in window)
+            or len(set(window)) != len(window)):
         raise ValueError("MAIN_STOCK_ADMISSION_INVALID")
     return deepcopy(admission)
+
+
+def release_version_program(release):
+    """The installed-version reader of `release`: its row's `installed_package`, else `VERSION_PROGRAM`.
+
+    Every vLLM row declares no package location, so vLLM keeps `VERSION_PROGRAM` unchanged.
+    """
+    package = (release_row(release) or {}).get("installed_package")
+    return VERSION_PROGRAM if package is None else version_program(package)
 
 
 def pinned(path, digest, limit=CAP):

@@ -49,6 +49,58 @@ def test_the_sglang_rows_admit_the_stock_only_campaign_and_the_vllm_rows_do_not(
         front.stock_release_pair(stock, {"baseline": versions()["baseline"], "candidate": releases["candidate"]})
 
 
+def test_the_window_is_per_check_and_release_and_every_vllm_pair_keeps_the_full_window(monkeypatch):
+    """2026-12-15: the former all-or-nothing switch (`stock_only` -> no window) is per check and release data."""
+    from tools.mvp_versions import versions
+    assert front.campaign_window_checks({}, "vllm") == front.SUPPLY_WINDOW_CHECKS
+    assert front.campaign_window_checks(front.stock_release_pair(stock, versions()), "vllm") == \
+        front.SUPPLY_WINDOW_CHECKS
+    profiled = {"EXAMPLE": frozenset({"SUP-03", "SUP-07", "SUP-12"})}
+    monkeypatch.setattr(front.supply_window, "engine_profile_checks", lambda engine: profiled.get(engine, frozenset()))
+    row = {"schema": stock.STOCK_ADMISSION_SCHEMA, "executors": [], "engine_records": {}}
+
+    def pair(baseline, candidate):
+        return {"baseline": {**row, "supply_window": baseline}, "candidate": {**row, "supply_window": candidate}}
+
+    # The rows' list, in the window order (the GPU check first), the same on both sides.
+    assert front.campaign_window_checks(pair(["SUP-12", "SUP-07"], ["SUP-07", "SUP-12"]), "EXAMPLE") == (
+        "SUP-07", "SUP-12")
+    assert front.campaign_window_checks(pair(["SUP-12"], ["SUP-12"]), "EXAMPLE") == ("SUP-12",)
+    # A row that names no window check runs no window.
+    assert front.campaign_window_checks({"baseline": row, "candidate": row}, "EXAMPLE") == ()
+    for baseline, candidate, engine, code in (
+            (["SUP-07"], ["SUP-12"], "EXAMPLE", "MIXED"),
+            # No probe profile row for the check (SUP-05) or the engine; a before-main check needs the callback session.
+            (["SUP-05"], ["SUP-05"], "EXAMPLE", "INVALID"),
+            (["SUP-07"], ["SUP-07"], "EXAMPLE-other", "INVALID"),
+            (["SUP-03"], ["SUP-03"], "EXAMPLE", "INVALID"),
+            ("SUP-07", "SUP-07", "EXAMPLE", "INVALID"),
+            ([{"check": "SUP-07"}], [{"check": "SUP-07"}], "EXAMPLE", "INVALID")):
+        with pytest.raises(ValueError, match=f"^CAMPAIGN_STOCK_SUPPLY_WINDOW_{code}$"):
+            front.campaign_window_checks(pair(baseline, candidate), engine)
+
+
+@pytest.mark.parametrize("window", ["SUP-07", ["SUP-07", "SUP-07"], [7], {"SUP-07": True}])
+def test_a_malformed_row_window_list_refuses_the_admission(monkeypatch, window):
+    row = deepcopy(sglang_row("0.5.22"))
+    row["stock_campaign"]["supply_window"] = window
+    monkeypatch.setattr(stock, "release_row", lambda release: row)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_ADMISSION_INVALID$"):
+        stock.stock_admission(_releases()["baseline"])
+
+
+def test_the_window_pods_read_the_installed_version_from_the_row_package():
+    from tools.mvp_versions import versions
+    for release in versions().values():
+        assert stock.release_version_program(release) == stock.VERSION_PROGRAM
+    for release in _releases().values():
+        assert stock.release_version_program(release) == stock.version_program(
+            sglang_row(release["version"])["installed_package"]) != stock.VERSION_PROGRAM
+    # Another release's image is not that row: the vLLM reader stays.
+    other = {**_releases()["baseline"], "image": _releases()["candidate"]["image"]}
+    assert stock.release_version_program(other) == stock.VERSION_PROGRAM
+
+
 def test_the_installed_version_reader_follows_the_row_package_and_keeps_the_vllm_program():
     vllm = stock.version_program({"distribution": "vllm", "site_root": "/usr/local/lib/python3.12/dist-packages"})
     assert vllm == stock.VERSION_PROGRAM

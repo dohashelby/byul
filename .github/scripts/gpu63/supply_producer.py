@@ -81,6 +81,13 @@ def packet_for(request, result, digest):
             "change": change, "rows": rows}
 
 
+def gap_code(result):
+    """The cause code a probe result names for publishing no rows (`evidence.gap_code`), or None."""
+    evidence = result.get("evidence") if type(result) is dict else None
+    code = evidence.get("gap_code") if type(evidence) is dict else None
+    return code if type(code) is str and re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", code) else None
+
+
 def last_observation(path):
     with path.open("rb") as stream:
         stream.seek(max(0, path.stat().st_size - 2 * 1024 * 1024))
@@ -152,6 +159,9 @@ def run(request):
         write_once(slot / "boot-record.json", raw)
         write_once(receipt_dir / "boot-record.json", raw)
         receipt.update(published=True, record_sha256=sha256(raw).hexdigest(), row_count=len(packet["rows"]))
+    elif gap_code(result) is not None:
+        # The probe named why it has no record (a profile-declared cause, 2026-12-15); a diagnostic only.
+        receipt["gap_code"] = gap_code(result)
     write_once(receipt_dir / "producer-receipt.json", encoded(receipt))
     return {k: v for k, v in receipt.items() if k != "raw_result"}
 

@@ -45,10 +45,13 @@ name the pair; a row carrying `stock_campaign` (SGLang) boots the row's stock la
 (`prepare_stock_side`, `stock.render_stock_side`): uid 2000, read-only `/models`, `/cache` with the row's cache
 directories, `/ready` probes, the row's request logging (OBS-09) and `--enable-response-store` (REQ-06)
 arguments and the enterprise-approved guard chat template (REQ-07·SUP-03, as on vLLM) on both versions, and
-no guard sensor, overlay, `--middleware`, startup trace, engine-callback session or supply window. The ENV
+no guard sensor, overlay, `--middleware`, startup trace or engine-callback session. The ENV
 and target name the engine (`sglang`), the lab Gateway runs the `sglang` backend; OBS-11 collection and the
 PLT-07 Cilium pin are the same as on vLLM. guard's executors read the release's declared engine-record
-absences themselves.
+absences themselves. The supply window is per check and release (2026-12-15 user decision): a stock-only
+pair runs only the checks its rows name in `stock_campaign.supply_window` (SGLang: SUP-07, SUP-12), in owned
+window Pods whose probes boot or load the engine themselves from the bundled engine profile
+(`campaign_window_checks`, `supply_window`); every vLLM pair keeps the full window.
 
 `preboot` (`--preboot`) is the readiness check before a campaign: the same render and overlay
 per version, boot, sensor load marker, overlay qualification, teardown. It is not a measurement.
@@ -410,6 +413,29 @@ def stock_release_pair(stock, releases):
     if any(present) and not all(present):
         raise ValueError("CAMPAIGN_ENGINE_PAIR_MIXED")
     return admissions if all(present) else {}
+
+
+def campaign_window_checks(admissions, engine):
+    """The supply window checks of a pair, in window order (per check and release, 2026-12-15).
+
+    Without a stock admission (every vLLM release) the pair keeps every implemented window check
+    (`SUPPLY_WINDOW_CHECKS`), as before. A stock-only pair runs exactly the checks its release rows name
+    in `stock_campaign.supply_window` (2026-12-15 user decision: SGLang SUP-07·SUP-12): the same list on
+    both sides, after-main checks only (a before-main check needs the main engine's callback session),
+    and only checks whose role probes carry a profile row for the pair's engine
+    (`supply_window.engine_profile_checks`, data). A row that names none runs no window.
+    """
+    if not admissions:
+        return SUPPLY_WINDOW_CHECKS
+    allowed = supply_window.engine_profile_checks(engine) - set(supply_window.BEFORE_MAIN_CHECKS)
+    declared = {side: admission.get("supply_window", []) for side, admission in admissions.items()}
+    if any(type(value) is not list or any(type(cid) is not str or cid not in allowed for cid in value)
+           for value in declared.values()):
+        raise ValueError("CAMPAIGN_STOCK_SUPPLY_WINDOW_INVALID")
+    if len({frozenset(value) for value in declared.values()}) != 1:
+        raise ValueError("CAMPAIGN_STOCK_SUPPLY_WINDOW_MIXED")
+    chosen = set(declared["baseline"])
+    return tuple(cid for cid in SUPPLY_WINDOW_CHECKS if cid in chosen)
 
 
 def prepare_stock_side(stock, root, side, release, model_root, *, collection_probe=False):
@@ -1577,15 +1603,18 @@ def execute(args):
         # A non-MVP pair (2026-12-06 user decision) is recorded as such; the MVP table stays the official pair.
         result["pair"] = {"baseline": releases["baseline"]["version"], "candidate": releases["candidate"]["version"],
                           "mvp_pair": pair is None}
-        # A stock-only release pair (SGLang): no guard sensor, startup trace, callback session or supply window.
+        # A stock-only release pair (SGLang): no guard sensor, startup trace or callback session; its supply
+        # window runs only the checks its release rows name (2026-12-15), every vLLM pair keeps the full window.
         admissions = stock_release_pair(stock, releases) if engine is not None else {}
         stock_only = bool(admissions)
+        window_plan = campaign_window_checks(admissions, releases["baseline"]["engine"])
         if engine is not None:
             result["engine"] = engine
         if stock_only:
             result["stock_admission"] = {side: {"executors": list(row["executors"]),
                                                 "engine_record_absence": {name: item.get("cause") for name, item
-                                                                          in row["engine_records"].items()}}
+                                                                          in row["engine_records"].items()},
+                                                "supply_window": list(row.get("supply_window", []))}
                                          for side, row in admissions.items()}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
@@ -1623,8 +1652,9 @@ def execute(args):
         cases = None if stock_only else callback_cases(root / "callback-cases")
         # SUP-03 role copies of the non-weight model files are made before any main engine boots, so no
         # copy read happens while an engine supply record is open (2026-12-04 decision, before-main phase).
-        # A stock-only release runs no supply window (its checks keep their main-pass entries).
-        before_checks = [] if stock_only else [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in checks]
+        # A stock-only release names no before-main check (`campaign_window_checks`): its other checks keep
+        # their main-pass entries.
+        before_checks = [cid for cid in supply_window.BEFORE_MAIN_CHECKS if cid in window_plan and cid in checks]
         copies = supply_window.prepare_copies(root, args.model_root, before_checks) if before_checks else {}
         baseline, candidate = states["baseline"], states["candidate"]
         result["phase"] = "start-" + baseline["release"]["version"]
@@ -1648,9 +1678,9 @@ def execute(args):
         result["phase"] = "campaign-config"
         # Supply window (2026-12-04 decision): the role producer exists before guard starts so the
         # recipe binds it; the role files are only named here and published inside the window.
-        window_checks = [] if stock_only else [cid for cid in SUPPLY_WINDOW_CHECKS if cid in checks]
+        window_checks = [cid for cid in window_plan if cid in checks]
         window = (supply_window.prepare(published, root / "supply-window-producer", args.reference, window_checks,
-                                        policy_values=policy.values)
+                                        policy_values=policy.values, engine=releases["baseline"]["engine"])
                   if window_checks else None)
         sides = supply_window.merge_sides(
             {side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},

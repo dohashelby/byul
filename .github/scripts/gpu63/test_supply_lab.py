@@ -90,7 +90,7 @@ class ProducerTests(unittest.TestCase):
             root = Path(tmp)
             reference = root / "ref"
             reference.write_bytes(b"{}")
-            archive, sources = supply_lab.bundle(root, reference)
+            archive, sources = supply_lab.bundle(root, reference, engine="vllm")
             tools = root / "tools"
             tools.mkdir()
             for name, data in sources.items():
@@ -98,6 +98,11 @@ class ProducerTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as bundle:
                 self.assertIn("supply_native.py", bundle.namelist())
                 self.assertEqual(bundle.read("__main__.py"), Path(producer.__file__).read_bytes())
+                # The probes' engine profiles (data) and the bundle's engine selection travel with the probes.
+                self.assertEqual(bundle.read(supply_lab.ENGINE_PROFILES),
+                                 (Path(supply_lab.__file__).parent / supply_lab.ENGINE_PROFILES).read_bytes())
+                self.assertEqual(json.loads(bundle.read(supply_lab.ENGINE_SELECTION)),
+                                 {"schema": supply_lab.ENGINE_SELECTION_SCHEMA, "engine": "vllm"})
             self.assertEqual(producer.verify_bundle(archive, tools), sha256(archive.read_bytes()).hexdigest())
             for cid, (name, profile) in producer.CASES.items():
                 self.assertEqual(profile, CHECK_PROFILES[cid])
@@ -142,6 +147,26 @@ class ProducerTests(unittest.TestCase):
             (tools / "supply_reader_probe.py").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 producer.verify_bundle(archive, tools)
+
+    def test_the_bundle_selects_only_an_engine_with_a_profile_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference = root / "ref"
+            reference.write_bytes(b"{}")
+            for engine in (None, "tensorrt-llm", "EXAMPLE-unknown"):
+                with self.assertRaisesRegex(ValueError, "^SUPPLY_ENGINE_PROFILE_UNAVAILABLE$"):
+                    supply_lab.bundle(root, reference, engine=engine)
+            self.assertFalse((root / "producer.pyz").exists())
+            profiles = (Path(supply_lab.__file__).parent / supply_lab.ENGINE_PROFILES).read_bytes()
+            self.assertEqual(supply_lab.engine_selection("vllm", profiles),
+                             b'{"engine":"vllm","schema":"byul-supply-engine/1"}')
+
+    def test_a_probe_gap_code_reaches_the_receipt_only_without_a_record(self):
+        result = {"rows": [], "change": {}, "evidence": {"gap_code": "SUP07_EXAMPLE_GAP"}}
+        self.assertEqual(producer.gap_code(result), "SUP07_EXAMPLE_GAP")
+        for evidence in ({}, {"gap_code": "free text"}, {"gap_code": 7}, None):
+            self.assertIsNone(producer.gap_code({"rows": [], "change": {}, "evidence": evidence}))
+        self.assertIsNone(producer.gap_code(None))
 
     def test_record_bytes_and_empty_result(self):
         request = {"check_id": "PLT-03", "role": "normal", "environment_ref": {"id": "test"},

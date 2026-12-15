@@ -1,0 +1,23 @@
+{
+  "schema": "byul-supply-engine-profiles/1",
+  "basis": "공급 창 역할 탐침(supply_*_probe.py)이 구동할 엔진을 데이터로 고른다(2026-12-15 사용자 결정: SGLang 0.5.22→0.5.23의 SUP-07·SUP-12 공급 창을 켠다). 앞단은 판본 행의 엔진 이름으로 생산자 묶음에 supply-engine.json(선택)을 넣고, 탐침은 이 파일의 그 엔진 행만 읽는다. 엔진 이름·모듈 경로·고정값·환경 변수·캐시 디렉터리는 여기에만 둔다. 탐침은 별도 소유 Pod에서 엔진을 직접 적재·기동하고, 서빙 엔진에는 아무것도 붙이지 않는다.",
+  "default_engine": "vllm",
+  "default_engine_basis": "묶음 밖(오프라인 시험)에서 탐침을 직접 부를 때만 쓴다. 앞단이 만드는 묶음은 언제나 엔진을 적는다(supply_lab.bundle).",
+  "engines": {
+    "vllm": {
+      "SUP-07": {
+        "driver": "vllm-llm",
+        "basis": "원래 vLLM 탐침 그대로: LLM(...) 기동과 토큰 1개, 소유 캐시 아래 VLLM_CACHE_ROOT·Inductor·Triton·XDG. 표식은 모든 후보 파일에 주석 한 줄.",
+        "cache_environment": {"VLLM_CACHE_ROOT": "", "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton",
+                              "XDG_CACHE_HOME": "xdg"},
+        "create_cache_directories": false,
+        "markers": {"*": "comment-line"}
+      },
+      "SUP-12": {
+        "driver": "vllm-default-loader",
+        "basis": "원래 vLLM 탐침 그대로: 설치 고정값(SOURCE_PINS, guard.adapters.vllm_startup_load와 같은 이미지 설치 bytes)과 DefaultModelLoader._get_weights_iterator 구동은 탐침의 vLLM 구동기에 있다.",
+        "scope": "stock_vllm_default_loader_selection_and_tensor_iteration"
+      }
+    }
+  }
+}

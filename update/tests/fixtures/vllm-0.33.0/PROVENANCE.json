@@ -12,6 +12,27 @@
       "sha256": "c0afa328d44b4a0afff4195c94c613675b174c06d97a47325d30f27718bb445b",
       "source": "vllm/compilation/monitor.py"
     },
+    "vllm/entrypoints/openai/chat_completion/protocol.py.txt": {
+      "bytes": 52163,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "provenance": "2026-12-11 vLLM 0.32.0 -> 0.33.0 pair campaign export (run folder campaign-pair-032-033-u1) export/capture/candidate/image-sources.json byul-image-sources/1, installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d; REQ-11 consumer contract source (tools/req11_release_row.py side of the 0.31.0 reference)",
+      "sha256": "e112a3c4c23e7a2e82a1964b39102d7209621f81f37810e741cf963cd50e1ec1",
+      "source": "vllm/entrypoints/openai/chat_completion/protocol.py"
+    },
+    "vllm/entrypoints/openai/chat_completion/serving.py.txt": {
+      "bytes": 54172,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "provenance": "2026-12-11 vLLM 0.32.0 -> 0.33.0 pair campaign export (run folder campaign-pair-032-033-u1) export/capture/candidate/image-sources.json byul-image-sources/1, installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d; REQ-11 consumer contract source (tools/req11_release_row.py side of the 0.31.0 reference)",
+      "sha256": "fbe6d3360b3a407ff4b3e3539e73d4565dc0370112a382689bc268520b86c245",
+      "source": "vllm/entrypoints/openai/chat_completion/serving.py"
+    },
+    "vllm/entrypoints/serve/engine/serving.py.txt": {
+      "bytes": 7863,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "provenance": "2026-12-11 vLLM 0.32.0 -> 0.33.0 pair campaign export (run folder campaign-pair-032-033-u1) export/capture/candidate/image-sources.json byul-image-sources/1, installed file under /usr/local/lib/python3.12/dist-packages; export SHA256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d; REQ-11 consumer contract source (tools/req11_release_row.py side of the 0.31.0 reference)",
+      "sha256": "e46693a37e9a8b1087c8cee8a1e2cb9a2ce3d052772e3771755ef59de0885cf4",
+      "source": "vllm/entrypoints/serve/engine/serving.py"
+    },
     "vllm/entrypoints/serve/profile/api_router.py.txt": {
       "sha256": "162858008923e9612300693586e81f466308840d3dc8a3954283aa10a773cec8",
       "source": "vllm/entrypoints/serve/profile/api_router.py"

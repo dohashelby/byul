@@ -1,7 +1,9 @@
 """REQ-11 소비 소스 계약 줄 단위 도출 도구와 0.30.0 adapter 데이터 행의 직접 시험.
 
 실제 설치 bytes 시험은 14회차 export에서 꺼낸 고정 자료(`fixtures/vllm-0.30.0`, `fixtures/vllm-0.31.0`)를 쓰고,
-도구가 그 bytes와 검토 기록으로 adapter 데이터 행을 그대로 다시 만드는지 본다. 나머지는 합성 소스로 거부 사유를 본다.
+도구가 그 bytes와 검토 기록으로 adapter 데이터 행을 그대로 다시 만드는지 본다. 0.33.0은 2026-12-11 쌍 실측 export의
+설치 bytes(`fixtures/vllm-0.33.0`)로 주석 줄 예외가 구간을 옮기지만 stream 생성기 분리로 행이 거부되는 것을 고정한다.
+나머지는 합성 소스로 거부 사유를 본다.
 """
 from __future__ import annotations
 
@@ -22,6 +24,9 @@ REVIEW_NAME = "vllm_req11_030_consumer_review.json"
 SIDE_BARE = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
 REF_IMAGE = "docker.io/" + REQUEST_BINDING_GPU_IMAGE
 SIDE_IMAGE = "docker.io/" + SIDE_BARE
+# The 0.33.0 manifest of the 2026-12-11 0.32.0 -> 0.33.0 pair campaign export (fixtures/vllm-0.33.0).
+IMAGE_033 = "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3"
+IMAGES = {"0.30.0": SIDE_IMAGE, "0.31.0": REF_IMAGE, "0.33.0": IMAGE_033}
 PATHS = ("vllm/entrypoints/serve/engine/serving.py", "vllm/entrypoints/openai/chat_completion/serving.py",
          "vllm/entrypoints/openai/chat_completion/protocol.py")
 
@@ -43,7 +48,7 @@ def _installed(release):
         raw = (folder / (path + ".txt")).read_bytes()
         row = provenance[path + ".txt"]
         assert row["source"] == path and row["sha256"] == hashlib.sha256(raw).hexdigest()
-        assert row["image"] == (SIDE_IMAGE if release == "0.30.0" else REF_IMAGE)
+        assert row["image"] == IMAGES[release]
         out[path] = raw
     return out
 
@@ -157,6 +162,45 @@ def test_side_contract_line_change_is_refused_not_reviewed():
     assert report["candidate_row"] is None
 
 
+# --- installed 0.33.0 bytes of the 2026-12-11 pair export ----------------------------------------------
+
+def test_033_installed_bytes_map_every_range_but_the_split_stream_generator_refuses_the_row():
+    """0.31.0 -> 0.33.0: the comment-only exception maps 743-760, yet no row is derived.
+
+    0.33.0 drops the trailing comment line 760, so only the comment-only exception maps that range. It
+    also splits OpenAIServingChat.chat_completion_stream_generator into an SSE-serializing wrapper and
+    chat_completion_stream_generator_raw; the two stream ranges now lie in the latter, outside the
+    reference scope's same-name counterpart, and the tool refuses instead of reviewing a different scope.
+    """
+    report = tool.review(_doc(_installed("0.31.0"), REF_IMAGE), _doc(_installed("0.33.0"), IMAGE_033),
+                         reference_contract=_reference_contract(), reference_version="0.31.0",
+                         side_version="0.33.0")
+    stream = "OpenAIServingChat.chat_completion_stream_generator"
+    assert [(r["path"], r["reference_lines"], r["status"], r.get("side_lines"), r["scope"])
+            for r in report["contract_lines"]] == [
+        (PATHS[0], "119-129", "IDENTICAL", "132-142", "BaseServing._base_request_id"),
+        (PATHS[1], "291-317", "IDENTICAL", "320-346", "OpenAIServingChat._create_chat_completion"),
+        (PATHS[1], "554-565", "IDENTICAL", "608-619", stream),
+        (PATHS[1], "743-760", "COMMENT_LINES_DIFFER", "779-795", stream),
+        (PATHS[1], "1190-1201", "IDENTICAL", "1140-1151", "OpenAIServingChat.chat_completion_full_generator"),
+        (PATHS[2], "391-400", "IDENTICAL", "411-420", "ChatCompletionRequest"),
+        (PATHS[2], "416-423", "IDENTICAL", "436-443", "ChatCompletionRequest"),
+        (PATHS[2], "446-452", "IDENTICAL", "475-481", "ChatCompletionRequest")]
+    assert report["contract_docstring_lines"] == []
+    assert report["contract_comment_lines"] == [
+        {"path": PATHS[1], "reference_lines": "743-760", "side_lines": "779-795",
+         "reference_comment_lines": [747, 758, 760], "side_comment_lines": [783, 794]}]
+    assert [s["lines"] for s in report["side_sources"]] == [
+        "132-142", "320-346,608-619,779-795,1140-1151", "411-420,436-443,475-481"]
+    scope = next(s for s in report["scopes"] if s["qualname"] == stream)
+    assert (scope["reference_span"], scope["side_span"]) == ("460-931", "472-507")
+    assert [r for r in report["refusals"] if r["code"] == "CONTRACT_LINES_OUTSIDE_SCOPE"] == [
+        {"code": "CONTRACT_LINES_OUTSIDE_SCOPE", "path": PATHS[1], "qualname": stream, "side_lines": "608-619"},
+        {"code": "CONTRACT_LINES_OUTSIDE_SCOPE", "path": PATHS[1], "qualname": stream, "side_lines": "779-795"}]
+    assert {r["code"] for r in report["refusals"]} == {"CONTRACT_LINES_OUTSIDE_SCOPE", "ENCLOSING_CHANGE_UNREVIEWED"}
+    assert report["candidate_row"] is None
+
+
 # --- synthetic sources ----------------------------------------------------------------------------------
 
 REF = (
@@ -232,6 +276,74 @@ def test_changed_code_line_inside_the_contract_is_unmapped():
     report = _synthetic(REF.replace("return header\n", "return header.strip()\n"))
     assert {"code": "CONTRACT_LINES_UNMAPPED", "path": "pkg/serving.py", "lines": "5-10"} in report["refusals"]
     assert report["candidate_row"] is None
+
+
+def test_comment_lines_are_tokenizer_comments_alone_on_their_line():
+    text = "x = 1  # trailing\n# alone\n    # indented\ns = '# not a comment'\nt = '''\n# inside a string\n'''\n"
+    assert tool.comment_lines(text) == {2, 3}
+
+
+def test_inserted_or_changed_comment_line_maps_the_range_and_its_scope_needs_review():
+    side = REF.replace("            return header\n", "            # the header wins\n            return header\n")
+    report = _synthetic(side)
+    assert [(r["reference_lines"], r["status"], r["side_lines"]) for r in report["contract_lines"]] == [
+        ("5-10", "COMMENT_LINES_DIFFER", "5-11"), ("13-14", "IDENTICAL", "14-15")]
+    assert report["contract_comment_lines"] == [
+        {"path": "pkg/serving.py", "reference_lines": "5-10", "side_lines": "5-11",
+         "reference_comment_lines": [], "side_comment_lines": [9]}]
+    assert _codes(report) == ["ENCLOSING_CHANGE_UNREVIEWED"]
+    scope = report["scopes"][0]
+    assert scope["qualname"] == "Serving.request_id" and (scope["reference_span"], scope["side_span"]) == ("5-10", "5-11")
+    assert scope["regions"] == [
+        {"tag": "insert", "reference_lines": [9, 9], "side_lines": [9, 10],
+         "reference_sha256": hashlib.sha256(b"").hexdigest(),
+         "side_sha256": hashlib.sha256(b"            # the header wins\n").hexdigest()}]
+    record = _synthetic_review([{"path": "pkg/serving.py", "qualname": "Serving.request_id",
+                                 "reference_sha256": scope["reference_sha256"], "side_sha256": scope["side_sha256"],
+                                 "regions": [{"reference_lines": [9, 9], "side_lines": [9, 10], "change": "comment",
+                                              "judgment": "non_affecting", "reasoning": "no runtime effect"}]}])
+    accepted = _synthetic(side, record=record)
+    assert accepted["refusals"] == []
+    row = accepted["candidate_row"]
+    assert row["contract"]["sources"][0]["lines"] == "5-11,14-15"
+    assert row["basis"]["contract_comment_lines"] == report["contract_comment_lines"]
+    assert "(docstring-only and comment-only lines excepted)" in row["basis"]["comparison"]
+
+    # A changed comment text at the same place maps the same way and is reported on both sides.
+    ref = side
+    changed = ref.replace("# the header wins", "# header first")
+    report = _synthetic(changed, ref_text=ref, lines="5-11,14-15")
+    assert [(r["status"], r["side_lines"]) for r in report["contract_lines"]] == [
+        ("COMMENT_LINES_DIFFER", "5-11"), ("IDENTICAL", "14-15")]
+    assert report["contract_comment_lines"][0]["reference_comment_lines"] == [9]
+    assert report["contract_comment_lines"][0]["side_comment_lines"] == [9]
+
+
+def test_rows_without_a_comment_exception_keep_the_earlier_basis():
+    row = _synthetic("# header\n\n" + REF)["candidate_row"]
+    assert "contract_comment_lines" not in row["basis"]
+    assert "(docstring-only lines excepted)" in row["basis"]["comparison"]
+
+
+def test_a_changed_or_commented_out_code_line_still_breaks_the_comment_exception():
+    both = REF.replace("            return header\n", "            # the header wins\n            return header.strip()\n")
+    report = _synthetic(both)
+    assert {"code": "CONTRACT_LINES_UNMAPPED", "path": "pkg/serving.py", "lines": "5-10"} in report["refusals"]
+    assert report["contract_comment_lines"] == [] and report["candidate_row"] is None
+
+    commented = REF.replace("        rid = self.request_id(header, body)\n", "        # rid = self.request_id(header, body)\n")
+    report = _synthetic(commented)
+    assert {"code": "CONTRACT_LINES_UNMAPPED", "path": "pkg/serving.py", "lines": "13-14"} in report["refusals"]
+    assert report["candidate_row"] is None
+
+
+def test_a_hash_line_inside_a_string_literal_is_code_not_a_comment():
+    ref = 'class Serving:\n    def respond(self):\n        text = """\n# a\n"""\n        return text\n'
+    side = ref.replace("# a\n", "# b\n")
+    assert tool.comment_lines(ref) == tool.comment_lines(side) == set()
+    report = _synthetic(side, ref_text=ref, lines="3-6")
+    assert {"code": "CONTRACT_LINES_UNMAPPED", "path": "pkg/serving.py", "lines": "3-6"} in report["refusals"]
+    assert report["contract_comment_lines"] == [] and report["candidate_row"] is None
 
 
 def test_a_repeated_contract_block_is_ambiguous():

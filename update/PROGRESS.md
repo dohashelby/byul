@@ -7,7 +7,7 @@
   - 사용자 결정 세 건(DECISIONS 2026-12-15)과 그 구현:
     - vLLM 0.33 LIF-07: API 서버 기록(검증된 chat API 라우터 행)의 scheduler import는, 엔진 코어가 별도 기록에 있을 때 엔진 쪽 증거로 보지 않는다(`kubernetes_initialization.mp_executor_not_loaded`).
     - vLLM REQ-11: 0.32 계약에 `k8s-reference-v1`을 더했다. 0.33은 스트리밍 생성기 분리와 판단용 bytes 부재로 열지 못했다(DECISIONS 결과 줄).
-    - SGLang SUP-07·SUP-12 공급 창: 하위 작업 진행 중.
+    - SGLang SUP-07·SUP-12 공급 창: 일괄 앞단의 창을 점검·판본 데이터(`stock_campaign.supply_window`)로 켠다. vLLM은 지금처럼 전체 창이다. 탐침은 `supply_engine_profiles.json`으로 엔진을 고른다. SUP-12는 GPU 없는 역할 Pod에서 SGLang 기본 적재기를 구동하고(태그 소스 후보 고정값, seccomp 없으면 닫힌 실패), SUP-07은 창 GPU Pod에서 SGLang 엔진을 소유 캐시로 cold·warm·표식 재기동한다. Python이 다시 읽는 캐시 파일이 없으면 위반을 지어내지 않고 원인 코드(`SUP07_SGLANG_NO_PYTHON_VISIBLE_CACHE` 등)로 남긴다.
   - 결정 없이: REQ-12 0.32·0.33 /41·/42 출력 전달 구성원과 0.32·0.33 검토 기록, 0.33 REQ-17 `get_computed_blocks` 행(2026-12-08 결정, REQ-10 재등록과 함께).
   - 소스 고정 목록은 셸(find·shasum·jq)로 다시 만들었다. main에서 같은 방법이 바이트 그대로 재현됨을 먼저 확인했다.
 - 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다. REQ-17 행 때문에 REQ-10 등록 추적 시험은 GPU 재등록 전까지 실패가 예상된다.

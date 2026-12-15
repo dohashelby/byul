@@ -122,7 +122,7 @@
   "update/src/guard/adapters/assets/native_input_rejection_profiles.json": "0e7f2b51b40fdd4cda41cb19008220120cc82050de0b329a0d5be844f3e046e5",
   "update/src/guard/adapters/assets/native_input_rejection_qualifications.json": "448dd118b71f479da0822393b7ca4d4200bc48ca6cac689b893f1e4f2978fb9c",
   "update/src/guard/adapters/assets/reused_input_qualifications.json": "1809b7df251b7cca145bb8592fde6fdbe2e99c2b01bce5c671c313300c327e08",
-  "update/src/guard/adapters/assets/sglang_release_profiles.json": "c8b28902f0f28b82b658d72d5e63b2418c782f7e7c45a16a2cf0572fa76d61aa",
+  "update/src/guard/adapters/assets/sglang_release_profiles.json": "f4413fa3c21452e2182906ec99f915637802d37d1f2b68056a20fcb34b9e1e9d",
   "update/src/guard/adapters/assets/stock_producer_registrations.json": "c67f5a72d590191d78e5d877b41322811b4fa6b9b339ca796774240e39652bca",
   "update/src/guard/adapters/assets/unmapped_change_rules.yaml": "e687ce82186e92a8a13923d67bfb6ee94454ed251fa38f05bbdae3d0990542e4",
   "update/src/guard/adapters/assets/vllm_change_rules.yaml": "bf5dfb2d5f411866a829f86f0a2da33314a900931e5b31f653d56c07c93d5273",

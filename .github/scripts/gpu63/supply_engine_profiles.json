@@ -18,6 +18,41 @@
         "basis": "원래 vLLM 탐침 그대로: 설치 고정값(SOURCE_PINS, guard.adapters.vllm_startup_load와 같은 이미지 설치 bytes)과 DefaultModelLoader._get_weights_iterator 구동은 탐침의 vLLM 구동기에 있다.",
         "scope": "stock_vllm_default_loader_selection_and_tensor_iteration"
       }
+    },
+    "sglang": {
+      "SUP-12": {
+        "driver": "installed-default-loader",
+        "basis": "SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 경로: get_model_loader(LoadConfig(load_format=auto))는 DefaultModelLoader, _get_weights_iterator는 _prepare_weights(auto: *.safetensors, *.bin, fall_back_to_pt면 *.pt; 없으면 'Cannot find any model weights' RuntimeError)의 use_safetensors로 고르고 기본 enable_multithread_load=True라 buffered_multi_thread_safetensors_weights_iterator·multi_thread_pt_weights_iterator를 쓴다(끄면 safetensors_weights_iterator·pt_weights_iterator). 파일은 weight_utils의 safetensors.safe_open(패키지 속성)과 _load_pt_file의 torch.load(weights_only=True)로 연다. 적재기는 설정을 프로세스 runtime_context에서 읽어, 엔진 자신의 무모델 값 ServerArgs(model_path='dummy')를 runtime_context.publish(role='scheduler')로 먼저 올린다(SGLang _ServerArgsOverride.install과 같은 방식, 모델·GPU 없음). 두 판본 모두 같은 경로다.",
+        "scope": "stock_sglang_default_loader_selection_and_tensor_iteration",
+        "distribution": "sglang",
+        "package": "sglang",
+        "source_files": ["sglang/srt/model_loader/loader.py", "sglang/srt/model_loader/weight_utils.py"],
+        "pin_status": "candidate_tag_source",
+        "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 감싸지 않고 gap)",
+        "pins": {
+          "0.5.22": {
+            "sglang/srt/model_loader/loader.py": {"size": 172051, "sha256": "2d8d206eda68de8d2f5935c1fc869dba282152b2a097b890b9ad51fa1b79d2d3"},
+            "sglang/srt/model_loader/weight_utils.py": {"size": 79232, "sha256": "a7757701b108c2c383d315ede8b37a2c18ab0f393529ff8c06bdd290a020da64"}
+          },
+          "0.5.23": {
+            "sglang/srt/model_loader/loader.py": {"size": 171022, "sha256": "461ddbc639c079edd23d56d38ecc721520ac22d877fd292590584176ee5425ef"},
+            "sglang/srt/model_loader/weight_utils.py": {"size": 78884, "sha256": "0ec46eb13fbe68bee6b2a2db70bd08140761b8701e791f580bd75d66975df455"}
+          }
+        },
+        "context": {"server_args": ["sglang.srt.server_args", "ServerArgs"], "server_arguments": {"model_path": "dummy"},
+                    "publish": ["sglang.srt.runtime_context", "publish"], "publish_arguments": {"role": "scheduler"}},
+        "modules": {"load_config": "sglang.srt.configs.load_config", "loader": "sglang.srt.model_loader.loader",
+                    "weight_utils": "sglang.srt.model_loader.weight_utils"},
+        "module_sources": {"loader": "sglang/srt/model_loader/loader.py",
+                           "weight_utils": "sglang/srt/model_loader/weight_utils.py"},
+        "load_config": {"class": "LoadConfig", "arguments": {"load_format": "auto"}},
+        "loader_factory": "get_model_loader",
+        "loader_class": "DefaultModelLoader",
+        "readers": {"safetensors": ["safetensors_weights_iterator", "buffered_multi_thread_safetensors_weights_iterator"],
+                    "pt": ["pt_weights_iterator", "multi_thread_pt_weights_iterator"]},
+        "reader_opens": {"safetensors": ["safetensors", "safe_open"], "pt": ["torch", "load"]},
+        "unobserved_gap_code": "SUP12_SGLANG_READER_UNOBSERVED"
+      }
     }
   }
 }

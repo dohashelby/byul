@@ -137,6 +137,13 @@ def termination_observer_source(profile, header):
     return header['sensor_sha256']
 
 
+def delivery_profile(profile):
+    """True for a composite that carries the REQ-12 output delivery member (OUTPUT_DELIVERY rows, 2026-12-07):
+    /37·/38 and each catalog release campaign (/41·/42) listing it; never a stream variant."""
+    return profile in campaign_sensor.PROFILES or (release_rows.is_campaign(profile)
+                                                   and 'output' in release_rows.composite_members(profile))
+
+
 def parse_recording(raw, prepared):
     if prepared.get("profile")==sglang_sensor.PROFILE:
         from .sglang_lifecycle_capture import parse_recording as parse_sglang
@@ -168,8 +175,7 @@ def parse_recording(raw, prepared):
         if prepared['profile'] == baseline_stream.PROFILE else prepared['profile'])
     is_init = prepared["profile"] in {init_release.PROFILE,init_sensor.PROFILE,joint_sensor.PROFILE,generation_sensor.PROFILE,endpoint_sensor.PROFILE} or is_campaign
     is_attempt = prepared["profile"] in {attempt.PROFILE,output_sensor.PROFILE}
-    # REQ-12 output delivery rows: the /37·/38 composites only (2026-12-07), not the release composites.
-    is_delivery = prepared["profile"] in campaign_sensor.PROFILES
+    is_delivery = delivery_profile(prepared["profile"])
     if type(raw) is not bytes or not 0 < len(raw) <= (termination_sensor.MAX_BYTES if is_termination else weight_sensor.MAX_BYTES if is_weight or is_approved_read else profiler_sensor.MAX_BYTES if is_profiler else init_sensor.MAX_BYTES if is_init else rank_sensor.MAX_BYTES if is_rank else stream_sensor.MAX_BYTES if is_stream else attempt.MAX_BYTES if is_attempt else online.MAX_BYTES if is_online else sensor.MAX_BYTES):
         raise ValueError("LIFECYCLE_RECORDING_BYTES_INVALID")
     lines = raw.splitlines(keepends=True)

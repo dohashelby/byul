@@ -186,6 +186,13 @@ def test_campaign_variant_combines_release_rows_and_initialization_row(campaign)
         Path(init14.__file__).read_bytes()).hexdigest()
     assert files['guard_lifecycle_profiler.py'] == campaign31.PROFILER15_SHA256 == hashlib.sha256(
         Path(profiler15.__file__).read_bytes()).hexdigest()
+    # REQ-12 output delivery member: the exact /37·/38 file, configured last as in /38, no release rows.
+    from guard.adapters import vllm_output_delivery_sensor as delivery
+    assert catalog.composite_members(campaign) == ('initialization', 'profiler', 'termination', 'output')
+    assert files['guard_lifecycle_output.py'] == campaign31.OUTPUT_DELIVERY_SHA256 == hashlib.sha256(
+        Path(delivery.__file__).read_bytes()).hexdigest()
+    assert catalog.member_rows(campaign, 'output') == {} == delivery.SOURCE_ADDITIONS
+    assert profiles.source_hashes(campaign)[delivery.MODULE] == row['rows'][delivery.MODULE]
     assert set(row['profiler_rows']) == set(profiler15.SOURCE_ADDITIONS)
     assert all(row['profiler_rows'][m] != profiler15.SOURCE_ADDITIONS[m] for m in profiler15.SOURCE_ADDITIONS)
     assert set(row['initialization_rows']) == set(init14.SOURCE_ADDITIONS)
@@ -342,6 +349,16 @@ def test_composite_variant_composes_from_its_exact_prepared_members(variant, tmp
     if catalog.is_stream(variant):
         assert (composed.MAX_ROWS, composed.MAX_BYTES) == (stream12.MAX_ROWS, stream12.MAX_BYTES)
         assert any(cls.__name__ == 'StreamObservation' for cls in composed.Observer.__mro__)
+        assert not any(cls.__name__ == 'DeliveryObservation' for cls in composed.Observer.__mro__)
+    else:
+        # The output delivery member stacks last over the release rows (REQ-12, as /38 does).
+        from guard.adapters import vllm_output_delivery_sensor as delivery
+        assert composed.Observer.__name__ == 'DeliveryObserver'
+        assert any(cls.__name__ == 'DeliveryObservation' for cls in composed.Observer.__mro__)
+        table = composed.POINTS[delivery.MODULE]
+        assert table['RequestState'] == ('make_request_output',)
+        assert table['RequestOutputCollector'] == ('put', 'get', 'get_nowait')
+        assert 'add_request' in table['OutputProcessor']
     # 바뀐 구성원 bytes는 합성하지 않는다.
     member = tmp_path / 'assets' / sorted(set(catalog.campaign_files(variant)) - {'guard_lifecycle_base.py'})[-1]
     member.write_bytes(member.read_bytes() + b'# changed')

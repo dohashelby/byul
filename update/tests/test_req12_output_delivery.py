@@ -16,6 +16,7 @@ import pytest
 
 from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
 from guard.adapters import vllm_lifecycle_profiles as profiles
+from guard.adapters import vllm_lifecycle_release_catalog as catalog
 from guard.adapters import vllm_output_delivery as delivery
 from guard.adapters import vllm_output_delivery_metadata as metadata
 from guard.adapters import vllm_output_delivery_sensor as sensor
@@ -23,7 +24,10 @@ from guard.adapters import vllm_request_attempts as attempts
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = json.loads((ROOT / 'src/guard/adapters/assets/vllm_output_delivery_review.json').read_text())
-PINS = {'0.30.0': campaign.CAMPAIGN_030_PROFILE, '0.31.0': campaign.CAMPAIGN_031_PROFILE}
+# Catalog release campaigns (/41 for 0.32.0, /42 for 0.33.0) carry the same member over their release rows.
+LATER = ('0.32.0', '0.33.0')
+PINS = {'0.30.0': campaign.CAMPAIGN_030_PROFILE, '0.31.0': campaign.CAMPAIGN_031_PROFILE,
+        **{version: catalog.campaign_for_version(version) for version in LATER}}
 # The REQ-12 A/B X-Request-Id form (kubernetes_request_attempts: byul-req12-<token>-shared).
 RID = b'byul-req12-' + b'0f' * 16 + b'-shared'
 EXTERNAL = hashlib.sha256(RID).hexdigest()
@@ -65,6 +69,99 @@ def test_wrapped_bodies_are_identical_in_both_versions():
     old, new = (REVIEW['versions'][v]['functions'] for v in ('0.30.0', '0.31.0'))
     assert all(old[name]['text_sha256'] == new[name]['text_sha256'] for name in REVIEW['wrapped'])
     assert REVIEW['wrapped_identical_across_versions'] is True
+    # That claim covers the MVP pair only; later releases record each change against 0.31.0.
+    assert REVIEW['wrapped_identical_versions'] == ['0.30.0', '0.31.0']
+    assert set(REVIEW['versions']) == {*REVIEW['wrapped_identical_versions'], *LATER}
+
+
+def test_every_catalog_campaign_release_is_reviewed_on_its_pinned_bytes():
+    # Every catalog release campaign carries the member, so each needs the function review of the exact
+    # output_processor bytes its release row pins (a new catalog release must add its review first).
+    for profile in sorted(catalog.CAMPAIGN_PROFILES):
+        release = catalog.row(catalog.campaign_release(profile))
+        assert 'output' in catalog.composite_members(profile)
+        assert release['rows'][sensor.MODULE] == REVIEW['versions'][release['version']]['full_source_sha256']
+    assert {PINS[version] for version in LATER} <= catalog.CAMPAIGN_PROFILES
+
+
+@pytest.mark.parametrize('version', LATER)
+def test_later_release_review_names_every_function_that_changed_since_031(version):
+    row = REVIEW['versions'][version]
+    assert row['compared_with'] == '0.31.0'
+    prior = REVIEW['versions'][row['compared_with']]['functions']
+    assert set(prior) <= set(row['functions'])
+    changed = {name for name, function in row['functions'].items()
+               if name not in prior or prior[name]['text_sha256'] != function['text_sha256']}
+    assert set(row['changed_functions']) == changed
+    assert all(type(text) is str and text for text in row['changed_functions'].values())
+    # Of the wrapped functions only make_request_output changed; add_request, put, get and get_nowait
+    # are byte-identical to 0.31.0.
+    assert changed & set(REVIEW['wrapped']) == {'RequestState.make_request_output'}
+    assert {'RequestState.__init__', 'OutputProcessor.process_outputs'} <= changed
+    assert row['functions']['OutputProcessor.abort_requests']['text_sha256'] == prior['OutputProcessor.abort_requests']['text_sha256']
+    # Every class change of vllm.outputs is recorded too.
+    outputs, older = row['outputs_module'], REVIEW['versions']['0.31.0']['outputs_module']
+    assert set(outputs['changed_classes']) == {name for name, value in outputs['classes'].items()
+                                               if older['classes'][name]['text_sha256'] != value['text_sha256']}
+    assert all(type(text) is str and text for text in outputs['changed_classes'].values())
+    assert REVIEW['release_review'] and version in REVIEW['release_review']
+
+
+def _calls(node, name):
+    """Calls of the bare name `name` inside `node`."""
+    return [n for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name]
+
+
+@pytest.mark.parametrize('version', LATER)
+def test_later_release_requests_get_the_wrapped_collector_and_take_in_their_generate_task(version):
+    """AsyncLLM of the same image: which collector a request gets, how it reaches add_request, who takes."""
+    path = REVIEW['versions'][version]['delivery_path']
+    raw = (ROOT / path['fixture']).read_bytes()
+    provenance = json.loads((DELIVERY_FIXTURES / 'PROVENANCE.json').read_text())
+    relative = Path(path['fixture']).relative_to('tests/fixtures/vllm-output-delivery').as_posix()
+    entry = provenance['async_llm_files'][relative]
+    assert entry['source'] == 'vllm/v1/engine/async_llm.py'
+    assert hashlib.sha256(raw).hexdigest() == entry['sha256'] and entry['bytes'] == len(raw)
+    assert entry['image'] == provenance['files'][relative.replace('async_llm.py.txt', 'output_processor.py.txt')]['image']
+    # The bytes the release row pins for this module.
+    assert profiles.source_hashes(PINS[version])['vllm.v1.engine.async_llm'] == entry['sha256']
+    tree = ast.parse(raw)
+    (engine,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'AsyncLLM']
+    methods = {node.name: node for node in engine.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    # Every request that is not a streaming-input one gets the plain collector the member wraps.
+    assert len(_calls(methods['add_request'], 'RequestOutputCollector')) == 1
+    assert not _calls(methods['add_request'], 'StreamingInputOutputCollector')
+    # The 0.33.0 subclass is created only for a streaming-input request (an AsyncGenerator prompt).
+    streaming = {name for name, node in methods.items() if _calls(node, 'StreamingInputOutputCollector')}
+    assert streaming == ({'_add_streaming_input_request'} if version == '0.33.0' else set())
+    assert len(_calls(tree, 'StreamingInputOutputCollector')) == len(streaming)
+    # The collector reaches OutputProcessor.add_request positionally (args[5] of the wrapped call).
+    adds = [node for node in ast.walk(engine) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'add_request' and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == 'output_processor']
+    assert adds and all(len(node.args) == 5 and not node.keywords for node in adds)
+    # The per-request generate task takes: out = q.get_nowait() or await q.get().
+    takes = {node.func.attr for node in ast.walk(methods['generate']) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == 'q'}
+    assert {'get_nowait', 'get'} <= takes
+
+
+def test_streaming_input_collector_reaches_the_wrapped_base_methods_through_super():
+    tree = ast.parse((ROOT / REVIEW['versions']['0.33.0']['fixture']).read_bytes())
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    subclass = classes['StreamingInputOutputCollector']
+    assert [base.id for base in subclass.bases] == ['RequestOutputCollector']
+    assert subclass.keywords == [] and subclass.decorator_list == []
+    methods = {node.name: node for node in subclass.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert set(methods) == {'__init__', 'put', 'get', 'get_nowait'}
+    for name in ('put', 'get', 'get_nowait'):
+        supers = [node for node in ast.walk(methods[name]) if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Attribute) and node.func.attr == name
+                  and isinstance(node.func.value, ast.Call) and isinstance(node.func.value.func, ast.Name)
+                  and node.func.value.func.id == 'super']
+        assert len(supers) == 1, name
+    older = ast.parse((ROOT / REVIEW['versions']['0.32.0']['fixture']).read_bytes())
+    assert 'StreamingInputOutputCollector' not in {node.name for node in older.body if isinstance(node, ast.ClassDef)}
 
 
 # ---- class-level review of vllm/outputs.py: output weak-reference support ----------------------
@@ -199,12 +296,33 @@ def test_composite_pins_the_shipped_member_and_no_callback_claims_the_module():
     assert hashlib.sha256(raw).hexdigest() == campaign.OUTPUT_DELIVERY_SHA256
     for profile in campaign.PROFILES:
         assert campaign.FILES[profile]['guard_lifecycle_output.py'] == campaign.OUTPUT_DELIVERY_SHA256
+    # The catalog release campaigns (/41, /42) install the same file bytes, with no release rows of their own.
+    for profile in sorted(catalog.CAMPAIGN_PROFILES):
+        assert catalog.composite_members(profile)[-1] == 'output'
+        assert catalog.campaign_files(profile)['guard_lifecycle_output.py'] == campaign.OUTPUT_DELIVERY_SHA256
+        assert catalog.member_rows(profile, 'output') == {} == sensor.SOURCE_ADDITIONS
+        assert catalog.campaign_spec(profile)['rows']['output'] == {}
+    for profile in sorted(catalog.STREAM_PROFILES):
+        assert 'output' not in catalog.composite_members(profile)
+        assert 'guard_lifecycle_output.py' not in catalog.campaign_files(profile)
     from guard.collectors import sensor_chain
     flags = {'runner_consumption': True, 'sampling_limits': True, 'v1_kernel_graph': True}
-    for profile in campaign.PROFILES:
+    for profile in (*campaign.PROFILES, *sorted(catalog.CAMPAIGN_PROFILES)):
         table = sensor_chain.ownership(flags, profile)
         # Output processor stays lifecycle-only, so the approved import ownership table is unchanged.
         assert sensor.MODULE not in {*table['composed'], *table['stacked'], *table['callback_owned']}
+    # The member leaves the chain tables of a release campaign as it leaves those of /38.
+    for profile in sorted(catalog.CAMPAIGN_PROFILES):
+        assert sensor_chain.lifecycle_members(profile) == sensor_chain.lifecycle_members(campaign.CAMPAIGN_031_PROFILE)
+        assert sensor_chain.ownership(flags, profile) == sensor_chain.ownership(flags, campaign.CAMPAIGN_031_PROFILE)
+
+
+def test_the_recording_parser_accepts_delivery_rows_from_every_composite_carrying_the_member():
+    from guard.executors import lifecycle_capture
+    for profile in (*campaign.PROFILES, *sorted(catalog.CAMPAIGN_PROFILES)):
+        assert lifecycle_capture.delivery_profile(profile) is True, profile
+    for profile in (*sorted(catalog.STREAM_PROFILES), *sorted(catalog.PROFILES), 'vllm-native-lifecycle-metadata/8', None):
+        assert lifecycle_capture.delivery_profile(profile) is False, profile
 
 
 def test_activation_and_member_abort_points_agree():
@@ -616,6 +734,59 @@ def test_take_in_an_unbound_invocation_is_not_verified(engine):
     delivery.project_delivery({'recordings': [{'capture': {'records': rows}}]}, result)
     assert 'REQ12_LATE_A_OUTPUT_RECIPIENT_UNBOUND' in result['late_delivery']['missing']
     assert result['late_delivery']['violations'] == [] and result['late_delivery_verified'] is False
+
+
+class BacklogCollector(Collector):
+    """The 0.33.0 StreamingInputOutputCollector shape (streaming-input requests only): after a chunk boundary
+    an output is parked in a backlog without the base put, and a take moves it into `output` directly. Its
+    own methods are not wrapped; the base methods it calls through super() are."""
+    def __init__(self):
+        super().__init__()
+        self.backlog, self.boundary = [], False
+
+    def put(self, output):
+        if self.backlog or self.boundary:
+            self.backlog.append(output)
+            return
+        super().put(output)
+
+    def get_nowait(self):
+        output = super().get_nowait()
+        if self.backlog:
+            self.output = self.backlog.pop(0)
+        return output
+
+
+def test_an_output_handed_over_through_a_streaming_input_backlog_fails_closed(engine):
+    processor, ca, cb = Processor(), BacklogCollector(), Collector()
+    engine.keep += [processor, ca, cb]
+    within(engine, 'A', lambda: processor.add_request(Request('a'), None, None, 0, ca))
+    state = processor.request_states['a']
+    first, parked = state.make_request_output(), state.make_request_output()
+    engine.keep += [first, parked]
+    within(engine, None, lambda: ca.put(first))
+    ca.boundary = True
+    within(engine, None, lambda: ca.put(parked))
+    assert within(engine, 'A', ca.get_nowait) is first
+    assert within(engine, 'A', ca.get_nowait) is parked
+    engine.observer.emit('NATIVE', {'point': 'OutputProcessor.abort_requests', 'phase': 'RETURN', 'requests': []})
+    abort = engine.rows[-1]['seq']
+    within(engine, 'B', lambda: processor.add_request(Request('b'), None, queue=cb))
+    own = processor.request_states['b'].make_request_output()
+    engine.keep.append(own)
+    within(engine, None, lambda: cb.put(own))
+    assert within(engine, 'B', cb.get_nowait) is own
+    engine.observer.emit('CHECKPOINT', {})
+    rows = delivered(engine)
+    # Both takes are observed through the wrapped base method; the parked output has no put row.
+    assert [r['point'].rsplit('.', 1)[1] for r in rows if r['asgi_invocation_sha256'] == INVOCATION['A']
+            and r['point'] in sensor.TAKES] == ['get_nowait', 'get_nowait']
+    assert len([r for r in rows if r['point'] == delivery.PUT]) == 2
+    result = projected(engine, abort)
+    late = result['late_delivery']
+    # Never read as delivered (or as a violation): the hand-off is unobserved and REQ-12 fails closed.
+    assert 'REQ12_LATE_A_OUTPUT_HANDOFF_UNOBSERVED' in late['missing']
+    assert late['violations'] == [] and result['late_delivery_verified'] is False
 
 
 def test_row_contract_rejects_text_and_inconsistent_rows():

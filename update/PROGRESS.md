@@ -12,6 +12,7 @@
   - 소스 고정 목록은 셸(find·shasum·jq)로 다시 만들었다. main에서 같은 방법이 바이트 그대로 재현됨을 먼저 확인했다.
   - REQ-10 재등록: requalify-fed50ee708c1(소스 목록 b6299558, 0.30.0·0.31.0, GPU 약 8분). runner_consumption 새 신원 d8b104c6(이전 409d849f)의 두 판본 묶음이 양성 2·음성 대조 2를 모두 통과했다. 이 두 묶음만 고정 자료로 옮기고, 셸로 도출한 행(기존 0.30.0 행을 바이트 그대로 재현하는 방법)을 등록부에 더했다. 나머지 생산자는 등록된 신원 그대로라 행을 더하지 않았다(같은 생산자·신원·이미지 두 행은 등록부가 거부). 실행 전체 판정 FAILED는 별도 REQ-08·09 투영 기동(reused_input 사례 3개)의 실패이고, 이번 등록과 무관하다.
   - AWS: 시드니 g6.2xlarge 재고 부족으로 5회 재시도 뒤 시작(약 13분).
+  - SGLang 쌍 실측 campaign-7abd1ec0a67f(15b54206, 공식 보고서 RPT-01M9WP4REDJTN3G6ZRVQX3H2SP): 두 판본 43개 모두 COMPLETED(NOT_RUN·ABORTED 0 유지). SUP-07(`tampered_cache_consumed`)·SUP-12(`unapproved_reader_used`)가 두 판본에서 HIGH 위반 확인 FAIL로 새로 잡혔다. FAIL은 PLT-08·SUP-07·SUP-12(vLLM과 같은 세 점검). 작업 10:32–11:08(36분). 끝 무렵 Mac DNS가 끊겨 결과 받기·SSH 규칙 삭제·정지 확인이 실패했고, 수동으로 결과를 받은 뒤 이 기동을 정지하고 규칙 3개를 지웠다(남은 규칙 0, post-cleanup.log).
 - 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다. REQ-17 행 때문에 REQ-10 등록 추적 시험은 GPU 재등록 전까지 실패가 예상된다.
 - 다음 단계: SGLang 공급 창 통합 → CI → AWS로 REQ-10 requalify(0.30·0.31) → 등록 행 → vLLM 0.32→0.33 쌍·SGLang 쌍 실측.
 - 막힌 것: AWS 로그인 만료(사용자 재로그인 필요). 0.33 REQ-11은 새 결정과 추가 bytes가 필요하다.

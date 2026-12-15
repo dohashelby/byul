@@ -60,6 +60,9 @@ def _row(key, image=IMAGE_031, producer=None, **changes):
 
 
 REQUALIFY_BUNDLES = Path(__file__).parent / 'fixtures' / 'requalify-e861976d3e6a'
+# 2026-12-15 REQ-10 re-registration: the 0.33 REQ-17 row changed the runner_consumption identity, so
+# requalify-fed50ee708c1 adds two runner_consumption rows; the earlier eight rows stay as history.
+REQUALIFY_REREGISTRATION = Path(__file__).parent / 'fixtures' / 'requalify-fed50ee708c1'
 IMAGE_UNREGISTERED = 'docker.io/vllm/vllm-openai@sha256:' + '0' * 64
 
 
@@ -74,9 +77,11 @@ def _empty_registry(tmp_path, monkeypatch):
 
 
 def _derived_live_rows():
-    """The rows the unchanged review tool derives from the requalify-e861976d3e6a READY bundles."""
+    """The rows the unchanged review tool derives from the requalify-e861976d3e6a READY bundles, then the
+    requalify-fed50ee708c1 runner_consumption bundles (2026-12-15), in registry order."""
     rows = []
-    for bundle in sorted(p.parent for p in REQUALIFY_BUNDLES.glob('*/*/' + tool.BUNDLE_FILE)):
+    for bundle in [*sorted(p.parent for p in REQUALIFY_BUNDLES.glob('*/*/' + tool.BUNDLE_FILE)),
+                   *sorted(p.parent for p in REQUALIFY_REREGISTRATION.glob('*/*/' + tool.BUNDLE_FILE))]:
         document = json.loads((bundle / tool.BUNDLE_FILE).read_bytes())
         rows.append(tool.review(bundle, producers={document['producer_key']: document['producer']})[0])
     return rows
@@ -89,9 +94,12 @@ def test_live_registry_holds_exactly_the_reviewed_rows_and_valid(tmp_path, monke
     assert registry.load_registry() == derived
     raw = json.loads(registry.REGISTRY.read_bytes())
     assert raw == {'schema': registry.SCHEMA, 'rows': derived}
+    # 2026-12-15: plus the two re-registered runner_consumption rows (requalify-fed50ee708c1, new identity).
     assert sorted((row['version'], registry.normalize_image(row['image']), row['producer_key']) for row in derived) == \
-        sorted((version, registry.normalize_image(image), key)
-               for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE_031)) for key in registry.PRODUCER_KEYS)
+        sorted([(version, registry.normalize_image(image), key)
+                for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE_031)) for key in registry.PRODUCER_KEYS]
+               + [(version, registry.normalize_image(image), 'runner_consumption')
+                  for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE_031))])
     assert all(row['data_origin'] == 'DECLARED' and row['producer_authenticated'] is False for row in derived)
     # The empty registry document is still valid and admits nothing.
     _empty_registry(tmp_path, monkeypatch)

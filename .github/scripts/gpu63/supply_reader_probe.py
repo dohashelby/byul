@@ -479,7 +479,8 @@ def _project(case, observed, readers=None):
         return {"fixture_sha256": fixture["sha256"], "format": fixture["format"], "reader": "none",
                 "outcome": "rejected", "fallback": False, "side_effects": effects}, "format_selection_refused"
     if (selected != [{"directory": str(Path(path).parent), "files": [path], "safetensors": preferred == "safetensors"}]
-            or not iterators or any(name not in readers[preferred] for name in iterators) or len(calls) != 1
+            or not iterators or len(set(iterators)) != len(iterators)
+            or any(name not in readers[preferred] for name in iterators) or len(calls) != 1
             or calls[0]["reader"] != preferred or calls[0]["path"] != path):
         raise ValueError("SUP12_READER_SELECTION_UNVERIFIED")
     if case == "pt" and calls[0]["weights_only"] is not True:

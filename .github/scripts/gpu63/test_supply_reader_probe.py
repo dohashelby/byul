@@ -439,3 +439,12 @@ def test_the_vllm_role_result_carries_no_gap_code(tmp_path, monkeypatch):
     result = probe._run("challenge", tmp_path / "work", Path("/models"))
     assert "gap_code" not in result["evidence"] and result["evidence"]["engine"] == "vllm"
     assert "source_pin_status" not in result["evidence"]
+
+
+def test_a_repeated_reader_name_is_refused_as_before(tmp_path):
+    # The vLLM projection accepted exactly one reader name; the profile-aware check keeps that exactness.
+    native = _native_result("safetensors", tmp_path)
+    native["iterators"] = [probe.READER_SYMBOLS["safetensors"]] * 2
+    for readers in (None, _sglang_profile()["readers"]):
+        with pytest.raises(ValueError, match="SUP12_READER_SELECTION_UNVERIFIED"):
+            probe._project("safetensors", native, readers)

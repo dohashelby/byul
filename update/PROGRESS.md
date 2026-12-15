@@ -1,3 +1,19 @@
+## 2026-12-15 — SGLang·vLLM 검출 공백 보완(사용자 지시 "둘 다 개선점을 찾아서 개선해")
+
+- 한 일:
+  - 직전 실측 세 개(SGLang 4차 campaign-f883c8f8af56, vLLM 18차 campaign-aee57ff2db03, 0.32→0.33 campaign-pair-032-033-u1)의 점검별 사유 태그를 비교했다. binary-v3에서 의미 있는 개선은 영향도 HIGH 위반 검출과 실행 실패 제거뿐이라 그 기준으로 골랐다.
+    - SGLang: vLLM에서 실제 위반 FAIL인 SUP-07(`tampered_cache_consumed`)·SUP-12(`unapproved_reader_used`)를 공급 창을 꺼서 검사하지 않았다.
+    - vLLM 0.32·0.33: REQ-11(HIGH)은 계약 기동 프로필·행이 없어, REQ-12(HIGH)는 /41·/42에 출력 전달 구성원이 없어 검사되지 않았다. 0.33 ABORTED 2건(LIF-07, REQ-17)이 남아 있었다.
+  - 사용자 결정 세 건(DECISIONS 2026-12-15)과 그 구현:
+    - vLLM 0.33 LIF-07: API 서버 기록(검증된 chat API 라우터 행)의 scheduler import는, 엔진 코어가 별도 기록에 있을 때 엔진 쪽 증거로 보지 않는다(`kubernetes_initialization.mp_executor_not_loaded`).
+    - vLLM REQ-11: 0.32 계약에 `k8s-reference-v1`을 더했다. 0.33은 스트리밍 생성기 분리와 판단용 bytes 부재로 열지 못했다(DECISIONS 결과 줄).
+    - SGLang SUP-07·SUP-12 공급 창: 하위 작업 진행 중.
+  - 결정 없이: REQ-12 0.32·0.33 /41·/42 출력 전달 구성원과 0.32·0.33 검토 기록, 0.33 REQ-17 `get_computed_blocks` 행(2026-12-08 결정, REQ-10 재등록과 함께).
+  - 소스 고정 목록은 셸(find·shasum·jq)로 다시 만들었다. main에서 같은 방법이 바이트 그대로 재현됨을 먼저 확인했다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR CI로 확인한다. REQ-17 행 때문에 REQ-10 등록 추적 시험은 GPU 재등록 전까지 실패가 예상된다.
+- 다음 단계: SGLang 공급 창 통합 → CI → AWS로 REQ-10 requalify(0.30·0.31) → 등록 행 → vLLM 0.32→0.33 쌍·SGLang 쌍 실측.
+- 막힌 것: AWS 로그인 만료(사용자 재로그인 필요). 0.33 REQ-11은 새 결정과 추가 bytes가 필요하다.
+
 ## 2026-12-14 — SGLang 0.5.22→0.5.23 쌍 AWS 실측 4회: NOT_RUN·ABORTED 0 달성
 
 - 한 일:

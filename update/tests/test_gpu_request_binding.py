@@ -140,18 +140,21 @@ def test_docker_io_spelling_is_the_same_manifest_and_keeps_the_callers_spelling(
     assert adapter.request_binding_contract("docker.io/" + bare, "0.30.0") is None
 
 
-def test_only_the_campaign_031_manifest_names_the_stock_kubernetes_reference_launch():
+def test_only_the_campaign_gpu_manifests_name_the_stock_kubernetes_reference_launch():
     from guard.adapters.vllm import KUBERNETES_REFERENCE_LAUNCH_PROFILE
     adapter = VllmAdapter()
-    gpu = adapter.request_binding_contract(REQUEST_BINDING_GPU_IMAGE, "0.31.0")
-    assert gpu["launch_profiles"] == ["gpu-bounded-v1", KUBERNETES_REFERENCE_LAUNCH_PROFILE] == ["gpu-bounded-v1", "k8s-reference-v1"]
-    assert gpu["launch_profile"] == "gpu-bounded-v1"
-    assert "launch_profiles" not in adapter.request_binding_contract(REQUEST_BINDING_GPU_032_IMAGE, "0.32.0")
+    # 0.31.0 and (2026-12-15 user decision) 0.32.0: the one-boot campaign's GPU manifests.
+    for image, version in ((REQUEST_BINDING_GPU_IMAGE, "0.31.0"), (REQUEST_BINDING_GPU_032_IMAGE, "0.32.0")):
+        gpu = adapter.request_binding_contract(image, version)
+        assert gpu["launch_profiles"] == ["gpu-bounded-v1", KUBERNETES_REFERENCE_LAUNCH_PROFILE] == [
+            "gpu-bounded-v1", "k8s-reference-v1"]
+        assert gpu["launch_profile"] == "gpu-bounded-v1"
     assert "launch_profiles" not in adapter.request_binding_contract(CHAT_REVIEWED_IMAGE, "0.31.0")
 
 
-def test_stock_kubernetes_target_in_docker_io_spelling_runs_the_full_case_set(tmp_path, monkeypatch):
-    gpu_contract(monkeypatch, spelling="docker.io/", launch_profile="k8s-reference-v1")
+@pytest.mark.parametrize("version", ["0.31.0", "0.32.0"])
+def test_stock_kubernetes_target_in_docker_io_spelling_runs_the_full_case_set(tmp_path, monkeypatch, version):
+    gpu_contract(monkeypatch, version, spelling="docker.io/", launch_profile="k8s-reference-v1")
     draft, world = kube.run(tmp_path)
     assert draft.observations["source_contract_verified"].value is True
     assert draft.observations["profile_supported"].value is True
@@ -159,7 +162,7 @@ def test_stock_kubernetes_target_in_docker_io_spelling_runs_the_full_case_set(tm
     assert draft.data_origin.value == "EXAMPLE"
 
 
-@pytest.mark.parametrize("version,profile", [("0.32.0", "k8s-reference-v1"), ("0.31.0", None),
+@pytest.mark.parametrize("version,profile", [("0.32.0", None), ("0.32.0", "k8s-reference-v2"), ("0.31.0", None),
                                              ("0.31.0", "k8s-reference-v2")])
 def test_unreviewed_launch_for_the_manifest_sends_nothing(tmp_path, monkeypatch, version, profile):
     gpu_contract(monkeypatch, version, spelling="docker.io/", launch_profile=profile)

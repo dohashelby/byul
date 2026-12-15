@@ -205,7 +205,8 @@ class _Reader:
         return {}
 
 
-def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True, mp_row=None, engine_core_mp_row=None):
+def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True, mp_row=None, engine_core_mp_row=None,
+         api_server_rows=(), engine_core_rows=False):
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
     transport = _Transport(shape=shape)
 
@@ -218,9 +219,13 @@ def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True, mp_row=None,
         if mp_row is not None:
             # 2026-12-09: the module row in the request-holding API server recording (15th run shape).
             packet["recordings"][0]["capture"]["records"].insert(2, mp_row)
+            packet["recordings"][0]["capture"]["records"][3:3] = list(api_server_rows)
         if engine_core_mp_row is not None:
             # 2026-12-09 (narrowed to the API server): the module row in an engine-core-shaped recording.
             packet["recordings"][1]["capture"]["records"][1:1] = [engine_core_mp_row, *_engine_core_rows()]
+        if engine_core_rows:
+            # 2026-12-15: the engine core in its own process holds the scheduler and the worker modules.
+            packet["recordings"][1]["capture"]["records"][1:1] = _engine_core_rows()
         return packet
 
     now = utcnow()
@@ -396,6 +401,85 @@ def test_engine_core_rows_in_another_recording_keep_the_api_server_exemption():
 
 def test_engine_core_import_with_installed_wrappers_stays_aborted(monkeypatch):
     draft, _, _, summary = _run(monkeypatch, engine_core_mp_row=_installed())
+    assert draft.status is ExecStatus.ABORTED
+    assert "INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE" in draft.abort_reason.split("; ")
+    assert summary["collection_limits"] == []
+
+
+# --- 2026-12-15 user decision (LIF-07 on 0.33) ------------------------------------------------------------
+# The 0.33 API server (2026-12-11 pair run campaign-pair-032-033-u1, pid 1) imports the scheduler and the
+# engine-core module besides the installed multiproc executor; its engine core (pid 102) holds the scheduler,
+# gpu_worker and the model runners and no multiproc-executor row. The row values are EXAMPLE values; only
+# their shape follows that recording.
+
+def _api_router(verified=True):
+    return {"event": "MODULE", "payload": {"module": "vllm.entrypoints.openai.chat_completion.api_router",
+                                           "verified": verified}}
+
+
+def _scheduler():
+    return {"event": "MODULE", "payload": {"module": "vllm.v1.core.sched.scheduler", "verified": True}}
+
+
+def _api_server_033(*api_rows, engine_core=True):
+    packet = _api_server_imports_mp()
+    packet["recordings"][0]["capture"]["records"][3:3] = list(api_rows)
+    if engine_core:
+        packet["recordings"][1]["capture"]["records"][1:1] = _engine_core_rows()
+    return packet
+
+
+def test_api_router_names_the_api_server_module():
+    assert init.API_SERVER_MODULES == {"vllm.entrypoints.openai.chat_completion.api_router"}
+    assert not init.API_SERVER_MODULES & init.ENGINE_CORE_OR_WORKER_MODULES
+    assert init.ENGINE_CORE_OR_WORKER_MODULES == init.ENGINE_CORE_MODULES | init.WORKER_MODULES
+
+
+def test_api_server_scheduler_import_with_a_separate_engine_core_means_no_executor():
+    assert init.mp_executor_not_loaded(_api_server_033(_api_router(), _scheduler()), PINNED_MP) is True
+    # The router row may come after the scheduler row in the recording.
+    assert init.mp_executor_not_loaded(_api_server_033(_scheduler(), _api_router()), PINNED_MP) is True
+
+
+@pytest.mark.parametrize("packet", [
+    # Not recognized as the API server: no router row, or an unverified one.
+    lambda: _api_server_033(_scheduler()),
+    lambda: _api_server_033(_api_router(verified=False), _scheduler()),
+    # No other recording holds the scheduler: the engine core may run inside the API server process.
+    lambda: _api_server_033(_api_router(), _scheduler(), engine_core=False),
+    # Worker and model-runner rows stay engine-side evidence in the API server too.
+    lambda: _api_server_033(_api_router(), _scheduler(),
+                            {"event": "MODULE", "payload": {"module": "vllm.v1.worker.gpu_worker", "verified": True}}),
+    lambda: _api_server_033(_api_router(),
+                            {"event": "MODULE", "payload": {"module": "vllm.v1.worker.gpu.model_runner", "verified": False}}),
+])
+def test_scheduler_import_outside_the_recognized_api_server_case_stays_loaded(packet):
+    assert init.mp_executor_not_loaded(packet(), PINNED_MP) is False
+
+
+def test_api_router_row_does_not_exempt_a_recording_that_constructs_the_executor():
+    packet = _api_server_033(_api_router(), _scheduler())
+    packet["recordings"][0]["capture"]["records"].append({"event": "INITIALIZATION", "payload": {}})
+    assert init.mp_executor_not_loaded(packet, PINNED_MP) is False
+    # The router row does not make an engine-core recording with its own multiproc row an API server
+    # unless it is verified; a verified one still needs the separate engine core above.
+    packet = _engine_core_imports_mp()
+    packet["recordings"][1]["capture"]["records"].insert(1, _api_router(verified=False))
+    assert init.mp_executor_not_loaded(packet, PINNED_MP) is False
+
+
+def test_033_api_server_shape_completes_as_the_recorded_limit(monkeypatch):
+    draft, observations, _, summary = _run(monkeypatch, mp_row=_installed(),
+                                           api_server_rows=(_api_router(), _scheduler()), engine_core_rows=True)
+    assert draft.status is ExecStatus.COMPLETED and draft.abort_reason is None
+    assert summary["diagnostic_codes"] == [] and summary["collection_limits"] == [init.MP_EXECUTOR_NOT_LOADED]
+    # The verdict input is unchanged: still no complete scope.
+    assert observations["activation_scope_complete"]["value"] is False
+    assert observations["activation_violations"]["value"] == []
+
+
+def test_033_api_server_shape_without_a_separate_engine_core_stays_aborted(monkeypatch):
+    draft, _, _, summary = _run(monkeypatch, mp_row=_installed(), api_server_rows=(_api_router(), _scheduler()))
     assert draft.status is ExecStatus.ABORTED
     assert "INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE" in draft.abort_reason.split("; ")
     assert summary["collection_limits"] == []

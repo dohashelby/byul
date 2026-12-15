@@ -610,7 +610,8 @@ RELEASE_STREAM = 'vllm-native-lifecycle-metadata/43'
 def _release_catalog(monkeypatch):
     import types
     catalog = types.ModuleType(sensor_chain.RELEASE_CATALOG)
-    members = {RELEASE_CAMPAIGN: ('initialization', 'profiler', 'termination'), RELEASE_STREAM: ('stream',)}
+    # As the real catalog: the campaign lists the REQ-12 output delivery member last (left out of the chain).
+    members = {RELEASE_CAMPAIGN: ('initialization', 'profiler', 'termination', 'output'), RELEASE_STREAM: ('stream',)}
     catalog.COMPOSITE_PROFILES = frozenset(members)
     catalog.composite_members = lambda profile: members[profile] if profile in members else ()
     monkeypatch.setitem(sys.modules, sensor_chain.RELEASE_CATALOG, catalog)
@@ -628,8 +629,14 @@ def _prepare_with(tmp_path, profile, name):
 
 
 def test_a_release_campaign_composite_composes_with_the_campaign_member_points(monkeypatch, tmp_path):
-    _release_catalog(monkeypatch)
+    from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
+    catalog = _release_catalog(monkeypatch)
+    assert 'output' in catalog.composite_members(RELEASE_CAMPAIGN)
+    # The output delivery member is left out exactly as /38 leaves it out.
     assert sensor_chain.lifecycle_members(RELEASE_CAMPAIGN) == sensor_chain.CAMPAIGN_MEMBERS
+    assert sensor_chain.lifecycle_members(campaign.CAMPAIGN_031_PROFILE) == sensor_chain.CAMPAIGN_MEMBERS
+    assert sensor_chain.CHAIN_SILENT_MEMBERS == {'output'}
+    assert not sensor_chain.CHAIN_SILENT_MEMBERS & set(sensor_chain.MEMBER_ADAPTERS)
     # Release rows change source pins only: /8, /14 and /15 points and the /23 modules are the /38 ones.
     assert sensor_chain.lifecycle_wrap_points(RELEASE_CAMPAIGN) == sensor_chain.lifecycle_wrap_points()
     assert sensor_chain.lifecycle_modules(RELEASE_CAMPAIGN) == sensor_chain.lifecycle_modules()
@@ -747,6 +754,12 @@ def test_a_release_composite_with_an_unknown_member_is_refused(monkeypatch):
     catalog.composite_members = lambda profile: ('stream', 'unknown')
     with pytest.raises(ValueError, match='^SENSOR_CHAIN_LIFECYCLE_MEMBERS_UNKNOWN$'):
         sensor_chain.lifecycle_members(RELEASE_STREAM)
+    # Leaving the output member out never hides a malformed list: alone it leaves no member, twice is a duplicate.
+    for listed in (('output',), ('initialization', 'profiler', 'termination', 'output', 'output'),
+                   ('output', 'unknown')):
+        catalog.composite_members = lambda profile, listed=listed: listed
+        with pytest.raises(ValueError, match='^SENSOR_CHAIN_LIFECYCLE_MEMBERS_UNKNOWN$'):
+            sensor_chain.lifecycle_members(RELEASE_CAMPAIGN)
     # A profile the catalog does not list still keeps the parts' own Finders.
     assert sensor_chain.lifecycle_members('vllm-native-lifecycle-metadata/8') is None
 

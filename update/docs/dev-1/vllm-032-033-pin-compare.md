@@ -170,6 +170,17 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 - `pop_blocks_for_free`: 앞쪽 null 블록을 뺀다. 전체 attention에서는 목록이 같다.
 - `_finish_request`: n>1 부모의 자식 집합을 정리한다.
 
+## REQ-12 출력 전달 구성원 (`/41`·`/42`, 2026-12-15)
+
+2026-12-11 쌍 실측에서 REQ-12가 `REQ12_OUTPUT_DELIVERY_ROWS_UNAVAILABLE`(조건 미충족 PASS)이었다. 원인은 `/41`·`/42`에 `/37`·`/38`이 가진 출력 전달 구성원(`vllm_output_delivery_sensor.py`)이 없던 것이다. 같은 파일 bytes(`OUTPUT_DELIVERY_SHA256`)를 `/38`처럼 마지막 구성원으로 넣었다. 판본 행은 없다(`SOURCE_ADDITIONS` 비어 있음). `output_processor`는 `/39`·`/40` 판본 행이 이미 고정한다. 센서 체인 표에서는 `/38`과 같이 빠진다(`sensor_chain.CHAIN_SILENT_MEMBERS`). 기록 파서는 `/41`·`/42`의 OUTPUT_DELIVERY 행을 받는다(`lifecycle_capture.delivery_profile`).
+
+함수 검토(`assets/vllm_output_delivery_review.json` `versions.0.32.0`·`0.33.0`)는 쌍 실측 이미지의 설치 bytes(`image-sources.json`, 판본 행 SHA와 같음)를 0.31.0과 함수 단위로 대조했다. 고정 자료는 `tests/fixtures/vllm-output-delivery/vllm-0.32.0`·`vllm-0.33.0`에 있다.
+- 감싸는 다섯 함수 가운데 바뀐 것은 `RequestState.make_request_output`뿐이다. 0.32.0은 `error` 인자를 pooling 분기에만 넘기고, 0.33.0은 pooling 분기를 stream interval 앞으로 옮겼다. 구성원은 인자를 읽지 않고 self와 반환값만 읽는다. 반환값은 여전히 새 출력 객체이거나 None이다.
+- `add_request`·`put`·`get`·`get_nowait`(그리고 `abort_requests`)는 0.31.0과 bytes가 같다.
+- `RequestState.__init__`(weight version 목록만 추가)·`process_outputs`·`vllm.outputs`도 바뀌었다. 하지만 구성원이 읽는 것(`request_states`·`request_id`·`queue`·출력 객체·`collector.output`)은 그대로다. 0.33.0은 도착 시 거부된 요청에 예외를 put하고 출력을 만들지 않는다.
+- 0.33.0의 `StreamingInputOutputCollector`는 streaming input 요청(`AsyncLLM._add_streaming_input_request`)에만 쓰인다. REQ-12가 보내는 `/v1/completions`는 일반 `RequestOutputCollector`를 받는다. 이 하위 클래스의 backlog로 넘어간 출력은 put 행이 없어 `REQ12_LATE_A_OUTPUT_HANDOFF_UNOBSERVED`로 닫힌다(fail closed).
+- 관측 의미는 바뀌지 않았다. GPU 실측 확인은 아직 없다.
+
 ## HTTP·로그 판본 데이터
 
 - **외부 관측 실행기 10개**: 경계 egress, 전달 신원, 로그 무결성·분석, 기록 접근, 필수 이벤트, 응답 내용, 경로 기록, 저장 응답, template, Unix IPC. 엔진 안 고정값 없이 Pod·Kubernetes API·로그만 쓰므로, 0.7.0·0.30.0처럼 지원표 `vllm-external-observation/1`에 0.32.0·0.33.0을 넣었다.
@@ -230,7 +241,7 @@ LIF-14는 "성능 진단 종료 응답과 실제 수집·자원 사용의 종료
 
 - 0.31.0은 `/8` 위에 `/12` stream 관측기를 얹고, 0.30.0은 `/25` 판본 행 위에 `/29`를 쓴다. 0.32.0·0.33.0은 같은 `/12` 관측기 파일(bytes 그대로)을 `/39`·`/40` 판본 행 위에 얹는다: `vllm-native-lifecycle-metadata/43`(0.32.0)·`/44`(0.33.0).
 - 판본 카탈로그(`vllm_lifecycle_release_rows.json`) 행마다 `stream_rows`(uvicorn `h11_impl`·`httptools_impl`·`flow_control`)와 `stream`(profile·schema)을 둔다. 세 SHA는 이미지 추출 원본(uvicorn 0.54.0, 커밋 `3eb9a9ab`)과 `tests/fixtures/uvicorn-054`, `/12` 고정값이 모두 같다.
-- 합성 템플릿(`vllm_campaign_release_rows_sensor.py`)을 SPEC `members` 목록으로 일반화했다. 일괄 합성 `/41`·`/42`는 initialization·profiler·termination, stream 변형은 stream 하나다. 구성원 파일은 고정 SHA로 읽고 판본 행으로 설정한다. stream 변형은 `/12`처럼 동기식 기록기(`open_sink`)를 쓰지 않는다.
+- 합성 템플릿(`vllm_campaign_release_rows_sensor.py`)을 SPEC `members` 목록으로 일반화했다. 일괄 합성 `/41`·`/42`는 initialization·profiler·termination과 REQ-12 출력 전달 구성원(위 절), stream 변형은 stream 하나다. 구성원 파일은 고정 SHA로 읽고 판본 행으로 설정한다. stream 변형은 `/12`처럼 동기식 기록기(`open_sink`)를 쓰지 않는다.
 - 요청 식별은 `/12`와 같다(`x-request-id` 원문 SHA-256, LIF-04 요청 ID 형식만). `/29`의 HMAC 결합은 0.30.0 기준 판본 비교용이라 쓰지 않는다.
 - 일괄 합성에는 0.30·0.31과 같이 stream을 넣지 않는다. 한 번 기동 일괄에서 LIF-03·04는 정상 경로(normal-only)로 실행한다.
 - Kubernetes 기록 읽기는 stream 변형에 `/12`와 같은 확장 읽기·크기 한도를 쓴다. 이 작업 중 `/41`·`/42`가 `/37`·`/38`과 달리 확장 읽기·termination 한도 목록에 빠져 있던 것을 함께 고쳤다.

@@ -76,7 +76,8 @@ Composed lifecycle profiles (`lifecycle_members`): the /37·/38 campaign composi
 and, when the source tree carries `guard.adapters.vllm_lifecycle_release_catalog`,
 its release composites (campaign /41·/42: initialization, profiler and termination
 over the /8 release rows; stream /43·/44: /12 over the /8 release rows). The
-points and claimed modules of each profile come from its members' own tables.
+points and claimed modules of each profile come from its members' own tables; the
+REQ-12 output delivery member of the campaign composites claims none (left out).
 Without that catalog only /37·/38 compose; any other profile keeps the Finders.
 
 The native-input part (its own Finder, installed last at the head of `sys.meta_path`) wraps only a
@@ -530,6 +531,10 @@ CAMPAIGN_030_MEMBERS = ('initialization', 'profiler')
 # Adapter module of each lifecycle member file (installed unchanged; its point tables are read here).
 MEMBER_ADAPTERS = {'initialization': 'vllm_initialization_sensor', 'profiler': 'vllm_profiler_sensor',
                    'termination': 'vllm_termination_sensor', 'stream': 'vllm_stream_buffer_sensor'}
+# Members left out of the chain tables, as /37·/38 leave them out (`CAMPAIGN_MEMBERS`): the REQ-12 output
+# delivery member (`vllm_output_delivery_sensor`) wraps only vllm.v1.engine.output_processor points, a module
+# no callback claims, and adds no source pin, so it changes no claimed module and no import ownership.
+CHAIN_SILENT_MEMBERS = frozenset({'output'})
 # Release composites after 0.31.0 (campaign /41·/42, stream /43·/44): optional until that catalog ships.
 RELEASE_CATALOG = 'guard.adapters.vllm_lifecycle_release_catalog'
 
@@ -557,7 +562,8 @@ def lifecycle_members(profile=None):
     `termination.configure(base)` (`vllm_campaign_lifecycle_sensor._private_base`), so the termination
     member claims no module and observes no point there. A release composite carries its catalog
     members (campaign: the same three with the release rows; stream: /12 alone); release rows change
-    source pins only, never points.
+    source pins only, never points. The REQ-12 output delivery member of /37·/38 and of the release
+    campaigns is left out (`CHAIN_SILENT_MEMBERS`).
     """
     from guard.adapters import vllm_campaign_lifecycle_sensor as campaign
     if profile is None:
@@ -571,8 +577,10 @@ def lifecycle_members(profile=None):
     catalog = release_catalog()
     if catalog is None or profile not in catalog.COMPOSITE_PROFILES:
         return None
-    members = tuple(catalog.composite_members(profile))
-    if not members or len(set(members)) != len(members) or set(members) - set(MEMBER_ADAPTERS):
+    listed = tuple(catalog.composite_members(profile))
+    members = tuple(member for member in listed if member not in CHAIN_SILENT_MEMBERS)
+    if (not members or len(set(listed)) != len(listed)
+            or set(members) - set(MEMBER_ADAPTERS)):
         raise ValueError('SENSOR_CHAIN_LIFECYCLE_MEMBERS_UNKNOWN')
     return members
 

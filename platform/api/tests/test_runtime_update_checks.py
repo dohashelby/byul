@@ -287,3 +287,27 @@ def test_binding_identity_ignores_approval_poll_time():
     def snapshot(t):
         return {"target": {}, "status": {"policy": {"approval": {"state": "verified", "checked_at": t}}}}
     assert product.identity(snapshot(1)) == product.identity(snapshot(2))
+
+
+@pytest.mark.parametrize("case, reason", [
+    ("empty", "CURRENT_REPORT_NOT_FOUND"),
+    ("null", "CURRENT_VERIFICATION_MISSING"),
+    ("duplicate", "CURRENT_REPORT_AMBIGUOUS"),
+    ("optional", "CURRENT_REPORT_UNVERIFIED_ALLOWED"),
+])
+def test_detail_rechecks_the_same_binding_as_check_list(api, case, reason):
+    client, entry, _, raw, _ = api
+    link, params = url(entry)
+    if case in {"empty", "duplicate"}:
+        entries = [] if case == "empty" else [entry, entry]
+        client.app.state.byul.update.snapshot = lambda: (entries, {})
+    else:
+        raw["policy_bundle"]["update_verification"] = (
+            None if case == "null" else dict(state="unverified_allowed", report_ref=entry.candidate["report_ref"])
+        )
+    detail = client.get(link, params=params)
+    assert detail.status_code == 409
+    assert reason in detail.text
+    listed = row(client.get("/api/runtime/checks").json())
+    assert listed["reason_codes"] == [reason]
+    assert not any(listed["links"].values())

@@ -297,16 +297,14 @@ def check_update_evidence(
     wanted = dict(kind="RPT", id=report_id, revision=revision, sha256=sha256)
     try:
         entries, _ = state.update.snapshot()
-        found = [e for e in entries if e.candidate.get("report_ref") == wanted]
-        update_checks.need(len(found) == 1, "REPORT_MISSING_OR_AMBIGUOUS")
         current = update_checks.current(state)
-        expected = current["status"].get("policy_bundle", {}).get("update_verification", {}).get("report_ref")
-        update_checks.need(expected == wanted, "CURRENT_REPORT_REF_MISMATCH")
+        selected = update_checks.approved_report(entries, current)
+        update_checks.need(selected.candidate["report_ref"] == wanted, "CURRENT_REPORT_REF_MISMATCH")
         cache = {}
-        resolved = update_checks.resolve(state, found[0], check, current, historical=True, cache=cache)
+        resolved = update_checks.resolve(state, selected, check, current, historical=True, cache=cache)
         binding_state, reason_codes = "bound", []
         try:
-            update_checks.resolve(state, found[0], check, current, cache=cache)
+            update_checks.resolve(state, selected, check, current, cache=cache)
         except update_checks.Unbound as error:
             binding_state, reason_codes = "blocked", [str(error)]
         update_checks.need(update_checks.identity(update_checks.current(state)) == update_checks.identity(current), "CURRENT_BINDING_CHANGED_DURING_READ")

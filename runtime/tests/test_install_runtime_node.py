@@ -349,6 +349,12 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.assertIn("수동 설치", output)
         install.assert_not_called()
 
+    def test_preflight_rejects_symlink_parent_of_state(self):
+        alias = self.root / "state-parent"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(installer.InstallError, "심볼릭 링크"):
+            installer.plain_path(alias / "serving-runtime")
+
     def test_complete_dry_run_preflight_has_no_commands_or_writes(self):
         # Exercise the real preflight while supplying a hypothetical prepared host.
         account = SimpleNamespace(pw_uid=999, pw_gid=999)
@@ -358,6 +364,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             patch.object(installer.pwd, "getpwnam", return_value=account),
             patch.object(installer.grp, "getgrgid", return_value=SimpleNamespace(gr_name="runtime-agent")),
             patch.object(installer, "secure_target"),
+            # Use a real directory on the prepared test host. macOS /var is a symlink.
+            patch.object(installer, "STATE", self.root / "state"),
             patch.object(installer, "BASELINE", self.root / "missing-baseline"),
             patch.object(installer, "bpf_plan", return_value=None),
             patch.object(installer.subprocess, "run") as external,
@@ -382,6 +390,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             patch.object(installer.pwd, "getpwnam", return_value=account),
             patch.object(installer.grp, "getgrgid", return_value=SimpleNamespace(gr_name="runtime-agent")),
             patch.object(installer, "secure_target"),
+            # Use a real directory on the prepared test host. macOS /var is a symlink.
+            patch.object(installer, "STATE", self.root / "state"),
             patch.object(installer, "bpf_plan", return_value=None),
             patch.object(Path, "exists", new=denied_baseline),
             patch.object(installer, "install") as install,

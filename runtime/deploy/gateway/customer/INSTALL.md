@@ -95,7 +95,12 @@ sudo ctr --namespace k8s.io images ls
 
 고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. 아래 블록을 실행하기 전에 플랫폼 승인 기록의 값을 `POLICY_SHA256` 환경변수로 내보낸다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 배포 묶음에서 `customer-bundle-template/server-values.example.json`의 제공 여부를 확인한다. 예시가 없으면 플랫폼 담당자에게 승인된 입력값을 요청한다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
 
+플랫폼에서 `BYUL_DEPLOYMENT_REQUIRED_CHECKS`를 지정했다면 정책 승인자가 동일 정책·환경의 공식 audit 보고서를 선택해 묶음을 발급한다. 운영자는 현재 적용된 ID와 새로 승인받은 ID를 구분해 서버 적용을 요청한다. 이 경우 아래 로컬 발급 명령을 건너뛰고 승인된 묶음의 ID와 파일 해시를 발급 기록에 대조한다. 보고서가 누락되거나 실행 세대가 바뀌면 새로 검증한다.
+
+아래는 별도 필수 보고서를 지정하지 않은 설치에서 사용하는 로컬 발급 절차다. `BUNDLE_ID`를 승인한 값으로 바꾸고 같은 셸에서 다음 절을 진행한다. 발급이 실패하면 배포를 중지한다.
+
 ```sh
+export BUNDLE_ID=customer-approved-revision
 (
 set -eu
 export POLICY_FILE=/secure/approved-policy.json
@@ -116,7 +121,6 @@ fi
 
 export SERVER_VALUES_FILE=/secure/approved-server-values.json
 export INTENT_FILE=/secure/approved-intent.json
-export BUNDLE_ID=customer-approved-revision
 python3 - "$SERVER_VALUES_FILE" <<'PY'
 import json,sys
 assert 'gateway_cache_isolation' not in json.load(open(sys.argv[1])), 'customer bundle must use the product default'
@@ -133,18 +137,6 @@ import json,sys
 assert json.load(open(sys.argv[1]))['cache_isolation']=='per_principal'
 PY
 )
-```
-
-로컬 예제의 정규화 JSON 해시를 확인하려면 다음 명령을 별도로 실행한다. 출력은 예제 파일의 대조에 사용한다.
-
-```sh
-python3 - ./example-policy.json <<'PYCODE'
-import hashlib, json, sys
-from pathlib import Path
-example = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
-canonical = json.dumps(example, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
-print(hashlib.sha256(canonical).hexdigest())
-PYCODE
 ```
 
 ## 4. 노드 저장소와 인증 입력
@@ -701,13 +693,19 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/s
 
 Gateway의 운영 조회 주소에 연결할 관리 호스트에서 API와 정적 웹을 제공합니다. 승인 기록에서 같은 판본에 대응하는 전체 Git 리비전과 Runtime wheel SHA-256을 각각 `APPROVED_PLATFORM_RELEASE_REVISION`과 `APPROVED_PLATFORM_RUNTIME_WHEEL_SHA256` 환경변수로 내보냅니다. 계정 파일은 운영 계정만 읽을 수 있게 합니다.
 
+관리 호스트에서 승인된 Gateway 조회 주소와 대상 참조를 각각 `APPROVED_RUNTIME_QUERY_URL`, `APPROVED_TARGET_REF`로 지정한다. 계정 세션은 HTTPS로 접속한다. 설치 후 최초 접속 전에는 관리망 외부에 열지 않는다.
+
+UPDATE를 실행하려면 별도로 설치한 UPDATE 루트, Guard Python, 실행 설정을 각각 `BYUL_UPDATE_DIR`, `BYUL_UPDATE_PYTHON`, `BYUL_UPDATE_CONFIG`로 지정한다. 서버의 신규 실행 기록은 `PLATFORM_DATA_DIR/update-runs`에 보관한다. 외부 기록 조회에는 `UPDATE_REPORTS_DIR` 아래에 RPT 파일과 같은 실행에서 보존한 `objects/store.sqlite` 및 `objects/artifacts/`를 함께 둔다. 외부 기록만으로는 배포 승인에 필요한 플랫폼 실행 기록을 대신할 수 없다.
+
 ```sh
 umask 077
 export PLATFORM_DATA_DIR=/secure/byul-platform
 export BYUL_COOKIE_SECURE=1
-export RUNTIME_BASE_URL="$APPROVED_RUNTIME_QUERY_URL"
-export BYUL_RUNTIME_TARGET_REF="$APPROVED_TARGET_REF"
-export RUNTIME_VIEWER_TOKEN="$(cat "$VIEWER_TOKEN_FILE")"
+export RUNTIME_BASE_URL="${APPROVED_RUNTIME_QUERY_URL:?승인된 조회 주소 필요}"
+export BYUL_RUNTIME_TARGET_REF="${APPROVED_TARGET_REF:?승인 대상 참조 필요}"
+RUNTIME_VIEWER_TOKEN="$(cat "$VIEWER_TOKEN_FILE")" || exit 1
+test -n "$RUNTIME_VIEWER_TOKEN" || exit 1
+export RUNTIME_VIEWER_TOKEN
 unset BYUL_LOGIN_DISABLED PYTHONPATH PYTHONHOME
 export PYTHONSAFEPATH=1
 export BYUL_BUNDLE_RUNTIME_DIR="$RELEASE/runtime"
@@ -732,13 +730,37 @@ uv pip install --python "$BYUL_BUNDLE_RUNTIME_PYTHON" --no-deps --reinstall "$BY
 
 점검 출력의 승인 리비전과 wheel SHA-256을 승인 기록에 대조합니다. Python 실행 파일과 실제 모듈은 플랫폼 가상환경의 경로여야 하며, 모듈 파일은 승인 wheel과 일치해야 합니다. 점검이 실패하면 플랫폼 시작을 중단합니다.
 
-### 최초 설치에서만 계정 생성
+### 원증거 조회를 허용하는 환경
 
-필요한 계정이 아직 없고 비밀번호 출력 파일이 없는 것을 확인한 뒤 실행합니다.
+Gateway 인증 파일에 전용 주체와 역할 `evidence_exporter`를 추가하고 `route_roles`의 `GET /api/requests/*/evidence`를 이 역할에만 허용한다. 조회 계정과 다른 토큰을 권한 0600 파일에 저장한다. 플랫폼 시작 셸에서 아래 설정을 적용한다. 조회 토큰만 설정하면 반출 계정도 원증거 요청에서 403을 받는다.
 
 ```sh
+RUNTIME_EVIDENCE_EXPORT_TOKEN="$(cat "${EVIDENCE_TOKEN_FILE:?반출 전용 토큰 파일 필요}")" || exit 1
+test -n "$RUNTIME_EVIDENCE_EXPORT_TOKEN" && test "$RUNTIME_EVIDENCE_EXPORT_TOKEN" != "$RUNTIME_VIEWER_TOKEN" || exit 1
+export RUNTIME_EVIDENCE_EXPORT_TOKEN BYUL_PROTECT_EVIDENCE_EXPORT=1
+```
+
+### 최초 설치에서만 계정 생성
+
+신규 설치에서는 조회자와 승인자의 고유 ID를 `VIEWER_ID`와 `APPROVER_ID`로 지정한다. 원증거 반출을 허용하는 경우에만 `EXPORTER_ID`도 별도로 지정한다. 최초 관리자 임시 비밀번호를 재발급하고 로그인 후 즉시 바꾼다. 비밀번호 파일은 담당자에게 안전하게 전달한 후 운영 보존 정책에 따라 처리한다.
+
+```sh
+(
+set -eu
+umask 077
+accounts_file="${BYUL_ACCOUNTS_FILE:-$PLATFORM_DATA_DIR/accounts/accounts.json}"
+if [ -e "$accounts_file" ] || [ -L "$accounts_file" ]; then
+  printf '%s\n' '기존 계정 파일 발견. 최초 설치 절차 중단' >&2
+  exit 1
+fi
+: "${VIEWER_ID:?조회자 ID 필요}" "${APPROVER_ID:?승인자 ID 필요}"
+"$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli reset-password --id admin --password-file "$PLATFORM_DATA_DIR/admin.pw"
 "$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli create --id "$VIEWER_ID" --role viewer --password-file "$PLATFORM_DATA_DIR/viewer.pw"
 "$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli create --id "$APPROVER_ID" --role approver --password-file "$PLATFORM_DATA_DIR/approver.pw"
+if [ -n "${EXPORTER_ID:-}" ]; then
+  "$BYUL_BUNDLE_RUNTIME_PYTHON" -m byul_platform.accounts_cli create --id "$EXPORTER_ID" --role evidence_exporter --password-file "$PLATFORM_DATA_DIR/exporter.pw"
+fi
+)
 ```
 
 ### 재설치에서 기존 계정 유지

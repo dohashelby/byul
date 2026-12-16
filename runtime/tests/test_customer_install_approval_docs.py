@@ -51,6 +51,9 @@ def test_customer_issuance_requires_the_independent_digest_before_build(tmp_path
         "RELEASE": str(tmp_path / "release"),
     }
     env.pop("POLICY_SHA256", None)
+    env.pop("BUNDLE_ID", None)
+    if approval == "matching":
+        block += '\ntest -d "$ISSUED/${BUNDLE_ID:?bundle ID lost after issuance}"\n'
     if approval != "missing":
         env["POLICY_SHA256"] = approved if approval == "matching" else "a" * 64
 

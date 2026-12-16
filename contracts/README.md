@@ -125,13 +125,13 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 - runtime 내부 형식(`runtime-mvp/1.1`, intent 1.1, exec 예외)은 바꾸지 않고, platform이 변환해 bundle에 넣는다.
 - `runtime.enforcement.intent`와 `exec_exceptions`의 내부 검증은 runtime에 맡긴다. 여기서는 원문 객체로만 받는다.
 - `revalidation-request.evaluation_refs`는 runtime이 모르면 빈 배열이다. 시험 선정은 update가 한다.
-- 사건의 `related_checks`는 매핑 규칙이 정해질 때까지 빈 배열이다.
+- 생산자가 직접 선언한 점검은 `related_checks`에 담는다. 플랫폼은 사건 출처·규칙과 전달 결과에 따라 관련 점검을 별도로 추론한다. 사건 수와 점검 판정은 구분한다.
 - 재검증은 자동으로 시험을 돌리지 않는다. 사람이 platform에서 보고 시작한다.
 
 ## 열린 질문
 
 1. **정책 승인 주체:** 플랫폼에서 승인하면 `approval.approved_by`에 세션 계정 ID를 넣고 플랫폼 감사 기록에 그 세션의 역할과 승인 판본을 남긴다. 외부에서 만든 정책 문서를 읽는 계약은 기존 형식을 유지한다.
-2. **사건 → 점검 매핑:** Tetragon 규칙 `SP3-EXEC`를 어느 `check_id`와 잇는지. 매핑표를 누가 관리할지.
+2. **사건 → 점검 매핑:** 선정 목록과 규칙은 [연결표](../platform/api/src/byul_platform/sources/checklist_data.py), 출처·근거 조건은 [연결 로직](../platform/api/src/byul_platform/sources/checklist_links.py)에서 확인한다. 새 규칙은 생산자와 관측 근거를 확인한 뒤 추가한다.
 3. **운영 사건 보존 기간과 저장소:** 사건 규모에 따라 Postgres로 충분한지, OpenSearch가 필요한지.
 4. **환경 `facts`와 runtime 관측의 충돌:** runtime이 관측한 값(예: prefix cache 사용)이 platform 신고와 다를 때 environment를 어떻게 갱신할지. 지금은 runtime이 environment를 고치지 않는다.
 5. **verification-result 생산 위치:** 지금은 platform이 RPT를 읽어 변환한다([보고서 변환 코드](../platform/api/src/byul_platform/sources/update.py)). update가 직접 내보낼지는 미정.

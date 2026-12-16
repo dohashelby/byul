@@ -56,8 +56,21 @@ def current(state):
 
 def identity(snapshot):
     status, target = snapshot["status"], snapshot["target"]
-    return {"run": status.get("run_id"), "session": status.get("observation_session_id"),
-            "bundle": status.get("policy_bundle"), "instance": target.get("instance", {}).get("current")}
+    policy = status.get("policy") or {}
+    approval = policy.get("approval")
+    if isinstance(approval, dict):
+        approval = {key: value for key, value in approval.items() if key != "checked_at"}
+    instance = target.get("instance") or {}
+    registration = target.get("registration") or {}
+    return {
+        "run": status.get("run_id"), "session": status.get("observation_session_id"),
+        "bundle": status.get("policy_bundle"), "valid": policy.get("valid"),
+        "approval": approval, "hold": target.get("gateway_hold"),
+        "instance": instance.get("current"), "instance_state": instance.get("state"),
+        "scope_started_at": instance.get("scope_started_at"),
+        "verification": (target.get("verification") or {}).get("state"),
+        "registration": {key: registration.get(key) for key in ("state", "target_ref", "engine", "model")},
+    }
 
 
 def source_inputs(state, entry, env_ref, pol_ref, cache):

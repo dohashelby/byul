@@ -260,3 +260,30 @@ def test_current_report_diagnostics(api, case, reason):
     assert linked["state"] == "blocked"
     assert linked["reason_codes"] == [reason]
     assert not any(linked["links"].values())
+
+
+@pytest.mark.parametrize("field", ["approval", "hold", "instance", "registration", "verification", "scope"])
+def test_binding_identity_tracks_authorization_and_target_changes(field):
+    from copy import deepcopy
+
+    snapshot = {
+        "status": {"policy": {"valid": True, "approval": {"state": "verified"}}},
+        "target": {"instance": {"state": "ok"}, "registration": {"state": "ok"},
+                   "verification": {"state": "ok"}},
+    }
+    changed = deepcopy(snapshot)
+    if field == "approval":
+        changed["status"]["policy"]["approval"]["state"] = "revoked"
+    elif field == "scope":
+        changed["target"]["instance"]["scope_started_at"] = "2026-12-16T00:00:00Z"
+    elif field == "hold":
+        changed["target"]["gateway_hold"] = "pending"
+    else:
+        changed["target"][field] = None
+    assert product.identity(snapshot) != product.identity(changed)
+
+
+def test_binding_identity_ignores_approval_poll_time():
+    def snapshot(t):
+        return {"target": {}, "status": {"policy": {"approval": {"state": "verified", "checked_at": t}}}}
+    assert product.identity(snapshot(1)) == product.identity(snapshot(2))

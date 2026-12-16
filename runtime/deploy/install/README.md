@@ -6,7 +6,7 @@ AWS 5–8회차의 계정·권한·baseline·systemd 수동 절차를 묶은 **�
 
 1. Python 3.12 이상과 venv 모듈, sudo(인자 정규식 지원 1.9.10 이상), systemd/systemd-analyze, visudo, kubectl, 계정 관리 도구를 준비한다. `crictl`이 없으면 설치기는 중단한다. 운영자가 버전·체크섬을 확인해 별도 설치하고 `/etc/crictl.yaml`의 CRI endpoint를 검수한다. 설치기는 자동 다운로드하지 않는다.
 2. 저장소 밖에 `install.env.example`을 복사해 **0600**으로 만든다. 설정은 literal `KEY=value`이며 따옴표·변수 치환·`export`·인라인 주석을 지원하지 않는다. 토큰과 viewer 입력도 0600, kubeconfig·공개 CA 입력은 소유자 외 쓰기가 없는 일반 파일이어야 한다. 모든 입력은 절대 경로이며 링크를 거부한다. `KUBECONFIG_FILE`은 필수다. kubeconfig는 인증서를 내장하거나 `/etc/serving-runtime` 안의 파일을 참조해야 한다. 홈 경로·외부 credential 실행 플러그인은 별도 검수한다.
-3. `OBSERVATION_USER`는 기존 별도 수집기 계정(현재 서버 `ubuntu`)이다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. Gateway UID·`--trusted-owner-uid`는 배포 정의의 **10000**을 유지한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
+3. 모든 역할에서 `OBSERVATION_USER`에 관측 폴더를 소유할 기존 비root 수집기 계정 이름을 직접 적는다. 기존 설치를 갱신할 때도 현재 폴더 소유자와 수집기 실행 계정을 확인해 입력한다. 누락하거나 비워 두면 설정 검사에서 중단한다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. Gateway UID·`--trusted-owner-uid`는 배포 정의의 **10000**을 유지한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
 
 입력 파일의 소유자는 root 또는 설치 수행자여야 한다. `sudo` 실행 시 원래 호출자의 `SUDO_UID`도 허용하므로 같은 0600 입력으로 점검과 실제 설치를 실행할 수 있다.
 
@@ -49,7 +49,7 @@ Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split
 | `control` | tetragon-status, monitor-window, agent | 기록(DATA), bundles, verification, 관측 폴더 전부(`gpu-status` 포함: 엔진 노드 GPU 상태를 받아 쓰는 자리) | gpu-status 서비스 |
 | `engine` | gpu-status | 관측 폴더와 `gpu-status`만 | sudoers·agent·kubeconfig·플랫폼 입력, baseline, BPF LSM 설정, 기록·bundles·verification 폴더 |
 
-`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다(`OBSERVE_GID` 등 기본값만 있어도 된다). `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
+`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다. 관측 폴더 소유자인 `OBSERVATION_USER`는 필수이며 `OBSERVE_GID`는 기본값을 쓸 수 있다. `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
 
 ```bash
 sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --role control --dry-run --capture-baseline
@@ -60,7 +60,7 @@ sudo bash deploy/install/install-runtime-node.sh --config /secure/engine.env --r
 
 공유 폴더 단계 `6–7/9`의 `VERIFICATION_PERMISSIONS`는 `/srv/serving/verification`을 root 소유·OBSERVE_GID·2750으로, `approved`를 root 소유·GATEWAY_DATA_GID·2750으로, `candidates`를 OBSERVATION_USER 소유·OBSERVE_GID·2750으로 멱등 준비한다. 계정 단계는 OBSERVATION_USER의 관측 그룹 가입도 확인·보완한다. 기존 사용자 서비스는 재시작 후 그룹을 확인한다. 승인 파일은 자동 생성/교체하지 않는다. [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)의 도구가 후보/승인 문서·검토 기록을 명시 0640으로 원자 저장한다. Gateway에는 approved만 읽기 전용으로 붙인다. 모델 파일의 Gateway UID 읽기 권한과 엔진/Gateway의 snapshot 일치는 운영자가 확인한다. 모델/구성 기준선은 설치기의 Tetragon baseline과 별개다. 새 Gateway의 폐기 목록 인자를 적용하기 전에 빈 목록 여부까지 사람이 검토·게시해야 하며, 파일 없음/읽기 오류는 기존 규칙대로 추론을 비활성화한다.
 
-`byul-observation-feed`·`byul-tetragon-identities`는 현재 서버처럼 **ubuntu 사용자 서비스**로 유지한다. 설치기는 이 둘을 중지·설치·시작하지 않는다. [GPU LAB README](../../lab/gpu-lab/README.md)의 식별 수집 절차에 따라 설치기의 root 소유 코드·context·namespace·GID를 맞추고 사용자 manager의 그룹과 필요 시 linger를 검수한다. `/srv/serving/observation`의 소유자는 `OBSERVATION_USER`, GID는 10010, mode는 2750이며 새 식별 자료는 명시 0640이다. 실제 사용자 서비스 재시작 뒤 폴더 setgid와 파일 GID·0640, Gateway 읽기를 확인한다. 같은 경로에 수집기를 중복 실행하지 않는다.
+`byul-observation-feed`·`byul-tetragon-identities`는 `OBSERVATION_USER` 계정의 사용자 서비스로 유지한다. 설치기는 이 둘을 중지·설치·시작하지 않는다. [GPU LAB README](../../lab/gpu-lab/README.md)의 식별 수집 절차에 따라 설치기의 root 소유 코드·context·namespace·GID를 맞추고 사용자 manager의 그룹과 필요 시 linger를 검수한다. `/srv/serving/observation`의 소유자는 `OBSERVATION_USER`, GID는 10010, mode는 2750이며 새 식별 자료는 명시 0640이다. 실제 사용자 서비스 재시작 뒤 폴더 setgid와 파일 GID·0640, Gateway 읽기를 확인한다. 같은 경로에 수집기를 중복 실행하지 않는다.
 
 설치기는 관측 폴더 하위 `tetragon-status`를 runtime-agent 소유·관측 GID·2750으로, `lab-reports`를 OBSERVATION_USER 소유·관측 GID·2750으로 준비한다. 상위 2750에는 runtime-agent의 쓰기 권한이 없으므로 상태 전용 하위 폴더를 사용한다. 상태 서비스의 `--public-output`과 `ReadWritePaths`는 그 하위 폴더로 제한한다. 원본 `/var/lib/serving-runtime/tetragon-state.json`과 baseline/evidence 권한·위치는 유지한다. 공개 사본만 명시 0640으로 원자 교체하며 부모 setgid와 그룹을 보존한다. 최초 baseline 캡처에도 공개 사본 옵션을 쓴다.
 

@@ -60,13 +60,13 @@ DEFAULTS = {
     "GATEWAY_UID": "10000",
     "GATEWAY_DATA_GID": "10000",
     "OBSERVE_GID": "10010",
-    "OBSERVATION_USER": "ubuntu",
     "CACHE_SETTINGS_FILE": "",
     "CACHE_SETTINGS_SHA256": "",
     "CACHE_KUBECONFIG_FILE": "",
     "CACHE_KUBECTL": "/usr/local/bin/kubectl",
 }
 REQUIRED = {
+    "OBSERVATION_USER",
     "CONTEXT",
     "NAMESPACE",
     "SERVER_ID",
@@ -171,7 +171,8 @@ def load_config(path, role="all"):
         seen.add(key)
     # An engine node runs no agent and never reads Kubernetes or the platform, so it
     # needs none of the platform inputs; everything it does use is still validated.
-    required = set() if role == "engine" else REQUIRED
+    required = {"OBSERVATION_USER"} if role == "engine" else REQUIRED
+    require(config.get("OBSERVATION_USER"), "OBSERVATION_USER에 관측 폴더를 소유할 계정을 지정하세요.")
     require(all(config.get(key) for key in required), "필수 설정이 누락됐습니다.")
     for key in ("CONTEXT", "SERVER_ID", "OBSERVATION_USER"):
         if config.get(key) or key in required:

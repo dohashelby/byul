@@ -42,6 +42,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.config = self.root / "install.env"
         self.text = (
             "CONTEXT=cluster.test\nNAMESPACE=serving-test\nSERVER_ID=node-test\n"
+            "OBSERVATION_USER=node-observer\n"
             "PLATFORM_URL=https://private-platform.invalid\n"
             f"AGENT_TOKEN_FILE={self.inputs['token']}\n"
             f"VIEWER_ENV_FILE={self.inputs['viewer']}\n"

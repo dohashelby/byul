@@ -50,6 +50,7 @@ from serving_runtime.observation.tetragon_state import read_tetragon_state as re
 from serving_runtime.observation.gpu_state import read_gpu_state as read_gpu_state
 from serving_runtime.observation.engine_receipts import EngineReceipts
 from serving_runtime.common.clock import utc_now as _utc_now
+
 from serving_runtime.observation.observation_feed import ObservationFeed as ObservationFeed
 from serving_runtime.observation.relay_gap_log import GapAwareObservationQuery
 from serving_runtime.observation.phase_timeline import read_phase_timeline
@@ -109,6 +110,14 @@ from serving_runtime.observation.dependency_baseline import (
 
 from .gateway_collectors import GatewayCollectors
 from .gateway_status import GatewayStatus
+
+
+try:
+    import serving_runtime.gateway.development as _development
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}.development":
+        raise
+    _development = None
 
 
 class GatewayApp(GatewayCollectors, GatewayStatus):
@@ -306,9 +315,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
         return source.stage_latency(**window)
 
     def _init_queries(self, config):
-        from serving_runtime.devtools.lab_report import LabReportSource
-
-        self._lab_report = LabReportSource(config.lab_report_path)
+        self._lab_report = _development.report_reader(config.lab_report_path) if _development else None
         self._engine_receipts = EngineReceipts(config.engine_receipts_path)
         from serving_runtime.observation.native_receipts import NativeReceiptFeed
 
@@ -467,7 +474,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
             observations=self._observations,
             receipt_lookup=self._engine_client.receipt_lookup,
             observation_session_id=self.observation_session_id,
-            lab_report=self._lab_report.read,
+            lab_report=self._lab_report.read if self._lab_report is not None else _no_lab_report,
             tetragon_status=self.tetragon_status,
             gpu_status=self.gpu_status,
             account_activity=lambda minutes: account_activity(self._records.store, self.observation_session_id, minutes),
@@ -557,6 +564,11 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
         self.stop()
 
 
+def _no_lab_report():
+    return {"state": "not_configured", "configured_path": None, "path": None,
+            "error": None, "report": None, "generated_at": _utc_now()}
+
+
 def run(config: MVPConfig) -> None:
     """Run the gateway and, only in mock mode, its bundled mock engine."""
 
@@ -564,7 +576,7 @@ def run(config: MVPConfig) -> None:
         raise ValueError("the MVP servers must bind to 127.0.0.1")
     policy_state = load_policy(config.policy_path)
     data_dir = Path(config.data_dir)
-    engine: MockEngine | None = None
+    engine = None
     gateway: GatewayApp | None = None
     stop_requested = False
 
@@ -580,12 +592,9 @@ def run(config: MVPConfig) -> None:
             previous_handlers[signum] = signal.signal(signum, request_stop)
     try:
         if config.backend == "mock":
-            from serving_runtime.devtools.mock_engine import MockEngine
-
-            engine = MockEngine(
-                port=config.engine_port,
-                receipts_path=data_dir / "engine_receipts.jsonl",
-            ).start()
+            if _development is None:
+                raise ValueError("mock backend is unavailable in the customer build")
+            engine = _development.start_engine(config.engine_port, data_dir / "engine_receipts.jsonl")
             gateway = GatewayApp(config, policy_state, engine.address).start()
         else:
             gateway = GatewayApp(config, policy_state).start()

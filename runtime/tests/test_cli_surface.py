@@ -74,6 +74,11 @@ class CliSurfaceContractTests(unittest.TestCase):
         self.assertTrue(prepare_flags["--selection"]["required"])
         self.assertTrue(prepare_flags["--output"]["required"])
         deploy_flags = {flag: row for row in actual["parsers"]["bundle deploy"]["actions"] for flag in row["options"]}
+        for name in ("bundle apply", "bundle deploy"):
+            target, = [action for action in actual["parsers"][name]["actions"]
+                       if action["options"] == ["--gateway-deployment"]]
+            self.assertEqual((target["required"], target["default"], target["dest"]),
+                             (False, None, "gateway_deployment"))
         self.assertTrue(deploy_flags["--deployment-guard"]["required"])
         self.assertTrue(deploy_flags["--token-env-file"]["required"])
         self.assertFalse(next(row for row in actual["parsers"]["bundle apply"]["actions"]
@@ -143,7 +148,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                        if action["options"] == ["--sensor-namespace"]]
             self.assertEqual((sensor["required"], sensor["default"], sensor["dest"]),
                              (False, "kube-system", "sensor_namespace"))
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 167)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 168)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -157,13 +162,14 @@ class CliSurfaceContractTests(unittest.TestCase):
                 "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
                 "mvp --engine-audit-dir",
+                "bundle apply --gateway-deployment",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
                 "agent --sensor-namespace", "enforce sync --sensor-namespace",
             },
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 16)
+        self.assertEqual(len(allowed), 17)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

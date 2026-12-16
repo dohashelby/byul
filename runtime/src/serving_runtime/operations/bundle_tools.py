@@ -20,9 +20,10 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 from serving_runtime.common.kube_context import gateway_resource
+from serving_runtime.common.platform_client import NoRedirect
 from serving_runtime.common.checked_file import read_checked_file
 from serving_runtime.operations.bundle_input import (
     BUNDLE_ID as _ID,
@@ -235,11 +236,6 @@ def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_p
             process.wait(timeout=3)
         if process.stdout is not None:
             process.stdout.close()
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def urlopen(request, *, timeout):

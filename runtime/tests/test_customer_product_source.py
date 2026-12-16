@@ -71,3 +71,36 @@ def test_wheel_rejects_source_parent_and_stages_importable_package(tmp_path):
         assert "serving_runtime/__main__.py" in archive.namelist()
         assert "serving_runtime/common/response_evidence.py" in archive.namelist()
         assert not any(name.startswith(("src/", "serving_runtime/devtools/")) for name in archive.namelist())
+
+
+def test_product_help_and_staged_gateway_are_independent_of_source_rewriting(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    package = tmp_path / "serving_runtime"
+    source_builder().stage(RUNTIME / "src/serving_runtime", package)
+    for name in ("gateway/app.py", "cli/mvp.py"):
+        assert (package / name).read_bytes() == (RUNTIME / "src/serving_runtime" / name).read_bytes()
+    assert not (package / "cli/demo.py").exists()
+    assert not (package / "gateway/development.py").exists()
+    program = """
+from unittest.mock import patch
+from serving_runtime.cli import build_parser, main
+from serving_runtime.gateway import app
+with patch("serving_runtime.cli.version", return_value="test"):
+    parser = build_parser()
+    assert "serve" in parser._command_parsers
+    assert "mvp" not in parser.format_help()
+    serve = parser._command_parsers["serve"].format_help()
+    assert "--lab-report" not in serve and "mock" not in serve
+    for command in ("mvp", "mvp-demo", "mvp-acceptance"):
+        try:
+            main([command])
+        except SystemExit as exc:
+            assert exc.code == 2
+        else:
+            raise AssertionError(command)
+"""
+    subprocess.run([sys.executable, "-B", "-c", program], cwd=tmp_path, check=True,
+                   env={**os.environ, "PYTHONPATH": str(tmp_path)})

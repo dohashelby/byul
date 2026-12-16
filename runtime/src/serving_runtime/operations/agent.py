@@ -6,24 +6,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
-import hmac
 import importlib.util
 import json
 import os
 from pathlib import Path
-import ssl
-import stat
 import subprocess
 import sys
 import tempfile
 import time
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, build_opener, HTTPSHandler
+from urllib.request import Request, build_opener
 
 from serving_runtime.common.observation_cli import add_once_mode
 from serving_runtime.common.kube_context import gateway_port, gateway_resource, sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
 from serving_runtime.operations import bundle_tools
-from serving_runtime.operations.bundle_tools import NoRedirect
+from serving_runtime.common.platform_client import NoRedirect, PlatformClient
 from ..enforcement.intent import load_intent as load_intent, TETRAGON_RULE_MODES as TETRAGON_RULE_MODES
 from ..enforcement.tetragon import comparable_spec as comparable_spec
 from serving_runtime.policy.policy_bundle import verify_policy_bundle as verify_policy_bundle
@@ -32,55 +29,6 @@ from .safety import evaluate as evaluate, is_mode_switch_target as is_mode_switc
 
 from .operation_errors import ID, REQUIRED_ROLES as REQUIRED_ROLES, Rejected, RestoreReported, reject, now
 from .bundle_validation import ALLOW_SELF_APPROVAL, BundleValidation, owned_sensor
-
-
-class PlatformClient:
-    def __init__(self, url: str, token_file: str, ca_file: str | None = None):
-        parsed = urlparse(url)
-        if (
-            parsed.scheme not in {"https", "http"}
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-            or parsed.path not in {"", "/"}
-            or (parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"})
-        ):
-            raise ValueError("platform URL requires HTTPS (HTTP only for loopback)")
-        path = Path(token_file)
-        info = path.stat()
-        if (
-            path.is_symlink()
-            or not stat.S_ISREG(info.st_mode)
-            or info.st_mode & 0o077
-            or info.st_uid not in {0, os.getuid()}
-        ):
-            raise ValueError("agent token file requires private permissions and trusted ownership")
-        self._token = path.read_text().strip()
-        if not self._token or "\n" in self._token or "\r" in self._token:
-            raise ValueError("invalid agent token file")
-        self.base = url.rstrip("/") + "/api/runtime/operations"
-        # cafile replaces the default trust store; never disable verification.
-        if ca_file is not None and not ca_file:
-            raise ValueError("CA file must not be empty")
-        context = ssl.create_default_context(cafile=ca_file)
-        self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
-
-    def derive_key(self, domain: bytes) -> bytes:
-        return hmac.digest(self._token.encode("ascii"), domain, "sha256")
-
-    def request(self, path="", body=None, *, binary=False, timeout=30):
-        req = Request(
-            self.base + path,
-            data=None if body is None else json.dumps(body).encode(),
-            headers={"Authorization": "Bearer " + self._token, "Content-Type": "application/json"},
-        )
-        with self.opener.open(req, timeout=timeout) as response:
-            raw = response.read(16 * 1024 * 1024 + 1)
-        if len(raw) > 16 * 1024 * 1024:
-            reject("VALIDATION_FAILED")
-        return raw if binary else json.loads(raw)
 
 
 @dataclass(frozen=True)

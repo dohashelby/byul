@@ -49,7 +49,7 @@ class RemoteBudget:
         if (not url or not token or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", server or "")
                 or "BYUL_SHARED_BUDGET_DIR" in os.environ):
             raise ValueError("configure exactly one Gateway budget authority with URL, token file and server ID")
-        from serving_runtime.operations.agent import PlatformClient
+        from serving_runtime.common.platform_client import PlatformClient
 
         client = PlatformClient(url, token, ca)
         return cls(client, server, deadline, config.fair_queue_wait_s)

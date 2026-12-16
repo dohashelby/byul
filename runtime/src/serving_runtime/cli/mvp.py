@@ -4,8 +4,14 @@ import argparse
 import sys
 
 from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig
-
 from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
+
+try:
+    import serving_runtime.cli.demo as demo
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}.demo":
+        raise
+    demo = None
 
 
 def _observation_feed(value: str) -> tuple[str, str]:
@@ -42,7 +48,8 @@ def _add_arguments_1(mvp_parser, *, production):
         mvp_parser.add_argument("--inference-port", type=int, metavar="PORT", help="별도 HTTPS 추론 포트")
         mvp_parser.add_argument("--inference-tls-cert", metavar="PATH", help="추론 수신부 TLS 인증서·체인")
         mvp_parser.add_argument("--inference-tls-key", metavar="PATH", help="추론 수신부 TLS 개인 키")
-    mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default=MVPConfig.backend)
+    backends = ("mock", "vllm", "sglang") if demo else ("vllm", "sglang")
+    mvp_parser.add_argument("--backend", choices=backends, default=MVPConfig.backend)
     mvp_parser.add_argument("--backend-config", metavar="PATH")
     add_runtime_data_dir(mvp_parser)
     mvp_parser.add_argument("--relay-timeout", type=float, default=MVPConfig.relay_timeout_s, metavar="SECONDS")
@@ -154,7 +161,10 @@ def _add_arguments_2(mvp_parser):
         help="보존 한도를 넘은 기록을 삭제(기본 켬). 증거 보존은 retention hold로 지정",
     )
     mvp_parser.add_argument("--retention-hold", metavar="PATH", help="삭제하지 않을 실행·요청 ID 목록")
-    mvp_parser.add_argument("--lab-report", metavar="PATH")
+    if demo:
+        mvp_parser.add_argument("--lab-report", metavar="PATH")
+    else:
+        mvp_parser.set_defaults(lab_report=None)
     mvp_parser.add_argument("--cache-observation", metavar="PATH")
     mvp_parser.add_argument("--cache-observation-reader-gid", type=int)
     mvp_parser.add_argument("--cache-observation-producer-sha256")
@@ -197,6 +207,11 @@ def _add_arguments_2(mvp_parser):
 
 
 def _check_conflicts(args, parser):
+    if demo is None:
+        if args.command == "mvp":
+            parser.error("development Gateway command is unavailable in the customer build")
+        if args.lab_report is not None:
+            parser.error("development report is unavailable in the customer build")
     if args.command == "serve" and (args.policy_bundle is None or args.backend == "mock"):
         parser.error("serve requires a policy bundle and a vLLM or SGLang backend")
     if args.policy_bundle is not None:

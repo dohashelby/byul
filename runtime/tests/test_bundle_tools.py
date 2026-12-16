@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -661,6 +662,9 @@ class BundleToolsTest(unittest.TestCase):
             self.assertEqual(app.policy_status()["approval"]["state"], "verified")
             self.assertTrue(app.policy_status()["gateway_active"])
             app._server = MagicMock(server_address=("127.0.0.1", 18080))
+            stop = signal.getsignal(signal.SIGTERM)
+            self.assertTrue(callable(stop))
+            stop(signal.SIGTERM, None)
             return app
 
         backend = self.root / "backend.json"
@@ -670,7 +674,6 @@ class BundleToolsTest(unittest.TestCase):
         }))
         with (
             patch.object(GatewayApp, "start", autospec=True, side_effect=start) as startup,
-            patch("threading.Event.wait", side_effect=KeyboardInterrupt),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main([

@@ -103,7 +103,6 @@ runtime/src/serving_runtime/cli/agent.py
 runtime/src/serving_runtime/cli/assets.py
 runtime/src/serving_runtime/cli/auth.py
 runtime/src/serving_runtime/cli/bundle.py
-runtime/src/serving_runtime/cli/demo.py
 runtime/src/serving_runtime/cli/enforce.py
 runtime/src/serving_runtime/cli/file_info.py
 runtime/src/serving_runtime/cli/incident.py
@@ -122,6 +121,7 @@ runtime/src/serving_runtime/common/file_info.py
 runtime/src/serving_runtime/common/kube_context.py
 runtime/src/serving_runtime/common/node_capacity.py
 runtime/src/serving_runtime/common/observation_cli.py
+runtime/src/serving_runtime/common/platform_client.py
 runtime/src/serving_runtime/common/request_ids.py
 runtime/src/serving_runtime/common/response_evidence.py
 runtime/src/serving_runtime/config/__init__.py

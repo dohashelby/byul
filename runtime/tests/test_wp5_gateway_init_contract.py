@@ -446,6 +446,8 @@ def test_wp5_gateway_init_contract(case, tmp_path):
             kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}, "max_connect_workers": 64}
         if name == "QueryService":
             kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": 300.0}
+        if name == "RecordRetention":
+            kwargs = {**kwargs, "settings_path": None}
         if name == "EngineHealthEvents":
             kwargs = {**kwargs, "maintain_time_index": True}
         calls.append([name, args, kwargs])

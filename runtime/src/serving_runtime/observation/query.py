@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from typing import Any
-from serving_runtime.gateway.response_evidence import safe_response_evidence
+from serving_runtime.common.response_evidence import safe_response_evidence
 
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid

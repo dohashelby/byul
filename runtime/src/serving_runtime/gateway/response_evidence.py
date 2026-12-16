@@ -1,13 +1,6 @@
 """Value-free evidence of response protection actually executed by the relay."""
-from typing import Any
 
-FIELDS = ("checked", "removed", "failed", "error_projected")
-
-
-def safe_response_evidence(value: Any) -> dict[str, bool]:
-    if not isinstance(value, dict):
-        return {}
-    return {key: value[key] for key in FIELDS if type(value.get(key)) is bool}
+from serving_runtime.common.response_evidence import FIELDS as FIELDS, safe_response_evidence as safe_response_evidence
 
 
 def note_response_evidence(decision, state: str) -> None:

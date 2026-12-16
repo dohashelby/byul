@@ -1,7 +1,7 @@
 """Allowlisted viewer projections for observation and incident queries."""
 
 import re
-from serving_runtime.gateway.response_evidence import safe_response_evidence
+from serving_runtime.common.response_evidence import safe_response_evidence
 
 
 def _recorded_target(row):

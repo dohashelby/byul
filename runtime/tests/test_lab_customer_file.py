@@ -185,3 +185,20 @@ def test_success_is_synced_once_and_sync_failure_latches_unhealthy(case, monkeyp
     with pytest.raises(OSError):
         writer.ensure_healthy()
     monkeypatch.setattr(os, "fsync", original)
+
+
+def test_lab_subscription_is_required_when_policy_is_deployed(monkeypatch):
+    from byul_runtime_lab.customer_install import render
+    from test_customer_collector_install import installer
+
+    root = Path(__file__).resolve().parents[1]
+    intent = json.loads((root / "examples/enforcement/intent-v1.1.example.json").read_text())
+    policy = render(intent)["customer-demo.policy.json"]
+    config = dict(namespace=intent["namespace"], context="test", kubeconfig="local",
+                  engine_selector="byul-lab-customer-09=true", policies=[])
+    response = SimpleNamespace(returncode=0, stdout=json.dumps({"items": [policy]}))
+    monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: response)
+    with pytest.raises(ValueError, match="missing required policy subscriptions"):
+        installer.verify_policies(config)
+    config["policies"].append(policy["metadata"]["name"])
+    installer.verify_policies(config)

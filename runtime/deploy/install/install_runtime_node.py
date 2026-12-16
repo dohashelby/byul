@@ -54,6 +54,7 @@ PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
     "SENSOR_NAMESPACE": "kube-system",
     "PLATFORM_CA_FILE": "",
+    "GATEWAY_UID": "10000",
     "GATEWAY_DATA_GID": "10000",
     "OBSERVE_GID": "10010",
     "OBSERVATION_USER": "ubuntu",
@@ -178,6 +179,7 @@ def load_config(path, role="all"):
         require(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
         )
+    require(re.fullmatch(r"[1-9][0-9]{0,8}", config["GATEWAY_UID"]), "Gateway UID가 잘못됐습니다.")
     for key in ("GATEWAY_DATA_GID", "OBSERVE_GID"):
         require(re.fullmatch(r"[1-9][0-9]{0,8}", config[key]) and int(config[key]) < 2**31, "그룹 번호가 잘못됐습니다.")
     require(config["GATEWAY_DATA_GID"] != config["OBSERVE_GID"], "공유 그룹은 달라야 합니다.")
@@ -244,6 +246,8 @@ def render(config, execute=False, role="all"):
             text,
             flags=re.M,
         )
+        if name == "serving-runtime-monitor-window.service":
+            text = text.replace("--trusted-owner-uid 10000", "--trusted-owner-uid " + config["GATEWAY_UID"])
         if name == "serving-runtime-tetragon-status.service":
             text = text.replace("Environment=BYUL_ENGINE_NAMESPACE=serving-lab",
                                 f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}\n"
@@ -724,8 +728,8 @@ def prepare_engine_folders(config, account):
     observer = pwd.getpwnam(config["OBSERVATION_USER"])
     directory(OBSERVATION, observer.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
     directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-    directory(OBSERVATION / "engine-audit", 10000, int(config["OBSERVE_GID"]), 0o2750)
-    directory(Path("/srv/serving/runtime/management-access"), 10000, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "engine-audit", int(config["GATEWAY_UID"]), int(config["OBSERVE_GID"]), 0o2750)
+    directory(Path("/srv/serving/runtime/management-access"), int(config["GATEWAY_UID"]), int(config["OBSERVE_GID"]), 0o2750)
     run(["sudo", "-u", "runtime-agent", "--", "test", "-r", OBSERVATION])
     print("6–7/9 엔진 노드 관측 폴더(gpu-status) 준비 완료")
 
@@ -757,8 +761,7 @@ def prepare_shared_folders(config, account):
             int(config["OBSERVE_GID"]),
             0o2750,
         )
-    # The Gateway UID is 10000, independently of its configured data GID.
-    directory(DATA, 10000, int(config["GATEWAY_DATA_GID"]), 0o750)
+    directory(DATA, int(config["GATEWAY_UID"]), int(config["GATEWAY_DATA_GID"]), 0o750)
     for path in (ETC / "kubeconfig", ETC / "viewer.env", OBSERVATION, DATA):
         run(["sudo", "-u", "runtime-agent", "--", "test", "-r", path])
 

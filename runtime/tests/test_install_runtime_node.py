@@ -171,6 +171,23 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     with self.assertRaises(installer.InstallError):
                         installer.load_config(self.config)
 
+    def test_gateway_uid_controls_monitor_and_owned_paths_independently_of_group(self):
+        self.write_config(self.text + "GATEWAY_UID=24000\nGATEWAY_DATA_GID=24001\n")
+        cfg = installer.load_config(self.config)
+        monitor = installer.render(cfg)["serving-runtime-monitor-window.service"].decode()
+        self.assertIn("--trusted-owner-uid 24000", monitor)
+        with (patch.object(installer, "directory") as directory,
+              patch.object(installer, "run"),
+              patch.object(installer.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234))):
+            account = SimpleNamespace(pw_uid=999, pw_gid=999)
+            installer.prepare_engine_folders(cfg, account)
+            installer.prepare_shared_folders(cfg, account)
+        directory.assert_any_call(installer.DATA, 24000, 24001, 0o750)
+        directory.assert_any_call(installer.OBSERVATION / "engine-audit", 24000, 10010, 0o2750)
+        self.write_config(self.text + "GATEWAY_UID=0\n")
+        with self.assertRaises(installer.InstallError):
+            installer.load_config(self.config)
+
     def test_render_preserves_sudo_scope_and_safe_agent_defaults(self):
         config = installer.load_config(self.config)
         config.update(GATEWAY_DATA_GID="12000", OBSERVE_GID="12010")

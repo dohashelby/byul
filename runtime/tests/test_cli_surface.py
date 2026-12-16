@@ -138,7 +138,12 @@ class CliSurfaceContractTests(unittest.TestCase):
             (snapshot_age["required"], snapshot_age["default"], snapshot_age["type"], snapshot_age["metavar"]),
             (False, 600.0, "float", "SECONDS"),
         )
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 165)
+        for command in ("agent", "enforce sync"):
+            sensor, = [action for action in actual["parsers"][command]["actions"]
+                       if action["options"] == ["--sensor-namespace"]]
+            self.assertEqual((sensor["required"], sensor["default"], sensor["dest"]),
+                             (False, "kube-system", "sensor_namespace"))
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 167)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -153,11 +158,12 @@ class CliSurfaceContractTests(unittest.TestCase):
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
                 "mvp --engine-audit-dir",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
+                "agent --sensor-namespace", "enforce sync --sensor-namespace",
             },
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 14)
+        self.assertEqual(len(allowed), 16)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

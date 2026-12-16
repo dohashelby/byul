@@ -65,7 +65,7 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     const detail = structuredClone(sample);
     const at = "2026-11-25T07:33:21Z";
     const match = { request_id: own ? detail.request_id : "9".repeat(32), upstream_request_id: null,
-      source: "sys_audit" as const, audit_event };
+      source: "sys_audit" as const, audit_event, stage: "tokenize", stage_id: 24 };
     detail.tetragon_attribution = {
       state: "candidate", gateway_window: "read", observation_window: "read", truncated: false,
       entries: [{
@@ -78,7 +78,32 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     };
     renderRequest(detail);
     const section = within(await screen.findByRole("region", {name:"Tetragon 요청 귀속"}));
+    expect(Boolean(section.queryByText(/단계 번호 24/))).toBe(own);
     expect(Boolean(section.queryByText(new RegExp("감사 기록과 일치한 동작 · " + label)))).toBe(own);
+  });
+
+  it("shows only the local batch reference and preserves the attribution hold", async () => {
+    const detail = structuredClone(sample);
+    const at = "2026-11-25T07:33:21Z";
+    const local = { request_id: detail.request_id, upstream_request_id: null,
+      source: "sys_audit" as const, batch_tick: 33 };
+    detail.tetragon_attribution = {
+      state: "candidate", gateway_window: "read", observation_window: "read", truncated: false,
+      entries: [{
+        event_id: "feed:" + "a".repeat(64), observed_at: at, actor_state: "confirmed", request_state: "candidate",
+        basis: "same_pod_node_and_gateway_interval", candidate_count: 2, reason: "time_overlap",
+        clock: { state: "bounded", evidence_sha256: "b".repeat(64), gateway_earliest_at: at,
+          gateway_latest_at: at, gateway_observation_session_id: "c".repeat(32) },
+        attribution_evidence: { tier: "plugin_candidates", plugin_match: null, reason: "batch_scope",
+          plugin_matches: [{ ...local, request_id: "9".repeat(32), batch_tick: 44 }, local] },
+      }],
+    };
+    renderRequest(detail);
+    const section = within(await screen.findByRole("region", { name: "Tetragon 요청 귀속" }));
+    expect(section.getByText(/배치 번호 33/)).toBeTruthy();
+    expect(section.queryByText(/배치 번호 44/)).toBeNull();
+    expect(section.getByText("배치 구성원 후보")).toBeTruthy();
+    expect(section.queryByText(/감사 기록과 일치한 동작/)).toBeNull();
   });
 
   it("shows a missing clock separately from unverified sensor continuity", async () => {

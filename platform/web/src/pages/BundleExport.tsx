@@ -1,3 +1,4 @@
+import { reportSearch, type ReportRef } from "../lib/reportRef";
 import { BundleApplyRequest } from "./RuntimeOperations";
 import { useId, useState } from "react";
 import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision, useResults } from "../api/hooks";
@@ -19,7 +20,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-export function BundleExport({ policyId, revisions, canIssue }: { policyId: string; revisions: RevisionMeta[]; canIssue: boolean }) {
+export function BundleExport({ policyId, revisions, canIssue, pinnedReport }: { pinnedReport?: ReportRef; policyId: string; revisions: RevisionMeta[]; canIssue: boolean }) {
   const [selectedPolicyRevision, setSelectedPolicyRevision] = useState<number | null>(null);
   const policyRevision = selectedPolicyRevision
     ?? revisions.findLast((revision) => revision.status === "CONFIRMED")?.revision
@@ -43,7 +44,8 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
 
   const confirmed = policy.data?.meta.status === "CONFIRMED";
   const results = useResults();
-  const [reportKey, setReportKey] = useState("");
+  const [reportKey, setReportKey] = useState(() => pinnedReport ?
+    JSON.stringify([pinnedReport.id, pinnedReport.revision, pinnedReport.sha256]) : "");
   const required = results.data?.deployment_required_checks;
   const profileKnown = Array.isArray(required) && !results.isError;
   const candidates = (results.data?.items ?? []).filter((item) => {
@@ -55,7 +57,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   const keyOf = (ref: typeof candidates[number]) => JSON.stringify([ref.id, ref.revision, ref.sha256]);
   const selected = candidates.filter((ref) => keyOf(ref) === reportKey);
   const approvedReport = required?.length && selected.length === 1 ? selected[0] : undefined;
-  const canExport = confirmed && !!envId && envRevision != null && profileKnown
+  const canExport = (!pinnedReport || !!approvedReport) && confirmed && !!envId && envRevision != null && profileKnown
     && (!required?.length || !!approvedReport) && !pending;
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
   const namespace = environment.data?.document.deployment?.namespace ?? "<ns>";
@@ -97,10 +99,10 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
 
   return <section className="card card-pad stack">
     <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
-    <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} profileKnown={profileKnown} requireApprovalId={!!required?.length} />
-    {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
+    {!pinnedReport && <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} profileKnown={profileKnown} requireApprovalId={!!required?.length} />}
+    {canIssue && !pinnedReport && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
     <div className="row wrap">
-      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} disabled={pending}
+      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} disabled={pending || !!pinnedReport}
         onChange={(e) => {
           setSelectedPolicyRevision(Number(e.target.value));
           setOverride(null);
@@ -110,7 +112,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         }}>
         {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {DOC_STATUS[r.status]?.label ?? r.status}</option>)}
       </select></label>
-      <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} disabled={pending}
+      <label className="small">환경 <select className="select" aria-label="묶음 환경" value={envId} disabled={pending || !!pinnedReport}
         onChange={(e) => {
           setOverride({ id: e.target.value, revision: null });
           setResult(null);
@@ -119,7 +121,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         }}>
         {(envs.data?.items ?? []).map((r) => <option key={r.doc_id} value={r.doc_id}>{r.doc_id}</option>)}
       </select></label>
-      <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} disabled={pending}
+      <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} disabled={pending || !!pinnedReport}
         onChange={(e) => {
           setOverride({ id: envId, revision: Number(e.target.value) });
           setResult(null);
@@ -135,7 +137,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     {canIssue && confirmed && profileKnown && !!required?.length && <div className="stack">
       <span>배포 전 필수 점검 · {required.join(", ")}</span>
       <label>배포 승인 보고서 <select className="select" aria-label="배포 승인 보고서"
-        value={approvedReport ? reportKey : ""} disabled={pending}
+        value={approvedReport ? reportKey : ""} disabled={pending || !!pinnedReport}
         onChange={(event) => { setReportKey(event.target.value); setErrors([]); setResult(null); }}>
         <option value="">이 정책으로 실행한 보고서 선택</option>
         {candidates.map((ref, index) => <option key={index} value={keyOf(ref)}>
@@ -150,11 +152,15 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         <label className="small">묶음 ID (선택) <input className="input" aria-describedby={bundleIdHelp} value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>
         <span className="small muted" id={bundleIdHelp}>비워 두면 묶음 ID를 자동으로 지정합니다.</span>
       </div>
-      <button type="button" className="btn btn-primary" onClick={generate} disabled={!canExport}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
+      <button type="button" className="btn btn-primary" onClick={generate} disabled={!canExport}>{pending ? "생성 중" : pinnedReport ? "배포 승인 및 묶음 발급" : "정책 묶음 내보내기"}</button>
     </div>}
     {canIssue && !confirmed && <span className="small muted">정책 판본을 승인하면 묶음을 내보낼 수 있습니다.</span>}
     {canIssue && errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}
     {canIssue && result && <div className="stack small" role="status">
+      {approvedReport && <label>운영 요청자 인계 링크
+        <input readOnly className="input" onFocus={e => e.target.select()}
+          value={window.location.origin + "/update/results" + reportSearch(approvedReport) + "&apply=" + encodeURIComponent(result.bundle_id)} />
+      </label>}
       <strong>묶음 다운로드 완료: {result.bundle_id}</strong>
       <div className="row wrap">묶음 목록 SHA-256 <CopyId label="묶음 목록 해시 복사" value={result.bundle_sha256} /></div>
       <div className="row wrap">정책 SHA-256 <CopyId label="정책 해시 복사" value={result.policy_sha256} /></div>

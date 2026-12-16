@@ -1,3 +1,4 @@
+import { useAuth } from "../../api/auth";
 import { useState } from "react";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { useQuery } from "@tanstack/react-query";
@@ -18,8 +19,10 @@ type Audit = {
 };
 
 export function RouteAuditPanel() {
+  const auth = useAuth();
+  const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const [limit, setLimit] = useState("");
-  const query = useQuery({ queryKey: ["runtime", "route-audit", limit],
+  const query = useQuery({ queryKey: ["runtime", "route-audit", exporter, limit],
     queryFn: () => getJson<Audit>("/api/runtime/route-audit" + (limit ? "?limit=" + limit : "")),
     refetchInterval: RUNTIME_REFRESH_MS });
   const title = "지원하지 않는 경로의 접근 감사";
@@ -35,19 +38,23 @@ export function RouteAuditPanel() {
       return <p className={styles.inlineNotice}>{title} · {message}</p>;
     }
     const stats = <>
-      <label className="small">경로 감사 조회 건수 <select className="select" value={limit} onChange={e => setLimit(e.target.value)}>
+      {exporter && <label className="small">경로 감사 조회 건수 <select className="select" value={limit} onChange={e => setLimit(e.target.value)}>
         <option value="">서버 기본값</option>
         {[25, 50, 100, 200].map(n => <option value={n} key={n}>{n}건</option>)}
-      </select></label>
+      </select></label>}
       <p className="small muted">
       현재 프로세스: 시도 {audit.status.attempted_count} · 저장 {audit.status.recorded_count}
       {" · "}기록 한도 초과 {audit.status.overflow_count} · 저장 실패 {audit.status.write_failure_count}<br />
-      최근 읽은 기록 {audit.window.returned}건 · 전체 건수 미집계
+      {exporter ? "최근 읽은 기록 " + audit.window.returned + "건" : "경로별 기록은 증거 내보내기 권한 필요"} · 전체 건수 미집계
       {audit.window.truncated ? " · 조회 범위 잘림" : ""} · 읽지 못한 기록 {audit.window.corrupt_lines}
       {" · "}읽은 범위 {audit.window.scanned_bytes}/{audit.window.max_bytes}바이트
       {audit.status.last_write_error_class && <><br />최근 저장 오류 {audit.status.last_write_error_class} · {formatTime(audit.status.last_write_failure_at)}</>}
       {audit.window.read_error_class && <><br />조회 오류 {audit.window.read_error_class}</>}
     </p></>;
+    if (!exporter) return <details className={styles.inlineNotice}>
+      <summary>{title} · 집계만 조회할 수 있습니다.</summary>
+      {stats}
+    </details>;
     if (!audit.items.length) {
       return <details className={styles.inlineNotice}>
         <summary>{title} · 최근 읽은 범위에 기록이 없습니다.</summary>

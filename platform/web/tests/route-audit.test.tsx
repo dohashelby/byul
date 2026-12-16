@@ -1,7 +1,14 @@
+import { __setAuthForTest } from "../src/api/auth";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, beforeEach } from "vitest";
 import { RouteAuditPanel } from "../src/pages/runtime/RouteAuditPanel";
 import { mockApi, renderAt } from "./helpers";
+
+function login(role: "viewer" | "evidence_exporter") {
+  __setAuthForTest({ status: "signed_in", user: { id: "audit", role, default_password: false,
+    must_change: false, password_change_required: false } });
+}
+beforeEach(() => login("evidence_exporter"));
 
 it("경로 감사 손실과 파일 조회 범위를 추론 건수와 구분해 표시한다", async () => {
   const calls = mockApi({ "/api/runtime/route-audit": { state: "ok", item: {
@@ -42,4 +49,18 @@ it("기록이 없을 때 한 줄로 표시하고 감사 장애와 읽기 한도�
   expect(notice.closest("details")?.textContent).toContain("저장 실패 1");
   expect(notice.closest("details")?.textContent).toContain("조회 범위 잘림");
   expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("조회 권한이 제한된 경로 감사를 기록 없음으로 표시하지 않는다", async () => {
+  login("viewer");
+  mockApi({ "/api/runtime/route-audit": { state: "ok", item: {
+    status: { attempted_count: 4, recorded_count: 4, overflow_count: 0, write_failure_count: 0 },
+    window: { returned: 0, truncated: false, corrupt_lines: 0, scanned_bytes: 128, max_bytes: 256 },
+    items: [],
+  } } });
+  renderAt("/audit", "/audit", <RouteAuditPanel />);
+  const summary = await screen.findByText(/집계만 조회/);
+  expect(summary.closest("details")?.textContent).toContain("저장 4");
+  expect(screen.queryByText(/기록이 없습니다/)).toBeNull();
+  expect(screen.queryByLabelText("경로 감사 조회 건수")).toBeNull();
 });

@@ -400,7 +400,7 @@ def build_plugin_attribution_evidence(
         reason = reason or "relay_gap_overlap"
     if isinstance(identity, dict) and identity.get("state") not in (None, "confirmed"):
         reason = reason or "unresolved_audit"
-    if len(index[0]) != len(candidates):
+    if len(index[0]) != len(candidates) or any(c.get("duplicate_candidate") for c in candidates):
         reason = "duplicate_candidate"
     if len(sys_matches) > 1:
         reason = reason or "multiple_requests"

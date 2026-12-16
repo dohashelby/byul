@@ -142,13 +142,16 @@ def _gateway_window_candidates(
         principal_id = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else final.get("principal_id")
         delivery = final.get("delivery") if isinstance(final.get("delivery"), dict) else {}
         pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
-        unknown_pod = is_open and pod_info is None
+        repeated = len(finals) > 1 or sum(r.get("phase") == "started" for r in rows) > 1
+        if repeated:
+            principal_id = pod_info = response_rid = None
+        unknown_pod = repeated or (is_open and pod_info is None)
         if not unknown_pod and not pod_matches_filter(pod, pod_info):
             continue
         candidates.append(
             {
                 "request_id": rid,
-                "upstream_request_id": final.get("upstream_request_id"),
+                "upstream_request_id": None if repeated else final.get("upstream_request_id"),
                 "principal_id": principal_id,
                 "pod": pod_info,
                 **({"pod_scope": "unknown"} if unknown_pod else {}),
@@ -171,9 +174,21 @@ def _positive(value: object) -> bool:
     return type(value) is int and 0 < value <= 2**53 - 1
 
 
-def _batch_history(records, candidates, start, end, pod, *, limit=128):
+def _during_request(candidate, begin, finish, offsets):
+    if offsets is None:
+        return True
+    earliest, latest = offsets
+    start = timestamp(candidate.get("started_at"))
+    end = timestamp(candidate.get("ended_at"))
+    return bool(start and finish + latest >= start and (end is None or begin + earliest <= end))
+
+
+def _batch_history(records, candidates, start, end, pod, *, offsets=None, limit=128):
     """Project only Gateway IDs. A batch never supplies a single-request CPU sample."""
     index = candidate_index(candidates)
+    pod_uids = {(c.get("pod") or {}).get("pod_uid") for c in candidates
+                if pod and pod_matches_filter(pod, c.get("pod"))
+                and isinstance((c.get("pod") or {}).get("pod_uid"), str)}
     rows = []
     for rec in records:
         if rec.get("record_kind") != "batch_window" or rec.get("schema_version") != "engine-audit-batch/1.0":
@@ -188,8 +203,7 @@ def _batch_history(records, candidates, start, end, pod, *, limit=128):
                 or (engine, stage) not in (("vllm", "vllm_execute_model"), ("sglang", "sglang_run_batch"),
                                           ("sglang", "sglang_batch_tokenize"))):
             continue
-        if pod and uid != pod and not any((c.get("pod") or {}).get("pod_uid") == uid
-                                          and pod_matches_filter(pod, c.get("pod")) for c in candidates):
+        if pod and uid != pod and uid not in pod_uids:
             continue
         members = rec.get("batch_request_ids")
         members = members if isinstance(members, list) else []
@@ -198,7 +212,8 @@ def _batch_history(records, candidates, start, end, pod, *, limit=128):
             if not isinstance(raw, str) or not raw:
                 continue
             matches = resolve_candidates({"engine": engine, "request_id": raw}, index)
-            if len(matches) == 1 and (matches[0].get("pod") or {}).get("pod_uid") == uid:
+            if (len(matches) == 1 and (matches[0].get("pod") or {}).get("pod_uid") == uid
+                    and _during_request(matches[0], begin, finish, offsets)):
                 ids.add(matches[0]["request_id"])
         rows.append(dict(batch_tick=rec["batch_tick"], pid=rec["pid"], pod_uid=uid, stage=stage,
                          start_wall=begin.isoformat(), end_wall=finish.isoformat(), request_ids=sorted(ids),
@@ -221,6 +236,7 @@ def collect_long_stage_hits(
     pod: str | None,
     *,
     all_candidates: list[dict[str, Any]] | None = None,
+    offsets: tuple[timedelta, timedelta] | None = None,
     issues: set[str] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], bool]:
     index = candidate_index(time_candidates)
@@ -265,6 +281,9 @@ def collect_long_stage_hits(
             issues.add("unresolved_stage")
         for cand in matches:
             if cand["request_id"] not in scoped_ids:
+                continue
+            if not _during_request(cand, span_start, span_end, offsets):
+                issues.add("stage_outside_request")
                 continue
             candidate_uid = (cand.get("pod") or {}).get("pod_uid")
             if candidate_uid and rec.get("pod_uid") != candidate_uid:
@@ -441,11 +460,12 @@ def query_stage_latency_window(
             "coverage": None,
         }
 
-    base_result.update(_batch_history(audit_records, all_candidates, eng_start, eng_end, pod))
+    offsets = (gw_end - eng_end, gw_start - eng_start) if clock_state == "bounded" else None
+    base_result.update(_batch_history(audit_records, all_candidates, eng_start, eng_end, pod, offsets=offsets))
     issues: set[str] = set()
     matched_by_req, matched_stages, collision = collect_long_stage_hits(
         audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod,
-        all_candidates=all_candidates if pod else None, issues=issues,
+        all_candidates=all_candidates if pod else None, issues=issues, offsets=offsets,
     )
     public_matches = {row["request_id"]: row for row in public_candidates if row["request_id"] in matched_by_req}
     return build_latency_verdict(

@@ -19,8 +19,9 @@ def accumulate_gateway_candidate(
     ts_str = ts_raw.decode("ascii")
     entry = acc.get(rid)
     if entry is None:
-        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started", response_rid]
+        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started", response_rid, False]
         return
+    entry[8] |= (phase == "started" and entry[6]) or (phase == "final" and entry[5])
     entry[6] |= phase == "started"
     if ts_str < entry[0]:
         entry[0] = ts_str
@@ -58,9 +59,11 @@ def gateway_candidate_rows(
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for rid in sorted(acc):
-        req_start, req_end, upstream, principal, pod_info, final, started, response_rid = acc[rid]
+        req_start, req_end, upstream, principal, pod_info, final, started, response_rid, repeated = acc[rid]
         is_open = started and not final
-        unknown_pod = is_open and pod_info is None
+        if repeated:
+            principal = pod_info = upstream = response_rid = None
+        unknown_pod = repeated or (is_open and pod_info is None)
         if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso:
             continue
         if not unknown_pod and not _pod_matches(pod, pod_info):
@@ -72,6 +75,7 @@ def gateway_candidate_rows(
                 "principal_id": principal,
                 "pod": pod_info,
                 **({"pod_scope": "unknown"} if unknown_pod else {}),
+                **({"duplicate_candidate": True} if repeated else {}),
                 "started_at": req_start,
                 "ended_at": None if is_open else req_end,
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),

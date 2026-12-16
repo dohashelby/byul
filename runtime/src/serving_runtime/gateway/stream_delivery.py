@@ -160,7 +160,7 @@ class StreamDelivery:
             )
             emitted_size += len(safe_event)
             if emitted_size > self._completion_stream_limit:
-                raise RelayBadEvent()
+                return emitted_size, ("ENGINE_BAD_RESPONSE", "oversized_completion_stream"), True
             if not _response_started():
                 start_response()
             response.write_stream_chunk(safe_event)

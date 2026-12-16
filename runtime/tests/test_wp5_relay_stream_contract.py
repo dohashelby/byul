@@ -1,6 +1,7 @@
 """Original streaming relay outcomes, ordered resource effects and partial headers."""
 
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import asdict, replace
 from http.client import HTTPException
 import json
@@ -439,10 +440,51 @@ CASES = cases()
 GOLDEN = json.loads((Path(__file__).parent / "data/wp5-relay-stream-golden.json").read_text())
 
 
+def expected_privacy(options):
+    """REQ-13 records only checks reached before the scenario terminates."""
+    scenario = options["scenario"]
+    if scenario == "upstream-429":
+        return {"error_projected": True}
+    if scenario == "privacy-deny":
+        return {"failed": True}
+    if scenario in {"privacy-strip", "metadata-requested"}:
+        return {"checked": True, "removed": True}
+    checked = {
+        "normal", "bom-first", "bom-second", "closed-socket", "finish-deadline",
+        "socket-absent", "socket-fallback", "split-event", "truncated",
+        "write-broken", "write-deadline", "write-timeout",
+    }
+    # Completions validates its first data event before starting downstream headers.
+    if options["route"] == "completions":
+        checked.update({
+            "callback-broken", "chunk-after-done", "comment-broken", "comment-deadline",
+            "comments-after", "comments-before", "done-duplicate", "emitted-limit",
+            "comment-emitted-limit", "header-start-deadline", "multiple-chunks",
+            "start-broken", "start-oserror", "start-timeout",
+        })
+    return {"checked": True} if scenario in checked else {}
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_wp5_relay_stream_contract(case):
     result = observe(CASES[case])
-    assert result == GOLDEN[case]
+    expected = deepcopy(GOLDEN[case])
+    if expected["result"] is not None:
+        decision, outcome, _ = expected["result"]
+        assert "response_evidence" not in decision
+        decision["response_evidence"] = expected_privacy(CASES[case])
+        assert all(value is True for value in result["result"][0]["response_evidence"].values())
+        # The legacy relay conflated post-sanitization overflow with malformed SSE.
+        if case == "completions:emitted-limit":
+            assert outcome == "invalid_completion_stream"
+            assert decision["message"] == "invalid completion stream"
+            decision["message"] = "oversized completion stream"
+            assert not any(e[0] in {"downstream.start", "downstream.write"} for e in result["events"])
+            expected["result"][1] = outcome = "oversized_completion_stream"
+        if outcome in {"oversized_completion_stream", "oversized_chat_stream"}:
+            assert decision["rule_id"] is None and decision["result"] == "ERROR"
+            decision["rule_id"] = "response_size_limit"
+    assert result == expected
     names = [event[0] for event in result["events"]]
     if result["connection_created"]:
         assert names.count("watchdog.start") == names.count("watchdog.cancel") == names.count("connection.close") == 1

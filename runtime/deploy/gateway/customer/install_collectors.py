@@ -22,7 +22,7 @@ UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
-OPTIONAL_FIELDS = {"engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
+OPTIONAL_FIELDS = {"required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -62,6 +62,13 @@ def settings(path: Path) -> dict:
     for key in ("python", "runtime_root", "kubeconfig", "output_dir"):
         if not Path(doc[key]).is_absolute() or ".." in Path(doc[key]).parts:
             raise ValueError(f"{key} must be an absolute canonical path")
+    required = doc.get("required_policies", [])
+    if not isinstance(required, list) or any(
+        not isinstance(name, str) or not SAFE.fullmatch(name) for name in required
+    ):
+        raise ValueError("required_policies must contain names")
+    if set(required) - set(doc["policies"]):
+        raise ValueError("missing required policy subscriptions")
     return doc
 
 
@@ -135,9 +142,28 @@ def verify_policies(cfg: dict) -> None:
         ["kubectl", "--kubeconfig", cfg["kubeconfig"], "--context", cfg["context"],
          "-n", cfg["namespace"], "get", "tracingpoliciesnamespaced", "-o", "json"],
     )
-    names = {policy["metadata"]["name"] for policy in json.loads(result.stdout)["items"]}
+    items = json.loads(result.stdout)["items"]
+    names = {policy["metadata"]["name"] for policy in items}
     if set(cfg["policies"]) - names:
         raise ValueError("approved tracing policy is absent from the serving namespace")
+
+    # Runtime renders matchLabels. Ignore unrelated workloads in a shared namespace.
+    selector = {}
+    for term in cfg["engine_selector"].split(","):
+        match = re.fullmatch(r"([^=]+)==?([^=]*)", term.strip())
+        if match:
+            selector[match[1].strip()] = match[2].strip()
+    required = set(cfg.get("required_policies", []))
+    for policy in items:
+        metadata = policy["metadata"]
+        if not metadata.get("annotations", {}).get("serving-runtime.local/rule-id"):
+            continue
+        labels = policy.get("spec", {}).get("podSelector", {}).get("matchLabels", {})
+        if not any(key in selector and selector[key] != value for key, value in labels.items()):
+            required.add(metadata["name"])
+    missing = required - set(cfg["policies"])
+    if missing:
+        raise ValueError("missing required policy subscriptions: " + ", ".join(sorted(missing)))
 
 
 def command(*args: str) -> None:

@@ -448,6 +448,8 @@ kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" rollout status deployment
 
 ## 7. 센서 피드와 신원 수집
 
+설치할 때 `policies`에 구독할 정책 이름을 지정한다. 수집기는 같은 네임스페이스에서 엔진 선택자와 일치할 수 있는 Runtime 규칙의 구독 누락을 검사한다. 규칙 ID 주석이 없는 필수 정책은 `required_policies`에도 이름을 넣는다. 필수 정책이 배포 목록이나 구독 목록에 없으면 설치가 중단된다. 정책을 추가한 뒤에는 구독 목록을 갱신하고 설치 검사를 다시 실행한다.
+
 먼저 현재 센서 Pod 이름을 고정해 최소 RBAC를 렌더·검토·적용하고 초기 접속용 단기 CA 고정 kubeconfig를 발급한다. 수집할 Tetragon 정책 이름은 앞에서 검증한 승인 묶음에서 생성해 적용된 정책과 대조한다. 센서 Pod가 교체되면 새 Pod 이름으로 RBAC를 다시 렌더·적용한다. 고객 namespace의 서비스 계정과 역할만 생성하며 Cilium·Tetragon 설치 자체는 건드리지 않는다. 수집기 호스트의 인증 파일은 아래 회전 Pod가 갱신한다. kubelet은 Pod에 투영한 ServiceAccount 토큰을 만료 전에 교체하고 회전 Pod는 매 15초마다 새 토큰을 읽어 0600 kubeconfig에 원자적으로 반영한다.
 
 ```sh

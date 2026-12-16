@@ -168,3 +168,39 @@ def test_status_writer_uses_the_same_sensor_credential_and_gateway_volume(monkey
     assert gateway_config["tetragon_state_path"] == public.replace(
         cfg["output_dir"], installer.GATEWAY_OBSERVATION_DIR, 1,
     )
+
+
+@pytest.mark.parametrize("selector", ["app=serving-engine", "app==serving-engine"])
+def test_unsubscribed_runtime_policy_blocks_install_without_adopting_other_policies(monkeypatch, selector):
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    cfg["engine_selector"] = selector
+    items = [
+        {"metadata": {"name": "other-engine", "annotations": {"serving-runtime.local/rule-id": "TG-FILE-01"}},
+         "spec": {"podSelector": {"matchLabels": {"app": "another-engine"}}}},
+        {"metadata": {"name": "approved-tracing-policy"}},
+        {"metadata": {"name": "third-party"}},
+        {"metadata": {"name": "engine-file", "annotations": {"serving-runtime.local/rule-id": "TG-FILE-01"}},
+         "spec": {"podSelector": {"matchLabels": {"app": "serving-engine"}}}},
+    ]
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        a, 0, stdout=json.dumps({"items": items})))
+    with pytest.raises(ValueError, match="engine-file"):
+        installer.verify_policies(cfg)
+    cfg["policies"].append("engine-file")
+    installer.verify_policies(cfg)
+    units = installer.render(cfg)
+    assert "--policy engine-file" in units["byul-customer-stream.service"]
+    assert "--require-policy engine-file" in units["byul-customer-tetragon-status.service"]
+    assert "third-party" not in "".join(units.values())
+
+
+def test_required_profile_policy_cannot_be_omitted_before_install(tmp_path):
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    cfg["required_policies"] = ["custom-engine-watch"]
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match="missing required policy subscriptions"):
+        installer.settings(path)
+    cfg["policies"].append("custom-engine-watch")
+    path.write_text(json.dumps(cfg))
+    assert "--policy custom-engine-watch" in installer.render(installer.settings(path))[installer.UNITS[1]]

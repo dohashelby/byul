@@ -335,3 +335,16 @@ def test_dashboard_read_waits_through_one_second_overlap(tmp_path, monkeypatch):
             release.set()
         assert len(first.result()["requests"]) == 1
         assert second.result()["total"] == 2
+
+
+def test_missing_backend_never_claims_mock_receipt_or_contacts_live_engine(tmp_path):
+    gateway, engine, service = stores(tmp_path)
+    rid = "4" * 32
+    legacy = row(rid)
+    del legacy["backend_kind"]
+    gateway.append(legacy)
+    engine.append({"request_id": rid, "kind": "receipt"})
+    detail = service.detail(rid, lambda _: pytest.fail("unidentified engine queried"), "a" * 32)
+    assert detail["backend_kind"] is None and detail["final_state"]["backend_kind"] is None
+    assert detail["engine_receipts"] == [] and detail["evidence_state"] == "unknown"
+    assert detail["engine_live"]["status"] == "unknown"

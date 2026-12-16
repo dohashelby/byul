@@ -81,7 +81,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
   if (!d) {
     return c.source === "engine_audit_health"
-      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음<br />vLLM 감사 훅 오류 관측 없음 · SGLang 감사 훅 오류 미수집</div>
+      ? <div className="small muted">엔진 감사 상세 미수집</div>
       : null;
   }
   const lines: [ReactNode, boolean][] = [];
@@ -94,12 +94,12 @@ function CollectorSummary({ c }: { c: Collector }) {
       c.state === "degraded",
     ]);
     lines.push([
-      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "관측 없음"} · 자원 누락 {d.kv_resource_omitted ?? "관측 없음"}
-        <br />KV 훅 오류 {d.kv_hook_errors ?? "관측 없음"} · 설치 오류 {d.kv_hook_install_errors ?? "관측 없음"}</>,
+      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "미수집"} · 자원 누락 {d.kv_resource_omitted ?? "미수집"}
+        <br />KV 훅 오류 {d.kv_hook_errors ?? "미수집"} · 설치 오류 {d.kv_hook_install_errors ?? "미수집"}</>,
       [d.kv_prefix_omitted, d.kv_resource_omitted, d.kv_hook_errors, d.kv_hook_install_errors].some((count) => (count ?? 0) > 0),
     ]);
     lines.push([
-      <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "관측 없음"}</>,
+      <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "미수집"}</>,
       (d.vllm_hook_errors ?? 0) > 0,
     ]);
     lines.push([
@@ -336,8 +336,8 @@ export function RuntimeObservePage() {
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
-                          <Technical title="수집 정보"><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
-                          {(c.detail?.kind === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
+                          <Technical title="수집 정보"><code>{c.source}</code>{c.source !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
+                          {(c.source === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>

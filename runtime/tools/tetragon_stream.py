@@ -101,9 +101,12 @@ class AgentEpochGuard:
 
     def agents(self):
         ready_nodes = node_readiness(self.run, self.context)
-        targets = engine_nodes(self.run, self.context, self.namespace)
-        if self.engine_scope and self.engine_scope != (self.namespace, DEFAULT_ENGINE_LABEL):
-            targets |= engine_nodes(self.run, self.context, *self.engine_scope)
+        # A customer selector replaces the example label in the same namespace.
+        # A separate process namespace adds an independent workload to observe.
+        scope = self.engine_scope or (self.namespace, DEFAULT_ENGINE_LABEL)
+        targets = engine_nodes(self.run, self.context, *scope)
+        if scope[0] != self.namespace:
+            targets |= engine_nodes(self.run, self.context, self.namespace)
         result = self.run(
             [
                 "kubectl",

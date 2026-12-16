@@ -86,7 +86,7 @@ it("AWS Lab 사례 ID와 미확인 판정을 해당 회차 환경·시각과 함
   expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
 });
 
-it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
+it.each([[0, "0"], [undefined, "미수집"], [3, "3"]])(
   "감사 수집 카운터에서 vLLM의 %s와 KV 카운터를 구별한다", async (errors, display) => {
   const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
   const status = structuredClone(STATUS);
@@ -98,7 +98,7 @@ it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
   mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   expect(await screen.findByText(/KV 출처 표 누락 0 · 자원 누락 3/)).toBeTruthy();
-  expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 관측 없음/)).toBeTruthy();
+  expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 미수집/)).toBeTruthy();
   expect(screen.getByText(`vLLM 감사 훅 오류 ${display}`)).toBeTruthy();
   expect(screen.getByText(`SGLang 감사 훅 오류 ${errors ?? "미수집"}`)).toBeTruthy();
   expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 구간 7 · 보고 중인 작성자 1");
@@ -172,4 +172,15 @@ it("viewer 응답에서 상세 배열이 생략돼도 수집 상태를 연다", 
   } finally {
     __setAuthForTest({ status: "loading" });
   }
+});
+
+it("감사 상세 응답이 없으면 오류 없음과 구분한다", async () => {
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [{ ...status.collectors[0], source: "engine_audit_health", detail: null }];
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  const row = (await screen.findByText("engine_audit_health")).closest("tr")!;
+  expect(screen.getByText("엔진 감사 상세 미수집").closest("details")).toBeNull();
+  expect(row.textContent).not.toContain("관측 없음");
 });

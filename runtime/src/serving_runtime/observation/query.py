@@ -147,7 +147,7 @@ class QueryService:
             "unobserved_audit_phases": missing_audit_phases,
             "response_started": source.get("response_started"),
             "backend_cancel": source.get("backend_cancel"),
-            "backend_kind": source.get("backend_kind", "mock"),
+            "backend_kind": source.get("backend_kind"),
             "delivery": {
                 "attempted": delivery.get("attempted") if final is not None else None,
                 "backend_receipt": delivery.get("backend_receipt"),
@@ -448,9 +448,9 @@ class QueryService:
         engine_records, engine_corrupt, engine_truncated = self._matching_records(self._engine_store, request_id)
         final_state = self._request_view(request_id, gateway_records)
         backend_kind = (
-            final_state.get("backend_kind", "mock")
+            final_state.get("backend_kind")
             if final_state is not None
-            else gateway_records[-1].get("backend_kind", "mock")
+            else gateway_records[-1].get("backend_kind")
         )
         matching_receipts = (
             [
@@ -466,7 +466,13 @@ class QueryService:
         # live "not_found" is evidence only for requests from this session.
         same_session = any(record.get("observation_session_id") == current_session_id for record in gateway_records)
         native = None
-        if backend_kind != "mock":
+        if not backend_kind:
+            # Unlabelled retained requests cannot be attributed to the current
+            # mock process or to external engine receipts by request ID alone.
+            live = {"status": "unknown", "queried_at": None}
+            evidence_state = "unknown"
+            evidence_summary = "요청 기록에 엔진 종류가 없어 수신 여부를 확인할 수 없음"
+        elif backend_kind != "mock":
             matching_receipts, live, evidence_state, evidence_summary, native = self._external_request_evidence(
                 request_id, current_session_id, gateway_records, engine_records, final_state, backend_kind,
             )

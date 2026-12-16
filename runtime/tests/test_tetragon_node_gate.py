@@ -62,6 +62,24 @@ class Cluster:
 
 
 class NodeGateTests(unittest.TestCase):
+    def test_custom_selector_does_not_add_unrelated_default_workload_in_same_namespace(self):
+        cluster = Cluster()
+
+        def runner(command):
+            if "app=serving-engine" in command:
+                return response({"items": [{"metadata": {}, "spec": {"nodeName": "w2"}}]})
+            return cluster(command)
+
+        guard = AgentEpochGuard("test", namespace="serving-lab", runner=runner,
+                                engine_scope=("serving-lab", "role=custom"))
+        self.assertEqual(set(guard.agents()), {"w1"})
+        self.assertTrue(any("role=custom" in command for command in cluster.calls))
+        # An independent process namespace still needs the policy workload.
+        guard = AgentEpochGuard("test", namespace="serving-lab", runner=runner,
+                                engine_scope=("other", "role=custom"))
+        self.assertEqual(guard.check()[0]["error"], "AgentUnavailable")
+
+
     def test_status_marks_stopped_worker_only_and_keeps_engine_failure_fatal(self):
         with TemporaryDirectory() as directory:
             cluster = Cluster()

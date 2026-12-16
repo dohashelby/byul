@@ -288,18 +288,28 @@ def attach(state, rows, *, exporter=False):
         return
     cache = {}
     for row in rows:
-        candidates = [e for e in entries if isinstance(e.candidate, dict) and any(
-            r.get("check_id") == row["update"]["id"] for r in (e.candidate.get("checks") if isinstance(e.candidate.get("checks"), list) else []) if isinstance(r, dict))]
-        if not candidates:
+        if row["update"]["retired"] or not entries:
             row["update_execution"] = projection(row)
             continue
-        # Select the exact currently approved report; never fall back to an older successful run.
-        expected = ((snapshot or {}).get("status", {}).get("policy_bundle") or {}).get("update_verification", {}).get("report_ref")
-        matches = [e for e in candidates if e.candidate.get("report_ref") == expected]
-        selected = matches[0] if len(matches) == 1 else None
         historical = None
         try:
-            need(selected is not None, "CURRENT_REPORT_MISSING_OR_AMBIGUOUS")
+            bundle = snapshot["status"].get("policy_bundle") or {}
+            binding = bundle.get("update_verification")
+            need(binding is not None, "CURRENT_VERIFICATION_MISSING")
+            need(binding.get("state") != "unverified_allowed", "CURRENT_REPORT_UNVERIFIED_ALLOWED")
+            expected = binding.get("report_ref")
+            need(binding.get("state") == "report_found" and isinstance(expected, dict) and expected,
+                 "CURRENT_REPORT_REF_INVALID")
+            # Select the approved report before filtering its checks so duplicates stay visible.
+            matches = [e for e in entries if isinstance(e.candidate, dict)
+                       and e.candidate.get("report_ref") == expected]
+            need(matches, "CURRENT_REPORT_NOT_FOUND")
+            need(len(matches) == 1, "CURRENT_REPORT_AMBIGUOUS")
+            selected = matches[0]
+            checks = selected.candidate.get("checks")
+            need(isinstance(checks, list), "UPDATE_EVIDENCE_INVALID")
+            need(any(isinstance(r, dict) and r.get("check_id") == row["update"]["id"] for r in checks),
+                 "CURRENT_REPORT_CHECK_MISSING")
             historical = resolve(state, selected, row, snapshot, historical=True, cache=cache)
             resolved = resolve(state, selected, row, snapshot, cache=cache)
             row["update_execution"] = projection(row, resolved=resolved, exporter=exporter)

@@ -234,3 +234,29 @@ def test_supporting_evidence_viewer_gets_no_route_details(api):
     client.app.state.byul.runtime.checklist_evidence=lambda *,include_route_details=False: flags.append(include_route_details) or []
     assert client.get('/api/runtime/checks').status_code==200
     assert flags==[False]
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("null", "CURRENT_VERIFICATION_MISSING"),
+    ("optional", "CURRENT_REPORT_UNVERIFIED_ALLOWED"),
+    ("other", "CURRENT_REPORT_NOT_FOUND"),
+    ("duplicate", "CURRENT_REPORT_AMBIGUOUS"),
+    ("omitted", "CURRENT_REPORT_CHECK_MISSING"),
+])
+def test_current_report_diagnostics(api, case, reason):
+    client, entry, _, raw, _ = api
+    bundle = raw["policy_bundle"]
+    if case == "null":
+        bundle["update_verification"] = None
+    elif case == "optional":
+        bundle["update_verification"] = dict(state="unverified_allowed", report_ref=None)
+    elif case == "other":
+        bundle["update_verification"]["report_ref"] = dict(entry.candidate["report_ref"], revision=999)
+    elif case == "duplicate":
+        client.app.state.byul.update.snapshot = lambda: ([entry, entry], {})
+    elif case == "omitted":
+        entry.candidate["checks"] = []
+    linked = row(client.get("/api/runtime/checks").json())
+    assert linked["state"] == "blocked"
+    assert linked["reason_codes"] == [reason]
+    assert not any(linked["links"].values())

@@ -14,7 +14,9 @@
         "tier": { "enum": ["plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"] },
         "reason": {
           "enum": ["batch_scope", "degraded_coverage", "slot_overflow", "slot_copy_predates_event",
-                   "relay_gap_overlap", "event_before_oldest_audit_record"]
+                   "relay_gap_overlap", "event_before_oldest_audit_record", "conflicting_audit_ids",
+                   "unresolved_audit", "non_request_scope", "multiple_requests", "duplicate_candidate",
+                   "incomplete_batch"]
         },
         "plugin_match": {
           "anyOf": [{ "$ref": "#/$defs/plugin_attribution_match" }, { "type": "null" }]
@@ -81,6 +83,8 @@
         "source": { "enum": ["sys_audit", "sync_stage_slot"] },
         "audit_event": { "type": ["string", "null"] },
         "stage": { "type": ["string", "null"] },
+        "stage_id": { "type": "integer", "minimum": 1 },
+        "batch_tick": { "type": "integer", "minimum": 1 },
         "slot_state": { "const": "entered" },
         "pid": { "type": ["integer", "null"] },
         "tid": { "type": ["integer", "null"] },

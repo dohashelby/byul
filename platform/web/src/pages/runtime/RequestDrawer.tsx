@@ -120,12 +120,16 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
             : match.audit_event === "byul.file.write" ? "파일 쓰기"
             : match.audit_event === "subprocess.Popen" ? "프로세스 실행" : null
           : null;
+        const local = matches.find(row => row.request_id === d.request_id);
         const matchedElsewhere = matches.length > 0 && !matches.some((match) => match.request_id === d.request_id);
         return <li key={event.event_id}>
           <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
           {" · "}{formatTime(event.observed_at)} · 실행 주체 확인{" "}
           {verdict && <span>{matchedElsewhere && "다른 요청 귀속 "}<AttributionBadge state={verdict.state} /></span>}
           {action && <span> · 감사 기록과 일치한 동작 · {action}</span>}
+          {local?.stage && <span> · 실행 단계 {local.stage}</span>}
+          {local?.stage_id && <span> · 단계 번호 {local.stage_id}</span>}
+          {local?.batch_tick && <span> · 프로세스 내 배치 번호 {local.batch_tick}</span>}
           {verdict?.timeWindowOnly && " · 시간창만 비교"}
           {verdict?.state === "candidate" && ` · ${candidateLabel(count, limited)}`}
           {evidence?.reason && <p className="small muted">{attributionReason(evidence.reason)}</p>}

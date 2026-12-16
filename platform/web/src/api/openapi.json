@@ -13625,7 +13625,13 @@
               "slot_overflow",
               "slot_copy_predates_event",
               "relay_gap_overlap",
-              "event_before_oldest_audit_record"
+              "event_before_oldest_audit_record",
+              "conflicting_audit_ids",
+              "unresolved_audit",
+              "non_request_scope",
+              "multiple_requests",
+              "duplicate_candidate",
+              "incomplete_batch"
             ]
           },
           "plugin_match": {
@@ -13850,6 +13856,14 @@
               "string",
               "null"
             ]
+          },
+          "stage_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "batch_tick": {
+            "type": "integer",
+            "minimum": 1
           },
           "slot_state": {
             "const": "entered"

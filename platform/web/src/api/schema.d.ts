@@ -3892,7 +3892,7 @@ export interface components {
             /** @enum {unknown} */
             tier: "plugin_matched" | "plugin_candidates" | "time_window_only" | "insufficient_coverage";
             /** @enum {unknown} */
-            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record";
+            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record" | "conflicting_audit_ids" | "unresolved_audit" | "non_request_scope" | "multiple_requests" | "duplicate_candidate" | "incomplete_batch";
             plugin_match: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"] | null;
             plugin_matches: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"][];
             coverage?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_coverage"];
@@ -3947,6 +3947,8 @@ export interface components {
             source: "sys_audit" | "sync_stage_slot";
             audit_event?: string | null;
             stage?: string | null;
+            stage_id?: number;
+            batch_tick?: number;
             /** @constant */
             slot_state?: "entered";
             pid?: number | null;

@@ -12,6 +12,7 @@ import ssl
 from datetime import datetime
 from pathlib import Path
 import threading
+import time
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -565,10 +566,18 @@ def run(config: MVPConfig) -> None:
     data_dir = Path(config.data_dir)
     engine: MockEngine | None = None
     gateway: GatewayApp | None = None
-    stop_requested = threading.Event()
-    previous_sigterm = None
+    stop_requested = False
+
+    def request_stop(signum, frame):
+        # Ctrl+C can reach us both directly and via a process launcher. Avoid
+        # taking locks or raising during an in-progress drain.
+        nonlocal stop_requested
+        stop_requested = True
+
+    previous_handlers = {}
     if threading.current_thread() is threading.main_thread():
-        previous_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_requested.set())
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous_handlers[signum] = signal.signal(signum, request_stop)
     try:
         if config.backend == "mock":
             from serving_runtime.devtools.mock_engine import MockEngine
@@ -593,11 +602,8 @@ def run(config: MVPConfig) -> None:
         print(f"Data directory: {data_dir}", flush=True)
         print(f"Query API: {gateway_url}/api/ (화면: byul platform, RUNTIME_BASE_URL={gateway_url})", flush=True)
         print(f"BYUL_CLOCK_SESSION {gateway.observation_session_id}", flush=True)
-        try:
-            while not stop_requested.is_set():
-                stop_requested.wait(0.5)
-        except KeyboardInterrupt:
-            print("Stopping MVP servers.", flush=True)
+        while not stop_requested:
+            time.sleep(0.1)
     finally:
         try:
             if gateway is not None:
@@ -605,5 +611,5 @@ def run(config: MVPConfig) -> None:
             if engine is not None:
                 engine.stop()
         finally:
-            if previous_sigterm is not None:
-                signal.signal(signal.SIGTERM, previous_sigterm)
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)

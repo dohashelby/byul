@@ -366,7 +366,8 @@ def test_stop_drains_response_and_final_audit(lab, stream):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_cli_sigterm_drains_in_flight_response(tmp_path, stream):
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_cli_signal_drains_in_flight_response(tmp_path, stream, stop_signal):
     worker_code = """
 import sys
 from serving_runtime.config.config import MVPConfig
@@ -392,7 +393,11 @@ run(MVPConfig(gateway_port=0, engine_port=0, policy_path=sys.argv[1], data_dir=s
             with ThreadPoolExecutor(max_workers=1) as executor:
                 response = executor.submit(request_output, base, stream)
                 wait_for(lambda: any(row["phase"] == "started" for row in journal.read_all()[0]))
-                process.send_signal(signal.SIGTERM)
+                process.send_signal(stop_signal)
+                if stop_signal == signal.SIGINT:
+                    # A launcher may forward Ctrl+C after the process group receives it.
+                    time.sleep(0.1)
+                    process.send_signal(stop_signal)
                 status, rid, body = response.result(timeout=3)
             assert process.wait(timeout=3) == 0
             assert status == 200 and body

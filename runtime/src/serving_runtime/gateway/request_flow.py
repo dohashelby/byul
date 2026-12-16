@@ -264,6 +264,10 @@ class RequestFlow(RequestValidation, RequestDelivery):
         mark_request_timing("request_validation_finished")
         if prepared is None:
             return
+        # Authorization precedes a potentially slow body read. Recheck before
+        # consuming budget or sending the request to an upstream tokenizer.
+        if not self._grant_current(call, prepared):
+            return
         decision, stream = prepared.decision, prepared.stream
         use_priority = self._scheduling_policy_priority()
         wait_started = time.monotonic() if use_priority else 0.0
@@ -333,6 +337,24 @@ class RequestFlow(RequestValidation, RequestDelivery):
                     self._concurrency.release()
                 finally:
                     self._principal_rates.release(prepared.principal)
+
+    def _grant_current(self, call, prepared) -> bool:
+        generation = getattr(prepared, "auth_generation", None)
+        if generation is None or prepared.principal is None:
+            return True
+        current = self._auth_state()
+        if current.state == "ok" and (
+            current.sha256 == generation
+            or (prepared.principal in current.principals
+                and set(current.roles_for(call.route)).intersection(prepared.principal.roles))
+        ):
+            return True
+        self.finish_without_relay(
+            call.response, call.request_id,
+            transport_decision(403, "AUTH_CHANGED", "request authorization changed before relay"),
+            stream=prepared.stream, close_connection=True,
+        )
+        return False
 
     def _recheck_policy_after_wait(self, response, request_id, prepared, stream, *, route=CHAT_ROUTE) -> bool:
         if getattr(self._concurrency, "fair_status", None) is None:
@@ -518,6 +540,9 @@ class RequestFlow(RequestValidation, RequestDelivery):
                 return
             if metered is not None:
                 counted_input.append(metered)
+        # Token counting and shared admission can both wait on other processes.
+        if not self._grant_current(call, prepared):
+            return
         token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
         refusal = self._principal_rates.charge_tokens(prepared.principal, token_cost)
         if refusal is not None:

@@ -78,3 +78,4 @@ class PreparedRequest:
     pod_dispatch: PodDispatch | None = None
     principal: Principal | None = None
     priority: int | None = None
+    auth_generation: str | None = None

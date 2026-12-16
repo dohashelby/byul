@@ -618,6 +618,37 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertFalse(record["delivery"]["attempted"])
                 self.assertEqual(record["decision"]["reason_code"], reason)
 
+    def test_revocation_during_body_or_metering_prevents_generation(self):
+        from serving_runtime.gateway.engine_client import EngineClient
+        from serving_runtime.gateway.http_handler import Handler
+
+        document = auth_document()
+        document["principals"][0]["rate_limit"] = dict(requests_per_minute=60, burst=10, tokens_per_minute=1000)
+        path = self.write_json("auth.json", document)
+        self.start(path)
+        for owner, method in ((Handler, "read_request_body"), (EngineClient, "count_input_tokens")):
+            original = getattr(owner, method)
+
+            def revoke(instance, *args, **kwargs):
+                result = original(instance, *args, **kwargs)
+                document["principals"][0]["disabled"] = True
+                self.write_json("next.json", document).replace(path)
+                return result
+
+            for stream in (False, True):
+                with self.subTest(method=method, stream=stream):
+                    document["principals"][0]["disabled"] = False
+                    self.write_json("next.json", document).replace(path)
+                    with patch.object(owner, method, revoke):
+                        body = json.dumps(dict(json.loads(chat()), stream=stream)).encode()
+                        status, headers, payload = self.post(body, INFERENCE_TOKEN)
+                    self.assertEqual(status, 403)
+                    self.assertEqual(json.loads(payload)["error"]["code"], "AUTH_CHANGED")
+                    record = self.final_record(headers["X-Request-ID"])
+                    self.assertFalse(record["delivery"]["attempted"])
+                    self.assertEqual(self.receipts(), 0)
+                    self.wait_for_slots(0)
+
     def test_buffered_delivery_checks_only_callers_grant(self):
         document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
         path = self.write_json("auth.json", document)

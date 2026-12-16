@@ -564,4 +564,5 @@ class RequestValidation:
         if derived is None:
             return
         (cache_salt,) = derived
-        return PreparedRequest(policy_snapshot, decision, document, stream, cache_salt, principal=principal)
+        return PreparedRequest(policy_snapshot, decision, document, stream, cache_salt, principal=principal,
+                               auth_generation=getattr(auth_state, "sha256", None))

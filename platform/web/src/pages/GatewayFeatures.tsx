@@ -43,6 +43,10 @@ export function GatewayFeatures({ ctx }: { ctx: FormCtx }) {
         <option value="default">기본 (default)</option><option value="agent">에이전트 (agent)</option>
       </select>
     </label>
+    {!!opening && !toolOn && !outputOn && <button type="button" className="btn" onClick={() => {
+      const { field_opening: _opening, profile: _profile, ...base } = gateway;
+      ctx.set(gatewayPath, base);
+    }}>도구·구조화 출력 설정을 제거하고 기본 프로필로 복귀</button>}
     <FieldMessages ctx={ctx} path={gatewayPath + "/profile"} />
     {toolOn !== outputOn && <span role="status" className={p.fieldWarn}>한 기능만 허용한 조합은 미검증 상태입니다.</span>}
     <label><input type="checkbox" checked={toolOn} onChange={e => change("tools", e.target.checked)} /> 도구 호출 허용</label>

@@ -1,10 +1,11 @@
+import { modelInput } from "../../lib/modelNames";
 import type { components } from "../../api/schema";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/auth";
 import { ApiError, getJson, postJson } from "../../api/client";
 import { PageHead } from "../../components/Misc";
-import { change, modelInput, rates, type Access, type Group, type Rules, type User } from "./access";
+import { change, rates, type Access, type Group, type Rules, type User } from "./access";
 import s from "./access.module.css";
 import ui from "./ui/runtime-ui.module.css";
 

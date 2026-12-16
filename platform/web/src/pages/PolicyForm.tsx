@@ -1,3 +1,4 @@
+import { modelInput, parseModels } from "../lib/modelNames";
 import { useEffect, useMemo, useState } from "react";
 import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision, useInputCatalog, usePolicyInputPreview } from "../api/hooks";
 import type { PolicyDoc, InputCatalog, PolicyInputPreview } from "../api/types";
@@ -113,6 +114,39 @@ const GATEWAY_PATHS: Record<string, string[]> = {
   "3.1": ["output_default_tokens", "output_max_tokens", "max_body_bytes", "max_context_tokens", "max_n", "extra_fields", "profile", "field_opening"],
 };
 
+function AllowedModels({ ctx }: { ctx: FormCtx }) {
+  const path = "/runtime/gateway/allowed_models";
+  const current = modelInput(getIn(ctx.doc, path) as string[]);
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState("");
+  useEffect(() => () => ctx.reportIssue?.(path, null), [ctx.reportIssue]);
+  return <label className={p.field} data-field-path={path}>
+    <span className={p.req}>허용 모델</span>
+    <input aria-label="허용 모델" className="input" aria-required data-list-input="true"
+      aria-invalid={!!error || issuesAt(ctx.issues, path).length > 0}
+      value={draft ?? current} onBlur={() => { if (!error) setDraft(undefined); }}
+      onChange={e => {
+        const text = e.target.value;
+        setDraft(text);
+        try {
+          const models = parseModels(text);
+          if (models.some(model => !model) || new Set(models).size !== models.length) {
+            throw new Error("각 모델 이름을 중복 없이 입력하세요.");
+          }
+          ctx.set(path, models);
+          setError("");
+          ctx.reportIssue?.(path, null);
+        } catch (e) {
+          const message = (e as Error).message;
+          setError(message);
+          ctx.reportIssue?.(path, message);
+        }
+      }} />
+    <span className="small muted">여러 모델은 쉼표로 구분하세요. 이름에 쉼표가 있으면 ["model,a", "model-b"]처럼 입력하세요.</span>
+    <FieldMessages ctx={ctx} path={path} />
+  </label>;
+}
+
 function GatewayFields({ req, ctx }: { req: string; ctx: FormCtx }) {
   if (req === "1.2") return <a className="small" href="#pol-models">기본 정보에서 허용 모델 수정</a>;
   if (req !== "3.1") return null;
@@ -124,7 +158,14 @@ function GatewayFields({ req, ctx }: { req: string; ctx: FormCtx }) {
         <NumberField ctx={ctx} path="/runtime/gateway/output_max_tokens" label="최대 출력 토큰" required />
         <NumberField ctx={ctx} path="/runtime/gateway/max_body_bytes" label="최대 본문 바이트" />
         <NumberField ctx={ctx} path="/runtime/gateway/max_context_tokens" label="최대 문맥 토큰 (입력+출력)" nullable />
-        <NumberField ctx={ctx} path="/runtime/gateway/max_n" label="max_n (선택)" optional />
+        <div data-field-path="/runtime/gateway/max_n">
+          <p>운영 정책의 최대 응답 수(n)는 1입니다.</p>
+          {getIn(ctx.doc, "/runtime/gateway/max_n") != null && getIn(ctx.doc, "/runtime/gateway/max_n") !== 1 &&
+            <button type="button" className="btn" onClick={() => ctx.set("/runtime/gateway/max_n", undefined)}>
+              기존 max_n 값 {String(getIn(ctx.doc, "/runtime/gateway/max_n"))}을 제거하고 기본값 사용
+            </button>}
+          <FieldMessages ctx={ctx} path="/runtime/gateway/max_n" />
+        </div>
       </div>
       <GatewayFeatures ctx={ctx} />
       <ExtraFieldsEditor ctx={ctx} />
@@ -414,7 +455,7 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
               </label>
             )}
             <div id="pol-models">
-              <ListField ctx={ctx} path="/runtime/gateway/allowed_models" label="허용 모델" required />
+              <AllowedModels ctx={ctx} />
             </div>
             <DateTimeField ctx={ctx} path="/validity/valid_from" label="유효 시작" />
             <DateTimeField ctx={ctx} path="/validity/valid_until" label="유효 끝" />

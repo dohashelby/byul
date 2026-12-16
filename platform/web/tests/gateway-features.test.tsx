@@ -44,3 +44,13 @@ it("keeps a legacy lab document read-only for feature changes", () => {
   setup("zeroday-lab");
   expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 });
+
+it("clears the 1.3 section only after both switches are off and returns to the default profile", () => {
+  const gateway = setup();
+  fireEvent.change(screen.getByLabelText("집행 프로필"), { target: { value: "agent" } });
+  fireEvent.click(screen.getByLabelText("도구 호출 허용"));
+  expect(screen.queryByText(/기본 프로필로 복귀/)).toBeNull();
+  fireEvent.click(screen.getByLabelText("도구 호출 허용"));
+  fireEvent.click(screen.getByText(/기본 프로필로 복귀/));
+  expect(gateway()).toEqual({allowed_models:["demo"]});
+});

@@ -53,7 +53,6 @@ def test_gateway_reaches_ready_below_one_gib_with_large_observation_journal(tmp_
 @pytest.mark.skipif(os.environ.get("BYUL_TEST_LARGE_OBSERVATION_JOURNAL") != "1", reason="allocates 500 MB on disk")
 def test_indexed_incident_keeps_only_marker_across_engine_generation_change(tmp_path):
     from datetime import datetime, timedelta, timezone
-    from types import SimpleNamespace
 
     from serving_runtime.observation.event_key_index import EventKeyIndex
     from serving_runtime.observation.store import JsonlStore
@@ -119,11 +118,13 @@ def test_indexed_incident_keeps_only_marker_across_engine_generation_change(tmp_
         }
         (audit / f"engine_audit.api.pid{file_no + 100}.jsonl").write_text(json.dumps(data) + "\n")
 
-    app = object.__new__(GatewayApp)
-    app.config = SimpleNamespace(
-        data_dir=tmp_path, engine_audit_dir=audit, tetragon_identities_path=snapshot, request_deadline_s=300,
+    config = MVPConfig(
+        data_dir=str(tmp_path), engine_audit_dir=str(audit), tetragon_identities_path=str(snapshot),
+        kube_context="test", request_deadline_s=300,
     )
-    app._tetragon_context = "test"
+    policy = Path(__file__).parents[1] / "examples/mvp/policy.json"
+    with MockEngine(port=0) as engine:
+        app = GatewayApp(config, load_policy(policy), engine.address)
     edges = {"start_at": t(3.5), "end_at": t(4.5), "pod": "pod-uid-a"}
     result = app.incident_query("attribute", **edges)
     assert result["window"]["clock_state"] == "bounded"
@@ -142,13 +143,13 @@ def test_indexed_incident_keeps_only_marker_across_engine_generation_change(tmp_
     # the live list path when the indexed incident window is complete.
     listing = project_request_attribution(
         [event], gateway, observation_store=observations, observation_coverage={"truncated": True},
-        gateway_margin_s=300, engine_audit_path=audit, late_clock=late_clock,
+        gateway_margin_s=app.request_deadline_s, engine_audit_path=audit, late_clock=late_clock,
     )
     assert listing[0]["request_attribution"]["request"]["attribution_evidence"]["tier"] == "plugin_matched"
     marked_records = [row for row in gateway.read_all()[0] if row["request_id"] == marked]
     detail = project_request_observations(
         marked, marked_records, observations, gateway, engine_audit_path=audit,
-        gateway_margin_s=300, late_clock=late_clock,
+        gateway_margin_s=app.request_deadline_s, late_clock=late_clock,
     )
     assert detail["observation_window"] == "read"
     assert [entry["attribution_evidence"]["tier"] for entry in detail["entries"]] == ["plugin_matched"]

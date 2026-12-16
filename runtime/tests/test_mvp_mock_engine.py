@@ -1,12 +1,14 @@
 """HTTP tests for the local mock engine and receipt lookup."""
 
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from serving_runtime.devtools.mock_engine import MockEngine
+from serving_runtime.gateway.connection_server import LimitedThreadingHTTPServer
 
 
 class MockEngineTests(unittest.TestCase):
@@ -23,6 +25,22 @@ class MockEngineTests(unittest.TestCase):
     def get_json(self, path: str) -> tuple[int, dict[str, object]]:
         with closing(urlopen(self.base_url + path, timeout=2)) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
+
+    def test_listen_backlog_does_not_change_admission_or_other_servers(self):
+        for bad in (True, 0, -1, 2**31, 1.5):
+            with self.assertRaises(ValueError):
+                MockEngine(port=0, listen_backlog=bad)
+        engine = MockEngine(port=0, listen_backlog=512).start()
+        self.addCleanup(engine.stop)
+        self.assertEqual(engine._server.request_queue_size, 512)
+        self.assertEqual(self.engine._server.request_queue_size, ThreadingHTTPServer.request_queue_size)
+        for cap, expected in ((2, 128), (512, 512)):
+            with LimitedThreadingHTTPServer(
+                ("127.0.0.1", 0), BaseHTTPRequestHandler, max_connections=cap,
+                on_connection_rejected=lambda *_: None,
+            ) as gateway:
+                self.assertEqual(gateway.request_queue_size, expected)
+                self.assertEqual(gateway.connection_status()["limit"], cap)
 
     def test_healthz(self) -> None:
         status, body = self.get_json("/healthz")

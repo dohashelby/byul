@@ -41,6 +41,10 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
         self._active_connections: set[socket.socket] = set()
         self._rejected_connections = 0
         self._max_connections = max_connections
+        # Keep the existing floor for small deployments. On larger listeners,
+        # let the OS queue a full wave while handlers start. listen(2) still
+        # applies the host's backlog cap and the semaphore governs admission.
+        self.request_queue_size = max(self.request_queue_size, min(max_connections, 2**31 - 1))
         self._on_connection_rejected = on_connection_rejected
         super().__init__(server_address, handler)
 

@@ -58,6 +58,7 @@ class MockEngine:
         stall_after_events: int | None = None,
         truncate_after_events: int | None = None,
         split_writes: bool = False,
+        listen_backlog: int | None = None,
     ) -> None:
         if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
             raise ValueError("port must be an integer from 0 through 65535")
@@ -76,6 +77,9 @@ class MockEngine:
             if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
                 raise ValueError(f"{name} must be a non-negative integer or None")
         self.port = port
+        if listen_backlog is not None and (type(listen_backlog) is not int or not 0 < listen_backlog < 2**31):
+            raise ValueError("listen_backlog must be a positive signed 32-bit integer")
+        self.listen_backlog = listen_backlog
         self.response_delay_s = response_delay_s
         self.stream_events = stream_events
         self.stream_interval_s = stream_interval_s
@@ -467,7 +471,16 @@ class MockEngine:
             do_PUT = _unsupported_method
             do_TRACE = _unsupported_method
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler, bind_and_activate=False)
+        try:
+            if self.listen_backlog is not None:
+                server.request_queue_size = self.listen_backlog
+            server.server_bind()
+            server.server_activate()
+        except BaseException:
+            server.server_close()
+            raise
+        self._server = server
         self._thread = threading.Thread(target=self._server.serve_forever, name="mvp-mock-engine", daemon=True)
         self._thread.start()
         return self

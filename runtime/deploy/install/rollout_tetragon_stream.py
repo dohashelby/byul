@@ -12,6 +12,7 @@ import subprocess
 import stat
 import time
 
+DEFAULT_OBSERVATION = Path("/srv/serving/observation")
 FEED = "byul-observation-feed.service"
 STREAM = "byul-tetragon-stream.service"
 
@@ -49,7 +50,7 @@ def atomic(path, value):
     temporary.replace(path)
 
 
-def ready(heartbeat, session, prepared, started, now):
+def ready(heartbeat, session, prepared, started, now, *, observation=DEFAULT_OBSERVATION):
     """Freshness and exact stream scope; an old legacy heartbeat cannot qualify."""
     try:
         at = datetime.fromisoformat(heartbeat["updated_at"].replace("Z", "+00:00")).timestamp()
@@ -60,7 +61,7 @@ def ready(heartbeat, session, prepared, started, now):
             and heartbeat["kind"] == "tetragon"
             and heartbeat["state"] == "running"
             and heartbeat["kube_context"] == prepared["context"]
-            and heartbeat["feed_path"] == "/srv/serving/observation/tetragon.jsonl"
+            and heartbeat["feed_path"] == str(observation / "tetragon.jsonl")
             and started <= began <= at <= now
             and now - at <= 10
             and heartbeat.get("open_gap") is None
@@ -75,7 +76,7 @@ def ready(heartbeat, session, prepared, started, now):
         return False
 
 
-def _rollout(prepared_dir, *, unit_dir=None, observation=Path("/srv/serving/observation"), timeout=45):
+def _rollout(prepared_dir, *, unit_dir=None, observation=DEFAULT_OBSERVATION, timeout=45):
     if not 1 <= timeout <= 120:
         raise ValueError("BOUNDED_TIMEOUT_REQUIRED")
     prepared_dir = Path(prepared_dir)
@@ -133,7 +134,7 @@ def _rollout(prepared_dir, *, unit_dir=None, observation=Path("/srv/serving/obse
                 session = json.loads(read_file(observation / "stream-session.json"))
             except (OSError, ValueError):
                 heartbeat, session = {}, {}
-            if ready(heartbeat, session, prepared, started, time.time()):
+            if ready(heartbeat, session, prepared, started, time.time(), observation=observation):
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError("FRESH_SCOPED_STREAM_NOT_READY")
@@ -149,6 +150,7 @@ def _rollout(prepared_dir, *, unit_dir=None, observation=Path("/srv/serving/obse
             prepared,
             started,
             time.time(),
+            observation=observation,
         ):
             raise RuntimeError("STREAM_LOST_DURING_HANDOVER")
         command("enable", STREAM)
@@ -173,7 +175,7 @@ def _rollout(prepared_dir, *, unit_dir=None, observation=Path("/srv/serving/obse
         raise
 
 
-def rollout(prepared_dir, *, unit_dir=None, observation=Path("/srv/serving/observation"), timeout=45):
+def rollout(prepared_dir, *, unit_dir=None, observation=DEFAULT_OBSERVATION, timeout=45):
     # Check the actual observation owner before creating even a lock file.
     uid = os.geteuid()
     info = observation.lstat()

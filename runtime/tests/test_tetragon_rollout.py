@@ -175,3 +175,12 @@ def test_fifo_lock_is_rejected_without_waiting_for_a_reader(tmp_path):
             rollout.rollout(tmp_path, observation=tmp_path)
     command.assert_not_called()
     assert time.monotonic() - started < 1
+
+
+def test_heartbeat_is_bound_to_selected_directory(tmp_path):
+    prepared, heartbeat, session = documents()
+    start = 1794268800
+    assert not rollout.ready(heartbeat, session, prepared, start, start + 3, observation=tmp_path)
+    heartbeat["feed_path"] = str(tmp_path / "tetragon.jsonl")
+    assert rollout.ready(heartbeat, session, prepared, start, start + 3, observation=tmp_path)
+    assert not rollout.ready(heartbeat, session, prepared, start, start + 3)

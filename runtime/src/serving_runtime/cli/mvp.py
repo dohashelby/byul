@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig
 
 from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
 
@@ -110,8 +110,8 @@ def _add_arguments_1(mvp_parser, *, production):
 
 def _add_fair_queue_arguments(mvp_parser):
     for flag, kwargs in (
-        ("--fair-queue-wait", {"type": float, "default": 0.0, "metavar": "SECONDS"}),
-        ("--fair-queue-max-waiting", {"type": int, "default": 16, "metavar": "N"}),
+        ("--fair-queue-wait", {"type": float, "default": MVPConfig.fair_queue_wait_s, "metavar": "SECONDS"}),
+        ("--fair-queue-max-waiting", {"type": int, "default": MVPConfig.fair_queue_max_waiting, "metavar": "N"}),
         ("--engine-audit-dir", {"metavar": "PATH", "help": "엔진 감사 플러그인 JSONL 디렉터리 또는 파일(기본 꺼짐)"}),
     ):
         mvp_parser.add_argument(flag, **kwargs)
@@ -133,7 +133,7 @@ def _add_arguments_2(mvp_parser):
     mvp_parser.add_argument(
         "--require-client-auth",
         action="store_true",
-        help="운영 설치에서 추론 인증 필수. 기본 인증 파일: /etc/serving/auth/auth.json",
+        help=f"운영 설치에서 추론 인증 필수. 기본 인증 파일: {DEFAULT_PRODUCTION_AUTH_CONFIG}",
     )
     mvp_parser.add_argument("--baseline", metavar="PATH")
     mvp_parser.add_argument("--manifest", metavar="PATH")

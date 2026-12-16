@@ -92,12 +92,12 @@ def _check_product_imports(output):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
-                names = [node.module] if node.module else [item.name for item in node.names]
+                names = [node.module or "", *(item.name for item in node.names)]
             elif isinstance(node, ast.Import):
                 names = [item.name for item in node.names]
             else:
                 continue
-            if any("devtools" in name.split(".") for name in names):
+            if any({"devtools", "labtools", "lab_adapter"}.intersection(name.split(".")) for name in names):
                 raise ValueError("customer source still imports a development tool")
 
 

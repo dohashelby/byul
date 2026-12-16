@@ -214,3 +214,16 @@ assert agent.validate(operation, operation["expected"], None) == operation["expe
     subprocess.run([sys.executable, "-B", "-c", program], cwd=tmp_path, check=True,
                    env={**os.environ, "BYUL_OPERATION_LAB_SELF_APPROVAL": "1",
                         "PYTHONPATH": os.pathsep.join(str(tmp_path / p) for p in ("runtime/src", "platform/api/src"))})
+
+@pytest.mark.parametrize("statement", [
+    "import labtools.customer_flow",
+    "from runtime.labtools import customer_flow",
+    "from runtime import labtools",
+    "from serving_runtime.audit_plugin import lab_adapter",
+])
+def test_product_rejects_experiment_imports(tmp_path, statement):
+    from product_source import _check_product_imports
+
+    (tmp_path / "consumer.py").write_text(statement + "\n")
+    with pytest.raises(ValueError, match="development tool"):
+        _check_product_imports(tmp_path)

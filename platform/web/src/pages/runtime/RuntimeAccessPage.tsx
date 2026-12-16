@@ -35,6 +35,11 @@ function Effective({ user, applied, group }: { user: User; applied: boolean; gro
         <dt>{fields[key]}</dt><dd>{format(key)}</dd>
         <dd className="muted">{user[key] != null ? "개인" : group?.[key] != null ? group.group_id : "기본"}</dd>
       </div>)}
+      {group?.shared_rate_limit && <div><dt>그룹 합산 한도</dt>
+        <dd>{Object.entries(rates).flatMap(([key, title]) => {
+          const n = group.shared_rate_limit?.[key as keyof typeof rates];
+          return n ? [title + " " + n] : [];
+        }).join(" · ")}</dd><dd>{group.group_id}</dd></div>}
     </dl>
   </section>;
 }
@@ -81,6 +86,15 @@ function Editor({ row, group, data, applied, save, dirty }: {
         <label key={key}>{label}<input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} name={key}
           defaultValue={key === "max_output_tokens" ? row?.max_output_tokens ?? "" : row?.rate_limit?.[key as keyof typeof rates] ?? ""} /></label>)}
     </div>
+    {group && <>
+      <h4>그룹 합산 한도</h4>
+      <p className="small muted">구성원 전체가 함께 쓰는 한도입니다. 모두 비우면 합산 한도를 해제합니다. 같은 호스트의 여러 Gateway에서 합산하려면 동일한 전용 사용량 디렉터리를 연결하세요.</p>
+      <div className={s.fields}>
+        {Object.entries(rates).map(([key, label]) => <label key={key}>그룹 {label}
+          <input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} name={"shared_" + key}
+            defaultValue={(row as Group | undefined)?.shared_rate_limit?.[key as keyof typeof rates] ?? ""} /></label>)}
+      </div>
+    </>}
     {!group && <>
       <div className={s.actions}>
         <label><input type="checkbox" name="disabled" defaultChecked={user?.disabled} /> 사용 중지</label>

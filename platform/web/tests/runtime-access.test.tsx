@@ -87,3 +87,21 @@ it("rejects incomplete rates and displays revision conflicts without claiming ap
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("다시 조회"));
   expect(screen.queryByText("적용됨")).toBeNull();
 });
+
+it("keeps per-user defaults and the shared group budget independent", async () => {
+  const fetch = show();
+  await screen.findByText("alice");
+  expect(screen.queryByLabelText("그룹 분당 요청 수")).toBeNull();
+  click("그룹 1");
+  fill("분당 요청 수", "5"); fill("순간 요청 수", "2");
+  fill("그룹 분당 요청 수", "50"); fill("그룹 순간 요청 수", "8");
+  fill("그룹 동시 요청 수", "4"); fill("그룹 분당 토큰 수", "1000"); fill("그룹 순간 토큰 수", "100");
+  click("저장");
+  await screen.findByText("저장 완료 · 반영 중");
+  const body = JSON.parse(String(fetch.mock.calls[1][1].body));
+  expect(body.groups[0].rate_limit).toEqual({ requests_per_minute: 5, burst: 2 });
+  expect(body.groups[0].shared_rate_limit).toEqual({
+    requests_per_minute: 50, burst: 8, max_concurrent: 4, tokens_per_minute: 1000, token_burst: 100,
+  });
+  expect(body.users[0]).not.toHaveProperty("shared_rate_limit");
+});

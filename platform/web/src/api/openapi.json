@@ -689,6 +689,189 @@
         }
       }
     },
+    "/api/runtime/node": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Node",
+        "operationId": "read_node_api_runtime_node_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Update Node",
+        "operationId": "update_node_api_runtime_node_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/backup": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Backup Node",
+        "operationId": "backup_node_api_runtime_node_backup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/restore": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Restore Node",
+        "operationId": "restore_node_api_runtime_node_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/restart": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Restart Node",
+        "operationId": "restart_node_api_runtime_node_restart_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRestart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runtime/notifications": {
       "get": {
         "tags": [
@@ -2596,6 +2779,16 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
             "title": "Group Id"
+          },
+          "shared_rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -4523,6 +4716,229 @@
         ],
         "title": "MonitorWindow"
       },
+      "NodeRestart": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "confirmation": {
+            "type": "string",
+            "const": "GATEWAY_RESTART",
+            "title": "Confirmation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "confirmation"
+        ],
+        "title": "NodeRestart"
+      },
+      "NodeRestore": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "backup": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Backup"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "backup"
+        ],
+        "title": "NodeRestore"
+      },
+      "NodeRevision": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "NodeRevision"
+      },
+      "NodeSettings": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "vllm",
+              "sglang"
+            ],
+            "title": "Backend"
+          },
+          "gateway_port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Gateway Port"
+          },
+          "engine_port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Engine Port"
+          },
+          "max_concurrent_requests": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Requests"
+          },
+          "max_connections": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Max Connections"
+          },
+          "request_deadline_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Deadline S"
+          },
+          "collector_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Collector Interval S"
+          },
+          "collector_stale_after_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Collector Stale After S"
+          },
+          "asset_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Asset Interval S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "gateway_port",
+          "engine_port",
+          "max_concurrent_requests",
+          "max_connections",
+          "request_deadline_s",
+          "collector_interval_s",
+          "collector_stale_after_s",
+          "asset_interval_s"
+        ],
+        "title": "NodeSettings"
+      },
+      "NodeSnapshot": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "failed",
+              "applied"
+            ],
+            "title": "Status"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Backups"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "restart_available": {
+            "type": "boolean",
+            "title": "Restart Available"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "status",
+          "settings",
+          "current",
+          "backups",
+          "checked_at",
+          "restart_available"
+        ],
+        "title": "NodeSnapshot"
+      },
+      "NodeUpdate": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeSettings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "settings"
+        ],
+        "title": "NodeUpdate"
+      },
       "NotSelectedRow": {
         "properties": {
           "check_id": {
@@ -4776,6 +5192,16 @@
             "type": "boolean",
             "title": "Cilium Apply",
             "default": false
+          },
+          "approved_update_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovedUpdateReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "server_values_override": {
             "anyOf": [

@@ -32,20 +32,25 @@ export function change(data: Access, form: FormData, group: boolean, remove: boo
     else body.users = users.filter(u => u.principal_id !== id);
     return body;
   }
-  const limit: Rate = {};
-  for (const key of Object.keys(rates) as (keyof Rate)[]) {
-    if (text(key)) limit[key] = Number(text(key));
+  function rate(prefix = "") {
+    const limit: Rate = {};
+    for (const key of Object.keys(rates) as (keyof Rate)[]) {
+      if (text(prefix + key)) limit[key] = Number(text(prefix + key));
+    }
+    if (!Object.keys(limit).length) return null;
+    const target = prefix ? "그룹 합산" : "사용자별";
+    if (!limit.requests_per_minute || !limit.burst) {
+      throw new Error(target + " 한도를 지정하려면 분당 요청 수와 순간 요청 수를 함께 입력하세요.");
+    }
+    if (limit.token_burst && !limit.tokens_per_minute) throw new Error(target + " 분당 토큰 수도 입력하세요.");
+    return { ...limit, requests_per_minute: limit.requests_per_minute, burst: limit.burst };
   }
-  if (Object.keys(limit).length && (!limit.requests_per_minute || !limit.burst)) {
-    throw new Error("한도를 지정하려면 분당 요청 수와 순간 요청 수를 함께 입력하세요.");
-  }
-  if (limit.token_burst && !limit.tokens_per_minute) throw new Error("분당 토큰 수도 입력하세요.");
   const rules: Rules = {
     roles: list("roles"), allowed_models: list("allowed_models"),
     allowed_tools: form.has("deny") ? [] : list("allowed_tools"),
     max_output_tokens: Number(text("max_output_tokens")) || null,
     service_class: (text("service_class") || null) as Rules["service_class"],
-    rate_limit: limit.requests_per_minute && limit.burst ? { ...limit, requests_per_minute: limit.requests_per_minute, burst: limit.burst } : null,
+    rate_limit: rate(),
   };
   if (!group && !rules.roles && !text("group_id")) throw new Error("역할을 입력하거나 소속 그룹을 선택하세요.");
   if (rules.roles?.some(role => !/^[a-z][a-z0-9_-]{0,63}$/.test(role))) {
@@ -53,7 +58,7 @@ export function change(data: Access, form: FormData, group: boolean, remove: boo
   }
   if (group) {
     if (!rules.roles) throw new Error("그룹 역할을 입력하세요.");
-    const item = { group_id: id, ...rules, roles: rules.roles };
+    const item = { group_id: id, ...rules, roles: rules.roles, shared_rate_limit: rate("shared_") };
     body.groups = data.groups.some(g => g.group_id === id)
       ? data.groups.map(g => g.group_id === id ? item : g) : [...data.groups, item];
   } else {

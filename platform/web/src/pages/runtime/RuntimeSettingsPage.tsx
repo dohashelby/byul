@@ -1,3 +1,4 @@
+import { NodeSettings } from "./NodeSettings";
 import { RetentionSettings } from "./RetentionSettings";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../api/auth";
@@ -34,7 +35,8 @@ export function RuntimeSettingsPage() {
         </div>
       </article>
       {auth.status === "signed_in" && auth.user.role === "admin" &&
-        <RetentionSettings key={auth.user.id} admin={auth.user.id} />}
+        <><NodeSettings key={"node:" + auth.user.id} admin={auth.user.id} />
+          <RetentionSettings key={auth.user.id} admin={auth.user.id} /></>}
       <article id="system-info" className="card card-pad stack">
         <h3>시스템 정보</h3>
         {meta.isError ? <StateView kind="disconnected" detail="자료 출처와 연동 정보를 불러오지 못했습니다. 연결 설정을 확인하세요." /> : meta.data ? <>
@@ -68,7 +70,7 @@ export function RuntimeSettingsPage() {
                     ["실행 ID", s.run_id ? <CopyValue value={s.run_id} label="실행 ID" /> : "기록 없음"],
                   ]}
                 />
-                <p className="notice">수집 설정은 Gateway 실행 옵션과 설정 파일에서 변경하세요.</p>
+                <p className="notice">운영 설정에서 수집 주기를 확인하고 센서별 수신 상태는 수집 상태 화면에서 확인하세요.</p>
               </article>
               <article className="card card-pad stack">
                 <h3>인증</h3>

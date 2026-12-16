@@ -297,6 +297,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Node */
+        get: operations["read_node_api_runtime_node_get"];
+        /** Update Node */
+        put: operations["update_node_api_runtime_node_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backup Node */
+        post: operations["backup_node_api_runtime_node_backup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Node */
+        post: operations["restore_node_api_runtime_node_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart Node */
+        post: operations["restart_node_api_runtime_node_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/notifications": {
         parameters: {
             query?: never;
@@ -933,6 +1002,7 @@ export interface components {
             rate_limit?: components["schemas"]["RateLimit"] | null;
             /** Group Id */
             group_id: string;
+            shared_rate_limit?: components["schemas"]["RateLimit"] | null;
         };
         /** AccessMember */
         AccessMember: {
@@ -1527,6 +1597,76 @@ export interface components {
             /** False Positive Count */
             false_positive_count: number;
         };
+        /** NodeRestart */
+        NodeRestart: {
+            /** Revision */
+            revision: string;
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "GATEWAY_RESTART";
+        };
+        /** NodeRestore */
+        NodeRestore: {
+            /** Revision */
+            revision: string;
+            /** Backup */
+            backup: string;
+        };
+        /** NodeRevision */
+        NodeRevision: {
+            /** Revision */
+            revision: string;
+        };
+        /** NodeSettings */
+        NodeSettings: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "mock" | "vllm" | "sglang";
+            /** Gateway Port */
+            gateway_port: number;
+            /** Engine Port */
+            engine_port: number;
+            /** Max Concurrent Requests */
+            max_concurrent_requests: number;
+            /** Max Connections */
+            max_connections: number;
+            /** Request Deadline S */
+            request_deadline_s: number;
+            /** Collector Interval S */
+            collector_interval_s: number;
+            /** Collector Stale After S */
+            collector_stale_after_s: number;
+            /** Asset Interval S */
+            asset_interval_s: number;
+        };
+        /** NodeSnapshot */
+        NodeSnapshot: {
+            /** Revision */
+            revision: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "failed" | "applied";
+            settings: components["schemas"]["NodeSettings"] | null;
+            current: components["schemas"]["NodeSettings"] | null;
+            /** Backups */
+            backups: string[];
+            /** Checked At */
+            checked_at: string | null;
+            /** Restart Available */
+            restart_available: boolean;
+        };
+        /** NodeUpdate */
+        NodeUpdate: {
+            /** Revision */
+            revision: string;
+            settings: components["schemas"]["NodeSettings"];
+        };
         /** NotSelectedRow */
         NotSelectedRow: {
             /** Check Id */
@@ -1593,6 +1733,7 @@ export interface components {
              * @default false
              */
             cilium_apply: boolean;
+            approved_update_report?: components["schemas"]["ApprovedUpdateReport"] | null;
             /** Server Values Override */
             server_values_override?: {
                 [key: string]: unknown;
@@ -5358,6 +5499,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_node_api_runtime_node_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+        };
+    };
+    update_node_api_runtime_node_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backup_node_api_runtime_node_backup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRevision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_node_api_runtime_node_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_node_api_runtime_node_restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRestart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
                 };
             };
             /** @description Validation Error */

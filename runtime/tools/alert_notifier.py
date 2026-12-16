@@ -32,7 +32,7 @@ import stat
 import subprocess
 import sys
 import time
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -531,10 +531,10 @@ def empty_state() -> dict[str, Any]:
     }
 
 
-def unreachable(state: dict[str, Any], reason: str) -> list[dict[str, Any]]:
+def unreachable(state: dict[str, Any], reason: str, threshold: int = GATEWAY_FAILURES_BEFORE_ALERT) -> list[dict[str, Any]]:
     """Count a failed cycle; alert once after consecutive failures (edge triggered)."""
     state["gateway_failures"] = int(state.get("gateway_failures", 0)) + 1
-    if state["gateway_failures"] >= GATEWAY_FAILURES_BEFORE_ALERT and not state.get("gateway_down_alerted"):
+    if state["gateway_failures"] >= threshold and not state.get("gateway_down_alerted"):
         state["gateway_down_alerted"] = True
         return [
             _alert(
@@ -567,6 +567,7 @@ def collect(
     tetragon: bool = True,
     gpu: bool = True,
     health_only: bool = False,
+    failure_threshold: int = GATEWAY_FAILURES_BEFORE_ALERT,
 ) -> list[dict[str, Any]]:
     """Advance state and return new alerts. Gateway failures become one edge-triggered alert."""
     first_run = not state.get("initialized")
@@ -578,7 +579,7 @@ def collect(
             denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
             obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
     except GatewayUnavailable as error:
-        return unreachable(state, str(error))
+        return unreachable(state, str(error), failure_threshold)
     tetragon_state = _optional_health(reader, "/api/tetragon-status") if tetragon else None
     gpu_state = _optional_health(reader, "/api/gpu-status") if gpu else None
     alerts = []
@@ -771,7 +772,15 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- CLI
 
 
-def managed_channel(root: Path, state: dict) -> tuple[str, str, str, bool]:
+class ManagedChannel(NamedTuple):
+    name: str
+    format: str
+    endpoint: str
+    draining: bool
+    failure_threshold: int
+
+
+def managed_channel(root: Path, state: dict) -> ManagedChannel:
     """Resolve the preconfigured channel. Never route queued alerts to a new recipient."""
     info = root.lstat()
     if not root.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
@@ -796,7 +805,11 @@ def managed_channel(root: Path, state: dict) -> tuple[str, str, str, bool]:
         finally:
             os.close(fd)
 
-    selected = read("settings.json")["channel"]
+    selection = read("settings.json")
+    selected = selection["channel"]
+    count = selection.get("failure_threshold", GATEWAY_FAILURES_BEFORE_ALERT)
+    if type(count) is not int or not 1 <= count <= 100 or selection.keys() - {"channel", "failure_threshold"}:
+        raise ValueError("invalid notification settings")
     key = state.get("channel") if state["pending"] else selected
     if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", key):
         raise ValueError("invalid or missing channel")
@@ -807,7 +820,7 @@ def managed_channel(root: Path, state: dict) -> tuple[str, str, str, bool]:
         url = check_webhook_url(entry["url"])
     except SystemExit:
         raise ValueError("invalid channel address") from None
-    return key, entry["format"], url, key != selected
+    return ManagedChannel(key, entry["format"], url, key != selected, count)
 
 
 def main(argv=None) -> int:
@@ -860,9 +873,10 @@ def main(argv=None) -> int:
     while True:
         with state_lock(args.state):
             state = load_state(args.state)
+            threshold = GATEWAY_FAILURES_BEFORE_ALERT
             if directory:
                 try:
-                    key, args.format, endpoint, draining = managed_channel(Path(directory), state)
+                    key, args.format, endpoint, draining, threshold = managed_channel(Path(directory), state)
                 except (OSError, KeyError, ValueError, RecursionError):
                     print("Notification channel unavailable; check local settings", file=sys.stderr)
                     if not args.watch:
@@ -885,7 +899,7 @@ def main(argv=None) -> int:
             state["mode"] = "send" if webhook else "preview"
             if directory:
                 save_state(Path(directory) / "current.json", {
-                    "channel": key, "mode": state["mode"], "checked_at": _now(),
+                    "channel": key, "mode": state["mode"], "checked_at": _now(), "failure_threshold": threshold,
                 })
             if directory and draining:
                 connection = nullcontext(None)
@@ -903,14 +917,14 @@ def main(argv=None) -> int:
                         state,
                         tetragon=not args.no_tetragon,
                         gpu=not args.no_gpu,
-                        health_only=args.health_only,
+                        health_only=args.health_only, failure_threshold=threshold,
                     )
             except (
                 OSError,
                 RuntimeError,
                 subprocess.SubprocessError,
             ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
-                alerts = unreachable(state, "PORT_FORWARD_FAILED")
+                alerts = unreachable(state, "PORT_FORWARD_FAILED", threshold)
             queue(state, alerts)
             if persist:
                 save_state(args.state, state)  # Persist cursors and retry queue before network delivery.

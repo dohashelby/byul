@@ -6,7 +6,7 @@ import { NotificationSettings } from "../src/pages/runtime/NotificationSettings"
 import { renderAt, mockApi } from "./helpers";
 
 const path = "/api/runtime/notifications";
-const snapshot = { revision: "r1", channels: ["ops", "dev"], channel: "ops", current: "ops",
+const snapshot = { failure_threshold: 2, revision: "r1", channels: ["ops", "dev"], channel: "ops", current: "ops",
   checked_at: "2026-12-16T00:00:00Z", mode: "preview", status: "applied" };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -49,4 +49,16 @@ it("keeps server error bodies out of the screen and requires a refresh on confli
   expect((await screen.findByRole("alert")).textContent).toContain("다시 조회");
   expect(document.body.innerHTML).not.toContain("secret-detail");
   expect((screen.getByText("채널 저장") as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("retains the operator threshold when switching channels", async () => {
+  const fetch = vi.fn(async (_: string, init: RequestInit) => Response.json(init.method === "PUT" ?
+    { ...snapshot, status: "pending", channel: "dev", failure_threshold: 4 } : snapshot));
+  vi.stubGlobal("fetch", fetch);
+  renderAt("/", "/", <NotificationSettings admin="admin" />);
+  fireEvent.change(await screen.findByRole("spinbutton"), { target: { value: "4" } });
+  fireEvent.change(screen.getByLabelText("등록 채널"), { target: { value: "dev" } });
+  fireEvent.click(screen.getByText("채널 저장"));
+  await screen.findByText("저장 완료 · 반영 대기");
+  expect(JSON.parse(String(fetch.mock.calls[1][1].body))).toEqual({ channel: "dev", revision: "r1", failure_threshold: 4 });
 });

@@ -110,6 +110,14 @@ class AccessUpdate(Strict):
     users: list[AccessChange]
 
 
+class AccessPreview(Strict):
+    revision: str
+    added: list[str]
+    removed: list[str]
+    changed: list[str]
+    unchanged: int
+
+
 class AccessSnapshot(Strict):
     revision: str
     groups: list[AccessGroup]
@@ -143,6 +151,11 @@ def observe(state: AppState, ref: str | None):
 @router.get("/access")
 def read_access(actor=Depends(admin), state: AppState = Depends(get_state)) -> AccessSnapshot:
     return access(state, None, None)
+
+
+@router.post("/access/preview")
+def preview_access(body: AccessUpdate, actor=Depends(admin), state: AppState = Depends(get_state)) -> AccessPreview:
+    return access(state, body, None, preview=True)
 
 
 @router.put("/access")
@@ -287,11 +300,17 @@ def reference(data, nonce):
     return "byul-access-" + digest(encode([nonce, data]))
 
 
-def publish(path, directory, document, data, original, state, audit):
-    nonce = secrets.token_hex(16)
-    ref = reference(data, nonce)
-    raw = encode({**document, "auth_ref": ref})
-    validate_runtime(state, raw, 422)
+def impact(before, after, revision):
+    # Compare the expanded grants delivered to the Gateway. Only IDs cross the API.
+    old, new = split(before)[2], split(after)[2]
+    common = old.keys() & new.keys()
+    changed = sorted(key for key in common if old[key] != new[key])
+    return AccessPreview(revision=revision, added=sorted(new.keys() - old.keys()),
+                         removed=sorted(old.keys() - new.keys()), changed=changed,
+                         unchanged=len(common) - len(changed))
+
+
+def publish(path, directory, raw, data, original, audit, nonce, ref):
     # Write immutable inheritance state first. The auth file is the sole commit point.
     with (directory / ref).open("xb") as sidecar:
         sidecar.write(encode(dict(file=digest(raw), data=data, nonce=nonce)))
@@ -315,10 +334,9 @@ def publish(path, directory, document, data, original, state, audit):
             os.replace(staged, path)
         finally:
             staged.unlink(missing_ok=True)
-    return raw
 
 
-def access(state, update, audit):
+def access(state, update, audit, *, preview=False):
     path = state.settings.runtime_auth_file
     if not path:
         if update:
@@ -344,9 +362,16 @@ def access(state, update, audit):
             if update:
                 if update.revision != digest(raw):
                     raise HTTPException(409, "인증 설정이 변경되었습니다. 새로고침하세요.")
-                document, data = prepare(update, document, data)
-                raw = publish(path, directory, document, data, raw, state, audit)
-                document = json.loads(raw)
+                candidate, data = prepare(update, document, data)
+                nonce = secrets.token_hex(16)
+                ref = reference(data, nonce)
+                candidate["auth_ref"] = ref
+                encoded = encode(candidate)
+                validate_runtime(state, encoded, 422)
+                if preview:
+                    return impact(document, candidate, update.revision)
+                publish(path, directory, encoded, data, raw, audit, nonce, ref)
+                document, raw = candidate, encoded
             groups = {g["group_id"]: AccessGroup(**g) for g in data["groups"]}
             members = []
             for row in data["users"]:

@@ -49,7 +49,7 @@ def test_notifier_channel_readback_and_freshness(tmp_path, directory, monkeypatc
         assert SECRET not in result.text and result.json()["status"] == "pending"
         assert client.put(URL, headers=headers, json=body).status_code == 409
         assert json.loads((directory / "settings.json").read_text()) == {"channel": "team"}
-        assert notifier.managed_channel(directory, notifier.empty_state()) == ("team", "slack", SECRET, False)
+        assert notifier.managed_channel(directory, notifier.empty_state()) == ("team", "slack", SECRET, False, 2)
 
         def acknowledge(channel, delta=0, mode="preview"):
             when = datetime.now(timezone.utc) + timedelta(seconds=delta)
@@ -63,7 +63,7 @@ def test_notifier_channel_readback_and_freshness(tmp_path, directory, monkeypatc
         assert client.put(URL, headers=headers, json={"channel": "team"}).json()["status"] == "pending"
         assert client.put(URL, headers=headers, json={"channel": "local"}).json()["status"] == "pending"
         draining = dict(notifier.empty_state(), channel="team", pending=[{}])
-        assert notifier.managed_channel(directory, draining) == ("team", "slack", SECRET, True)
+        assert notifier.managed_channel(directory, draining) == ("team", "slack", SECRET, True, 2)
         assert acknowledge("team")["status"] == "pending"
         active = acknowledge("local", mode="send")
         assert active["status"] == "applied" and active["mode"] == "send"
@@ -96,3 +96,23 @@ def test_no_authorization_by_default(tmp_path, role):
         else:
             assert result.status_code == 403
         assert client.put(URL, json={"channel": "team"}, headers=headers).status_code == (409 if role == "admin" else 403)
+
+
+def test_alert_threshold_controls_real_notifier(tmp_path, directory, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "runtime/tools"))
+    import alert_notifier as notifier
+
+    with make(tmp_path, notify_dir=directory) as client:
+        headers, _ = session_headers(client, "admin")
+        for bad in (0, -1, 101, True, "1"):
+            assert client.put(URL, headers=headers, json=dict(channel="team", failure_threshold=bad)).status_code == 422
+        result = client.put(URL, headers=headers, json=dict(channel="team", failure_threshold=3))
+        assert result.status_code == 200
+        state = notifier.empty_state()
+        threshold = notifier.managed_channel(directory, state).failure_threshold
+        assert threshold == 3
+        assert [len(notifier.unreachable(state, "TIMEOUT", threshold)) for _ in range(4)] == [0, 0, 1, 0]
+        for value, expected in [(2, "pending"), (3, "applied")]:
+            write(directory / "current.json", dict(channel="team", mode="preview",
+                checked_at=datetime.now(timezone.utc).isoformat(), failure_threshold=value))
+            assert client.get(URL).json()["status"] == expected

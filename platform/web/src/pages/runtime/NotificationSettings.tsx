@@ -49,15 +49,26 @@ export function NotificationSettings({ admin }: { admin: string }) {
         <form className={s.actions} onSubmit={submit}>
           <label>등록 채널 <select className="select" disabled={busy || query.isFetching || query.isError}
             value={selected && channels.includes(selected) ? selected : ""} required
-            onChange={e => { setSaved(false); setEdit({ channel: e.target.value, revision: data.revision }); }}>
+            onChange={e => { setSaved(false); setEdit({ ...edit, channel: e.target.value, revision: data.revision }); }}>
             <option value="" disabled>채널 선택</option>
             {channels.map(name => <option key={name} value={name}>{name}</option>)}
           </select></label>
+          <label>Gateway 연속 조회 실패 알림 기준
+            <input className="input" type="number" name="failure_threshold" min={1} max={100} required
+              value={edit?.failure_threshold === null ? "" : edit?.failure_threshold ?? data.failure_threshold ?? ""}
+              disabled={!selected || busy || query.isFetching || query.isError}
+              onChange={e => {
+                setSaved(false);
+                if (selected) setEdit({ channel: selected, revision: data.revision,
+                  failure_threshold: e.target.value === "" ? null : e.target.valueAsNumber });
+              }} />
+          </label>
           <button className="btn btn-primary" disabled={busy || query.isFetching || query.isError || !edit || !!error}>채널 저장</button>
         </form>
         <p>저장 채널 {data.channel ? show(data.channel) : "미선택"} · 알림 도구의 마지막 확인 채널 {show(data.current)}
           {" · "}{data.mode === "preview" ? "미리보기 (발송 안 함)" : data.mode === "send" ? "발송 모드" : "모드 미확인"}
           {" · "}{data.checked_at ? new Date(data.checked_at).toLocaleString("ko-KR") : "확인 시각 없음"}</p>
+        <p>연속 조회 실패 시 알림 · 저장 {data.failure_threshold}회 · 적용 {data.current_threshold == null ? "미확인" : data.current_threshold + "회"}</p>
         <p className="small muted">최근 5분 안에 알림 도구가 저장한 설정을 읽으면 적용됨으로 표시합니다. 발송 결과는 전송 기록에서 확인하세요. 전송 대기 건이 있으면 채널 전환이 늦어질 수 있습니다.</p>
       </>)}
     {error && <p role="alert">{error}</p>}

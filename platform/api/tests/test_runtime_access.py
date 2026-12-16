@@ -212,3 +212,28 @@ def test_audit_failure_does_not_publish(tmp_path, auth_file, monkeypatch):
         assert client.put(URL, json=update(before), headers=headers).status_code == 503
         assert raw == auth_file.read_bytes()
         assert snapshot(client) == before
+
+
+def test_preview_compares_inherited_grants_without_publishing(tmp_path, auth_file):
+    preview = URL + "/preview"
+    with make(tmp_path, runtime_auth_file=auth_file) as client:
+        headers, _ = session_headers(client, "admin")
+        body = update(snapshot(client))
+        body["groups"] = [dict(group_id="team", roles=["inference"], max_output_tokens=9)]
+        body["users"] = [dict(principal_id="inherit", token=KEY, group_id="team"),
+                         dict(principal_id="fixed", token=KEY+"2", group_id="team", max_output_tokens=3)]
+        initial = client.put(URL, headers=headers, json=body)
+        before = auth_file.read_bytes()
+        sidecars = set(tmp_path.rglob("*"))
+        assert client.post(preview, headers=headers, json=body).status_code == 409
+        body = update(initial.json())
+        body["groups"][0]["max_output_tokens"] = 7
+        body["users"].append(dict(principal_id="new", token=KEY+"3", group_id="team"))
+        result = client.post(preview, headers=headers, json=body)
+        assert result.json() == dict(revision=body["revision"], added=["new"], changed=["inherit"],
+                                     removed=[], unchanged=1)
+        assert KEY not in result.text and "token_sha256" not in result.text
+        body["users"][-1]["token"] = KEY
+        assert client.post(preview, headers=headers, json=body).status_code == 422
+        assert auth_file.read_bytes() == before and set(tmp_path.rglob("*")) == sidecars
+        assert client.post(preview, json=body).status_code == 403

@@ -27,10 +27,13 @@ CHANNEL = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 class NotificationSelection(Strict):
     channel: str = Field(pattern=CHANNEL)
     revision: str | None = None
+    failure_threshold: int | None = Field(default=None, ge=1, le=100)
 
 
 class NotificationSnapshot(Strict):
     channels: list[str]
+    failure_threshold: int = 2
+    current_threshold: int | None = None
     revision: str = ""
     channel: str | None = None
     current: str | None = None
@@ -86,6 +89,13 @@ def channels(root):
     return sorted(entries), changed
 
 
+def threshold(value):
+    count = value.get("failure_threshold", 2)
+    if type(count) is not int or not 1 <= count <= 100:
+        raise ValueError
+    return count
+
+
 def snapshot(root: Path | None):
     if root is None:
         return NotificationSnapshot(channels=[], status="not_configured")
@@ -95,12 +105,13 @@ def snapshot(root: Path | None):
         selection, saved = read_private(root / "settings.json")
         result.revision = digest(encode([registered, saved, selection]))
         if selection is not None:
-            if set(selection) != {"channel"} or selection["channel"] not in result.channels:
+            if set(selection) - {"failure_threshold"} != {"channel"} or selection["channel"] not in result.channels:
                 return result
+            result.failure_threshold = threshold(selection)
             result.channel = selection["channel"]
         current, written = read_private(root / "current.json")
         if current is not None:
-            if (set(current) != {"channel", "mode", "checked_at"} or current["channel"] not in result.channels
+            if (set(current) - {"failure_threshold"} != {"channel", "mode", "checked_at"} or current["channel"] not in result.channels
                     or current["mode"] not in ("preview", "send") or not isinstance(current["checked_at"], str)):
                 return result
             checked = datetime.fromisoformat(current["checked_at"].replace("Z", "+00:00"))
@@ -109,11 +120,13 @@ def snapshot(root: Path | None):
             elapsed = (datetime.now(timezone.utc) - checked).total_seconds()
             if elapsed < 0:
                 return result
+            result.current_threshold = threshold(current)
             result.current = current["channel"]
             result.mode = current["mode"]
             result.checked_at = checked.isoformat()
             latest = max(registered, saved or 0)
-            if (result.current == result.channel and elapsed < 300 and written >= latest
+            if (result.current == result.channel and result.current_threshold == result.failure_threshold
+                    and elapsed < 300 and written >= latest
                     and checked.timestamp() >= latest / 1e9):
                 result.status = "applied"
                 return result
@@ -148,16 +161,20 @@ def save_notifications(body: NotificationSelection, request: Request, actor=Depe
             previous, saved = read_private(path)
             if body.revision is not None and body.revision != digest(encode([registered, saved, previous])):
                 raise HTTPException(409, "알림 설정이 변경되었습니다. 새로고침하세요.")
-            if previous is not None and set(previous) != {"channel"}:
+            if previous is not None and set(previous) - {"failure_threshold"} != {"channel"}:
                 raise ValueError
             with tempfile.NamedTemporaryFile(dir=root, delete=False) as temp:
                 staged = Path(temp.name)
                 try:
-                    temp.write(encode({"channel": body.channel}))
+                    count = body.failure_threshold if body.failure_threshold is not None else threshold(previous or {})
+                    selection = {"channel": body.channel}
+                    if count != 2:
+                        selection["failure_threshold"] = count
+                    temp.write(encode(selection))
                     temp.flush()
                     os.fsync(temp.fileno())
                     request.app.state.auth.audit("runtime_notification_selection_requested",
-                                                 username=actor["id"], channel=body.channel)
+                                                 username=actor["id"], channel=body.channel, failure_threshold=count)
                     os.replace(staged, path)
                 finally:
                     staged.unlink(missing_ok=True)

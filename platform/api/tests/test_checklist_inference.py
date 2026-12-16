@@ -98,6 +98,16 @@ def test_common_observation_requires_actual_request_or_management_event():
     assert checks_for_record(dict(health_state='unknown'),'engine_health')==[]
 
 
+def test_management_summary_requires_valid_feed_key_when_event_id_is_redacted():
+    summary = dict(kind="management_access", event_key="c" * 64)
+    assert checks_for_record(summary, "management_listener") == ["OBS-01"]
+    assert checks_for_record(summary, "gateway") == []
+    assert checks_for_record(dict(summary, kind="other"), "management_listener") == []
+    assert checks_for_record(dict(summary, event_id="invalid"), "management_listener") == []
+    for key in (None, 42, "c" * 63, "z" * 64):
+        assert checks_for_record(dict(summary, event_key=key), "management_listener") == []
+
+
 def test_declared_links_are_counted_separately_from_observation():
     raw=dict(request_id='a'*32, phase='final', recorded_at=TIME, data_origin='synthetic',
              decision=dict(rule_id='authentication', result='DENIED'),delivery=dict(attempted=False),

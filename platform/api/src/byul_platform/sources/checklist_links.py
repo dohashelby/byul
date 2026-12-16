@@ -24,9 +24,16 @@ def link_parts(record: dict[str, Any], source: str, *, engine_scope=None):
     if (source == "gateway" and record.get("phase") in ("started","final")
             and isinstance(record.get("request_id"),str) and re.fullmatch(r"[0-9a-f]{32}",record["request_id"])):
         inferred.add("OBS-01")
-    if (source == "management_listener" and record.get("kind")=="management_access"
-            and isinstance(record.get("event_id"),str) and re.fullmatch(r"[0-9a-f]{32}",record["event_id"])):
-        inferred.add("OBS-01")
+    if source == "management_listener" and record.get("kind") == "management_access":
+        # Runtime summaries omit the private event ID but keep the feed key.
+        if "event_id" in record:
+            event_id = record["event_id"]
+            if isinstance(event_id, str) and re.fullmatch(r"[0-9a-f]{32}", event_id):
+                inferred.add("OBS-01")
+        else:
+            key = record.get("event_key")
+            if isinstance(key, str) and _SHA.fullmatch(key):
+                inferred.add("OBS-01")
     if source == "gateway":
         # These request-local proofs require a final disposition and delivery state.
         inferred.difference_update({"REQ-08", "REQ-09", "LIF-04"})

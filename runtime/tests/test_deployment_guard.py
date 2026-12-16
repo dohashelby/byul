@@ -332,6 +332,19 @@ class DeploymentGuardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.verify()
 
+    def test_required_result_cannot_hide_a_failed_axis_behind_security_pass(self):
+        self.prepare_bound_audit_fixture()
+        baseline = self.res
+        self.verify()
+        for axis in ("functional", "performance"):
+            with self.subTest(axis=axis):
+                verdicts = baseline.verdicts.model_copy(update={axis: Verdict("FAIL")})
+                self.res = baseline.model_copy(update={"verdicts": verdicts}).seal()
+                self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+                self.save()
+                with self.assertRaisesRegex(ValueError, axis):
+                    self.verify()
+
     def test_fail_unknown_stale_wrong_engine_and_tampered_evidence_rejected(self):
         for verdict in ("FAIL", "UNKNOWN"):
             self.res = self.res.model_copy(

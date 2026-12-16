@@ -51,9 +51,9 @@ if [ "${RUNTIME_DEMO:-0}" = "1" ] && [ ! -f "$RUNTIME_DATA_DIR/observations.json
   echo "합성 관측 자료 넣기: runtime/tests/fixtures/enforcement"
   (cd "$ROOT/runtime" && \
     "${RT[@]}" enforce ingest --kind hubble --input tests/fixtures/enforcement/hubble_flows.synthetic.jsonl \
-      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent deploy/lab/intent.lab-v1.1.json && \
+      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent lab/kind/intent.lab-v1.1.json && \
     "${RT[@]}" enforce ingest --kind tetragon --input tests/fixtures/enforcement/tetragon_events.synthetic.jsonl \
-      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent deploy/lab/intent.lab-v1.1.json) || true
+      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent lab/kind/intent.lab-v1.1.json) || true
 fi
 
 if [ "${RUNTIME_DEMO:-0}" = "1" ]; then
@@ -65,7 +65,7 @@ if [ "${RUNTIME_DEMO:-0}" = "1" ]; then
     if (cd "$ROOT/runtime" && "${RT[@]}" enforce ingest --kind tetragon \
       --input tests/fixtures/enforcement/tetragon_override.synthetic.jsonl \
       --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab \
-      --intent deploy/lab/intent.lab-v1.1.json); then
+      --intent lab/kind/intent.lab-v1.1.json); then
       touch "$DEMO_OVERRIDE_MARKER"
     fi
   fi

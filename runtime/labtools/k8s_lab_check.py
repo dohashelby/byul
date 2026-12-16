@@ -123,7 +123,7 @@ class LabChecker(NetworkCases, PolicyCases):
         self.repo_root = (repo_root or Path(__file__).resolve().parents[1]).resolve()
         self.sleep = sleeper
         self.port_waiter = port_waiter
-        self.intent = self.repo_root / "deploy/lab/intent.lab.json"
+        self.intent = self.repo_root / "lab/kind/intent.lab.json"
         self.rendered_dir = self.state_dir / "rendered"
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.run_id = f"k8s-lab-{timestamp}-{os.getpid()}"
@@ -133,8 +133,8 @@ class LabChecker(NetworkCases, PolicyCases):
         self.task_checks = task_checks
         self.secret_enforce_check = secret_enforce_check
         self.sigkill_probe_check = sigkill_probe_check
-        self.intent_v11 = self.repo_root / "deploy/lab/intent.lab-v1.1.json"
-        self.task_pods = self.repo_root / "deploy/lab/task-check-pods.yaml"
+        self.intent_v11 = self.repo_root / "lab/kind/intent.lab-v1.1.json"
+        self.task_pods = self.repo_root / "lab/kind/task-check-pods.yaml"
         self.rendered_v11_dir = self.state_dir / "rendered-v1.1"
         titles = dict(CASE_TITLES)
         if task_checks or secret_enforce_check or sigkill_probe_check:

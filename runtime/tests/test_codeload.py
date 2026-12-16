@@ -27,7 +27,7 @@ AT = datetime.now(timezone.utc)
 
 
 def intent_document(engine="gpu-lab"):
-    return json.loads((ROOT / "runtime/deploy" / engine / "intent.aws-lab.json").read_text())
+    return json.loads((ROOT / "runtime/lab" / engine / "intent.aws-lab.json").read_text())
 
 
 def raw_event(path="/cache/hf/modules/demo.py", *, at=AT):

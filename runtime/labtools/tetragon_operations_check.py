@@ -98,7 +98,7 @@ def check(output: Path, *, restart_agent=False):
         ready = fixture.kube("wait", "pods", "--all", "--for=condition=Ready", "--timeout=60s", timeout=65)
         if ready.returncode:
             raise RuntimeError("operational fixture pods did not become ready")
-        intent = json.loads((ROOT / "deploy/lab/intent.lab-v1.1.json").read_text())
+        intent = json.loads((ROOT / "lab/kind/intent.lab-v1.1.json").read_text())
         intent["namespace"] = fixture.namespace
         intent["engine"]["labels"] = {"app": "byul-operations-probe"}
         intent["protected_paths"]["secret_paths"] = [PROBE_PATH]

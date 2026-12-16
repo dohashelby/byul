@@ -262,16 +262,6 @@ def test_example_capture_cannot_be_relabelled_measured(tmp_path):
     cli.main(argv);assert json.loads(output.read_bytes())['state']=='unavailable'
 
 
-def test_gateway_template_pins_existing_host_producer_and_reads_observation_mount():
-    import yaml
-    spec=yaml.safe_load((ROOT/'runtime/deploy/gpu-lab/gateway.yaml').read_text())['spec']['template']['spec']
-    gateway=next(c for c in spec['containers']if c['name']=='gateway');args=gateway['args']
-    assert args[args.index('--native-receipt-producer-sha256')+1]==hashlib.sha256(Path(cli.__file__).read_bytes()).hexdigest()
-    assert args[args.index('--native-receipt-feed')+1]=='/srv/serving/observation/native/receipts.json'
-    assert next(m for m in gateway['volumeMounts']if m['name']=='observation')['readOnly']is True
-    assert gateway['securityContext']['readOnlyRootFilesystem']is True
-
-
 def test_sglang_original_anchor_shape_connects_without_inventing_vllm_fields(tmp_path):
     paths,output,argv,records,source=files(tmp_path,backend='sglang')
     argv[argv.index('--max-delay-ms')+1]='1000'

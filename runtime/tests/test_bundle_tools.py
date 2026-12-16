@@ -35,7 +35,7 @@ from serving_runtime.policy.policy import load_policy
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "deploy/gpu-lab"
+LAB = ROOT / "lab/gpu-lab"
 
 
 def _a4_root_lstat(root):
@@ -99,7 +99,7 @@ class BundleToolsTest(unittest.TestCase):
         self.out = self.root / "out"
 
     def _build(self, engine):
-        lab = ROOT / ("deploy/gpu-lab-sglang" if engine == "sglang" else "deploy/gpu-lab")
+        lab = ROOT / ("lab/gpu-lab-sglang" if engine == "sglang" else "lab/gpu-lab")
         self.server_path.write_bytes((ROOT / "tests/fixtures" / f"bundle-server-{engine}.json").read_bytes())
         intent_path = self.root / f"{engine}-intent.json"
         intent_path.write_text(

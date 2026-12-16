@@ -130,7 +130,7 @@ def main():
         from serving_runtime.enforcement.intent import parse_intent
         from serving_runtime.enforcement.tetragon import render_manifests
         from serving_runtime.enforcement.attribution import KERNEL_DATA
-        d=json.loads((root/'deploy/gpu-lab/intent.aws-lab.json').read_text())
+        d=json.loads((root/'lab/gpu-lab/intent.aws-lab.json').read_text())
         d.pop('tetragon_kernel_identity',None)
         rendered=render_manifests(parse_intent(d))['tetragon-tg-code-01.json']
         assert all(x['data']==KERNEL_DATA for x in rendered['spec']['kprobes'])

@@ -44,14 +44,14 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
     health["metadata"]["name"] = "runtime-tg-health-01"
     health["metadata"]["annotations"]["serving-runtime.local/rule-id"] = "TG-HEALTH-01"
     policies["tetragon-tg-health-01.json"] = health
-    sentinel = json.loads((ROOT / "deploy/lab/tetragon-sentinel.json").read_text())
+    sentinel = json.loads((ROOT / "lab/kind/tetragon-sentinel.json").read_text())
     sentinel["metadata"]["namespace"] = intent.namespace
     for container in (
         sentinel["spec"]["template"]["spec"]["initContainers"] + sentinel["spec"]["template"]["spec"]["containers"]
     ):
         container["image"] = image
     names = sorted(policy["metadata"]["name"] for policy in policies.values())
-    stream_service = (ROOT / "deploy/gpu-lab/host/byul-tetragon-stream.service").read_text()
+    stream_service = (ROOT / "lab/gpu-lab/host/byul-tetragon-stream.service").read_text()
     stream_service = re.sub(
         r"(?: --policy [a-z0-9.-]+)+", "".join(" --policy " + name for name in names), stream_service
     )

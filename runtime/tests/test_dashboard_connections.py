@@ -308,7 +308,7 @@ class ExternalEnforcementTests(unittest.TestCase):
             policy_state = load_policy(policy_path)
             policy = policy_state.policy
             intent_path = root / "intent.json"
-            intent_path.write_bytes((ROOT / "deploy/lab/intent.lab.json").read_bytes())
+            intent_path.write_bytes((ROOT / "lab/kind/intent.lab.json").read_bytes())
             bundle = {
                 "policy_ref": {
                     "policy_id": policy.policy_id,
@@ -477,7 +477,7 @@ class LabPublicationTests(unittest.TestCase):
             self.assertEqual(LabReportSource(root).read()["report"]["run_id"], "old-run")
 
     def test_aws_gateway_connects_public_sources_on_readonly_mount(self):
-        text = (ROOT / "deploy/gpu-lab/gateway.yaml").read_text()
+        text = (ROOT / "lab/gpu-lab/gateway.yaml").read_text()
         self.assertIn(
             "- --tetragon-state\n            - /srv/serving/observation/tetragon-status/tetragon-state.json", text
         )

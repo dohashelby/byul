@@ -32,7 +32,7 @@ def approved(tmp_path, request):
     server = json.loads((ROOT / "tests/fixtures/bundle-server-vllm.json").read_text())
     server["target"]["launch_settings"] = {"byul_audit_plugin_sha256": "a"*64}
     server["target"]["launch_settings"].update(getattr(request, "param", {}))
-    intent = (ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text()
+    intent = (ROOT / "lab/gpu-lab/intent.aws-lab.json").read_text()
     (tmp_path / "intent.json").write_text(intent.replace("REPLACE_IMAGE_DIGEST_HEX", "a"*64)
                                        .replace("REPLACE_PROFILE", "test"))
     for name, value in [("policy", policy), ("server", server)]:

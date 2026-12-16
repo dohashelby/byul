@@ -1,4 +1,4 @@
-"""Complete-path overlay (deploy/gpu-lab-split-full): offline render checks.
+"""Complete-path overlay (lab/gpu-lab-split-full): offline render checks.
 
 It adds back, on top of the minimum split, the inputs the control-node relay now
 fills: the engine node's management-listener copy, the asset report and the GPU
@@ -21,9 +21,9 @@ from serving_runtime.config.config import MVPConfig
 from tools import node_observation_relay as relay_mod
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "deploy/gpu-lab"
-SPLIT = ROOT / "deploy/gpu-lab-split"
-FULL = ROOT / "deploy/gpu-lab-split-full"
+BASE = ROOT / "lab/gpu-lab"
+SPLIT = ROOT / "lab/gpu-lab-split"
+FULL = ROOT / "lab/gpu-lab-split-full"
 UNIT = ROOT / "deploy/agent/serving-runtime-node-relay.service.example"
 
 

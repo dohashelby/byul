@@ -619,7 +619,7 @@ class SglangGatewayHttpTests(unittest.TestCase):
 
 class SGLangDeploymentFilesTests(unittest.TestCase):
     def test_engine_launch_uses_source_backed_options(self) -> None:
-        root = Path(__file__).resolve().parents[1] / "deploy" / "gpu-lab-sglang"
+        root = Path(__file__).resolve().parents[1] / "lab" / "gpu-lab-sglang"
         manifest = (root / "engine.yaml").read_text(encoding="utf-8")
         self.assertIn("- --config", manifest)
         self.assertIn('- --context-length\n            - "2112"', manifest)

@@ -9,3 +9,6 @@ contracts/examples/** -text
 /update/PROGRESS.md export-ignore
 /update/docs/WORK_ORDER_*.md export-ignore
 /update/docs/b-work/CONTINUATION.md export-ignore
+
+# Internal engineering notes are not part of source archives.
+/runtime/internal export-ignore

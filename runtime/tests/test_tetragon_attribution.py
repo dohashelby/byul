@@ -208,7 +208,7 @@ class AttributionTests(unittest.TestCase):
 
     def test_opt_in_renderer_preserves_default_bytes_and_instruments_all_file_rules(self):
         self.assertEqual(KERNEL_DATA[1]["resolve"], "group_leader.start_boottime")
-        document = json.loads((ROOT / "deploy/lab/intent.lab-v1.1.json").read_text())
+        document = json.loads((ROOT / "lab/kind/intent.lab-v1.1.json").read_text())
         before = render_manifests(parse_intent(document))
         document["tetragon_kernel_identity"] = False
         self.assertEqual(before, render_manifests(parse_intent(document)))

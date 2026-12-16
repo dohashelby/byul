@@ -64,8 +64,10 @@ platform/scripts/run-with-runtime.sh
 | `src/serving_runtime/`의 `policy/`, `config/`, `target/` | 정책과 묶음, 설정, 엔진 대상 관리 |
 | `src/serving_runtime/`의 `enforcement/`, `observation/`, `operations/` | 규칙 생성, 이벤트 처리, 적용 상태 확인 |
 | `src/serving_runtime/cli/` | 명령줄 진입점 |
-| `deploy/` | 호스트 설치 및 CPU·GPU 랩 배포 |
-| `tools/`, `labtools/` | 운영 도구와 실험·인수 도구 |
+| `deploy/` | 호스트 설치와 고객 배포 |
+| [lab/](lab/README.md) | CPU·GPU와 로컬 클러스터 시험 구성 |
+| `tools/` | 운영 및 검증 도구 |
+| [labtools/](labtools/README.md) | 실험·인수용 Python 도구 |
 | `tests/`, `examples/`, `docs/` | 회귀 시험, 설정 예시, 상세 안내 |
 
 ## 5. 현재 상태
@@ -74,7 +76,7 @@ platform/scripts/run-with-runtime.sh
 | --- | --- |
 | 로컬 모의 엔진 | 요청 검사, 허용·거부 응답, 스트리밍과 기록 조회 |
 | vLLM CPU · 로컬 kind | 실제 vLLM 요청 중계, 로컬 kind에서 통신 제한과 관측을 확인했습니다. |
-| AWS GPU 랩 · vLLM | 실제 엔진에서 요청 처리·통신 제한·관측을 시험했습니다. 환경별 절차와 확인 범위는 [인수 시험 절차](deploy/gpu-lab/ACCEPTANCE.md)에 있습니다. |
+| AWS GPU 랩 · vLLM | 실제 엔진에서 요청 처리·통신 제한·관측을 시험했습니다. 환경별 절차와 확인 범위는 [인수 시험 절차](lab/gpu-lab/ACCEPTANCE.md)에 있습니다. |
 | AWS GPU 랩 · SGLang | 이전 판본에서 일부 요청·관측 시험을 통과했습니다. |
 
 2026년 11월 17일 AWS GPU 랩의 Tetragon 집행 실험은 [과거 시험 기록](docs/verification/shell-exec-deny.md)에서 확인할 수 있습니다. 제품의 엔진 내부 행위 관측은 위 구성요소 표를 따릅니다.
@@ -125,5 +127,5 @@ sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m 
 
 - [고객 설치 안내](deploy/gateway/customer/INSTALL.md) · [설치 점검과 복구](deploy/install/README.md)
 - [사용법과 설정](docs/상세_안내.md) · [기능별 지원 범위](docs/지원_미지원_목록.md)
-- [정책 묶음 입력과 변환 규칙](docs/정책묶음_변환규칙.md) · [서버에서 정책 적용하기](deploy/gpu-lab/정책_수동적용_절차.md)
-- [vLLM CPU 랩](deploy/cpu-lab/README.md) · [AWS GPU 랩](deploy/gpu-lab/README.md) · [인수 시험 절차](deploy/gpu-lab/ACCEPTANCE.md)
+- [정책 묶음 입력과 변환 규칙](docs/정책묶음_변환규칙.md) · [서버에서 정책 적용하기](lab/gpu-lab/정책_수동적용_절차.md)
+- [vLLM CPU 랩](lab/cpu-lab/README.md) · [AWS GPU 랩](lab/gpu-lab/README.md) · [인수 시험 절차](lab/gpu-lab/ACCEPTANCE.md)

@@ -759,7 +759,7 @@ class AdapterIntegrationTests(unittest.TestCase):
         self.assertNotIn("exec_verdict", other)
 
     def test_aws_intent_phase_and_no_phase_classification(self) -> None:
-        intent = load_intent(ROOT / "deploy/gpu-lab/intent.aws-lab.json")
+        intent = load_intent(ROOT / "lab/gpu-lab/intent.aws-lab.json")
         with tempfile.TemporaryDirectory() as directory:
             timeline = Path(directory) / "timeline.json"
             for phase in ("loading", "compiling", "inferring"):
@@ -812,7 +812,7 @@ class AdapterIntegrationTests(unittest.TestCase):
             )
 
     def test_aws_engine_container_attribution(self) -> None:
-        intent = load_intent(ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json")
+        intent = load_intent(ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json")
         policy = ExecPolicy(intent)
         event = exec_event("/opt/sglang/bin/python3", "2026-11-03T07:32:05Z")
         pod = event["process_exec"]["process"]["pod"]
@@ -838,7 +838,7 @@ class AdapterIntegrationTests(unittest.TestCase):
         self.assertEqual(warning["container_attribution"], "unavailable")
 
     def test_sglang_compiler_is_phase_scoped_and_shell_stays_suspect(self) -> None:
-        intent = load_intent(ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json")
+        intent = load_intent(ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json")
         raw_cicc = "/usr/local/cuda/bin/../nvvm/bin/cicc"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "timeline.json"
@@ -894,7 +894,7 @@ class AdapterIntegrationTests(unittest.TestCase):
                 )
 
     def test_sglang_inferring_triton_ptxas_requires_exact_path_and_parent(self) -> None:
-        intent = load_intent(ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json")
+        intent = load_intent(ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json")
         ptxas = "/opt/sglang/lib/python3.12/site-packages/triton/backends/nvidia/bin/ptxas"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "timeline.json"
@@ -938,7 +938,7 @@ class AdapterIntegrationTests(unittest.TestCase):
             ("gpu-lab-sglang", "/opt/sglang/bin/python3"),
         ):
             with self.subTest(intent=intent_path):
-                intent = load_intent(ROOT / "deploy" / intent_path / "intent.aws-lab.json")
+                intent = load_intent(ROOT / "lab" / intent_path / "intent.aws-lab.json")
                 self.assertNotIn("/proc/self/exe", intent.allowed_engine_binaries)
                 self.assertNotIn("/dev/fd/11", intent.allowed_engine_binaries)
                 self.assertIn("/usr/bin/nvidia-ctk", intent.allowed_engine_binaries)
@@ -1033,7 +1033,7 @@ class AdapterIntegrationTests(unittest.TestCase):
 class CacheMountPathTests(unittest.TestCase):
     """AWS lab layout: only the current generation is mounted at /cache."""
 
-    AWS_INTENT = Path(__file__).resolve().parents[1] / "deploy" / "gpu-lab" / "intent.aws-lab.json"
+    AWS_INTENT = Path(__file__).resolve().parents[1] / "lab" / "gpu-lab" / "intent.aws-lab.json"
 
     def mounted_document(self) -> dict:
         document = v11_document()

@@ -243,7 +243,7 @@ def render(*, run_id, engine_image, lifecycle_dir=None, api_key_secret=None, usa
 
 GATEWAY_PORT = 8080
 GATEWAY_LOOPBACK_PORT = 8081
-# runtime Gateway는 설계상 127.0.0.1에만 바인딩한다(runtime deploy/gpu-lab README의 미결 노출 방식).
+# runtime Gateway는 설계상 127.0.0.1에만 바인딩한다(runtime lab/gpu-lab README의 미결 노출 방식).
 # lab에서는 같은 Pod의 중계 컨테이너가 0.0.0.0:8080을 127.0.0.1:8081로 넘긴다. runtime 코드는 바꾸지 않는다.
 RELAY = r"""
 import socket,threading

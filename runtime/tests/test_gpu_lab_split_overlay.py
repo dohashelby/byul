@@ -1,4 +1,4 @@
-"""Gateway/engine split overlay (deploy/gpu-lab-split): offline render checks.
+"""Gateway/engine split overlay (lab/gpu-lab-split): offline render checks.
 
 The overlay moves the Gateway and its evidence records to a CPU control node and
 drops the four inputs that only exist on the engine node. These tests render it
@@ -18,8 +18,8 @@ from serving_runtime.cli.mvp import _options_from_args
 from serving_runtime.config.config import MVPConfig
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "deploy/gpu-lab"
-SPLIT = ROOT / "deploy/gpu-lab-split"
+BASE = ROOT / "lab/gpu-lab"
+SPLIT = ROOT / "lab/gpu-lab-split"
 CONTROL_LABEL = "byul.io/role"
 
 # Flags (with their values) that only make sense when the Gateway shares a node

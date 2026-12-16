@@ -1,4 +1,4 @@
-"""Engine-node agent (deploy/gpu-lab-split/engine-agent): offline render checks.
+"""Engine-node agent (lab/gpu-lab-split/engine-agent): offline render checks.
 
 The agent is a read-only window onto a few engine-node files. These tests render
 the manifests and check that it lands only on engine nodes, mounts nothing
@@ -17,8 +17,8 @@ from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "deploy/gpu-lab"
-AGENT = ROOT / "deploy/gpu-lab-split/engine-agent"
+BASE = ROOT / "lab/gpu-lab"
+AGENT = ROOT / "lab/gpu-lab-split/engine-agent"
 CONTROL_LABEL = "byul.io/role"
 ENGINE_LABEL = "byul.io/engine-node"
 CODE_ROOT = "/opt/byul/runtime"
@@ -169,5 +169,5 @@ def test_labels_tie_the_pods_to_the_policies(documents, pod):
 
 
 def test_the_minimum_path_overlay_does_not_include_the_agent():
-    names = {d["metadata"]["name"] for d in render(ROOT / "deploy/gpu-lab-split")}
+    names = {d["metadata"]["name"] for d in render(ROOT / "lab/gpu-lab-split")}
     assert "byul-node-agent" not in names and "node-agent" not in names

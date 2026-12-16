@@ -37,9 +37,9 @@ def runtime_cli(monkeypatch, store_client):
 
 
 def _inputs():
-    summary = json.loads((RUNTIME / "deploy/gpu-lab/platform-approval.aws-lab.json").read_text())
+    summary = json.loads((RUNTIME / "lab/gpu-lab/platform-approval.aws-lab.json").read_text())
     server = json.loads((RUNTIME / "tests/fixtures/bundle-server-vllm.json").read_text())
-    intent = json.loads((RUNTIME / "deploy/gpu-lab/intent.aws-lab.json").read_text()
+    intent = json.loads((RUNTIME / "lab/gpu-lab/intent.aws-lab.json").read_text()
                         .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64).replace("REPLACE_PROFILE", "test"))
     env = json.loads((ROOT / "contracts/examples/environment.json").read_text())
     env["environment_id"] = "bundle-test-env"
@@ -91,7 +91,7 @@ def test_export_real_runtime_golden_and_audit(store_client, tmp_path):
         members = {member.name: archive.extractfile(member).read() for member in archive.getmembers()}
     manifest = members["bundle-test/bundle.json"]
     assert hashlib.sha256(manifest).hexdigest() == metadata["bundle_sha256"]
-    assert members["bundle-test/runtime-policy.json"] == (RUNTIME / "deploy/gpu-lab/policy.aws-lab.json").read_bytes()
+    assert members["bundle-test/runtime-policy.json"] == (RUNTIME / "lab/gpu-lab/policy.aws-lab.json").read_bytes()
     bundle_dir = tmp_path / "bundle-test"
     bundle_dir.mkdir()
     for name, content in members.items():

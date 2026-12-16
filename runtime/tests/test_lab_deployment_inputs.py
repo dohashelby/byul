@@ -24,7 +24,7 @@ SCOPE = {"target_ref": "target-approved", "policy_ref": "a" * 64, "run_id": "byu
 
 
 @pytest.mark.parametrize(
-    "path", ["deploy/gpu-lab/engine-management-sidecar.patch.yaml", "deploy/gpu-lab-sglang/engine.yaml"]
+    "path", ["lab/gpu-lab/engine-management-sidecar.patch.yaml", "lab/gpu-lab-sglang/engine.yaml"]
 )
 def test_existing_sidecar_templates_receive_all_four_explicit_scope_flags(path):
     original = yaml.safe_load((ROOT / path).read_text())
@@ -154,9 +154,9 @@ def test_conflicting_mount_or_flag_is_rejected_without_mutating_input(tmp_path):
 @pytest.mark.parametrize(
     "path,container,readonly",
     [
-        ("deploy/gpu-lab/engine-management-sidecar.patch.yaml", "management-listener", False),
-        ("deploy/gpu-lab-sglang/engine.yaml", "management-listener", False),
-        ("deploy/gpu-lab/gateway.yaml", "gateway", True),
+        ("lab/gpu-lab/engine-management-sidecar.patch.yaml", "management-listener", False),
+        ("lab/gpu-lab-sglang/engine.yaml", "management-listener", False),
+        ("lab/gpu-lab/gateway.yaml", "gateway", True),
     ],
 )
 def test_management_journal_is_connected_with_separate_writer_and_reader_mounts(path, container, readonly):
@@ -178,7 +178,7 @@ def test_management_journal_is_connected_with_separate_writer_and_reader_mounts(
         assert "management_listener=" + mount["mountPath"] + "/heartbeat.json" in args
 
 
-@pytest.mark.parametrize("path", ["deploy/gpu-lab/gateway.yaml", "deploy/lab/manifests/lab.yaml"])
+@pytest.mark.parametrize("path", ["lab/gpu-lab/gateway.yaml", "lab/kind/manifests/lab.yaml"])
 def test_gateway_readiness_waits_for_the_configured_listener_without_auth_credentials(path):
     documents = list(yaml.safe_load_all((ROOT / path).read_text()))
     deployment = next(
@@ -198,7 +198,7 @@ def test_gateway_readiness_waits_for_the_configured_listener_without_auth_creden
 
 
 def test_shipped_gateway_requires_inference_auth_from_mandatory_secret():
-    document = yaml.safe_load((ROOT / "deploy/gpu-lab/gateway.yaml").read_text())
+    document = yaml.safe_load((ROOT / "lab/gpu-lab/gateway.yaml").read_text())
     pod = document["spec"]["template"]["spec"]
     gateway = next(container for container in pod["containers"] if container["name"] == "gateway")
     assert gateway["args"][0] == "serve"
@@ -214,7 +214,7 @@ def test_shipped_gateway_requires_inference_auth_from_mandatory_secret():
 
 
 def test_gateway_loopback_probe_fails_before_listen_and_succeeds_after_listen():
-    document = yaml.safe_load((ROOT / "deploy/gpu-lab/gateway.yaml").read_text())
+    document = yaml.safe_load((ROOT / "lab/gpu-lab/gateway.yaml").read_text())
     command = next(c for c in document["spec"]["template"]["spec"]["containers"] if c["name"] == "gateway")[
         "readinessProbe"
     ]["exec"]["command"]

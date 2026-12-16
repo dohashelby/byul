@@ -65,7 +65,7 @@ class AssetBindingTest(unittest.TestCase):
         target["model"]["revision"] = "7ae557604adf67be50417f59c2c2f167def9a775"
         intent = parse_intent(
             json.loads(
-                (ROOT / "deploy/gpu-lab/intent.aws-lab.json")
+                (ROOT / "lab/gpu-lab/intent.aws-lab.json")
                 .read_text()
                 .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64)
                 .replace("REPLACE_PROFILE", "test")
@@ -174,7 +174,7 @@ class AssetBindingTest(unittest.TestCase):
             (model / "config.json").write_text("config")
             intent_path = root / "intent.json"
             intent_raw = (
-                (ROOT / "deploy/gpu-lab/intent.aws-lab.json")
+                (ROOT / "lab/gpu-lab/intent.aws-lab.json")
                 .read_text()
                 .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64)
                 .replace("REPLACE_PROFILE", "test")

@@ -159,7 +159,7 @@ class TargetRegistrationTests(TempMixin, unittest.TestCase):
         self.assertEqual(broken.gateway_decision("mock-engine-001")[0], "TARGET_UNAVAILABLE")
 
     def test_sglang_digest_only_registration_and_pod_gate(self) -> None:
-        template = json.loads((ROOT / "deploy/gpu-lab-sglang/target.aws-lab.json").read_text())
+        template = json.loads((ROOT / "lab/gpu-lab-sglang/target.aws-lab.json").read_text())
         digest = "sha256:" + "a" * 64
         template["engine"]["image_digest"] = digest
         registration = load_target(self.write("sglang.json", template))

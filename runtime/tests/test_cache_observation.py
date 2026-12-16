@@ -25,7 +25,7 @@ def source(tmp_path):
 
     target, _, pod = AssetBindingTest().setup_binding()
     raw = (
-        (ROOT / "deploy/gpu-lab/intent.aws-lab.json")
+        (ROOT / "lab/gpu-lab/intent.aws-lab.json")
         .read_text()
         .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64)
         .replace("REPLACE_PROFILE", "test")

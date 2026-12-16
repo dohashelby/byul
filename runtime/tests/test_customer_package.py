@@ -114,7 +114,7 @@ def test_source_inventory_needs_no_previous_release_or_lab_template(tmp_path):
     assert (tmp_path / "engine-management-observer.yaml").is_file()
     assert not (tmp_path / "runtime/labtools").exists()
     assert not (tmp_path / "runtime/tests").exists()
-    assert not (tmp_path / "runtime/deploy/gpu-lab-split").exists()
+    assert not (tmp_path / "runtime/lab/gpu-lab-split").exists()
     for name in (REPO / api).rglob("*.py"):
         if name.name not in {"demo.py", "lab_profile.py"}:
             assert (tmp_path / name.relative_to(REPO)).read_bytes() == name.read_bytes()

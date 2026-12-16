@@ -45,7 +45,7 @@ root 소유·명시 reader mode·정규 파일·NOFOLLOW·inode/내용 안정성
 
 ## 호스트 상시 서비스 설치
 
-`deploy/gpu-lab/host/install-native-observer.sh`가 승인된 UPDATE Python과 현재 소스 경로로 system unit `byul-native-receipts.service`를 생성·검사하고 `enable`·`restart`한다. 서비스는 부팅 후 시작하고 프로세스 장애 때 5초 뒤 재시작한다. 설정 오류는 종료 코드 2로 멈추므로 원인을 수정한 뒤 명시적으로 재시작한다. Gateway·Platform 서비스와 별개로 실행한다.
+`lab/gpu-lab/host/install-native-observer.sh`가 승인된 UPDATE Python과 현재 소스 경로로 system unit `byul-native-receipts.service`를 생성·검사하고 `enable`·`restart`한다. 서비스는 부팅 후 시작하고 프로세스 장애 때 5초 뒤 재시작한다. 설정 오류는 종료 코드 2로 멈추므로 원인을 수정한 뒤 명시적으로 재시작한다. Gateway·Platform 서비스와 별개로 실행한다.
 
 설치 전 기존 승인 절차에서 ENV·전체 target·prepared session과 원 assets를 확정한다. `host/native-observer.example.json`의 네 SHA256 자리에는 승인된 실제 bytes의 해시를 넣는다. ENV·target·manifest는 root 소유 0600 또는 지정 reader GID의 0640 정규 파일로 보관하고 상위 디렉터리의 group/other 쓰기를 막는다. manifest와 같은 디렉터리에 원 assets 전체를 bytes 그대로 보존한다. 이 입력들은 서비스를 재시작해도 고정되며 파일이 바뀌면 새 세대에 자동 결속하지 않고 설정 오류로 멈춘다. 엔진 교체 시 기존 target 비교가 수집 오류를 내고 이전 feed는 stale이 된다. 새 ENV·target·prepared와 해당 해시는 관리자가 승인 절차에서 함께 교체한다.
 
@@ -55,7 +55,7 @@ root 소유·명시 reader mode·정규 파일·NOFOLLOW·inode/내용 안정성
 # 위의 root 소유 feed/snapshot 디렉터리를 먼저 준비한다.
 # native-observer.json에는 승인된 경로·해시·reader GID를 기록한다.
 sudo install -o 0 -g 0 -m 0600 /approved/native-observer.json /etc/serving-runtime/native-observer.json
-sudo /approved/byul/runtime/deploy/gpu-lab/host/install-native-observer.sh \
+sudo /approved/byul/runtime/lab/gpu-lab/host/install-native-observer.sh \
   /approved/update-venv/bin/python /etc/serving-runtime/native-observer.json
 sudo systemctl status byul-native-receipts.service
 ```

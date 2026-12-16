@@ -24,7 +24,7 @@ spec.loader.exec_module(tool)
 
 
 def intent():
-    raw = (ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json").read_bytes()
+    raw = (ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json").read_bytes()
     return parse_intent(
         json.loads(raw.replace(b"REPLACE_IMAGE_DIGEST_HEX", b"a" * 64).replace(b"REPLACE_PROFILE", b"cpu"))
     )

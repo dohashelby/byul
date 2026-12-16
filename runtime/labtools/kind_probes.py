@@ -23,7 +23,7 @@ TETRAGON_POLL_INTERVAL = 5.0
 L05_MEASUREMENT_NOTE = "적용 직후 측정; 이전 관측에서 시간 경과 후 불일치 사례 있음"
 TETRAGON_EXPORT_REMEDIATION = (
     "helm upgrade tetragon cilium/tetragon --version 1.7.1 -n kube-system "
-    "--reuse-values -f deploy/lab/tetragon-values.yaml"
+    "--reuse-values -f lab/kind/tetragon-values.yaml"
 )
 CASE_TITLES = {
     "L-01": "정책 적용 전 기준선",

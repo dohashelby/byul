@@ -45,7 +45,7 @@ from labtools.k8s_lab_check import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB_INTENT = ROOT / "deploy/lab/intent.lab.json"
+LAB_INTENT = ROOT / "lab/kind/intent.lab.json"
 
 
 class FakeRunner:
@@ -828,9 +828,9 @@ class ReportTests(unittest.TestCase):
 
 class LabIntentTests(unittest.TestCase):
     def test_dockerfile_and_lab_workloads_keep_requested_runtime_shape(self) -> None:
-        dockerfile = (ROOT / "deploy/lab/Dockerfile").read_text(encoding="utf-8")
-        manifest = (ROOT / "deploy/lab/manifests/lab.yaml").read_text(encoding="utf-8")
-        runner = (ROOT / "deploy/lab/run_fake_engine.py").read_text(encoding="utf-8")
+        dockerfile = (ROOT / "lab/kind/Dockerfile").read_text(encoding="utf-8")
+        manifest = (ROOT / "lab/kind/manifests/lab.yaml").read_text(encoding="utf-8")
+        runner = (ROOT / "lab/kind/run_fake_engine.py").read_text(encoding="utf-8")
         self.assertIn("FROM python:3.12-slim", dockerfile)
         self.assertIn("pip install --no-cache-dir --no-deps .", dockerfile)
         self.assertIn("USER 10001:10001", dockerfile)
@@ -853,7 +853,7 @@ class LabIntentTests(unittest.TestCase):
         self.assertIn("FROM python:3.12-slim", dockerfile)
         self.assertIn('FakeBackend(host="0.0.0.0", port=8000)', runner)
         self.assertIn("TEST ONLY", runner)
-        tetragon_values = (ROOT / "deploy/lab/tetragon-values.yaml").read_text(encoding="utf-8")
+        tetragon_values = (ROOT / "lab/kind/tetragon-values.yaml").read_text(encoding="utf-8")
 
         def json_lines(key: str) -> list[dict[str, object]]:
             marker = f"  {key}: |-"
@@ -1105,7 +1105,7 @@ class TaskCheckTests(unittest.TestCase):
             self.assertIn("policy cleanup failed", checker.cases["L-07"]["summary"])
 
     def test_task_pods_disable_api_tokens_and_run_non_root(self) -> None:
-        manifest = (ROOT / "deploy/lab/task-check-pods.yaml").read_text(encoding="utf-8")
+        manifest = (ROOT / "lab/kind/task-check-pods.yaml").read_text(encoding="utf-8")
         self.assertEqual(manifest.count("automountServiceAccountToken: false"), 3)
         self.assertIn("runAsUser: 10001", manifest)
         self.assertIn("runAsUser: 10002", manifest)
@@ -1137,7 +1137,7 @@ class TaskCheckTests(unittest.TestCase):
             self.assertEqual(checker.cases["L-08"]["status"], "passed")
 
     def test_lab_v11_intent_renders_sp4_policies(self) -> None:
-        intent = load_intent(ROOT / "deploy/lab/intent.lab-v1.1.json")
+        intent = load_intent(ROOT / "lab/kind/intent.lab-v1.1.json")
         manifests = render_cilium(intent)
         self.assertIn("cilium-acquire-egress.json", manifests)
         self.assertIn("cilium-receiver-fixture-ingress.json", manifests)

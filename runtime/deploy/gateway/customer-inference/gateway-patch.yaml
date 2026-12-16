@@ -1,4 +1,4 @@
-# JSON Patch for deploy/gpu-lab/gateway.yaml. Render locally before applying.
+# JSON Patch for lab/gpu-lab/gateway.yaml. Render locally before applying.
 - op: test
   path: /spec/template/spec/containers/0/name
   value: gateway

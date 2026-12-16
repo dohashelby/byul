@@ -14,11 +14,23 @@ type Write = Omit<Schema["AccessUpdate"], "users"> & {
   users: (Omit<Schema["AccessChange"], "revoke"> & { revoke?: boolean })[];
 };
 
+export function modelInput(names?: string[] | null) {
+  if (!names?.length) return "";
+  return names.some(name => /[,\r\n]/.test(name) || name.startsWith("[")) ? JSON.stringify(names) : names.join(", ");
+}
+
 export function change(data: Access, form: FormData, group: boolean, remove: boolean) {
   const text = (key: string) => String(form.get(key) ?? "").trim();
   const list = (key: string) => {
     if (!text(key)) return null;
-    const items = text(key).split(",").map(v => v.trim());
+    let items: string[];
+    if (key === "allowed_models" && text(key).startsWith("[")) {
+      const error = new Error('모델 이름에 쉼표가 있으면 ["model,a", "model-b"] 형식으로 입력하세요.');
+      try { items = JSON.parse(text(key)); } catch { throw error; }
+      if (!Array.isArray(items) || !items.length || items.some(v => typeof v !== "string" || !v || v.trim() !== v)) throw error;
+    } else {
+      items = text(key).split(",").map(v => v.trim());
+    }
     if (items.some(v => !v) || new Set(items).size !== items.length) {
       throw new Error("쉼표로 구분한 각 항목을 중복 없이 입력하세요.");
     }

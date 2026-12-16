@@ -26,11 +26,13 @@ it.each([
   await screen.findByText(/현재 역할: 승인자/);
   const label = `LAB 설정: 모니터 기간 ${seconds}초 · 자기 승인 ${selfApproval ? "허용" : "비허용"}`;
   expect(!!screen.queryByText(label)).toBe(visible);
+  if (!visible) expect(screen.getByText(new RegExp("플랫폼 최소 감시 기간 " + seconds + "초"))).toBeTruthy();
   listing.unmount();
   renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
   fireEvent.click(screen.getByText("Tetragon 상태 조회"));
   await screen.findByText(/runtime-tg-secret-01 · monitor/);
   expect(!!screen.queryByText(label)).toBe(visible);
+  if (!visible) expect(screen.getByText(new RegExp("플랫폼 최소 감시 기간 " + seconds + "초"))).toBeTruthy();
   fireEvent.click(screen.getByText("토큰 지우기"));
   await waitFor(() => expect(screen.queryByText(label)).toBeNull());
 });

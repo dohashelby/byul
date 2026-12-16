@@ -18,8 +18,11 @@ const CAPABILITY_REASONS = {
   capability_missing: "미확인: 차단 능력 정보 또는 커널 정보 없음",
 };
 
-function LabSettingsBadge({ data }: { data: Operations | null }) {
-  if (!data || (data.monitor_seconds >= 86400 && !data.lab_self_approval)) return null;
+function MonitorSettings({ data }: { data: Operations | null }) {
+  if (!data) return null;
+  if (data.monitor_seconds >= 86400 && !data.lab_self_approval) {
+    return <p className="small muted">플랫폼 최소 감시 기간 {data.monitor_seconds}초 · 자기 승인 비허용 · 에이전트에 더 긴 기간이 설정되면 그 기준을 적용합니다.</p>;
+  }
   return <div><RuntimeIndicator tone="attention">
     LAB 설정: 모니터 기간 {data.monitor_seconds}초 · 자기 승인 {data.lab_self_approval ? "허용" : "비허용"}
   </RuntimeIndicator></div>;
@@ -189,7 +192,7 @@ export function ModeRequests() {
     finally { setPending(false); }
   }
   return <section className="card card-pad stack"><h2>Tetragon 관측 상태</h2>
-    <LabSettingsBadge data={data} />
+    <MonitorSettings data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="역할 미확인(상태 조회 시 확인)" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
     {data?.agents.map(agent => <div key={agent.server} className="stack"><strong>{agent.server} · 마지막 조회 {timeLabel(agent.last_poll_at)}</strong>
       {agent.policies.map(row => <div key={row.name} className="notice"><strong>{row.name} · {row.expected.mode}</strong>
@@ -330,7 +333,7 @@ export function RuntimeOperationsPage() {
   const detail = data?.items.find(op => op.id === selected);
   const rows = (data?.items ?? []).filter(op => !filter || op.state === filter).slice().sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return <div className={`${runtimeUi.surface} stack`}><h1>운영 요청</h1>
-    <LabSettingsBadge data={data} />
+    <MonitorSettings data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} />
       <button className="btn" disabled={!token || pending} onClick={load}>운영 요청 조회</button></div>
     {message && <p role="status">{message}</p>}
@@ -357,8 +360,8 @@ export function RuntimeOperationsPage() {
     </section>
     {detail && <section className="card card-pad stack" aria-label="운영 요청 상세"><div className="row wrap"><h2>요청 상세 · {detail.id}</h2><button className="btn" onClick={() => setSelected("")}>상세 닫기</button></div>
       <p>{KIND_LABELS[detail.kind] ?? detail.kind} · {detail.server} · {stateLabel(detail)}</p>
-      <p>{progress(detail)}</p><p>요청자: {detail.requested_by} ({ROLE_LABELS[detail.requested_role ?? "runtime_operator"]})</p>
-      <p>승인자: {detail.approvals.map(a => `${a.token_id} (${ROLE_LABELS[a.role ?? "approver"]}) · ${timeLabel(a.at)}${a.self_approval ? " · LAB 자기 승인" : ""}`).join(", ") || "없음"}</p>
+      <p>{progress(detail)}</p><p>요청자: {detail.requested_by} ({detail.requested_role ? ROLE_LABELS[detail.requested_role] ?? detail.requested_role : "역할 미확인"})</p>
+      <p>승인자: {detail.approvals.map(a => `${a.token_id} (${a.role ? ROLE_LABELS[a.role] ?? a.role : "역할 미확인"}) · ${timeLabel(a.at)}${a.self_approval ? " · LAB 자기 승인" : ""}`).join(", ") || "없음"}</p>
       <p>요청 {timeLabel(detail.created_at)} · 가져감 {timeLabel(detail.claimed_at)} · 실행 {timeLabel(detail.running_at)} · 결과 {timeLabel(detail.result?.finished_at)}</p>
       <p>요청 시 현재 적용 묶음: {detail.expected?.bundle_id ?? "미확인"} · 대상 묶음 ID: {String(detail.payload?.bundle_id ?? "해당 없음")}</p>
       <p>실행 전 현재 적용 묶음: {detail.result?.before?.bundle_id ?? "미확인"} · 실행 후 현재 적용 묶음: {detail.result?.after?.bundle_id ?? "미확인"}</p>

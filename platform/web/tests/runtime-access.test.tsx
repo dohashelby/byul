@@ -127,3 +127,18 @@ it("previews without publishing and discards the projection on the next edit", a
   expect(JSON.parse(String(fetch.mock.calls[2][1].body)).users).toEqual([]);
   expect(fetch.mock.calls.some(([, options]) => options.method === "PUT")).toBe(false);
 });
+
+it("preserves comma-bearing model IDs when changing an unrelated field", async () => {
+  const previous = group.allowed_models;
+  group.allowed_models = ["model,a", "b"];
+  try {
+    const fetch = show();
+    await screen.findByText("alice");
+    click("그룹 1");
+    expect((screen.getByLabelText("허용 모델") as HTMLInputElement).value).toEqual('["model,a","b"]');
+    fill("최대 출력 토큰", "5");
+    click("저장");
+    await screen.findByText("저장 완료 · 반영 중");
+    expect(JSON.parse(String(fetch.mock.calls[1][1].body)).groups[0].allowed_models).toEqual(group.allowed_models);
+  } finally { group.allowed_models = previous; }
+});

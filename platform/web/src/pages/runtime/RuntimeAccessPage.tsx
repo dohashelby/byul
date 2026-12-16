@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/auth";
 import { ApiError, getJson, postJson } from "../../api/client";
 import { PageHead } from "../../components/Misc";
-import { change, rates, type Access, type Group, type Rules, type User } from "./access";
+import { change, modelInput, rates, type Access, type Group, type Rules, type User } from "./access";
 import s from "./access.module.css";
 import ui from "./ui/runtime-ui.module.css";
 
@@ -21,7 +21,7 @@ function Effective({ user, applied, group }: { user: User; applied: boolean; gro
   function format(key: keyof Rules) {
     const value = values[key];
     if (value == null) return "별도 지정 없음";
-    if (Array.isArray(value)) return value.join(", ") || "모두 금지";
+    if (Array.isArray(value)) return (key === "allowed_models" ? modelInput(value) : value.join(", ")) || "모두 금지";
     if (typeof value === "object") return Object.entries(rates).flatMap(([k, title]) => {
       const n = value[k as keyof typeof rates];
       return n ? [title + " " + n] : [];
@@ -73,10 +73,10 @@ function Editor({ row, group, data, applied, save, dirty, preview }: {
     {group && row && <p>구성원 {members.length}명 · {members.map(u => u.principal_id).join(", ") || "없음"}</p>}
     <p className="small muted">{group ? "그룹 기본값은 개인 설정이 없는 구성원에게 각각 적용됩니다." :
       "빈 항목은 그룹 기본값을 따릅니다. 요청·토큰 한도는 다섯 항목을 모두 비우면 그룹 설정으로 돌아갑니다."}
-      {" "}여러 값은 쉼표로 구분하세요.</p>
+      {" "}여러 값은 쉼표로 구분하세요. 쉼표를 포함한 모델 이름은 ["model,a", "model-b"]처럼 입력하세요.</p>
     <div className={s.fields}>
       {(["roles", "allowed_models", "allowed_tools"] as const).map(key => <label key={key}>{fields[key]}
-        <input className="input" name={key} defaultValue={row?.[key]?.join(", ")} disabled={key === "allowed_tools" && deny} />
+        <input className="input" name={key} defaultValue={key === "allowed_models" ? modelInput(row?.allowed_models) : row?.[key]?.join(", ")} disabled={key === "allowed_tools" && deny} />
       </label>)}
       <label>서비스 등급<select className="select" name="service_class" defaultValue={row?.service_class ?? ""}>
         <option value="">기본값</option>{Object.entries(service).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

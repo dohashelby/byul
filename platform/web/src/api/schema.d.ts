@@ -4584,6 +4584,13 @@ export interface components {
                 /** @description runtime 정책 파일 형식(예: runtime-mvp/1.1). */
                 schema: string | null;
                 profile: string | null;
+                feature_switches?: {
+                    tools: boolean;
+                    structured_output: boolean;
+                    multimodal: boolean;
+                } | null;
+                /** @description Gateway가 사전 시험한 기능 조합에 포함되는지 표시합니다. 현재 배포의 시험 결과는 별도로 확인합니다. */
+                tested_combination?: boolean | null;
                 /** @description 시험 전용 프로필(zeroday-lab). 승인된 운영 정책이 아니다. */
                 test_only: boolean;
                 /** @description 사용자별 prefix cache 분리 설정과 현재 준비 상태. mode가 null이면 구형 runtime 또는 확인할 수 없는 형식이다. */

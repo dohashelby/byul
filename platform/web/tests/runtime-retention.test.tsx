@@ -43,3 +43,14 @@ it("shows a revision conflict without a success message", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("다시 조회");
   expect(screen.queryByText("적용됨")).toBeNull();
 });
+it("compares edited limits with observed storage without writing or claiming deletion counts", async () => {
+  const fetch = vi.fn(async () => Response.json(snapshot));
+  vi.stubGlobal("fetch", fetch);
+  renderAt("/", "/", <RetentionSettings admin="operator" report={{kind:"record_retention", mode:"enforce",
+    max_age_days:14,max_bytes:1048576,current_bytes:800000,total_bytes:900000,removable_lines:2,
+    over_size_limit:false,last_deletion:null}} />);
+  fireEvent.change(await screen.findByLabelText("전체 용량 (바이트)"), {target:{value:"500000"}});
+  expect(screen.getByText(/당시 정리 대상 2줄/)).toBeTruthy();
+  expect(screen.getByText(/용량 축소.*300,000바이트.*삭제될 수/)).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

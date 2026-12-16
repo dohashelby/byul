@@ -16383,6 +16383,36 @@
                   "null"
                 ]
               },
+              "feature_switches": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "tools",
+                  "structured_output",
+                  "multimodal"
+                ],
+                "properties": {
+                  "tools": {
+                    "type": "boolean"
+                  },
+                  "structured_output": {
+                    "type": "boolean"
+                  },
+                  "multimodal": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "tested_combination": {
+                "description": "Gateway가 사전 시험한 기능 조합에 포함되는지 표시합니다. 현재 배포의 시험 결과는 별도로 확인합니다.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "test_only": {
                 "description": "시험 전용 프로필(zeroday-lab). 승인된 운영 정책이 아니다.",
                 "type": "boolean"

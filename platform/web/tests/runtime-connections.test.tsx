@@ -195,3 +195,15 @@ it("이력 저장소 정보와 해시를 제외한 조회용 응답도 정책 �
   expect(screen.getByText("읽기 완료")).toBeTruthy();
   expect(screen.queryByText("저장 정상")).toBeNull();
 });
+
+it("shows the bundle and reported features independently of live deployment validation", async () => {
+  const status = structuredClone(STATUS);
+  Object.assign(status.policy, { bundle_id: "bundle-id-19", tested_combination: false,
+    feature_switches: { tools: true, structured_output: false, multimodal: false } });
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/policy", "/runtime/policy", <RuntimePolicyPage />);
+  expect(await screen.findByText("bundle-id-19")).toBeTruthy();
+  expect(screen.getByText("사전 시험 대상 밖")).toBeTruthy();
+  expect(screen.getByText("허용")).toBeTruthy();
+  expect(screen.getAllByText("금지")).toHaveLength(2);
+});

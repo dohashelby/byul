@@ -1,3 +1,4 @@
+import { KeyValue } from "../../components/DetailPanel";
 import { CopyId, EvidenceBadge } from "./ui/Panels";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
@@ -37,6 +38,8 @@ export function RuntimePolicyPage() {
               EXTERNAL_ENFORCEMENT[pol.external_enforcement] ?? "현재 상태 미확인"],
           ];
           const store = pol.history_store;
+          const flags = pol.feature_switches;
+          const feature = (enabled?: boolean) => enabled == null ? "미확인" : enabled ? "허용" : "금지";
           return (
             <>
               <div className={rt.policyStates}>
@@ -44,6 +47,26 @@ export function RuntimePolicyPage() {
                   <EvidenceBadge key={k} variant={ok ? "healthy" : "error"}>{`${k}: ${v}`}</EvidenceBadge>
                 ))}
               </div>
+              <article className="card card-pad stack">
+                <h3>Gateway 정책 설정</h3>
+                <KeyValue items={[
+                  ["정책", pol.policy_ref?.policy_id ?? "미확인"],
+                  ["판본", pol.policy_ref?.policy_version ?? "미확인"],
+                  ["정책 묶음", pol.bundle_id ?? "미확인"],
+                  ["규격", pol.schema ?? "미확인"],
+                  ["프로필", pol.test_only ? "시험 전용 · 운영 배포 금지" : pol.profile ?? "미확인"],
+                  ["도구 호출", feature(flags?.tools)],
+                  ["구조화 출력", feature(flags?.structured_output)],
+                  ["멀티모달", feature(flags?.multimodal)],
+                  ["기능 조합", !flags || pol.tested_combination == null ? "미확인" :
+                    pol.tested_combination ? "사전 시험 대상에 포함" : "사전 시험 대상 밖"],
+                  ["사용자별 캐시 분리", pol.cache_isolation?.mode === "off" ? "꺼짐" :
+                    pol.cache_isolation?.mode === "per_principal" ? pol.cache_isolation.ready ? "준비됨" : "준비 안 됨" : "미확인"],
+                  ["최대 응답 수 (n)", pol.max_n ?? "미확인"],
+                ]} />
+                <p className="small muted">{!pol.gateway_active && "현재 Gateway 정책이 비활성 상태입니다. "}
+                  기능 조합은 사전 시험 대상 여부를 표시합니다. 이 배포의 검증 결과는 업데이트 검증에서 확인하세요. 실제 요청에는 사용자 권한과 모델별 제한이 함께 적용됩니다.</p>
+              </article>
               <TableCard title="유효성 항목">
                 <table className={rt.statusTable}>
                   <thead>

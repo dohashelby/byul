@@ -353,6 +353,7 @@ class GatewayStatus:
                 else "degraded"
             ),
             "auth": auth_state.status(),
+            "retention_settings": self._retention.settings(),
             "target": {
                 "registration": target["registration"]["state"],
                 "target_id": target["registration"]["target_id"],

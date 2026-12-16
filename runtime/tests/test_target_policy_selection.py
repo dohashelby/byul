@@ -60,7 +60,7 @@ class TargetPolicySelectionTest(unittest.TestCase):
                                  engine_container=target["kubernetes"]["container"],
                                  gateway_schema_version=server["gateway_schema_version"])
         variant = "gpu-lab" if engine == "vllm" else "gpu-lab-sglang"
-        intent_doc = json.loads((RUNTIME / f"deploy/{variant}/intent.aws-lab.json").read_text()
+        intent_doc = json.loads((RUNTIME / f"lab/{variant}/intent.aws-lab.json").read_text()
                                 .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64).replace("REPLACE_PROFILE", "test"))
         intent_doc["namespace"] = target["kubernetes"]["namespace"]
         self.write(f"{engine}-intent.json", intent_doc)

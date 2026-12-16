@@ -389,6 +389,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
             max_bytes=config.retention_max_bytes,
             enforce=config.retention_enforce,
             hold_path=config.retention_hold_path,
+            settings_path=os.environ.get("BYUL_RETENTION_FILE") or None,
         )
         from serving_runtime.observation.engine_health_events import EngineHealthEvents
 

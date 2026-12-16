@@ -637,3 +637,23 @@ def test_held_and_in_progress_requests_keep_same_run_observations(tmp_path):
     hold.write_text(json.dumps({"schema": HOLD_SCHEMA, "request_ids": ["held"]}))
     RecordRetention(tmp_path, enforce=True, hold_path=hold).run(now=NOW)
     assert [row["run_id"] for row in events.read_all()[0]] == ["held-run", "active-run"]
+
+
+def test_live_retention_file_preserves_records_on_bad_update(tmp_path):
+    settings = tmp_path / "limits.json"
+    store = JsonlStore(tmp_path / "gateway_records.jsonl")
+    store.append({"request_id": "one", "phase": "final", "recorded_at": iso(5)})
+    retention = RecordRetention(tmp_path, settings_path=settings, enforce=True)
+    settings.write_text(json.dumps(dict(max_age_days=10, max_bytes=65536)))
+    assert retention.run(now=NOW)["limits"]["max_age_days"] == 10
+    assert store.read_all()[0]
+    for invalid in ('{}', '{"max_age_days":1,"max_bytes":false}', '{"max_age_days":1,"max_bytes":1,"enforce":true}'):
+        settings.write_text(invalid)
+        assert retention.settings()["error"]
+        with unittest.TestCase().assertRaises(ValueError):
+            retention.run(now=NOW)
+        assert store.read_all()[0]
+    settings.write_text(json.dumps(dict(max_age_days=2, max_bytes=65536)))
+    assert retention.settings()["max_age_days"] == 2
+    retention.run(now=NOW)
+    assert not store.read_all()[0]

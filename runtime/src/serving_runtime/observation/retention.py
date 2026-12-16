@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 from tempfile import TemporaryDirectory
 import threading
 from typing import Any
@@ -166,6 +167,7 @@ class RecordRetention:
         max_bytes: int = DEFAULT_MAX_BYTES,
         enforce: bool = False,
         hold_path: str | Path | None = None,
+        settings_path: str | Path | None = None,
     ) -> None:
         if max_age_days <= 0:
             raise ValueError("retention max age must be positive")
@@ -176,9 +178,47 @@ class RecordRetention:
         self.max_bytes = max_bytes
         self.enforce = enforce
         self.hold_path = hold_path
+        self._settings_path = Path(settings_path) if settings_path else None
+        self._settings_error = False
         self.log = JsonlStore(self.data_dir / "retention_log.jsonl")
         self._run_lock = threading.Lock()
         self._last_deletion_cache: dict[str, Any] | None = None
+
+    def _refresh_limits(self) -> None:
+        if not self._settings_path:
+            return
+        from serving_runtime.policy.policy import object_without_duplicates
+
+        try:
+            fd = os.open(self._settings_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 4096 or info.st_mode & 0o022:
+                    raise ValueError("unsafe retention settings file")
+                values = json.loads(os.read(fd, 4097), object_pairs_hook=object_without_duplicates)
+            finally:
+                os.close(fd)
+            if not isinstance(values, dict) or values.keys() != {"max_age_days", "max_bytes"}:
+                raise ValueError("invalid retention fields")
+            days, size = values["max_age_days"], values["max_bytes"]
+            if type(days) is not int or not 1 <= days <= 36500 or type(size) is not int or not 1 <= size < 2**53:
+                raise ValueError("invalid retention limits")
+        except (OSError, ValueError, RecursionError):
+            self._settings_error = True
+            return
+        self.max_age, self.max_bytes = timedelta(days=days), size
+        self._settings_error = False
+
+    def settings(self) -> dict[str, Any]:
+        # A status poll must not wait for a journal scan or trigger deletion.
+        if self._run_lock.acquire(blocking=False):
+            try:
+                self._refresh_limits()
+            finally:
+                self._run_lock.release()
+        return {"managed": self._settings_path is not None, "error": self._settings_error,
+                "max_age_days": self.max_age / timedelta(days=1), "max_bytes": self.max_bytes,
+                "enforce": self.enforce}
 
     def _scan_file(
         self,
@@ -253,6 +293,9 @@ class RecordRetention:
 
     def run(self, *, now: datetime | None = None) -> dict[str, Any]:
         with self._run_lock:
+            self._refresh_limits()
+            if self._settings_error:
+                raise ValueError("retention settings unavailable; cleanup suspended")
             return self._run(now or datetime.now(timezone.utc))
 
     def _appended_requests(self, positions, finished):

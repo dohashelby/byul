@@ -243,6 +243,8 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
         )
         if (
             str(result.verdicts.security) != "PASS"
+            # binary-v3 also returns PASS for unproven checks and non-HIGH violations.
+            or result.security_reason_tags
             or result.missing_observations
             or result.exception is not None
             or str(result.verification_level) != "MEASURED"

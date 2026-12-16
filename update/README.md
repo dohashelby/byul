@@ -40,19 +40,21 @@ uv run --frozen guard verify --store "$demo_dir/store"
 
 `$demo_dir/report.json`의 `data_origin`, `official`, `evidence_counts`, `by_check`를 차례로 확인하세요. `verify`가 반환하는 `OK`는 저장된 증거와 참조의 무결성 검사 결과입니다. 보안 판정은 항목별 결과에서 확인합니다.
 
-예를 들어 Linux의 기존 Python 3.12 환경에서 41판의 기본 입력을 사용한 예제에서는 77개 중 69개가 선정됐고 23개가 자동화 가능으로 표시됐습니다. 실제 수집은 69건 모두 `NOT_RUN`이었고 보안 판정은 모두 `FAIL`이었습니다. 보고서에는 `EXAMPLE`과 `official=false`가 남았습니다. 이 결과로 확인한 범위는 계획 생성부터 보고서 저장까지입니다.
+2026-12-16에 팩 41판과 이 예제의 모의 설정으로 실행했을 때 77개 중 69개를 선정했고 23개를 자동화 가능으로 표시했습니다. 모의 실행 3개는 `COMPLETED`, 66개는 `NOT_RUN`이었습니다. 보고서는 `EXAMPLE`, `official=false`이며 69개 모두 보안 판정이 `PASS`였습니다. 실측 통과 건수는 0건입니다.
 
-## 실패한 항목 읽기
+## 판정과 실행 여부 읽기
 
-| 결과 또는 사유 | 의미 | 다음 확인 |
+보고서의 `verdict_version`을 먼저 확인하세요. `binary-v3`는 영향도가 HIGH인 항목에서 위반이 확인될 때만 FAIL을 부여합니다. 각 항목의 `execution_status`, `security_reason_tags`, `verification_level`, `data_origin`을 함께 읽으세요.
+
+| 판정과 사유 | 해석 | 다음 확인 |
 |---|---|---|
-| `PASS` | 해당 조건에서 판정 기준 충족 | 대상 판본·적용 범위·증거 출처 |
-| `FAIL`과 `CONFIRMED_VIOLATION` | 위반 확인 | 위반 기록과 정책, 수정 후 재검증 |
-| `FAIL`과 `INSUFFICIENT_EVIDENCE` 또는 `NO_PASS_RULE` | 증거 또는 판정 규칙 부족 | 누락된 관측 자료, 규칙 적용 범위 |
-| `NOT_RUN`, `ABORTED`, `CONDITIONS_UNMET` | 미실행, 중단 또는 전제 미충족 | 환경·권한·실행기·대상 설정 |
-| `NOT_COMPARABLE` | 변경 전후를 비교할 근거 부족 | 양쪽 결과의 증거와 실패 사유 |
+| PASS, 사유 태그 없음 | 판정기가 실패 사유를 기록하지 않음 | 실제 실행과 대상·판본·증거 출처 |
+| PASS, CONFIRMED_VIOLATION | HIGH 이외의 위반 확인 | 영향도와 후속 조치 |
+| PASS, INSUFFICIENT_EVIDENCE 또는 NO_PASS_RULE | 증거 또는 판정 규칙 부족 | 누락된 관측 자료와 규칙 적용 범위 |
+| PASS, NOT_RUN·ABORTED·CONDITIONS_UNMET | 미실행·중단·전제 미충족 | 환경·권한·실행기·대상 설정 |
+| FAIL | HIGH 위반 확인 | 위반 기록과 정책, 수정 후 재검증 |
 
-이 표는 [현재 보안 판정 규칙](docs/dev-1/verdict-pass-fail-only.md)을 따릅니다. 과거 보고서의 `UNKNOWN` 표기와 기능·성능 항목은 해당 회차의 기준으로 읽으세요.
+이전 판본의 결과는 당시 규칙으로 읽습니다. Runtime에서 필수 실측 점검을 지정한 경우, 사유 태그가 남은 PASS는 배포 가드가 보류합니다.
 
 ## 실제 업데이트 준비
 

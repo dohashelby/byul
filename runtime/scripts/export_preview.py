@@ -68,7 +68,7 @@ def documents(files, revision):
         return files[name].decode()
 
     runtime = section(read("README.md"), "## 첫 요청 보내기", "## 다음 단계")
-    update = section(read("update/README.md"), "## 처음 실행하기", "## 실패한 항목 읽기")
+    update = section(read("update/README.md"), "## 처음 실행하기", "## 실제 업데이트 준비")
     platform = section(read("platform/README.md"), "## 실행", "### BYUL Runtime과 함께 실행")
     files["runtime/README.md"] = ("# BYUL Runtime\n\n" + runtime).encode()
     files["update/README.md"] = ("# BYUL Update\n\n" + update.replace("저장소 루트", "압축 해제한 byul 폴더")).encode()

@@ -20,6 +20,7 @@ platform/
 
 - 서버는 기본적으로 로그인과 CSRF 검사를 사용하며 `127.0.0.1:8700`에서 시작합니다. 고객 인수 환경에서는 초기 관리자 비밀번호를 변경하고 별도 영속 데이터 디렉터리를 지정하세요.
 - API에 등록 입력 변환용 Guard가 연결되어야 하며, 별도 실행용 Python에서도 같은 Guard 소스를 찾을 수 있어야 합니다. 설치 환경을 변경하면 서버를 다시 시작하세요.
+- 기본 npm 캐시에 쓰기 권한이 없어 EACCES가 발생하면 웹 폴더에서 `npm ci --cache "$HOME/.cache/byul-npm" && npm run build`로 다시 실행하세요.
 - `web/dist`가 없으면 `/api/*` 밖의 경로는 503 `WEB_NOT_BUILT`를 반환합니다.
 - 화면 개발: API를 띄운 채 저장소 루트에서 `cd platform/web && npm run dev`를 실행합니다(Vite가 `/api`를 8700으로 전달합니다).
 

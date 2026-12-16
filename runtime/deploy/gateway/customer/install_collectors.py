@@ -22,7 +22,7 @@ UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
-OPTIONAL_FIELDS = {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector",
+OPTIONAL_FIELDS = {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector",
                     "required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector",
                     "tetragon_container"}
 # This installer's output directory is on the host. The Gateway reads it here.
@@ -86,8 +86,9 @@ def settings(path: Path) -> dict:
         if key in doc and (not isinstance(doc[key], str) or len(doc[key]) > 63
                            or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", doc[key])):
             raise ValueError(f"invalid {key}")
-    if "hubble_port" in doc and (type(doc["hubble_port"]) is not int or not 1 <= doc["hubble_port"] <= 65535):
-        raise ValueError("invalid hubble_port")
+    for key in ("hubble_port", "hubble_local_port"):
+        if key in doc and (type(doc[key]) is not int or not 1 <= doc[key] <= 65535):
+            raise ValueError(f"invalid {key}")
     required = doc.get("required_policies", [])
     if not isinstance(required, list) or any(
         not isinstance(name, str) or not SAFE.fullmatch(name) for name in required
@@ -161,14 +162,16 @@ def render(cfg: dict) -> dict[str, str]:
         working_directory=root, kubeconfig=cfg["kubeconfig"], snapshot=snapshot,
         command=" ".join(watch), reader_gid=group, snapshot_directory=snapshot_directory,
     )
-    if cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector", "tetragon_container"}:
+    if cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector", "tetragon_container"}:
         for name in (UNITS[0], UNITS[1], UNITS[2], UNITS[4]):
-            if name == UNITS[0] and not cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector"}:
+            if name == UNITS[0] and not cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector"}:
                 continue
             env = f"Environment=BYUL_SENSOR_NAMESPACE={cfg.get('sensor_namespace', 'kube-system')}\n"
             if name == UNITS[0]:
                 env += f"Environment=BYUL_HUBBLE_SERVICE={cfg.get('hubble_service', 'hubble-relay')}\n"
                 env += f"Environment=BYUL_HUBBLE_PORT={cfg.get('hubble_port', 80)}\n"
+                if "hubble_local_port" in cfg:
+                    env += f"Environment=BYUL_HUBBLE_LOCAL_PORT={cfg['hubble_local_port']}\n"
                 env += "Environment=KUBECTL_PORT_FORWARD_WEBSOCKETS=false\n"
             else:
                 env += "Environment=KUBECTL_REMOTE_COMMAND_WEBSOCKETS=false\n"

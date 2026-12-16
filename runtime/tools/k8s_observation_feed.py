@@ -77,6 +77,17 @@ def _target_namespace(value):
     return validate_kubernetes_name(value, "target namespace")
 
 
+def _hubble_port(key: str, default: int) -> int:
+    value = os.environ.get(key, str(default))
+    if not value.isascii() or not value.isdecimal() or len(value) > 5 or not 1 <= int(value) <= 65535:
+        raise ValueError(f"invalid {key}")
+    return int(value)
+
+
+def _hubble_local_port() -> int:
+    return _hubble_port("BYUL_HUBBLE_LOCAL_PORT", 4245)
+
+
 def hubble_command(
     *, namespace: str | None = None, since: str | None = None, include_forwarded: bool = False
 ) -> list[str]:
@@ -87,7 +98,7 @@ def hubble_command(
         "-o",
         "jsonpb",
         "--server",
-        "127.0.0.1:4245",
+        f"127.0.0.1:{_hubble_local_port()}",
         "--namespace",
         _target_namespace(namespace),
     ]
@@ -101,11 +112,12 @@ def hubble_command(
 def hubble_port_forward_command(
     context: str | None = None,
 ) -> list[str]:
-    if "BYUL_HUBBLE_SERVICE" in os.environ:
+    if "BYUL_HUBBLE_SERVICE" in os.environ or "BYUL_HUBBLE_LOCAL_PORT" in os.environ or "BYUL_HUBBLE_PORT" in os.environ:
         return [
             "kubectl", "--context", validate_kube_context(context), "--namespace",
             os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), "port-forward",
-            "service/" + os.environ["BYUL_HUBBLE_SERVICE"], "4245:" + os.environ.get("BYUL_HUBBLE_PORT", "80"),
+            "service/" + validate_kubernetes_name(os.environ.get("BYUL_HUBBLE_SERVICE", "hubble-relay"), "Hubble service"),
+            f"{_hubble_local_port()}:{_hubble_port('BYUL_HUBBLE_PORT', 80)}",
         ]
     return [
         "cilium",
@@ -298,7 +310,7 @@ def _wait_for_hubble(
         if returncode is not None:
             raise RuntimeError(f"cilium hubble port-forward exited with status {returncode}")
         try:
-            with socket.create_connection(("127.0.0.1", 4245), timeout=0.25):
+            with socket.create_connection(("127.0.0.1", _hubble_local_port()), timeout=0.25):
                 return
         except OSError:
             time.sleep(0.2)

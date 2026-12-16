@@ -33,7 +33,7 @@ platform/scripts/run-with-runtime.sh               # runtime :8080(모의 엔진
 RUNTIME_DEMO=1 platform/scripts/run-with-runtime.sh  # runtime 시연 요청과 저장소의 합성 관측 자료도 적재
 ```
 
-기존 시험 기록과 kind lab 보고서 폴더(기본값 `~/.local/state/serving-runtime/k8s-lab/reports`)를 자동으로 연결하며, 다른 경로를 쓰려면 `RUNTIME_DATA_DIR`·`RUNTIME_LAB_REPORT`를 지정합니다. Cilium 상태 연동은 `RUNTIME_CILIUM=1`로 켭니다. Runtime 화면은 3초마다 갱신됩니다.
+로컬 실행은 `platform/.runtime-data`를 사용합니다. 기존 기록이나 LAB 보고서를 연결할 때만 `RUNTIME_DATA_DIR`·`RUNTIME_LAB_REPORT`를 지정합니다. Cilium 상태 연동은 `RUNTIME_CILIUM=1`과 `RUNTIME_KUBE_CONTEXT`를 함께 지정합니다. Tetragon 대상 수집은 `RUNTIME_TETRAGON_NAMESPACE`, 모니터 창은 `RUNTIME_TETRAGON_MONITOR_POLICIES`도 지정합니다.
 
 BYUL Update도 별도 HTML 보고서를 생성하지 않습니다. 실행 스크립트는 `update/out`의 RPT JSON을 기본으로 읽으며(`UPDATE_REPORTS_DIR`로 변경 가능), 검증 결과 탭에서 RPT 보고서의 전체 내용(종합 판정, 주요 결과, 영역·보호 목적, 증거 출처, 한계, 전체 표, 수동 시험, 미선정, 승인·입력 목록)을 조회합니다.
 

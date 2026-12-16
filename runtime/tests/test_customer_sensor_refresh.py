@@ -42,7 +42,7 @@ def test_refresh_only_authorizes_new_ready_controller_owned_pods():
 def test_configured_sensor_namespace_and_relay_reach_units_and_commands(tmp_path, monkeypatch):
     from tools import k8s_observation_feed as feed
     doc = json.loads((ROOT / "collector.example.json").read_text())
-    doc.update(sensor_namespace="sensor-test", hubble_service="custom-relay", hubble_port=4333)
+    doc.update(sensor_namespace="sensor-test", hubble_service="custom-relay", hubble_port=4333, hubble_local_port=5321)
     path = tmp_path / "cfg.json"
     path.write_text(json.dumps(doc))
     units = install.render(install.settings(path))
@@ -55,7 +55,12 @@ def test_configured_sensor_namespace_and_relay_reach_units_and_commands(tmp_path
             monkeypatch.setenv(key, value)
     assert feed.hubble_port_forward_command("demo") == [
         "kubectl", "--context", "demo", "--namespace", "sensor-test", "port-forward",
-        "service/custom-relay", "4245:4333"]
+        "service/custom-relay", "5321:4333"]
+    assert "127.0.0.1:5321" in feed.hubble_command(namespace="test")
+    for invalid in (0, -1, True, "80", 65536):
+        path.write_text(json.dumps(dict(doc, hubble_local_port=invalid)))
+        with pytest.raises(ValueError):
+            install.settings(path)
     doc["sensor_namespace"] = "bad\nname"
     path.write_text(json.dumps(doc))
     with pytest.raises(ValueError):

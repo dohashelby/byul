@@ -33,6 +33,7 @@ def record(
 ) -> dict:
     return {
         "phase": phase,
+        "backend_kind": "mock",
         "request_id": request_id,
         "observation_session_id": session,
         "recorded_at": at,
@@ -103,6 +104,18 @@ class QueryServiceTests(unittest.TestCase):
         detail = self.service.detail("1" * 32, self.lookup("not_found"), SESSION)
         self.assertEqual(detail["evidence_state"], "not_received")
         self.assertIn("미전달", detail["evidence_summary"])
+
+    def test_unlabelled_retained_requests_have_no_mock_receipt_proof(self) -> None:
+        for rid, result, session in (("2"*32, "DENIED", SESSION), ("3"*32, "ALLOWED", "b"*32)):
+            old = record(rid, "final", result, attempted=result == "ALLOWED", session=session)
+            del old["backend_kind"]
+            self.gateway.append(old)
+            if result == "ALLOWED":
+                self.engine.append({"request_id": rid, "received_at": "t"})
+            detail = self.service.detail(rid, lambda _: self.fail("queried unrelated mock"), SESSION)
+            self.assertIsNone(detail["backend_kind"])
+            self.assertEqual(detail["evidence_state"], "unknown")
+            self.assertEqual(detail["engine_receipts"], [])
 
     def test_lookup_failure_is_unknown_not_non_delivery(self) -> None:
         self.gateway.append(record("1" * 32, "final", "DENIED"))

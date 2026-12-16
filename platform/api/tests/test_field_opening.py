@@ -118,3 +118,24 @@ def test_invalid_field_opening(tmp_path, case):
         response = client.post("/api/policies", headers=headers, json=policy)
         assert response.status_code == 422, response.text
         assert not client.app.state.byul.policies.list_latest()
+
+
+def test_unverified_confirmation_cannot_open_tools_without_deployment_report(tmp_path):
+    with make(tmp_path, deployment_required_checks=("REQ-01",)) as client:
+        author, policy = draft(client)
+        assert client.post("/api/policies", headers=author, json=policy).status_code == 201
+        path = "/api/policies/" + policy["policy_id"]
+        reviewer, _ = session_headers(client, "admin")
+        result = client.post(path + "/confirm", headers=reviewer, json={"revision": 1})
+        assert result.status_code == 409
+        assert result.json()["code"] == "STATUS_NOT_ALLOWED"
+        result = client.post(path + "/confirm", headers=reviewer, json={
+            "revision": 1, "allow_unverified_update": True,
+        })
+        assert result.status_code == 201
+        result = client.post(path + "/revisions/2/bundle", headers=reviewer, json={
+            "environment_id": "bundle-test-env", "environment_revision": 1, "bundle_id": "bundle-test",
+        })
+        assert result.status_code == 409
+        assert result.json()["code"] == "DEPLOYMENT_REPORT_REQUIRED"
+        assert not (client.app.state.byul.policies.dir.parent / "bundle_exports").exists()

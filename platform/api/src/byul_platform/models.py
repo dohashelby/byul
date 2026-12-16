@@ -214,6 +214,7 @@ class VerificationSummaryItem(BaseModel):
 
 
 class VerificationList(BaseModel):
+    deployment_required_checks: list[str]
     items: list[VerificationResultDoc]
     invalid: list[InvalidItem]
     source: SourceInfo

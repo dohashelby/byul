@@ -305,3 +305,29 @@ def test_overview_keeps_runtime_results_when_verification_source_is_missing(tmp_
     assert overview["requests"] is not None
     assert overview["verification_error"]["code"] == "VERIFICATION_SOURCE_UNAVAILABLE"
     assert "missing-examples" not in response.text
+
+
+def test_deployment_checks_cannot_be_skipped_by_unverified_confirmation(store_client, monkeypatch):
+    state = store_client.app.state.byul
+    monkeypatch.setenv("BYUL_DEPLOYMENT_REQUIRED_CHECKS", "REQ-01,REQ-01, OBS-01")
+    checks = type(state.settings).from_env().deployment_required_checks
+    assert checks == ("REQ-01", "OBS-01")
+    monkeypatch.setattr(state, "settings", replace(state.settings, deployment_required_checks=checks))
+    env, policy = _inputs()
+    _save(store_client, env, policy)
+    assert store_client.get("/api/update/results").json()["deployment_required_checks"] == ["REQ-01", "OBS-01"]
+    response = _request(store_client, policy)
+    assert response.status_code == 409
+    assert response.json()["code"] == "DEPLOYMENT_REPORT_REQUIRED"
+    assert not (state.policies.dir.parent / "bundle_exports").exists()
+
+
+def test_report_binding_needs_a_session_approver(store_client, monkeypatch):
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state, "settings", replace(state.settings, deployment_required_checks=("REQ-01",)))
+    env, policy = _inputs()
+    _save(store_client, env, policy)
+    report = {"kind": "RPT", "id": "RPT-not-approved", "revision": 1, "sha256": "a" * 64}
+    response = _request(store_client, policy, approved_update_report=report)
+    assert response.status_code == 403
+    assert response.json()["code"] == "DEPLOYMENT_APPROVER_REQUIRED"

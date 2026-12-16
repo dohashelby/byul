@@ -60,7 +60,8 @@ def latest_result(state: AppState, engine: dict[str, Any]) -> dict[str, Any] | N
 @router.get("/results", response_model=VerificationList)
 def results(state: AppState = Depends(get_state)) -> dict[str, Any]:
     valid, invalid, source = _results(state)
-    return {"items": [e.candidate for e in valid], "invalid": invalid, "source": source}
+    return {"deployment_required_checks": list(state.settings.deployment_required_checks),
+            "items": [e.candidate for e in valid], "invalid": invalid, "source": source}
 
 
 @router.get("/results/{report_id}", response_model=VerificationDetail)

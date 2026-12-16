@@ -199,6 +199,9 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
     _require_observation_mode(body.kind, body.mode)
     if body.kind == "bundle.apply" and not all((body.policy_id, body.policy_revision, body.environment_id, body.environment_revision)):
         deny("BUNDLE_INPUT_REQUIRED", 422)
+    if body.kind == "bundle.switch" and state.settings.deployment_required_checks:
+        # Switching by ID alone cannot revalidate an existing remote archive.
+        deny("DEPLOYMENT_REQUIRES_APPROVED_BUNDLE_APPLY", 409)
     if body.kind == "bundle.switch" and not body.bundle_id:
         deny("BUNDLE_INPUT_REQUIRED", 422)
     if body.kind == "tetragon.mode" and (not body.policy_name or not body.mode or not body.expected.policy_id or not body.expected.mode or not body.expected.spec_sha256):

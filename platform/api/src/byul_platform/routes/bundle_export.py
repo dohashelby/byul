@@ -9,18 +9,22 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import SessionAttributedBody, require_policy_writer
 from ..contracts import canonical_sha256
+from ..sources.check_update_evidence import Unbound, need, read_json
+from ..sources.deployment_report import check_deployment
+from .verification import engine_identity
 from ..bundle_inputs import bundle_intent, bundle_server_values, missing_bundle_inputs
 from ..state import AppState, get_state
 from .documents import _customer_profile_rejection, _get, _reject
@@ -28,7 +32,16 @@ from .documents import _customer_profile_rejection, _get, _reject
 router = APIRouter(prefix="/api", tags=["policies"])
 
 
+class ApprovedUpdateReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["RPT"]
+    id: str = Field(min_length=1, max_length=128)
+    revision: int = Field(ge=1)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class BundleExportRequest(SessionAttributedBody):
+    approved_update_report: ApprovedUpdateReport | None = None
     environment_id: str
     environment_revision: int = Field(ge=1)
     server_values_override: dict[str, Any] | None = None
@@ -44,11 +57,11 @@ def _json(path: Path, value: dict[str, Any]) -> None:
 def export_bundle(doc_id: str, revision: int, body: BundleExportRequest,
                   actor: dict[str, str] = Depends(require_policy_writer),
                   state: AppState = Depends(get_state)) -> Response:
-    return build_bundle_archive(doc_id, revision, body, state, requested_by_role=actor["role"])
+    return build_bundle_archive(doc_id, revision, body, state, requested_by_role=actor["role"], requested_by=actor["id"])
 
 
 def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
-                         state: AppState, *, requested_by_role: str) -> Response:
+                         state: AppState, *, requested_by_role: str, requested_by: str | None = None) -> Response:
     policy = _get(state.policies, doc_id, revision)
     if policy.status != "CONFIRMED" or policy.document.get("status") != "CONFIRMED":
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/status", "message": "CONFIRMED 판본만 내보낼 수 있습니다"}], 409)
@@ -82,6 +95,42 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
     if not isinstance(intent, dict):
         return _reject("INTENT_INVALID", [{"path": "/deployment/enforcement_intent", "message": "intent 객체가 필요합니다"}])
     bundle_id = body.bundle_id or f"bundle-{uuid4().hex}"
+    required = state.settings.deployment_required_checks
+    approval = None
+    report = body.approved_update_report
+    audit_dir = state.policies.dir.parent / "bundle_exports"
+    receipt = audit_dir / ("approval-" + hashlib.sha256(bundle_id.encode()).hexdigest() + ".json")
+    if required or report is not None:
+        try:
+            need(required, "DEPLOYMENT_PROFILE_REQUIRED")
+            if requested_by_role == "runtime_operator":
+                need(body.bundle_id and receipt.is_file(), "DEPLOYMENT_REPORT_REQUIRED")
+                previous = read_json(receipt)
+                approval = previous["deployment_approval"]
+                need(previous["policy"] == {"id": doc_id, "revision": revision}
+                     and previous["requested_by_role"] in {"admin", "approver"}, "DEPLOYMENT_APPROVAL_MISMATCH")
+                need(approval["bundle_id"] == bundle_id and approval["policy_sha256"] == policy.sha256
+                     and approval["required_checks"] == list(required), "DEPLOYMENT_APPROVAL_MISMATCH")
+                requested_by = approval["approved_by"]
+                report = ApprovedUpdateReport.model_validate(approval["report_ref"])
+            need(report is not None, "DEPLOYMENT_REPORT_REQUIRED")
+            need(state.settings.login_enabled and requested_by and requested_by == policy.document["approval"]["approved_by"]
+                 and policy.author_id and policy.author_id != requested_by, "DEPLOYMENT_APPROVER_REQUIRED")
+            report_ref = report.model_dump()
+            deployment_ref, observed_identity = check_deployment(state, policy, report_ref, required)
+            if approval is not None:
+                need(approval["identity_sha256"] == canonical_sha256(observed_identity)
+                     and isinstance(approval["manifest_created_at"], str), "DEPLOYMENT_APPROVAL_MISMATCH")
+            if approval is None:
+                approval = {"bundle_id": bundle_id, "policy_sha256": policy.sha256, "report_ref": report_ref,
+                            "approved_by": requested_by, "approved_at": datetime.now(UTC).isoformat(),
+                            "identity_sha256": canonical_sha256(observed_identity), "required_checks": list(required)}
+        except Unbound as error:
+            return _reject(str(error), [{"path": "/approved_update_report", "message": "필수 UPDATE 검증 또는 승인 조건이 충족되지 않았습니다"}],
+                           403 if str(error) == "DEPLOYMENT_APPROVER_REQUIRED" else 409)
+        except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, sqlite3.Error):
+            return _reject("DEPLOYMENT_EVIDENCE_INVALID", [{"path": "/approved_update_report",
+                           "message": "배포에 필요한 검증 원본 또는 대상 상태를 확인하지 못했습니다"}], 409)
     runtime_dir = state.settings.bundle_runtime_dir
     python = state.settings.bundle_runtime_python or runtime_dir / ".venv" / "bin" / "python"
     if not python.is_file():
@@ -118,6 +167,25 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
         bundle_dir = root / "out" / bundle_id
         manifest_raw = (bundle_dir / "bundle.json").read_bytes()
         manifest = json.loads(manifest_raw)
+        if approval:
+            if manifest["policy_ref"] != deployment_ref or manifest["bundle_id"] != bundle_id:
+                return _reject("DEPLOYMENT_POLICY_MISMATCH", [{"path": "/policy", "message": "묶음과 승인 정책이 다릅니다"}], 409)
+            # Keep the original policy digest that Guard verified. The report
+            # is approved later, so only the deployment manifest binds it.
+            manifest["update_verification"] = {"state": "report_found", "report_ref": report_ref,
+                                               "engine": engine_identity(environment.document["target"]["engine"])}
+            # Reproduce exactly the manifest whose digest the approver received.
+            manifest["created_at"] = approval.setdefault("manifest_created_at", manifest["created_at"])
+            _json(bundle_dir / "bundle.json", manifest)
+            manifest_raw = (bundle_dir / "bundle.json").read_bytes()
+            try:
+                verified = subprocess.run([str(python), "-B", "-m", "serving_runtime", "bundle", "verify",
+                                           "--bundle-dir", str(bundle_dir)], cwd=runtime_dir,
+                                          capture_output=True, timeout=60, check=False)
+                if verified.returncode:
+                    raise ValueError
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                return _reject("BUNDLE_BUILD_FAILED", [{"path": "/", "message": "검증 보고서를 연결한 묶음 검증에 실패했습니다"}])
         bundle_sha = hashlib.sha256(manifest_raw).hexdigest()
         files = manifest["files"]
         archive = io.BytesIO()
@@ -130,12 +198,31 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
                     "human_input_paths": []}
         record = {**metadata, "requested_by_role": requested_by_role,
                   "created_at": datetime.now(UTC).isoformat(), "policy": {"id": doc_id, "revision": revision}}
-        audit_dir = state.policies.dir.parent / "bundle_exports"
         audit_dir.mkdir(parents=True, exist_ok=True)
         audit_path = audit_dir / f"{uuid4().hex}.json"
-        with audit_path.open("x", encoding="utf-8") as output:
-            json.dump(record, output, ensure_ascii=False, indent=2)
-            output.write("\n")
+        if approval:
+            try:
+                if requested_by_role == "runtime_operator":
+                    need(previous.get("bundle_sha256") == bundle_sha, "APPROVED_BUNDLE_CHANGED")
+                need(check_deployment(state, policy, report_ref, required) == (deployment_ref, observed_identity),
+                     "CURRENT_BINDING_CHANGED_DURING_BUILD")
+            except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, sqlite3.Error) as error:
+                return _reject(str(error) if isinstance(error, Unbound) else "DEPLOYMENT_EVIDENCE_INVALID",
+                               [{"path": "/approved_update_report", "message": "묶음 생성 후 승인 근거를 다시 확인할 수 없습니다"}], 409)
+            record["deployment_approval"] = approval
+            if requested_by_role != "runtime_operator":
+                audit_path = receipt
+        # Publish a complete audit record atomically. It doubles as the
+        # approval receipt; a failed audit write must never authorize rollout.
+        try:
+            with tempfile.TemporaryDirectory(dir=audit_dir) as staging:
+                staged = Path(staging) / "record"
+                _json(staged, record)
+                os.link(staged, audit_path)
+        except FileExistsError:
+            return _reject("BUNDLE_ALREADY_APPROVED", [{"path": "/bundle_id", "message": "이미 승인한 묶음 ID입니다"}], 409)
+        except OSError:
+            return _reject("BUNDLE_AUDIT_UNAVAILABLE", [{"path": "/", "message": "묶음 내보내기 기록을 저장하지 못했습니다"}], 503)
         encoded = base64.urlsafe_b64encode(json.dumps(metadata, ensure_ascii=False).encode()).decode()
         return Response(content=archive.getvalue(), media_type="application/gzip", headers={
             "Content-Disposition": f'attachment; filename="{bundle_id}.tar.gz"',

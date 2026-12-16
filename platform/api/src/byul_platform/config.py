@@ -37,6 +37,7 @@ class Settings:
     update_python: Path | None = None
     update_config_file: Path | None = None
     update_required_checks: tuple[str, ...] = ()
+    deployment_required_checks: tuple[str, ...] = ()
     mvp_policy_file: Path | None = None
     platform_data_dir: Path | None = None
     evidence_index_paths: tuple[Path, ...] = ()
@@ -103,6 +104,8 @@ class Settings:
             update_config_file=_path("BYUL_UPDATE_CONFIG"),
             update_required_checks=tuple(dict.fromkeys(check.strip() for check in
                 os.environ.get("BYUL_UPDATE_REQUIRED_CHECKS", "").split(",") if check.strip())),
+            deployment_required_checks=tuple(dict.fromkeys(check.strip() for check in
+                os.environ.get("BYUL_DEPLOYMENT_REQUIRED_CHECKS", "").split(",") if check.strip())),
             mvp_policy_file=_path("BYUL_MVP_POLICY_FILE"),
             platform_data_dir=_path("PLATFORM_DATA_DIR"),
             evidence_index_paths=tuple(_paths("EVIDENCE_INDEX_PATHS")),

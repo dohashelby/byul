@@ -360,6 +360,10 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
             return _reject("UPDATE_VERIFICATION_FAIL", [{
                 "path": "/update_verification", "message": "대상 판본과 일치하는 검증 결과에 FAIL이 있어 확정할 수 없습니다",
             }], 409)
+    # An engine match can veto a known failure, but it cannot attest
+    # the not-yet-confirmed policy digest. Bind its own RPT at export.
+    if state.settings.deployment_required_checks:
+        report = None
     if report is None and not body.allow_unverified_update:
         return _reject("STATUS_NOT_ALLOWED", [{"path": "/allow_unverified_update",
                        "message": "대상 판본과 digest에 일치하는 RPT가 없습니다. 미검증 판본 허용을 확인하세요."}], 409)

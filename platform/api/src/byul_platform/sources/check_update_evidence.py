@@ -11,6 +11,7 @@ import sqlite3
 from urllib.parse import urlencode, quote
 
 from ..contracts import canonical_sha256
+from ..bundle_inputs import bundle_server_values
 from .checklist_data import CHECKS
 from .checklist_scope import stamp
 from .report_evidence import _object
@@ -69,7 +70,7 @@ def identity(snapshot):
         "instance": instance.get("current"), "instance_state": instance.get("state"),
         "scope_started_at": instance.get("scope_started_at"),
         "verification": (target.get("verification") or {}).get("state"),
-        "registration": {key: registration.get(key) for key in ("state", "target_ref", "engine", "model")},
+        "registration": {key: registration.get(key) for key in ("state", "target_id", "target_ref", "engine", "model", "kubernetes")},
     }
 
 
@@ -102,7 +103,10 @@ def source_inputs(state, entry, env_ref, pol_ref, cache):
     original = docs["policy"]
     expected = {"policy_id": original["policy_id"], "policy_version": original["policy_version"], "sha256": canonical_sha256(original)}
     need(mapping["byul_policy_ref"] == expected, "SOURCE_POLICY_MISMATCH")
-    return docs[role], original, expected
+    environment = docs[role]
+    need(original["environment_ref"] == {"id": environment["environment_id"], "revision": environment["revision"],
+         "sha256": canonical_sha256(environment)}, "POLICY_ENVIRONMENT_MISMATCH")
+    return environment, original, expected
 
 
 def artifact_bytes(root, artifact):
@@ -119,7 +123,7 @@ def artifact_bytes(root, artifact):
     return raw
 
 
-def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=None):
+def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=None, deployment_policy_ref=None):
     cache = {} if cache is None else cache
     vr = entry.candidate
     if not historical:
@@ -214,21 +218,26 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
     start, end = stamp(execution.get("started_at")), stamp(execution.get("finished_at"))
     need(start is not None and end is not None and start <= end <= now, "EXECUTION_TIME_INVALID")
     source_env, source_policy, policy_ref = source_inputs(state, entry, env_ref, inputs["policy"], cache)
-    need(policy.get("source_document_sha256") == policy_ref["sha256"], "POLICY_SOURCE_DOCUMENT_UNBOUND")
+    check_registered_documents(env, policy, source_env, source_policy, policy_ref, pack_ref)
     source_target = source_env["target"]
-    need(all(env.get("model", {}).get(k) == source_target["model"].get(k) for k in ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")), "SOURCE_MODEL_MISMATCH")
-    need(env.get("facts") == source_env.get("facts"), "SOURCE_ENVIRONMENT_FACTS_MISMATCH")
-    need(all(env.get("runtime", {}).get(k) == v for k, v in source_target.get("runtime", {}).items()), "SOURCE_RUNTIME_MISMATCH")
     status, target = snapshot["status"], snapshot["target"]
     registration = target.get("registration", {})
     need(registration.get("state") == "ok" and target.get("verification", {}).get("state") == "ok"
          and target.get("instance", {}).get("state") == "ok" and target.get("gateway_hold") is None, "RUNTIME_TARGET_UNVERIFIED")
-    need(registration.get("target_ref") == source_env["target"]["target_ref"] == source_policy["target_ref"], "RUNTIME_TARGET_MISMATCH")
+    need(registration.get("target_id") == source_env["target"]["target_ref"] == source_policy["target_ref"],
+         "RUNTIME_TARGET_MISMATCH")
+    expected_kube = bundle_server_values(source_env)["target"]["kubernetes"]
+    need(registration.get("kubernetes") == expected_kube and all(expected_kube.values()), "CURRENT_PLACEMENT_MISMATCH")
     bundle = status.get("policy_bundle") or {}
-    need(bundle.get("policy_ref") == policy_ref and status.get("policy", {}).get("approval", {}).get("state") == "verified"
-         and status.get("policy", {}).get("valid") is True, "CURRENT_APPROVAL_POLICY_MISMATCH")
-    binding = bundle.get("update_verification") or {}
-    need(binding.get("state") == "report_found" and binding.get("report_ref") == vr["report_ref"], "CURRENT_REPORT_REF_MISMATCH")
+    if deployment_policy_ref is None:
+        need(bundle.get("policy_ref") == policy_ref and status.get("policy", {}).get("approval", {}).get("state") == "verified"
+             and status.get("policy", {}).get("valid") is True, "CURRENT_APPROVAL_POLICY_MISMATCH")
+        binding = bundle.get("update_verification") or {}
+        need(binding.get("state") == "report_found" and binding.get("report_ref") == vr["report_ref"], "CURRENT_REPORT_REF_MISMATCH")
+    else:
+        # Before rollout the running policy may differ. The target and native
+        # evidence below must still describe its actual current generation.
+        need(policy_ref == deployment_policy_ref, "DEPLOYMENT_POLICY_MISMATCH")
     need(all(registration.get("model", {}).get(k) == source_target["model"].get(k) for k in ("id", "revision")), "CURRENT_MODEL_MISMATCH")
     engine = registration.get("engine") or {}
     wanted = source_env["target"]["engine"]
@@ -237,12 +246,8 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
          and engine.get("image_digest") == wanted.get("image_digest") == env.get("engine", {}).get("image_digest")
          and engine.get("image_digest") is not None, "CURRENT_ENGINE_MISMATCH")
     need(source_policy.get("status") == "CONFIRMED" and policy.get("status") == "CONFIRMED", "POLICY_NOT_CONFIRMED")
-    validity = source_policy["validity"]
-    lo, hi = stamp(validity.get("valid_from")), stamp(validity.get("valid_until"))
-    need(lo is not None and hi is not None and lo <= start <= end <= now < hi, "POLICY_EXPIRED_OR_TIME_UNBOUND")
+    check_window(source_policy, target, start, end, now)
     scope = target["instance"]
-    scope_start, observed = stamp(scope.get("scope_started_at")), stamp(scope.get("observed_at"))
-    need(scope_start is not None and observed is not None and scope_start <= start <= end <= observed <= now, "EXECUTION_OUTSIDE_CURRENT_GENERATION")
     current_engine = scope.get("current") or {}
     need(bool(status.get("run_id")) and bool(status.get("observation_session_id")), "CURRENT_SESSION_UNAVAILABLE")
     artifacts = evidence.get("artifacts", [])
@@ -272,6 +277,33 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
     return resolved
 
 
+def check_registered_documents(env, policy, source_env, source_policy, policy_ref, pack_ref):
+    need(policy.get("source_document_sha256") == policy_ref["sha256"], "POLICY_SOURCE_DOCUMENT_UNBOUND")
+    verification = source_policy["verification"]
+    need(policy.get("pack") == pack_ref and verification["pack"] == {k: pack_ref[k] for k in ("id", "revision")},
+         "SOURCE_PACK_MISMATCH")
+    need(all(canonical_sha256(policy.get(k)) == canonical_sha256(verification[k]) for k in ("values", "scope"))
+         and policy.get("confirmed_by") == source_policy["approval"]["approved_by"]
+         and stamp(policy.get("confirmed_at")) == stamp(source_policy["approval"]["approved_at"]),
+         "SOURCE_POLICY_MISMATCH")
+    source_target = source_env["target"]
+    need(all(env.get("model", {}).get(k) == source_target["model"].get(k)
+             for k in ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")), "SOURCE_MODEL_MISMATCH")
+    # Guard FactValue serializes omitted optional properties as null.
+    facts = {k: {"absence_evidence": None, "conflict": None, **fact} for k, fact in source_env["facts"].items()}
+    need(canonical_sha256(env.get("facts")) == canonical_sha256(facts), "SOURCE_ENVIRONMENT_FACTS_MISMATCH")
+    need(all(env.get("runtime", {}).get(k) == v for k, v in source_target.get("runtime", {}).items()), "SOURCE_RUNTIME_MISMATCH")
+
+
+def check_window(source_policy, target, start, end, now):
+    validity = source_policy["validity"]
+    lo, hi = stamp(validity.get("valid_from")), stamp(validity.get("valid_until"))
+    need(lo is not None and hi is not None and lo <= start <= end <= now < hi, "POLICY_EXPIRED_OR_TIME_UNBOUND")
+    scope = target["instance"]
+    scope_start, observed = stamp(scope.get("scope_started_at")), stamp(scope.get("observed_at"))
+    need(scope_start is not None and observed is not None and scope_start <= start <= end <= observed <= now, "EXECUTION_OUTSIDE_CURRENT_GENERATION")
+
+
 def projection(check, *, reason=None, resolved=None, exporter=False):
     reason = reason or ("CHECK_RETIRED" if check["update"]["retired"] else None)
     out = dict(state="retired" if check["update"]["retired"] else "blocked" if reason else "bound" if resolved else "missing",
@@ -299,6 +331,10 @@ def approved_report(entries, snapshot):
     expected = binding.get("report_ref")
     need(binding.get("state") == "report_found" and isinstance(expected, dict) and expected,
          "CURRENT_REPORT_REF_INVALID")
+    return exact_report(entries, expected)
+
+
+def exact_report(entries, expected):
     # Select the approved report before filtering its checks so duplicates stay visible.
     matches = [e for e in entries if isinstance(e.candidate, dict)
                and e.candidate.get("report_ref") == expected]

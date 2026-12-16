@@ -21,6 +21,19 @@ FILENAME = "generation-readiness.json"
 PROTOCOL = "guard-generation-readiness/1"
 
 
+def startup_timeout(config: dict) -> float:
+    """Validate the health deadline before preparing any managed resources."""
+    value = config.get("ready_timeout", 600)
+    if type(value) not in (int, float) or not 0 < value < math.inf:
+        raise ValueError("ready_timeout must be finite and positive")
+    if config.get("launch_profile") == "gpu-bounded" and value > 3600:
+        raise ValueError("bounded GPU ready_timeout must be positive and at most 3600 seconds")
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError("ready_timeout is out of range") from None
+
+
 def profile(config: dict) -> dict | None:
     """Return only static conditions; absent configuration preserves legacy up."""
     if SETTING not in config:

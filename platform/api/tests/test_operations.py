@@ -621,8 +621,13 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
     # HTTP test listener receives a fresh ephemeral port with each Gateway.
     if http_gateway:
         gateway_status = bundle_tools._status
-        monkeypatch.setattr(bundle_tools, "_status", lambda url, token: gateway_status(status_url, token))
-    def local_gateway(context, namespace, kubeconfig, remote_port, *, resource=None):
+
+        def current_status(url, token, *, deadline=None):
+            return gateway_status(status_url, token, deadline=deadline)
+
+        monkeypatch.setattr(bundle_tools, "_status", current_status)
+
+    def local_gateway(context, namespace, kubeconfig, remote_port, *, deadline, resource=None):
         assert resource in (None, bundle_tools.gateway_resource())
         return nullcontext(status_url)
     monkeypatch.setattr(bundle_tools, "_port_forward", local_gateway)

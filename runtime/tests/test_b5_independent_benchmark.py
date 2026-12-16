@@ -89,7 +89,7 @@ def test_actual_http_connection_reuse(benchmark, monkeypatch, close):
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
-            data = b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+            data = b'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             if close:
@@ -193,7 +193,7 @@ def test_extended_measure_reports_live_cache_and_gpu(benchmark, tmp_path, monkey
             self.rfile.read(int(self.headers["Content-Length"]))
             with lock:
                 seen += 1
-            self.reply(b'data: {"choices":[{"delta":{"content":"ok"}}],"usage":{"completion_tokens":1}}\n\n'
+            self.reply(b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1}}\n\n'
                        b'data: [DONE]\n\n')
 
     try:
@@ -276,7 +276,7 @@ def test_done_and_http_eof_dispatch_are_distinct(benchmark, monkeypatch, diagnos
             self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+            self.wfile.write(b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
             self.wfile.flush()
             marker.set()
             allow_close.wait(5)
@@ -536,3 +536,37 @@ def test_preflight_evidence_rejection_is_recorded_without_measured_load(benchmar
     saved = json.loads((tmp_path / "preflight-result.json").read_text())
     assert saved["checks"][0]["gateway_route_evidence"]["state"] == "unconfirmed"
     assert saved["measured_requests"] == 0
+
+
+@pytest.mark.parametrize("reasons,done,expected", [
+    (["stop"], True, None), (["length"], True, None),
+    (["abort"], True, "ENGINE_ABORTED"),
+    (["abort", "stop"], True, "ENGINE_ABORTED"),
+    (["error"], True, "STREAM_INVALID_FINISH"),
+    ([None], True, "STREAM_FINISH_MISSING"),
+    (["stop"], False, "STREAM_INCOMPLETE"),
+])
+def test_stream_success_requires_normal_finish_and_done(benchmark, monkeypatch, reasons, done, expected):
+    from io import BytesIO
+    from unittest.mock import MagicMock, patch
+    from labtools import perf_compare
+
+    choices = [{"delta": {"content": "응답"}, "finish_reason": reason} for reason in reasons]
+    body = b"data: " + json.dumps({"choices": choices}).encode() + b"\n\n"
+    if done:
+        body += b"data: [DONE]\n\n"
+    conn = MagicMock()
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.will_close = False
+    response.readline = BytesIO(body).readline
+    response.__enter__.return_value = response
+    response.__iter__.return_value = iter(body.splitlines())
+    monkeypatch.setattr(benchmark, "args", SimpleNamespace(connection="fresh"), raising=False)
+    monkeypatch.setattr(benchmark, "TOKEN", None, raising=False)
+    monkeypatch.setenv("SCENE_MODEL", "test-model")
+    measured = benchmark.one(0, "short", conn)
+    with patch.object(perf_compare.http.client, "HTTPConnection", return_value=conn):
+        compared = perf_compare._request_once("http://localhost:8000", {}, stream=True, timeout_s=1)
+    assert measured["success"] is compared["success"] is (expected is None)
+    assert measured["error_type"] == compared["error_code"] == expected

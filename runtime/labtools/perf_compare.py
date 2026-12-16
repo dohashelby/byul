@@ -198,6 +198,7 @@ def request_once(
         else:
             saw_data = False
             saw_done = False
+            finished_choice = False
             while True:
                 line = response.readline()
                 if not line:
@@ -214,14 +215,28 @@ def request_once(
                     continue
                 received_ns = time.monotonic_ns()
                 document = _decode_json(data)
-                if isinstance(document, dict):
-                    if isinstance(document.get("error"), dict):
-                        error_code = "STREAM_ERROR_RESPONSE"
-                        finished_ns = received_ns
+                if not isinstance(document, dict):
+                    error_code = "STREAM_INVALID_EVENT"
+                    finished_ns = received_ns
+                    break
+                if isinstance(document.get("error"), dict):
+                    error_code = "STREAM_ERROR_RESPONSE"
+                    finished_ns = received_ns
+                    break
+                for choice in document.get("choices") or []:
+                    reason = choice.get("finish_reason")
+                    if reason is None:
+                        continue
+                    if reason not in ("length", "stop"):
+                        error_code = "ENGINE_ABORTED" if reason == "abort" else "STREAM_INVALID_FINISH"
                         break
-                    saw_data = True
-                    if ttft_ms is None and _has_output_delta(document):
-                        ttft_ms = (received_ns - started) / 1_000_000
+                    finished_choice = True
+                if error_code:
+                    finished_ns = received_ns
+                    break
+                saw_data = True
+                if ttft_ms is None and _has_output_delta(document):
+                    ttft_ms = (received_ns - started) / 1_000_000
                 tokens = _usage_tokens(document)
                 if tokens is not None:
                     output_tokens = tokens
@@ -230,6 +245,8 @@ def request_once(
                     error_code = "STREAM_NO_DATA"
                 elif not saw_done:
                     error_code = "STREAM_INCOMPLETE"
+                elif not finished_choice:
+                    error_code = "STREAM_FINISH_MISSING"
                 else:
                     success = True
         # The Gateway releases its concurrency slot only after writing the final
@@ -238,6 +255,7 @@ def request_once(
         # own concurrency would not explain.
         _drain_to_close(response)
     except Exception as error:  # Preserve failed requests and continue the block.
+        success = False
         error_code = f"TRANSPORT_{type(error).__name__}"[:128]
     finally:
         end_ns = finished_ns if finished_ns is not None else time.monotonic_ns()

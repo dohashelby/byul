@@ -202,3 +202,74 @@ def test_lab_subscription_is_required_when_policy_is_deployed(monkeypatch):
         installer.verify_policies(config)
     config["policies"].append(policy["metadata"]["name"])
     installer.verify_policies(config)
+
+
+def test_lab_switch_subscription_native_parser_and_restore(case, monkeypatch):
+    """Local file audit, fixture API inventory and synthetic kernel event. No cluster."""
+    from byul_runtime_lab.customer_install import render
+    from serving_runtime.enforcement.events import parse_tetragon
+    from serving_runtime.enforcement.attribution import KERNEL_DATA
+    from test_customer_collector_install import CUSTOMER, installer
+    from test_tetragon_attribution import sample
+
+    module, target, log, _ = case
+    root = Path(__file__).resolve().parents[1]
+    document = json.loads((root / "examples/enforcement/intent-v1.1.example.json").read_text())
+    policy = render(document)["customer-demo.policy.json"]
+    name = policy["metadata"]["name"]
+    baseline = json.loads((CUSTOMER / "collector.example.json").read_text())
+    baseline["namespace"] = document["namespace"]
+    inventory = [{"metadata": {"name": p}} for p in baseline["policies"]]
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=json.dumps({"items": inventory})))
+    installer.verify_policies(baseline)
+    before = installer.render(baseline)
+    inventory.append(policy)
+    with pytest.raises(ValueError, match="missing required policy subscriptions"):
+        installer.verify_policies(baseline)
+    lab = deepcopy(baseline)
+    lab["policies"].append(name)
+    installer.verify_policies(lab)
+    units = installer.render(lab)
+    assert "--policy " + name in units["byul-customer-stream.service"]
+    assert "--require-policy " + name in units["byul-customer-tetragon-status.service"]
+
+    with request_context("chatcmpl-" + "a"*32):
+        assert module.maybe_read_customer_file(marked(module), environ={"BYUL_AUDIT_LAB_INJECT": "1"})["read_completed"]
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    rec, = [r for r in records if r.get("audit_event") == "byul.file.read"]
+    envelope, at = observation(target, rec, "TG-SECRET-01", "read")
+    raw, index = sample()
+    probe, = policy["spec"]["kprobes"]
+    raw["time"] = index["generated_at"] = at.isoformat()
+    event = raw["process_kprobe"]
+    event["args"][0]["file_arg"]["path"] = str(target)
+    event["policy_name"] = name
+    labels = policy["spec"]["podSelector"]["matchLabels"]
+    index["records"][0].update(ns_pid=os.getpid(), pod_uid="pod-uid-a", labels=labels,
+                               namespace=document["namespace"])
+    index["policies"][0].update(name=name, namespace=document["namespace"], selector=labels,
+                                kernel_identity=probe.get("data") == KERNEL_DATA)
+    candidates = [{"request_id": m*32, "upstream_request_id": "chatcmpl-"+m*32} for m in ("a","b")]
+
+    def check():
+        parsed = parse_tetragon(raw, data_origin="synthetic", identity_index=index)
+        parsed["event_key"] = envelope["event_key"]
+        match = build_plugin_attribution_evidence(parsed, candidates, records, at, at)["plugin_match"]
+        return parsed["identity"], match
+
+    identity, match = check()
+    assert identity["state"] == "confirmed" and match["request_id"] == "a"*32
+    event["process"]["binary"] = "/usr/local/bin/unverified-launcher"
+    identity, match = check()
+    assert identity["reason"] == "native_binary_conflict" and match is None
+    event["process"].pop("binary")
+    event.pop("data")
+    identity, match = check()
+    assert identity["reason"] == "no_identity_match" and match is None
+    inventory.pop()
+    with pytest.raises(ValueError, match="absent"):
+        installer.verify_policies(lab)
+    installer.verify_policies(baseline)
+    assert installer.render(baseline) == before
+    assert module.maybe_read_customer_file(marked(module), environ={}) is None

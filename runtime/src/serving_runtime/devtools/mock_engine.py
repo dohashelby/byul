@@ -233,17 +233,18 @@ class MockEngine:
                     return
                 for index in range(owner.stream_events):
                     content = "한글✓" if owner.split_writes and index == 0 else f"mock-{index + 1}"
+                    finish = "stop" if index + 1 == owner.stream_events else None
                     choice = (
                         {
                             "index": 0,
                             "text": content,
-                            "finish_reason": None,
+                            "finish_reason": finish,
                         }
                         if completion
                         else {
                             "index": 0,
                             "delta": {"content": content},
-                            "finish_reason": None,
+                            "finish_reason": finish,
                         }
                     )
                     chunk = {

@@ -584,6 +584,10 @@ def one(index, input_name, conn):
                     try:
                         event = json.loads(data)
                     except ValueError:
+                        error_type = error_type or 'STREAM_INVALID_EVENT'
+                        continue
+                    if not isinstance(event, dict) or event.get('error') is not None:
+                        error_type = error_type or 'STREAM_ERROR_RESPONSE'
                         continue
                     if event.get('usage'):
                         usage = event['usage']
@@ -597,6 +601,10 @@ def one(index, input_name, conn):
                             generated_chars += len(content)
                         if choice.get('finish_reason') is not None:
                             finish_reason = choice['finish_reason']
+                            if finish_reason == 'abort':
+                                error_type = 'ENGINE_ABORTED'
+                            elif finish_reason not in ('length', 'stop'):
+                                error_type = error_type or 'STREAM_INVALID_FINISH'
     except Exception as error:
         conn.close()
         error_type = type(error).__name__
@@ -606,6 +614,11 @@ def one(index, input_name, conn):
     # Keep the original measurement through response context exit for standard
     # fresh requests. Record a separate end marker and drain time for diagnosis.
     finished = time.perf_counter()
+    if status == 200 and error_type is None:
+        if not done:
+            error_type = 'STREAM_INCOMPLETE'
+        elif finish_reason is None:
+            error_type = 'STREAM_FINISH_MISSING'
     success = status == 200 and first_text is not None and done and error_type is None
     return {'index': index, 'http_status': status, 'request_id': request_id,
             'started_at': started_at, 'first_generated_at': first_text_at, 'connection_reused': reused,

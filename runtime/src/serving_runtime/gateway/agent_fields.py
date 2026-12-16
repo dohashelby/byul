@@ -402,13 +402,13 @@ def _build_tools_meta(
     return None, policy_allowed
 
 
-def _tool_role_failure(document, declared_names, tools_policy, roles):
+def _tool_role_failure(document, declared_names, tools_policy, roles, principal_tools):
     required = dict(tools_policy.tool_roles)
-    if not required:
+    if not required and principal_tools is None:
         return None
     registered = {role for required_roles in required.values() for role in required_roles}
     current = roles & registered
-    if len(current) != 1:
+    if required and len(current) != 1:
         return _fail("DENIED", 403, "TOOL_ROLE_REQUIRED", "exactly one registered tool role is required",
                      rule_id="field_opening.tools.required_role")
     names = list(declared_names)
@@ -440,7 +440,10 @@ def _tool_role_failure(document, declared_names, tools_policy, roles):
             if expected is None or ("name" in message and message["name"] != expected):
                 return _fail("INVALID", 400, "TOOL_HISTORY_UNBOUND", "tool result must match a preceding tool call",
                              rule_id="field_opening.tools.required_role")
-    if any(name not in required or not current.intersection(required[name]) for name in names):
+    if principal_tools is not None and any(name not in principal_tools for name in names):
+        return _fail("DENIED", 403, "PRINCIPAL_TOOL_NOT_ALLOWED", "tool outside principal grant",
+                     rule_id="principal_allowed_tools")
+    if required and any(name not in required or not current.intersection(required[name]) for name in names):
         return _fail("DENIED", 403, "TOOL_ROLE_REQUIRED", "principal lacks a required tool role",
                      rule_id="field_opening.tools.required_role")
     return None
@@ -451,6 +454,7 @@ def validate_agent_fields(
     field_opening: FieldOpeningPolicy,
     *,
     principal_roles: frozenset[str] | None,
+    principal_tools: tuple[str, ...] | None = None,
     auto_tool_choice_enabled: bool,
     tool_call_parser_configured: bool = False,
     audit_digest_key: AuditDigestKey | None = None,
@@ -482,7 +486,7 @@ def validate_agent_fields(
             return err
         passed_extras.append(("tools", "validate"))
 
-    if uses_tools and (role_error := _tool_role_failure(document, declared_tool_names, tools_policy, roles)) is not None:
+    if uses_tools and (role_error := _tool_role_failure(document, declared_tool_names, tools_policy, roles, principal_tools)) is not None:
         return role_error
 
     err, tool_choice_mode, include_choice = _validate_tool_choice(
@@ -506,6 +510,8 @@ def validate_agent_fields(
     tools_meta, allowed_response_tools = _build_tools_meta(
         declared_tool_names, total_definition_bytes, tool_choice_mode, tools_policy
     )
+    if principal_tools is not None and allowed_response_tools is not None:
+        allowed_response_tools = allowed_response_tools.intersection(principal_tools)
     if allowed_response_tools is not None and tools_policy.tool_roles:
         tool_roles = dict(tools_policy.tool_roles)
         allowed_response_tools = frozenset(name for name in allowed_response_tools

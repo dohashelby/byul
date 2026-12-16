@@ -95,13 +95,24 @@ class PrincipalRateLimiter:
         limiter's lock because a fair queue may wait for a slot. It returns
         True when granted, False when the pool is full, or a refusal rule ID.
         """
-        if principal is None or principal.rate_limit is None:
+        if principal is None:
             granted = acquire_slot()
             if granted is True:
                 return Admission(True)
             return Admission(False, granted if isinstance(granted, str) else None, None)
         limit = principal.rate_limit
         principal_id = principal.principal_id
+        # A cap can be enabled while these requests are still running.
+        if limit is None:
+            with self._lock:
+                self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
+            granted = False
+            try:
+                granted = acquire_slot()
+                return Admission(granted is True, granted if isinstance(granted, str) else None)
+            finally:
+                if granted is not True:
+                    self.release(principal)
         with self._lock:
             now = self._clock_ns()
             timing = current_request_timing.get()
@@ -125,24 +136,28 @@ class PrincipalRateLimiter:
                 return Admission(False, REASON_PRINCIPAL_CONCURRENCY, 1)
             # Reserve the principal's shares before asking for a slot.
             self._budgets[principal_id] = _Budget(limit, now, credit - _REQUEST_CREDIT)
-            if limit.max_concurrent is not None:
-                self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
-        granted = acquire_slot()
-        if granted is True:
-            return Admission(True)
-        with self._lock:
-            reserved = self._budgets.get(principal_id)
-            if reserved is not None and reserved.limit == limit:
-                self._budgets[principal_id] = _Budget(limit, reserved.updated_ns, reserved.credit + _REQUEST_CREDIT)
-            if limit.max_concurrent is not None:
-                self._drop_in_flight(principal_id)
-        return Admission(False, granted if isinstance(granted, str) else None, None)
+            self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
+        granted = False
+        try:
+            granted = acquire_slot()
+            return Admission(granted is True, granted if isinstance(granted, str) else None)
+        finally:
+            if granted is not True:
+                with self._lock:
+                    reserved = self._budgets.get(principal_id)
+                    if reserved is not None and reserved.limit == limit:
+                        self._budgets[principal_id] = _Budget(limit, reserved.updated_ns, reserved.credit + _REQUEST_CREDIT)
+                    self._drop_in_flight(principal_id)
 
     def release(self, principal: Principal | None) -> None:
         """Give back the principal's concurrency share taken by ``admit_request``."""
-        if principal is None or principal.rate_limit is None or principal.rate_limit.max_concurrent is None:
+        if principal is None:
             return
         with self._lock:
+            if principal.principal_id not in self._in_flight and (
+                principal.rate_limit is None or principal.rate_limit.max_concurrent is None
+            ):
+                return
             self._drop_in_flight(principal.principal_id)
             timing = current_request_timing.get()
             if timing is not None:
@@ -193,7 +208,7 @@ class PrincipalRateLimiter:
             )
 
     def status(self) -> dict[str, dict[str, int]]:
-        """Return per-principal in-flight counts for the principals that cap concurrency."""
+        """Return per-principal in-flight counts across live configuration changes."""
         with self._lock:
             return {"in_flight": dict(self._in_flight)}
 

@@ -361,6 +361,7 @@ class RequestValidation:
         switches = policy_snapshot.policy.feature_switches if policy_snapshot.policy is not None else None
         agent_kwargs = (
             {
+                "principal_tools": principal.allowed_tools if principal is not None else None,
                 "principal_roles": frozenset(principal.roles) if principal is not None else None,
                 "auto_tool_choice_enabled": self._auto_tool_choice_enabled(),
                 "tool_call_parser_configured": self._tool_call_parser_configured(),
@@ -400,6 +401,16 @@ class RequestValidation:
                 response,
                 request_id,
                 transport_decision(400, "MALFORMED_JSON", "invalid JSON"),
+            )
+            return
+        if (principal is not None and principal.max_output_tokens is not None
+                and decision.max_tokens is not None and decision.max_tokens > principal.max_output_tokens):
+            self.finish_without_relay(
+                response, request_id,
+                Decision(result="DENIED", http_status=403, reason_code="PRINCIPAL_OUTPUT_LIMIT",
+                         rule_id="principal_max_output_tokens", message="output exceeds principal limit",
+                         model=decision.model, max_tokens=decision.max_tokens),
+                stream=stream,
             )
             return
         return decision, document, stream

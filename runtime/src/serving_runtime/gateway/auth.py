@@ -46,6 +46,8 @@ _PRINCIPAL_FIELDS = {
     "roles",
     "token_sha256",
     "allowed_models",
+    "allowed_tools",
+    "max_output_tokens",
     "disabled",
     "rate_limit",
     "service_class",
@@ -88,6 +90,8 @@ class Principal:
     disabled: bool = False
     rate_limit: PrincipalRateLimit | None = None
     service_class: str = "standard"
+    allowed_tools: tuple[str, ...] | None = None
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -285,6 +289,13 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
             ):
                 raise ValueError(f"{where}.allowed_models must be a non-empty list of strings")
             allowed_models = tuple(models)
+        tools = None
+        if "allowed_tools" in item:
+            raw = item["allowed_tools"]
+            tools = () if raw == [] else _string_list(raw, re.compile(r"[A-Za-z0-9_-]{1,64}"), f"{where}.allowed_tools")
+        output = item.get("max_output_tokens")
+        if "max_output_tokens" in item and (type(output) is not int or output <= 0):
+            raise ValueError(f"{where}.max_output_tokens must be a positive integer")
         disabled = item.get("disabled", False)
         if not isinstance(disabled, bool):
             raise ValueError(f"{where}.disabled must be a boolean")
@@ -293,7 +304,7 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
         if not isinstance(service_class, str) or service_class not in SERVICE_CLASSES:
             raise ValueError(f"{where}.service_class must be interactive, standard, or batch")
         principals.append(
-            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class)
+            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class, tools, output)
         )
     ids = [principal.principal_id for principal in principals]
     if len(ids) != len(set(ids)):

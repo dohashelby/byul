@@ -6,7 +6,7 @@ AWS 5–8회차의 계정·권한·baseline·systemd 수동 절차를 묶은 **�
 
 1. Python 3.12 이상과 venv 모듈, sudo(인자 정규식 지원 1.9.10 이상), systemd/systemd-analyze, visudo, kubectl, 계정 관리 도구를 준비한다. `crictl`이 없으면 설치기는 중단한다. 운영자가 버전·체크섬을 확인해 별도 설치하고 `/etc/crictl.yaml`의 CRI endpoint를 검수한다. 설치기는 자동 다운로드하지 않는다.
 2. 저장소 밖에 `install.env.example`을 복사해 **0600**으로 만든다. 설정은 literal `KEY=value`이며 따옴표·변수 치환·`export`·인라인 주석을 지원하지 않는다. 토큰과 viewer 입력도 0600, kubeconfig·공개 CA 입력은 소유자 외 쓰기가 없는 일반 파일이어야 한다. 모든 입력은 절대 경로이며 링크를 거부한다. `KUBECONFIG_FILE`은 필수다. kubeconfig는 인증서를 내장하거나 `/etc/serving-runtime` 안의 파일을 참조해야 한다. 홈 경로·외부 credential 실행 플러그인은 별도 검수한다.
-3. 모든 역할에서 `OBSERVATION_USER`에 관측 폴더를 소유할 기존 비root 수집기 계정 이름을 직접 적는다. 기존 설치를 갱신할 때도 현재 폴더 소유자와 수집기 실행 계정을 확인해 입력한다. 누락하거나 비워 두면 설정 검사에서 중단한다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. Gateway UID·`--trusted-owner-uid`는 배포 정의의 **10000**을 유지한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
+3. 모든 역할에서 `OBSERVATION_USER`에 관측 폴더를 소유할 기존 비root 수집기 계정 이름을 직접 적는다. 기존 설치를 갱신할 때도 현재 폴더 소유자와 수집기 실행 계정을 확인해 입력한다. 누락하거나 비워 두면 설정 검사에서 중단한다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. 배포의 Gateway UID를 `GATEWAY_UID`로 지정한다. 기본값은 10000이며 설치기가 감시 서비스의 `--trusted-owner-uid`에 전달한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
 
 입력 파일의 소유자는 root 또는 설치 수행자여야 한다. `sudo` 실행 시 원래 호출자의 `SUDO_UID`도 허용하므로 같은 0600 입력으로 점검과 실제 설치를 실행할 수 있다.
 
@@ -22,6 +22,8 @@ sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --
 # 에이전트는 설치기가 켜지 않는다. 사람이 확인한 뒤 직접 시작한다.
 sudo systemctl enable --now serving-runtime-agent
 ```
+
+노드 설치기는 고객 패키지와 같은 소스 선별기를 사용한다. 갱신 중 이전 설치에서 복사된 개발 도구와 재현 자료는 `/opt/byul/byul-development-*` 아래 root 전용으로 옮긴다. 자기 승인 모듈이나 링크 등 신뢰할 수 없는 대상이 발견되면 설치를 중지한다. 기존 LAB 전환 준비는 검토한 저장소에서 별도로 수행한다.
 
 **에이전트는 자동으로 켜지지 않는다.** 설치기는 에이전트 단위 파일만 설치하고, 마지막 단계에서 `disable`해 부팅 때도 켜지지 않게 둔다. 모드(`--dry-run`/`--execute`)와 상관없다. 에이전트는 승인된 요청으로 서버를 바꿀 수 있으므로, 플랫폼 연결·승인 대기 요청을 확인한 사람만 위 명령으로 시작한다. 다시 설치하면 에이전트는 다시 꺼진 상태가 된다.
 
@@ -218,7 +220,7 @@ cd /opt/byul/runtime
 
 SGLang 호스트 랩의 사용자 feed 템플릿은 [SGLang unit](../../lab/gpu-lab-sglang/byul-observation-feed.service)입니다. 저장소의 Runtime 디렉터리를 기준으로 해당 unit을 선택하고, 호스트 경로와 Python 버전을 확인합니다. 단계 시간표를 수집할 때는 `--phase-engine sglang`을 유지합니다. 아래 명령은 설치형 `/opt/byul/runtime`으로 이전하는 절차이며, SGLang을 이전하는 경우 검토용 unit에 같은 엔진 인자를 반영합니다.
 
-기존 user feed가 `/usr/bin/python3`나 `%h` 코드 사본을 사용한다면, 먼저 동일 observation 사용자로 unit만 이행한다. 기존 unit과 실행/enable 상태를 사용자 전용 0700 백업 위치에 보존하고, root 설치기에서 복사한 새 template이 legacy Tetragon을 계속 포함하는지 검토한다. 다음 단계는 새 template의 기존 context·output·reader-group·selector·interval을 해당 서버의 원래 값과 대조한 뒤 수행한다. 값이 다르면 검토된 같은 값으로 조정하고 기존 unit을 덮기 전에 백업한다.
+기존 user feed가 `/usr/bin/python3`나 `%h` 코드 사본을 사용한다면, 먼저 동일 observation 사용자로 unit만 이행한다. 기존 unit과 실행/enable 상태를 사용자 전용 0700 백업 위치에 보존하고, 검토할 저장소의 새 template이 legacy Tetragon을 계속 포함하는지 검토한다. 다음 단계는 새 template의 기존 context·output·reader-group·selector·interval을 해당 서버의 원래 값과 대조한 뒤 수행한다. 값이 다르면 검토된 같은 값으로 조정하고 기존 unit을 덮기 전에 백업한다.
 
 ```sh
 byul_unit_backup=$(mktemp -d "$HOME/.byul-observation-backup.XXXXXX")
@@ -227,7 +229,8 @@ cp -p "$HOME/.config/systemd/user/byul-observation-feed.service" "$byul_unit_bac
 chmod 600 "$byul_unit_backup/byul-observation-feed.service"
 systemctl --user is-active byul-observation-feed.service > "$byul_unit_backup/active-state.txt"
 systemctl --user is-enabled byul-observation-feed.service > "$byul_unit_backup/enabled-state.txt"
-cp /opt/byul/runtime/lab/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
+# 저장소의 runtime 디렉터리에서 실행한다. SGLang은 위에 연결한 unit을 사용한다.
+cp lab/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
 ```
 
 `reviewed-feed.service`의 context·output·reader-group·selector·interval과 SGLang의 엔진 인자를 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다. 아래 검사는 제공된 템플릿처럼 ExecStart 한 줄에 context와 절대 출력 경로를 직접 지정한 경우에 사용한다. 변수·지시자 치환이나 여러 줄을 쓰면 실제 적용값을 먼저 확인한다.

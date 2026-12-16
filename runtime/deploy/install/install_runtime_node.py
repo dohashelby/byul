@@ -650,8 +650,7 @@ def preflight(config, args):
         secure_target(target.parent if target == STATE else target)
     for target in (OBSERVATION,) if engine else (STATE, OBSERVATION, DATA):
         plain_path(target)
-    marker = DEST / "src/serving_runtime/operations/lab_profile.py"
-    require(not marker.exists() and not marker.is_symlink(), "설치 대상에 LAB 전용 승인 모듈이 있습니다.")
+    _legacy_development_files()
     for name in COPY:
         source = SOURCE / name
         paths = [source, *source.rglob("*")] if source.is_dir() else [source]
@@ -725,22 +724,70 @@ def install_accounts(config):
     return account
 
 
+DEVELOPMENT_PATHS = (
+    "tools/tetragon_trial.py", "tools/tetragon_exec_trial.py", "tools/tetragon_exec_demo.py",
+    "tools/trial_cli.py", "tools/tetragon_exec_probe.py", "tools/prepare_tetragon_deployment.py",
+    "deploy/gateway/customer/reproduction", "src/serving_runtime/operations/lab_profile.py",
+    "src/serving_runtime/devtools", "src/serving_runtime/audit_plugin/lab_adapter.py",
+    "src/serving_runtime/cli/demo.py", "src/serving_runtime/gateway/development.py",
+)
+
+
+def _legacy_development_files():
+    found = []
+    for relative in DEVELOPMENT_PATHS:
+        path = plain_path(DEST / relative)
+        if not path.exists():
+            continue
+        require(path.name != "lab_profile.py", "설치 대상에 LAB 전용 승인 모듈이 있습니다.")
+        secure_target(path)
+        require(path.is_file() if path.suffix == ".py" else path.is_dir(),
+                "설치 대상의 개발 전용 항목 형식이 다릅니다.")
+        found.append(path)
+    return found
+
+
+def _archive_development_files():
+    legacy = _legacy_development_files()
+    if not legacy:
+        return
+    # Keep old, root-owned development modules out of both import roots.
+    backup = Path(tempfile.mkdtemp(prefix="byul-development-", dir=DEST.parent))
+    for path in legacy:
+        saved = backup / path.relative_to(DEST)
+        saved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.rename(saved)
+
+
 def installable_source(path):
-    return "__pycache__" not in path.parts and path.suffix != ".pyc" and path.name != "lab_profile.py"
+    relative = path.relative_to(SOURCE)
+    return ("__pycache__" not in relative.parts and path.suffix != ".pyc"
+            and not any(relative.is_relative_to(item) for item in DEVELOPMENT_PATHS))
+
+
+def _install_tree(origin, name):
+    source = origin / name
+    for path in [source, *sorted(source.rglob("*"))] if source.is_dir() else [source]:
+        relative = path.relative_to(origin)
+        if not installable_source(SOURCE / relative):
+            continue
+        destination = DEST / relative
+        if path.is_dir():
+            directory(destination)
+        else:
+            write_file(destination, path.read_bytes(), mode=0o755 if path.stat().st_mode & 0o111 else 0o644)
 
 
 def install_code():
     directory(DEST)
-    for name in COPY:
-        source = SOURCE / name
-        for path in [source, *sorted(source.rglob("*"))] if source.is_dir() else [source]:
-            if not installable_source(path):
-                continue
-            target = DEST / path.relative_to(SOURCE)
-            if path.is_dir():
-                directory(target)
-            else:
-                write_file(target, path.read_bytes(), mode=0o755 if path.stat().st_mode & 0o111 else 0o644)
+    with tempfile.TemporaryDirectory(prefix="byul-host-") as temp:
+        staged = Path(temp) / "src/serving_runtime"
+        run([sys.executable, "-I", "-B", SOURCE / "deploy/gateway/customer/product_source.py",
+             SOURCE / "src/serving_runtime", staged])
+        _archive_development_files()
+        for name in COPY:
+            origin = Path(temp) if name == "src" else SOURCE
+            _install_tree(origin, name)
     venv = DEST / ".venv"
     plain_path(venv)
     if not venv.exists():

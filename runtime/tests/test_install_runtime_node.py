@@ -161,6 +161,11 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         python = destination / ".venv/bin/python"
         self.assertFalse((destination / "labtools").exists())
         self.assertFalse((destination / "src/serving_runtime/operations/lab_profile.py").exists())
+        for rel in ("src/serving_runtime/devtools", "src/serving_runtime/cli/demo.py",
+                    "src/serving_runtime/gateway/development.py", "src/serving_runtime/audit_plugin/lab_adapter.py",
+                    "tools/tetragon_trial.py", "tools/tetragon_exec_demo.py", "deploy/gateway/customer/reproduction"):
+            self.assertFalse((destination / rel).exists(), rel)
+        self.assertNotIn("lab_adapter", (destination / "src/serving_runtime/audit_plugin/plugin.py").read_text())
         command = [str(python), "-I", "-B", "-m", "serving_runtime", "agent", "--help"]
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=30, env={"PATH": installer.PATH, "LANG": "C.UTF-8"}
@@ -174,9 +179,17 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         for path in (metadata[0].parent, metadata[0], metadata[0].parent.parent / "byul-runtime.pth"):
             self.assertEqual(path.stat().st_uid, 0)
             self.assertEqual(path.stat().st_mode & 0o022, 0)
-        # Reinstall stays idempotent and still never starts a service.
+        # A previous installation copied development modules. Preserve them off the import path.
+        legacy = destination / "src/serving_runtime/devtools"
+        legacy.mkdir()
+        (legacy / "demo.py").write_text("old-version")
         with patch.object(installer, "DEST", destination):
             installer.install_code()
+            installer.install_code()
+        self.assertFalse(legacy.exists())
+        backup, = destination.parent.glob("byul-development-*")
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup / legacy.relative_to(destination) / "demo.py").read_text(), "old-version")
 
     def test_wrapper_dry_run_rejects_shell_config_without_executing_it(self):
         marker = self.root / "executed"
@@ -227,6 +240,14 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.assertNotIn("labtools", installer.COPY)
         self.assertFalse(installer.installable_source(ROOT / "src/serving_runtime/operations/lab_profile.py"))
         self.assertTrue(installer.installable_source(ROOT / "src/serving_runtime/operations/agent.py"))
+
+    def test_node_install_excludes_development_material(self):
+        for rel in ("tools/tetragon_exec_trial.py", "tools/trial_cli.py", "tools/tetragon_exec_demo.py",
+                    "tools/prepare_tetragon_deployment.py", "tools/tetragon_exec_probe.py",
+                    "deploy/gateway/customer/reproduction/0fc1ae73/assemble_customer.py"):
+            with self.subTest(path=rel):
+                self.assertFalse(installer.installable_source(ROOT / rel))
+        self.assertTrue(installer.installable_source(ROOT / "tools/tetragon_status.py"))
 
     def test_gateway_uid_controls_monitor_and_owned_paths_independently_of_group(self):
         self.write_config(self.text + "GATEWAY_UID=24000\nGATEWAY_DATA_GID=24001\n")

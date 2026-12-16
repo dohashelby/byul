@@ -1,5 +1,6 @@
 """Offline LAB-only render inputs. No cluster or network operations."""
 import hashlib
+from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from .customer_file import FILE_PATH, FILE_SHA256, MARKER
 
 
 def render(document):
+    from serving_runtime.enforcement.attribution import KERNEL_DATA
     from serving_runtime.enforcement.intent import parse_intent
     from serving_runtime.enforcement.tetragon import _policy, has_only_observation_actions
 
@@ -18,6 +20,9 @@ def render(document):
         raise ValueError("packaged synthetic fixture differs from approved bytes")
     label = {"byul-lab-customer-09": "true"}
     policy = _policy(intent, "TG-SECRET-01", [str(FILE_PATH)], 4, exact_path=True)
+    probe, = policy["spec"]["kprobes"]
+    probe["data"] = deepcopy(KERNEL_DATA)
+    policy["metadata"]["annotations"]["serving-runtime.local/kernel-identity"] = "v2"
     policy["spec"]["options"] = [{"name": "policy-mode", "value": "monitor"}]
     policy["metadata"]["name"] = "runtime-tg-secret-01-lab-customer-09"
     policy["metadata"]["annotations"]["serving-runtime.local/lab-only"] = "true"

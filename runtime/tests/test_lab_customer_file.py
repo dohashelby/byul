@@ -150,6 +150,10 @@ def test_install_inputs_are_additive_and_exact():
     assert policy["metadata"]["name"]=="runtime-tg-secret-01-lab-customer-09"
     assert policy["spec"]["options"]==[{"name":"policy-mode","value":"monitor"}]
     probe,=policy["spec"]["kprobes"]
+    from serving_runtime.enforcement.attribution import KERNEL_DATA
+    assert probe["data"] == KERNEL_DATA
+    assert probe["data"] is not KERNEL_DATA
+    assert policy["metadata"]["annotations"]["serving-runtime.local/kernel-identity"] == "v2"
     assert probe["call"]=="security_file_permission"
     selector,=probe["selectors"]
     assert selector["matchActions"]==[{"action":"Post"}]

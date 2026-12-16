@@ -12,6 +12,26 @@ def gateway_links(record):
     if record.get("phase") != "final":
         return set()
     links = set()
+    request_id = record.get("request_id")
+    if isinstance(request_id, str) and re.fullmatch(r"[0-9a-f]{32}", request_id):
+        reason = decision.get("reason_code")
+        rule = decision.get("rule_id")
+        status = decision.get("http_status")
+        if delivery.get("attempted") is False:
+            if (decision.get("result") == "ERROR" and status == 503
+                    and reason == "TARGET_UNAVAILABLE" and rule == "target_registration"):
+                links.add("LIF-07")
+            if decision.get("result") == "DENIED" and status == 429:
+                if ((reason == "RATE_LIMIT" and rule in ("principal_rate_limit", "principal_token_budget"))
+                        or (reason == "CONCURRENCY_LIMIT" and rule in (
+                            "fair_queue_full", "fair_queue_timeout", "principal_max_concurrent"))):
+                    links.add("LIF-03")
+        elif (delivery.get("attempted") is True and record.get("stream") is True
+              and delivery.get("response") == "failed" and decision.get("result") == "ERROR"
+              and reason in ("CLIENT_DISCONNECTED", "ENGINE_ABORTED")
+              and delivery.get("error_code") == reason and record.get("final_outcome") == reason.lower()):
+            # This records the gateway outcome only. Backend recovery needs independent proof.
+            links.add("LIF-10")
     if (decision.get("result") == "INVALID" and delivery.get("attempted") is False
             and decision.get("rule_id") != "token_id_input"
             and decision.get("reason_code") in {

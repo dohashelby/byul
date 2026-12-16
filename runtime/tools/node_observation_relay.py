@@ -712,8 +712,9 @@ def main(argv: list[str] | None = None, *, fetch: Callable[..., dict] | None = N
          clock: Callable[[], datetime] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if min(args.interval, args.asset_interval, args.asset_timeout, args.gpu_interval) <= 0:
-        parser.error("--interval, --asset-interval, --asset-timeout and --gpu-interval must be positive")
+    for option in ("interval", "asset_interval", "asset_timeout", "gpu_interval"):
+        if not 0 < getattr(args, option) < threading.TIMEOUT_MAX:
+            parser.error(f"--{option.replace('_', '-')} must be positive and below the platform timeout limit")
     if args.agent_controller_uid and not args.agent_pod:
         parser.error("--agent-controller-uid requires --agent-pod")
     if bool(args.asset_manifest) != bool(args.asset_report):

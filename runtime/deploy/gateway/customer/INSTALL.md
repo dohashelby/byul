@@ -404,6 +404,8 @@ ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON
 
 ## 6. 엔진 노드 중계
 
+Relay 설정 JSON에서 전송 간격 `interval_s`(기본 2초), 자산 확인 간격 `asset_interval_s`(60초), 자산 응답 기한 `asset_timeout_s`(900초), GPU 상태 전송 간격 `gpu_interval_s`(5초)을 지정할 수 있다. 각 값은 양의 유한한 초 단위 숫자다. 변경 후 Relay 서비스를 다시 설치한다. Gateway의 Pod 관측 설정은 `/api/target`의 `snapshot_timing`에서 확인한다. 이 값은 지정한 주기이며 실제 수집 성공 여부는 최근 수집 시각과 상태에서 확인한다.
+
 엔진 노드 에이전트가 읽은 기록을 Gateway 노드로 복사한다. 4단계에서 Gateway 노드의 `/opt/byul/`에 복사한 `install_relay.py`와 `collector_rbac.py`를 사용한다. Gateway 노드에서 설치를 실행할 운영 자격은 승인된 context를 가진 kubeconfig로 준비한다.
 
 ```sh

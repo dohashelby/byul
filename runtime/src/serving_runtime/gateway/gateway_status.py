@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from serving_runtime.config.config import TARGET_QUERY_TIMEOUT_S
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.node_settings import public_settings
 from serving_runtime.gateway.cache_isolation import (
@@ -139,10 +140,18 @@ class GatewayStatus:
 
     def target_status(self) -> dict[str, Any]:
         policy = self.policy_state.policy
-        return self._target.status(
+        status = self._target.status(
             policy_target_id=policy.target_id if policy else None,
             **self._target_inputs(),
         )
+        if self.config.target_snapshot_interval_s is not None:
+            status["snapshot_timing"] = {
+                "configured_interval_s": self.config.target_snapshot_interval_s,
+                "query_timeout_s": TARGET_QUERY_TIMEOUT_S,
+                "poll_interval_s": self.config.collector_interval_s,
+                "stale_after_s": self.config.collector_stale_after_s,
+            }
+        return status
 
     def tetragon_status(self) -> dict[str, Any]:
         return read_tetragon_state(

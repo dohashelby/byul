@@ -692,6 +692,20 @@ class TargetGatewayHttpTests(TempMixin, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "kubernetes.context"):
             GatewayApp(config, load_policy(POLICY), self.engine.address)
 
+    def test_configured_snapshot_timing_is_visible_before_first_observation(self):
+        target = self.write("snapshot-target.json", target_document(kubernetes=kubernetes_block()))
+        config = MVPConfig(
+            gateway_port=0, engine_port=0, policy_path=str(POLICY), data_dir=str(self.data_dir),
+            target_path=str(target), target_pod_snapshot=str(self.data_dir / "pods.json"),
+            target_snapshot_interval_s=2.5, collector_interval_s=3, collector_stale_after_s=11,
+        )
+        self.gateway = GatewayApp(config, load_policy(POLICY), self.engine.address).start()
+        self.addCleanup(self.gateway.stop)
+        self.assertEqual(self.get("/api/target")["snapshot_timing"], {
+            "configured_interval_s": 2.5, "query_timeout_s": 4, "poll_interval_s": 3, "stale_after_s": 11,
+        })
+        self.assertEqual(self.post()[0], 503)
+
     def test_snapshot_stop_and_invalid_selector_admission(self) -> None:
         target = self.write("snapshot-target.json", target_document(kubernetes=kubernetes_block()))
         snapshot_path = Path(self.temporary.name) / "target-pods.json"

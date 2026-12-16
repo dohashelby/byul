@@ -150,3 +150,35 @@ def test_stable_relay_installer_binds_verified_singleton_name_and_uid(installer,
     assert role["rules"][-1] == {"apiGroups": [""], "resources": ["pods/exec"],
                                  "verbs": ["create"], "resourceNames": [name]}
     assert f"--agent-pod {name} --agent-controller-uid controller-uid" in installer.render(config, controller)
+
+
+def test_relay_timing_reaches_service_and_cli(installer, tmp_path):
+    import shlex
+    from tools import node_observation_relay
+
+    cfg = {key: "/srv/byul/" + key for key in installer.REQUIRED}
+    cfg.update(namespace="team", context="customer", engine_node="engine")
+    path = tmp_path / "settings.json"
+    timing = dict(interval_s=1.25, asset_interval_s=31, asset_timeout_s=240, gpu_interval_s=7)
+    path.write_text(json.dumps(dict(cfg, **timing)))
+    unit = installer.render(installer.settings(path))
+    command = shlex.split(unit.split("ExecStart=")[1].splitlines()[0])
+    args = node_observation_relay._parser().parse_args(command[4:])
+    for key, value in timing.items():
+        assert getattr(args, key.removesuffix("_s")) == value
+        for invalid in (True, 0, -1, float("nan"), float("inf"), "1"):
+            path.write_text(json.dumps(dict(cfg, **{key: invalid})))
+            with pytest.raises(ValueError):
+                installer.settings(path)
+
+
+@pytest.mark.parametrize("option", ["--interval", "--asset-interval", "--asset-timeout", "--gpu-interval"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
+def test_relay_rejects_invalid_timing_before_io(option, value, tmp_path):
+    from tools import node_observation_relay
+
+    args = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n",
+            "--management-dir", str(tmp_path / "mgmt"), "--state-dir", str(tmp_path / "state")]
+    with pytest.raises(SystemExit) as error:
+        node_observation_relay.main(args + [f"{option}={value}"], fetch=Mock(side_effect=AssertionError))
+    assert error.value.code == 2

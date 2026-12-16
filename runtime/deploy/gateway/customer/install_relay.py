@@ -12,6 +12,7 @@ import pwd
 import re
 import stat
 import subprocess
+import threading
 import time
 from tempfile import TemporaryDirectory
 
@@ -23,18 +24,26 @@ UNIT = Path("/etc/systemd/system/byul-customer-relay.service")
 REQUIRED = {"python", "runtime_root", "kubeconfig", "context", "namespace", "engine_node",
             "management_dir", "audit_dir", "state_dir", "approved_dir",
             "asset_report_dir", "gpu_dir"}
+TIMING = {
+    "interval_s": "--interval", "asset_interval_s": "--asset-interval",
+    "asset_timeout_s": "--asset-timeout", "gpu_interval_s": "--gpu-interval",
+}
 STABLE_AGENT_POD = "byul-node-agent-0"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 
 def settings(path):
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) - {"agent_pod", "runtime_uid", "reader_gid"} != REQUIRED:
+    if not isinstance(value, dict) or set(value) - TIMING.keys() - {"agent_pod", "runtime_uid", "reader_gid"} != REQUIRED:
         raise ValueError("relay settings fields differ from template")
     ids = (value.get("runtime_uid", 10000), value.get("reader_gid", 10010))
     if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or ids[0] == ids[1]:
         raise ValueError("relay requires distinct non-root IDs")
     for key, item in value.items():
+        if key in TIMING:
+            if type(item) not in (int, float) or not 0 < item < threading.TIMEOUT_MAX:
+                raise ValueError(f"{key} must be positive and below the platform timeout limit")
+            continue
         if key in {"runtime_uid", "reader_gid"}:
             continue
         if not isinstance(item, str) or not SAFE.fullmatch(item):
@@ -54,12 +63,12 @@ def render(cfg, controller_uid=None):
                "--node", cfg["engine_node"], "--expect-uid", str(uid),
                "--management-dir", cfg["management_dir"],
                "--audit-dir", cfg["audit_dir"], "--state-dir", cfg["state_dir"],
-               "--interval", "2",
                "--asset-manifest", cfg["approved_dir"] + "/asset-manifest.json",
                "--asset-report", cfg["asset_report_dir"] + "/asset-report.json",
-               "--asset-interval", "60",
-               "--gpu-state", cfg["gpu_dir"] + "/gpu-state.json",
-               "--gpu-interval", "5"]
+               "--gpu-state", cfg["gpu_dir"] + "/gpu-state.json"]
+    for key, option in TIMING.items():
+        if key in cfg:
+            command.extend([option, str(cfg[key])])
     if cfg.get("agent_pod") is not None:
         if not isinstance(controller_uid, str) or not re.fullmatch(r"[a-z0-9-]{1,64}", controller_uid):
             raise ValueError("stable relay requires the verified StatefulSet UID")

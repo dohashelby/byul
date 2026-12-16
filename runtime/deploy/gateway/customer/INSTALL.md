@@ -228,8 +228,21 @@ ssh "$GW_NODE_SSH" "sudo install -d -o ${RUNTIME_UID} -g ${RUNTIME_UID} -m 0700 
 ssh "$GW_NODE_SSH" "sudo install -d -o root -g ${RUNTIME_UID} -m 0750 '$BUNDLE_ROOT' '$BUNDLE_ROOT/$BUNDLE_ID'"
 ssh "$GW_NODE_SSH" "sudo install -d -o root -g ${READER_GID} -m 2750 '$OBS_ROOT'"
 ssh "$GW_NODE_SSH" "sudo install -d -o ${RUNTIME_UID} -g ${RUNTIME_UID} -m 0750 '$CONTROL_MANAGEMENT_ROOT' '$CONTROL_AUDIT_ROOT' '$CONTROL_ASSET_REPORT_ROOT' '$CONTROL_GPU_ROOT' '$CONTROL_RELAY_STATE_ROOT' && sudo install -d -o root -g ${RUNTIME_UID} -m 0750 '$CONTROL_APPROVED_ROOT'"
-scp "$APPROVED_ASSET_MANIFEST" "$GW_NODE_SSH:/tmp/byul-asset-manifest.json"
-ssh "$GW_NODE_SSH" "sudo install -o root -g ${RUNTIME_UID} -m 0640 /tmp/byul-asset-manifest.json '$CONTROL_APPROVED_ROOT/asset-manifest.json' && rm /tmp/byul-asset-manifest.json"
+# 같은 셸에서 이어서 사용한다. 전송별 비공개 디렉터리를 만들고 실패해도 정리한다.
+byul_install_private() (
+    stage=$(ssh "$GW_NODE_SSH" 'umask 077; mktemp -d /tmp/byul-private.XXXXXXXX') || exit 1
+    case "$stage" in
+        /tmp/byul-private.????????) ;;
+        *) exit 1 ;;
+    esac
+    case "${stage##*/}" in *[!a-zA-Z0-9._-]*) exit 1 ;; esac
+    case "${stage#/tmp/byul-private.}" in */*) exit 1 ;; esac
+    trap 'ssh "$GW_NODE_SSH" "rm -f -- $stage/input && rmdir -- $stage"' EXIT
+    scp "$1" "$GW_NODE_SSH:$stage/input" || exit 1
+    ssh "$GW_NODE_SSH" "sudo install -o '$2' -g '$3' -m '$4' '$stage/input' '$5'"
+)
+byul_install_private "$APPROVED_ASSET_MANIFEST" root "$RUNTIME_UID" 0640 "$CONTROL_APPROVED_ROOT/asset-manifest.json" || exit 1
+
 ssh "$ENGINE_NODE_SSH" "test -d '$ENGINE_MANAGEMENT_ROOT' && test -d '$ENGINE_GPU_ROOT' && test -d '$ENGINE_AUDIT_ROOT' && test -d '$ENGINE_MODEL_ROOT'"
 ssh "$ENGINE_NODE_SSH" "sudo chgrp ${READER_GID} '$ENGINE_AUDIT_ROOT' && sudo chmod 2750 '$ENGINE_AUDIT_ROOT'"
 ssh "$ENGINE_NODE_SSH" "sudo install -d -o root -g ${READER_GID} -m 0750 '$ENGINE_CODE_ROOT'"
@@ -257,8 +270,8 @@ ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
      '$BYUL_INSTALL_STAGE/byul-customer-tetragon-status.service.in' && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
-scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
-ssh "$GW_NODE_SSH" "sudo chown -R root:${RUNTIME_UID} '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g ${RUNTIME_UID} -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json"
+ssh "$GW_NODE_SSH" "sudo chown -R root:${RUNTIME_UID} '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} +" || exit 1
+byul_install_private "$REVOCATIONS_FILE" root "$RUNTIME_UID" 0640 "$BUNDLE_ROOT/revocations.json" || exit 1
 ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -m serving_runtime bundle verify --bundle-dir '$BUNDLE_ROOT/$BUNDLE_ID'"
 ssh "$GW_NODE_SSH" "sudo sh -es -- '$BUNDLE_ROOT' '$BUNDLE_ID'" <<'SWITCH_BUNDLE'
 root=$1
@@ -521,8 +534,9 @@ PYCODE
 test -n "$TRACING_POLICIES"
 export TRACING_POLICIES
 ssh "$GW_NODE_SSH" "getent group ${READER_GID} >/dev/null || sudo groupadd -g ${READER_GID} byul-observe; id '$COLLECTOR_USER' >/dev/null 2>&1 || sudo useradd -u '$COLLECTOR_UID' -g ${READER_GID} -m -s /bin/bash '$COLLECTOR_USER'; sudo usermod -aG ${READER_GID} '$COLLECTOR_USER'; sudo chown '$COLLECTOR_USER':${READER_GID} '$OBS_ROOT'; sudo chmod 2750 '$OBS_ROOT'"
-ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-collector.kubeconfig' < "$COLLECTOR_KUBECONFIG"
-ssh "$GW_NODE_SSH" "sudo install -d -o '$COLLECTOR_USER' -g ${READER_GID} -m 0700 /etc/byul/collector-credentials && sudo install -o '$COLLECTOR_USER' -g ${READER_GID} -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/collector-credentials/collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
+ssh "$GW_NODE_SSH" "sudo install -d -o '$COLLECTOR_USER' -g ${READER_GID} -m 0700 /etc/byul/collector-credentials" || exit 1
+byul_install_private "$COLLECTOR_KUBECONFIG" "$COLLECTOR_USER" "$READER_GID" 0600 /etc/byul/collector-credentials/collector.kubeconfig || exit 1
+ssh "$GW_NODE_SSH" "sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
 export COLLECTOR_ROTATOR=/secure/byul-collector-token-rotator.json
 python3 "$RELEASE/collector_rbac.py" render-rotator --namespace "$BYUL_NAMESPACE" \
   --node "$GW_NODE" --image "$GW_IMAGE" --uid "$COLLECTOR_UID" --gid ${READER_GID} \
@@ -554,13 +568,13 @@ Gateway의 `capacity`에서 `collector_interval_s`, `collector_stale_after_s`, `
 수집기 설정에 `"gateway_selector": "app=serving-gateway"`와 원하는 `identity_poll_seconds`(기본 2초, 허용 1~10초)를 넣는다. 수집기는 같은 namespace의 준비된 Gateway Pod 하나를 고르고, 현재 컨테이너 기동 로그에서 관측 세션을 읽는다. 새 Pod 또는 컨테이너가 준비되면 해당 세션으로 다시 결속한다. 기존 고객 설정의 고정 `gateway_pod`·`gateway_session`을 자동 결속으로 바꿀 때는 두 필드를 지우고 selector를 넣는다.
 
 ```sh
-ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secure/customer-collector.json
-ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g ${READER_GID} -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
+byul_install_private /secure/customer-collector.json "$COLLECTOR_USER" "$READER_GID" 0600 /etc/byul/customer-collector.json || exit 1
+ssh "$GW_NODE_SSH" "sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
 ### Tetragon 정책 상태 서비스
 
-설치기는 `byul-customer-tetragon-status.service`를 수집기 계정의 사용자 systemd에 등록하고 시작한다. `loginctl enable-linger`를 유지하면 로그인 없이 재부팅 시 시작한다. 센서나 토큰 준비가 지연되면 작성기는 오류 상태를 기록하며 다음 주기에 다시 조회한다. 이벤트·신원 수집과 동일한 회전 kubeconfig와 엔진 namespace·selector를 사용한다. 센서는 기존 이벤트 수집기와 같은 `kube-system`에서 조회한다. 재부팅 뒤 센서 Pod 이름이 교체돼 exec가 거부되면 7단계의 승인 RBAC를 현재 Pod 이름으로 갱신한다.
+설치기는 `byul-customer-tetragon-status.service`를 수집기 계정의 사용자 systemd에 등록하고 시작한다. `loginctl enable-linger`를 유지하면 로그인 없이 재부팅 시 시작한다. 센서나 토큰 준비가 지연되면 작성기는 오류 상태를 기록하며 다음 주기에 다시 조회한다. 이벤트·신원 수집과 동일한 회전 kubeconfig와 엔진 namespace·selector를 사용한다. 센서는 이벤트 수집기와 같은 `SENSOR_NAMESPACE`에서 조회한다. 재부팅 뒤 센서 Pod 이름이 교체돼 exec가 거부되면 7단계의 승인 RBAC를 현재 Pod 이름으로 갱신한다.
 
 Gateway는 읽기 전용 관측 볼륨에서 `tetragon-status/tetragon-state.json`을 읽는다. 목록에는 현재 엔진 노드의 승인 정책 로드 결과가 포함된다. 서비스 정지·재시작 시 이전 공개 파일을 지우며, 작성기가 멈춰 파일이 남는 경우 Gateway는 20초가 지난 표본을 만료로 판정한다. 정책 상태와 이벤트 수집 상태는 설치 점검에서 각각 통과해야 한다. 정책 조회 성공만으로 운영 복구를 판정하지 않으며, 복구용 기준과 증거가 별도 설정되지 않은 설치에서는 복구 상태 미설정이 표시된다.
 

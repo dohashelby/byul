@@ -164,3 +164,35 @@ def test_operator_verifies_the_platform_runtime_import_origin(platform_wheel_fix
             "runtime_python": str(python),
             "runtime_module": str(origin),
         }
+
+
+@pytest.mark.parametrize("fail_at", ["", "upload", "install"])
+def test_private_transfer_cleans_up_and_stops_on_failure(tmp_path, fail_at):
+    doc = INSTALL.read_text()
+    for name in ("asset-manifest.json", "revocations.json", "collector.kubeconfig", "customer-collector.json"):
+        assert f"/tmp/byul-{name}" not in doc
+    helper = doc[doc.index("byul_install_private() ("):].split("\n)\n", 1)[0] + "\n)\n"
+    assert doc.count("\nbyul_install_private ") == 4
+    # Substitute only the transport and privilege boundary. Run mktemp, copy and cleanup locally.
+    sudo = tmp_path / "sudo"
+    sudo.write_text("""#!/bin/sh
+test "$FAIL_AT" != install || exit 1
+test "$1" = install && test "$7" = 0600 && cp "$8" "$9"
+""")
+    sudo.chmod(0o700)
+    script = """
+    ssh() { sh -c "$2"; }
+    scp() { cp "$1" "${2#*:}" && test "$FAIL_AT" != upload; }
+    """ + helper.replace("/tmp/", "./") + """
+    byul_install_private "$ROOT/input" owner 100 0600 "$ROOT/output"
+    """
+    (tmp_path / "input").write_text("example")
+    result = subprocess.run(["sh", "-c", script], timeout=10, cwd=tmp_path,
+                            env={"PATH": f"{tmp_path}:{os.defpath}", "ROOT": str(tmp_path),
+                                 "FAIL_AT": fail_at, "GW_NODE_SSH": "local"})
+    assert (result.returncode == 0) == (not fail_at)
+    assert not list(tmp_path.glob("byul-private.*"))
+    if fail_at:
+        assert not (tmp_path / "output").exists()
+    else:
+        assert (tmp_path / "output").read_text() == "example"

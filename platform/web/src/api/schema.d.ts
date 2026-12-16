@@ -873,6 +873,20 @@ export interface components {
             /** Completion Tokens */
             completion_tokens: number;
         };
+        /** ApprovedUpdateReport */
+        ApprovedUpdateReport: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "RPT";
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Sha256 */
+            sha256: string;
+        };
         /** AuthMe */
         AuthMe: {
             /** Login Enabled */
@@ -912,6 +926,7 @@ export interface components {
         };
         /** BundleExportRequest */
         BundleExportRequest: {
+            approved_update_report?: components["schemas"]["ApprovedUpdateReport"] | null;
             /** Environment Id */
             environment_id: string;
             /** Environment Revision */
@@ -3002,6 +3017,8 @@ export interface components {
         };
         /** VerificationList */
         VerificationList: {
+            /** Deployment Required Checks */
+            deployment_required_checks: string[];
             /** Items */
             items: components["schemas"]["VerificationResult"][];
             /** Invalid */

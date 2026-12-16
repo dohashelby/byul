@@ -2290,6 +2290,40 @@
         ],
         "title": "ActivityBucket"
       },
+      "ApprovedUpdateReport": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "RPT",
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "revision",
+          "sha256"
+        ],
+        "title": "ApprovedUpdateReport"
+      },
       "AuthMe": {
         "properties": {
           "login_enabled": {
@@ -2417,6 +2451,16 @@
       },
       "BundleExportRequest": {
         "properties": {
+          "approved_update_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovedUpdateReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "environment_id": {
             "type": "string",
             "title": "Environment Id"
@@ -9532,6 +9576,13 @@
       },
       "VerificationList": {
         "properties": {
+          "deployment_required_checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deployment Required Checks"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/VerificationResult"
@@ -9552,6 +9603,7 @@
         },
         "type": "object",
         "required": [
+          "deployment_required_checks",
           "items",
           "invalid",
           "source"

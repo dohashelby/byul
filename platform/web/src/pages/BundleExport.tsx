@@ -1,6 +1,6 @@
 import { BundleApplyRequest } from "./RuntimeOperations";
 import { useId, useState } from "react";
-import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision } from "../api/hooks";
+import { useDocList, useDocRevisions, useEnvironmentRevision, usePolicyRevision, useResults } from "../api/hooks";
 import type { RevisionMeta } from "../api/types";
 import { csrfHeaders } from "../api/auth";
 import { DOC_STATUS } from "../lib/labels";
@@ -42,11 +42,27 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   const [result, setResult] = useState<Metadata | null>(null);
 
   const confirmed = policy.data?.meta.status === "CONFIRMED";
+  const results = useResults();
+  const [reportKey, setReportKey] = useState("");
+  const required = results.data?.deployment_required_checks;
+  const profileKnown = Array.isArray(required) && !results.isError;
+  const candidates = (results.data?.items ?? []).filter((item) => {
+    const ref = item.byul_policy_ref;
+    return confirmed && item.mode === "audit" && item.official && item.data_origin === "MEASURED" && item.policy_status === "CONFIRMED"
+      && ref?.policy_id === policyId && ref.policy_version === policy.data?.document.policy_version
+      && ref.sha256 === policy.data?.meta.sha256 && item.report_ref?.kind === "RPT";
+  }).map((item) => item.report_ref);
+  const keyOf = (ref: typeof candidates[number]) => JSON.stringify([ref.id, ref.revision, ref.sha256]);
+  const selected = candidates.filter((ref) => keyOf(ref) === reportKey);
+  const approvedReport = required?.length && selected.length === 1 ? selected[0] : undefined;
+  const canExport = confirmed && !!envId && envRevision != null && profileKnown
+    && (!required?.length || !!approvedReport) && !pending;
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
   const namespace = environment.data?.document.deployment?.namespace ?? "<ns>";
   const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<조회·추론 토큰 파일>' \\\n  --deployment-guard '<운영 승인·검증 근거 설정 파일>' --dry-run` : "";
 
   async function generate() {
+    if (!canExport) return;
     setErrors([]);
     setResult(null);
     setPending(true);
@@ -54,11 +70,11 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
       const response = await fetch(`/api/policies/${encodeURIComponent(policyId)}/revisions/${policyRevision}/bundle`, {
         method: "POST", headers: { "Content-Type": "application/json", ...csrfHeaders() },
         body: JSON.stringify({ environment_id: envId, environment_revision: envRevision,
-          bundle_id: bundleId.trim() || undefined }),
+          approved_update_report: approvedReport, bundle_id: bundleId.trim() || undefined }),
       });
       if (!response.ok) {
         const body = await response.json();
-        setErrors(Array.isArray(body.errors) ? body.errors : [{ path: "/", message: `생성 실패 (${response.status})` }]);
+        setErrors(Array.isArray(body.errors) ? body.errors : [{ path: "/", message: typeof body.detail?.message === "string" ? body.detail.message : `생성 실패 (${response.status})` }]);
         return;
       }
       const raw = response.headers.get("X-Byul-Bundle-Metadata");
@@ -89,6 +105,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
           setSelectedPolicyRevision(Number(e.target.value));
           setOverride(null);
           setResult(null);
+          setReportKey("");
           setErrors([]);
         }}>
         {revisions.map((r) => <option key={r.revision} value={r.revision}>{r.revision} · {DOC_STATUS[r.status]?.label ?? r.status}</option>)}
@@ -97,6 +114,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         onChange={(e) => {
           setOverride({ id: e.target.value, revision: null });
           setResult(null);
+          setReportKey("");
           setErrors([]);
         }}>
         {(envs.data?.items ?? []).map((r) => <option key={r.doc_id} value={r.doc_id}>{r.doc_id}</option>)}
@@ -105,17 +123,34 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         onChange={(e) => {
           setOverride({ id: envId, revision: Number(e.target.value) });
           setResult(null);
+          setReportKey("");
           setErrors([]);
         }}>
         {(envRevisions.data?.items ?? []).map((r) => <option key={r.revision} value={r.revision}>{r.revision}</option>)}
       </select></label>
     </div>
+    {canIssue && confirmed && !profileKnown && !results.isPending && <div role="alert">
+      필수 점검 설정을 불러오지 못했습니다. <button type="button" onClick={() => results.refetch()}>다시 조회</button>
+    </div>}
+    {canIssue && confirmed && profileKnown && !!required?.length && <div className="stack">
+      <span>배포 전 필수 점검 · {required.join(", ")}</span>
+      <label>배포 승인 보고서 <select className="select" aria-label="배포 승인 보고서"
+        value={approvedReport ? reportKey : ""} disabled={pending}
+        onChange={(event) => { setReportKey(event.target.value); setErrors([]); setResult(null); }}>
+        <option value="">이 정책으로 실행한 보고서 선택</option>
+        {candidates.map((ref, index) => <option key={index} value={keyOf(ref)}>
+          {ref.id} · 판본 {ref.revision} · {ref.sha256.slice(0, 14)}
+        </option>)}
+      </select></label>
+      {!candidates.length && <span>이 정책 판본으로 실행한 공식 실측 보고서가 없습니다.</span>}
+      {approvedReport && <code>{approvedReport.sha256}</code>}
+    </div>}
     {canIssue && <div className="row wrap">
       <div className="stack">
         <label className="small">묶음 ID (선택) <input className="input" aria-describedby={bundleIdHelp} value={bundleId} onChange={(e) => setBundleId(e.target.value)} /></label>
         <span className="small muted" id={bundleIdHelp}>비워 두면 묶음 ID를 자동으로 지정합니다.</span>
       </div>
-      <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
+      <button type="button" className="btn btn-primary" onClick={generate} disabled={!canExport}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
     </div>}
     {canIssue && !confirmed && <span className="small muted">정책 판본을 승인하면 묶음을 내보낼 수 있습니다.</span>}
     {canIssue && errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}

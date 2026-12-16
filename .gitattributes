@@ -1,3 +1,11 @@
 # Contract bundle/evidence manifests hash file bytes, including line endings.
 # Preserve committed example bytes on Windows and Linux checkouts.
 contracts/examples/** -text
+
+# Operator notes and assistant instructions stay outside source archives.
+/AGENTS.md export-ignore
+/update/AGENTS.md export-ignore
+/update/CLAUDE.md export-ignore
+/update/PROGRESS.md export-ignore
+/update/docs/WORK_ORDER_*.md export-ignore
+/update/docs/b-work/CONTINUATION.md export-ignore

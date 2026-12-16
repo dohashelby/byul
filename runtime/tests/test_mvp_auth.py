@@ -485,7 +485,7 @@ class GatewayTimingHttpTests(AuthHttpBase):
             "request_validation_finished", "gateway_slot_decided",
             "journal_started_append_started", "journal_started_append_finished", "engine_connect_started", "engine_connected",
             "engine_request_written", "engine_headers_wait_started", "engine_headers_received", "downstream_headers_flushed",
-            "chat_first_data_flushed", "chat_done_flushed", "relay_finished",
+            "chat_first_data_flushed", "chat_done_flushed", "relay_finished", "stream_receipts_finished",
             "journal_final_append_started", "journal_final_append_finished", "gateway_slot_released",
         )
         for request_id in request_ids:

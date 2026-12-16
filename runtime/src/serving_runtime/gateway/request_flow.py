@@ -276,26 +276,26 @@ class RequestFlow(RequestValidation, RequestDelivery):
             self._reject_limit(response, request_id, decision, stream, admission.retry_after, admission.reason)
             return
 
-        acquired_at = time.monotonic()
-        if use_priority:
-            waited_s = max(0.0, acquired_at - wait_started)
-            fair_status_fn = getattr(self._concurrency, "fair_status", None)
-            raw_counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
-            counters = dict(raw_counters) if isinstance(raw_counters, dict) else {}
-            principal = prepared.principal
-            pid = principal.principal_id if principal is not None else None
-            if reserved_cost > 0 and pid is not None and pid in counters:
-                counters[pid] = max(0, counters[pid] - reserved_cost)
-            prio = compute_request_priority(
-                principal.service_class if principal is not None else None,
-                pid,
-                counters,
-                waited_s,
-            )
-            self._records.set_priority(prio.record())
-            prepared = replace(prepared, priority=prio.priority)
         flow_settled = False
         try:
+            acquired_at = time.monotonic()
+            if use_priority:
+                waited_s = max(0.0, acquired_at - wait_started)
+                fair_status_fn = getattr(self._concurrency, "fair_status", None)
+                raw_counters = fair_status_fn().get("counters", {}) if fair_status_fn is not None else {}
+                counters = dict(raw_counters) if isinstance(raw_counters, dict) else {}
+                principal = prepared.principal
+                pid = principal.principal_id if principal is not None else None
+                if reserved_cost > 0 and pid is not None and pid in counters:
+                    counters[pid] = max(0, counters[pid] - reserved_cost)
+                prio = compute_request_priority(
+                    principal.service_class if principal is not None else None,
+                    pid,
+                    counters,
+                    waited_s,
+                )
+                self._records.set_priority(prio.record())
+                prepared = replace(prepared, priority=prio.priority)
             if not self._recheck_policy_after_wait(response, request_id, prepared, stream, route=route):
                 return
             if self._pod_dispatch is not None:
@@ -323,12 +323,16 @@ class RequestFlow(RequestValidation, RequestDelivery):
                 return
             self._relay_buffered_and_record(call, prepared, acquired_at)
         finally:
-            if reserved_cost > 0 and not flow_settled:
-                refund_flow = getattr(self._concurrency, "refund", None)
-                if refund_flow is not None:
-                    refund_flow(prepared.principal.principal_id if prepared.principal is not None else None, reserved_cost)
-            self._concurrency.release()
-            self._principal_rates.release(prepared.principal)
+            try:
+                if reserved_cost > 0 and not flow_settled:
+                    refund_flow = getattr(self._concurrency, "refund", None)
+                    if refund_flow is not None:
+                        refund_flow(prepared.principal.principal_id if prepared.principal is not None else None, reserved_cost)
+            finally:
+                try:
+                    self._concurrency.release()
+                finally:
+                    self._principal_rates.release(prepared.principal)
 
     def _recheck_policy_after_wait(self, response, request_id, prepared, stream, *, route=CHAT_ROUTE) -> bool:
         if getattr(self._concurrency, "fair_status", None) is None:

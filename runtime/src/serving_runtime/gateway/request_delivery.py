@@ -124,6 +124,7 @@ class RequestDelivery:
         backend_receipt, backend_cancel, sglang_rid = self._stream_receipts_and_cancel(
             request_id, final_outcome, response_started
         )
+        mark_request_timing("stream_receipts_finished")
         self._finish_stream_record(
             call, final_decision, final_outcome, response_started, backend_receipt, backend_cancel, sglang_rid
         )

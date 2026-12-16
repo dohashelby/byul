@@ -516,3 +516,40 @@ def test_wp5_handle_contract(case):
         actual_error = next(event[1][0] for event in actual["events"] if event[0] == "send_error")
         first_error = next(event[1][0] for event in first["events"] if event[0] == "send_error")
         assert actual_error == first_error
+
+
+@pytest.mark.parametrize("failure", ["priority", "refund", "release"])
+def test_admitted_slot_cleanup_survives_accounting_failure(failure):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    slots = module.ConcurrencyLimiter(1)
+    slots.waits = True
+    slots.refund = MagicMock()
+    flow = MagicMock()
+    flow._concurrency = slots
+    flow._scheduling_policy_priority.return_value = failure == "priority"
+    flow._prepare_request.return_value = SimpleNamespace(
+        principal=None, stream=True, decision=SimpleNamespace(max_tokens=32),
+    )
+    flow._principal_rates.admit_request.side_effect = lambda *_: SimpleNamespace(admitted=slots.try_acquire())
+    flow._recheck_policy_after_wait.return_value = False
+    if failure == "priority":
+        slots.fair_status = MagicMock(side_effect=RuntimeError(failure))
+    elif failure == "refund":
+        slots.refund.side_effect = RuntimeError(failure)
+    else:
+        release = slots.release
+
+        def release_then_fail():
+            release()
+            raise RuntimeError(failure)
+
+        slots.release = release_then_fail
+    call = SimpleNamespace(response=None, request_id="admitted", route=CHAT_ROUTE)
+    with pytest.raises(RuntimeError, match=failure):
+        module.RequestFlow._handle_call(flow, call)
+    slots.refund.assert_called_once_with(None, 32)
+    flow._principal_rates.release.assert_called_once_with(None)
+    assert slots.status()["in_flight"] == 0
+    assert slots.try_acquire()

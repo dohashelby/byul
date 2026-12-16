@@ -38,7 +38,9 @@ function Kv({ rows }: { rows: Row[] }) {
 function authText(d: RuntimeRequestDetail): string | null {
   if (!d.auth.state) return null;
   const l = AUTH_RESULT[d.auth.state] ?? d.auth.state;
-  return d.auth.principal_id ? `${l} · ${d.auth.principal_id} (${d.auth.roles.join(", ") || "역할 없음"})` : l;
+  if (!d.auth.principal_id) return l;
+  const account = `${l} · ${d.auth.principal_id} (${d.auth.roles.join(", ") || "역할 없음"})`;
+  return d.auth.group_id ? `${account} · 요청 당시 그룹 ${d.auth.group_id}` : account;
 }
 
 export function NativeTerminationDetail({ d }: { d: RuntimeRequestDetail }) {

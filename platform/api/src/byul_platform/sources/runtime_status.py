@@ -245,6 +245,17 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _snapshot_timing(target: dict[str, Any]) -> dict[str, float | int] | None:
+    raw = _d(target.get("snapshot_timing"))
+    timing = {}
+    for key in ("configured_interval_s", "query_timeout_s", "poll_interval_s", "stale_after_s"):
+        value = _num(raw.get(key))
+        if value is None or not 0 < value < float("inf"):
+            return None
+        timing[key] = value
+    return timing
+
+
 def runtime_status(
     status: dict[str, Any],
     policy: dict[str, Any],
@@ -323,6 +334,7 @@ def runtime_status(
         "run_id": _str_or_none(status.get("run_id")),
         "overall": "ok" if status.get("status") == "ok" else "degraded",
         "target": {
+            "snapshot_timing": _snapshot_timing(target),
             "target_ref": _local_id(st_target.get("target_ref")) or _local_id(st_target.get("target_id")),
             "target_id": _str_or_none(st_target.get("target_id")),
             "registration": str(st_target.get("registration") or "unknown"),

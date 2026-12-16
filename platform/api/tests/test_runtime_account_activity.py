@@ -35,7 +35,8 @@ def gateway_auth(tmp_path):
     document = {
         "schema_version": "runtime-auth/1.0",
         "auth_ref": "local-activity",
-        "principals": [{"principal_id": name, "roles": [role], "token_sha256": token_digest(key(name))}
+        "principals": [{"principal_id": name, "roles": [role], "token_sha256": token_digest(key(name)),
+                        **({"group_id": "local-team"} if name == "member-a" else {})}
                        for name, role in ROLES.items()],
         "route_roles": {"GET /api/*": ["viewer"], "GET /api/requests/*/evidence": ["evidence_exporter"],
                         "POST /v1/completions": ["inference"], "POST /v1/chat/completions": ["inference"]},
@@ -65,6 +66,9 @@ def test_real_gateway_and_platform_account_activity(tmp_path, size):
                          "token_usage": {"prompt_tokens": 3, "completion_tokens": 2, "other": "audit-private"}
                          if i % 17 else None},
         })
+    for row, group in zip(records[:15:5], ["first", "second", "bad id"]):
+        row["auth"]["group_id"] = group
+        row["recorded_at"] = records[0]["recorded_at"]
     unexpected = {**records[-1], "request_id": "f" * 32, "observation_session_id": "previous-session",
                   "auth": {"state": "authenticated", "principal_id": "previous-account"}}
     gateway._records.store.append_batch(records + [unexpected])
@@ -94,6 +98,8 @@ def test_real_gateway_and_platform_account_activity(tmp_path, size):
             assert not data["truncated"]
             rows = data["buckets"]
             assert {r["principal_id"] for r in rows} == {f"member-{i}" for i in range(5)}
+            assert {r["group_id"] for r in rows if r["principal_id"] == "member-0"} == {"first", "second", None}
+            assert sum(r["requests"] for r in rows if r["group_id"]) == 2
             for account in {r["principal_id"] for r in rows}:
                 assert sum(r["requests"] for r in rows if r["principal_id"] == account) == size // 5
             assert sum(r["requests"] for r in rows) == size
@@ -131,12 +137,31 @@ def test_completed_engine_response_feeds_activity_and_missing_usage_stays_missin
             response = client.get("/api/usage/evidence?minutes=30", headers=headers("exporter"))
             buckets = response.json()["buckets"]
             assert {row["principal_id"] for row in buckets} == {"member-a"}
+            assert {row["group_id"] for row in buckets} == {"local-team"}
             assert sum(row["requests"] for row in buckets) == 2
             assert sum(row["token_samples"] for row in buckets) == 1
             assert sum(row["prompt_tokens"] for row in buckets) == usage["prompt_tokens"]
             assert sum(row["completion_tokens"] for row in buckets) == usage["completion_tokens"]
             ordinary = client.get("/api/requests?dashboard=1", headers=headers("viewer"))
+            assert "local-team" not in ordinary.text
             assert "member-a" not in ordinary.text and "token_usage" not in ordinary.text
     finally:
         gateway.stop()
         backend.stop()
+
+
+def test_request_group_is_authenticated_historical_and_exporter_only():
+    from byul_platform.sources.runtime_details import request_detail_doc
+    from byul_platform.viewer_projection import viewer_request_detail
+
+    auth = {"state": "authenticated", "principal_id": "member-a", "group_id": "historical-team"}
+    record = {"request_id": "a" * 32, "phase": "final", "auth": auth}
+    raw = {"request_id": record["request_id"], "gateway_records": [record]}
+    detail = request_detail_doc(raw)
+    assert detail["auth"]["group_id"] == "historical-team"
+    assert "group_id" not in viewer_request_detail(detail)["auth"]
+    for override in ({"group_id": None}, {"group_id": "bad id"}, {"state": "invalid"}, {"principal_id": None}):
+        record["auth"] = {**auth, **override}
+        assert request_detail_doc(raw)["auth"]["group_id"] is None
+    record.update(auth=auth, request_id="b" * 32)
+    assert request_detail_doc(raw)["auth"]["group_id"] is None

@@ -1143,6 +1143,8 @@ export interface components {
             minute: string;
             /** Principal Id */
             principal_id: string | null;
+            /** Group Id */
+            group_id?: string | null;
             /** Requests */
             requests: number;
             /** Allowed */
@@ -4278,6 +4280,7 @@ export interface components {
             auth: {
                 state: string | null;
                 principal_id: string | null;
+                group_id?: string | null;
                 roles: string[];
             };
             policy: {
@@ -4544,6 +4547,12 @@ export interface components {
              */
             overall: "ok" | "degraded";
             target: {
+                snapshot_timing?: {
+                    configured_interval_s: number;
+                    query_timeout_s: number;
+                    poll_interval_s: number;
+                    stale_after_s: number;
+                } | null;
                 target_ref: components["schemas"]["Common_local_id"] | null;
                 target_id: string | null;
                 registration: string;

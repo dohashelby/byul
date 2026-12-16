@@ -112,6 +112,8 @@ class AuthResult:
             "state": self.state,
             "method": METHOD if self.state != "not_configured" else None,
             "principal_id": principal.principal_id if principal else None,
+            **({"group_id": principal.group_id}
+               if self.state == "authenticated" and principal and principal.group_id else {}),
             "roles": list(principal.roles) if principal else [],
         }
 

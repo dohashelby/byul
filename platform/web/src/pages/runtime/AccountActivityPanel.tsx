@@ -79,7 +79,13 @@ function ExporterActivity({ viewer }: { viewer: string }) {
     queryFn: () => getJson<Activity>(`/api/runtime/account-activity?minutes=${minutes}`),
     refetchInterval: 15_000, gcTime: 0, retry: false,
   });
-  const totals = q.data && !q.isError ? rollup(q.data.buckets) : [];
+  const [group, setGroup] = useState("*");
+  const data = !q.isError ? q.data : undefined;
+  const groups = [...new Set(data?.buckets.map(b => b.group_id ?? ""))].sort();
+  const filtered = data && group !== "*"
+    ? { ...data, buckets: data.buckets.filter(b => (b.group_id ?? "") === group) }
+    : data;
+  const totals = filtered ? rollup(filtered.buckets) : [];
   const activeSelection = totals.some(row => row.principal_id === selection) ? selection : undefined;
   return <section className="card card-pad stack" aria-label="계정별 요청 사용량">
     <div className="row wrap" style={{ justifyContent: "space-between" }}>
@@ -91,9 +97,14 @@ function ExporterActivity({ viewer }: { viewer: string }) {
     <span className="small muted">현재 Gateway 세션의 요청 기록 · 토큰은 엔진이 수량을 보고한 응답의 합계</span>
     {q.isError ? <p role="status">{q.error instanceof ApiError && q.error.status === 404
       ? "연결된 Gateway에서 계정별 조회를 제공하지 않습니다." : "계정별 요청 기록을 조회할 수 없습니다."}</p>
-      : !q.data ? <p role="status">계정별 요청 기록을 불러오는 중입니다.</p> : <>
-        {q.data.truncated && <p role="status">일부 기록만 조회했습니다. 표시 건수는 확인된 최소값입니다.</p>}
-        {totals.length === 0 ? <p>{q.data.truncated ? "조회 범위에서 확인한 계정 기록이 없습니다." : "선택 기간의 기록이 없습니다."}</p> : <>
+      : !filtered ? <p role="status">계정별 요청 기록을 불러오는 중입니다.</p> : <>
+        <label>요청 당시 그룹{" "}<select value={group} onChange={e => { setGroup(e.target.value); setSelection(undefined); }}>
+          <option value="*">전체 그룹</option>
+          {group !== "*" && !groups.includes(group) && <option value={group}>{group || "그룹 미확인"}</option>}
+          {groups.map(id => <option key={id} value={id}>{id || "그룹 미확인"}</option>)}
+        </select></label>
+        {filtered.truncated && <p role="status">일부 기록만 조회했습니다. 표시 건수는 확인된 최소값입니다.</p>}
+        {totals.length === 0 ? <p>{filtered.truncated ? "조회 범위에서 확인한 계정 기록이 없습니다." : "선택 기간의 기록이 없습니다."}</p> : <>
           <div style={{ overflowX: "auto" }}><table className={p.blockedTable}>
             <thead><tr><th>요청 인증 계정</th><th>전체</th><th>허용</th><th>거부</th><th>입력 토큰</th><th>출력 토큰</th><th>토큰 미확인</th></tr></thead>
             <tbody>{totals.map(row => <tr key={row.principal_id ?? ""}>
@@ -112,7 +123,7 @@ function ExporterActivity({ viewer }: { viewer: string }) {
           <label>추이 지표{" "}<select value={metric} onChange={e => setMetric(e.target.value === "tokens" ? "tokens" : "requests")}>
             <option value="requests">요청 수</option><option value="tokens">입력·출력 토큰</option>
           </select></label>
-          <ActivityTrend activity={q.data} principal={activeSelection} metric={metric} />
+          <ActivityTrend activity={filtered} principal={activeSelection} metric={metric} />
         </>}
       </>}
   </section>;

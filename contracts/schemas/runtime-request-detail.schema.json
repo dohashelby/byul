@@ -303,6 +303,7 @@
       "properties": {
         "state": { "type": ["string", "null"] },
         "principal_id": { "type": ["string", "null"] },
+        "group_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
         "roles": { "type": "array", "items": { "type": "string" } }
       }
     },

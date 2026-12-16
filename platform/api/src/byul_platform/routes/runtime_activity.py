@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/runtime", tags=["runtime"])
 class ActivityBucket(BaseModel):
     minute: AwareDatetime
     principal_id: str | None = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    group_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
     requests: int = Field(ge=1, le=4096)
     allowed: int = Field(ge=0, le=4096)
     denied: int = Field(ge=0, le=4096)
@@ -46,8 +47,9 @@ def activity(request: Request, response: Response, state: Annotated[AppState, De
         result = AccountActivity.model_validate(data)
     except ValidationError:
         raise RuntimeInvalidResponse("invalid account activity") from None
-    seen = {(row.minute, row.principal_id) for row in result.buckets}
+    seen = {(row.minute, row.principal_id, row.group_id) for row in result.buckets}
     if (len(seen) != len(result.buckets) or sum(row.requests for row in result.buckets) > 4096
+            or any(row.group_id and not row.principal_id for row in result.buckets)
             or result.start_at >= result.end_at
             or any(row.allowed + row.denied > row.requests or row.token_samples > row.allowed for row in result.buckets)):
         raise RuntimeInvalidResponse("inconsistent account activity")

@@ -91,6 +91,10 @@ export function RuntimeTargetPage() {
             <>
               {s.comparisons.baseline.notes.length > 0 && <Technical title="비교 범위">{s.comparisons.baseline.notes.map((n) => <p key={n}>{n}</p>)}</Technical>}
               <TableCard title={<>대상 등록 <span className="muted small">{regLabel[t.registration] ?? "등록 확인 안 됨"}</span></>}>
+                {t.snapshot_timing && <p style={{ paddingInline: 16 }}>
+                  Gateway 적용값 · 대상 수집 주기 {t.snapshot_timing.configured_interval_s}초 · 조회 제한 {t.snapshot_timing.query_timeout_s}초
+                  {" · "}파일 확인 주기 {t.snapshot_timing.poll_interval_s}초 · 수집 지연 기준 {t.snapshot_timing.stale_after_s}초
+                </p>}
                 {t.gateway_hold && (
                   <div style={{ padding: "0 16px 8px" }}>
                     <RuntimeWarning>신규 추론 요청 보류(503)</RuntimeWarning><Technical><p>{t.gateway_hold.reason_code} · {t.gateway_hold.message}</p></Technical>

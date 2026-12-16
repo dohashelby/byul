@@ -14,7 +14,7 @@ const end = "2026-12-15T11:01:00Z";
 const activity = {
   start_at: "2026-12-15T10:01:00Z", end_at: end, truncated: true,
   buckets: [
-    { minute: "2026-12-15T11:00:00Z", principal_id: "request-account", requests: 5,
+    { minute: "2026-12-15T11:00:00Z", principal_id: "request-account", group_id: "team-a", requests: 5,
       allowed: 4, denied: 1, token_samples: 2, prompt_tokens: 9, completion_tokens: 0 },
     { minute: "2026-12-15T11:01:00Z", principal_id: null, requests: 1,
       allowed: 1, denied: 0, token_samples: 0, prompt_tokens: 0, completion_tokens: 0 },
@@ -37,6 +37,10 @@ describe("계정별 요청 사용량", () => {
     expect(within(unknown).getAllByText("–")).toHaveLength(2);
     expect(screen.getByText(/확인된 최소값/)).toBeTruthy();
     expect(screen.queryByText("signed-in-viewer")).toBeNull();
+    fireEvent.change(screen.getByLabelText("요청 당시 그룹"), { target: { value: "team-a" } });
+    expect(screen.queryByRole("row", { name: /인증 계정 미확인/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("요청 당시 그룹"), { target: { value: "" } });
+    expect(screen.queryByRole("row", { name: /request-account/ })).toBeNull();
     fireEvent.change(screen.getByLabelText("조회 기간"), { target: { value: "30" } });
     expect(await screen.findByText("조회 범위에서 확인한 계정 기록이 없습니다.")).toBeTruthy();
     expect(calls.mock.calls.some(([url]) => url.endsWith("minutes=30"))).toBe(true);

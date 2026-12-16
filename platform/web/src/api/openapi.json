@@ -3307,6 +3307,18 @@
             ],
             "title": "Principal Id"
           },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
           "requests": {
             "type": "integer",
             "maximum": 4096.0,
@@ -15050,6 +15062,13 @@
                   "null"
                 ]
               },
+              "group_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
               "roles": {
                 "type": "array",
                 "items": {
@@ -16176,6 +16195,37 @@
               "last_history"
             ],
             "properties": {
+              "snapshot_timing": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "configured_interval_s",
+                  "query_timeout_s",
+                  "poll_interval_s",
+                  "stale_after_s"
+                ],
+                "properties": {
+                  "configured_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "query_timeout_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "poll_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "stale_after_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
               "target_ref": {
                 "oneOf": [
                   {

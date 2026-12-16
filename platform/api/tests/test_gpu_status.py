@@ -86,3 +86,14 @@ def test_viewer_status_preserves_scope_time_without_instance_identity():
     assert viewer["scope_started_at"] == scope
     assert viewer["instance_id"] is None and viewer["instance_pod"] is None
     assert "scope_started_at" not in runtime_status({}, {}, {})["target"]
+
+
+def test_snapshot_timing_requires_complete_report_and_only_exposes_intervals():
+    from byul_platform.sources.runtime_status import runtime_status
+    from byul_platform.viewer_projection import viewer_status
+
+    timing = dict(configured_interval_s=1.5, query_timeout_s=4, poll_interval_s=2, stale_after_s=15)
+    for raw in (None, {}, {**timing, "poll_interval_s": False}, {**timing, "stale_after_s": -1}):
+        assert runtime_status({}, {}, {}, {"snapshot_timing": raw})["target"]["snapshot_timing"] is None
+    status = runtime_status({}, {}, {}, {"snapshot_timing": {**timing, "path": "private"}})
+    assert viewer_status(status)["target"]["snapshot_timing"] == timing

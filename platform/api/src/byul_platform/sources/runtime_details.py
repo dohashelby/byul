@@ -398,6 +398,9 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
         "auth": {
             "state": _str_or_none(auth.get("state")),
             "principal_id": _str_or_none(auth.get("principal_id")) if auth.get("state") == "authenticated" else None,
+            "group_id": _local_id(auth.get("group_id")) if (
+                auth.get("state") == "authenticated" and _local_id(auth.get("principal_id"))
+            ) else None,
             "roles": [str(r) for r in _l(auth.get("roles"))] if auth.get("state") == "authenticated" else [],
         },
         "policy": {k: _str_or_none(policy.get(k)) for k in ("policy_id", "policy_version", "profile", "sha256")},

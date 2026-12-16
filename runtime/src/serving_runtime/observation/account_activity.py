@@ -26,10 +26,15 @@ def _point(row, response):
     result = row["decision"]["result"] if final else "INCOMPLETE"
     auth = row.get("auth")
     principal = auth.get("principal_id") if isinstance(auth, dict) and auth.get("state") == "authenticated" else None
+    if not isinstance(principal, str) or not _PRINCIPAL_ID.fullmatch(principal):
+        principal = None
+    group = auth.get("group_id") if principal else None
+    if not isinstance(group, str) or not _PRINCIPAL_ID.fullmatch(group):
+        group = None
     delivery = row.get("delivery")
     usage = (token_counts(delivery.get("token_usage")) if result == "ALLOWED" and isinstance(delivery, dict)
              and delivery.get("attempted") is True and delivery.get("response") == "completed" else None)
-    return {"result": result, "principal_id": principal if isinstance(principal, str) and _PRINCIPAL_ID.fullmatch(principal) else None,
+    return {"result": result, "principal_id": principal, "group_id": group,
             "recorded_at": source["recorded_at"], "session": row.get("observation_session_id"), "usage": usage}
 
 
@@ -46,7 +51,7 @@ def account_activity(store, session, minutes, *, now=None):
         if not start <= stamp <= now:
             continue
         minute = stamp.replace(second=0, microsecond=0).isoformat()
-        counts = buckets[minute, point["principal_id"]]
+        counts = buckets[minute, point["principal_id"], point["group_id"]]
         counts["requests"] += 1
         counts["allowed"] += point["result"] == "ALLOWED"
         counts["denied"] += point["result"] == "DENIED"
@@ -56,5 +61,6 @@ def account_activity(store, session, minutes, *, now=None):
                 counts[key] += value
     return {"start_at": start.isoformat(), "end_at": now.isoformat(),
             "truncated": snapshot["window"]["truncated"],
-            "buckets": [{"minute": minute, "principal_id": principal, **counts}
-                        for (minute, principal), counts in sorted(buckets.items(), key=lambda item: (item[0][0], item[0][1] or ""))]}
+            "buckets": [{"minute": minute, "principal_id": principal, "group_id": group, **counts}
+                        for (minute, principal, group), counts in sorted(
+                            buckets.items(), key=lambda item: tuple(part or "" for part in item[0]))]}

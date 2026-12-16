@@ -40,6 +40,7 @@ class Settings:
     notify_dir: Path | None = None
     retention_file: Path | None = None
     runtime_auth_file: Path | None = None
+    runtime_query_timeout_s: float = 5.0
     runtime_base_url: str | None = None
     runtime_target_ref: str | None = None
     runtime_viewer_token: str | None = field(default=None, repr=False)
@@ -96,6 +97,8 @@ class Settings:
         return self.examples_override or self.contracts_dir / "examples"
 
     def __post_init__(self):
+        if type(self.runtime_query_timeout_s) not in (int, float) or not 0 < self.runtime_query_timeout_s <= 120:
+            raise ValueError("BYUL_RUNTIME_QUERY_TIMEOUT_S must be positive and at most 120 seconds")
         if self.operation_lab_self_approval and not ALLOW_SELF_APPROVAL:
             raise ValueError("LAB self-approval is unavailable in customer builds")
 
@@ -116,6 +119,7 @@ class Settings:
             notify_dir=_path("BYUL_NOTIFY_DIR"),
             retention_file=_path("BYUL_RETENTION_FILE"),
             runtime_auth_file=_path("BYUL_RUNTIME_AUTH_FILE"),
+            runtime_query_timeout_s=float(os.environ.get("BYUL_RUNTIME_QUERY_TIMEOUT_S", "5")),
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,
             runtime_target_ref=os.environ.get("BYUL_RUNTIME_TARGET_REF", "").strip() or None,
             runtime_viewer_token=os.environ.get("RUNTIME_VIEWER_TOKEN", "").strip() or None,

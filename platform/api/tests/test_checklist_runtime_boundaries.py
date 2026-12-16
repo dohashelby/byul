@@ -6,6 +6,9 @@ from byul_platform.sources.runtime_events import record_from_request_summary
 
 @pytest.mark.parametrize("check,result,status,reason,rule", [
     ("LIF-07", "ERROR", 503, "TARGET_UNAVAILABLE", "target_registration"),
+    ("LIF-03", "DENIED", 429, "RATE_LIMIT", "group_rate_limit"),
+    ("LIF-03", "DENIED", 429, "RATE_LIMIT", "group_token_budget"),
+    ("LIF-03", "DENIED", 429, "CONCURRENCY_LIMIT", "group_max_concurrent"),
     ("LIF-03", "DENIED", 429, "RATE_LIMIT", "principal_rate_limit"),
     ("LIF-03", "DENIED", 429, "RATE_LIMIT", "principal_token_budget"),
     ("LIF-03", "DENIED", 429, "CONCURRENCY_LIMIT", "principal_max_concurrent"),

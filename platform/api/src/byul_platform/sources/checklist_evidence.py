@@ -22,9 +22,10 @@ def gateway_links(record):
                     and reason == "TARGET_UNAVAILABLE" and rule == "target_registration"):
                 links.add("LIF-07")
             if decision.get("result") == "DENIED" and status == 429:
-                if ((reason == "RATE_LIMIT" and rule in ("principal_rate_limit", "principal_token_budget"))
+                if ((reason == "RATE_LIMIT" and rule in (
+                        "principal_rate_limit", "principal_token_budget", "group_rate_limit", "group_token_budget"))
                         or (reason == "CONCURRENCY_LIMIT" and rule in (
-                            "fair_queue_full", "fair_queue_timeout", "principal_max_concurrent"))):
+                            "fair_queue_full", "fair_queue_timeout", "principal_max_concurrent", "group_max_concurrent"))):
                     links.add("LIF-03")
         elif (delivery.get("attempted") is True and record.get("stream") is True
               and delivery.get("response") == "failed" and decision.get("result") == "ERROR"

@@ -16,3 +16,7 @@
 ## 수집기 서비스 계정 자격
 
 설치 담당자가 신뢰하는 발급자의 RSA 공개키를 `service-account.pub`에, 한 서비스 계정의 토큰만 담은 JSON kubeconfig를 `kubeconfig.json`에 둔다. 사전 발급된 단기 토큰은 `projected-token`에 둔다. 세 파일은 소유자 전용 0600 일반 파일로 관리한다. 설치 환경에 `/usr/bin/openssl`이 필요하다. 같은 발급자 키로 서명된 RS256 토큰의 서비스 계정 UID·발급자·주체·대상·유효 시각을 확인한다. 새 토큰은 기존 토큰보다 만료가 늦고 60초 넘게 유효해야 한다. [기존 교체 도구](../../runtime/deploy/gateway/customer/collector_token_mirror.py)로 토큰만 교체한다. 클러스터가 부여한 현재 RBAC 권한과 실제 접속은 배포 환경에서 추가 확인한다.
+
+## Gateway 조회 시간 제한
+
+플랫폼의 `BYUL_RUNTIME_QUERY_TIMEOUT_S`는 Gateway 상태·이벤트·증거·경로 감사 조회의 연결과 읽기 시간 제한이다. 기본 5초이며 0초 초과 120초 이하에서 조정할 수 있다. 변경한 뒤 플랫폼을 재시작한다.

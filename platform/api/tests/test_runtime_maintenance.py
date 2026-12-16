@@ -146,3 +146,15 @@ def test_only_admin_and_no_implicit_config(tmp_path, role):
         headers, _ = session_headers(client, "admin")
         assert not read(client)["configured"]
         change(client, headers, {"revision": "0" * 64}, "backup", 409)
+
+
+def test_configurable_runtime_timeout(monkeypatch, tmp_path):
+    from byul_platform.config import Settings
+    monkeypatch.setenv("BYUL_RUNTIME_QUERY_TIMEOUT_S", "13.5")
+    timeout = Settings.from_env().runtime_query_timeout_s
+    with make(tmp_path, runtime_base_url="http://localhost", runtime_query_timeout_s=timeout) as client:
+        assert client.app.state.byul.runtime.client._http.timeout.read == 13.5
+    for invalid in ("nan", "inf", "-1", "0", "121"):
+        monkeypatch.setenv("BYUL_RUNTIME_QUERY_TIMEOUT_S", invalid)
+        with pytest.raises(ValueError):
+            Settings.from_env()

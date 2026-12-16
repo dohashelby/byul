@@ -1724,6 +1724,22 @@ export interface components {
             max_concurrent_requests: number;
             /** Max Connections */
             max_connections: number;
+            /** Backend Overrides */
+            backend_overrides: ("relay_timeout_s" | "stream_idle_timeout_s" | "request_deadline_s")[];
+            /** Relay Timeout S */
+            relay_timeout_s: number;
+            /** Stream Idle Timeout S */
+            stream_idle_timeout_s: number;
+            /** Request Header Timeout S */
+            request_header_timeout_s: number;
+            /** Request Body Timeout S */
+            request_body_timeout_s: number;
+            /** Fair Queue Wait S */
+            fair_queue_wait_s: number;
+            /** Fair Queue Max Waiting */
+            fair_queue_max_waiting: number;
+            /** Retention Interval S */
+            retention_interval_s: number;
             /** Request Deadline S */
             request_deadline_s: number;
             /** Collector Interval S */

@@ -144,3 +144,22 @@ def test_admin_restart_changes_real_loopback_gateway(tmp_path):
             assert restarted.json()["current"] == updated
     finally:
         stop()
+
+
+def test_external_backend_timeouts_cannot_be_overwritten_from_node_editor(tmp_path):
+    path = tmp_path / "node.toml"
+    backend = RUNTIME / "examples/mvp/backend-vllm.example.json"
+    path.write_text(f'backend = "vllm"\nbackend_config_path = "{backend}"\nrequest_deadline_s = 11\n')
+    with make(tmp_path, node_config_file=path) as client:
+        headers, _ = session_headers(client, "admin")
+        initial = client.get(BASE).json()
+        settings = initial["settings"]
+        assert settings["engine_port"] == 8000
+        assert settings["request_deadline_s"] == 300
+        assert "request_deadline_s" in settings["backend_overrides"]
+        for changes in (dict(request_deadline_s=17), dict(backend_overrides=[]), dict(fair_queue_wait_s=61)):
+            body = dict(revision=initial["revision"], settings=settings | changes)
+            assert client.put(BASE, json=body, headers=headers).status_code in (409, 422)
+        updated = dict(revision=initial["revision"], settings=settings | {"fair_queue_wait_s": 0.0})
+        assert client.put(BASE, json=updated, headers=headers).status_code == 200
+        assert "request_deadline_s = 11" in path.read_text()

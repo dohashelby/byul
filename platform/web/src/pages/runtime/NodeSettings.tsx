@@ -12,10 +12,15 @@ const statusLabel = { applied: "적용됨", failed: "적용 확인 실패", pend
 const fields = {
   engine_port: "엔진 포트", gateway_port: "Gateway 포트",
   max_concurrent_requests: "동시 요청 수", max_connections: "최대 연결 수",
+  relay_timeout_s: "엔진 연결 제한 시간 (초)", stream_idle_timeout_s: "스트림 유휴 제한 시간 (초)",
+  request_header_timeout_s: "요청 헤더 수신 제한 (초)", request_body_timeout_s: "요청 본문 수신 제한 (초)",
+  fair_queue_wait_s: "대기열 제한 시간 (초, 0이면 대기 안 함)", fair_queue_max_waiting: "최대 대기 요청 수",
+  retention_interval_s: "기록 정리 주기 (초)",
   request_deadline_s: "요청 제한 시간 (초)", collector_interval_s: "수집 주기 (초)",
   collector_stale_after_s: "수집 지연 판단 기준 (초)", asset_interval_s: "자산 점검 주기 (초)",
 } as const;
 const keys = Object.keys(fields) as (keyof typeof fields)[];
+const queueField = (key: keyof typeof fields) => key === "fair_queue_wait_s" || key === "fair_queue_max_waiting";
 type Action = "save" | "backup" | "restore" | "restart";
 const notice = { save: "설정 저장 완료", backup: "백업 완료", restore: "설정 파일 복원 완료", restart: "재시작 요청 처리 완료" };
 
@@ -61,7 +66,7 @@ export function NodeSettings({ admin }: { admin: string }) {
     const form = new FormData(event.currentTarget);
     const values = { ...settings };
     for (const key of keys) if (form.has(key)) values[key] = Number(form.get(key));
-    if (keys.some(key => values[key] <= 0)) { setError("모든 값은 0보다 커야 합니다."); return; }
+    if (keys.some(key => values[key] < 0 || (!queueField(key) && values[key] === 0))) { setError("대기열 외 설정은 0보다 커야 합니다."); return; }
     if (values.collector_stale_after_s < values.collector_interval_s) {
       setError("수집 지연 판단 기준은 수집 주기 이상이어야 합니다."); return;
     }
@@ -90,11 +95,11 @@ export function NodeSettings({ admin }: { admin: string }) {
             <div className={s.fields}>
               {keys.map(key => {
                 const seconds = key.endsWith("_s");
-                const locked = key === "gateway_port" || (key === "engine_port" && settings.backend !== "mock");
+                const locked = settings.backend_overrides.some(name => name === key) || key === "gateway_port" || (key === "engine_port" && settings.backend !== "mock");
                 return <label key={key}>
                   {fields[key]}{locked ? " · 조회 전용" : ""}
                   <input className="input" aria-label={fields[key]} type="number" name={key} required disabled={locked}
-                    min={seconds ? 0 : 1} max={seconds ? 86400 : 65535} step={seconds ? "any" : 1}
+                    min={seconds || queueField(key) ? 0 : 1} max={key === "fair_queue_wait_s" ? 60 : seconds ? 86400 : 65535} step={seconds ? "any" : 1}
                     defaultValue={settings[key]} />
                   <span className="small muted">마지막 적용값 {current?.[key] ?? "확인 전"}</span>
                 </label>;

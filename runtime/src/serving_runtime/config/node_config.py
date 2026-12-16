@@ -75,6 +75,10 @@ def _typed_value(name, value, annotation):
             raise ValueError(f"node config: {name} must be float")
         try:
             converted = float(value)
+            if name == "fair_queue_wait_s":
+                if not 0 <= converted <= 60:
+                    raise ValueError("node config: fair_queue_wait_s must be between 0 and 60")
+                return converted
             if not positive_finite(converted):
                 raise ValueError(f"node config: {name} must be finite and positive")
             return converted

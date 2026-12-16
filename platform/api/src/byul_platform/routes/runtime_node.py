@@ -32,6 +32,14 @@ class NodeSettings(Strict):
     engine_port: Number
     max_concurrent_requests: Number
     max_connections: Number
+    backend_overrides: list[Literal["relay_timeout_s", "stream_idle_timeout_s", "request_deadline_s"]]
+    relay_timeout_s: Seconds
+    stream_idle_timeout_s: Seconds
+    request_header_timeout_s: Seconds
+    request_body_timeout_s: Seconds
+    fair_queue_wait_s: float = Field(ge=0, le=60, allow_inf_nan=False)
+    fair_queue_max_waiting: int = Field(ge=0, le=65535)
+    retention_interval_s: Seconds
     request_deadline_s: Seconds
     collector_interval_s: Seconds
     collector_stale_after_s: Seconds
@@ -89,26 +97,11 @@ def restart_node(body: NodeRestart, request: Request, actor=Depends(admin), stat
     return manage(request, actor, state, body)
 
 
-# Validate through the configured Runtime checkout; never put TOML content on argv.
-_VALIDATE = """
-import json, sys, tomllib
-from serving_runtime.config.node_config import load_node_defaults
-from serving_runtime.config.config import MVPConfig
-try:
-    load_node_defaults(sys.argv[1])
-    with open(sys.argv[1], 'rb') as source:
-        data = tomllib.load(source)
-    print(json.dumps({key: data.get(key, getattr(MVPConfig, key)) for key in sys.argv[2:]}))
-except (ValueError, TypeError):
-    sys.exit(2)
-"""
-
-
 def validate(state, path):
     root = state.settings.bundle_runtime_dir
     result = subprocess.run(
-        [str(state.settings.bundle_runtime_python or sys.executable), "-B", "-P", "-c",
-         _VALIDATE, str(path), *NodeSettings.model_fields],
+        [str(state.settings.bundle_runtime_python or sys.executable), "-B", "-P", "-m",
+         "serving_runtime.gateway.node_settings", str(path)],
         cwd=root, env={"PYTHONPATH": str((root / "src").resolve())},
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
     )
@@ -128,13 +121,15 @@ def read_file(path):
 
 
 def editable(settings):
-    excluded = {"backend", "gateway_port"}
+    excluded = {"backend", "gateway_port", "backend_overrides", *settings.backend_overrides}
     if settings.backend != "mock":
         excluded.add("engine_port")
     return settings.model_dump(exclude=excluded)
 
 
 def rewrite(raw, old, new):
+    if old.backend_overrides != new.backend_overrides:
+        raise HTTPException(409, "엔진이 관리하는 설정은 변경할 수 없습니다.")
     values = editable(new)
     if old.model_dump(exclude=set(values)) != new.model_dump(exclude=set(values)):
         raise HTTPException(409, "엔진 종류와 연결 대상은 승인된 배포에서만 변경할 수 있습니다.")

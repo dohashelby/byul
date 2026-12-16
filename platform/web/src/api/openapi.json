@@ -5098,6 +5098,60 @@
             "minimum": 1.0,
             "title": "Max Connections"
           },
+          "backend_overrides": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "relay_timeout_s",
+                "stream_idle_timeout_s",
+                "request_deadline_s"
+              ]
+            },
+            "type": "array",
+            "title": "Backend Overrides"
+          },
+          "relay_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Relay Timeout S"
+          },
+          "stream_idle_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Stream Idle Timeout S"
+          },
+          "request_header_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Header Timeout S"
+          },
+          "request_body_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Body Timeout S"
+          },
+          "fair_queue_wait_s": {
+            "type": "number",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Fair Queue Wait S"
+          },
+          "fair_queue_max_waiting": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Fair Queue Max Waiting"
+          },
+          "retention_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retention Interval S"
+          },
           "request_deadline_s": {
             "type": "number",
             "maximum": 86400.0,
@@ -5131,6 +5185,14 @@
           "engine_port",
           "max_concurrent_requests",
           "max_connections",
+          "backend_overrides",
+          "relay_timeout_s",
+          "stream_idle_timeout_s",
+          "request_header_timeout_s",
+          "request_body_timeout_s",
+          "fair_queue_wait_s",
+          "fair_queue_max_waiting",
+          "retention_interval_s",
           "request_deadline_s",
           "collector_interval_s",
           "collector_stale_after_s",

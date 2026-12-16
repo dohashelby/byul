@@ -450,6 +450,16 @@ class ExternalBackendHttpTests(unittest.TestCase):
         self.addCleanup(self.fake.stop)
         self.gateways: list[GatewayApp] = []
 
+    def test_node_settings_report_effective_backend_overrides(self):
+        limits = dict(request_deadline_s=21, relay_timeout_s=4, stream_idle_timeout_s=8)
+        gateway = self.start_gateway(document=backend_document(self.fake.base_url, timeouts=limits))
+        current = gateway.status()["node_settings"]
+        self.assertEqual(current["request_deadline_s"], gateway.request_deadline_s)
+        self.assertEqual(current["engine_port"], gateway.engine_address[1])
+        self.assertEqual(set(current["backend_overrides"]), set(limits))
+        for name, value in limits.items():
+            self.assertEqual(current[name], value)
+
     def tearDown(self) -> None:
         for gateway in reversed(self.gateways):
             gateway.stop()

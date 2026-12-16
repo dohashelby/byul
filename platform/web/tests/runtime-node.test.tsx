@@ -5,7 +5,9 @@ import { renderAt } from "./helpers";
 
 const path = "/api/runtime/node";
 const current = { backend: "vllm", gateway_port: 8100, engine_port: 8101, max_concurrent_requests: 5,
-  max_connections: 12, request_deadline_s: 120, collector_interval_s: 10, collector_stale_after_s: 50, asset_interval_s: 60 };
+  backend_overrides: ["relay_timeout_s"], relay_timeout_s: 9, stream_idle_timeout_s: 30,
+  request_header_timeout_s: 4, request_body_timeout_s: 8, fair_queue_wait_s: 0, fair_queue_max_waiting: 11,
+  retention_interval_s: 3600, max_connections: 12, request_deadline_s: 120, collector_interval_s: 10, collector_stale_after_s: 50, asset_interval_s: 60 };
 const revision = "a".repeat(64);
 const backup = "b".repeat(64);
 function show(restart = false) {
@@ -20,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("separates saved limits from Gateway values and locks deployment-controlled fields", async () => {
   const fetch = show();
   await screen.findByText("적용됨");
-  for (const key of ["엔진 포트", "Gateway 포트"]) expect((screen.getByLabelText(key) as HTMLInputElement).disabled).toBe(true);
+  for (const key of ["엔진 포트", "Gateway 포트", "엔진 연결 제한 시간 (초)"]) expect((screen.getByLabelText(key) as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByText("Gateway 재시작") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("동시 요청 수"), { target: { value: "18" } });
   fireEvent.change(screen.getByLabelText("수집 주기 (초)"), { target: { value: "52" } });

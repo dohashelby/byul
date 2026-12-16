@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from serving_runtime.gateway.backend import BackendConfig
+from serving_runtime.gateway.node_settings import public_settings
 from serving_runtime.gateway.cache_isolation import (
     SGLANG_CACHE_ISOLATION_IMAGE,
     SGLANG_CACHE_ISOLATION_VERSION,
@@ -354,15 +355,9 @@ class GatewayStatus:
             ),
             "auth": auth_state.status(),
             "retention_settings": self._retention.settings(),
-            "node_settings": {
-                "backend": self.backend.kind,
-                "engine_port": self.engine_address[1],
-                "gateway_port": self.address[1] if self._server is not None else self.config.gateway_port,
-                **{name: getattr(self.config, name) for name in (
-                    "max_concurrent_requests", "max_connections", "request_deadline_s",
-                    "collector_interval_s", "collector_stale_after_s", "asset_interval_s",
-                )},
-            },
+            "node_settings": public_settings(
+                self.config, self.backend, self.address[1] if self._server is not None else self.config.gateway_port
+            ),
             "target": {
                 "registration": target["registration"]["state"],
                 "target_id": target["registration"]["target_id"],

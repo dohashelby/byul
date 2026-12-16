@@ -272,3 +272,18 @@ def test_customer_sglang_default_config_maps_kv_pool_ratio():
     assert (mapping["metric"], mapping["type"], mapping["unit"], mapping["verified"]) == (
         "sglang:token_usage", "gauge", "ratio", False,
     )
+
+
+def test_customer_listener_ports_match_probes_and_ingress():
+    values = dict(json.loads(EXAMPLE.read_text()), gateway_port=19000, inference_port=19001)
+    policy, config, deployment, service = resources(values)
+    node = tomllib.loads(config["data"]["node.toml"])
+    gateway = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert node["gateway_port"] == 19000
+    assert "19000" in gateway["readinessProbe"]["exec"]["command"][-1]
+    assert node["inference_port"] == gateway["ports"][0]["containerPort"] == 19001
+    assert policy["spec"]["ingress"][0]["ports"][0]["port"] == 19001
+    assert service["spec"]["ports"][0]["targetPort"] == gateway["ports"][0]["name"]
+    for value in (True, 443, "8080", 19001, 65536):
+        with pytest.raises(ValueError):
+            resources(dict(values, gateway_port=value))

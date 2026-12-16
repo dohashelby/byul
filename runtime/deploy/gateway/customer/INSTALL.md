@@ -8,6 +8,8 @@
 
 ## 1. 값 고정과 패키지 검증
 
+고객 JSON에서 관리용 `gateway_port`(기본 8080)와 TLS 추론용 `inference_port`(기본 9443)를 변경할 수 있다. 서로 다른 1024~65535 포트를 사용한다. 관리 포트를 바꾸면 아래 전달 명령의 `BYUL_GATEWAY_PORT`도 같은 값으로 설정한다. 추론 Service 포트는 443을 유지한다.
+
 정책 묶음을 발급하는 운영자 단말과 Gateway 노드에서 Python 3.12 및 해당 버전의 `venv` 모듈을 준비한다. Debian·Ubuntu에서는 해당 Python 버전의 venv 패키지(`python3.12-venv`, 배포판 기본 Python이 3.12인 경우 `python3-venv`)를 설치한다. 양쪽에서 `python3.12 -m venv --help`와 임시 환경 생성을 확인한 뒤 설치를 진행한다.
 
 ```sh
@@ -684,7 +686,7 @@ serving-runtime serve --config "$NODE_CONFIG" \
 
 ```sh
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get deploy,svc,pods -l app=serving-gateway -o wide
-kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/serving-gateway 18080:8080
+kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" port-forward deployment/serving-gateway "18080:${BYUL_GATEWAY_PORT:-8080}"
 # 다른 단말에서 운영자 토큰으로 /api/status와 /api/collectors를 확인하고 정상 추론 1건을 전송한다.
 ```
 

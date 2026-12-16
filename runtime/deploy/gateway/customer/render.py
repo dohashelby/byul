@@ -46,12 +46,15 @@ def _validate(values):
         "client_namespace", "client_labels", "bundle_root", "journal", "observation_host_path", "kube_context",
     }
     optional = {
-        "runtime_uid", "agent_uid", "reader_gid",
+        "runtime_uid", "agent_uid", "reader_gid", "gateway_port", "inference_port",
         "direct_engine_pod_port", "capacity", "tolerations", "resources",
         "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret", "retention_hold",
     }
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
+    ports = (values.get("gateway_port", 8080), values.get("inference_port", 9443))
+    if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or ports[0] == ports[1]:
+        raise ValueError("expected distinct unprivileged Gateway and inference ports")
     ids = (values.get("runtime_uid", 10000), values.get("agent_uid", 10005), values.get("reader_gid", 10010))
     if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or len(set(ids)) != len(ids):
         raise ValueError("runtime_uid, agent_uid and reader_gid must be distinct non-root IDs")
@@ -134,6 +137,7 @@ def _validate(values):
             raise ValueError(f"{key} must be a positive integer")
         if key == "stream_liveness_interval_s" and value < 0.1:
             raise ValueError("stream_liveness_interval_s must be at least 0.1 seconds")
+    return ports
 
 
 def _resource(kind, version, name, namespace, **fields):
@@ -149,7 +153,7 @@ def _directory(name, path):
 
 
 def render(values):
-    _validate(values)
+    gateway_port, inference_port = _validate(values)
     runtime_uid = values.get("runtime_uid", 10000)
     namespace = values["namespace"]
     labels = {"app": NAME}
@@ -176,7 +180,8 @@ def render(values):
     options = {
         "backend": engine["kind"], "backend_config_path": CONFIG + "/backend.json",
         "policy_bundle_path": BUNDLES + "/current", "revocations_path": BUNDLES + "/revocations.json",
-        "auth_config_path": AUTH + "/auth.json", "gateway_port": 8080, "inference_port": 9443,
+        "auth_config_path": AUTH + "/auth.json",
+        "gateway_port": gateway_port, "inference_port": inference_port,
         "inference_tls_cert": TLS + "/tls.crt", "inference_tls_key": TLS + "/tls.key",
         "data_dir": JOURNAL, "kube_context": values["kube_context"],
         "target_pod_snapshot": OBSERVATION + "/target-pods.json",
@@ -231,11 +236,11 @@ def render(values):
     config_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     config_name = f"{NAME}-config-{config_hash[:16]}"
     volumes.extend([{"name": "config", "configMap": {"name": config_name}}, {"name": "tmp", "emptyDir": {}}])
-    probe = "import socket; socket.create_connection(('127.0.0.1', 8080), timeout=0.5).close()"
+    probe = f"import socket; socket.create_connection(('127.0.0.1', {options['gateway_port']}), timeout=0.5).close()"
     containers = [{
         "name": "gateway", "image": values["gateway_image"], "imagePullPolicy": "IfNotPresent",
         "args": ["serve", "--config", CONFIG + "/node.toml"],
-        "ports": [{"name": "inference-https", "containerPort": 9443}],
+        "ports": [{"name": "inference-https", "containerPort": options["inference_port"]}],
         "securityContext": {
             "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]},
         },
@@ -270,7 +275,7 @@ def render(values):
     return [
         _resource("NetworkPolicy", "networking.k8s.io/v1", NAME + "-customer-inference", namespace,
                   spec={"podSelector": {"matchLabels": labels}, "policyTypes": ["Ingress"],
-                        "ingress": [{"from": [peer], "ports": [{"port": 9443, "protocol": "TCP"}]}]}),
+                        "ingress": [{"from": [peer], "ports": [{"port": options["inference_port"], "protocol": "TCP"}]}]}),
         _resource("ConfigMap", "v1", config_name, namespace, immutable=True, data=data),
         _resource("Deployment", "apps/v1", NAME, namespace,
                   spec={"replicas": 1, "strategy": {"type": "Recreate"}, "selector": {"matchLabels": labels},

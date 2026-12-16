@@ -109,6 +109,7 @@ def test_source_inventory_needs_no_previous_release_or_lab_template(tmp_path):
     assert not (tmp_path / api / "lab_profile.py").exists()
     assert not (tmp_path / "runtime/src/serving_runtime/operations/lab_profile.py").exists()
     assert not (tmp_path / api / "demo_checks.json").exists()
+    assert (tmp_path / "runtime/tools/alert_notifier.py").is_file()
     assert (tmp_path / "runtime/tools/feed_outputs.py").is_file()
     assert (tmp_path / "customer-bundle-template/server-values.example.json").is_file()
     assert (tmp_path / "engine-management-observer.yaml").is_file()

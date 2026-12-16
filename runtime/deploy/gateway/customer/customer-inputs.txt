@@ -39,7 +39,11 @@ platform/api/src/byul_platform/routes/operations.py
 platform/api/src/byul_platform/routes/overview.py
 platform/api/src/byul_platform/routes/route_audit.py
 platform/api/src/byul_platform/routes/runtime.py
+platform/api/src/byul_platform/routes/runtime_access.py
 platform/api/src/byul_platform/routes/runtime_activity.py
+platform/api/src/byul_platform/routes/runtime_node.py
+platform/api/src/byul_platform/routes/runtime_notifications.py
+platform/api/src/byul_platform/routes/runtime_retention.py
 platform/api/src/byul_platform/routes/update_execution.py
 platform/api/src/byul_platform/routes/verification.py
 platform/api/src/byul_platform/sources/__init__.py
@@ -260,6 +264,7 @@ runtime/deploy/gateway/customer/render.py
 runtime/deploy/gateway/journal-placement/existing-pvc.yaml
 runtime/deploy/gateway/journal-placement/storage-node.yaml
 runtime/pyproject.toml
+runtime/tools/alert_notifier.py
 runtime/tools/engine_receipts.py
 runtime/tools/feed_outputs.py
 runtime/tools/gpu_status.py

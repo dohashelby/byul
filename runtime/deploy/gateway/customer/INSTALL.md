@@ -57,6 +57,14 @@ export SENSOR_NAMESPACE=kube-system
 export TETRAGON_SELECTOR='app.kubernetes.io/name=tetragon'
 export HUBBLE_SELECTOR='k8s-app=hubble-relay'
 export HUBBLE_SERVICE=hubble-relay
+export HUBBLE_PORT=80  # Relay Service의 spec.ports[].port
+export RUNTIME_UID=10000 AGENT_UID=10005 READER_GID=10010 COLLECTOR_UID=10011
+python3 - <<'PYIDS' || exit 1
+import os
+ids = [os.environ[k] for k in ('RUNTIME_UID','AGENT_UID','READER_GID','COLLECTOR_UID')]
+if any(not v.isascii() or not v.isdigit() or str(int(v)) != v or not 0 < int(v) < 2**31 for v in ids) or len(set(ids)) != 4:
+    raise SystemExit('서비스별로 서로 다른 양의 UID·GID를 지정하세요')
+PYIDS
 (
 set -eu
 cd "$RELEASE"
@@ -157,17 +165,18 @@ NVIDIA GPU 노드에는 드라이버와 `nvidia-smi`가 필요하다. 패키지�
 최초 설치 시 다음 디렉터리 준비를 노드 저장소 설정의 `test -d` 전에 실행한다.
 
 ```sh
-ssh "$ENGINE_NODE_SSH" 'sudo sh -es' <<'GPU_IDENTITY'
-by_gid=$(getent group 10010 || test "$?" -eq 2)
+ssh "$ENGINE_NODE_SSH" "sudo sh -es -- '$READER_GID'" <<'GPU_IDENTITY'
+READER_GID=$1
+by_gid=$(getent group ${READER_GID} || test "$?" -eq 2)
 by_name=$(getent group byul-observe || test "$?" -eq 2)
 test "$by_gid" = "$by_name"
-getent group byul-observe >/dev/null || groupadd -g 10010 byul-observe
+getent group byul-observe >/dev/null || groupadd -g ${READER_GID} byul-observe
 id byul-gpu-status >/dev/null 2>&1 || useradd --system --no-create-home -g byul-observe -s /usr/sbin/nologin byul-gpu-status
-test "$(id -g byul-gpu-status)" = 10010
+test "$(id -g byul-gpu-status)" = ${READER_GID}
 test "$(getent passwd byul-gpu-status | cut -d: -f7)" = /usr/sbin/nologin
 test ! -L /srv/engine/gpu-status
 if test -e /srv/engine/gpu-status; then
-    test "$(stat -c '%U:%g:%a' /srv/engine/gpu-status)" = byul-gpu-status:10010:2750
+    test "$(stat -c '%U:%g:%a' /srv/engine/gpu-status)" = byul-gpu-status:${READER_GID}:2750
 else
     install -d -o byul-gpu-status -g byul-observe -m 2750 /srv/engine/gpu-status
 fi
@@ -197,37 +206,39 @@ Gateway가 쓸 노드에서 승인 묶음을 배포한다. 다른 내용의 묶�
 wheel은 같은 버전 문자열이어도 재설치한다. 설치 직후 Python import 경로와 패키지의
 `runtime/src/serving_runtime/gateway/app.py` 해시를 설치된 파일의 해시와 대조한다.
 승인 묶음 원복 시 기록한 기존 디렉터리를 다시 검증하고 아래 링크 교체를 같은 방식으로 실행한다.
-Gateway 이미지와 ConfigMap은 앞서 기록한 배포 리비전을 다시 적용해 원복을 검증한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID 10000)과 그룹 byul-observe(GID 10010)의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID 10010과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
+Gateway 이미지와 ConfigMap은 앞서 기록한 배포 리비전을 다시 적용해 원복을 검증한다. 소유권을 변경하기 전에 보호 계정 byul-runtime(UID·GID ${RUNTIME_UID})과 그룹 byul-observe(GID ${READER_GID})의 이름과 번호를 양방향으로 확인한다. 충돌 시 작업을 중단하고 승인 목록과 대조한다. 패키지의 제품 소스와 도구는 수집기·중계 UID가 읽을 수 있도록 설치한다. 승인 묶음과 자격은 각 전용 경로의 제한 권한을 적용한다. 엔진 감사 디렉터리는 기존 쓰기 소유자를 유지하고 GID ${READER_GID}과 setgid를 적용한다. 새 감사 파일과 회전·heartbeat 파일이 같은 그룹을 상속해야 읽기 전용 노드 에이전트가 수집할 수 있다. 예시의 `sudo`는 고객 운영자가 이미 승인한 노드 관리 절차로 대체할 수 있다.
 
 ```sh
-ssh "$GW_NODE_SSH" 'sudo sh -es' <<'RELAY_IDENTITY' || exit 1
+ssh "$GW_NODE_SSH" "sudo sh -es -- '$RUNTIME_UID' '$READER_GID'" <<'RELAY_IDENTITY' || exit 1
+RUNTIME_UID=$1
+READER_GID=$2
 check_entry() {
     by_number=$(getent "$1" "$2" || test "$?" -eq 2)
     by_name=$(getent "$1" "$3" || test "$?" -eq 2)
     test "$by_number" = "$by_name"
 }
-check_entry group 10000 byul-runtime
-check_entry group 10010 byul-observe
-check_entry passwd 10000 byul-runtime
+check_entry group ${RUNTIME_UID} byul-runtime
+check_entry group ${READER_GID} byul-observe
+check_entry passwd ${RUNTIME_UID} byul-runtime
 if id byul-runtime >/dev/null 2>&1; then
-    test "$(id -g byul-runtime)" = 10000
+    test "$(id -g byul-runtime)" = ${RUNTIME_UID}
     test "$(getent passwd byul-runtime | cut -d: -f7)" = /usr/sbin/nologin
 fi
-getent group byul-runtime >/dev/null || groupadd -g 10000 byul-runtime
-getent group byul-observe >/dev/null || groupadd -g 10010 byul-observe
-getent passwd byul-runtime >/dev/null || useradd -u 10000 -g 10000 -M -s /usr/sbin/nologin byul-runtime
+getent group byul-runtime >/dev/null || groupadd -g ${RUNTIME_UID} byul-runtime
+getent group byul-observe >/dev/null || groupadd -g ${READER_GID} byul-observe
+getent passwd byul-runtime >/dev/null || useradd -u ${RUNTIME_UID} -g ${RUNTIME_UID} -M -s /usr/sbin/nologin byul-runtime
 RELAY_IDENTITY
-ssh "$GW_NODE_SSH" "sudo install -d -o 10000 -g 10000 -m 0700 '$JOURNAL_ROOT'"
-ssh "$GW_NODE_SSH" "sudo install -d -o root -g 10000 -m 0750 '$BUNDLE_ROOT' '$BUNDLE_ROOT/$BUNDLE_ID'"
-ssh "$GW_NODE_SSH" "sudo install -d -o root -g 10010 -m 2750 '$OBS_ROOT'"
-ssh "$GW_NODE_SSH" "sudo install -d -o 10000 -g 10000 -m 0750 '$CONTROL_MANAGEMENT_ROOT' '$CONTROL_AUDIT_ROOT' '$CONTROL_ASSET_REPORT_ROOT' '$CONTROL_GPU_ROOT' '$CONTROL_RELAY_STATE_ROOT' && sudo install -d -o root -g 10000 -m 0750 '$CONTROL_APPROVED_ROOT'"
+ssh "$GW_NODE_SSH" "sudo install -d -o ${RUNTIME_UID} -g ${RUNTIME_UID} -m 0700 '$JOURNAL_ROOT'"
+ssh "$GW_NODE_SSH" "sudo install -d -o root -g ${RUNTIME_UID} -m 0750 '$BUNDLE_ROOT' '$BUNDLE_ROOT/$BUNDLE_ID'"
+ssh "$GW_NODE_SSH" "sudo install -d -o root -g ${READER_GID} -m 2750 '$OBS_ROOT'"
+ssh "$GW_NODE_SSH" "sudo install -d -o ${RUNTIME_UID} -g ${RUNTIME_UID} -m 0750 '$CONTROL_MANAGEMENT_ROOT' '$CONTROL_AUDIT_ROOT' '$CONTROL_ASSET_REPORT_ROOT' '$CONTROL_GPU_ROOT' '$CONTROL_RELAY_STATE_ROOT' && sudo install -d -o root -g ${RUNTIME_UID} -m 0750 '$CONTROL_APPROVED_ROOT'"
 scp "$APPROVED_ASSET_MANIFEST" "$GW_NODE_SSH:/tmp/byul-asset-manifest.json"
-ssh "$GW_NODE_SSH" "sudo install -o root -g 10000 -m 0640 /tmp/byul-asset-manifest.json '$CONTROL_APPROVED_ROOT/asset-manifest.json' && rm /tmp/byul-asset-manifest.json"
+ssh "$GW_NODE_SSH" "sudo install -o root -g ${RUNTIME_UID} -m 0640 /tmp/byul-asset-manifest.json '$CONTROL_APPROVED_ROOT/asset-manifest.json' && rm /tmp/byul-asset-manifest.json"
 ssh "$ENGINE_NODE_SSH" "test -d '$ENGINE_MANAGEMENT_ROOT' && test -d '$ENGINE_GPU_ROOT' && test -d '$ENGINE_AUDIT_ROOT' && test -d '$ENGINE_MODEL_ROOT'"
-ssh "$ENGINE_NODE_SSH" "sudo chgrp 10010 '$ENGINE_AUDIT_ROOT' && sudo chmod 2750 '$ENGINE_AUDIT_ROOT'"
-ssh "$ENGINE_NODE_SSH" "sudo install -d -o root -g 10010 -m 0750 '$ENGINE_CODE_ROOT'"
+ssh "$ENGINE_NODE_SSH" "sudo chgrp ${READER_GID} '$ENGINE_AUDIT_ROOT' && sudo chmod 2750 '$ENGINE_AUDIT_ROOT'"
+ssh "$ENGINE_NODE_SSH" "sudo install -d -o root -g ${READER_GID} -m 0750 '$ENGINE_CODE_ROOT'"
 tar -C "$RELEASE/runtime" -cf - . | ssh "$ENGINE_NODE_SSH" "sudo tar -C '$ENGINE_CODE_ROOT' -xf -"
-ssh "$ENGINE_NODE_SSH" "sudo chown -R root:10010 '$ENGINE_CODE_ROOT' && sudo chmod -R g+rX,o-rwx '$ENGINE_CODE_ROOT'"
+ssh "$ENGINE_NODE_SSH" "sudo chown -R root:${READER_GID} '$ENGINE_CODE_ROOT' && sudo chmod -R g+rX,o-rwx '$ENGINE_CODE_ROOT'"
 ssh "$GW_NODE_SSH" 'sudo install -d -m 0755 /opt/byul/runtime /etc/byul'
 tar -C "$RELEASE/runtime" -cf - . | ssh "$GW_NODE_SSH" 'sudo sh -ec "
   tar --no-same-owner -C /opt/byul/runtime -xf -
@@ -251,7 +262,7 @@ ssh "$GW_NODE_SSH" "sudo python3.12 -m venv /opt/byul/runtime/.venv && \
   rmdir '$BYUL_INSTALL_STAGE'"
 tar -C "/secure/byul-issued/$BUNDLE_ID" -cf - . | ssh "$GW_NODE_SSH" "sudo tar -C '$BUNDLE_ROOT/$BUNDLE_ID' -xf -"
 scp "$REVOCATIONS_FILE" "$GW_NODE_SSH:/tmp/byul-revocations.json"
-ssh "$GW_NODE_SSH" "sudo chown -R root:10000 '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g 10000 -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json"
+ssh "$GW_NODE_SSH" "sudo chown -R root:${RUNTIME_UID} '$BUNDLE_ROOT/$BUNDLE_ID' && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type d -exec chmod 0750 {} + && sudo find '$BUNDLE_ROOT/$BUNDLE_ID' -type f -exec chmod 0640 {} + && sudo install -o root -g ${RUNTIME_UID} -m 0640 /tmp/byul-revocations.json '$BUNDLE_ROOT/revocations.json' && sudo rm /tmp/byul-revocations.json"
 ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -m serving_runtime bundle verify --bundle-dir '$BUNDLE_ROOT/$BUNDLE_ID'"
 ssh "$GW_NODE_SSH" "sudo sh -es -- '$BUNDLE_ROOT' '$BUNDLE_ID'" <<'SWITCH_BUNDLE'
 root=$1
@@ -287,7 +298,7 @@ PY
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" create secret generic serving-gateway-cache-salt --from-file=cache_salt_key="$CACHE_SALT_FILE" --dry-run=client -o yaml | kubectl --context "$BYUL_CONTEXT" apply -f -
 ```
 
-`OBS_ROOT`는 수집기 UID가 소유하고 GID 10010이 읽는 구조다. 위 생성 명령 뒤 수집기 설치 시 소유 UID를 지정하고 2750을 확인한다. 고객이 기존 PVC를 쓸 때는 `journal.existing_pvc`와 준비된 private `pvc_subpath`를 설정하고, hostPath 명령은 생략한다.
+`OBS_ROOT`는 수집기 UID가 소유하고 GID ${READER_GID}이 읽는 구조다. 위 생성 명령 뒤 수집기 설치 시 소유 UID를 지정하고 2750을 확인한다. 고객이 기존 PVC를 쓸 때는 `journal.existing_pvc`와 준비된 private `pvc_subpath`를 설정하고, hostPath 명령은 생략한다.
 
 Gateway는 기본으로 보관 기간과 용량을 적용한다. 업그레이드에서는 기존 Gateway를 재시작하거나 저널을 정리하기 전에 보존 대상과 실제 저널 경로를 확인한다. 다음 절차로 hold 파일을 먼저 검증하고, 새 배포에서도 같은 파일을 참조하도록 설정한다. 현재 설정에서 hold가 비활성화되어 있으면 보관 정리를 일시 중지한 상태에서 새 설정을 적용하고, 설치 후 점검에서 hold 적용을 확인한 뒤 보관 정리를 재개한다. 먼저 보존할 실행·요청을 기존 `runtime-retention-hold/1.0` 형식으로 지정하고, 저널 폴더의 `retention-hold.json`에 저장한다. 고객 배포 입력의 `retention_hold`를 `true`로 설정하면 Gateway가 해당 파일을 읽는다. 감사 플러그인의 파일 회전은 `BYUL_AUDIT_MAX_BYTES`와 `BYUL_AUDIT_BACKUP_COUNT`로 설정한다. 기본은 파일당 32MiB, 보관본 세 개다.
 
@@ -297,7 +308,7 @@ Gateway 배포 전에 승인된 목록을 저널 경로에 배치한다. 기존 
 HOLD_FILE=/secure/byul-approved-retention-hold.json
 ssh "$GW_NODE_SSH" "sudo test ! -e '$JOURNAL_ROOT/retention-hold.json' && \
   sudo test ! -L '$JOURNAL_ROOT/retention-hold.json' && \
-  sudo install -o root -g 10000 -m 0640 /dev/stdin '$JOURNAL_ROOT/retention-hold.json'" < "$HOLD_FILE"
+  sudo install -o root -g ${RUNTIME_UID} -m 0640 /dev/stdin '$JOURNAL_ROOT/retention-hold.json'" < "$HOLD_FILE"
 ssh "$GW_NODE_SSH" "sudo /opt/byul/runtime/.venv/bin/python -c 'import sys; from serving_runtime.observation.retention import load_holds; sys.exit(load_holds(sys.argv[1])[2][\"state\"] != \"ok\")' '$JOURNAL_ROOT/retention-hold.json'"
 ```
 
@@ -330,7 +341,8 @@ python3 - "$RELEASE/runtime/deploy/gateway/customer/customer.example.json" "$CUS
 import json, os, sys
 from pathlib import Path
 value=json.loads(Path(sys.argv[1]).read_text())
-value.update(namespace=os.environ['BYUL_NAMESPACE'], gateway_image=os.environ['GW_IMAGE'],
+value.update(runtime_uid=int(os.environ['RUNTIME_UID']), agent_uid=int(os.environ['AGENT_UID']),
+             reader_gid=int(os.environ['READER_GID']), namespace=os.environ['BYUL_NAMESPACE'], gateway_image=os.environ['GW_IMAGE'],
              node_selector={'kubernetes.io/hostname': os.environ['GW_NODE']},
              client_namespace=os.environ['CLIENT_NAMESPACE'], kube_context=os.environ['BYUL_CONTEXT'],
              bundle_root=os.environ['BUNDLE_ROOT'], journal={'host_path': os.environ['JOURNAL_ROOT']},
@@ -405,6 +417,8 @@ python3 - "$RELAY_CONFIG" <<'PY'
 import json, os, sys
 from pathlib import Path
 settings = {
+    "runtime_uid": int(os.environ["RUNTIME_UID"]),
+    "reader_gid": int(os.environ["READER_GID"]),
     "python": "/opt/byul/runtime/.venv/bin/python",
     "runtime_root": "/opt/byul/runtime",
     "kubeconfig": "/etc/byul/relay-credentials/collector.kubeconfig",
@@ -421,13 +435,13 @@ settings = {
 with Path(sys.argv[1]).open("x") as output:
     json.dump(settings, output, indent=2)
 PY
-ssh "$GW_NODE_SSH" 'sudo install -d -o 10000 -g 10000 -m 0700 /etc/byul/relay-credentials'
+ssh "$GW_NODE_SSH" "sudo install -d -o ${RUNTIME_UID} -g ${RUNTIME_UID} -m 0700 /etc/byul/relay-credentials"
 ssh "$GW_NODE_SSH" 'sudo install -m 0600 /dev/stdin /etc/byul/customer-relay.json' < "$RELAY_CONFIG"
 ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   /opt/byul/runtime/.venv/bin/python /opt/byul/install_relay.py install --config /etc/byul/customer-relay.json"
 ```
 
-중계는 Gateway 노드의 승인된 서비스 UID·GID 10000과 보조 그룹 GID 10010으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 아래 회전 Pod가 토큰을 만료 전에 교체한다. 기존 설치를 전환할 때는
+중계는 Gateway 노드의 승인된 서비스 UID·GID ${RUNTIME_UID}과 보조 그룹 GID ${READER_GID}으로 실행한다. 기존 계정이 있으면 승인된 서비스 계정과 일치하는지 먼저 확인한다. 설치기는 현재 Ready 엔진 에이전트 하나를 찾는다. 정책에 허용된 접근으로 Pod 조회와 해당 에이전트의 `pods/exec`에 한정된 Role을 적용하고 전용 단기 자격을 발급한다. 전용 kubeconfig는 relay UID가 읽는 0600 운영 파일로 유지한다. 아래 회전 Pod가 토큰을 만료 전에 교체한다. 기존 설치를 전환할 때는
 회전 Pod가 Ready 상태이고 relay가 현재 엔진 노드의 관측을 다시 중계하는지 확인한다.
 기본 DaemonSet에서는 Pod 이름이 바뀔 때 설치기를 다시 실행해 새 이름에 한정된 exec 권한을 적용한다.
 
@@ -439,7 +453,7 @@ ssh "$GW_NODE_SSH" "sudo env KUBECONFIG='$INSTALLER_KUBECONFIG_ON_GATEWAY' \
 export RELAY_ROTATOR=/secure/byul-relay-token-rotator.json
 python3 "$RELEASE/collector_rbac.py" render-rotator --namespace "$BYUL_NAMESPACE" \
   --node "$GW_NODE" --image "$GW_IMAGE" --name byul-relay-token-rotator \
-  --service-account byul-relay --uid 10000 --gid 10000 \
+  --service-account byul-relay --relay-config "$RELAY_CONFIG" --uid ${RUNTIME_UID} --gid ${RUNTIME_UID} \
   --host-directory /etc/byul/relay-credentials > "$RELAY_ROTATOR"
 kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$RELAY_ROTATOR"
 kubectl --context "$BYUL_CONTEXT" apply -f "$RELAY_ROTATOR"
@@ -477,11 +491,23 @@ chmod 0600 "$COLLECTOR_KUBECONFIG"
 KUBECONFIG="$COLLECTOR_KUBECONFIG" kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" auth can-i list pods
 ```
 
-수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12를 수집기 계정이 실제로 실행할 수 있는 권한으로 설치한다. 공용 CLI 실행 파일에는 예를 들어 0755를 사용하고, 부모 디렉터리의 탐색 권한과 수집기 계정의 실행 경로에서 버전 명령이 성공하는지도 확인한다. 수집기 kubeconfig와 토큰 파일은 해당 계정 소유의 0600으로 유지한다. 제품 Gateway UID 10000과 수집기 UID는 분리하고, 수집기만 GID 10010에 쓰기, Gateway는 GID 10010 읽기만 준다. 회전 Pod는 이미 승인된 고객 Gateway Python 이미지를 사용하며 전용 호스트 자격 디렉터리만 마운트한다. 읽기 전용 ConfigMap 스크립트와 투영 토큰 외 Kubernetes 자격은 Pod에 주지 않는다.
+**센서 Pod 교체 및 구독 변경**
+
+최초 설치 시 운영자가 승인한 Tetragon DaemonSet과 Hubble Relay Deployment의 UID를 각각 `TETRAGON_UID`, `HUBBLE_UID`로 보관한다. Pod 교체 후 같은 운영 context에서 아래 명령으로 교체안을 만든다. 승인된 컨트롤러의 Ready Pod만 선택하고 Relay는 Service 선택자와도 대조한다. 수집기 계정에 Role 변경 권한을 부여하지 않는다. 컨트롤러 자체가 교체되면 새 UID를 검토하고 승인한다.
+
+```sh
+python3 "$RELEASE/collector_rbac.py" refresh-sensors --context "$BYUL_CONTEXT" \
+  --sensor-namespace "$SENSOR_NAMESPACE" --hubble-service "$HUBBLE_SERVICE" \
+  --tetragon-uid "${TETRAGON_UID:?}" --hubble-uid "${HUBBLE_UID:?}" > /secure/byul-sensors-next.json &&
+kubectl --context "$BYUL_CONTEXT" replace --dry-run=server -f /secure/byul-sensors-next.json
+```
+
+운영자는 두 `resourceNames`의 차이를 확인하고 `kubectl --context "$BYUL_CONTEXT" replace -f /secure/byul-sensors-next.json`으로 해당 Role만 갱신한다. 버전 충돌 시 다시 조회한다. 교체 후 수집기 계정에서 feed·stream·identities·tetragon-status 서비스를 재시작하고 새 이벤트와 기존 공백 기록을 각각 확인한다. 승인된 구독 목록이 바뀌면 `policies`를 갱신하고 설치기를 다시 실행한다. Runtime 규칙 주석이 없는 필수 정책은 승인 프로필의 `required_policies`에도 명시한다. 기존 설정으로 복구할 때도 현재 배포 정책과 대조한다.
+
+수집기 노드에 `kubectl`, `cilium`, `hubble`, Python 3.12를 수집기 계정이 실제로 실행할 수 있는 권한으로 설치한다. 공용 CLI 실행 파일에는 예를 들어 0755를 사용하고, 부모 디렉터리의 탐색 권한과 수집기 계정의 실행 경로에서 버전 명령이 성공하는지도 확인한다. 수집기 kubeconfig와 토큰 파일은 해당 계정 소유의 0600으로 유지한다. 제품 Gateway UID ${RUNTIME_UID}과 수집기 UID는 분리하고, 수집기만 GID ${READER_GID}에 쓰기, Gateway는 GID ${READER_GID} 읽기만 준다. 회전 Pod는 이미 승인된 고객 Gateway Python 이미지를 사용하며 전용 호스트 자격 디렉터리만 마운트한다. 읽기 전용 ConfigMap 스크립트와 투영 토큰 외 Kubernetes 자격은 Pod에 주지 않는다.
 
 ```sh
 export COLLECTOR_USER=byul-collector
-export COLLECTOR_UID=10011
 TRACING_POLICIES=$(PYTHONPATH="$RELEASE/runtime/src" python3 - "/secure/byul-issued/$BUNDLE_ID/intent.json" "$BYUL_NAMESPACE" <<'PYCODE'
 import sys
 from serving_runtime.enforcement.intent import load_intent
@@ -495,12 +521,12 @@ PYCODE
 )
 test -n "$TRACING_POLICIES"
 export TRACING_POLICIES
-ssh "$GW_NODE_SSH" "getent group 10010 >/dev/null || sudo groupadd -g 10010 byul-observe; id '$COLLECTOR_USER' >/dev/null 2>&1 || sudo useradd -u '$COLLECTOR_UID' -g 10010 -m -s /bin/bash '$COLLECTOR_USER'; sudo usermod -aG 10010 '$COLLECTOR_USER'; sudo chown '$COLLECTOR_USER':10010 '$OBS_ROOT'; sudo chmod 2750 '$OBS_ROOT'"
+ssh "$GW_NODE_SSH" "getent group ${READER_GID} >/dev/null || sudo groupadd -g ${READER_GID} byul-observe; id '$COLLECTOR_USER' >/dev/null 2>&1 || sudo useradd -u '$COLLECTOR_UID' -g ${READER_GID} -m -s /bin/bash '$COLLECTOR_USER'; sudo usermod -aG ${READER_GID} '$COLLECTOR_USER'; sudo chown '$COLLECTOR_USER':${READER_GID} '$OBS_ROOT'; sudo chmod 2750 '$OBS_ROOT'"
 ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-collector.kubeconfig' < "$COLLECTOR_KUBECONFIG"
-ssh "$GW_NODE_SSH" "sudo install -d -o '$COLLECTOR_USER' -g 10010 -m 0700 /etc/byul/collector-credentials && sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/collector-credentials/collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
+ssh "$GW_NODE_SSH" "sudo install -d -o '$COLLECTOR_USER' -g ${READER_GID} -m 0700 /etc/byul/collector-credentials && sudo install -o '$COLLECTOR_USER' -g ${READER_GID} -m 0600 /tmp/byul-collector.kubeconfig /etc/byul/collector-credentials/collector.kubeconfig && rm /tmp/byul-collector.kubeconfig && sudo loginctl enable-linger '$COLLECTOR_USER' && sudo systemctl start 'user@$COLLECTOR_UID.service'"
 export COLLECTOR_ROTATOR=/secure/byul-collector-token-rotator.json
 python3 "$RELEASE/collector_rbac.py" render-rotator --namespace "$BYUL_NAMESPACE" \
-  --node "$GW_NODE" --image "$GW_IMAGE" --uid "$COLLECTOR_UID" --gid 10010 \
+  --node "$GW_NODE" --image "$GW_IMAGE" --uid "$COLLECTOR_UID" --gid ${READER_GID} \
   --host-directory /etc/byul/collector-credentials > "$COLLECTOR_ROTATOR"
 kubectl --context "$BYUL_CONTEXT" apply --dry-run=server -f "$COLLECTOR_ROTATOR"
 kubectl --context "$BYUL_CONTEXT" apply -f "$COLLECTOR_ROTATOR"
@@ -510,7 +536,10 @@ python3 - "$RELEASE/collector.example.json" /secure/customer-collector.json <<'P
 import json, os, sys
 from pathlib import Path
 cfg=json.loads(Path(sys.argv[1]).read_text())
-cfg.update(context=os.environ['BYUL_CONTEXT'], namespace=os.environ['BYUL_NAMESPACE'],
+cfg.update(tetragon_selector=os.environ['TETRAGON_SELECTOR'],
+           sensor_namespace=os.environ['SENSOR_NAMESPACE'], hubble_service=os.environ['HUBBLE_SERVICE'],
+           hubble_port=int(os.environ['HUBBLE_PORT']), reader_gid=int(os.environ['READER_GID']),
+           context=os.environ['BYUL_CONTEXT'], namespace=os.environ['BYUL_NAMESPACE'],
            engine_selector=os.environ['ENGINE_SELECTOR'], output_dir=os.environ['OBS_ROOT'],
            engine_kind=os.environ['ENGINE_KIND'], engine_container=os.environ['ENGINE_CONTAINER'],
            policies=os.environ['TRACING_POLICIES'].split(','))
@@ -522,7 +551,7 @@ PY
 
 ```sh
 ssh "$GW_NODE_SSH" 'umask 077; cat > /tmp/byul-customer-collector.json' < /secure/customer-collector.json
-ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g 10010 -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
+ssh "$GW_NODE_SSH" "sudo install -o '$COLLECTOR_USER' -g ${READER_GID} -m 0600 /tmp/byul-customer-collector.json /etc/byul/customer-collector.json && rm /tmp/byul-customer-collector.json && sudo -u '$COLLECTOR_USER' env XDG_RUNTIME_DIR='/run/user/$COLLECTOR_UID' /opt/byul/runtime/.venv/bin/python /opt/byul/install_collectors.py install --config /etc/byul/customer-collector.json"
 ```
 
 ### Tetragon 정책 상태 서비스

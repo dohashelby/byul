@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import fcntl
 from contextlib import ExitStack
 import json
@@ -109,11 +110,11 @@ class AgentEpochGuard:
                 "--context",
                 self.context,
                 "-n",
-                "kube-system",
+                os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 "get",
                 "pods",
                 "-l",
-                "app.kubernetes.io/name=tetragon",
+                os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"),
                 "-o",
                 "json",
             ]
@@ -208,7 +209,7 @@ class TetragonStream:
             "--context",
             self.context,
             "-n",
-            "kube-system",
+            os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
             "exec",
             agents[node]["name"],
             "-c",
@@ -313,7 +314,7 @@ class TetragonStream:
                     "--context",
                     self.context,
                     "-n",
-                    "kube-system",
+                    os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                     "exec",
                     agent["name"],
                     "-c",

@@ -29,9 +29,14 @@ SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 def settings(path):
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) - {"agent_pod"} != REQUIRED:
+    if not isinstance(value, dict) or set(value) - {"agent_pod", "runtime_uid", "reader_gid"} != REQUIRED:
         raise ValueError("relay settings fields differ from template")
+    ids = (value.get("runtime_uid", 10000), value.get("reader_gid", 10010))
+    if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or ids[0] == ids[1]:
+        raise ValueError("relay requires distinct non-root IDs")
     for key, item in value.items():
+        if key in {"runtime_uid", "reader_gid"}:
+            continue
         if not isinstance(item, str) or not SAFE.fullmatch(item):
             raise ValueError(f"unsafe {key}")
         if key.endswith(("_dir", "_root")) or key in ("python", "kubeconfig"):
@@ -43,9 +48,10 @@ def settings(path):
 
 
 def render(cfg, controller_uid=None):
+    uid, reader = cfg.get("runtime_uid", 10000), cfg.get("reader_gid", 10010)
     command = [cfg["python"], "-B", "-m", "tools.node_observation_relay", "run",
                "--context", cfg["context"], "--namespace", cfg["namespace"],
-               "--node", cfg["engine_node"],
+               "--node", cfg["engine_node"], "--expect-uid", str(uid),
                "--management-dir", cfg["management_dir"],
                "--audit-dir", cfg["audit_dir"], "--state-dir", cfg["state_dir"],
                "--interval", "2",
@@ -62,7 +68,7 @@ def render(cfg, controller_uid=None):
                                             "asset_report_dir", "gpu_dir"))
     return (MARK + "[Unit]\nDescription=BYUL customer control-node relay\n"
             "After=network-online.target\nWants=network-online.target\n"
-            "[Service]\nType=simple\nUser=10000\nGroup=10000\nSupplementaryGroups=10010\nUMask=0027\n"
+            f"[Service]\nType=simple\nUser={uid}\nGroup={uid}\nSupplementaryGroups={reader}\nUMask=0027\n"
             f"Environment=KUBECONFIG={cfg['kubeconfig']}\n"
             f"Environment=PYTHONPATH={cfg['runtime_root']}/src\n"
             "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n"
@@ -74,25 +80,26 @@ def render(cfg, controller_uid=None):
             "NoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")
 
 
-def verify_relay_identity():
+def verify_relay_identity(uid, reader):
     try:
-        user = pwd.getpwuid(10000)
-        groups = grp.getgrgid(10000), grp.getgrgid(10010)
+        user = pwd.getpwuid(uid)
+        groups = grp.getgrgid(uid), grp.getgrgid(reader)
     except KeyError as error:
         raise PermissionError("reserved BYUL relay user or group is missing") from error
     if (
-        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", 10000, "/usr/sbin/nologin")
+        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", uid, "/usr/sbin/nologin")
         or tuple(group.gr_name for group in groups) != ("byul-runtime", "byul-observe")
     ):
         raise PermissionError("relay identity conflicts with the reserved BYUL user or group")
 
 
 def provision_credential(cfg):
-    verify_relay_identity()
+    uid = cfg.get("runtime_uid", 10000)
+    verify_relay_identity(uid, cfg.get("reader_gid", 10010))
     path = Path(cfg["kubeconfig"])
     if path.exists() or path.is_symlink():
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != 10000:
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != uid:
             raise PermissionError("relay kubeconfig must be a 0600 regular file owned by the relay UID")
 
     context, namespace = cfg["context"], cfg["namespace"]
@@ -161,7 +168,7 @@ def provision_credential(cfg):
             )
             if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):
                 raise PermissionError("relay credential does not match the named Pod authorization")
-        os.chown(args.output, 10000, 10000)
+        os.chown(args.output, uid, uid)
         os.replace(args.output, path)
     return controller_uid
 

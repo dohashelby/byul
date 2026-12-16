@@ -90,6 +90,7 @@ def render(base: dict, split: dict, *, stable_agent: bool = False) -> list[dict]
                     ("gpu", "engine_gpu", "/srv/serving/observation/gpu-status"),
                     ("audit", "engine_audit", "/srv/serving/observation/engine-audit"),
                     ("model", "engine_model", "/models")]
+    agent_uid = base.get("agent_uid", 10005)
     agent_spec = {
         "serviceAccountName": "byul-node-agent", "automountServiceAccountToken": False,
         "enableServiceLinks": False, "nodeSelector": split["engine_node_selector"],
@@ -99,8 +100,8 @@ def render(base: dict, split: dict, *, stable_agent: bool = False) -> list[dict]
                  "values": [gateway_node]}
             ]}]}}},
         "tolerations": [{"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}],
-        "securityContext": {"runAsNonRoot": True, "runAsUser": 10005, "runAsGroup": 10005,
-                            "supplementalGroups": [10010],
+        "securityContext": {"runAsNonRoot": True, "runAsUser": agent_uid, "runAsGroup": agent_uid,
+                            "supplementalGroups": [base.get("reader_gid", 10010)],
                             "seccompProfile": {"type": "RuntimeDefault"}},
         "containers": [{"name": "agent", "image": split["agent_image"],
                         "imagePullPolicy": "IfNotPresent",

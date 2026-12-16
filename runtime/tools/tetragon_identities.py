@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -217,7 +218,7 @@ class IdentityCollector:
                 "sh",
                 "-c",
                 NODE_CLOCK_COMMAND,
-                namespace="kube-system",
+                namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 timeout=2,
             )
         )
@@ -318,7 +319,7 @@ class IdentityCollector:
             pods = json.loads(self.kube("get", "pods", "-l", self.selector, "-o", "json"))["items"]
             stage = "tetragon_agents"
             agents = json.loads(
-                self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json", namespace="kube-system")
+                self.kube("get", "pods", "-l", os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"), "-o", "json", namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
             )["items"]
             by_node = {}
             agent_uids = {}
@@ -426,7 +427,7 @@ class IdentityCollector:
                     PROC_SCAN,
                     "byul-proc-scan",
                     *sorted(cids),
-                    namespace="kube-system",
+                    namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 )
                 if first is not None:
                     sample = make_clock_sample(

@@ -58,6 +58,64 @@ def rule(group, resources, verbs, names=None):
     return result
 
 
+def _owner(item, kind):
+    owners = [ref for ref in item["metadata"].get("ownerReferences", []) if ref.get("controller") is True]
+    if len(owners) == 1 and owners[0]["kind"] == kind:
+        return owners[0]["uid"]
+    return None
+
+
+def sensor_names(pods, replicas, service, daemon_uid, deployment_uid):
+    """Follow replacement Pods, but never follow a replacement controller."""
+    selector = service["spec"].get("selector")
+    if not selector or not daemon_uid or not deployment_uid:
+        raise ValueError("sensor controller UIDs and a Relay Service selector are required")
+    relay_sets = {rs["metadata"]["uid"] for rs in replicas
+                  if _owner(rs, "Deployment") == deployment_uid and not rs["metadata"].get("deletionTimestamp")}
+    agents, relays = [], []
+    for pod in pods:
+        meta, status = pod["metadata"], pod.get("status", {})
+        if meta.get("deletionTimestamp") or status.get("phase") != "Running":
+            continue
+        if not any(c["type"] == "Ready" and c["status"] == "True" for c in status.get("conditions", [])):
+            continue
+        if _owner(pod, "DaemonSet") == daemon_uid:
+            agents.append(checked(meta["name"]))
+        if (_owner(pod, "ReplicaSet") in relay_sets
+                and selector.items() <= meta.get("labels", {}).items()):
+            relays.append(checked(meta["name"]))
+    if not agents or not relays:
+        raise ValueError("no Ready Pods for an approved sensor controller")
+    return sorted(agents), sorted(relays)
+
+
+def refresh(args):
+    """Render a resourceVersion-bound replacement of the existing sensor Role only."""
+    sensor, sa = checked(args.sensor_namespace), checked(args.service_account)
+    service = checked(args.hubble_service)
+    command = ["kubectl", "--context", args.context, "-n", sensor, "get"]
+
+    def get(*resource):
+        return json.loads(read_kubernetes([*command, *resource, "-o", "json"]).stdout)
+
+    current = get("role", sa)
+    meta = current["metadata"]
+    if meta["namespace"] != sensor or meta["name"] != sa or not meta["resourceVersion"]:
+        raise ValueError("unexpected sensor Role identity")
+    rules = current["rules"]
+    if len(rules) != 4 or rules != [
+        rule("", ["pods"], ["get", "list"]),
+        rule("", ["pods/exec"], ["create"], rules[1].get("resourceNames")),
+        rule("", ["pods/portforward"], ["create"], rules[2].get("resourceNames")),
+        rule("", ["services"], ["get"], [service]),
+    ] or not all(rules[i].get("resourceNames") for i in (1, 2)):
+        raise ValueError("sensor Role differs from approved scope")
+    agents, relays = sensor_names(get("pods")["items"], get("replicasets")["items"],
+                                  get("service", service), args.tetragon_uid, args.hubble_uid)
+    rules[1]["resourceNames"], rules[2]["resourceNames"] = agents, relays
+    print(json.dumps(current, indent=2))
+
+
 def render(args):
     namespace, sensor = checked(args.namespace), checked(args.sensor_namespace)
     sa = checked(args.service_account)
@@ -120,8 +178,15 @@ def render_rotator(args):
                Path('/etc/byul/status-credential'), relay_directory}
     if directory not in allowed:
         raise ValueError('rotator host directory must be the dedicated credential directory')
+    relay_uid = 10000
+    if args.relay_config is not None:
+        from install_relay import settings
+        cfg = settings(args.relay_config)
+        if sa != "byul-relay" or cfg["namespace"] != namespace or Path(cfg["kubeconfig"]) != relay_directory / "collector.kubeconfig":
+            raise ValueError("relay settings differ from rotator target")
+        relay_uid = cfg.get("runtime_uid", 10000)
     if (sa == 'byul-relay' or directory == relay_directory) and (
-        sa != 'byul-relay' or directory != relay_directory or (args.uid, args.gid) != (10000, 10000)
+        sa != 'byul-relay' or directory != relay_directory or (args.uid, args.gid) != (relay_uid, relay_uid)
     ):
         raise ValueError('relay token rotation must use only the relay identity and credential directory')
     source = Path(__file__).with_name('collector_token_mirror.py').read_text(encoding='utf-8')
@@ -249,6 +314,13 @@ def main():
     rbac.add_argument("--tetragon-pod", action="append", required=True)
     rbac.add_argument("--hubble-pod", action="append", required=True)
     rbac.add_argument("--hubble-service", default="hubble-relay")
+    update = sub.add_parser("refresh-sensors")
+    update.add_argument("--context", required=True)
+    update.add_argument("--sensor-namespace", required=True)
+    update.add_argument("--service-account", default="byul-collector")
+    update.add_argument("--hubble-service", default="hubble-relay")
+    update.add_argument("--tetragon-uid", required=True)
+    update.add_argument("--hubble-uid", required=True)
     relay = sub.add_parser("render-relay")
     relay.add_argument("--namespace", required=True)
     relay.add_argument("--service-account", default="byul-relay")
@@ -257,6 +329,7 @@ def main():
     rotator.add_argument('--name', default=ROTATOR_NAME)
     rotator.add_argument('--namespace', required=True)
     rotator.add_argument('--service-account', default='byul-collector')
+    rotator.add_argument('--relay-config', type=Path)
     rotator.add_argument('--node', required=True)
     rotator.add_argument('--image', required=True)
     rotator.add_argument('--uid', type=int, required=True)
@@ -269,7 +342,7 @@ def main():
     credential.add_argument("--context", required=True)
     credential.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    {"render": render, "render-relay": render_relay,
+    {"render": render, "refresh-sensors": refresh, "render-relay": render_relay,
      "render-rotator": render_rotator, "issue": issue}[args.action](args)
 
 

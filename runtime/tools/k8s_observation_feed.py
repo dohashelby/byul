@@ -101,6 +101,12 @@ def hubble_command(
 def hubble_port_forward_command(
     context: str | None = None,
 ) -> list[str]:
+    if "BYUL_HUBBLE_SERVICE" in os.environ:
+        return [
+            "kubectl", "--context", validate_kube_context(context), "--namespace",
+            os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), "port-forward",
+            "service/" + os.environ["BYUL_HUBBLE_SERVICE"], "4245:" + os.environ.get("BYUL_HUBBLE_PORT", "80"),
+        ]
     return [
         "cilium",
         "hubble",
@@ -120,7 +126,7 @@ def tetragon_command(*, context: str | None = None, since_time: str | None = Non
         "--context",
         validate_kube_context(context),
         "--namespace",
-        "kube-system",
+        os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
         "logs",
         "--follow",
         *window,

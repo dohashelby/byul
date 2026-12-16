@@ -46,11 +46,15 @@ def _validate(values):
         "client_namespace", "client_labels", "bundle_root", "journal", "observation_host_path", "kube_context",
     }
     optional = {
+        "runtime_uid", "agent_uid", "reader_gid",
         "direct_engine_pod_port", "capacity", "tolerations", "resources",
         "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret", "retention_hold",
     }
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
+    ids = (values.get("runtime_uid", 10000), values.get("agent_uid", 10005), values.get("reader_gid", 10010))
+    if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or len(set(ids)) != len(ids):
+        raise ValueError("runtime_uid, agent_uid and reader_gid must be distinct non-root IDs")
     for field in ("namespace", "auth_secret", "tls_secret", "client_namespace", "cache_salt_secret", "backend_credential_secret"):
         if field not in values:
             continue
@@ -146,6 +150,7 @@ def _directory(name, path):
 
 def render(values):
     _validate(values)
+    runtime_uid = values.get("runtime_uid", 10000)
     namespace = values["namespace"]
     labels = {"app": NAME}
     engine = {"schema_version": "runtime-backend/1.0", **values["engine"]}
@@ -248,8 +253,8 @@ def render(values):
         "terminationGracePeriodSeconds": 35,
         "nodeSelector": values["node_selector"], "automountServiceAccountToken": False, "enableServiceLinks": False,
         "securityContext": {
-            "runAsNonRoot": True, "runAsUser": 10000, "runAsGroup": 10000, "fsGroup": 10000,
-            "supplementalGroups": [10010], "seccompProfile": {"type": "RuntimeDefault"},
+            "runAsNonRoot": True, "runAsUser": runtime_uid, "runAsGroup": runtime_uid, "fsGroup": runtime_uid,
+            "supplementalGroups": [values.get("reader_gid", 10010)], "seccompProfile": {"type": "RuntimeDefault"},
         },
         "containers": containers, "volumes": volumes,
     }

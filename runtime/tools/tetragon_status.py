@@ -80,7 +80,7 @@ class StatusCollector:
         self.spec_changed_at = 0.0
 
     def kube(self, *args):
-        return self.run(["kubectl", "--context", self.context, "-n", "kube-system", *args])
+        return self.run(["kubectl", "--context", self.context, "-n", os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), *args])
 
     def node_read(self, pod, *args):
         result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
@@ -107,7 +107,7 @@ class StatusCollector:
             targets = engine_nodes(self.run, self.context, self.engine_namespace, self.engine_selector)
             if self.required_policies and not targets:
                 raise ValueError("engine nodes are missing")
-            pods = self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json")
+            pods = self.kube("get", "pods", "-l", os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"), "-o", "json")
             if pods.returncode:
                 raise ValueError("Tetragon pods could not be queried")
             pod_docs = json.loads(pods.stdout).get("items", [])

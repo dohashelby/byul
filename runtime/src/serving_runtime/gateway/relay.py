@@ -456,6 +456,7 @@ class Relay(StreamDelivery):
         on_response_started: Callable[[], None],
         *,
         route: str = CHAT_ROUTE,
+        still_allowed: Callable[[], bool] | None = None,
         cache_salt: str | None = None,
         priority: int | None = None,
         pod_dispatch: PodDispatch | None = None,
@@ -470,7 +471,10 @@ class Relay(StreamDelivery):
         connection, request_path = upstream.connection(path, min(self._relay_timeout_s, remaining))
         deadline_at = started_at + self._request_deadline_s
         watchdog = DeadlineWatchdog(connection, deadline_at, connect_slots=self._connect_slots)
-        watchdog.start()
+        if still_allowed is None:
+            watchdog.start()
+        else:
+            watchdog.start(still_allowed)
         response_started = False
         liveness = None
 

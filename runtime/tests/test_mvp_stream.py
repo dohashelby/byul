@@ -150,6 +150,41 @@ class StreamingHttpTests(unittest.TestCase):
             wake.wait(0.02)
         return None
 
+    def test_live_revocation_wakes_stalled_stream_and_releases_slot(self):
+        from test_mvp_auth import auth_document, INFERENCE_TOKEN
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auth.json"
+            config = auth_document()
+            path.write_text(json.dumps(config))
+            engine, gateway, data = self.start_pair(
+                engine_options={"stall_after_events": 1},
+                config_options={"auth_config_path": str(path), "max_concurrent_requests": 1,
+                                "stream_idle_timeout_s": 5, "relay_timeout_s": 5, "request_deadline_s": 8},
+            )
+            self.addCleanup(engine.release_stalled_streams)
+            connection = http.client.HTTPConnection(*gateway.address, timeout=2)
+            self.addCleanup(connection.close)
+            headers = {"Content-Type": "application/json", "Authorization": "Bearer " + INFERENCE_TOKEN}
+            connection.request("POST", "/v1/chat/completions", body(), headers)
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.readline().startswith(b"data:"))
+            config["principals"][0]["disabled"] = True
+            replacement = path.with_suffix(".next")
+            replacement.write_text(json.dumps(config))
+            replacement.replace(path)
+            final = self.final(data, response.getheader("X-Request-ID"), timeout=1.5)
+            self.assertIsNotNone(final)
+            self.assertEqual(final["decision"]["reason_code"], "AUTH_CHANGED")
+            self.assertNotIn(b"[DONE]", response.read())
+            config["principals"][0]["disabled"] = False
+            replacement.write_text(json.dumps(config))
+            replacement.replace(path)
+            other = http.client.HTTPConnection(*gateway.address, timeout=2)
+            self.addCleanup(other.close)
+            other.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            self.assertEqual(other.getresponse().status, 200)
+
     def test_split_utf8_stream_is_forwarded_byte_for_byte(self) -> None:
         engine, gateway, data_dir = self.start_pair(engine_options={"split_writes": True, "stream_interval_s": 0.03})
         connection = http.client.HTTPConnection(*gateway.address, timeout=2)

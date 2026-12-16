@@ -2,8 +2,38 @@
 
 from __future__ import annotations
 
+from serving_runtime.gateway.relay_protocol import engine_error
 from serving_runtime.gateway.agent_fields import summarize_response_tool_calls
 from serving_runtime.gateway.request_timing import current_request_timing, mark_request_timing
+
+
+class _AccessCheckedStream:
+    """Stop sending events if the original credential or its grant has changed."""
+
+    def __init__(self, response, still_allowed):
+        self._response = response
+        self._allowed = still_allowed
+        self.connection = getattr(response, "connection", None)
+
+    def start_stream_response(self, request_id):
+        self._response.start_stream_response(request_id)
+
+    def write_stream_chunk(self, event):
+        if not self._allowed():
+            raise ConnectionResetError("stream authorization changed")
+        self._response.write_stream_chunk(event)
+
+
+def principal_still_allowed(state, principal, route):
+    if state.state != "ok" or not set(state.roles_for(route)).intersection(principal.roles):
+        return False
+    current = next((p for p in state.principals if p.principal_id == principal.principal_id), None)
+    if current is None or current.disabled:
+        return False
+    # Rate, scheduling and burst changes affect future admissions only.
+    return all(getattr(current, name) == getattr(principal, name) for name in (
+        "token_sha256", "roles", "allowed_models", "allowed_tools", "max_output_tokens",
+    ))
 
 
 class RequestDelivery:
@@ -105,6 +135,17 @@ class RequestDelivery:
                 )
             )
 
+        revoked = False
+
+        def still_allowed():
+            nonlocal revoked
+            if not revoked and not principal_still_allowed(self._auth_state(), prepared.principal, route):
+                revoked = True
+            return not revoked
+
+        checked = prepared.principal is not None
+        if checked:
+            response = _AccessCheckedStream(response, still_allowed)
         final_decision, final_outcome, response_started = self._relay.relay_stream(
             response,
             request_id,
@@ -113,10 +154,15 @@ class RequestDelivery:
             acquired_at,
             record_response_started,
             route=route,
+            **({"still_allowed": still_allowed} if checked else {}),
             cache_salt=cache_salt,
             **({"priority": prepared.priority} if prepared.priority is not None else {}),
             **({"pod_dispatch": prepared.pod_dispatch} if prepared.pod_dispatch is not None else {}),
         )
+        if revoked and final_outcome != "completed":
+            final_decision = engine_error(200 if response_started else 403, "AUTH_CHANGED",
+                                          "stream authorization changed", decision, source="gateway")
+            final_outcome = "authorization_changed"
         mark_request_timing("relay_finished")
         timing = current_request_timing.get()
         if timing is not None and not response_started and final_decision.http_status == 429:

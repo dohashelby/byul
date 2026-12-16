@@ -230,6 +230,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -547,6 +554,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -860,6 +874,13 @@
         "response_receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -2277,6 +2298,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -2589,6 +2617,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -2897,6 +2932,13 @@
         "response_receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/completions"
         ],
         {}
       ],
@@ -9654,6 +9696,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -11243,6 +11292,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -11560,6 +11616,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -11896,6 +11959,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -12213,6 +12283,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -12549,6 +12626,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -12870,6 +12954,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -13129,6 +13220,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -13371,6 +13469,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -14246,6 +14351,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -16424,6 +16536,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -18544,6 +18663,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],
@@ -51286,6 +51412,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -51975,6 +52108,13 @@
         {}
       ],
       [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
+        ],
+        {}
+      ],
+      [
         "write_response_before",
         120.0
       ],
@@ -52288,6 +52428,13 @@
         "receipt",
         [
           "contract-request"
+        ],
+        {}
+      ],
+      [
+        "roles_for",
+        [
+          "POST /v1/chat/completions"
         ],
         {}
       ],

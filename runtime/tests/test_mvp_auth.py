@@ -618,10 +618,34 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertFalse(record["delivery"]["attempted"])
                 self.assertEqual(record["decision"]["reason_code"], reason)
 
-    def test_key_revocation_denies_new_requests_and_allows_open_stream_to_finish(self) -> None:
+    def test_buffered_delivery_checks_only_callers_grant(self):
+        document = auth_document(route_roles={CHAT_ROUTE: ["inference"], READ_API_ROUTE: ["viewer"]})
+        path = self.write_json("auth.json", document)
+        self.engine.response_delay_s = 0.4
+        self.start(path, require_client_auth=True)
+        with ThreadPoolExecutor(1) as pool:
+            for index, expected in [(1, 200), (0, 403)]:
+                count = len(self.engine.receipts)
+                result = pool.submit(self.post, chat(), INFERENCE_TOKEN)
+                deadline = time.monotonic() + 2
+                while len(self.engine.receipts) == count:
+                    if result.done():
+                        self.fail(str(result.result()[::2]))
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.005)
+                document["principals"][index]["token_sha256"] = token_digest(f"replacement-token-{index}")
+                self.write_json("auth-next.json", document).replace(path)
+                status, _, body = result.result(timeout=3)
+                self.assertEqual(status, expected)
+                if expected == 403:
+                    self.assertEqual(json.loads(body)["error"]["code"], "AUTH_CHANGED")
+                    self.assertNotIn(b"choices", body)
+        self.wait_for_slots(0)
+
+    def test_key_revocation_denies_new_requests_and_interrupts_open_stream(self) -> None:
         self.check_active_stream_revocation("/v1/chat/completions", "disable")
 
-    def test_key_removal_denies_new_completions_and_allows_open_stream_to_finish(self) -> None:
+    def test_key_removal_denies_new_completions_and_interrupts_open_stream(self) -> None:
         self.check_active_stream_revocation("/v1/completions", "remove")
 
     def wait_for_slots(self, expected: int, timeout: float = 2) -> None:
@@ -632,7 +656,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
             time.sleep(0.005)
         self.assertEqual(self.gateway._concurrency.status()["in_flight"], expected)
 
-    def test_key_rotation_preserves_the_original_stream_deadline(self) -> None:
+    def test_key_rotation_interrupts_before_the_original_stream_deadline(self) -> None:
         self.check_active_stream_revocation("/v1/chat/completions", "rotate", request_deadline_s=2)
 
     def check_active_stream_revocation(self, route: str, change: str, *, request_deadline_s: float | None = None) -> None:
@@ -686,22 +710,14 @@ class AuthGatewayHttpTests(AuthHttpBase):
                     rotated = self.final_record(rotated_headers["X-Request-ID"])
                     self.assertEqual(rotated["final_outcome"], "completed")
                     self.assertEqual(rotated["auth"]["principal_id"], "client-a")
-                self.wait_for_slots(1, timeout=0.5)
-                self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
-
-                if request_deadline_s is None:
-                    self.engine.release_stalled_streams()
+                self.wait_for_slots(0, timeout=1.5)
                 payload = response.read()
             finally:
                 self.engine.release_stalled_streams()
         record = self.final_record(request_id)
         self.assertEqual(record["auth"]["principal_id"], "client-a")
-        if request_deadline_s is None:
-            self.assertTrue(payload.endswith(b"data: [DONE]\n\n"))
-            self.assertEqual(record["final_outcome"], "completed")
-        else:
-            self.assertNotIn(b"data: [DONE]", payload)
-            self.assertEqual(record["final_outcome"], "deadline_exceeded")
+        self.assertNotIn(b"data: [DONE]", payload)
+        self.assertEqual(record["final_outcome"], "authorization_changed")
         stored = (self.data_dir / "gateway_records.jsonl").read_text(encoding="utf-8")
         for token in (INFERENCE_TOKEN, second_token, rotated_token):
             self.assertNotIn(token, stored)

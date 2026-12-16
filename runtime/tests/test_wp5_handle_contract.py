@@ -270,6 +270,8 @@ class Relay(EventSource):
         return decision, b'{"answer":"test"}'
 
     def relay_stream(self, response, request_id, document, decision, acquired_at, callback, **kwargs):
+        if self.options.get("errors", []) != ["salt-no-principal"]:
+            assert callable(kwargs.pop("still_allowed"))
         self.event("relay_stream", request_id, document, decision, acquired_at, **kwargs)
         started = self.options.get("response_started", True)
         if started:
@@ -293,6 +295,7 @@ class Auth(EventSource):
     def __init__(self, events, options, principal):
         super().__init__(events, options)
         self.principal = principal
+        self.principals = (principal,) if principal else ()
         self.state = "not_configured" if principal is None else "ok"
 
     def authenticate(self, authorization):

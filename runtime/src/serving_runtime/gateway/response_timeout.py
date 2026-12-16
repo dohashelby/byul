@@ -3,7 +3,7 @@
 import socket
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 
 class DeadlineWatchdog:
@@ -23,8 +23,18 @@ class DeadlineWatchdog:
         self._timer = threading.Timer(max(0, deadline_at - time.monotonic()), self._interrupt)
         self._timer.daemon = True
 
-    def start(self) -> None:
+    def start(self, still_allowed: Callable[[], bool] | None = None) -> None:
+        if still_allowed is not None:
+            # Use the existing deadline thread even during a blocked header or body read.
+            self._timer = threading.Timer(0, self._watch_access, args=(still_allowed,))
+            self._timer.daemon = True
         self._timer.start()
+
+    def _watch_access(self, still_allowed: Callable[[], bool]) -> None:
+        while not self._timer.finished.wait(min(0.1, max(0, self.deadline_at - time.monotonic()))):
+            if self.expired() or not still_allowed():
+                self._interrupt()
+                return
 
     def connect(self) -> None:
         """Bound DNS and TCP setup, when the connection exposes connect()."""

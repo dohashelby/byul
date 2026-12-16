@@ -9,6 +9,10 @@ BYUL은 LLM 서빙 엔진의 업데이트 전후 보안 검증과 운영 중 요
 | 환경과 정책 초안 등록, 검증 보고서와 운영 기록 조회 | [Platform](platform/README.md) |
 | 실험 결과와 아직 검증되지 않은 범위 확인 | [기능별 검증 결과](docs/validation.md) |
 
+## 운영 환경에 적용하기
+
+[설치 요구사항과 기능별 한계](runtime/docs/고객_운영_안내.md)를 확인한 뒤 [고객 배포 절차](runtime/deploy/gateway/customer/README.md)를 따르세요. UPDATE 결과를 필수로 요구하는 환경에서는 [배포 가드](runtime/docs/deployment-evidence-guard.md)로 후보와 원복 대상의 승인·정책·검사 근거를 각각 검증합니다.
+
 ## 첫 요청 보내기
 
 Python 3.12, uv, curl이 설치된 환경에서 로컬 모의 엔진을 실행합니다. GPU, Kubernetes, 클라우드 계정 없이 요청 경로를 확인할 수 있습니다. 아래 명령은 Bash와 Zsh 기준입니다. 8080과 8088 포트가 비어 있어야 합니다.

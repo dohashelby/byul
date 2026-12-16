@@ -94,6 +94,6 @@ def test_snapshot_timing_requires_complete_report_and_only_exposes_intervals():
 
     timing = dict(configured_interval_s=1.5, query_timeout_s=4, poll_interval_s=2, stale_after_s=15)
     for raw in (None, {}, {**timing, "poll_interval_s": False}, {**timing, "stale_after_s": -1}):
-        assert runtime_status({}, {}, {}, {"snapshot_timing": raw})["target"]["snapshot_timing"] is None
+        assert "snapshot_timing" not in runtime_status({}, {}, {}, {"snapshot_timing": raw})["target"]
     status = runtime_status({}, {}, {}, {"snapshot_timing": {**timing, "path": "private"}})
     assert viewer_status(status)["target"]["snapshot_timing"] == timing

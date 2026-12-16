@@ -324,6 +324,7 @@ def runtime_status(
             "detail": _collector_detail(item),
         })
     store_state = record_store.get("state")
+    timing = _snapshot_timing(target)
     return {
         "schema_version": STATUS_SCHEMA,
         **({"update_verification": _d(status["policy_bundle"])["update_verification"]}
@@ -334,7 +335,7 @@ def runtime_status(
         "run_id": _str_or_none(status.get("run_id")),
         "overall": "ok" if status.get("status") == "ok" else "degraded",
         "target": {
-            "snapshot_timing": _snapshot_timing(target),
+            **({"snapshot_timing": timing} if timing is not None else {}),
             "target_ref": _local_id(st_target.get("target_ref")) or _local_id(st_target.get("target_id")),
             "target_id": _str_or_none(st_target.get("target_id")),
             "registration": str(st_target.get("registration") or "unknown"),

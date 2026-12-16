@@ -162,6 +162,6 @@ def test_request_group_is_authenticated_historical_and_exporter_only():
     assert "group_id" not in viewer_request_detail(detail)["auth"]
     for override in ({"group_id": None}, {"group_id": "bad id"}, {"state": "invalid"}, {"principal_id": None}):
         record["auth"] = {**auth, **override}
-        assert request_detail_doc(raw)["auth"]["group_id"] is None
+        assert "group_id" not in request_detail_doc(raw)["auth"]
     record.update(auth=auth, request_id="b" * 32)
-    assert request_detail_doc(raw)["auth"]["group_id"] is None
+    assert "group_id" not in request_detail_doc(raw)["auth"]

@@ -306,3 +306,32 @@ def test_custom_host_audit_directory_does_not_change_container_contract():
     assert pod["initContainers"][0]["securityContext"]["runAsUser"] == 23911
     for bad in ("/", "/path/../root", "/data//other"):
         assert subprocess.run([*command, bad], capture_output=True).returncode != 0
+
+
+@pytest.mark.parametrize("wait,waiting", [(0, 0), (2.5, 41)])
+def test_customer_queue_settings_reach_serve(tmp_path, wait, waiting):
+    values = json.loads(EXAMPLE.read_text())
+    values["capacity"] = dict(max_concurrent_requests=13, max_connections=37,
+                              fair_queue_wait_s=wait, fair_queue_max_waiting=waiting,
+                              collector_interval_s=3, collector_stale_after_s=16,
+                              asset_interval_s=45, retention_interval_s=180)
+    _, config, _, _ = resources(values)
+    node = tmp_path / "node.toml"
+    node.write_text(config["data"]["node.toml"])
+    parser = build_parser()
+    cli = ["--config", str(node)]
+    apply_node_defaults(parser._command_parsers["serve"], cli, production=True)
+    options = _options_from_args(parser.parse_args(["serve", *cli]))
+    actual = MVPConfig(**options)
+    for key, expected in values["capacity"].items():
+        assert getattr(actual, key) == expected
+
+
+@pytest.mark.parametrize("key,value", [
+    ("fair_queue_wait_s", 60.1), ("fair_queue_wait_s", -1), ("fair_queue_wait_s", False),
+    ("fair_queue_max_waiting", -1), ("fair_queue_max_waiting", 0.5),
+    ("asset_interval_s", 0), ("retention_interval_s", 0), ("collector_interval_s", float("inf")),
+])
+def test_invalid_customer_capacity_stops_before_render(key, value):
+    with pytest.raises(ValueError, match=key):
+        resources(dict(json.loads(EXAMPLE.read_text()), capacity={key: value}))

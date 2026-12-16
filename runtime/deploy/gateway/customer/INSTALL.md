@@ -8,7 +8,7 @@
 
 ## 1. 값 고정과 패키지 검증
 
-고객 JSON에서 관리용 `gateway_port`(기본 8080)와 TLS 추론용 `inference_port`(기본 9443)를 변경할 수 있다. 서로 다른 1024~65535 포트를 사용한다. 관리 포트를 바꾸면 아래 전달 명령의 `BYUL_GATEWAY_PORT`도 같은 값으로 설정한다. 추론 Service 포트는 443을 유지한다.
+고객 JSON에서 관리용 `gateway_port`(기본 8080)와 TLS 추론용 `inference_port`(기본 9443)를 변경할 수 있다. 서로 다른 1024~65535 포트를 사용한다. 아래 `BYUL_GATEWAY_PORT`와 `BYUL_INFERENCE_PORT`를 바꾸면 고객 JSON 생성에 반영된다. 추론 Service 포트는 443을 유지한다.
 
 정책 묶음을 발급하는 운영자 단말과 Gateway 노드에서 Python 3.12 및 해당 버전의 `venv` 모듈을 준비한다. Debian·Ubuntu에서는 해당 Python 버전의 venv 패키지(`python3.12-venv`, 배포판 기본 Python이 3.12인 경우 `python3-venv`)를 설치한다. 양쪽에서 `python3.12 -m venv --help`와 임시 환경 생성을 확인한 뒤 설치를 진행한다.
 
@@ -17,6 +17,7 @@ export RELEASE=/secure/byul-release
 export KUBECONFIG=/secure/customer.kubeconfig
 export BYUL_CONTEXT=customer-context
 export BYUL_NAMESPACE=byul-serving
+export BYUL_GATEWAY_PORT=8080 BYUL_INFERENCE_PORT=9443
 export CLIENT_NAMESPACE=byul-apps
 export GW_NODE=control-worker-name
 export GW_NODE_SSH=operator@control-worker.example
@@ -336,7 +337,8 @@ python3 - "$RELEASE/runtime/deploy/gateway/customer/customer.example.json" "$CUS
 import json, os, sys
 from pathlib import Path
 value=json.loads(Path(sys.argv[1]).read_text())
-value.update(runtime_uid=int(os.environ['RUNTIME_UID']), agent_uid=int(os.environ['AGENT_UID']),
+value.update(gateway_port=int(os.environ['BYUL_GATEWAY_PORT']), inference_port=int(os.environ['BYUL_INFERENCE_PORT']),
+             runtime_uid=int(os.environ['RUNTIME_UID']), agent_uid=int(os.environ['AGENT_UID']),
              reader_gid=int(os.environ['READER_GID']), namespace=os.environ['BYUL_NAMESPACE'], gateway_image=os.environ['GW_IMAGE'],
              node_selector={'kubernetes.io/hostname': os.environ['GW_NODE']},
              client_namespace=os.environ['CLIENT_NAMESPACE'], kube_context=os.environ['BYUL_CONTEXT'],
@@ -682,7 +684,7 @@ serving-runtime serve --config "$NODE_CONFIG" \
 
 ## 8. 인수
 
-승인 intent에서 생성된 Cilium·Tetragon 정책은 dry-run과 기존 정책 diff를 먼저 검토한 뒤 같은 묶음으로 동기화한다. 엔진 8000/8001 직접 차단은 정책 이름뿐 아니라 허용 출발지 연결 성공과 금지 출발지 Hubble `POLICY_DENIED`를 함께 확인한다.
+승인 intent에서 생성된 Cilium·Tetragon 정책은 dry-run과 기존 정책 diff를 먼저 검토한 뒤 같은 묶음으로 동기화한다. 설정한 엔진 추론·관리 포트 직접 차단은 정책 이름뿐 아니라 허용 출발지 연결 성공과 금지 출발지 Hubble `POLICY_DENIED`를 함께 확인한다.
 
 ```sh
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get deploy,svc,pods -l app=serving-gateway -o wide

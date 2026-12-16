@@ -20,7 +20,8 @@ OBSERVATION = "/srv/serving/observation"
 CAPACITY_FIELDS = {
     "max_concurrent_requests", "max_connections", "relay_timeout_s", "stream_idle_timeout_s",
     "request_deadline_s", "request_header_timeout_s", "request_body_timeout_s", "stream_liveness_interval_s",
-    "status_timeout_s",
+    "status_timeout_s", "fair_queue_wait_s", "fair_queue_max_waiting", "retention_interval_s",
+    "collector_interval_s", "collector_stale_after_s", "asset_interval_s",
 }
 IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
@@ -131,6 +132,14 @@ def _validate(values):
     if not isinstance(capacity, dict) or capacity.keys() - CAPACITY_FIELDS:
         raise ValueError("unsupported capacity setting")
     for key, value in capacity.items():
+        if key == "fair_queue_wait_s":
+            if type(value) not in (int, float) or not 0 <= value <= 60:
+                raise ValueError(f"{key} must be between 0 and 60 seconds")
+            continue
+        if key == "fair_queue_max_waiting":
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{key} must be a non-negative integer")
+            continue
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{key} must be a finite positive number")
         if key.startswith("max_") and type(value) is not int:

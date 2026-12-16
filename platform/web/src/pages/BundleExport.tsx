@@ -50,7 +50,9 @@ export function BundleExport({ policyId, revisions, canIssue, pinnedReport }: { 
   const profileKnown = Array.isArray(required) && !results.isError;
   const candidates = (results.data?.items ?? []).filter((item) => {
     const ref = item.byul_policy_ref;
-    return confirmed && item.mode === "audit" && item.official && item.data_origin === "MEASURED" && item.policy_status === "CONFIRMED"
+    const pinnedCandidate = item.mode === "update" && pinnedReport && item.report_ref?.id === pinnedReport.id
+      && item.report_ref.revision === pinnedReport.revision && item.report_ref.sha256 === pinnedReport.sha256;
+    return confirmed && (item.mode === "audit" || pinnedCandidate) && item.official && item.data_origin === "MEASURED" && item.policy_status === "CONFIRMED"
       && ref?.policy_id === policyId && ref.policy_version === policy.data?.document.policy_version
       && ref.sha256 === policy.data?.meta.sha256 && item.report_ref?.kind === "RPT";
   }).map((item) => item.report_ref);

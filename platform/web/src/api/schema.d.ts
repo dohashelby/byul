@@ -1208,6 +1208,15 @@ export interface components {
             /** Error */
             error: boolean;
         };
+        /** DeploymentCandidate */
+        DeploymentCandidate: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Sha256 */
+            sha256: string;
+        };
         /** DiffEntry */
         DiffEntry: {
             /** Path */
@@ -3370,6 +3379,8 @@ export interface components {
              */
             mode: "validate" | "update";
             policy: components["schemas"]["DocumentSelection"];
+            /** Policy Binding */
+            policy_binding?: ("baseline" | "candidate") | null;
             environment?: components["schemas"]["DocumentSelection"] | null;
             baseline?: components["schemas"]["DocumentSelection"] | null;
             candidate?: components["schemas"]["DocumentSelection"] | null;
@@ -3389,6 +3400,7 @@ export interface components {
         };
         /** VerificationDetail */
         VerificationDetail: {
+            deployment_candidate?: components["schemas"]["DeploymentCandidate"] | null;
             item: components["schemas"]["VerificationResult"];
             /** @description 계약(verification-result 0.2)에서 만든 보고서 화면 자료. */
             report: components["schemas"]["ReportView"];

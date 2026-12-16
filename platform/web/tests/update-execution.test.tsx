@@ -113,6 +113,20 @@ describe("Update 등록 판본 검증 실행", () => {
       baseline: REQUEST.environment, candidate: { id: "environment-one", revision: 2 } });
   });
 
+  it("후보 정책은 승인된 후보 판본에 연결하고 다른 기준 판본과 함께 전달한다", async () => {
+    const calls = api();
+    renderAt("/update/execute", "/update/execute", <UpdateExecutionPage />);
+    await readyForm();
+    fireEvent.click(screen.getByRole("button", { name: /두 판본 비교/ }));
+    fireEvent.change(screen.getByLabelText("정책 연결 대상"), { target: { value: "candidate" } });
+    fireEvent.change(screen.getByLabelText("기준 환경"), { target: { value: "environment-one" } });
+    fireEvent.click(await readyForm());
+    await waitFor(() => expect(calls.find(c => c.method === "POST")?.body).toEqual({
+      mode: "update", policy_binding: "candidate", policy: REQUEST.policy,
+      baseline: { id: "environment-one", revision: 2 }, candidate: REQUEST.environment,
+    }));
+  });
+
   it("관제에서 새로 실행한 비교만 정확한 판본과 해시의 보고서로 이어진다", async () => {
     api();
     function Result() {

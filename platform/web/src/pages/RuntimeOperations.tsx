@@ -57,8 +57,10 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
   async function refreshServers() {
     try {
       const latest = await operationApi<Operations>(token);
-      setAgents(latest.agents); setServer(""); setExpected(""); setMessage("");
-    } catch { setMessage("운영 서버 목록을 확인할 수 없습니다."); }
+      setAgents(latest.agents); setServer(""); setExpected(""); setMessage(latest.agents.length ? "" : "상태를 보고한 운영 서버가 없습니다.");
+    } catch {
+      setAgents([]); setServer(""); setExpected(""); setMessage("운영 서버 목록을 확인할 수 없습니다.");
+    }
   }
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
@@ -87,7 +89,7 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
       <button type="button" className="btn" disabled={pending || !token} onClick={refreshServers}>운영 서버 조회</button>
       <label>대상 서버 <select className="select" disabled={pending} value={server} onChange={e => {
         const target = agents.find(a => a.server === e.target.value);
-        setServer(e.target.value); setExpected(target?.current?.bundle_id ?? "");
+        setServer(e.target.value); setExpected(target?.current?.bundle_id ?? ""); setOperation(""); setMessage("");
       }}>
         <option value="">서버 선택</option>
         {agents.map(a => <option key={a.server} disabled={!agentFresh(a) || !a.current} value={a.server}>
@@ -105,7 +107,7 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
       </div>
     </div>}
     <div className="row wrap">
-      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || !!operation || !profileKnown || (requireApprovalId && !approvedId.trim()) || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
+      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || (!!report && !!operation) || !profileKnown || (requireApprovalId && !approvedId.trim()) || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
       <Link className="btn" to={operation ? "/runtime/operations?operation=" + encodeURIComponent(operation) : "/runtime/operations"}>운영 요청 목록</Link>
     </div>
     {message && <p role="status">{message}</p>}

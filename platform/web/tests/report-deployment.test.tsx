@@ -19,10 +19,10 @@ function identity(role: "approver" | "runtime_operator" | "viewer") {
     must_change: false, password_change_required: false } });
 }
 afterEach(() => vi.unstubAllGlobals());
-function show(role: "approver" | "runtime_operator" | "viewer") {
+function show(role: "approver" | "runtime_operator" | "viewer", input = report, candidate?: typeof env) {
   identity(role);
   const routes: Record<string, unknown> = {
-    "/api/update/results": { deployment_required_checks: ["REQ-01"], items: [report] },
+    "/api/update/results": { deployment_required_checks: ["REQ-01"], items: [input] },
     "/api/policies/policy-a/revisions": { items: [latest] },
     "/api/policies/policy-a/revisions/4": { meta: latest, document: { ...policy, approval: { approved_by: "approver" }, environment_ref: env } },
     "/api/environments": { items: [{ doc_id: env.id }] },
@@ -44,7 +44,7 @@ function show(role: "approver" | "runtime_operator" | "viewer") {
     }
     return Response.json(routes[url] ?? {});
   }));
-  renderAt("/update/results?apply=approved", "/update/results", <ReportDeployment report={report} />);
+  renderAt("/update/results?apply=approved", "/update/results", <ReportDeployment report={input} candidate={candidate} />);
   return sent;
 }
 
@@ -95,5 +95,24 @@ it("hides approval controls from viewers and rejects weak or failed checks", () 
   failed.checks[0].sides.single.security_reason_tags = ["INSUFFICIENT_EVIDENCE"];
   expect(deploymentBlock(failed, ["REQ-01"])).toContain("REQ-01");
   expect(deploymentBlock(report, ["REQ-02"])).toContain("REQ-02");
-  expect(deploymentBlock({ ...report, mode: "update" }, ["REQ-01"])).toContain("단일 환경");
+  expect(deploymentBlock({ ...report, mode: "update" }, ["REQ-01"])).toContain("REQ-01");
+});
+
+function comparison() {
+  const update = structuredClone(report);
+  update.mode = "update";
+  update.checks[0].sides = { candidate: update.checks[0].sides.single };
+  return update;
+}
+it("requires the server-checked candidate and matching policy environment hash", async () => {
+  expect(deploymentBlock(comparison(), ["REQ-01"])).toContain("후보 정책");
+  show("approver", comparison(), { ...env, sha256: "d".repeat(64) });
+  expect(await screen.findByText(/서버가 확인한 후보와/)).toBeTruthy();
+  expect(screen.queryByText("배포 승인 및 묶음 발급")).toBeNull();
+});
+it("permits the pinned candidate comparison only after the server evidence check", async () => {
+  show("approver", comparison(), env);
+  const button = await screen.findByText("배포 승인 및 묶음 발급");
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByLabelText("배포 승인 보고서") as HTMLSelectElement).value).toContain("report-1");
 });

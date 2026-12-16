@@ -3544,6 +3544,29 @@
         ],
         "title": "CurrentRetention"
       },
+      "DeploymentCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "sha256"
+        ],
+        "title": "DeploymentCandidate"
+      },
       "DiffEntry": {
         "properties": {
           "path": {
@@ -10926,6 +10949,21 @@
           "policy": {
             "$ref": "#/components/schemas/DocumentSelection"
           },
+          "policy_binding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "candidate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Binding"
+          },
           "environment": {
             "anyOf": [
               {
@@ -11006,6 +11044,16 @@
       },
       "VerificationDetail": {
         "properties": {
+          "deployment_candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "item": {
             "$ref": "#/components/schemas/VerificationResult"
           },

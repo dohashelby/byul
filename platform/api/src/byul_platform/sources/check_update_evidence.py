@@ -15,6 +15,7 @@ from ..bundle_inputs import bundle_server_values
 from .checklist_data import CHECKS
 from .checklist_scope import stamp
 from .report_evidence import _object
+from .registered_update_inputs import comparison_environment
 from .report_rules import archived_manifest, archived_check
 from .update import report_content_sha256, rpt_to_verification_result
 
@@ -93,7 +94,16 @@ def source_inputs(state, entry, env_ref, pol_ref, cache):
     need({"kind": guard_env.get("kind"), "id": guard_env.get("id"), "revision": guard_env.get("revision"),
           "sha256": report_content_sha256(guard_env)} == env_ref, "SOURCE_ENVIRONMENT_MISMATCH")
     docs = {}
-    for name in (role, "policy"):
+    roles = [role, "policy"]
+    if role == "candidate":
+        baseline = read_json(folder / "baseline.json", cache=cache)
+        baseline_ref = {k: baseline[k] for k in ("kind", "id", "revision")}
+        baseline_ref["sha256"] = report_content_sha256(baseline)
+        need(provenance.get("baseline_environment_ref") == baseline_ref
+             and entry.candidate["environment_refs"] == [baseline_ref, env_ref]
+             and baseline_ref != env_ref, "BASELINE_ENVIRONMENT_MISMATCH")
+        roles.append("baseline")
+    for name in roles:
         ref = provenance["source_refs"][name]
         document = read_json(folder / ("source-" + name + ".json"), cache=cache)
         store = state.policies if name == "policy" else state.environments
@@ -102,6 +112,9 @@ def source_inputs(state, entry, env_ref, pol_ref, cache):
              and registered.document == document, "REGISTERED_INPUT_CHANGED")
         need(not state.contracts.errors("policy" if name == "policy" else "environment", document), "REGISTERED_INPUT_INVALID")
         docs[name] = document
+    if role == "candidate":
+        rebuilt = comparison_environment(docs["baseline"], baseline["id"])
+        need(rebuilt.to_dict() == baseline, "BASELINE_SOURCE_MISMATCH")
     mapping = provenance["import"]
     need(mapping["guard_policy_ref"] == pol_ref, "SOURCE_POLICY_MISMATCH")
     original = docs["policy"]
@@ -172,7 +185,10 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
         plan = obj(vr["plan_ref"], "PLAN")
         inputs = plan["inputs"]
         refs = inputs["environments"]
-        need(len(refs) == (2 if side == "candidate" else 1) and refs[-1] in vr["environment_refs"], "PLAN_ENVIRONMENT_MISMATCH")
+        need(plan["mode"] == vr["mode"] and len(refs) == (2 if side == "candidate" else 1)
+             and refs == vr["environment_refs"], "PLAN_ENVIRONMENT_MISMATCH")
+        if side == "candidate":
+            obj(refs[0], "ENV")
         env_ref = refs[-1]
         env, policy = obj(env_ref, "ENV"), obj(inputs["policy"], "POL")
         need(inputs["policy"] == vr["policy_ref"], "PLAN_POLICY_MISMATCH")
@@ -203,7 +219,7 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
     need(sum(a.get("bytes", MAX_ARTIFACT + 1) for a in artifacts if isinstance(a, dict)) <= MAX_ARTIFACT, "ARTIFACT_TOTAL_SIZE_UNSUPPORTED")
     raw_artifacts = []
     for artifact in artifacts:
-        key = ("artifact", str(db), artifact.get("sha256"))
+        key = ("artifact", str(db), canonical_sha256(artifact))
         if key not in cache:
             cache[key] = artifact_bytes(db.parent, artifact)
         raw_artifacts.append(cache[key])
@@ -318,6 +334,8 @@ def check_registered_documents(env, policy, source_env, source_policy, policy_re
          and stamp(policy.get("confirmed_at")) == stamp(source_policy["approval"]["approved_at"]),
          "SOURCE_POLICY_MISMATCH")
     source_target = source_env["target"]
+    need(all(env.get("engine", {}).get(k) == v for k, v in source_target["engine"].items()),
+         "SOURCE_ENGINE_MISMATCH")
     need(all(env.get("model", {}).get(k) == source_target["model"].get(k)
              for k in ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")), "SOURCE_MODEL_MISMATCH")
     # Guard FactValue serializes omitted optional properties as null.

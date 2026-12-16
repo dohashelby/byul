@@ -3,8 +3,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
 
+from ..update_execution_models import UpdateRunRequest
 from .check_update_evidence import CHECKS, current, exact_report, identity, need, read_json, resolve
 from .checklist_scope import stamp
+from .registered_update_inputs import RegisteredUpdateInputs
 
 
 def check_verdicts(report, required):
@@ -56,6 +58,7 @@ def check_deployment(state, policy, report_ref, required):
     need(run["id"] == run_id and run["status"] == "completed" and run["exit_code"] == 0
          and run["report_refs"].count(report_ref) == 1, "GUARD_RUN_NOT_COMPLETE")
     check_run_inputs(run, report, policy)
+    check_run_registration(state, root.parent / run_id, run, report)
     snapshot = current(state)
     checks = {check["update"]["id"]: check for check in CHECKS}
     cache = {}
@@ -70,17 +73,33 @@ def check_deployment(state, policy, report_ref, required):
     return expected, identity(snapshot)
 
 
+def check_run_registration(state, directory, run, report):
+    request = UpdateRunRequest.model_validate(run["request"])
+    registry = RegisteredUpdateInputs(state.settings, state.contracts, state.environments, state.policies)
+    registry.check(request, run["source_refs"])
+    provenance = read_json(directory / "inputs" / "provenance.json")
+    need(provenance["source_refs"] == run["source_refs"], "GUARD_RUN_INPUT_MISMATCH")
+    need(run.get("executed_by") and (run.get("preparation") or {}).get("ready") is True
+         and run["preparation"].get("execution_ready") is not False, "GUARD_RUN_NOT_COMPLETE")
+    need([r for r in report["inputs_manifest"] if r["kind"] == "PACK"] == [run["pack"]],
+         "GUARD_RUN_PACK_MISMATCH")
+
+
 def check_run_inputs(run, report, policy):
     refs = run["source_refs"]
     role = "environment"
+    request = run.get("request") or {}
     if report["mode"] == "update":
         role = "candidate"
-        request = run.get("request") or {}
         need(request.get("mode") == "update" and request.get("policy_binding") == "candidate",
              "CANDIDATE_POLICY_BINDING_REQUIRED")
         need(refs.get("baseline") and refs.get("candidate") != refs["baseline"]
              and all(request.get(side) == {k: refs[side][k] for k in ("id", "revision")}
                      for side in ("baseline", "candidate")), "GUARD_RUN_INPUT_MISMATCH")
+    else:
+        need(report["mode"] == "audit" and request.get("mode") == "validate", "GUARD_RUN_MODE_MISMATCH")
+    need(all(request.get(name) == {k: refs[name][k] for k in ("id", "revision")} for name in ("policy", role)),
+         "GUARD_RUN_INPUT_MISMATCH")
     need(refs["policy"] == {"id": policy.doc_id, "revision": policy.revision, "sha256": policy.sha256}
          and refs[role] == policy.document["environment_ref"], "GUARD_RUN_INPUT_MISMATCH")
 

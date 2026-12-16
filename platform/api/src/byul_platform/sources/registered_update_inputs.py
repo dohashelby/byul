@@ -16,6 +16,21 @@ class RegisteredInputError(ValueError):
     pass
 
 
+def comparison_environment(source: dict, env_id: str):
+    """Derive the comparison side exactly, including fields not projected into Guard."""
+    from guard.models import Environment
+
+    target = source["target"]
+    return Environment(
+        id=env_id, created_at=source["created_at"], data_origin=source["data_origin"],
+        source_document_sha256=canonical_sha256(source),
+        engine=target["engine"], runtime=target["runtime"],
+        model={key: target["model"].get(key) for key in
+               ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")},
+        facts=source["facts"],
+    ).seal()
+
+
 class RegisteredUpdateInputs:
     def __init__(self, settings: Settings, contracts: Contracts, environments: DocumentStore, policies: DocumentStore):
         self.settings, self.contracts = settings, contracts
@@ -82,7 +97,7 @@ class RegisteredUpdateInputs:
         return module
 
     def write(self, request: UpdateRunRequest, folder: Path) -> tuple[LegacyUpdateRunRequest, dict, dict]:
-        from guard.models import Environment, load_pack, new_id
+        from guard.models import load_pack, new_id
 
         documents = self.documents(request)
         policy = documents["policy"].document
@@ -116,11 +131,7 @@ class RegisteredUpdateInputs:
             if runtime is None or any(key not in runtime for key in ("nodes", "tp_groups")):
                 raise RegisteredInputError("비교 환경의 노드·병렬 구성 입력이 필요합니다")
             try:
-                comparison = Environment(id=new_id("ENV"), created_at=source["created_at"], data_origin=source["data_origin"],
-                    engine={key: target["engine"][key] for key in (*boundary._GUARD_ENGINE_KEYS, "runtime_kind", "frontend") if key in target["engine"]},
-                    runtime={key: runtime[key] for key in (*boundary._GUARD_RUNTIME_KEYS, "tp_size", "pp_size", "dp_size") if key in runtime},
-                    model={key: target["model"].get(key) for key in ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")},
-                    facts=source["facts"]).seal()
+                comparison = comparison_environment(source, new_id("ENV"))
             except ValueError:
                 raise RegisteredInputError("비교 환경을 검증 입력으로 변환할 수 없습니다. 모델·병렬 구성 입력을 확인하세요") from None
             payloads[f"{other}.json"] = comparison.to_dict()

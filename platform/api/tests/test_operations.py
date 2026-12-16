@@ -622,7 +622,10 @@ def test_platform_agent_apply_temporary_gateway_verified(ops, tmp_path, monkeypa
     if http_gateway:
         gateway_status = bundle_tools._status
         monkeypatch.setattr(bundle_tools, "_status", lambda url, token: gateway_status(status_url, token))
-    monkeypatch.setattr(bundle_tools, "_port_forward", lambda *args: nullcontext(status_url))
+    def local_gateway(context, namespace, kubeconfig, remote_port, *, resource=None):
+        assert resource in (None, bundle_tools.gateway_resource())
+        return nullcontext(status_url)
+    monkeypatch.setattr(bundle_tools, "_port_forward", local_gateway)
     monkeypatch.setattr(bundle_tools.os, "chown", lambda *args: None)
     def rollout(command):
         if "restart" in command:

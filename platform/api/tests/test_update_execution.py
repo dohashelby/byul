@@ -497,7 +497,9 @@ def test_registered_conversion_preserves_sources_refs_and_common_policy(executio
     comparison_policy["environment_ref"] = {"id": source["environment_id"], "revision": source["revision"], "sha256": canonical_sha256(source)}
     boundary = state.update_execution.registered_inputs._boundary()
     expected, _, _ = boundary.convert_documents(source, comparison_policy, pack, state.contracts, as_of=datetime.now(UTC), version=2)
-    expected = expected.model_copy(update={"id": candidate.id}).seal()
+    # The side without a policy carries the complete registered revision seal in ENV.
+    assert candidate.source_document_sha256 == run["source_refs"]["candidate"]["sha256"]
+    expected = expected.model_copy(update={"id": candidate.id, "source_document_sha256": canonical_sha256(source)}).seal()
     assert candidate.to_dict() == expected.to_dict()
     assert not (folder / "candidate-policy.json").exists()
     assert json.loads((folder / "provenance.json").read_bytes())["policy_binding"] == "baseline"

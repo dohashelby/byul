@@ -8,10 +8,11 @@ from byul_platform.config import REPO_ROOT
 from byul_platform.sources.check_update_evidence import (
     CHECKS, Unbound, check_registered_documents, check_window, resolve, source_inputs,
 )
-from byul_platform.sources.deployment_report import check_verdicts
+from byul_platform.sources.deployment_report import check_run_inputs, check_run_registration, check_verdicts
 from byul_platform.sources.registered_update_inputs import RegisteredUpdateInputs
 from byul_platform.sources.update import ReportDirUpdateSource
 from byul_platform.update_execution_models import UpdateRunRequest
+from guard.application import execute_update
 from guard.collectors.file import load_environment, load_policy
 from guard.core.judge import judge_plan
 from guard.core.report import build_report
@@ -53,7 +54,8 @@ def confirm(client, pack):
 
 
 @pytest.mark.parametrize("scenario,verdict", [("pass", "PASS"), ("direct_200", "FAIL")])
-def test_confirmed_source_reaches_real_guard_and_exact_archive(tmp_path, scenario, verdict):
+@pytest.mark.parametrize("mode", ["audit", "update"])
+def test_confirmed_source_reaches_real_guard_and_exact_archive(tmp_path, scenario, verdict, mode):
     with make(tmp_path, deployment_required_checks=("REQ-01",)) as client:
         state = client.app.state.byul
         pack_path = REPO_ROOT / "update/packs/PACK-BASELINE"
@@ -62,31 +64,53 @@ def test_confirmed_source_reaches_real_guard_and_exact_archive(tmp_path, scenari
         registered = RegisteredUpdateInputs(state.settings, state.contracts, state.environments, state.policies)
         request = UpdateRunRequest(policy=dict(id=approved.doc_id, revision=2),
                                    environment=dict(id="bundle-test-env", revision=1))
+        if mode == "update":
+            baseline = state.environments.get("bundle-test-env", 1).document
+            baseline["environment_id"] = "older-environment"
+            baseline["target"]["engine"]["version"] = "0.30.0"
+            saved = client.post("/api/environments", headers=headers, json=baseline)
+            assert saved.status_code == 201, saved.text
+            request = UpdateRunRequest(policy=request.policy, mode="update", policy_binding="candidate",
+                                       baseline=dict(id="older-environment", revision=1), candidate=request.environment)
         run_id = "RUN-" + uuid4().hex
         root = state.update.generated.dir.parent
         inputs = root / run_id / "inputs"
-        registered.write(request, inputs)
-        env = load_environment(inputs / "environment.json")
+        _, refs, _ = registered.write(request, inputs)
+        paths = ["environment.json"] if mode == "audit" else ["baseline.json", "candidate.json"]
+        envs = [load_environment(inputs / name) for name in paths]
+        env = envs[-1]
         pol = load_policy(inputs / "policy.json", pack)
         assert pol.source_document_sha256 == approved.sha256
         store = Store(root / "objects")
-        put_pack(store, pack_path)
-        store.put(env)
-        store.put(pol)
-        plan = select(pack, [env], pol)
-        store.put(plan)
-        # The executor is synthetic. The real judge and report must retain EXAMPLE.
-        run_plan(store, pack, plan, RunConfig(executors={"direct_route": "fake"}, adapter="fake",
-                                             raw={"fake": {"scenario": scenario}}))
-        judged_at = datetime.now(UTC)
-        judge_plan(store, pack, plan, as_of=judged_at)
-        report = build_report(store, pack, plan, as_of=judged_at)
-        store.put(report)
         dest = state.update.generated.dir / run_id
-        dest.mkdir(parents=True)
+        # Exercise the paired coordinator itself. Only the route executor is synthetic.
+        judged_at = datetime.now(UTC)
+        if mode == "update":
+            cfg = {"executors": {"direct_route": "fake"}, "adapter": {"name": "fake"},
+                   "fake": {"scenario": scenario}, "update": {"mode": "external"}}
+            report, _ = execute_update(store, pack, envs, pol, cfg, dest, judged_at)
+            plan = store.resolve(next(ref for ref in report.refs if ref.kind == "PLAN"))
+            assert (dest / "attempt.txt").read_text().strip() == report.execution_attempt_id
+        else:
+            put_pack(store, pack_path)
+            store.put(env)
+            store.put(pol)
+            plan = select(pack, envs, pol)
+            store.put(plan)
+            run_plan(store, pack, plan, RunConfig(executors={"direct_route": "fake"}, adapter="fake",
+                                                 raw={"fake": {"scenario": scenario}}))
+            judge_plan(store, pack, plan, as_of=judged_at)
+            report = build_report(store, pack, plan, as_of=judged_at)
+            store.put(report)
+            dest.mkdir(parents=True)
         (dest / "report.json").write_text(json.dumps(report.to_dict()))
         entry, = ReportDirUpdateSource(dest, store.db_path).reports()
         vr = entry.candidate
+        record = {"request": request.model_dump(mode="json"), "source_refs": refs}
+        check_run_inputs(record, vr, approved)
+        record["request"]["policy"]["revision"] += 1
+        with pytest.raises(Unbound, match="GUARD_RUN_INPUT_MISMATCH"):
+            check_run_inputs(record, vr, approved)
         reference = vr["report_ref"]
         detail = client.get(f"/api/update/results/{reference['id']}", params={
             "revision": reference["revision"], "sha256": reference["sha256"]})
@@ -129,6 +153,35 @@ def test_confirmed_source_reaches_real_guard_and_exact_archive(tmp_path, scenari
                 check_verdicts(rpt_to_verification_result(unmatched.to_dict()), ["REQ-01"])
         with pytest.raises(Unbound, match="REPORT_NOT_OFFICIAL_MEASUREMENT"):
             resolve(state, entry, check, {})
+        if mode == "update":
+            for file, code in (("baseline.json", "BASELINE_ENVIRONMENT_MISMATCH"),
+                               ("source-baseline.json", "REGISTERED_INPUT_CHANGED")):
+                path = inputs / file
+                raw = path.read_bytes()
+                path.write_text(json.dumps(dict(json.loads(raw), data_origin="DECLARED")))
+                with pytest.raises(Unbound, match=code):
+                    source_inputs(state, entry, env.ref().model_dump(mode="json"), pol.ref().model_dump(mode="json"), {})
+                path.write_bytes(raw)
+            # A second registered environment with the same Guard-visible values
+            # but different placement must not substitute for the baseline.
+            other = state.environments.get("older-environment", 1).document
+            other["environment_id"] = "alternate-environment"
+            other["deployment"]["namespace"] = "other-placement"
+            saved = client.post("/api/environments", headers=headers, json=other)
+            assert saved.status_code == 201, saved.text
+            alternate = state.environments.get("alternate-environment", 1)
+            provenance_path = inputs / "provenance.json"
+            before = json.loads(provenance_path.read_bytes())
+            altered = dict(before, source_refs=dict(before["source_refs"], baseline=dict(
+                id=alternate.doc_id, revision=alternate.revision, sha256=alternate.sha256)))
+            source_path = inputs / "source-baseline.json"
+            previous = source_path.read_bytes()
+            source_path.write_text(json.dumps(alternate.document))
+            provenance_path.write_text(json.dumps(altered))
+            with pytest.raises(Unbound, match="BASELINE_SOURCE_MISMATCH"):
+                source_inputs(state, entry, env.ref().model_dump(mode="json"), pol.ref().model_dump(mode="json"), {})
+            provenance_path.write_text(json.dumps(before))
+            source_path.write_bytes(previous)
         (inputs / "source-policy.json").write_text("{}")
         with pytest.raises(Unbound, match="REGISTERED_INPUT_CHANGED"):
             source_inputs(state, entry, env.ref().model_dump(mode="json"), pol.ref().model_dump(mode="json"), {})
@@ -152,7 +205,6 @@ def test_candidate_policy_preparation_and_missing_evidence_block_real_cli(tmp_pa
     import sys
     from pathlib import Path
     from test_update_execution import settled
-    from byul_platform.sources.deployment_report import check_run_inputs
 
     monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT / "update/src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
     config = tmp_path / "guard.toml"
@@ -187,6 +239,10 @@ def test_candidate_policy_preparation_and_missing_evidence_block_real_cli(tmp_pa
         assert load_environment(folder / "baseline.json").ref().model_dump(mode="json") == provenance["baseline_environment_ref"]
         assert load_policy(folder / "policy.json", load_pack(folder / "pack")).source_document_sha256 == policy.sha256
         check_run_inputs(run, {"mode": "update"}, policy)
+        with pytest.raises(Unbound, match="GUARD_RUN_MODE_MISMATCH"):
+            check_run_inputs(run, {"mode": "audit"}, policy)
+        with pytest.raises(Unbound, match="GUARD_RUN_NOT_COMPLETE"):
+            check_run_registration(state, folder.parent, run, {"inputs_manifest": [run["pack"]]})
         run["request"]["policy_binding"] = "baseline"
         with pytest.raises(Unbound, match="CANDIDATE_POLICY_BINDING_REQUIRED"):
             check_run_inputs(run, {"mode": "update"}, policy)

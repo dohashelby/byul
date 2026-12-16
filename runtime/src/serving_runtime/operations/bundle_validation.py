@@ -20,6 +20,13 @@ from .safety import evaluate, is_mode_switch_target, recent
 
 from .operation_errors import ID, REQUIRED_ROLES, Rejected, reject
 
+try:
+    from .lab_profile import ALLOW_SELF_APPROVAL
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}.lab_profile":
+        raise
+    ALLOW_SELF_APPROVAL = False
+
 
 class BundleValidation:
     def current(self):
@@ -283,6 +290,7 @@ class BundleValidation:
                 (a.get("role") == "approver" and a.get("token_id") != op.get("requested_by"))
                 or (
                     kind != "enforcement.apply"
+                    and ALLOW_SELF_APPROVAL
                     and self.config.lab_self_approval
                     and op.get("lab_self_approval") is True
                     and a.get("self_approval") is True

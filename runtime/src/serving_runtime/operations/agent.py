@@ -30,7 +30,7 @@ from serving_runtime.observation.tetragon_state import read_tetragon_state as re
 from .safety import evaluate as evaluate, is_mode_switch_target as is_mode_switch_target, recent as recent
 
 from .operation_errors import ID, REQUIRED_ROLES as REQUIRED_ROLES, Rejected, RestoreReported, reject, now
-from .bundle_validation import BundleValidation
+from .bundle_validation import ALLOW_SELF_APPROVAL, BundleValidation
 
 
 class PlatformClient:
@@ -113,6 +113,8 @@ def locked(path):
 
 class Agent(BundleValidation):
     def __init__(self, client, config: Config):
+        if config.lab_self_approval and not ALLOW_SELF_APPROVAL:
+            raise ValueError("LAB self-approval is unavailable in customer builds")
         self.client, self.config = client, config
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config.sensor_namespace):
             raise ValueError("invalid sensor namespace")
@@ -591,7 +593,10 @@ def add_arguments(parser):
     group.add_argument("--dry-run", action="store_true", help="기본값: 실행 없이 검증 결과 보고")
     group.add_argument("--execute", action="store_true", help="검증 후 실제 서버 변경")
     parser.add_argument("--sudo-bundle-apply", action="store_true")
-    parser.add_argument("--lab-self-approval", action="store_true")
+    if ALLOW_SELF_APPROVAL:
+        parser.add_argument("--lab-self-approval", action="store_true")
+    else:
+        parser.set_defaults(lab_self_approval=False)
     add_once_mode(parser)
 
 

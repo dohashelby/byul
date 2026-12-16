@@ -103,7 +103,7 @@ def _check_product_imports(output):
 
 def stage(source: Path, output: Path):
     shutil.copytree(source, output, ignore=shutil.ignore_patterns(
-        "__pycache__", "*.pyc", "lab_adapter.py", "devtools",
+        "__pycache__", "*.pyc", "lab_adapter.py", "lab_profile.py", "devtools",
     ))
     _remove_fixture_hook(output / "audit_plugin/plugin.py")
     _remove_gateway_devtools(output / "gateway/app.py")

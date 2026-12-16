@@ -6,6 +6,13 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:
+    from .lab_profile import ALLOW_SELF_APPROVAL
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}.lab_profile":
+        raise
+    ALLOW_SELF_APPROVAL = False
+
 # platform/api/src/byul_platform/config.py → byul/
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CONTRACTS_DIR = REPO_ROOT / "contracts"
@@ -81,6 +88,10 @@ class Settings:
     def examples_dir(self) -> Path:
         """예시 모드가 읽는 폴더. BYUL_EXAMPLES_DIR로 데모 자료(byul_platform.demo) 폴더를 줄 수 있다."""
         return self.examples_override or self.contracts_dir / "examples"
+
+    def __post_init__(self):
+        if self.operation_lab_self_approval and not ALLOW_SELF_APPROVAL:
+            raise ValueError("LAB self-approval is unavailable in customer builds")
 
     @classmethod
     def from_env(cls) -> Settings:

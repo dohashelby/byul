@@ -100,6 +100,8 @@ def test_source_inventory_needs_no_previous_release_or_lab_template(tmp_path):
     api = Path("platform/api/src/byul_platform")
     assert (tmp_path / api / "sources/deployment_report.py").is_file()
     assert not (tmp_path / api / "demo.py").exists()
+    assert not (tmp_path / api / "lab_profile.py").exists()
+    assert not (tmp_path / "runtime/src/serving_runtime/operations/lab_profile.py").exists()
     assert not (tmp_path / api / "demo_checks.json").exists()
     assert (tmp_path / "runtime/tools/feed_outputs.py").is_file()
     assert (tmp_path / "customer-bundle-template/server-values.example.json").is_file()
@@ -108,7 +110,7 @@ def test_source_inventory_needs_no_previous_release_or_lab_template(tmp_path):
     assert not (tmp_path / "runtime/tests").exists()
     assert not (tmp_path / "runtime/deploy/gpu-lab-split").exists()
     for name in (REPO / api).rglob("*.py"):
-        if name.name != "demo.py":
+        if name.name not in {"demo.py", "lab_profile.py"}:
             assert (tmp_path / name.relative_to(REPO)).read_bytes() == name.read_bytes()
 
 
@@ -160,3 +162,55 @@ def test_fresh_assembly_with_local_wheel_and_synthetic_image_archive(tmp_path):
         archive.writestr("serving_runtime/stale.py", b"")
     with pytest.raises(ValueError, match="differs from staged"):
         package.verify_wheel_sources(wheel, clean)
+
+
+def test_customer_approval_boundary_is_independent_of_local_lab_settings(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    spec = importlib.util.spec_from_file_location("customer_isolation", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.stage_inputs(REPO, tmp_path)
+    program = """
+from argparse import ArgumentParser
+from datetime import datetime, timedelta, timezone
+from byul_platform.config import Settings
+from serving_runtime.operations.agent import Agent, Config, Rejected, add_arguments, now
+
+parser = ArgumentParser()
+add_arguments(parser)
+assert "--lab-self-approval" not in parser.format_help()
+assert Settings().operation_lab_self_approval is False
+try:
+    Settings(operation_lab_self_approval=True)
+except ValueError:
+    pass
+else:
+    raise AssertionError("customer API accepted LAB self-approval")
+try:
+    Agent(None, Config("customer", "/unused", "approved", "serving", lab_self_approval=True))
+except ValueError:
+    pass
+else:
+    raise AssertionError("customer agent accepted LAB settings")
+agent = Agent(None, Config("customer", "/unused", "approved", "serving"))
+operation = dict(server="customer", kind="bundle.apply", state="claimed", payload={},
+                 requested_role="runtime_operator", requested_by="requester",
+                 expected={"bundle_id": "current"}, approval_required=True,
+                 created_at=now(), lease_until=(datetime.now(timezone.utc) + timedelta(minutes=3)).isoformat(),
+                 lab_self_approval=True,
+                 approvals=[dict(token_id="requester", role="runtime_operator", self_approval=True)])
+try:
+    agent.validate(operation, operation["expected"], None)
+except Rejected as exc:
+    assert str(exc) == "APPROVAL_REQUIRED"
+else:
+    raise AssertionError("customer agent accepted same-account approval")
+operation["approvals"] = [dict(token_id="independent", role="approver")]
+assert agent.validate(operation, operation["expected"], None) == operation["expected"]
+"""
+    subprocess.run([sys.executable, "-B", "-c", program], cwd=tmp_path, check=True,
+                   env={**os.environ, "BYUL_OPERATION_LAB_SELF_APPROVAL": "1",
+                        "PYTHONPATH": os.pathsep.join(str(tmp_path / p) for p in ("runtime/src", "platform/api/src"))})

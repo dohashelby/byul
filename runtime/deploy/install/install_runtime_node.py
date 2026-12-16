@@ -49,7 +49,7 @@ GPU_UNIT = "serving-runtime-gpu-status.service"
 # hosts the Gateway, its records and the API-based collectors; "engine" is the GPU
 # node and keeps only the GPU status collector. "all" is the single-node install.
 ROLES = ("all", "control", "engine")
-COPY = ("src", "tools", "labtools", "deploy", "pyproject.toml", "README.md")
+COPY = ("src", "tools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
     "SENSOR_NAMESPACE": "kube-system",
@@ -545,6 +545,8 @@ def preflight(config, args):
         secure_target(target.parent if target == STATE else target)
     for target in (OBSERVATION,) if engine else (STATE, OBSERVATION, DATA):
         plain_path(target)
+    marker = DEST / "src/serving_runtime/operations/lab_profile.py"
+    require(not marker.exists() and not marker.is_symlink(), "설치 대상에 LAB 전용 승인 모듈이 있습니다.")
     for name in COPY:
         source = SOURCE / name
         paths = [source, *source.rglob("*")] if source.is_dir() else [source]
@@ -618,12 +620,16 @@ def install_accounts(config):
     return account
 
 
+def installable_source(path):
+    return "__pycache__" not in path.parts and path.suffix != ".pyc" and path.name != "lab_profile.py"
+
+
 def install_code():
     directory(DEST)
     for name in COPY:
         source = SOURCE / name
         for path in [source, *sorted(source.rglob("*"))] if source.is_dir() else [source]:
-            if "__pycache__" in path.parts or path.suffix == ".pyc":
+            if not installable_source(path):
                 continue
             target = DEST / path.relative_to(SOURCE)
             if path.is_dir():
@@ -661,7 +667,8 @@ def install_code():
             "-B",
             "-c",
             "import serving_runtime, tools.tetragon_status, tools.tetragon_monitor_window, tools.gpu_status; "
-            "import sys; assert sys.version_info >= (3,12)",
+            "from serving_runtime.operations.agent import ALLOW_SELF_APPROVAL; "
+            "import sys; sys.exit(1 if ALLOW_SELF_APPROVAL or sys.version_info < (3,12) else 0)",
         ]
     )
 

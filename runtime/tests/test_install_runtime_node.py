@@ -110,12 +110,15 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         with patch.object(installer, "DEST", destination):
             installer.install_code()
         python = destination / ".venv/bin/python"
+        self.assertFalse((destination / "labtools").exists())
+        self.assertFalse((destination / "src/serving_runtime/operations/lab_profile.py").exists())
         command = [str(python), "-I", "-B", "-m", "serving_runtime", "agent", "--help"]
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=30, env={"PATH": installer.PATH, "LANG": "C.UTF-8"}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--platform-url", result.stdout)
+        self.assertNotIn("--lab-self-approval", result.stdout)
         metadata = list(destination.glob(".venv/lib/python*/site-packages/serving_runtime-*.dist-info/METADATA"))
         self.assertEqual(len(metadata), 1)
         self.assertIn("Name: serving-runtime\n", metadata[0].read_text())
@@ -170,6 +173,11 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                 with patch.dict(installer.os.environ, {"SUDO_UID": str(operator + 1)}):
                     with self.assertRaises(installer.InstallError):
                         installer.load_config(self.config)
+
+    def test_host_installer_keeps_acceptance_tools_out_of_the_product(self):
+        self.assertNotIn("labtools", installer.COPY)
+        self.assertFalse(installer.installable_source(ROOT / "src/serving_runtime/operations/lab_profile.py"))
+        self.assertTrue(installer.installable_source(ROOT / "src/serving_runtime/operations/agent.py"))
 
     def test_gateway_uid_controls_monitor_and_owned_paths_independently_of_group(self):
         self.write_config(self.text + "GATEWAY_UID=24000\nGATEWAY_DATA_GID=24001\n")

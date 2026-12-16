@@ -50,6 +50,8 @@ _PRINCIPAL_FIELDS = {
     "max_output_tokens",
     "disabled",
     "rate_limit",
+    "group_id",
+    "shared_rate_limit",
     "service_class",
 }
 SERVICE_CLASSES = frozenset({"interactive", "standard", "batch"})
@@ -92,6 +94,8 @@ class Principal:
     service_class: str = "standard"
     allowed_tools: tuple[str, ...] | None = None
     max_output_tokens: int | None = None
+    group_id: str | None = None
+    shared_rate_limit: PrincipalRateLimit | None = None
 
 
 @dataclass(frozen=True)
@@ -265,6 +269,7 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
     if not isinstance(principals_value, list) or not principals_value:
         raise ValueError("principals must be a non-empty list")
     principals: list[Principal] = []
+    groups: dict[str, PrincipalRateLimit | None] = {}
     for index, item in enumerate(principals_value):
         where = f"principals[{index}]"
         if not isinstance(item, dict):
@@ -300,11 +305,22 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
         if not isinstance(disabled, bool):
             raise ValueError(f"{where}.disabled must be a boolean")
         rate_limit = _parse_rate_limit(item["rate_limit"], where) if "rate_limit" in item else None
+        group = item.get("group_id")
+        if "group_id" in item and (not isinstance(group, str) or _ID.fullmatch(group) is None):
+            raise ValueError(f"{where}.group_id is invalid")
+        shared = None
+        if "shared_rate_limit" in item:
+            if not group:
+                raise ValueError(f"{where}.shared_rate_limit requires group_id")
+            shared = _parse_rate_limit(item["shared_rate_limit"], where + ".shared")
+        if group and groups.setdefault(group, shared) != shared:
+            raise ValueError("group members must agree on shared_rate_limit")
         service_class = item.get("service_class", "standard")
         if not isinstance(service_class, str) or service_class not in SERVICE_CLASSES:
             raise ValueError(f"{where}.service_class must be interactive, standard, or batch")
         principals.append(
-            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class, tools, output)
+            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class, tools, output,
+                      group_id=group, shared_rate_limit=shared)
         )
     ids = [principal.principal_id for principal in principals]
     if len(ids) != len(set(ids)):

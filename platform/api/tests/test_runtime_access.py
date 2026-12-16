@@ -39,6 +39,28 @@ def update(before):
     ])
 
 
+def test_shared_limit_cannot_be_overridden_by_individual_users(auth_file, tmp_path):
+    with make(tmp_path, runtime_auth_file=auth_file) as client:
+        headers, _ = session_headers(client, "admin")
+        body = update(snapshot(client))
+        limit = dict(requests_per_minute=30, burst=2, max_concurrent=1)
+        body["groups"] = [dict(group_id="team", roles=["inference"], shared_rate_limit=limit)]
+        body["users"] = [dict(group_id="team", principal_id="u1", token=KEY),
+                         dict(group_id="team", principal_id="u2", token=KEY + "2",
+                              rate_limit=dict(requests_per_minute=500, burst=50))]
+        result = client.put(URL, headers=headers, json=body)
+        assert result.status_code == 200, result.text
+        state = snapshot(client)
+        assert state["groups"][0]["shared_rate_limit"]["burst"] == 2
+        assert state["users"][0]["effective"]["rate_limit"] is None
+        rows = json.loads(auth_file.read_bytes())["principals"]
+        assert rows[0] == READER
+        assert all(row["group_id"] == "team" and row["shared_rate_limit"] == limit for row in rows[1:])
+        body = update(state)
+        body["users"][0]["shared_rate_limit"] = limit
+        assert client.put(URL, headers=headers, json=body).status_code == 422
+
+
 def test_reload_inheritance_revocation_and_status(auth_file, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "runtime/src"))
     from serving_runtime.gateway.auth import AuthConfigReader

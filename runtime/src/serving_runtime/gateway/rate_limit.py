@@ -17,12 +17,14 @@ Nothing changes for a principal whose rate limit lacks the optional keys.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from threading import Lock
 from time import monotonic_ns
 from typing import Callable
 
 from serving_runtime.gateway.auth import Principal, PrincipalRateLimit
 from serving_runtime.gateway.request_timing import current_request_timing
+from serving_runtime.gateway.shared_budget import BudgetStore
 
 
 _NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -63,6 +65,7 @@ class PrincipalRateLimiter:
 
     def __init__(self, clock_ns: Callable[[], int] = monotonic_ns) -> None:
         self._clock_ns = clock_ns
+        self._store = BudgetStore(os.environ.get("BYUL_SHARED_BUDGET_DIR"), clock_ns)
         self._lock = Lock()
         self._budgets: dict[str, _Budget] = {}
         self._token_budgets: dict[str, _TokenBudget] = {}
@@ -82,6 +85,33 @@ class PrincipalRateLimiter:
         return admission.admitted, admission.retry_after
 
     def admit_request(
+        self,
+        principal: Principal | None,
+        acquire_slot: Callable[[], bool | str],
+    ) -> Admission:
+        if principal is None or (not self._store.shared and not principal.group_id):
+            return self._admit_local(principal, acquire_slot)
+        refusal = self._store.change(principal, "reserve")
+        if refusal:
+            return Admission(False, *refusal)
+        admitted = False
+        try:
+            if self._store.shared:
+                granted = acquire_slot()
+                result = Admission(granted is True, granted if isinstance(granted, str) else None)
+                if result.admitted:
+                    with self._lock:
+                        pid = principal.principal_id
+                        self._in_flight[pid] = self._in_flight.get(pid, 0) + 1
+            else:
+                result = self._admit_local(principal, acquire_slot)
+            admitted = result.admitted
+            return result
+        finally:
+            if not admitted:
+                self._store.change(principal, "cancel")
+
+    def _admit_local(
         self,
         principal: Principal | None,
         acquire_slot: Callable[[], bool | str],
@@ -112,7 +142,8 @@ class PrincipalRateLimiter:
                 return Admission(granted is True, granted if isinstance(granted, str) else None)
             finally:
                 if granted is not True:
-                    self.release(principal)
+                    with self._lock:
+                        self._drop_in_flight(principal_id)
         with self._lock:
             now = self._clock_ns()
             timing = current_request_timing.get()
@@ -162,6 +193,7 @@ class PrincipalRateLimiter:
             timing = current_request_timing.get()
             if timing is not None:
                 timing.mark("principal_slot_released")
+        self._store.change(principal, "release")
 
     def _drop_in_flight(self, principal_id: str) -> None:
         count = self._in_flight.get(principal_id, 0)
@@ -172,8 +204,14 @@ class PrincipalRateLimiter:
         else:
             self._in_flight[principal_id] = count - 1
 
-    def charge_tokens(self, principal: Principal | None, tokens: int) -> None:
+    def charge_tokens(self, principal: Principal | None, tokens: int) -> Admission | None:
         """Charge a request's tokens to the principal's token budget, if configured."""
+        if tokens > 0:
+            refusal = self._store.change(principal, "tokens", tokens)
+            if refusal:
+                return Admission(False, *refusal)
+        if self._store.shared:
+            return None
         if principal is None or principal.rate_limit is None or principal.rate_limit.tokens_per_minute is None:
             return
         if tokens <= 0:
@@ -191,6 +229,10 @@ class PrincipalRateLimiter:
 
     def refund_tokens(self, principal: Principal | None, tokens: int) -> None:
         """Give back reserved output tokens that the engine did not generate."""
+        if tokens > 0:
+            self._store.change(principal, "tokens", -tokens)
+        if self._store.shared:
+            return
         if principal is None or principal.rate_limit is None or principal.rate_limit.tokens_per_minute is None:
             return
         if tokens <= 0:

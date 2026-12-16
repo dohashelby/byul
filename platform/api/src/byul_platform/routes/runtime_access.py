@@ -85,6 +85,7 @@ class AccessValues(Strict):
 class AccessGroup(AccessValues):
     group_id: Identifier
     roles: list[Role] = Field(min_length=1)
+    shared_rate_limit: RateLimit | None = None
 
 
 class AccessUser(AccessValues):
@@ -184,7 +185,7 @@ def effective(user, groups):
     group = groups.get(user.group_id)
     if user.group_id and not group:
         raise HTTPException(422, "사용자 소속 그룹이 없습니다.")
-    values = group.model_dump(exclude={"group_id"}, exclude_none=True) if group else {}
+    values = group.model_dump(exclude={"group_id", "shared_rate_limit"}, exclude_none=True) if group else {}
     individual = user.model_dump(include=set(AccessValues.model_fields), exclude_none=True)
     for field in ("allowed_models", "allowed_tools"):
         if field in values and field in individual and not set(individual[field]) <= set(values[field]):
@@ -251,6 +252,11 @@ def prepare(update, document, previous):
         disabled = item.disabled or revoked
         principals[key] = dict(principal_id=key, disabled=disabled, token_sha256=token_hash,
                                **values.model_dump(exclude_none=True))
+        if item.group_id:
+            principals[key]["group_id"] = item.group_id
+            shared = groups[item.group_id].shared_rate_limit
+            if shared:
+                principals[key]["shared_rate_limit"] = shared.model_dump(exclude_none=True)
         members.append(dict(**item.model_dump(exclude={"token", "revoke", "disabled"}, exclude_none=True),
                             disabled=disabled, revoked=revoked))
     if not principals:

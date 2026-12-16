@@ -177,6 +177,7 @@ runtime/src/serving_runtime/gateway/response_evidence.py
 runtime/src/serving_runtime/gateway/response_privacy.py
 runtime/src/serving_runtime/gateway/response_timeout.py
 runtime/src/serving_runtime/gateway/route_rejections.py
+runtime/src/serving_runtime/gateway/shared_budget.py
 runtime/src/serving_runtime/gateway/stream_delivery.py
 runtime/src/serving_runtime/gateway/stream_liveness.py
 runtime/src/serving_runtime/gateway/structured_output_fields.py

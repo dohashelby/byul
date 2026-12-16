@@ -66,7 +66,7 @@ from .request_types import (
     PreparedRequest as _PreparedRequest,
 )
 from .request_validation import RequestValidation
-from .request_delivery import RequestDelivery
+from .request_delivery import RequestDelivery, principal_still_allowed
 
 
 class ConcurrencyLimiter:
@@ -396,7 +396,19 @@ class RequestFlow(RequestValidation, RequestDelivery):
         return lambda: acquire_fair(flow_id, estimated_cost=estimated_cost)
 
     def _reject_limit(self, response, request_id, decision, stream, retry_after, reason=None):
-        if reason in (REFUSED_QUEUE_FULL, REFUSED_QUEUE_TIMEOUT):
+        if reason == "budget_unavailable":
+            self.finish_without_relay(
+                response, request_id,
+                engine_error(503, "STORE_UNAVAILABLE", "shared admission budget unavailable", decision, source="gateway"),
+                stream=stream,
+            )
+            return
+        if reason in ("group_rate_limit", "group_max_concurrent", "group_token_budget"):
+            reason_code = "CONCURRENCY_LIMIT" if reason == "group_max_concurrent" else "RATE_LIMIT"
+            rule_id = reason
+            message = "group admission budget exceeded"
+            retry_after = retry_after or 1
+        elif reason in (REFUSED_QUEUE_FULL, REFUSED_QUEUE_TIMEOUT):
             reason_code = "CONCURRENCY_LIMIT"
             rule_id = reason
             message = (
@@ -445,11 +457,11 @@ class RequestFlow(RequestValidation, RequestDelivery):
         rate_limit = getattr(principal, "rate_limit", None)
         return (
             getattr(rate_limit, "tokens_per_minute", None) is not None
+            or getattr(getattr(principal, "shared_rate_limit", None), "tokens_per_minute", None) is not None
             or bool(getattr(self._concurrency, "waits", False))
         )
 
-    def _charge_request_tokens(self, principal, token_cost: int, reserved_cost: int) -> None:
-        self._principal_rates.charge_tokens(principal, token_cost)
+    def _settle_flow_tokens(self, principal, token_cost: int, reserved_cost: int) -> None:
         flow_id = principal.principal_id if principal is not None else None
         settle_flow = getattr(self._concurrency, "settle", None)
         if reserved_cost > 0 and settle_flow is not None:
@@ -506,6 +518,11 @@ class RequestFlow(RequestValidation, RequestDelivery):
                 return
             if metered is not None:
                 counted_input.append(metered)
+        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
+        refusal = self._principal_rates.charge_tokens(prepared.principal, token_cost)
+        if refusal is not None:
+            self._reject_limit(response, request_id, decision, stream, refusal.retry_after, refusal.reason)
+            return
         if cache_salt is not None:
             self._records.mark_cache_isolation_applied()
         started = self._records.build(
@@ -519,6 +536,7 @@ class RequestFlow(RequestValidation, RequestDelivery):
             stream=stream,
         )
         if not self._records.append(started):
+            self._principal_rates.refund_tokens(prepared.principal, token_cost)
             unavailable = engine_error(
                 503,
                 "STORE_UNAVAILABLE",
@@ -542,8 +560,7 @@ class RequestFlow(RequestValidation, RequestDelivery):
             )
             response.send_error_decision(unavailable, request_id)
             return
-        token_cost = (counted_input[0] if counted_input else 0) + (decision.max_tokens or 0)
-        self._charge_request_tokens(prepared.principal, token_cost, reserved_cost)
+        self._settle_flow_tokens(prepared.principal, token_cost, reserved_cost)
         return True
 
     def _deliver_buffered_body(
@@ -654,6 +671,11 @@ class RequestFlow(RequestValidation, RequestDelivery):
                 pass
         self._refund_unused_output(prepared, decision, usage)
         completed = final_decision.result == "ALLOWED" and engine_body is not None
+        if completed and prepared.principal is not None and not principal_still_allowed(
+            self._auth_state(), prepared.principal, route
+        ):
+            final_decision = engine_error(403, "AUTH_CHANGED", "request authorization changed", decision, source="gateway")
+            completed = False
         final_decision, completed, delivery_attempted = self._deliver_buffered_body(
             response, request_id, decision, engine_body, acquired_at, final_decision, completed
         )

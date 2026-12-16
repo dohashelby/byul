@@ -1,0 +1,169 @@
+"""Atomic group budgets, optionally shared across Gateway processes on one host."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import sqlite3
+import stat
+from threading import Lock
+
+
+MINUTE = 60_000_000_000
+
+
+class BudgetStore:
+    """One writer per transaction. Never retain a write lock while waiting for a Gateway slot."""
+
+    def __init__(self, directory, clock):
+        self.shared = directory is not None
+        self.clock = clock
+        self.lock = Lock()
+        self.path = None
+        self.connection = None
+        self.pid = None
+        self.pending = []
+        if self.shared:
+            root = Path(directory)
+            if not root.is_absolute() or root.resolve(strict=True) != root:
+                raise ValueError("shared budget directory must be an existing canonical absolute path")
+            info = root.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError("shared budget directory must be owned by the Gateway and private")
+            self.path = root / "admission.sqlite3"
+            # Opening then closing an existing SQLite file can release another
+            # connection's process-wide POSIX locks. Only create missing files.
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600))
+            except FileExistsError:
+                pass
+            info = self.path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077):
+                raise ValueError("unsafe shared budget database")
+            self.identity = (info.st_dev, info.st_ino)
+
+    def _db(self):
+        if self.shared:
+            root = self.path.parent.lstat()
+            info = self.path.lstat()
+            if (not stat.S_ISDIR(root.st_mode) or root.st_uid != os.geteuid() or root.st_mode & 0o077
+                    or info.st_uid != os.geteuid() or self.identity != (info.st_dev, info.st_ino)
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise OSError("shared budget database replaced")
+        if self.connection is None or self.pid != os.getpid():
+            target = self.path.as_uri() + "?mode=rw" if self.shared else ":memory:"
+            db = sqlite3.connect(target, uri=True, isolation_level=None, timeout=1, check_same_thread=False)
+            # Arbitrarily large integer credits are stored as decimal strings, never rounded floats.
+            db.execute("CREATE TABLE IF NOT EXISTS credits (id TEXT PRIMARY KEY, ts INTEGER, "
+                       "requests TEXT, tokens TEXT, rpm INTEGER, tpm INTEGER)")
+            db.execute("CREATE TABLE IF NOT EXISTS active (id TEXT, pid INTEGER, n INTEGER, PRIMARY KEY(id, pid))")
+            self.pid = os.getpid()
+            self.connection = db
+        return self.connection
+
+    def _scopes(self, principal):
+        if self.shared:
+            yield "principal", principal.principal_id, principal.rate_limit
+        if principal.group_id:
+            yield "group", principal.group_id, principal.shared_rate_limit
+
+    def change(self, principal, operation, amount=0):
+        """Return a refusal and retry delay. A refusal rolls back every scope."""
+        if principal is None or not (self.shared or principal.group_id):
+            return None
+        if operation == "tokens" and not any(
+            limit and limit.tokens_per_minute for _, _, limit in self._scopes(principal)
+        ):
+            return None
+        with self.lock:
+            try:
+                db = self._db()
+                if self.pending:
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        for pending in self.pending:
+                            self._apply(db, *pending)
+                    self.pending.clear()
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    refusal = self._apply(db, tuple(self._scopes(principal)), operation, amount)
+                    if refusal:
+                        db.rollback()
+                        return refusal
+            except (OSError, sqlite3.Error, OverflowError, ValueError, TypeError):
+                # A transient writer collision must not leak this process's
+                # active slots. Drain before accepting any more work here.
+                if operation in ("release", "cancel") or amount < 0:
+                    self.pending.append((tuple(self._scopes(principal)), operation, amount))
+                return "budget_unavailable", 1
+        return None
+
+    def _apply(self, db, scopes, operation, amount):
+        now = self.clock()
+        for scope, name, limit in scopes:
+            key = scope + ":" + hashlib.sha256(name.encode()).hexdigest()
+            refusal = self._change(db, key, scope, limit, now, operation, amount)
+            if refusal:
+                return refusal
+        return None
+
+    def _active(self, db, key):
+        count = 0
+        for pid, n in db.execute("SELECT pid,n FROM active WHERE id=?", (key,)).fetchall():
+            if pid != self.pid:
+                try:
+                    os.kill(pid, 0)  # Probe only. Shared stores require the same host and PID namespace.
+                except ProcessLookupError:
+                    db.execute("DELETE FROM active WHERE id=? AND pid=?", (key, pid))
+                    continue
+            count += n
+        return count
+
+    def _change(self, db, key, scope, limit, now, operation, amount):
+        if operation in ("release", "cancel"):
+            changed = db.execute("UPDATE active SET n=n-1 WHERE id=? AND pid=? AND n>0", (key, self.pid))
+            if not changed.rowcount:
+                raise RuntimeError("shared admission counter underflow")
+            db.execute("DELETE FROM active WHERE id=? AND pid=? AND n=0", (key, self.pid))
+            if operation == "release":
+                return None
+        if limit:
+            rpm, tpm = limit.requests_per_minute, limit.tokens_per_minute or 0
+            burst, tokens = limit.burst * MINUTE, (limit.token_burst or tpm) * MINUTE
+            rate, balance = burst, tokens
+            row = db.execute("SELECT ts,requests,tokens,rpm,tpm FROM credits WHERE id=?", (key,)).fetchone()
+            if row:
+                elapsed = max(0, now - row[0])
+                rate = min(burst, int(row[1]) + elapsed * min(row[3], rpm))
+                if row[4] and tpm:
+                    balance = min(tokens, int(row[2]) + elapsed * min(row[4], tpm))
+            if operation == "reserve":
+                if rate < MINUTE:
+                    return scope + "_rate_limit", _retry(MINUTE - rate, rpm)
+                if tpm and balance < MINUTE:
+                    return scope + "_token_budget", _retry(MINUTE - balance, tpm)
+                if limit.max_concurrent and self._active(db, key) >= limit.max_concurrent:
+                    return scope + "_max_concurrent", 1
+                rate -= MINUTE
+            elif operation == "cancel":
+                rate = min(burst, rate + MINUTE)
+            elif operation == "tokens" and tpm:
+                delta = amount * MINUTE
+                # Group reservations must fit before generation. Personal limits retain
+                # the established debt-and-refill semantics for individual requests.
+                if scope == "group" and delta > 0 and delta > balance:
+                    return "group_token_budget", _retry(delta - balance, tpm)
+                balance = min(tokens, balance - delta)
+            db.execute("INSERT OR REPLACE INTO credits VALUES(?,?,?,?,?,?)",
+                       (key, now, str(rate), str(balance), rpm, tpm))
+        if operation == "reserve":
+            db.execute("INSERT INTO active VALUES(?,?,1) ON CONFLICT(id,pid) DO UPDATE SET n=n+1",
+                       (key, self.pid))
+        return None
+
+
+def _retry(deficit, rate):
+    per_second = 1_000_000_000 * rate
+    return max(1, (deficit + per_second - 1) // per_second)

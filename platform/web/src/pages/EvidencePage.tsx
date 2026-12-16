@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import type { InvalidItem } from "../api/types";
 import { useEvidence } from "../api/hooks";
 import { OriginBadge } from "../components/Badges";
 import { DetailPanel, KeyValue } from "../components/DetailPanel";
@@ -9,6 +10,10 @@ import { DataTable } from "../components/DataTable";
 import { InvalidRows, PageHead, Query, SearchField, StateView } from "../components/Misc";
 import { CopyValue, Time, Value } from "../components/Value";
 import { carry } from "../lib/url";
+
+function isFileError(item: InvalidItem) {
+  return item.errors.some((error) => error.startsWith("EVIDENCE_"));
+}
 
 export function EvidencePage() {
   const q = useEvidence();
@@ -36,7 +41,7 @@ export function EvidencePage() {
             {(evidenceId || sha256 || ref) && <p className="small muted">증거 참조 {evidenceId ?? ref}{sha256 ? ` · SHA-256 ${sha256}` : ""} · <Link to="/evidence" onClick={() => { setSearch(""); setSource(""); }}>전체 보기</Link></p>}
             {!!matches.length && <section className="card card-pad stack">
               <div className="row wrap"><h3 className="grow">출처별 증거 <span className="small muted">{matches.length}건</span></h3>
-                <span className="small muted">목록에 등록된 자료 기준</span>
+                <span className="small muted">목록에 등록된 SHA-256 표시 · 파일 원문 재검증은 별도</span>
               </div>
               <Ranking data={counts(matches,e => e.item.source).map(([label,value]) => ({label,value,active:label === source,select:() => setSource(source === label ? "" : label)}))} />
             </section>}
@@ -111,7 +116,8 @@ export function EvidencePage() {
                 ]} />},
                 {id:"raw",label:"원본 메타데이터",content:<JsonView value={current} />},
               ]} />}
-            <InvalidRows items={data.invalid} what="증거 목록 항목" />
+            <InvalidRows items={data.invalid?.filter(isFileError)} what="증거 파일" fileError />
+            <InvalidRows items={data.invalid?.filter((item) => !isFileError(item))} what="증거 목록 항목" />
             <p className="small muted">해시는 내용 일치 확인용이며 저장 관리자까지 포함한 변조 방지가 아닙니다.</p>
           </>
         )}

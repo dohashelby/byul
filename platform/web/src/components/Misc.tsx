@@ -148,14 +148,17 @@ export function Query<T>({ q, children }: { q: UseQueryResult<T>; children: (dat
   return <>{children(q.data as T)}</>;
 }
 
-/** 계약 검증에 실패한 항목. 버리지 않고 따로 보여준다. */
-export function InvalidRows({ items, what }: { items: InvalidItem[] | null | undefined; what: string }) {
+export function InvalidRows({ items, what, fileError = false }: {
+  items: InvalidItem[] | null | undefined;
+  what: string;
+  fileError?: boolean;
+}) {
   if (!items || items.length === 0) return null;
   return (
     <details className="card card-pad">
       <summary>
-        <strong style={{ color: "var(--error)" }}>형식 오류 {items.length}건</strong>
-        <span className="muted"> · 계약 스키마 검증에 실패한 {what}입니다. 원본은 그대로 보존합니다.</span>
+        <strong style={{ color: "var(--error)" }}>{fileError ? "파일 확인 실패" : "형식 오류"} {items.length}건</strong>
+        <span className="muted"> · {fileError ? "파일 위치와 읽기 권한, 링크 여부를 확인하세요." : `계약 스키마 검증에 실패한 ${what}입니다. 원본은 그대로 보존합니다.`}</span>
       </summary>
       <div className="stack" style={{ marginTop: 12 }}>
         {items.map((it) => (

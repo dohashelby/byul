@@ -329,13 +329,19 @@ export function RuntimeObservePage() {
                 <div className={runtimeUi.tableBorder}>
                 <table className={rt.statusTable}>
                   <thead>
-                    <tr><th>관측 연결</th><th>상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
+                    <tr><th>관측 연결</th><th>수집 상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
                   </thead>
                   <tbody>
                     {res.item.collectors.slice(pagination.start, pagination.end).map((c) => (
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
+                          {c.detail?.kind === "asset_integrity" && (
+                            <div className={c.detail.intact === false ? rt.problem : rt.sub}>
+                              {c.detail.intact === false ? "무결성 확인 필요"
+                                : c.state === "ok" && c.detail.intact === true ? "무결성 일치" : "무결성 미확인"}
+                            </div>
+                          )}
                           <Technical title="수집 정보"><code>{c.source}</code>{c.source !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
                           {(c.source === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>

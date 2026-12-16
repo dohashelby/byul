@@ -207,3 +207,24 @@ it("shows the bundle and reported features independently of live deployment vali
   expect(screen.getByText("허용")).toBeTruthy();
   expect(screen.getAllByText("금지")).toHaveLength(2);
 });
+
+it.each([
+  [false, "무결성 확인 필요"],
+  [null, "무결성 미확인"],
+  [true, "무결성 일치"],
+] as const)("수집 성공과 별도로 파일 검사 결과 %s를 펼치지 않아도 표시한다", async (intact, label) => {
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [{
+    ...status.collectors[0], source: "asset_integrity", state: "ok",
+    detail: {
+      kind: "asset_integrity", intact, total: 1, match: intact ? 1 : 0,
+      changed: intact === false ? 1 : 0, missing: 0, unreadable: 0, symlink: 0,
+      extra_files: null, extra_symlinks: null, walk_errors: null, limit: null,
+    },
+  }];
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  expect(await screen.findByText(label)).toBeTruthy();
+  expect(screen.getByText("수집 상태", { selector: "th" })).toBeTruthy();
+});

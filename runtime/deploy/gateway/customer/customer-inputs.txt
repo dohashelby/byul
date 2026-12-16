@@ -71,6 +71,7 @@ platform/api/src/byul_platform/viewer_projection.py
 runtime/src/serving_runtime/__init__.py
 runtime/src/serving_runtime/__main__.py
 runtime/src/serving_runtime/audit_plugin/__init__.py
+runtime/src/serving_runtime/audit_plugin/batch_history.py
 runtime/src/serving_runtime/audit_plugin/context.py
 runtime/src/serving_runtime/audit_plugin/dependencies.py
 runtime/src/serving_runtime/audit_plugin/health.py

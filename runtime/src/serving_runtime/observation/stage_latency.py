@@ -167,6 +167,51 @@ def _span_cpu_ms(rec: dict[str, Any]) -> float | None:
     return None
 
 
+def _positive(value: object) -> bool:
+    return type(value) is int and 0 < value <= 2**53 - 1
+
+
+def _batch_history(records, candidates, start, end, pod, *, limit=128):
+    """Project only Gateway IDs. A batch never supplies a single-request CPU sample."""
+    index = candidate_index(candidates)
+    rows = []
+    for rec in records:
+        if rec.get("record_kind") != "batch_window" or rec.get("schema_version") != "engine-audit-batch/1.0":
+            continue
+        begin, finish = timestamp(rec.get("start_wall")), timestamp(rec.get("end_wall"))
+        uid = rec.get("pod_uid")
+        stage = rec.get("stage")
+        engine = rec.get("engine")
+        if (not begin or not finish or not begin <= finish or finish < start or begin > end
+                or not _positive(rec.get("pid")) or not _positive(rec.get("batch_tick"))
+                or not isinstance(uid, str) or not uid
+                or (engine, stage) not in (("vllm", "vllm_execute_model"), ("sglang", "sglang_run_batch"),
+                                          ("sglang", "sglang_batch_tokenize"))):
+            continue
+        if pod and uid != pod and not any((c.get("pod") or {}).get("pod_uid") == uid
+                                          and pod_matches_filter(pod, c.get("pod")) for c in candidates):
+            continue
+        members = rec.get("batch_request_ids")
+        members = members if isinstance(members, list) else []
+        ids = set()
+        for raw in members[:256]:
+            if not isinstance(raw, str) or not raw:
+                continue
+            matches = resolve_candidates({"engine": engine, "request_id": raw}, index)
+            if len(matches) == 1 and (matches[0].get("pod") or {}).get("pod_uid") == uid:
+                ids.add(matches[0]["request_id"])
+        rows.append(dict(batch_tick=rec["batch_tick"], pid=rec["pid"], pod_uid=uid, stage=stage,
+                         start_wall=begin.isoformat(), end_wall=finish.isoformat(), request_ids=sorted(ids),
+                         complete=(rec.get("batch_complete") is True and bool(ids) and len(ids) == len(members)
+                                   and rec.get("outcome") == "ok" and rec.get("batch_changed") is False
+                                   and rec.get("dispatched_async") is False and type(rec.get("batch_size")) is int
+                                   and rec["batch_size"] == len(members))))
+        if len(rows) > limit:
+            break
+    return {"batch_windows": sorted(rows[:limit], key=lambda r: timestamp(r["start_wall"])),
+            "batch_windows_truncated": len(rows) > limit}
+
+
 def collect_long_stage_hits(
     audit_records: list[dict[str, Any]],
     time_candidates: list[dict[str, Any]],
@@ -176,20 +221,22 @@ def collect_long_stage_hits(
     pod: str | None,
     *,
     all_candidates: list[dict[str, Any]] | None = None,
+    issues: set[str] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], bool]:
     index = candidate_index(time_candidates)
     native_index = index if all_candidates is None else candidate_index(all_candidates)
+    issues = set() if issues is None else issues
+    scoped_pods = {(c.get("pod") or {}).get("pod_uid") for c in time_candidates
+                   if isinstance((c.get("pod") or {}).get("pod_uid"), str)}
     scoped_ids = {cand["request_id"] for cand in time_candidates}
     sglang_rid_collision = False
     matched_by_req: dict[str, dict[str, Any]] = {}
     matched_stages: list[dict[str, Any]] = []
     for rec in audit_records:
         stage = rec.get("stage")
-        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or stage not in _DEFAULT_LATENCY_STAGES:
+        if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow", "batch_window") or not isinstance(stage, str) or stage not in _DEFAULT_LATENCY_STAGES:
             continue
         span_start, span_end = timestamp(rec.get("start_wall")), timestamp(rec.get("end_wall"))
-        if span_start is None or span_end is None or span_start > eng_end or span_end < eng_start:
-            continue
         cpu_ms = _span_cpu_ms(rec)
         elapsed_ns = rec.get("elapsed_ns")
         elapsed_ms = elapsed_ns / 1_000_000.0 if type(elapsed_ns) is int and elapsed_ns >= 0 else None
@@ -199,9 +246,23 @@ def collect_long_stage_hits(
             metric = "grammar_elapsed"
         else:
             continue
+        uid = rec.get("pod_uid")
+        if pod and isinstance(uid, str) and uid and uid != pod and uid not in scoped_pods:
+            continue
+        if span_start is None or span_end is None or span_end < span_start:
+            issues.add("invalid_stage_time")
+            continue
+        if span_start > eng_end or span_end < eng_start:
+            continue
+        if rec.get("scope", "request") != "request" or rec.get("batch_request_ids"):
+            issues.add("non_request_scope")
+            continue
         duration_ms = _span_duration_ms(rec, span_start, span_end)
         is_sglang = rec.get("engine") == "sglang"
         matches = resolve_candidates(rec, native_index if is_sglang else index)
+        if len(matches) != 1 or not uid or not any(
+                c["request_id"] in scoped_ids and (c.get("pod") or {}).get("pod_uid") == uid for c in matches):
+            issues.add("unresolved_stage")
         for cand in matches:
             if cand["request_id"] not in scoped_ids:
                 continue
@@ -216,6 +277,7 @@ def collect_long_stage_hits(
                     "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
                     "principal_id": cand["principal_id"], "pod": cand["pod"],
                     "stage": stage, "metric": metric,
+                    **{k: rec[k] for k in ("stage_id", "parent_stage_id") if _positive(rec.get(k))},
                     "cpu_ms": round(cpu_ms, 3) if cpu_ms is not None else None,
                     "elapsed_ms": round(elapsed_ms, 3) if elapsed_ms is not None else None,
                     "duration_ms": round(duration_ms, 3),
@@ -237,6 +299,7 @@ def build_latency_verdict(
     eng_start: datetime,
     *,
     sglang_rid_collision: bool = False,
+    stage_issue: str | None = None,
 ) -> dict[str, Any]:
     clock_ok = base_result["window"].get("clock_state") == "bounded"
     gap_affected = bool(coverage.get("relay_gap_overlap"))
@@ -244,7 +307,7 @@ def build_latency_verdict(
     unknown_pod = [row for row in time_candidates if row.get("pod_scope") == "unknown"]
     degraded = degraded or bool(unknown_pod)
     cpu_corrob = any(s["metric"] == "thread_cpu" for s in matched_stages)
-    if len(matched_by_req) == 1 and clock_ok and not degraded and cpu_corrob and not sglang_rid_collision:
+    if len(matched_by_req) == 1 and clock_ok and not degraded and not stage_issue and cpu_corrob and not sglang_rid_collision:
         sole = next(iter(matched_by_req.values()))
         return {
             **base_result,
@@ -260,6 +323,8 @@ def build_latency_verdict(
         extra = {}
         if sglang_rid_collision:
             extra["reason"] = "sglang_rid_collision"
+        elif stage_issue and clock_ok and not degraded and cpu_corrob:
+            extra["reason"] = stage_issue
         elif len(matched_by_req) == 1:
             extra["reason"] = (
                 "clock_unknown" if not clock_ok else
@@ -376,12 +441,14 @@ def query_stage_latency_window(
             "coverage": None,
         }
 
+    base_result.update(_batch_history(audit_records, all_candidates, eng_start, eng_end, pod))
+    issues: set[str] = set()
     matched_by_req, matched_stages, collision = collect_long_stage_hits(
         audit_records, time_candidates, eng_start, eng_end, min_stage_duration_ms, pod,
-        all_candidates=all_candidates if pod else None,
+        all_candidates=all_candidates if pod else None, issues=issues,
     )
     public_matches = {row["request_id"]: row for row in public_candidates if row["request_id"] in matched_by_req}
     return build_latency_verdict(
         base_result, public_candidates, public_matches, matched_stages, audit_records, coverage, eng_start,
-        sglang_rid_collision=collision,
+        sglang_rid_collision=collision, stage_issue=min(issues, default=None),
     )

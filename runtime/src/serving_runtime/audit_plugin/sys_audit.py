@@ -17,11 +17,13 @@ from typing import Any, Iterable, Iterator
 
 from serving_runtime.audit_plugin.context import (
     PLUGIN_VERSION,
+    ScopeLifetime, current_frame,
     current_request_id,
     gateway_request_id,
     request_context,
 )
 from serving_runtime.common.request_ids import tagged_vllm_batch_id
+from serving_runtime.audit_plugin.batch_history import event_fields, current_window
 
 
 AUDIT_EVENT_SCHEMA_VERSION = "engine-audit-event/1.0"
@@ -95,9 +97,9 @@ DEFAULT_SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
     "/.ssh/",
 )
 
-_BATCH_LOCK = threading.Lock()
-_ACTIVE_BATCH_IDS: tuple[str, ...] = ()
-_SCOPED_BATCH_IDS: ContextVar[tuple[str, ...] | None] = ContextVar("audit_scoped_batch_ids", default=None)
+_SCOPED_BATCH_IDS: ContextVar[tuple[ScopeLifetime, tuple[str, ...]] | None] = ContextVar(
+    "audit_scoped_batch_ids", default=None
+)
 
 _HOOK_LOCK = threading.Lock()
 _DISPATCHER_INSTALLED = False
@@ -119,24 +121,22 @@ def _normalized_batch_ids(request_ids: Iterable[str]) -> tuple[str, ...]:
 
 
 def set_active_batch_request_ids(request_ids: Iterable[str]) -> None:
-    global _ACTIVE_BATCH_IDS
-    cleaned = _normalized_batch_ids(request_ids)
-    with _BATCH_LOCK:
-        _ACTIVE_BATCH_IDS = cleaned
+    previous = _SCOPED_BATCH_IDS.get()
+    if previous and previous[0].valid():
+        previous[0].active = False
+    _SCOPED_BATCH_IDS.set((ScopeLifetime(), _normalized_batch_ids(request_ids)))
 
 
 def get_active_batch_request_ids() -> tuple[str, ...]:
-    scoped_ids = _SCOPED_BATCH_IDS.get()
-    if scoped_ids is not None:
-        return scoped_ids
-    with _BATCH_LOCK:
-        return _ACTIVE_BATCH_IDS
+    scoped = _SCOPED_BATCH_IDS.get()
+    return scoped[1] if scoped and scoped[0].valid() else ()
 
 
 @contextmanager
 def active_batch_context(request_ids: Iterable[str]) -> Iterator[None]:
     """Bind the engine-core/worker active batch request IDs for sys.audit attribution."""
-    token = _SCOPED_BATCH_IDS.set(_normalized_batch_ids(request_ids))
+    lifetime = ScopeLifetime()
+    token = _SCOPED_BATCH_IDS.set((lifetime, _normalized_batch_ids(request_ids)))
     try:
         # A batch may be entered from a request task. Its inherited request
         # does not identify all scheduled work. A nested explicit request
@@ -144,6 +144,7 @@ def active_batch_context(request_ids: Iterable[str]) -> Iterator[None]:
         with request_context(None):
             yield
     finally:
+        lifetime.active = False
         _SCOPED_BATCH_IDS.reset(token)
 
 
@@ -310,10 +311,12 @@ def _serialize_sys_audit_payload(payload: tuple[Any, ...]) -> str:
         tid,
         mono_ns,
         wall_ns,
+        context_fields,
     ) = payload
     record = {
         "schema_version": AUDIT_EVENT_SCHEMA_VERSION,
         "record_kind": "sys_audit",
+        **context_fields,
         "engine": engine,
         "plugin_version": PLUGIN_VERSION,
         "plugin_sha256": plugin_sha256,
@@ -370,7 +373,7 @@ class SysAuditCollector:
             gw_req_id = None if self._engine == "sglang" else _strip_request_prefix(req_id)
             return "request", req_id, gw_req_id, None
         batch_ids = get_active_batch_request_ids()
-        if batch_ids:
+        if batch_ids or current_window():
             self._startup_complete = True
             return "batch", None, None, list(batch_ids)
         if not self._startup_complete:
@@ -394,6 +397,10 @@ class SysAuditCollector:
             if detail is None:
                 return
             scope, req_id, gw_req_id, batch_ids = self._resolve_scope()
+            context_fields = event_fields()
+            frame = current_frame()
+            if frame and frame.stage_id is not None:
+                context_fields.update(stage_id=frame.stage_id, active_stage=frame.stage)
             payload = (
                 self._engine,
                 self._plugin_sha256,
@@ -408,6 +415,7 @@ class SysAuditCollector:
                 threading.get_native_id(),
                 time.monotonic_ns(),
                 time.time_ns(),
+                context_fields,
             )
             self._writer.write_event_deferred(_serialize_sys_audit_payload, payload)
         except (OSError, RuntimeError, ValueError, TypeError) as exc:

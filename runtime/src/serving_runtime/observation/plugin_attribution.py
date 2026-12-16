@@ -102,6 +102,27 @@ def _exec_audit_key(event: dict[str, Any]) -> tuple[int, str] | None:
     return None
 
 
+def _stage_refs(row):
+    refs = {key: row[key] for key in ("batch_tick", "stage_id")
+            if type(row.get(key)) is int and row[key] > 0}
+    stage = row.get("active_stage")
+    if stage in ("chat_template_render", "tokenize", "tool_parser", "tool_parser_streaming",
+                 "grammar_compile", "vllm_execute_model", "sglang_run_batch", "sglang_batch_tokenize"):
+        refs["stage"] = stage
+    return refs
+
+
+def _non_request_reason(row):
+    if row.get("scope") == "batch":
+        return "batch_scope"
+    if row.get("scope") != "request":
+        return "non_request_scope"
+    if (row.get("batch_request_ids") is not None or row.get("batch_tick") is not None
+            or row.get("batch_complete") is not None):
+        return "incomplete_batch"
+    return None
+
+
 def _match_sys_audit(
     audit_records: list[dict[str, Any]],
     index: _CandidateIndex,
@@ -112,31 +133,38 @@ def _match_sys_audit(
     latest: datetime,
     *,
     executable: str | None = None,
-) -> tuple[dict[str, dict[str, Any]], bool]:
+) -> tuple[dict[str, dict[str, Any]], str | None]:
     by_req: dict[str, dict[str, Any]] = {}
-    batch_scope = False
+    reason = None
     event_category = "exec" if executable is not None else "connect"
     for rec in audit_records:
-        if rec.get("record_kind") != "sys_audit" or rec.get("scope") not in ("request", "batch"):
+        if rec.get("record_kind") != "sys_audit":
             continue
         if _sys_audit_category(rec.get("audit_event")) != event_category:
             continue
         if not _ids_match(rec, pod_uid, pid, tid):
             continue
+        rec_time = timestamp(rec.get("wall"))
+        if rec_time is not None and not earliest - _SYS_AUDIT_SLACK <= rec_time <= latest + _SYS_AUDIT_SLACK:
+            continue
         if event_category == "exec":
             detail = rec.get("detail")
-            if not pod_uid or rec.get("pod_uid") != pod_uid or not isinstance(detail, dict):
+            if not pod_uid or rec.get("pod_uid") != pod_uid:
                 continue
-            if detail.get("executable") != executable:
+            if not isinstance(detail, dict) or not detail.get("executable"):
+                reason = reason or "unresolved_audit"
                 continue
-        rec_time = timestamp(rec.get("wall"))
-        if rec_time is None or rec_time < earliest - _SYS_AUDIT_SLACK or rec_time > latest + _SYS_AUDIT_SLACK:
+            if detail["executable"] != executable:
+                continue
+        if rec_time is None:
+            reason = reason or "unresolved_audit"
             continue
-        if rec["scope"] == "batch":
+        scope_reason = _non_request_reason(rec)
+        if scope_reason == "batch_scope":
+            reason = scope_reason
             member_ids = rec.get("batch_request_ids")
             if not isinstance(member_ids, list) or not member_ids:
                 continue
-            batch_scope = True
             matches = []
             engine = rec.get("engine")
             for member in member_ids:
@@ -147,18 +175,33 @@ def _match_sys_audit(
                     # Older collectors stripped the completion prefix before writing the batch.
                     resolved = _resolve_candidates({"request_id": tagged_vllm_batch_id(member), "engine": engine}, index)
                 matches.extend(resolved)
+        elif scope_reason:
+            reason = reason or scope_reason
+            continue
         else:
+            if not rec.get("request_id"):
+                reason = reason or "unresolved_audit"
+                continue
             matches = _resolve_candidates(rec, index)
+            if not matches:
+                # An unrelated ID with no candidate is distinct from an ID pair
+                # that would select a request if one of its fields were ignored.
+                partial = any(
+                    _resolve_candidates({"engine": rec.get("engine"), key: rec[key]}, index)
+                    for key in ("request_id", "external_request_id", "gateway_request_id")
+                    if rec.get(key) is not None
+                )
+                reason = reason or ("conflicting_audit_ids" if partial else "unresolved_audit")
         for cand in matches:
             if cand["request_id"] in by_req:
                 continue
             by_req[cand["request_id"]] = {
                 "request_id": cand["request_id"], "upstream_request_id": cand["upstream_request_id"],
-                "source": "sys_audit", "audit_event": rec.get("audit_event"),
+                "source": "sys_audit", "audit_event": rec.get("audit_event"), **_stage_refs(rec),
                 "pid": rec.get("pid"), "tid": rec.get("tid"),
                 "wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
             }
-    return by_req, batch_scope
+    return by_req, reason
 
 
 def _match_sync_stage_slot(
@@ -169,16 +212,17 @@ def _match_sync_stage_slot(
     event: dict[str, Any],
     earliest: datetime,
     latest: datetime,
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], str | None]:
     """Match a process exit / crash event to all synchronous mmap slots still in state='entered'."""
     by_req: dict[str, dict[str, Any]] = {}
+    reason = None
     container_id = event.get("container_id")
     identity = event.get("identity")
     verified_id = identity.get("container_id") if isinstance(identity, dict) else None
     if not pod_uid or pid is None or not isinstance(container_id, str) or not container_id:
-        return by_req
+        return by_req, reason
     if verified_id is not None and (not isinstance(verified_id, str) or verified_id.split("://")[-1] != container_id.split("://")[-1]):
-        return by_req
+        return by_req, reason
     started = timestamp(event.get("container_started_at"))
     for rec in audit_records:
         if rec.get("record_kind") != "sync_stage_slot" or rec.get("state") != "entered":
@@ -198,7 +242,14 @@ def _match_sync_stage_slot(
         if isinstance(origin_ns, int) and not isinstance(origin_ns, bool):
             if datetime.fromtimestamp(origin_ns / 1_000_000_000.0, tz=timezone.utc) < latest:
                 stale_copy = True
-        for cand in _resolve_candidates(rec, index):
+        matches = _resolve_candidates(rec, index)
+        if not matches:
+            reason = reason or "unresolved_audit"
+        if "scope" in rec:
+            reason = reason or _non_request_reason(rec)
+        if stale_copy:
+            reason = reason or "slot_copy_predates_event"
+        for cand in matches:
             if cand["request_id"] in by_req:
                 continue
             by_req[cand["request_id"]] = {
@@ -206,9 +257,9 @@ def _match_sync_stage_slot(
                 "source": "sync_stage_slot", "stage": rec.get("stage"),
                 "slot_state": rec.get("state"), "pid": rec.get("pid"), "tid": rec.get("tid"),
                 "entered_wall": rec.get("wall"), "plugin_sha256": rec.get("plugin_sha256"),
-                **({"_stale_slot_copy": True} if stale_copy else {}),
+                **_stage_refs(rec),
             }
-    return by_req
+    return by_req, reason
 
 
 def _has_process_slot_overflow(
@@ -276,10 +327,14 @@ def _match_file_io(
                 or detail.get("access") != operation):
             continue
         start, end = timestamp(detail.get("started_at")), timestamp(rec.get("wall"))
-        if not start or not end or not start <= at <= end or end - start > timedelta(seconds=5):
+        if not start or not end or start > end:
+            return {}
+        if not start <= at <= end:
             continue
+        if end - start > timedelta(seconds=5):
+            return {}
         # Overlapping I/O from a batch, background worker or second request is ambiguous.
-        if found or rec.get("scope") != "request" or not rec.get("request_id") or rec.get("batch_request_ids"):
+        if found or _non_request_reason(rec) or not rec.get("request_id"):
             return {}
         candidates = _resolve_candidates(rec, index)
         if len(candidates) != 1:
@@ -287,7 +342,7 @@ def _match_file_io(
         candidate = candidates[0]
         rid, upstream = candidate.get("request_id"), candidate.get("upstream_request_id")
         if (not isinstance(rid, str) or not rid or not isinstance(upstream, str) or not upstream
-                or rec.get("gateway_request_id") not in (None, rid)):
+                or rec.get("gateway_request_id") not in (None, rid, upstream)):
             return {}
         if rec.get("engine") != "sglang" and not {rid, upstream}.intersection(_id_variants(rec["request_id"])):
             return {}
@@ -295,7 +350,7 @@ def _match_file_io(
             "request_id": rid, "upstream_request_id": upstream, "source": "sys_audit",
             "audit_event": rec["audit_event"], "access": operation, "target_sha256": digest,
             "pid": pid, "pod_uid": pod, "started_at": detail["started_at"], "wall": rec["wall"],
-            "plugin_sha256": rec.get("plugin_sha256"),
+            "plugin_sha256": rec.get("plugin_sha256"), **_stage_refs(rec),
         }
     return found
 
@@ -327,42 +382,34 @@ def build_plugin_attribution_evidence(
 
     exec_key = _exec_audit_key(event) if event_category == "exec" else None
     audit_pid, audit_tid, executable = (exec_key[0], None, exec_key[1]) if exec_key else (pid, tid, None)
-    sys_matches, batch_scope = {}, False
+    sys_matches, reason = {}, None
     if event_category == "file":
         sys_matches = _match_file_io(event, audit_records, index, earliest, latest)
     elif event_category == "connect" or exec_key is not None:
-        sys_matches, batch_scope = _match_sys_audit(
+        sys_matches, reason = _match_sys_audit(
             audit_records, index, pod_uid, audit_pid, audit_tid, earliest, latest,
             executable=executable,
         )
-    partials = [sys_matches]
-    slot_overflow = False
-    if event_category == "exit":
+    elif event_category == "exit":
         ns_pid = event.get("container_pid")
         pid = ns_pid if type(ns_pid) is int and ns_pid > 0 else None
-        partials.append(_match_sync_stage_slot(audit_records, index, pod_uid, pid, event, earliest, latest))
-        slot_overflow = _has_process_slot_overflow(audit_records, pod_uid, pid, earliest, latest)
-    stale_slot = False
-    combined: dict[str, dict[str, Any]] = {}
-    for partial in partials:
-        for rid, evidence in partial.items():
-            if evidence.pop("_stale_slot_copy", False):
-                stale_slot = True
-            combined.setdefault(rid, evidence)
-    gap_affected = bool(coverage and coverage.get("relay_gap_overlap"))
+        sys_matches, reason = _match_sync_stage_slot(audit_records, index, pod_uid, pid, event, earliest, latest)
+        if _has_process_slot_overflow(audit_records, pod_uid, pid, earliest, latest):
+            reason = "slot_overflow"
+    if coverage and coverage.get("relay_gap_overlap"):
+        reason = reason or "relay_gap_overlap"
+    if isinstance(identity, dict) and identity.get("state") not in (None, "confirmed"):
+        reason = reason or "unresolved_audit"
+    if len(index[0]) != len(candidates):
+        reason = "duplicate_candidate"
+    if len(sys_matches) > 1:
+        reason = reason or "multiple_requests"
     hit = _finalize_matches(
-        combined,
-        coverage=coverage,
-        force_candidates=batch_scope or slot_overflow or gap_affected or stale_slot,
-        include_relay_gap=False,
+        sys_matches, coverage=coverage, force_candidates=reason is not None, include_relay_gap=False,
     )
     if hit is not None:
-        if batch_scope:
-            hit["reason"] = "batch_scope"
-        if "reason" not in hit and (slot_overflow or gap_affected or stale_slot):
-            hit["reason"] = (
-                "slot_overflow" if slot_overflow else ("slot_copy_predates_event" if stale_slot else "relay_gap_overlap")
-            )
+        if reason:
+            hit["reason"] = reason
         return {**hit, **cov_extra}
 
     oldest_dt = timestamp(coverage.get("oldest_record_wall")) if isinstance(coverage, dict) else None
@@ -374,4 +421,5 @@ def build_plugin_attribution_evidence(
             "plugin_matches": [],
             **cov_extra,
         }
-    return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [], **cov_extra}
+    return {"tier": "time_window_only", "plugin_match": None, "plugin_matches": [],
+            **({"reason": reason} if reason else {}), **cov_extra}

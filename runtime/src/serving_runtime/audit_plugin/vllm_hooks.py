@@ -160,9 +160,10 @@ def _module_available(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
 
 
-def install_uniproc_batch_attribution() -> bool:
+def install_uniproc_batch_attribution(writer=None) -> bool:
     """Scope audit attribution to synchronous work inside vLLM's single-process executor."""
     from serving_runtime.audit_plugin.sys_audit import active_batch_context
+    from serving_runtime.audit_plugin.batch_history import batch_window, vllm_members
 
     module_name = "vllm.v1.executor.uniproc_executor"
     try:
@@ -186,6 +187,11 @@ def install_uniproc_batch_attribution() -> bool:
         ):
             return original(self, scheduler_output, non_block=non_block)
 
+        if writer is not None:
+            with batch_window(writer, "vllm_execute_model", lambda: vllm_members(scheduler_output),
+                              dispatched_async=non_block is not False) as ids:
+                with active_batch_context(ids):
+                    return original(self, scheduler_output, non_block=non_block)
         scheduled = scheduler_output.num_scheduled_tokens
         with active_batch_context(request_id for request_id, tokens in scheduled.items() if tokens > 0):
             return original(self, scheduler_output, non_block=non_block)

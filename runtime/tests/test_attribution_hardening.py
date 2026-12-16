@@ -577,9 +577,9 @@ class AttributionHardeningTests(unittest.TestCase):
             req_io, req_cpu = "1" * 32, "2" * 32
             gw_rows = [
                 {"request_id": req_io, "phase": "started", "recorded_at": _iso(base, 0.0)},
-                {"request_id": req_io, "phase": "final", "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_io}"},
+                {"request_id": req_io, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_io}"},
                 {"request_id": req_cpu, "phase": "started", "recorded_at": _iso(base, 0.0)},
-                {"request_id": req_cpu, "phase": "final", "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_cpu}"},
+                {"request_id": req_cpu, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_cpu}"},
             ]
             valid_clock = {
                 "schema_version": "runtime-node-clock-sample/1.0",
@@ -601,7 +601,7 @@ class AttributionHardeningTests(unittest.TestCase):
                             {
                                 "stage": "tokenize",
                                 "request_id": f"chatcmpl-{req_io}",
-                                "gateway_request_id": req_io,
+                                "pod_uid": "pod-1", "gateway_request_id": req_io,
                                 "start_wall": _iso(base, 2.0),
                                 "end_wall": _iso(base, 3.6),
                                 "start_mono_ns": 1_000_000_000,
@@ -613,7 +613,7 @@ class AttributionHardeningTests(unittest.TestCase):
                             {
                                 "stage": "grammar_compile",
                                 "request_id": f"chatcmpl-{req_cpu}",
-                                "gateway_request_id": req_cpu,
+                                "pod_uid": "pod-1", "gateway_request_id": req_cpu,
                                 "start_wall": _iso(base, 3.7),
                                 "end_wall": _iso(base, 4.0),
                                 "start_mono_ns": 1_000_000_000,

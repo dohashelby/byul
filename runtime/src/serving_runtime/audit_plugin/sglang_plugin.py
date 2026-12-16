@@ -18,6 +18,7 @@ import time
 from typing import Any, Callable, Iterator, Mapping
 
 from serving_runtime.audit_plugin.context import WriterOptions, request_context
+from serving_runtime.audit_plugin.batch_history import MAX_MEMBERS, Membership, batch_window, sglang_members
 from serving_runtime.audit_plugin.plugin import AuditSpan, AuditSpanWriter, rotation_settings
 from serving_runtime.audit_plugin.process_setup import env_bool, resolve_process_log_path
 from serving_runtime.audit_plugin.sync_slots import SyncStageSlotTable, resolve_process_slot_path
@@ -45,20 +46,11 @@ def _request_id(value: object) -> str | None:
     return validated_sglang_response_rid(value)
 
 
-def _batch_ids(batch: object) -> tuple[str, ...]:
+def _batch_members(batch):
     reqs = getattr(batch, "reqs", None)
     if not isinstance(reqs, (list, tuple)):
-        return ()
-    return tuple(dict.fromkeys(
-        rid for req in reqs if (rid := _request_id(getattr(req, "rid", None))) is not None
-    ))
-
-
-def _tokenizer_batch_ids(obj: object) -> tuple[str, ...]:
-    values = getattr(obj, "rid", None)
-    if not isinstance(values, (list, tuple)):
-        return ()
-    return tuple(dict.fromkeys(rid for value in values if (rid := _request_id(value)) is not None))
+        return Membership()
+    return sglang_members([getattr(req, "rid", None) for req in reqs[:MAX_MEMBERS]], len(reqs))
 
 
 class _SGLangAuditWriter(AuditSpanWriter):
@@ -100,7 +92,7 @@ def _request_stage(writer: _SGLangAuditWriter, stage: str, rid: str | None) -> I
         datetime.now(timezone.utc).isoformat(), time.monotonic_ns(), time.thread_time_ns(),
     ))
     slot_table = writer.slot_table
-    with _audit_context(writer, request_context, rid):
+    with request_context(rid, stage=stage) as frame:
         slot_idx = _audit_step(writer, slot_table.enter, stage, rid) if slot_table is not None else None
         outcome, error_type = "ok", None
         try:
@@ -114,7 +106,7 @@ def _request_stage(writer: _SGLangAuditWriter, stage: str, rid: str | None) -> I
             if timing is not None:
                 start_wall, start_mono, start_cpu = timing
                 _audit_step(writer, lambda: writer.write_record(AuditSpan(
-                    stage=stage, request_id=rid,
+                    stage=stage, request_id=rid, stage_id=frame.stage_id, parent_stage_id=frame.parent_stage_id,
                     start_mono_ns=start_mono, end_mono_ns=time.monotonic_ns(),
                     start_wall=start_wall, end_wall=datetime.now(timezone.utc).isoformat(),
                     outcome=outcome, error_type=error_type,
@@ -136,8 +128,10 @@ def _register_hooks(writer: _SGLangAuditWriter) -> None:
         original: Callable[..., Any], manager: Any, batch_size: int, obj: Any,
         *args: Any, **kwargs: Any,
     ) -> Any:
-        with _audit_context(writer, active_batch_context, _audit_step(writer, _tokenizer_batch_ids, obj) or ()):
-            return await original(manager, batch_size, obj, *args, **kwargs)
+        with batch_window(writer, "sglang_batch_tokenize",
+                          lambda: sglang_members(getattr(obj, "rid", None), batch_size)) as ids:
+            with _audit_context(writer, active_batch_context, ids):
+                return await original(manager, batch_size, obj, *args, **kwargs)
 
     def accept(original: Callable[..., Any], scheduler: Any, recv_req: Any, *args: Any, **kwargs: Any) -> Any:
         rid = _audit_step(writer, lambda: _request_id(getattr(recv_req, "rid", None)))
@@ -145,8 +139,9 @@ def _register_hooks(writer: _SGLangAuditWriter) -> None:
             return original(scheduler, recv_req, *args, **kwargs)
 
     def run_batch(original: Callable[..., Any], scheduler: Any, batch: Any, *args: Any, **kwargs: Any) -> Any:
-        with _audit_context(writer, active_batch_context, _audit_step(writer, _batch_ids, batch) or ()):
-            return original(scheduler, batch, *args, **kwargs)
+        with batch_window(writer, "sglang_run_batch", lambda: _batch_members(batch)) as ids:
+            with _audit_context(writer, active_batch_context, ids):
+                return original(scheduler, batch, *args, **kwargs)
 
     HookRegistry.register(_TOKENIZE_TARGET, tokenize, HookType.AROUND)
     HookRegistry.register(_BATCH_TOKENIZE_TARGET, tokenize_batch, HookType.AROUND)

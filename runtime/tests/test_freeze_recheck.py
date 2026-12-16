@@ -125,13 +125,13 @@ class FreezeRecheckTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             path = Path(root) / "engine_audit.api.pid1.jsonl"
             old = json.dumps({"wall": (now - timedelta(minutes=5)).isoformat(), "pad": "x" * 512}) + "\n"
-            fresh = json.dumps({"request_id": "native", "gateway_request_id": "a" * 32,
+            fresh = json.dumps({"request_id": "native", "pod_uid": "pod-1", "gateway_request_id": "a" * 32,
                 "stage": "tokenize", "start_wall": (now + timedelta(seconds=5)).isoformat(),
                 "end_wall": (now + timedelta(seconds=6)).isoformat(), "cpu_ns": 400_000_000}) + "\n"
             path.write_text(old * 20 + fresh, encoding="utf-8")
             gw = [
                 {"request_id": "a" * 32, "phase": "started", "recorded_at": now.isoformat()},
-                {"request_id": "a" * 32, "phase": "final", "recorded_at": end.isoformat(),
+                {"request_id": "a" * 32, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": end.isoformat(),
                  "upstream_request_id": "native"},
             ]
             clock = {
@@ -163,7 +163,7 @@ class FreezeRecheckTests(unittest.TestCase):
         request_id = "a" * 32
         gateway = [
             {"request_id": request_id, "phase": "started", "recorded_at": start.isoformat()},
-            {"request_id": request_id, "phase": "final", "recorded_at": end.isoformat(), "upstream_request_id": "fixture"},
+            {"request_id": request_id, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": end.isoformat(), "upstream_request_id": "fixture"},
         ]
         clock = {
             "schema_version": "runtime-node-clock-sample/1.0", "node": "node-a",
@@ -172,7 +172,7 @@ class FreezeRecheckTests(unittest.TestCase):
             "valid_until": end.isoformat(), "offset_lower_ms": 0, "offset_upper_ms": 0,
         }
         params = dict(start_at=start.isoformat(), end_at=end.isoformat(), clock_sample=clock)
-        row = {"request_id": "fixture", "gateway_request_id": request_id, "stage": "tokenize",
+        row = {"request_id": "fixture", "pod_uid": "pod-1", "gateway_request_id": request_id, "stage": "tokenize",
                "start_wall": (start + timedelta(seconds=5)).isoformat(), "cpu_ns": 400_000_000}
         with TemporaryDirectory() as root:
             path = Path(root) / "engine_audit.api.pid1.jsonl"

@@ -62,6 +62,14 @@ def test_two_pods_with_identical_process_and_time(tmp_path, mismatch):
                 assert request["reason"] == "actor_identity_unconfirmed"
                 assert not request["candidates"]
             continue
+        if mismatch == "wrong_uid":
+            # Both audit rows claim Pod A, PID 1000 and the same executable
+            # at the same instant. B is missing from A's Gateway candidates.
+            assert side == "a" and match is None
+            assert evidence["tier"] == "plugin_candidates"
+            assert evidence["reason"] == "unresolved_audit"
+            assert [r["request_id"] for r in evidence["plugin_matches"]] == ["a" * 32]
+            continue
         assert evidence["tier"] == "plugin_matched"
         assert match["request_id"] == side * 32
         detail = service.detail(match["request_id"], lambda _: {}, "1" * 32)

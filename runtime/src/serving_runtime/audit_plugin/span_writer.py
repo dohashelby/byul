@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Mapping, TextIO
 from uuid import uuid4
 
+from serving_runtime.audit_plugin.batch_history import stage_scope_fields
 from serving_runtime.audit_plugin.context import (
     AUDIT_SCHEMA_VERSION,
     PLUGIN_VERSION,
@@ -73,6 +74,8 @@ class AuditSpan:
     net_key: dict[str, Any] | None = None
     external_request_id: str | None = None
     cpu_ns: int | None = None
+    stage_id: int | None = None
+    parent_stage_id: int | None = None
 
 
 def rotation_settings(environ: Mapping[str, str]) -> tuple[int, int]:
@@ -416,6 +419,9 @@ class AuditSpanWriter:
             "input_sha256": span.input_sha256,
             "net_key": dict(span.net_key) if span.net_key is not None else None,
         }
+        record.update(stage_scope_fields())
+        if span.stage_id is not None:
+            record.update(stage_id=span.stage_id, parent_stage_id=span.parent_stage_id)
         if span.stage == "grammar_compile": record["elapsed_ns"] = max(0, span.end_mono_ns - span.start_mono_ns)
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
         return self._enqueue_line(line)

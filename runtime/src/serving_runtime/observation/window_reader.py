@@ -531,7 +531,7 @@ def make_stage_latency_filter(
     min_ns = numerator * 1_000_000 // denominator
 
     def _raw_bytes_filter(line: bytes) -> bool:
-        if b'"audit_span_loss"' in line:
+        if b'"audit_span_loss"' in line or b'"batch_window"' in line:
             return True
         if b'"stage"' not in line:
             return False
@@ -544,7 +544,7 @@ def make_stage_latency_filter(
         return elapsed_match is not None and int(elapsed_match.group(1)) >= min_ns
 
     def _keep(rec: dict[str, Any]) -> bool:
-        if rec.get("record_kind") == AUDIT_SPAN_LOSS_KIND:
+        if rec.get("record_kind") in (AUDIT_SPAN_LOSS_KIND, "batch_window"):
             return True
         if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or rec.get("stage") not in allowed_stages:
             return False

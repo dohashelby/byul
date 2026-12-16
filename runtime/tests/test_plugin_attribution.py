@@ -897,3 +897,83 @@ def test_vllm_core_batch_ids_from_aws_request_resource():
             matched = {row["request_id"] for row in result["plugin_matches"]}
             assert matched == linked
             assert result["tier"] == ("plugin_candidates" if linked else "time_window_only")
+
+
+class ConcurrentAuditEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.event = _tetragon_event(self.at, event_key="e"*64, at_s=0, pid=101, tid=101)
+        self.event.update(event_type="process_exec")
+        self.event["process"]["parent"] = {"pid": 100}
+        self.a, self.b = "a"*32, "b"*32
+        self.candidates = [{"request_id": rid, "upstream_request_id": "chatcmpl-" + rid}
+                           for rid in (self.a, self.b)]
+        self.row = dict(record_kind="sys_audit", audit_event="subprocess.Popen", detail={"executable": "id"},
+                        pid=100, tid=102, scope="request", pod_uid="pod-uid-a", wall=self.at.isoformat(),
+                        request_id="chatcmpl-" + self.a, gateway_request_id=self.a)
+
+    def verdict(self, *rows, coverage=None):
+        from serving_runtime.observation.plugin_attribution import build_plugin_attribution_evidence
+        return build_plugin_attribution_evidence(
+            self.event, self.candidates, list(rows), self.at, self.at, coverage=coverage,
+        )
+
+    def test_disagreeing_ids_never_select_first_resolvable_field(self):
+        for fields in (dict(gateway_request_id=self.b), dict(external_request_id=self.b),
+                       dict(request_id="unknown"), dict(gateway_request_id="unknown")):
+            with self.subTest(fields=fields):
+                result = self.verdict(dict(self.row, **fields))
+                self.assertIsNone(result["plugin_match"])
+                self.assertEqual(result["reason"], "conflicting_audit_ids")
+        self.candidates.append(dict(self.candidates[0], upstream_request_id="other"))
+        self.assertEqual(self.verdict(self.row)["reason"], "duplicate_candidate")
+        self.assertIsNone(self.verdict(self.row)["plugin_match"])
+
+    def test_competing_rows_cannot_disappear_by_order_or_candidate_filter(self):
+        for fields, reason in (
+            (dict(request_id="outside", gateway_request_id=None), "unresolved_audit"),
+            (dict(request_id=None), "unresolved_audit"),
+            (dict(detail={}), "unresolved_audit"),
+            (dict(wall=None), "unresolved_audit"),
+            (dict(request_id=self.b, gateway_request_id=self.a), "conflicting_audit_ids"),
+            (dict(scope="background"), "non_request_scope"),
+            (dict(scope="startup"), "non_request_scope"),
+            (dict(scope="batch", batch_request_ids=[]), "batch_scope"),
+            (dict(scope="batch", batch_request_ids=[None]), "batch_scope"),
+            (dict(batch_complete=False), "incomplete_batch"),
+            (dict(batch_tick=4, batch_request_ids=[self.b]), "incomplete_batch"),
+            (dict(request_id=self.b, gateway_request_id=self.b), "multiple_requests"),
+        ):
+            other = dict(self.row, **fields)
+            for rows in ((self.row, other), (other, self.row)):
+                with self.subTest(fields=fields, reversed=rows[0] is other):
+                    result = self.verdict(*rows)
+                    self.assertEqual(result["tier"], "plugin_candidates")
+                    self.assertEqual(result["reason"], reason)
+                    self.assertIsNone(result["plugin_match"])
+
+    def test_unrelated_scope_preserves_match_and_batch_projection_is_bounded(self):
+        row = dict(self.row, stage_id=9, active_stage="grammar_compile")
+        for fields in (dict(pid=999), dict(pod_uid="other"), dict(wall=_iso(self.at, 2)),
+                       dict(detail={"executable": "other"})):
+            match = self.verdict(row, dict(self.row, scope="background", **fields))["plugin_match"]
+            self.assertEqual((match["request_id"], match["stage_id"], match["stage"]),
+                             (self.a, 9, "grammar_compile"))
+        batch = dict(row, scope="batch", batch_tick=3, batch_complete=False,
+                     batch_request_ids=[self.a, "private-other-member"])
+        result = self.verdict(batch)
+        self.assertIsNone(result["plugin_match"])
+        self.assertEqual(result["plugin_matches"][0]["batch_tick"], 3)
+        self.assertNotIn("private-other-member", json.dumps(result))
+        self.assertNotIn("stage_id", self.verdict(dict(row, stage_id=True))["plugin_match"])
+
+    def test_missing_audit_coverage_and_conflicting_exit_slots_block_sole(self):
+        for coverage in ({"state": "degraded"}, {"relay_gap_status": "read_error"},
+                         {"record_limit_hit": True}, {"dropped_span_reports": 1}):
+            self.assertIsNone(self.verdict(self.row, coverage=coverage)["plugin_match"])
+        self.event.update(event_type="process_exit", container_pid=100, container_id="engine")
+        slot = dict(self.row, record_kind="sync_stage_slot", state="entered", container_id="engine")
+        self.assertEqual(self.verdict(slot)["plugin_match"]["request_id"], self.a)
+        for other in (dict(slot, request_id="missing", gateway_request_id=None),
+                      dict(slot, scope="background"), dict(slot, _slot_relay_meta_error=True)):
+            self.assertIsNone(self.verdict(slot, other)["plugin_match"])

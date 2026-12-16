@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import asyncio
 import contextvars
+from itertools import count
+import os
 from dataclasses import dataclass
 import re
 import threading
@@ -13,9 +16,47 @@ from typing import Iterator
 AUDIT_SCHEMA_VERSION = "engine-audit-span/1.0"
 PLUGIN_VERSION = "0.1.0"
 _INTERNAL_CORE_SUFFIX_RE = re.compile(r"^((?:chatcmpl|cmpl)-.+)-[0-9a-fA-F]{8}$")
-_CURRENT_REQUEST_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "byul_audit_request_id", default=None
-)
+_STAGES = count(1)
+
+
+class ScopeLifetime:
+    """Invalidate copied contexts on exit, including queued worker callbacks."""
+
+    def __init__(self):
+        self.pid = os.getpid()
+        self.active = True
+        try:
+            self.task = asyncio.current_task()
+        except RuntimeError:
+            self.task = None
+
+    def valid(self):
+        if not self.active or self.pid != os.getpid():
+            return False
+        if self.task is None:
+            return True
+        try:
+            return asyncio.current_task() is self.task
+        except RuntimeError:
+            # An explicitly propagated worker thread runs without an event loop.
+            return True
+
+
+@dataclass(frozen=True)
+class RequestFrame:
+    lifetime: ScopeLifetime
+    request_id: str | None
+    stage: str | None
+    stage_id: int | None
+    parent_stage_id: int | None
+
+
+_FRAME: contextvars.ContextVar[RequestFrame | None] = contextvars.ContextVar("byul_audit_frame", default=None)
+
+
+def current_frame() -> RequestFrame | None:
+    frame = _FRAME.get()
+    return frame if frame and frame.lifetime.valid() else None
 
 
 @dataclass(frozen=True)
@@ -33,6 +74,7 @@ class StageCpuAccumulator:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self.lifetime = ScopeLifetime()
         self.total_ns = 0
         self.samples = 0
 
@@ -57,18 +99,20 @@ def stage_cpu_accumulator() -> Iterator[StageCpuAccumulator]:
     try:
         yield acc
     finally:
+        acc.lifetime.active = False
         _CURRENT_STAGE_CPU_ACC.reset(token)
 
 
 def record_worker_cpu_ns(delta_ns: int) -> None:
     """Record worker-thread CPU time into the active async stage accumulator, if any."""
     acc = _CURRENT_STAGE_CPU_ACC.get()
-    if acc is not None:
+    if acc is not None and acc.lifetime.valid():
         acc.add(delta_ns)
 
 
 def current_request_id() -> str | None:
-    return _CURRENT_REQUEST_ID.get()
+    frame = current_frame()
+    return frame.request_id if frame else None
 
 
 def external_request_id(
@@ -108,10 +152,15 @@ def gateway_request_id(
 
 
 @contextmanager
-def request_context(request_id: str | None) -> Iterator[None]:
-    """Bind a request_id into the current async/thread execution context."""
-    token = _CURRENT_REQUEST_ID.set(request_id)
+def request_context(request_id: str | None, *, stage: str | None = None) -> Iterator[RequestFrame]:
+    """Only link nested stages of the same explicitly identified request."""
+    parent = current_frame()
+    same = parent if parent and request_id and parent.request_id == request_id else None
+    frame = RequestFrame(ScopeLifetime(), request_id, stage, next(_STAGES) if stage else None,
+                         same.stage_id if same else None)
+    token = _FRAME.set(frame)
     try:
-        yield
+        yield frame
     finally:
-        _CURRENT_REQUEST_ID.reset(token)
+        frame.lifetime.active = False
+        _FRAME.reset(token)

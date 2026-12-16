@@ -148,47 +148,46 @@ def wrap_sync_stage(
         req_id, ext_req_id, raw_input, in_bytes, in_hash, net_key = _vllm_stage_inputs(
             writer, args, kwargs, request_id_extractor, input_extractor, net_key_extractor,
         )
-        start_wall = _utc_iso_now()
-        start_mono = time.monotonic_ns()
-        start_cpu = time.thread_time_ns()
-        slot_table = writer.slot_table
-        slot_idx = (
-            _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
-        )
-        if is_lab_inject_enabled():
-            # Keep audit-input extraction separate from the LAB marker check.
-            lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
-            if lab_payload is None:
-                lab_payload = args[1] if len(args) > 1 else kwargs
-            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
-            if stage == "chat_template_render":
-                maybe_run_lab_17_3_injection(lab_payload)
-        outcome = "ok"
-        error_type: str | None = None
-        try:
-            # Stage extractors may resolve a worker/core request independently
-            # of the caller's context. sys.audit must observe that same request.
-            with request_context(ext_req_id or req_id):
-                return original(*args, **kwargs)
-        except BaseException as exc:
-            outcome = "error"
-            error_type = type(exc).__name__
-            raise
-        finally:
-            if slot_table is not None:
-                _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
-            end_cpu = time.thread_time_ns()
-            end_mono = time.monotonic_ns()
-            end_wall = _utc_iso_now()
-            _vllm_audit_step(
-                writer, writer.write_record,
-                AuditSpan(
-                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
-                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
-                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
-                    external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
-                )
+        with request_context(ext_req_id or req_id, stage=stage) as frame:
+            start_wall = _utc_iso_now()
+            start_mono = time.monotonic_ns()
+            start_cpu = time.thread_time_ns()
+            slot_table = writer.slot_table
+            slot_idx = (
+                _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
             )
+            if is_lab_inject_enabled():
+                # Keep audit-input extraction separate from the LAB marker check.
+                lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
+                if lab_payload is None:
+                    lab_payload = args[1] if len(args) > 1 else kwargs
+                maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+                if stage == "chat_template_render":
+                    maybe_run_lab_17_3_injection(lab_payload)
+            outcome = "ok"
+            error_type: str | None = None
+            try:
+                return original(*args, **kwargs)
+            except BaseException as exc:
+                outcome = "error"
+                error_type = type(exc).__name__
+                raise
+            finally:
+                if slot_table is not None:
+                    _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+                end_cpu = time.thread_time_ns()
+                end_mono = time.monotonic_ns()
+                end_wall = _utc_iso_now()
+                _vllm_audit_step(
+                    writer, writer.write_record,
+                    AuditSpan(
+                        stage_id=frame.stage_id, parent_stage_id=frame.parent_stage_id,
+                        stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                        start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                        input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                        external_request_id=ext_req_id, cpu_ns=max(0, end_cpu - start_cpu),
+                    )
+                )
 
     wrapped._byul_audit_wrapped = True  # type: ignore[attr-defined]
     wrapped._byul_audit_original = original  # type: ignore[attr-defined]
@@ -218,47 +217,49 @@ def wrap_async_stage(
         req_id, ext_req_id, raw_input, in_bytes, in_hash, net_key = _vllm_stage_inputs(
             writer, args, kwargs, request_id_extractor, input_extractor, net_key_extractor,
         )
-        start_wall = _utc_iso_now()
-        start_mono = time.monotonic_ns()
-        slot_table = writer.slot_table
-        slot_idx = (
-            _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
-        )
-        if is_lab_inject_enabled():
-            # Keep audit-input extraction separate from the LAB marker check.
-            lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
-            if lab_payload is None:
-                lab_payload = args[1] if len(args) > 1 else kwargs
-            maybe_run_lab_17_2_injection(lab_payload, stage=stage)
-            if stage == "chat_template_render":
-                maybe_run_lab_17_3_injection(lab_payload)
-        outcome = "ok"
-        error_type: str | None = None
-        cpu_ns: int | None = None
-        try:
-            with request_context(ext_req_id or req_id), stage_cpu_accumulator() as cpu_acc:
-                try:
-                    return await original(*args, **kwargs)
-                finally:
-                    cpu_ns = cpu_acc.total_ns if cpu_acc.samples > 0 else None
-        except BaseException as exc:
-            outcome = "error"
-            error_type = type(exc).__name__
-            raise
-        finally:
-            if slot_table is not None:
-                _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
-            end_mono = time.monotonic_ns()
-            end_wall = _utc_iso_now()
-            _vllm_audit_step(
-                writer, writer.write_record,
-                AuditSpan(
-                    stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
-                    start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
-                    input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
-                    external_request_id=ext_req_id, cpu_ns=cpu_ns,
-                )
+        with request_context(ext_req_id or req_id, stage=stage) as frame:
+            start_wall = _utc_iso_now()
+            start_mono = time.monotonic_ns()
+            slot_table = writer.slot_table
+            slot_idx = (
+                _vllm_audit_step(writer, slot_table.enter, stage, req_id, ext_req_id) if slot_table is not None else None
             )
+            if is_lab_inject_enabled():
+                # Keep audit-input extraction separate from the LAB marker check.
+                lab_payload = raw_input if stage not in {"chat_template_render", "tokenize", "grammar_compile"} else None
+                if lab_payload is None:
+                    lab_payload = args[1] if len(args) > 1 else kwargs
+                maybe_run_lab_17_2_injection(lab_payload, stage=stage)
+                if stage == "chat_template_render":
+                    maybe_run_lab_17_3_injection(lab_payload)
+            outcome = "ok"
+            error_type: str | None = None
+            cpu_ns: int | None = None
+            try:
+                with stage_cpu_accumulator() as cpu_acc:
+                    try:
+                        return await original(*args, **kwargs)
+                    finally:
+                        cpu_ns = cpu_acc.total_ns if cpu_acc.samples > 0 else None
+            except BaseException as exc:
+                outcome = "error"
+                error_type = type(exc).__name__
+                raise
+            finally:
+                if slot_table is not None:
+                    _vllm_audit_step(writer, slot_table.exit, slot_idx, stage, req_id, ext_req_id, outcome=outcome)
+                end_mono = time.monotonic_ns()
+                end_wall = _utc_iso_now()
+                _vllm_audit_step(
+                    writer, writer.write_record,
+                    AuditSpan(
+                        stage_id=frame.stage_id, parent_stage_id=frame.parent_stage_id,
+                        stage=stage, request_id=req_id, start_mono_ns=start_mono, end_mono_ns=end_mono,
+                        start_wall=start_wall, end_wall=end_wall, outcome=outcome, error_type=error_type,
+                        input_bytes=in_bytes, input_sha256=in_hash, net_key=net_key,
+                        external_request_id=ext_req_id, cpu_ns=cpu_ns,
+                    )
+                )
 
     wrapped._byul_audit_wrapped = True  # type: ignore[attr-defined]
     wrapped._byul_audit_original = original  # type: ignore[attr-defined]

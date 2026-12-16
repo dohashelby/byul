@@ -136,5 +136,5 @@ def install_aux_collectors(
         collector = SysAuditCollector(writer, pod_uid=pod_uid)
         install_sys_audit_hook(collector)
         if engine == "vllm":
-            install_uniproc_batch_attribution()
+            install_uniproc_batch_attribution(writer)
     return slot_table

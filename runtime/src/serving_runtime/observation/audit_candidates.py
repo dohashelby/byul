@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from serving_runtime.common.request_ids import validated_sglang_response_rid
+from serving_runtime.common.request_ids import tagged_vllm_batch_id, validated_sglang_response_rid
 
 
 _INTERNAL_CORE_SUFFIX_RE = re.compile(r"^((?:chatcmpl|cmpl)-.+)-[0-9a-fA-F]{8}$")
@@ -51,7 +51,10 @@ def candidate_index(candidates: list[dict[str, Any]]) -> CandidateIndex:
     for cand in candidates:
         rid = cand.get("request_id")
         if isinstance(rid, str) and rid:
-            exact.setdefault(rid, cand)
+            # A duplicate Gateway row cannot be disambiguated by its request ID.
+            exact[rid] = {} if rid in exact else cand
+        else:
+            continue
         for field in ("request_id", "upstream_request_id", "x_request_id"):
             for key in request_id_variants(cand.get(field)):
                 bucket = aliases.setdefault(key, [])
@@ -69,9 +72,9 @@ def audit_ids_match(record: dict[str, Any], pod_uid: str | None, pid: int | None
         return False
     rec_pid = record.get("pid")
     rec_tid = record.get("tid")
-    if pid is not None and rec_pid != pid:
+    if pid is not None and (type(rec_pid) is not int or rec_pid != pid):
         return False
-    if tid is not None and rec_tid != tid:
+    if tid is not None and (type(rec_tid) is not int or rec_tid != tid):
         return False
     if pid is None and tid is None:
         return False
@@ -86,18 +89,37 @@ def resolve_candidates(
     if record.get("engine") == "sglang":
         rid = validated_sglang_response_rid(record.get("request_id"))
         matches = native_sglang.get(rid, []) if rid else []
-        if not matches:
+        if not matches or record.get("gateway_request_id") is not None:
             return []
-        # A collision with another Gateway alias is still ambiguous.
-        return list({cand["request_id"]: cand for cand in (*matches, *aliases.get(rid, []))}.values())
-    gw_id = record.get("gateway_request_id")
-    if isinstance(gw_id, str) and gw_id in exact:
-        return [exact[gw_id]]
-    for field in ("gateway_request_id", "external_request_id", "request_id"):
-        for key in request_id_variants(record.get(field)):
-            if key in aliases:
-                return aliases[key]
-    return []
+        if record.get("external_request_id") not in (None, rid):
+            return []
+        # The opaque engine RID alone cannot resolve a collision with a Gateway alias.
+        result = {cand["request_id"]: cand for cand in (*matches, *aliases.get(rid, []))}
+    else:
+        result = None
+        for field in ("gateway_request_id", "external_request_id", "request_id"):
+            raw = record.get(field)
+            if raw is None:
+                continue
+            if not isinstance(raw, str) or not raw:
+                return []
+            if field == "gateway_request_id" and raw in exact:
+                bucket = {raw: exact[raw]}
+            else:
+                keys = request_id_variants(raw)
+                # vLLM sys.audit can emit the unprefixed tagged core ID.
+                if record.get("engine") == "vllm" and (tag := tagged_vllm_batch_id(raw)):
+                    keys.append(tag)
+                bucket = {cand["request_id"]: cand for key in keys for cand in aliases.get(key, ())}
+            if result is None:
+                result = bucket
+            else:
+                result = {rid: cand for rid, cand in result.items() if rid in bucket}
+            if not result:
+                return []
+    if not result or any(not exact.get(rid) for rid in result):
+        return []
+    return list(result.values())
 
 
 def coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: bool = True) -> bool:
@@ -105,6 +127,10 @@ def coverage_degraded(coverage: dict[str, Any] | None, *, include_relay_gap: boo
         return False
     return bool(
         coverage.get("dropped_span_reports")
+        or coverage.get("state") in ("degraded", "unavailable", "incomplete", "error")
+        or coverage.get("record_limit_hit")
+        or coverage.get("relay_gap_read_errors")
+        or coverage.get("relay_gap_status") == "read_error"
         or coverage.get("truncated")
         or coverage.get("byte_limit_hit")
         or coverage.get("row_limit_hit")

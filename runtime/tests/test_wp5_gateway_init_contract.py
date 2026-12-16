@@ -445,7 +445,7 @@ def test_wp5_gateway_init_contract(case, tmp_path):
         if name == "Relay":
             kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}, "max_connect_workers": 64}
         if name == "QueryService":
-            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": 300.0}
+            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": attributes["request_deadline_s"]}
         if name == "RecordRetention":
             kwargs = {**kwargs, "settings_path": None}
         if name == "EngineHealthEvents":

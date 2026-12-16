@@ -3,6 +3,8 @@
 import argparse
 import sys
 
+from serving_runtime.config.config import MVPConfig
+
 from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
 
 
@@ -34,18 +36,18 @@ def _add_arguments_1(mvp_parser, *, production):
         help=("시작할 때 검증해 적용할 정책 묶음 디렉터리" if production
               else "시작할 때 한 번 검증해 적용할 LAB 정책 묶음 디렉터리"),
     )
-    mvp_parser.add_argument("--gateway-port", type=int, default=8080, metavar="N")
-    mvp_parser.add_argument("--engine-port", type=int, default=8088, metavar="N")
+    mvp_parser.add_argument("--gateway-port", type=int, default=MVPConfig.gateway_port, metavar="N")
+    mvp_parser.add_argument("--engine-port", type=int, default=MVPConfig.engine_port, metavar="N")
     if production:
         mvp_parser.add_argument("--inference-port", type=int, metavar="PORT", help="별도 HTTPS 추론 포트")
         mvp_parser.add_argument("--inference-tls-cert", metavar="PATH", help="추론 수신부 TLS 인증서·체인")
         mvp_parser.add_argument("--inference-tls-key", metavar="PATH", help="추론 수신부 TLS 개인 키")
-    mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
+    mvp_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default=MVPConfig.backend)
     mvp_parser.add_argument("--backend-config", metavar="PATH")
     add_runtime_data_dir(mvp_parser)
-    mvp_parser.add_argument("--relay-timeout", type=float, default=5.0, metavar="SECONDS")
-    mvp_parser.add_argument("--stream-idle-timeout", type=float, default=30.0, metavar="SECONDS")
-    mvp_parser.add_argument("--request-deadline", type=float, default=300.0, metavar="SECONDS")
+    mvp_parser.add_argument("--relay-timeout", type=float, default=MVPConfig.relay_timeout_s, metavar="SECONDS")
+    mvp_parser.add_argument("--stream-idle-timeout", type=float, default=MVPConfig.stream_idle_timeout_s, metavar="SECONDS")
+    mvp_parser.add_argument("--request-deadline", type=float, default=MVPConfig.request_deadline_s, metavar="SECONDS")
     mvp_parser.add_argument(
         "--stream-liveness-interval",
         dest="stream_liveness_interval_s",
@@ -53,10 +55,10 @@ def _add_arguments_1(mvp_parser, *, production):
         metavar="SECONDS",
         help="chat 스트림 응답 헤더 뒤 유휴 시 연결 확인 SSE 주석 간격(기본 꺼짐)",
     )
-    mvp_parser.add_argument("--max-concurrency", type=int, default=2, metavar="N")
-    mvp_parser.add_argument("--max-connections", type=int, default=64, metavar="N")
-    mvp_parser.add_argument("--request-header-timeout", type=float, default=5.0, metavar="SECONDS")
-    mvp_parser.add_argument("--request-body-timeout", type=float, default=10.0, metavar="SECONDS")
+    mvp_parser.add_argument("--max-concurrency", type=int, default=MVPConfig.max_concurrent_requests, metavar="N")
+    mvp_parser.add_argument("--max-connections", type=int, default=MVPConfig.max_connections, metavar="N")
+    mvp_parser.add_argument("--request-header-timeout", type=float, default=MVPConfig.request_header_timeout_s, metavar="SECONDS")
+    mvp_parser.add_argument("--request-body-timeout", type=float, default=MVPConfig.request_body_timeout_s, metavar="SECONDS")
     add_observation_scope(mvp_parser)
     mvp_parser.add_argument("--revocations", metavar="PATH")
     mvp_parser.add_argument(
@@ -119,7 +121,7 @@ def _add_arguments_2(mvp_parser):
     mvp_parser.add_argument(
         "--target-stale-grace-s",
         type=float,
-        default=600.0,
+        default=MVPConfig.target_stale_grace_s,
         metavar="SECONDS",
         help="직전 정상 대상 Pod 스냅숏으로 요청을 처리할 수 있는 유예 시간(기본 600초)",
     )
@@ -135,20 +137,20 @@ def _add_arguments_2(mvp_parser):
     )
     mvp_parser.add_argument("--baseline", metavar="PATH")
     mvp_parser.add_argument("--manifest", metavar="PATH")
-    mvp_parser.add_argument("--collector-interval", type=float, default=5.0, metavar="SECONDS")
+    mvp_parser.add_argument("--collector-interval", type=float, default=MVPConfig.collector_interval_s, metavar="SECONDS")
     for flag, asset_option in (
         ("--asset-manifest", {"metavar": "PATH"}),
         ("--asset-report", {"metavar": "PATH", "help": "엔진 노드가 점검해 전송한 결과 파일(분리 배치). --asset-manifest 필요"}),
         ("--asset-interval", {"type": float, "default": 60.0, "metavar": "SECONDS"}),
     ):
         mvp_parser.add_argument(flag, **asset_option)
-    mvp_parser.add_argument("--retention-max-age-days", type=float, default=7.0, metavar="DAYS")
-    mvp_parser.add_argument("--retention-max-bytes", type=int, default=5 * 1024**3, metavar="BYTES")
-    mvp_parser.add_argument("--retention-interval", type=float, default=3600.0, metavar="SECONDS")
+    mvp_parser.add_argument("--retention-max-age-days", type=float, default=MVPConfig.retention_max_age_days, metavar="DAYS")
+    mvp_parser.add_argument("--retention-max-bytes", type=int, default=MVPConfig.retention_max_bytes, metavar="BYTES")
+    mvp_parser.add_argument("--retention-interval", type=float, default=MVPConfig.retention_interval_s, metavar="SECONDS")
     mvp_parser.add_argument(
         "--retention-enforce",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=MVPConfig.retention_enforce,
         help="보존 한도를 넘은 기록을 삭제(기본 켬). 증거 보존은 retention hold로 지정",
     )
     mvp_parser.add_argument("--retention-hold", metavar="PATH", help="삭제하지 않을 실행·요청 ID 목록")
@@ -186,12 +188,12 @@ def _add_arguments_2(mvp_parser):
         type=_observation_feed,
         metavar="KIND=PATH",
     )
-    mvp_parser.add_argument("--observation-origin", choices=("synthetic", "real"), default="real")
+    mvp_parser.add_argument("--observation-origin", choices=("synthetic", "real"), default=MVPConfig.observation_origin)
     mvp_parser.add_argument("--observation-environment", metavar="NAME")
     mvp_parser.add_argument("--observation-run-id", metavar="ID")
     mvp_parser.add_argument("--observation-intent", metavar="PATH")
     mvp_parser.add_argument("--cilium-policy-status", action="store_true")
-    mvp_parser.add_argument("--collector-stale-after", type=float, default=15.0, metavar="SECONDS")
+    mvp_parser.add_argument("--collector-stale-after", type=float, default=MVPConfig.collector_stale_after_s, metavar="SECONDS")
 
 
 def _check_conflicts(args, parser):
@@ -287,7 +289,6 @@ def _options_from_args(args):
 
 def run(args, parser) -> int:
     from serving_runtime.gateway.app import run
-    from serving_runtime.config.config import MVPConfig
     from serving_runtime.policy.policy_bundle import verify_policy_bundle
 
     _check_conflicts(args, parser)

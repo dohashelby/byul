@@ -297,7 +297,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
         root = Path(config.data_dir)
         source = IncidentQuery(
             root / "gateway_records.jsonl", config.engine_audit_dir, root / "observations.jsonl",
-            WindowReadOptions(gateway_margin_s=config.request_deadline_s, require_observation_index=True),
+            WindowReadOptions(gateway_margin_s=self.request_deadline_s, require_observation_index=True),
             config.tetragon_identities_path, self._tetragon_context,
         )
         if kind == "attribute":
@@ -331,7 +331,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
             native_receipt_lookup=self._native_receipts.lookup if self._native_receipts else None,
             native_receipt_restore=self._native_receipts.restore_matching if self._native_receipts else None,
             observation_store=self._observations.store,
-            gateway_margin_s=config.request_deadline_s,
+            gateway_margin_s=self.request_deadline_s,
             **({"engine_audit_path": config.engine_audit_dir} if config.engine_audit_dir else {}),
             **(
                 {

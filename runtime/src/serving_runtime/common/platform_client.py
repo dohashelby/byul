@@ -16,6 +16,36 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _read_token(path: Path) -> str:
+    # Use the installer's input ceiling. Check the actual descriptor before reading.
+    limit = 1024 * 1024
+    original = path.lstat()
+    if not stat.S_ISREG(original.st_mode):
+        raise ValueError("agent token file requires a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or not os.path.samestat(original, info)
+            or info.st_mode & 0o077
+            or info.st_uid not in {0, os.getuid()}
+        ):
+            raise ValueError("agent token file requires private permissions and trusted ownership")
+        if not 0 < info.st_size <= limit:
+            raise ValueError("invalid agent token file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) != info.st_size:
+            raise ValueError("invalid agent token file")
+    finally:
+        os.close(fd)
+    token = raw.removesuffix(b"\r\n") if raw.endswith(b"\r\n") else raw.removesuffix(b"\n")
+    if not token or any(byte < 33 or byte > 126 for byte in token):
+        raise ValueError("invalid agent token file")
+    return token.decode("ascii")
+
+
 class PlatformClient:
     def __init__(self, url: str, token_file: str, ca_file: str | None = None):
         parsed = urlparse(url)
@@ -30,18 +60,7 @@ class PlatformClient:
             or (parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"})
         ):
             raise ValueError("platform URL requires HTTPS (HTTP only for loopback)")
-        path = Path(token_file)
-        info = path.stat()
-        if (
-            path.is_symlink()
-            or not stat.S_ISREG(info.st_mode)
-            or info.st_mode & 0o077
-            or info.st_uid not in {0, os.getuid()}
-        ):
-            raise ValueError("agent token file requires private permissions and trusted ownership")
-        self._token = path.read_text().strip()
-        if not self._token or "\n" in self._token or "\r" in self._token:
-            raise ValueError("invalid agent token file")
+        self._token = _read_token(Path(token_file))
         self.base = url.rstrip("/") + "/api/runtime/operations"
         # cafile replaces the default trust store; never disable verification.
         if ca_file is not None and not ca_file:

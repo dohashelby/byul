@@ -331,3 +331,40 @@ def test_report_binding_needs_a_session_approver(store_client, monkeypatch):
     response = _request(store_client, policy, approved_update_report=report)
     assert response.status_code == 403
     assert response.json()["code"] == "DEPLOYMENT_APPROVER_REQUIRED"
+
+
+def test_profiled_archive_reproduces_approved_bytes_with_stub_verdict(store_client, monkeypatch):
+    """Exercise the builder and receipt, not the native Guard verdict."""
+    from byul_platform.routes import bundle_export as api
+
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state, "settings", replace(state.settings, login_enabled=True,
+                                                    deployment_required_checks=("REQ-03",)))
+    env, policy = _inputs()
+    state.environments.append(env["environment_id"], 1, env, status="DRAFT", label=None)
+    saved = state.policies.append(policy["policy_id"], 1, policy, status="CONFIRMED",
+                                  label=policy["policy_version"], author_id="separate-author")
+    ref = dict(policy_id=saved.doc_id, policy_version=policy["policy_version"], sha256=saved.sha256)
+    report = dict(kind="RPT", id="RPT-contract", revision=1, sha256="c"*64)
+    generation = ["one"]
+    monkeypatch.setattr(api, "check_deployment", lambda *_: (ref, tuple(generation)))
+
+    def issue(operator):
+        request = api.BundleExportRequest(environment_id=env["environment_id"], environment_revision=1,
+            bundle_id="paired", approved_update_report=None if operator else report)
+        return api.build_bundle_archive(saved.doc_id, 1, request, state,
+            requested_by_role="runtime_operator" if operator else "approver",
+            requested_by=None if operator else policy["approval"]["approved_by"])
+
+    assert issue(True).status_code == 409
+    first = issue(False)
+    assert first.status_code == 200, first.body[:300]
+    assert issue(False).status_code == 409
+    second = issue(True)
+    assert second.status_code == 200, second.body[:300]
+    assert first.headers["X-Byul-Bundle-Metadata"] == second.headers["X-Byul-Bundle-Metadata"]
+    with tarfile.open(fileobj=io.BytesIO(second.body), mode="r:gz") as archive:
+        manifest = json.load(archive.extractfile("paired/bundle.json"))
+    assert manifest["update_verification"]["report_ref"] == report
+    generation.append("two")
+    assert issue(True).status_code == 409

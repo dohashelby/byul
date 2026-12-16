@@ -41,13 +41,21 @@ def sensor_selector() -> str:
     return value
 
 
-def sensor_daemonset() -> str:
-    name = os.environ.get("BYUL_TETRAGON_DAEMONSET", "tetragon")
+def _daemonset(component: str) -> str:
+    name = os.environ.get(f"BYUL_{component.upper()}_DAEMONSET", component.lower())
     if len(name) > 253 or not all(
         re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", label) for label in name.split(".")
     ):
-        raise ValueError("invalid Tetragon DaemonSet name")
+        raise ValueError(f"invalid {component} DaemonSet name")
     return name
+
+
+def sensor_daemonset() -> str:
+    return _daemonset("Tetragon")
+
+
+def cilium_daemonset() -> str:
+    return _daemonset("Cilium")
 
 
 def sensor_namespace(namespace: str | None = None) -> str:

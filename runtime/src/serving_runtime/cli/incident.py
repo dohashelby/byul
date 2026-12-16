@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 from typing import Any
 
@@ -25,7 +26,7 @@ _COMMON_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--observation-records", {"default": DEFAULT_OBSERVATION_RECORDS, "help": "관측(Tetragon/clock_sample) JSONL 경로"}),
     ("--clock-snapshot", {"default": None, "help": "시계 표본을 포함한 Tetragon 신원 스냅숏"}),
     ("--clock-context", {"default": None, "help": "신원 스냅숏의 Kubernetes context"}),
-    ("--gateway-config", {"default": None, "help": "Gateway 설정 JSON 경로(request_deadline_s로 읽기 여유 계산, 없으면 300초)"}),
+    ("--gateway-config", {"default": None, "help": "Gateway 노드 .toml 또는 JSON 경로(backend 요청 기한 우선, 기본 300초)"}),
     ("--max-read-mb", {"type": float, "default": DEFAULT_MAX_READ_MB, "help": "조회당 최대 읽기 상한(MiB)"}),
 )
 
@@ -63,10 +64,21 @@ def _max_read_bytes(max_read_mb: float) -> int:
     return int(max_read_mb * 1024 * 1024)
 
 
+def _gateway_margin(path: str | Path | None) -> float:
+    if path is None or Path(path).suffix.lower() != ".toml":
+        return resolve_gateway_margin_s(path)
+    from serving_runtime.gateway.node_settings import saved_settings
+
+    try:
+        return saved_settings(path, check_timing=False)["request_deadline_s"]
+    except (OSError, ValueError, OverflowError, RuntimeError) as error:
+        raise ValueError("--gateway-config TOML 또는 backend 요청 기한을 확인하세요") from error
+
+
 def _read_options(args: argparse.Namespace) -> WindowReadOptions:
     return WindowReadOptions(
         max_read_bytes=_max_read_bytes(args.max_read_mb),
-        gateway_margin_s=resolve_gateway_margin_s(getattr(args, "gateway_config", None)),
+        gateway_margin_s=_gateway_margin(getattr(args, "gateway_config", None)),
     )
 
 

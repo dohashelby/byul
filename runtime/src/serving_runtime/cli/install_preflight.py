@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from ..common.kube_context import sensor_daemonset, validate_kube_context
+from ..common.kube_context import cilium_daemonset, sensor_daemonset, validate_kube_context
 from ..common.node_capacity import ready_gpu_counts
 
 
@@ -187,6 +187,10 @@ def _worker_coverage(base, namespace, daemonset, names, show_names, name, featur
 
 
 def run(args, parser):
+    try:
+        daemons = {"cilium": cilium_daemonset(), "tetragon": sensor_daemonset()}
+    except ValueError as error:
+        parser.error(str(error))
     if os.geteuid() == 0:
         parser.error("검토한 읽기용 kubeconfig를 사용해 일반 사용자 권한으로 실행하세요.")
     try:
@@ -215,7 +219,7 @@ def run(args, parser):
         ("tetragon", args.tetragon_namespace, "tracingpoliciesnamespaced.cilium.io", "Tetragon 엔진 행위 관측"),
     ):
         checks.append(_crd_check(_read(base, ["crd", crd]), component + "_policy_api", feature))
-        daemon_name = sensor_daemonset() if component == "tetragon" else component
+        daemon_name = daemons[component]
         daemonset = _read(base, [f"daemonset/{daemon_name}", f"--namespace={namespace}"])
         checks.append(_daemonset_check(daemonset, component + "_daemonset", feature))
         coverage, worker_coverage[component] = _worker_coverage(

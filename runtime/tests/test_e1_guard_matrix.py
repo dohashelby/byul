@@ -240,7 +240,7 @@ def test_two_target_guarded_deploy_and_restore_matrix():
         cleanup.enter_context(patch.object(KubernetesTargetCollector, "collect", synthetic_pods))
         cleanup.enter_context(patch.object(bundle_tools, "_check_deployed_permissions"))
         cleanup.enter_context(patch.object(bundle_tools, "_run", restart))
-        cleanup.enter_context(patch.object(bundle_tools, "_port_forward", lambda context, namespace, *args:
+        cleanup.enter_context(patch.object(bundle_tools, "_port_forward", lambda context, namespace, *args, **kwargs:
                                              nullcontext(address(namespace.removesuffix("-lab")))))
         for engine in ("vllm", "sglang"):
             start_gateway(engine)

@@ -195,9 +195,19 @@ def _kubectl(context: str, namespace: str, kubeconfig: str | None) -> list[str]:
     return command + ["--context", context, "-n", namespace]
 
 
+def _remaining(deadline: float | None, cap: float) -> float:
+    if deadline is None:
+        return cap
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Gateway verification deadline exceeded")
+    return min(remaining, cap)
+
+
 @contextmanager
 def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_port: int, *,
-                  resource: str | None = None):
+                  resource: str | None = None, deadline: float | None = None):
+    expires = time.monotonic() + _remaining(deadline, 10)
     command = _kubectl(context, namespace, kubeconfig) + [
         "port-forward",
         resource if resource is not None else gateway_resource(),
@@ -210,21 +220,23 @@ def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_p
         assert process.stdout is not None
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            deadline = time.monotonic() + 10
             local_port = None
-            while time.monotonic() < deadline:
-                if not selector.select(timeout=min(0.5, max(0, deadline - time.monotonic()))):
+            pending = b""
+            while time.monotonic() < expires:
+                if not selector.select(timeout=min(0.5, max(0, expires - time.monotonic()))):
                     if process.poll() is not None:
                         break
                     continue
-                line = process.stdout.readline()
-                match = re.search(r"Forwarding from 127\.0\.0\.1:([0-9]+) ->", line)
+                # A partial line must not block readiness beyond the deadline.
+                chunk = os.read(process.stdout.fileno(), 4096)
+                pending = pending[-128:] + chunk
+                match = re.search(rb"Forwarding from 127\.0\.0\.1:([0-9]+) ->", pending)
                 if match:
                     local_port = int(match.group(1))
                     break
-                if not line or process.poll() is not None:
+                if not chunk or process.poll() is not None:
                     break
-        if local_port is None:
+        if local_port is None or time.monotonic() >= expires:
             raise StatusUnavailable("새 Gateway port-forward를 열 수 없습니다")
         yield f"http://127.0.0.1:{local_port}"
     finally:
@@ -242,11 +254,13 @@ def urlopen(request, *, timeout):
     return build_opener(NoRedirect()).open(request, timeout=timeout)
 
 
-def _status(url: str, token: str | None) -> dict:
+def _status(url: str, token: str | None, *, deadline: float | None = None) -> dict:
     def request(auth: str | None):
         headers = {"Authorization": "Bearer " + auth} if auth else {}
-        with urlopen(Request(url + "/api/status", headers=headers), timeout=5) as response:
-            return json.load(response)
+        with urlopen(Request(url + "/api/status", headers=headers), timeout=_remaining(deadline, 5)) as response:
+            result = json.load(response)
+        _remaining(deadline, 5)
+        return result
 
     try:
         document = request(None)
@@ -283,22 +297,27 @@ def _gateway_status(
 ) -> dict:
     """Read this deployment through a fresh forward; a local URL is opt-in."""
     deadline = time.monotonic() + timeout
+    # Zero retains the existing single attempt with no retry.
+    budget = deadline if timeout > 0 else None
     while True:
         try:
             connection = (
                 nullcontext(status_url)
                 if status_url is not None
-                else _port_forward(context, namespace, kubeconfig, remote_port)
+                else _port_forward(context, namespace, kubeconfig, remote_port, deadline=budget)
             )
             with connection as url:
-                return _status(url, token)
+                result = _status(url, token, deadline=budget)
+            _remaining(budget, timeout)
+            return result
         except (URLError, TimeoutError, OSError, ValueError, StatusUnavailable) as error:
             if time.monotonic() >= deadline:
                 raise StatusUnavailable(type(error).__name__) from None
         time.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
 
-def _normal_canary(url: str, token: str | None, model: str, max_tokens: int) -> dict:
+def _normal_canary(url: str, token: str | None, model: str, max_tokens: int, *,
+                   deadline: float | None = None) -> dict:
     """One bounded ordinary chat request through the deployed Gateway."""
     headers = {"Content-Type": "application/json"}
     if token is not None:
@@ -312,11 +331,13 @@ def _normal_canary(url: str, token: str | None, model: str, max_tokens: int) -> 
         }
     ).encode("utf-8")
     try:
-        with urlopen(Request(url + "/v1/chat/completions", data=raw, headers=headers), timeout=20) as response:
+        with urlopen(Request(url + "/v1/chat/completions", data=raw, headers=headers),
+                     timeout=_remaining(deadline, 20)) as response:
             if response.status != 200:
                 raise StatusMismatch("normal canary returned a non-success status")
             body = response.read(1024 * 1024 + 1)
             request_id = response.headers.get("X-Request-ID")
+            _remaining(deadline, 20)
     except HTTPError as error:
         raise StatusMismatch(f"normal canary rejected (HTTP {error.code})") from error
     if len(body) > 1024 * 1024:
@@ -362,11 +383,13 @@ def _checked_status(
     canary_max_tokens: int = 8,
 ) -> dict | None:
     deadline = time.monotonic() + timeout
+    budget = deadline if timeout > 0 else None
     last_error = ""
     while True:
         try:
-            with _port_forward(context, namespace, kubeconfig, remote_port, resource=resource) as url:
-                status = _status(url, token)
+            with _port_forward(context, namespace, kubeconfig, remote_port, resource=resource, deadline=budget) as url:
+                status = _status(url, token, deadline=budget)
+                _remaining(budget, timeout)
                 bundle_status = status.get("policy_bundle")
                 policy_status = status.get("policy")
                 if (
@@ -407,15 +430,17 @@ def _checked_status(
                     backend = status.get("backend")
                     if not isinstance(backend, dict) or backend.get("healthy") is not True:
                         raise StatusUnavailable("/api/status 실행 엔진의 정상 상태가 확인되지 않았습니다")
+                result = None
                 if canary_model is not None:
-                    canary = _normal_canary(url, canary_token, canary_model, canary_max_tokens)
-                    return {
+                    canary = _normal_canary(url, canary_token, canary_model, canary_max_tokens, deadline=budget)
+                    result = {
                         "bundle_id": bundle_id,
                         "bundle_sha256": expected_bundle_sha256,
                         "target_id": expected_target_id,
                         "canary": canary,
                     }
-                return None
+            _remaining(budget, timeout)
+            return result
         except (URLError, TimeoutError, OSError, ValueError, StatusUnavailable) as error:
             last_error = str(error) if isinstance(error, StatusUnavailable) else type(error).__name__
         if time.monotonic() >= deadline:

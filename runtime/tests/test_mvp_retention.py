@@ -645,6 +645,9 @@ def test_live_retention_file_preserves_records_on_bad_update(tmp_path):
     store.append({"request_id": "one", "phase": "final", "recorded_at": iso(5)})
     retention = RecordRetention(tmp_path, settings_path=settings, enforce=True)
     settings.write_text(json.dumps(dict(max_age_days=10, max_bytes=65536)))
+    settings.chmod(0o660)
+    assert retention.settings()["error"]
+    settings.chmod(0o600)
     assert retention.run(now=NOW)["limits"]["max_age_days"] == 10
     assert store.read_all()[0]
     for invalid in ('{}', '{"max_age_days":1,"max_bytes":false}', '{"max_age_days":1,"max_bytes":1,"enforce":true}'):

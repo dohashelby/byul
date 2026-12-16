@@ -35,7 +35,7 @@ class PrivateRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError:
-                raise HTTPException(422, "사용자, 그룹, 역할과 한도 입력을 확인하세요.") from None
+                raise HTTPException(422, "운영 설정 입력 항목과 값의 형식을 확인하세요.") from None
         return private
 
 

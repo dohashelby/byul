@@ -34,6 +34,7 @@ class Settings:
     contracts_dir: Path = DEFAULT_CONTRACTS_DIR
     web_dist: Path = DEFAULT_WEB_DIST
     examples_override: Path | None = None
+    notify_dir: Path | None = None
     retention_file: Path | None = None
     runtime_auth_file: Path | None = None
     runtime_base_url: str | None = None
@@ -106,6 +107,7 @@ class Settings:
             contracts_dir=_path("BYUL_CONTRACTS_DIR") or DEFAULT_CONTRACTS_DIR,
             examples_override=_path("BYUL_EXAMPLES_DIR"),
             web_dist=_path("BYUL_WEB_DIST") or DEFAULT_WEB_DIST,
+            notify_dir=_path("BYUL_NOTIFY_DIR"),
             retention_file=_path("BYUL_RETENTION_FILE"),
             runtime_auth_file=_path("BYUL_RUNTIME_AUTH_FILE"),
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,

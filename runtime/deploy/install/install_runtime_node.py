@@ -53,6 +53,8 @@ COPY = ("src", "tools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
     "SENSOR_NAMESPACE": "kube-system",
+    "ENGINE_SELECTOR": "app=serving-engine",
+    "MONITOR_POLICIES": "",
     "GATEWAY_DEPLOYMENT": "serving-gateway",
     "GATEWAY_PORT": "8080",
     "TETRAGON_DAEMONSET": "tetragon",
@@ -186,6 +188,16 @@ def load_config(path, role="all"):
         name = config[key]
         require(len(name) <= 253 and all(dns_label.fullmatch(part) for part in name.split(".")),
                 f"{key} 형식이 잘못됐습니다.")
+    selector = config["ENGINE_SELECTOR"]
+    require(len(selector) <= 1024 and all(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9./_-]*=[A-Za-z0-9][A-Za-z0-9._-]*", pair)
+        for pair in selector.split(",")
+    ), "ENGINE_SELECTOR에 쉼표로 구분한 key=value 목록이 필요합니다.")
+    policies = monitor_policies(config)
+    require(len(policies) == len(set(policies)) and all(
+        len(name) <= 253 and all(dns_label.fullmatch(part) for part in name.split("."))
+        for name in policies
+    ), "MONITOR_POLICIES에 중복 없는 정책 이름이 필요합니다.")
     port = config["GATEWAY_PORT"]
     require(re.fullmatch("[1-9][0-9]{0,4}", port) and int(port) <= 65535, "GATEWAY_PORT 형식이 잘못됐습니다.")
     require(re.fullmatch(r"[A-Za-z0-9_.=/,-]{1,253}", config["TETRAGON_SELECTOR"]),
@@ -246,6 +258,18 @@ def selected_units(config, role="all"):
     return role_units(role) + (("byul-cache-observer.service",) if cache else ())
 
 
+def monitor_policies(config):
+    value = config["MONITOR_POLICIES"]
+    return value.split(",") if value else []
+
+
+def status_scope(config):
+    args = ["--engine-selector", config["ENGINE_SELECTOR"]]
+    for name in monitor_policies(config):
+        args.extend(["--require-policy", name])
+    return args
+
+
 def render(config, execute=False, role="all"):
     """Return artifacts in memory; never echo rendered configuration."""
     result = {}
@@ -262,6 +286,10 @@ def render(config, execute=False, role="all"):
             flags=re.M,
         )
         if name == "serving-runtime-monitor-window.service":
+            if policies := monitor_policies(config):
+                marker = "--policy runtime-tg-secret-01 "
+                require(text.count(marker) == 1, "monitor-window 정책 인자를 확인하세요.")
+                text = text.replace(marker, "".join(f"--policy {policy} " for policy in policies))
             text = text.replace("--trusted-owner-uid 10000", "--trusted-owner-uid " + config["GATEWAY_UID"])
         if name in ("serving-runtime-tetragon-status.service", AGENT_UNIT):
             variables = "".join(f"Environment=BYUL_{key}={config[key]}\n" for key in (
@@ -269,6 +297,8 @@ def render(config, execute=False, role="all"):
             ))
             text = text.replace("[Service]\n", "[Service]\n" + variables, 1)
         if name == "serving-runtime-tetragon-status.service":
+            require(text.count(" --expected-policies ") == 1, "Tetragon 상태 서비스 인자를 확인하세요.")
+            text = text.replace(" --expected-policies ", " " + " ".join(status_scope(config)) + " --expected-policies ")
             text = text.replace("Environment=BYUL_ENGINE_NAMESPACE=serving-lab",
                                 f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}")
         if name == "serving-runtime-agent.service":
@@ -481,6 +511,11 @@ def validate_baseline(path, config):
         ),
         "baseline은 monitor 정책만 허용합니다.",
     )
+
+    expected = set(monitor_policies(config))
+    if expected:
+        actual = {p["name"] for p in value["policies"] if p["namespace"] == config["NAMESPACE"]}
+        require(expected <= actual, "baseline에서 운영 namespace의 지정 감시 정책을 확인할 수 없습니다.")
 
 
 def group_check(name, gid):
@@ -839,6 +874,7 @@ def capture_baseline(config, capture):
                 STATE / "tetragon-state.json",
                 "--public-output",
                 OBSERVATION / "tetragon-status/tetragon-state.json",
+                *status_scope(config),
                 "--capture-baseline",
                 candidate,
             ]

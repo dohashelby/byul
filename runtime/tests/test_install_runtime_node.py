@@ -63,6 +63,24 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             with self.assertRaises(installer.InstallError):
                 installer.load_config(self.config)
 
+    def test_monitor_scope_reaches_baseline_and_both_services(self):
+        self.write_config(self.text + "ENGINE_SELECTOR=app=other,tier=blue\nMONITOR_POLICIES=auth.read,exec-safe\n")
+        cfg = installer.load_config(self.config)
+        units = installer.render(cfg)
+        status = units["serving-runtime-tetragon-status.service"].decode()
+        monitor = units["serving-runtime-monitor-window.service"].decode()
+        self.assertIn("--engine-selector app=other,tier=blue --require-policy auth.read --require-policy exec-safe", status)
+        self.assertIn("--policy auth.read --policy exec-safe", monitor)
+        self.assertNotIn("runtime-tg-secret-01", monitor)
+        with patch.object(installer.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=os.getuid())):
+            with self.assertRaises(installer.InstallError):
+                installer.validate_baseline(self.baseline(), cfg)
+        for value in ("MONITOR_POLICIES=x,x", "MONITOR_POLICIES=*",
+                      "MONITOR_POLICIES=a --watch", "ENGINE_SELECTOR=--watch", "ENGINE_SELECTOR=app=a,"):
+            self.write_config(self.text + value + "\n")
+            with self.assertRaises(installer.InstallError):
+                installer.load_config(self.config)
+
     def test_installer_separates_engine_and_sensor_namespace(self):
         self.write_config(self.text + "SENSOR_NAMESPACE=custom-sensors\n")
         cfg = installer.load_config(self.config)
@@ -542,6 +560,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                 installer.capture_baseline(config, True)
 
     def test_capture_uses_agent_umask_and_accepts_only_verified_candidate(self):
+        self.write_config(self.text + "ENGINE_SELECTOR=app=custom\nMONITOR_POLICIES=test-policy\n")
         config = installer.load_config(self.config)
         baseline = self.root / "new-baseline.json"
         calls = []
@@ -562,6 +581,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             installer.capture_baseline(config, True)
         self.assertTrue(baseline.exists())
         self.assertIn("runtime-agent", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--engine-selector") + 1], "app=custom")
+        self.assertEqual(calls[0][calls[0].index("--require-policy") + 1], "test-policy")
         self.assertTrue(any("umask 022" in str(v) for v in calls[0]))
         self.assertEqual(
             calls[0][calls[0].index("--public-output") + 1],

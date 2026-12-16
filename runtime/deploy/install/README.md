@@ -290,6 +290,8 @@ PYVERIFY
 
 ### 센서 대상 지정
 
+`ENGINE_SELECTOR`에 엔진 Pod의 라벨을 입력한다(기본 `app=serving-engine`, 여러 조건은 쉼표로 구분). 최초 기준 상태 수집과 이후 상태 서비스가 같은 선택자를 사용한다. `MONITOR_POLICIES`를 지정하면 해당 namespace의 기준 상태에 지정한 정책이 모두 존재해야 하며 상태 수집과 감시 구간 산출에 같은 목록을 전달한다. 생략 시 기존 감시 구간 대상은 `runtime-tg-secret-01`이다. 이 값은 센서에 정책을 새로 설치하거나 차단 모드를 바꾸지 않는다.
+
 센서 이름을 바꾼 환경에서는 호스트 설치 파일의 `TETRAGON_DAEMONSET`, `TETRAGON_CONTAINER`, `TETRAGON_SELECTOR`를 실제 배포에 맞춘다. 수집기 설정에도 같은 컨테이너와 라벨을 쓴다. 별도 명령으로 설치 사전 점검이나 모드 조회를 실행할 때는 `BYUL_SENSOR_NAMESPACE`, `BYUL_TETRAGON_DAEMONSET`, `BYUL_TETRAGON_CONTAINER`, `BYUL_TETRAGON_SELECTOR` 환경변수를 지정한다. `tools.agent_rbac`의 render와 check는 `--tetragon-daemonset`으로 같은 이름을 지정한다. 에이전트는 DaemonSet UID와 Pod 소유자가 일치하는지 검사하고 모드 전환 전 준비된 단일 노드를 요구한다.
 
 `SENSOR_NAMESPACE`에는 Tetragon이 설치된 네임스페이스를 지정합니다. 기본값은 `kube-system`입니다.

@@ -285,51 +285,77 @@ def status_scope(config):
     return args
 
 
+def _directive(text, key, value):
+    pattern = rf"^{key}=.*$"
+    result, count = re.subn(pattern, lambda _: f"{key}={value}", text, flags=re.M)
+    require(count == 1, f"서비스 설정 {key} 항목이 하나여야 합니다.")
+    return result
+
+
+def _unit_command(text, name, config, execute):
+    commands = [line.removeprefix("ExecStart=") for line in text.splitlines() if line.startswith("ExecStart=")]
+    require(len(commands) == 1, "서비스 시작 명령이 하나여야 합니다.")
+    # These templates contain single-token values only. Never run a shell to expand them.
+    args = commands[0].split()
+
+    def option(key, replacement=None):
+        require(args.count(key) == 1 and not any(x.startswith(key + "=") for x in args),
+                f"서비스 인자 {key} 항목이 하나여야 합니다.")
+        index = args.index(key) + 1
+        if replacement is not None:
+            require(index < len(args) and not args[index].startswith("-"), f"서비스 인자 {key} 값이 없습니다.")
+            args[index] = replacement
+        return index - 1
+
+    option("--context", config["CONTEXT"])
+    if name == "serving-runtime-tetragon-status.service":
+        index = option("--expected-policies")
+        require("--engine-selector" not in args and "--require-policy" not in args, "상태 수집 범위가 중복됩니다.")
+        args[index:index] = status_scope(config)
+    else:
+        option("--namespace", config["NAMESPACE"])
+    if name == "serving-runtime-monitor-window.service":
+        option("--trusted-owner-uid", config["GATEWAY_UID"])
+        index = option("--policy")
+        if policies := monitor_policies(config):
+            args[index:index + 2] = [item for policy in policies for item in ("--policy", policy)]
+    if name == AGENT_UNIT:
+        keys = {arg.partition("=")[0] for arg in args}
+        require(not {"--execute", "--sensor-namespace", "--ca-file", "--lab-self-approval"}.intersection(keys),
+                "에이전트 시작 명령에 허용되지 않은 사전 설정이 있습니다.")
+        index = option("--server", config["SERVER_ID"])
+        args[index:index] = ["--sensor-namespace", config["SENSOR_NAMESPACE"]]
+        index = option("--dry-run")
+        if execute:
+            args[index] = "--execute"
+        index = option("--sudo-bundle-apply")
+        if config["PLATFORM_CA_FILE"]:
+            args[index:index] = ["--ca-file", "/etc/serving-runtime/platform-ca.pem"]
+    return " ".join(args)
+
+
 def render(config, execute=False, role="all"):
     """Return artifacts in memory; never echo rendered configuration."""
     result = {}
     for name in role_units(role):
         text = (SOURCE / "deploy/agent" / name).read_text()
-        if role != "engine":
-            text = text.replace("lab-context", config["CONTEXT"])
-            text = text.replace("--namespace serving", "--namespace " + config["NAMESPACE"])
-            text = text.replace("--server server-01", "--server " + config["SERVER_ID"])
-        text = re.sub(
-            r"^SupplementaryGroups=.*$",
-            "SupplementaryGroups=" + config["GATEWAY_DATA_GID"] + " " + config["OBSERVE_GID"],
-            text,
-            flags=re.M,
-        )
-        if name == "serving-runtime-monitor-window.service":
-            if policies := monitor_policies(config):
-                marker = "--policy runtime-tg-secret-01 "
-                require(text.count(marker) == 1, "monitor-window 정책 인자를 확인하세요.")
-                text = text.replace(marker, "".join(f"--policy {policy} " for policy in policies))
-            text = text.replace("--trusted-owner-uid 10000", "--trusted-owner-uid " + config["GATEWAY_UID"])
+        text = _directive(text, "SupplementaryGroups", config["GATEWAY_DATA_GID"] + " " + config["OBSERVE_GID"])
+        if name != GPU_UNIT:
+            text = _directive(text, "ExecStart", _unit_command(text, name, config, execute))
         if name in ("serving-runtime-tetragon-status.service", AGENT_UNIT):
             variables = "".join(f"Environment=BYUL_{key}={config[key]}\n" for key in (
                 "SENSOR_NAMESPACE", "TETRAGON_DAEMONSET", "TETRAGON_CONTAINER", "TETRAGON_SELECTOR",
             ))
-            text = text.replace("[Service]\n", "[Service]\n" + variables, 1)
+            require(text.count("[Service]\n") == 1, "서비스 섹션이 하나여야 합니다.")
+            text = text.replace("[Service]\n", "[Service]\n" + variables)
         if name == "serving-runtime-tetragon-status.service":
-            require(text.count(" --expected-policies ") == 1, "Tetragon 상태 서비스 인자를 확인하세요.")
-            text = text.replace(" --expected-policies ", " " + " ".join(status_scope(config)) + " --expected-policies ")
-            text = text.replace("Environment=BYUL_ENGINE_NAMESPACE=serving-lab",
-                                f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}")
-        if name == "serving-runtime-agent.service":
-            text = text.replace(" --server ", f" --sensor-namespace {config['SENSOR_NAMESPACE']} --server ")
-            if execute:
-                text = text.replace(" --dry-run", " --execute")
-            if config["PLATFORM_CA_FILE"]:
-                text = text.replace(
-                    " --sudo-bundle-apply", " --ca-file /etc/serving-runtime/platform-ca.pem --sudo-bundle-apply"
-                )
+            text = _directive(text, "Environment=BYUL_ENGINE_NAMESPACE", config["NAMESPACE"])
         result[name] = text.encode()
     if role == "engine":
         return result
     if config["CACHE_SETTINGS_FILE"]:
         text = (SOURCE / "deploy/byul-cache-observer.service").read_text()
-        text = text.replace("Group=10000", "Group=" + config["GATEWAY_DATA_GID"])
+        text = _directive(text, "Group", config["GATEWAY_DATA_GID"])
         result["byul-cache-observer.service"] = text.encode()
         result["cache-observer.env"] = (
             "CACHE_SETTINGS=/etc/serving-runtime/cache-observer.json\n"
@@ -350,6 +376,8 @@ def render(config, execute=False, role="all"):
     context = config["CONTEXT"].replace(".", r"\.")
     endpoint = r"--status-url http\://127\.0\.0\.1\:"
     require(text.count(endpoint + "8080 ") == 1, "sudoers Gateway 주소를 확인하세요.")
+    require(text.count("--context lab-context --namespace serving ") == 1
+            and text.count("--context ") == text.count("--namespace ") == 1, "sudoers 적용 범위를 확인하세요.")
     target = config["GATEWAY_DEPLOYMENT"].replace(".", r"\.")
     text = text.replace(endpoint + "8080 ", endpoint + config["GATEWAY_PORT"] + " --gateway-deployment " + target + " ")
     result["sudoers"] = (

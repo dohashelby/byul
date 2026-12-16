@@ -253,6 +253,30 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.assertIn(rb"\:9001 --gateway-deployment edge\.one (", files["sudoers"])
         self.assertNotIn(b"8080", files["sudoers"])
 
+    def test_render_rejects_missing_or_ambiguous_unit_arguments(self):
+        config = installer.load_config(self.config)
+        source = self.root / "source"
+        shutil.copytree(ROOT / "deploy/agent", source / "deploy/agent")
+        with patch.object(installer, "SOURCE", source):
+            for name, previous, changed in [
+                (installer.AGENT_UNIT, "--dry-run", "--execute"),
+                (installer.AGENT_UNIT, "--context lab-context", "--context lab-context --context other"),
+                (installer.AGENT_UNIT, "--server server-01", ""),
+                (installer.AGENT_UNIT, "SupplementaryGroups=", "#SupplementaryGroups="),
+                ("serving-runtime-monitor-window.service", "--trusted-owner-uid 10000", ""),
+                ("sudoers.example", "--namespace serving ", "--namespace serving-other "),
+            ]:
+                path = source / "deploy/agent" / name
+                original = path.read_text()
+                with self.subTest(name=name, marker=previous):
+                    self.assertIn(previous, original)
+                    path.write_text(original.replace(previous, changed))
+                    try:
+                        with self.assertRaises(installer.InstallError):
+                            installer.render(config)
+                    finally:
+                        path.write_text(original)
+
     def test_render_preserves_sudo_scope_and_safe_agent_defaults(self):
         config = installer.load_config(self.config)
         config.update(GATEWAY_DATA_GID="12000", OBSERVE_GID="12010")

@@ -7,7 +7,7 @@ spec:
     spec:
       initContainers:
         - name: install-byul-audit
-          image: serving-gateway:REPLACE_GATEWAY_TAG
+          image: REPLACE_GATEWAY_IMAGE
           imagePullPolicy: Never
           command:
             - python
@@ -36,8 +36,8 @@ spec:
               value: REPLACE_PLUGIN_SHA256
           securityContext:
             runAsNonRoot: true
-            runAsUser: 10000
-            runAsGroup: 10000
+            runAsUser: REPLACE_RUNTIME_UID
+            runAsGroup: REPLACE_RUNTIME_UID
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -92,5 +92,5 @@ spec:
             sizeLimit: 32Mi
         - name: engine-audit
           hostPath:
-            path: /srv/serving/observation/engine-audit
+            path: REPLACE_AUDIT_HOST_PATH
             type: Directory

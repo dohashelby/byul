@@ -2,6 +2,7 @@
 """Render the reviewed vLLM audit overlay with customer image and host path."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 
@@ -23,16 +24,19 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{64}", a.product_wheel_sha256):
         p.error("product wheel SHA-256 is required")
     path = Path(a.engine_audit_host_path)
-    if not path.is_absolute() or ".." in path.parts or not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)):
+    if str(path) != a.engine_audit_host_path or path == Path("/") or not path.is_absolute() or ".." in path.parts or not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)):
         p.error("engine audit path must be absolute and canonical")
     text = TEMPLATE.read_text()
-    for field in ("runAsUser", "runAsGroup"):
-        text = text.replace(f"{field}: 10000", f"{field}: {a.runtime_uid}")
-    text = text.replace("serving-gateway:REPLACE_GATEWAY_TAG", a.gateway_image)
-    text = text.replace("REPLACE_PLUGIN_SHA256", a.product_wheel_sha256)
-    text = text.replace("/srv/serving/observation/engine-audit", str(path))
-    if "REPLACE_" in text:
-        p.error("unfilled engine audit patch placeholder")
+    # Only explicitly named scalar slots can change. Host paths never rewrite Pod paths.
+    values = {
+        "REPLACE_RUNTIME_UID": a.runtime_uid,
+        "REPLACE_GATEWAY_IMAGE": a.gateway_image,
+        "REPLACE_PLUGIN_SHA256": a.product_wheel_sha256,
+        "REPLACE_AUDIT_HOST_PATH": str(path),
+    }
+    if set(re.findall(r"REPLACE_[A-Z0-9_]+", text)) != values.keys():
+        p.error("unexpected engine audit patch template")
+    text = re.sub(r"REPLACE_[A-Z0-9_]+", lambda m: json.dumps(values[m[0]]), text)
     print(text, end="")
 
 

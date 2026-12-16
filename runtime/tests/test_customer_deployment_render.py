@@ -287,3 +287,22 @@ def test_customer_listener_ports_match_probes_and_ingress():
     for value in (True, 443, "8080", 19001, 65536):
         with pytest.raises(ValueError):
             resources(dict(values, gateway_port=value))
+
+
+def test_custom_host_audit_directory_does_not_change_container_contract():
+    import yaml
+    command = [sys.executable, str(CUSTOMER / "render_engine_audit_patch.py"),
+               "--gateway-image", "example/gateway@sha256:" + "a"*64,
+               "--product-wheel-sha256", "1"*64, "--runtime-uid", "23911", "--engine-audit-host-path"]
+    output = subprocess.check_output([*command, "/data/tenant/records"], text=True)
+    pod = yaml.safe_load(output)["spec"]["template"]["spec"]
+    assert next(v for v in pod["volumes"] if v["name"] == "engine-audit")["hostPath"]["path"] == "/data/tenant/records"
+    target = pod["containers"][0]
+    env = {item["name"]: item["value"] for item in target["env"] if "value" in item}
+    mount = next(v for v in target["volumeMounts"] if v["name"] == "engine-audit")
+    assert mount["mountPath"] == "/srv/serving/observation/engine-audit"
+    assert env["BYUL_AUDIT_LOG_PATH"] == mount["mountPath"] + "/engine_audit.jsonl"
+    assert env["BYUL_AUDIT_PLUGIN_SHA256"] == "1"*64
+    assert pod["initContainers"][0]["securityContext"]["runAsUser"] == 23911
+    for bad in ("/", "/path/../root", "/data//other"):
+        assert subprocess.run([*command, bad], capture_output=True).returncode != 0

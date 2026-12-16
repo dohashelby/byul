@@ -70,3 +70,13 @@ describe("보류 원증거와 비통과 판정 보존",()=>{
  });
  it.each([["FAIL","실패"],["UNKNOWN","미확인"],["NOT_APPLICABLE","해당 없음"]])("bound의 %s를 원래 판정으로 표시한다",async(verdict,text)=>{const region=await show({...value,recorded_verdict:verdict});expect(within(region).getByText(`기록 판정: ${text}`)).toBeTruthy();expect(within(region).queryByText("기록 판정: 통과")).toBeNull();});
 });
+
+it.each([
+  ["CURRENT_VERIFICATION_MISSING", "승인 정책에 UPDATE 검증 정보가 없습니다."],
+  ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 판본을 저장소에서 찾지 못했습니다."],
+  ["CURRENT_REPORT_AMBIGUOUS", "승인한 판본과 일치하는 보고서가 여러 개입니다."],
+])("연결 보류 사유를 바로 표시한다 %s", async (reason, text) => {
+  const region = await show({ state: "blocked", reason_codes: [reason] });
+  expect(within(region).getByText(text)).toBeTruthy();
+  expect(within(region).queryByRole("link")).toBeNull();
+});

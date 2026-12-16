@@ -49,6 +49,19 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         )
         self.write_config(self.text)
 
+    def test_sensor_settings_reach_status_and_agent(self):
+        settings = {"TETRAGON_CONTAINER": "custom-agent", "TETRAGON_DAEMONSET": "custom.ds",
+                    "TETRAGON_SELECTOR": "role=agent,tenant=blue"}
+        self.write_config(self.text + "".join(f"{key}={value}\n" for key, value in settings.items()))
+        units = installer.render(installer.load_config(self.config))
+        for name in ("serving-runtime-tetragon-status.service", "serving-runtime-agent.service"):
+            for key, value in settings.items():
+                self.assertIn(f"Environment=BYUL_{key}={value}\n", units[name].decode())
+        for key in settings:
+            self.write_config(self.text + f"{key}=bad argument\n")
+            with self.assertRaises(installer.InstallError):
+                installer.load_config(self.config)
+
     def test_installer_separates_engine_and_sensor_namespace(self):
         self.write_config(self.text + "SENSOR_NAMESPACE=custom-sensors\n")
         cfg = installer.load_config(self.config)

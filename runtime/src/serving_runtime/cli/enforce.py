@@ -25,7 +25,7 @@ def add_parser(subparsers):
     source.add_argument("--existing")
     sync_parser.add_argument("--bundle-root", default="/srv/serving/bundles")
     add_cli_context(sync_parser, namespace=True)
-    sync_parser.add_argument("--sensor-namespace", default="kube-system")
+    sync_parser.add_argument("--sensor-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
     for flag in ("kubeconfig", "token-env-file", "status-url"):
         sync_parser.add_argument("--" + flag)
     sync_parser.add_argument("--components", nargs="+", choices=("tetragon", "cilium"), default=["tetragon"])

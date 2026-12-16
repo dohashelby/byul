@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
 import importlib.util
 import json
 import os
-import re
 from pathlib import Path
 import ssl
 import stat
@@ -21,6 +20,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener, HTTPSHandler
 
 from serving_runtime.common.observation_cli import add_once_mode
+from serving_runtime.common.kube_context import sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
 from serving_runtime.operations import bundle_tools
 from serving_runtime.operations.bundle_tools import NoRedirect
 from ..enforcement.intent import load_intent as load_intent, TETRAGON_RULE_MODES as TETRAGON_RULE_MODES
@@ -30,7 +30,7 @@ from serving_runtime.observation.tetragon_state import read_tetragon_state as re
 from .safety import evaluate as evaluate, is_mode_switch_target as is_mode_switch_target, recent as recent
 
 from .operation_errors import ID, REQUIRED_ROLES as REQUIRED_ROLES, Rejected, RestoreReported, reject, now
-from .bundle_validation import ALLOW_SELF_APPROVAL, BundleValidation
+from .bundle_validation import ALLOW_SELF_APPROVAL, BundleValidation, owned_sensor
 
 
 class PlatformClient:
@@ -98,7 +98,7 @@ class Config:
     lab_self_approval: bool = False
     deployment_guard: str | None = None
     deployment_token_env_file: str | None = None
-    sensor_namespace: str = "kube-system"
+    sensor_namespace: str = field(default_factory=sensor_namespace)
 
 
 @contextmanager
@@ -116,8 +116,7 @@ class Agent(BundleValidation):
         if config.lab_self_approval and not ALLOW_SELF_APPROVAL:
             raise ValueError("LAB self-approval is unavailable in customer builds")
         self.client, self.config = client, config
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config.sensor_namespace):
-            raise ValueError("invalid sensor namespace")
+        sensor_namespace(config.sensor_namespace)
         self.monitor_seconds = config.monitor_seconds
         self.target_ref = None
         if not ID.fullmatch(config.server) or config.monitor_seconds < 0:
@@ -244,11 +243,15 @@ class Agent(BundleValidation):
             except subprocess.TimeoutExpired:
                 return None
 
-        daemonset = query(["get", "daemonset", "tetragon", "-o", "json"])
-        pods = query(["get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json"])
+        sensor, container = sensor_daemonset(), sensor_container()
+        selector = sensor_selector()
+        daemonset = query(["get", "daemonset", sensor, "-o", "json"])
+        pods = query(["get", "pods", "-l", selector, "-o", "json"])
         if daemonset is None or pods is None:
             return {name: (None, []) for name in names}
-        status = json.loads(daemonset).get("status", {})
+        controller = json.loads(daemonset)
+        status = controller.get("status", {})
+        uid = controller.get("metadata", {}).get("uid")
         items = json.loads(pods).get("items", [])
         desired = status.get("desiredNumberScheduled", 0)
         complete = bool(desired and len(items) == desired and status.get("numberReady") == desired)
@@ -260,12 +263,13 @@ class Agent(BundleValidation):
             node = pod.get("spec", {}).get("nodeName")
             ready = (
                 node and node not in nodes and not meta.get("deletionTimestamp")
-                and any(c.get("name") == "tetragon" and c.get("ready") is True
+                and owned_sensor(meta, sensor, uid)
+                and any(c.get("name") == container and c.get("ready") is True
                         for c in pod.get("status", {}).get("containerStatuses", []))
             )
             nodes.add(node)
             complete = complete and bool(ready)
-            output = query(["exec", meta["name"], "-c", "tetragon", "--", "tetra", "tracingpolicy", "list"]) if ready else None
+            output = query(["exec", meta["name"], "-c", container, "--", "tetra", "tracingpolicy", "list"]) if ready else None
             observed_at = datetime.now(timezone.utc).isoformat()
             for name in names:
                 row = tool.parse_policy_row(output, name, self.config.namespace) if output is not None else None
@@ -578,7 +582,7 @@ def add_arguments(parser):
         parser.add_argument("--" + flag, required=True)
     for flag in ("kubeconfig", "token-env-file", "state-file", "review-file", "history-file", "ca-file"):
         parser.add_argument("--" + flag)
-    parser.add_argument("--sensor-namespace", default=Config.sensor_namespace)
+    parser.add_argument("--sensor-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
     parser.add_argument("--tools-dir", default=Config.tools_dir)
     parser.add_argument("--deployment-guard", help="묶음 적용·전환용 현재 외부 승인·필수 UPDATE 근거 설정")
     parser.add_argument("--deployment-token-env-file", help="묶음 검증 배포용 조회·추론 토큰 파일")

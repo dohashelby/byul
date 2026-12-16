@@ -1,15 +1,8 @@
 """Classify Kubernetes nodes before collecting per-node Tetragon evidence."""
 
 import json
-import os
-import re
 
-
-def sensor_container():
-    name = os.environ.get("BYUL_TETRAGON_CONTAINER", "tetragon")
-    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", name):
-        raise ValueError("invalid Tetragon container name")
-    return name
+from serving_runtime.common.kube_context import sensor_container as sensor_container
 
 
 def node_readiness(run, context):

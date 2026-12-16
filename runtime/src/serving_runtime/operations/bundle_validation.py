@@ -12,6 +12,7 @@ import stat
 import tarfile
 
 from serving_runtime.operations import bundle_tools
+from serving_runtime.common.kube_context import sensor_container, sensor_daemonset, sensor_selector
 from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
 from ..enforcement.tetragon import comparable_spec
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
@@ -26,6 +27,14 @@ except ModuleNotFoundError as error:
     if error.name != f"{__package__}.lab_profile":
         raise
     ALLOW_SELF_APPROVAL = False
+
+
+def owned_sensor(metadata, daemon_name, daemon_uid):
+    return bool(daemon_uid) and any(
+        owner.get("controller") is True and owner.get("kind") == "DaemonSet"
+        and owner.get("name") == daemon_name and owner.get("uid") == daemon_uid
+        for owner in metadata.get("ownerReferences", [])
+    )
 
 
 class BundleValidation:
@@ -203,6 +212,15 @@ class BundleValidation:
 
     def live_safety(self, name):
         snapshot = self.snapshot()
+        sensor, container, selector = sensor_daemonset(), sensor_container(), sensor_selector()
+        controller = self.run([
+            "kubectl", "--context", self.config.context, "-n", self.config.sensor_namespace,
+            "get", "daemonset", sensor, "-o", "json",
+        ])
+        document = json.loads(controller.stdout) if not controller.returncode else {}
+        status = document.get("status", {})
+        if status.get("desiredNumberScheduled") != 1 or status.get("numberReady") != 1:
+            reject("SAFETY_REJECTED")
         # The existing set-mode helper executes on one Tetragon daemon. Until
         # per-node set-mode exists, require exactly one node and one ready pod.
         result = self.run(
@@ -215,7 +233,7 @@ class BundleValidation:
                 "get",
                 "pods",
                 "-l",
-                "app.kubernetes.io/name=tetragon",
+                selector,
                 "-o",
                 "json",
             ]
@@ -225,8 +243,12 @@ class BundleValidation:
             reject("SAFETY_REJECTED")
         pod = pods[0]
         node = pod.get("spec", {}).get("nodeName")
+        meta = pod.get("metadata", {})
+        controller_uid = document.get("metadata", {}).get("uid")
+        if not node or meta.get("deletionTimestamp") or not owned_sensor(meta, sensor, controller_uid):
+            reject("SAFETY_REJECTED")
         if not any(
-            s.get("name") == "tetragon" and s.get("ready") is True
+            s.get("name") == container and s.get("ready") is True
             for s in pod.get("status", {}).get("containerStatuses", [])
         ):
             reject("SAFETY_REJECTED")
@@ -242,7 +264,7 @@ class BundleValidation:
                     "exec",
                     pod["metadata"]["name"],
                     "-c",
-                    "tetragon",
+                    container,
                     "--",
                     *args,
                 ]

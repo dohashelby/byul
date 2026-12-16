@@ -103,7 +103,10 @@ def classify_capabilities(
     }
 
 
-def collect_capabilities(runner: Any, context: str, tetragon_namespace: str = "kube-system") -> dict[str, Any]:
+def collect_capabilities(runner: Any, context: str, tetragon_namespace: str | None = None) -> dict[str, Any]:
+    from serving_runtime.common.kube_context import sensor_exec
+
+    probe_command = sensor_exec(context, tetragon_namespace, "probe")
     def read(command: list[str]) -> str | None:
         result = runner.run(command, timeout=10)
         return result.stdout if result.returncode == 0 else None
@@ -115,20 +118,5 @@ def collect_capabilities(runner: Any, context: str, tetragon_namespace: str = "k
         config = read(["zcat", "/proc/config.gz"])
     lsm = read(["cat", "/sys/kernel/security/lsm"])
     injection = read(["cat", "/sys/kernel/debug/error_injection/list"])
-    probe = read(
-        [
-            "kubectl",
-            "--context",
-            context,
-            "-n",
-            tetragon_namespace,
-            "exec",
-            "daemonset/tetragon",
-            "-c",
-            "tetragon",
-            "--",
-            "tetra",
-            "probe",
-        ]
-    )
+    probe = read(probe_command)
     return classify_capabilities(kernel=kernel, config=config, lsm=lsm, injection_list=injection, probe=probe)

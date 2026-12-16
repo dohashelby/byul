@@ -53,6 +53,9 @@ COPY = ("src", "tools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
     "SENSOR_NAMESPACE": "kube-system",
+    "TETRAGON_DAEMONSET": "tetragon",
+    "TETRAGON_CONTAINER": "tetragon",
+    "TETRAGON_SELECTOR": "app.kubernetes.io/name=tetragon",
     "PLATFORM_CA_FILE": "",
     "GATEWAY_UID": "10000",
     "GATEWAY_DATA_GID": "10000",
@@ -173,8 +176,14 @@ def load_config(path, role="all"):
     for key in ("CONTEXT", "SERVER_ID", "OBSERVATION_USER"):
         if config.get(key) or key in required:
             require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", config[key]), "식별자 형식이 잘못됐습니다.")
-    require(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["SENSOR_NAMESPACE"]),
-            "SENSOR_NAMESPACE 형식이 잘못됐습니다.")
+    dns_label = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+    for key in ("SENSOR_NAMESPACE", "TETRAGON_CONTAINER"):
+        require(dns_label.fullmatch(config[key]), f"{key} 형식이 잘못됐습니다.")
+    daemon = config["TETRAGON_DAEMONSET"]
+    require(len(daemon) <= 253 and all(dns_label.fullmatch(part) for part in daemon.split(".")),
+            "TETRAGON_DAEMONSET 형식이 잘못됐습니다.")
+    require(re.fullmatch(r"[A-Za-z0-9_.=/,-]{1,253}", config["TETRAGON_SELECTOR"]),
+            "TETRAGON_SELECTOR 형식이 잘못됐습니다.")
     if config.get("NAMESPACE") or "NAMESPACE" in required:
         require(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
@@ -248,10 +257,14 @@ def render(config, execute=False, role="all"):
         )
         if name == "serving-runtime-monitor-window.service":
             text = text.replace("--trusted-owner-uid 10000", "--trusted-owner-uid " + config["GATEWAY_UID"])
+        if name in ("serving-runtime-tetragon-status.service", AGENT_UNIT):
+            variables = "".join(f"Environment=BYUL_{key}={config[key]}\n" for key in (
+                "SENSOR_NAMESPACE", "TETRAGON_DAEMONSET", "TETRAGON_CONTAINER", "TETRAGON_SELECTOR",
+            ))
+            text = text.replace("[Service]\n", "[Service]\n" + variables, 1)
         if name == "serving-runtime-tetragon-status.service":
             text = text.replace("Environment=BYUL_ENGINE_NAMESPACE=serving-lab",
-                                f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}\n"
-                                f"Environment=BYUL_SENSOR_NAMESPACE={config['SENSOR_NAMESPACE']}")
+                                f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}")
         if name == "serving-runtime-agent.service":
             text = text.replace(" --server ", f" --sensor-namespace {config['SENSOR_NAMESPACE']} --server ")
             if execute:
@@ -793,6 +806,9 @@ def capture_baseline(config, capture):
                 f"KUBECONFIG={ETC}/kubeconfig",
                 f"BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}",
                 f"BYUL_SENSOR_NAMESPACE={config['SENSOR_NAMESPACE']}",
+                f"BYUL_TETRAGON_DAEMONSET={config['TETRAGON_DAEMONSET']}",
+                f"BYUL_TETRAGON_CONTAINER={config['TETRAGON_CONTAINER']}",
+                f"BYUL_TETRAGON_SELECTOR={config['TETRAGON_SELECTOR']}",
                 "/bin/sh",
                 "-c",
                 'umask 022; cd /opt/byul/runtime || exit; exec "$@"',

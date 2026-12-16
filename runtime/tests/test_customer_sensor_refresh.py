@@ -133,6 +133,45 @@ def test_custom_sensor_selector_reaches_tetragon_service(tmp_path):
         assert "Environment=BYUL_TETRAGON_SELECTOR=app=tenant-tetra" in units[install.UNITS[index]]
 
 
+def test_sensor_queries_require_the_configured_daemon_owner(monkeypatch):
+    from unittest.mock import Mock
+    from serving_runtime.operations.agent import Agent, Config
+    monkeypatch.setenv("BYUL_SENSOR_NAMESPACE", "custom-sensors")
+    monkeypatch.setenv("BYUL_TETRAGON_CONTAINER", "custom-agent")
+    monkeypatch.setenv("BYUL_TETRAGON_DAEMONSET", "tenant-sensor")
+    monkeypatch.setenv("BYUL_TETRAGON_SELECTOR", "role=sensor")
+    agent = Agent(Mock(), Config("tenant", "/unused", "approved", "workload"))
+    owner = {"controller": True, "uid": "ds1", "name": "tenant-sensor", "kind": "DaemonSet"}
+    pod = {"metadata": {"name": "node-agent", "ownerReferences": [owner]}, "spec": {"nodeName": "n1"},
+           "status": {"containerStatuses": [{"name": "custom-agent", "ready": True}]}}
+    calls = []
+
+    def run(command):
+        calls.append(command)
+        if "exec" in command:
+            return SimpleNamespace(returncode=0, stdout="ID NAME STATE FILTERID NAMESPACE SENSORS KERNELMEMORY MODE\n"
+                                   "1 rule enabled 1 workload kprobe 1MB monitor\n")
+        doc = ({"metadata": {"uid": "ds1"}, "status": {"desiredNumberScheduled": 1, "numberReady": 1}}
+               if "daemonset" in command else {"items": [pod]})
+        return SimpleNamespace(returncode=0, stdout=json.dumps(doc))
+
+    agent.run = run
+    assert agent.sync_mode("rule") == "monitor"
+    assert all(cmd[4] == "custom-sensors" for cmd in calls)
+    assert "tenant-sensor" in calls[0] and "role=sensor" in calls[1]
+    assert calls[2][5:9] == ["exec", "node-agent", "-c", "custom-agent"]
+    calls.clear()
+    agent.snapshot = Mock(return_value={"policies": []})
+    assert agent.live_safety("rule")["capabilities"][0]["node"] == "n1"
+    assert all(cmd[5:9] == ["exec", "node-agent", "-c", "custom-agent"] for cmd in calls[2:])
+    calls.clear()
+    owner["uid"] = "ds-before-replacement"
+    assert agent.sync_mode("rule") is None
+    with pytest.raises(ValueError, match="SAFETY_REJECTED"):
+        agent.live_safety("rule")
+    assert all("exec" not in cmd for cmd in calls)
+
+
 def test_daemon_queries_use_separate_sensor_namespace():
     from unittest.mock import Mock
     from serving_runtime.operations.agent import Agent, Config

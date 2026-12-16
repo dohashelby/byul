@@ -117,6 +117,8 @@ def hubble_port_forward_command(
 
 
 def tetragon_command(*, context: str | None = None, since_time: str | None = None) -> list[str]:
+    from serving_runtime.common.kube_context import sensor_daemonset
+
     # A fresh start skips old lines; a restart with an open gap asks for older
     # lines so events during the gap can be recovered (duplicates are dropped
     # by the Gateway's event key).
@@ -130,7 +132,7 @@ def tetragon_command(*, context: str | None = None, since_time: str | None = Non
         "logs",
         "--follow",
         *window,
-        "daemonset/tetragon",
+        "daemonset/" + sensor_daemonset(),
         "--container",
         "export-stdout",
     ]

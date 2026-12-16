@@ -5,11 +5,12 @@ import subprocess
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from serving_runtime.enforcement.intent import IntentError, parse_intent
 from serving_runtime.enforcement.events import parse_tetragon
 from serving_runtime.enforcement.tetragon import render_manifests
-from tools.tetragon_capability import classify_capabilities
+from tools.tetragon_capability import classify_capabilities, collect_capabilities
 from tools.tetragon_mode import parse_policy_row, replace_after_load, switch_mode
 
 
@@ -34,6 +35,40 @@ class Result:
 
 
 class MethodTests(unittest.TestCase):
+    @patch.dict("os.environ", {"BYUL_SENSOR_NAMESPACE": "monitoring", "BYUL_TETRAGON_DAEMONSET": "ds.tenant",
+                               "BYUL_TETRAGON_CONTAINER": "sensor-agent"})
+    def test_mode_and_probe_use_same_configured_sensor(self):
+        calls = []
+        states = iter([table(mode="enforce"), table()])
+
+        def run(command):
+            calls.append(command)
+            return Result(output=next(states)) if command[-2:] == ["tracingpolicy", "list"] else Result()
+
+        result = switch_mode("ctx", "serving-lab", "runtime-tg-secret-01", "monitor", run=run, observation_only=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(calls), 3)
+        self.assertIn("serving-lab", calls[1])
+        runner = Mock()
+        runner.run.return_value = Result(code=1)
+        collect_capabilities(runner, "ctx")
+        for cmd in [*calls, runner.run.call_args.args[0]]:
+            self.assertEqual(cmd[3:11], ["-n", "monitoring", "exec", "daemonset/ds.tenant",
+                                         "-c", "sensor-agent", "--", "tetra"])
+        collect_capabilities(runner, "ctx", "explicit")
+        self.assertEqual(runner.run.call_args.args[0][4], "explicit")
+
+    def test_invalid_sensor_scope_stops_before_mode_or_probe(self):
+        for key, value in (("BYUL_TETRAGON_CONTAINER", "--other"), ("BYUL_TETRAGON_DAEMONSET", "bad/other"),
+                           ("BYUL_SENSOR_NAMESPACE", "")):
+            runner = Mock()
+            with patch.dict("os.environ", {key: value}):
+                with self.assertRaises(ValueError):
+                    collect_capabilities(runner, "ctx")
+                with self.assertRaises(ValueError):
+                    switch_mode("ctx", "ns", "rule", "monitor", run=runner.run)
+                runner.run.assert_not_called()
+
     def test_legacy_bytes_and_explicit_extensionless_file(self):
         original = sample()
 

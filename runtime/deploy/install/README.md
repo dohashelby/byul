@@ -288,9 +288,15 @@ PYVERIFY
 [캐시 관측 설정](../../docs/cache-observer.md)의 root 승인 파일·전용 namespace 한정 read-only kubeconfig를 준비하고 `install.env.example`의 CACHE 세 필드를 함께 채운다. 비어 있으면 설치/시작하지 않는다. 기존 agent 수동 시작, baseline 보존, BPF 재부팅 필요 시 수집 서비스 중지 규칙은 그대로 적용한다.
 
 
+### 센서 대상 지정
+
+센서 이름을 바꾼 환경에서는 호스트 설치 파일의 `TETRAGON_DAEMONSET`, `TETRAGON_CONTAINER`, `TETRAGON_SELECTOR`를 실제 배포에 맞춘다. 수집기 설정에도 같은 컨테이너와 라벨을 쓴다. 별도 명령으로 설치 사전 점검이나 모드 조회를 실행할 때는 `BYUL_SENSOR_NAMESPACE`, `BYUL_TETRAGON_DAEMONSET`, `BYUL_TETRAGON_CONTAINER`, `BYUL_TETRAGON_SELECTOR` 환경변수를 지정한다. `tools.agent_rbac`의 render와 check는 `--tetragon-daemonset`으로 같은 이름을 지정한다. 에이전트는 DaemonSet UID와 Pod 소유자가 일치하는지 검사하고 모드 전환 전 준비된 단일 노드를 요구한다.
+
+`SENSOR_NAMESPACE`에는 Tetragon이 설치된 네임스페이스를 지정합니다. 기본값은 `kube-system`입니다.
+
 ### 번들 읽기 그룹 전달
 
-`GATEWAY_UID`는 Gateway의 실행 UID와 일치시킵니다. 기본값은 10000이며 데이터 폴더와 엔진 감사·관리 기록 폴더의 소유자, 모니터가 신뢰하는 작성자에 적용합니다. `SENSOR_NAMESPACE`에는 Tetragon이 설치된 네임스페이스를 지정합니다. 기본값은 `kube-system`입니다.
+`GATEWAY_UID`는 Gateway의 실행 UID와 일치시킵니다. 기본값은 10000이며 데이터 폴더와 엔진 감사·관리 기록 폴더의 소유자, 모니터가 신뢰하는 작성자에 적용합니다.
 
 `GATEWAY_DATA_GID=12000`처럼 그룹을 바꿔 설치하면 설치기가 번들 루트를 `root:12000`, 모드 `2750`으로 준비합니다. 번들 적용·기존 번들 검증은 이 루트의 그룹을 사용합니다. 기본값은 10000입니다. 루트가 root 소유가 아니거나 그룹이 0이면 적용을 거부합니다. 그룹을 바꿀 때는 Gateway와 서비스의 그룹 설정도 같은 설치 입력으로 준비하세요.
 

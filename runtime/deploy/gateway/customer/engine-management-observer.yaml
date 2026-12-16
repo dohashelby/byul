@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: engine-management-observer
+spec:
+  podSelector:
+    matchLabels: {app: serving-engine}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: serving-observer}
+      ports: [{protocol: TCP, port: 8001}]

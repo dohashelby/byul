@@ -9,6 +9,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import ssl
 import stat
@@ -97,6 +98,7 @@ class Config:
     lab_self_approval: bool = False
     deployment_guard: str | None = None
     deployment_token_env_file: str | None = None
+    sensor_namespace: str = "kube-system"
 
 
 @contextmanager
@@ -112,6 +114,8 @@ def locked(path):
 class Agent(BundleValidation):
     def __init__(self, client, config: Config):
         self.client, self.config = client, config
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config.sensor_namespace):
+            raise ValueError("invalid sensor namespace")
         self.monitor_seconds = config.monitor_seconds
         self.target_ref = None
         if not ID.fullmatch(config.server) or config.monitor_seconds < 0:
@@ -223,7 +227,7 @@ class Agent(BundleValidation):
 
     def sync_modes(self, names, deadline=None):
         """Read each daemon once per round, including pending or unavailable daemons."""
-        base = ["kubectl", "--context", self.config.context, "-n", "kube-system"]
+        base = ["kubectl", "--context", self.config.context, "-n", self.config.sensor_namespace]
 
         def query(args):
             try:
@@ -456,6 +460,7 @@ class Agent(BundleValidation):
                             "monitor",
                             run=self.run,
                             observation_only=True,
+                            tetragon_namespace=self.config.sensor_namespace,
                             history_path=self.config.history_file,
                         )
                         report["steps"].append({"stage": "set-mode", "state": "passed" if result["ok"] else "failed"})
@@ -571,6 +576,7 @@ def add_arguments(parser):
         parser.add_argument("--" + flag, required=True)
     for flag in ("kubeconfig", "token-env-file", "state-file", "review-file", "history-file", "ca-file"):
         parser.add_argument("--" + flag)
+    parser.add_argument("--sensor-namespace", default=Config.sensor_namespace)
     parser.add_argument("--tools-dir", default=Config.tools_dir)
     parser.add_argument("--deployment-guard", help="묶음 적용·전환용 현재 외부 승인·필수 UPDATE 근거 설정")
     parser.add_argument("--deployment-token-env-file", help="묶음 검증 배포용 조회·추론 토큰 파일")

@@ -323,7 +323,7 @@ export PRODUCT_WHEEL_SHA256=$(sha256sum "$RELEASE/wheels/serving_runtime-0.0.0.d
 if [ "$ENGINE_KIND" = vllm ]; then
   python3 "$RELEASE/render_engine_audit_patch.py" \
     --gateway-image "$GW_IMAGE" --product-wheel-sha256 "$PRODUCT_WHEEL_SHA256" \
-    --engine-audit-host-path "$ENGINE_AUDIT_ROOT" > /secure/customer-engine-audit.patch.yaml
+    --runtime-uid "$RUNTIME_UID" --engine-audit-host-path "$ENGINE_AUDIT_ROOT" > /secure/customer-engine-audit.patch.yaml
   kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" get deployment serving-engine -o json > /secure/engine-before.json
   kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" patch deployment serving-engine \
     --type strategic --patch-file /secure/customer-engine-audit.patch.yaml --dry-run=server -o json > /secure/engine-after-preview.json
@@ -396,11 +396,11 @@ export INSTALLER_KUBECONFIG_ON_GATEWAY=/secure/approved-installer.kubeconfig
 export ENFORCE_TOKEN_ENV_ON_GATEWAY=/secure/approved-gateway-tokens.env
 ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
   --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
-  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --namespace '$BYUL_NAMESPACE' --sensor-namespace '$SENSOR_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon"
 ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
   --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
-  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --namespace '$BYUL_NAMESPACE' --sensor-namespace '$SENSOR_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon --execute"
 ```
 
@@ -596,11 +596,11 @@ export INSTALLER_KUBECONFIG_ON_GATEWAY=/secure/approved-installer.kubeconfig
 export ENFORCE_TOKEN_ENV_ON_GATEWAY=/secure/approved-gateway-tokens.env
 ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
   --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
-  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --namespace '$BYUL_NAMESPACE' --sensor-namespace '$SENSOR_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon cilium --cilium-apply"
 ssh "$GW_NODE_SSH" "sudo env BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS='${BYUL_TETRAGON_LOAD_TIMEOUT_SECONDS:-180}' PYTHONPATH=/opt/byul/runtime/src /opt/byul/runtime/.venv/bin/python -m serving_runtime enforce sync \
   --existing '$BUNDLE_ID' --bundle-root '$BUNDLE_ROOT' --context '$BYUL_CONTEXT' \
-  --namespace '$BYUL_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
+  --namespace '$BYUL_NAMESPACE' --sensor-namespace '$SENSOR_NAMESPACE' --kubeconfig '$INSTALLER_KUBECONFIG_ON_GATEWAY' \
   --token-env-file '$ENFORCE_TOKEN_ENV_ON_GATEWAY' --components tetragon cilium --cilium-apply --execute"
 ```
 

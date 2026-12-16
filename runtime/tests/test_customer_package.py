@@ -90,3 +90,73 @@ def test_customer_package_stages_gpu_snapshot_producer_and_service(tmp_path):
     unit = (tmp_path / "byul-customer-gpu-status.service").read_text()
     assert "User=byul-gpu-status" in unit
     assert "/srv/engine/gpu-status/gpu-state.json" in unit
+
+
+def test_source_inventory_needs_no_previous_release_or_lab_template(tmp_path):
+    spec = importlib.util.spec_from_file_location("customer_inventory", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.stage_inputs(REPO, tmp_path)
+    api = Path("platform/api/src/byul_platform")
+    assert (tmp_path / api / "sources/deployment_report.py").is_file()
+    assert not (tmp_path / api / "demo.py").exists()
+    assert not (tmp_path / api / "demo_checks.json").exists()
+    assert (tmp_path / "runtime/tools/feed_outputs.py").is_file()
+    assert (tmp_path / "customer-bundle-template/server-values.example.json").is_file()
+    assert (tmp_path / "engine-management-observer.yaml").is_file()
+    assert not (tmp_path / "runtime/labtools").exists()
+    assert not (tmp_path / "runtime/tests").exists()
+    assert not (tmp_path / "runtime/deploy/gpu-lab-split").exists()
+    for name in (REPO / api).rglob("*.py"):
+        if name.name != "demo.py":
+            assert (tmp_path / name.relative_to(REPO)).read_bytes() == name.read_bytes()
+
+
+def test_fresh_assembly_with_local_wheel_and_synthetic_image_archive(tmp_path):
+    """Exercise the packager only. The tar fixture is not a runnable image."""
+    import io
+    import subprocess
+    import sys
+    import tarfile
+    from zipfile import ZipFile
+
+    spec = importlib.util.spec_from_file_location("fresh_customer_package", SCRIPT)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    clean = tmp_path / "serving_runtime"
+    package.stage(REPO / "runtime/src/serving_runtime", clean)
+    dist = tmp_path / "dist"
+    subprocess.run([sys.executable, "-B", str(REPO / "runtime/deploy/gateway/build_wheel.py"),
+                    "--src", str(clean), "--pyproject", str(REPO / "runtime/pyproject.toml"),
+                    "--dist-dir", str(dist)], check=True)
+    wheel, = dist.glob("*.whl")
+
+    def member(archive, name, data):
+        info = tarfile.TarInfo(name)
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode="w") as archive:
+        member(archive, "opt/serving-runtime/dist/" + wheel.name, wheel.read_bytes())
+    image = tmp_path / "fixture.tar"
+    with tarfile.open(image, "w") as archive:
+        member(archive, "manifest.json", b'[{"Config":"config.json","Layers":["layer.tar"]}]')
+        member(archive, "config.json", b'{"os":"linux","architecture":"arm64"}')
+        member(archive, "layer.tar", layer.getvalue())
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<title>assembly fixture</title>")
+    output = tmp_path / "package"
+    package.assemble(REPO, None, output, wheel, image, web)
+    names = package.verify_template(output)
+    assert "images/gateway-linux-arm64.tar" in names
+    assert "platform/api/src/byul_platform/sources/check_update_evidence.py" in names
+    assert "runtime/src/serving_runtime/audit_plugin/lab_adapter.py" not in names
+    package.archive_customer(output, tmp_path / "customer.tar.gz")
+    with tarfile.open(tmp_path / "customer.tar.gz") as archive:
+        assert set(archive.getnames()) == {"package/" + name for name in [*names, "SHA256SUMS"]}
+    with ZipFile(wheel, "a") as archive:
+        archive.writestr("serving_runtime/stale.py", b"")
+    with pytest.raises(ValueError, match="differs from staged"):
+        package.verify_wheel_sources(wheel, clean)

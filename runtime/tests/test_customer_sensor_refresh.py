@@ -131,3 +131,17 @@ def test_custom_sensor_selector_reaches_tetragon_service(tmp_path):
     units = install.render(install.settings(path))
     for index in (1, 2, 4):
         assert "Environment=BYUL_TETRAGON_SELECTOR=app=tenant-tetra" in units[install.UNITS[index]]
+
+
+def test_daemon_queries_use_separate_sensor_namespace():
+    from unittest.mock import Mock
+    from serving_runtime.operations.agent import Agent, Config
+    cfg = Config("tenant", "/unused", "approved", "workload", sensor_namespace="custom-sensors")
+    agent = Agent(Mock(), cfg)
+    agent.run = Mock(return_value=Mock(returncode=1, stdout=""))
+    agent.sync_modes(["rule"])
+    assert agent.run.call_count == 2
+    for call in agent.run.call_args_list:
+        assert call.args[0][:5] == ["kubectl", "--context", cfg.context, "-n", "custom-sensors"]
+    with pytest.raises(ValueError):
+        Agent(Mock(), Config("tenant", "/unused", "approved", "workload", sensor_namespace="--invalid"))

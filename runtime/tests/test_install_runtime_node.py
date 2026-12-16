@@ -49,6 +49,16 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         )
         self.write_config(self.text)
 
+    def test_installer_separates_engine_and_sensor_namespace(self):
+        self.write_config(self.text + "SENSOR_NAMESPACE=custom-sensors\n")
+        cfg = installer.load_config(self.config)
+        units = installer.render(cfg)
+        status = units["serving-runtime-tetragon-status.service"].decode()
+        self.assertIn("Environment=BYUL_ENGINE_NAMESPACE=serving-test", status)
+        self.assertIn("Environment=BYUL_SENSOR_NAMESPACE=custom-sensors", status)
+        self.assertIn("--sensor-namespace custom-sensors", units["serving-runtime-agent.service"].decode())
+        self.assertNotIn("serving-lab", status)
+
     def test_cache_observer_is_opt_in_and_uses_installed_root_paths(self):
         config = installer.load_config(self.config)
         self.assertNotIn("byul-cache-observer.service", installer.selected_units(config))

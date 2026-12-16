@@ -22,6 +22,7 @@ def main(args):
                 args.bundle_root,
                 args.context,
                 args.namespace,
+                sensor_namespace=getattr(args, "sensor_namespace", Config.sensor_namespace),
                 kubeconfig=args.kubeconfig,
                 token_env_file=args.token_env_file,
                 status_url=args.status_url,

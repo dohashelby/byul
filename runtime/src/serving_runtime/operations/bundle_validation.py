@@ -171,7 +171,7 @@ class BundleValidation:
 
     def mode_state(self, name, current):
         tool = self.tool("tetragon_mode")
-        policy = tool._read_policy(self.run, self.config.context, "kube-system", name, self.config.namespace)
+        policy = tool._read_policy(self.run, self.config.context, self.config.sensor_namespace, name, self.config.namespace)
         if not policy:
             reject("STATE_CHANGED")
         result = self.run(
@@ -204,7 +204,7 @@ class BundleValidation:
                 "--context",
                 self.config.context,
                 "-n",
-                "kube-system",
+                self.config.sensor_namespace,
                 "get",
                 "pods",
                 "-l",
@@ -231,7 +231,7 @@ class BundleValidation:
                     "--context",
                     self.config.context,
                     "-n",
-                    "kube-system",
+                    self.config.sensor_namespace,
                     "exec",
                     pod["metadata"]["name"],
                     "-c",

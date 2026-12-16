@@ -52,6 +52,7 @@ ROLES = ("all", "control", "engine")
 COPY = ("src", "tools", "labtools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
+    "SENSOR_NAMESPACE": "kube-system",
     "PLATFORM_CA_FILE": "",
     "GATEWAY_DATA_GID": "10000",
     "OBSERVE_GID": "10010",
@@ -171,6 +172,8 @@ def load_config(path, role="all"):
     for key in ("CONTEXT", "SERVER_ID", "OBSERVATION_USER"):
         if config.get(key) or key in required:
             require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", config[key]), "식별자 형식이 잘못됐습니다.")
+    require(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["SENSOR_NAMESPACE"]),
+            "SENSOR_NAMESPACE 형식이 잘못됐습니다.")
     if config.get("NAMESPACE") or "NAMESPACE" in required:
         require(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
@@ -241,7 +244,12 @@ def render(config, execute=False, role="all"):
             text,
             flags=re.M,
         )
+        if name == "serving-runtime-tetragon-status.service":
+            text = text.replace("Environment=BYUL_ENGINE_NAMESPACE=serving-lab",
+                                f"Environment=BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}\n"
+                                f"Environment=BYUL_SENSOR_NAMESPACE={config['SENSOR_NAMESPACE']}")
         if name == "serving-runtime-agent.service":
+            text = text.replace(" --server ", f" --sensor-namespace {config['SENSOR_NAMESPACE']} --server ")
             if execute:
                 text = text.replace(" --dry-run", " --execute")
             if config["PLATFORM_CA_FILE"]:
@@ -773,6 +781,8 @@ def capture_baseline(config, capture):
                 "--",
                 "env",
                 f"KUBECONFIG={ETC}/kubeconfig",
+                f"BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}",
+                f"BYUL_SENSOR_NAMESPACE={config['SENSOR_NAMESPACE']}",
                 "/bin/sh",
                 "-c",
                 'umask 022; cd /opt/byul/runtime || exit; exec "$@"',

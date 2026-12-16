@@ -53,6 +53,8 @@ COPY = ("src", "tools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
     "SENSOR_NAMESPACE": "kube-system",
+    "GATEWAY_DEPLOYMENT": "serving-gateway",
+    "GATEWAY_PORT": "8080",
     "TETRAGON_DAEMONSET": "tetragon",
     "TETRAGON_CONTAINER": "tetragon",
     "TETRAGON_SELECTOR": "app.kubernetes.io/name=tetragon",
@@ -180,9 +182,12 @@ def load_config(path, role="all"):
     dns_label = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
     for key in ("SENSOR_NAMESPACE", "TETRAGON_CONTAINER"):
         require(dns_label.fullmatch(config[key]), f"{key} 형식이 잘못됐습니다.")
-    daemon = config["TETRAGON_DAEMONSET"]
-    require(len(daemon) <= 253 and all(dns_label.fullmatch(part) for part in daemon.split(".")),
-            "TETRAGON_DAEMONSET 형식이 잘못됐습니다.")
+    for key in ("TETRAGON_DAEMONSET", "GATEWAY_DEPLOYMENT"):
+        name = config[key]
+        require(len(name) <= 253 and all(dns_label.fullmatch(part) for part in name.split(".")),
+                f"{key} 형식이 잘못됐습니다.")
+    port = config["GATEWAY_PORT"]
+    require(re.fullmatch("[1-9][0-9]{0,4}", port) and int(port) <= 65535, "GATEWAY_PORT 형식이 잘못됐습니다.")
     require(re.fullmatch(r"[A-Za-z0-9_.=/,-]{1,253}", config["TETRAGON_SELECTOR"]),
             "TETRAGON_SELECTOR 형식이 잘못됐습니다.")
     if config.get("NAMESPACE") or "NAMESPACE" in required:
@@ -298,12 +303,20 @@ def render(config, execute=False, role="all"):
     # Validated identifiers contain only letters/digits/_.-; only '.' is an ERE
     # metacharacter here. sudoers argument regexes need no extra backslash layer.
     context = config["CONTEXT"].replace(".", r"\.")
+    endpoint = r"--status-url http\://127\.0\.0\.1\:"
+    require(text.count(endpoint + "8080 ") == 1, "sudoers Gateway 주소를 확인하세요.")
+    target = config["GATEWAY_DEPLOYMENT"].replace(".", r"\.")
+    text = text.replace(endpoint + "8080 ", endpoint + config["GATEWAY_PORT"] + " --gateway-deployment " + target + " ")
     result["sudoers"] = (
         text.replace("--context lab-context", "--context " + context)
         .replace("--namespace serving", "--namespace " + config["NAMESPACE"])
         .encode()
     )
-    result["agent.env"] = ("PLATFORM_URL=" + config["PLATFORM_URL"] + "\n").encode()
+    result["agent.env"] = (
+        f"PLATFORM_URL={config['PLATFORM_URL']}\n"
+        f"BYUL_GATEWAY_DEPLOYMENT={config['GATEWAY_DEPLOYMENT']}\n"
+        f"BYUL_GATEWAY_PORT={config['GATEWAY_PORT']}\n"
+    ).encode()
     return result
 
 

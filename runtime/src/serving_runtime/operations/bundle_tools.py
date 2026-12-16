@@ -357,6 +357,7 @@ def _checked_status(
     token: str | None,
     bundle_id: str,
     *,
+    resource: str | None = None,
     timeout: float = 90,
     expected_target_id: str | None = None,
     expected_bundle_sha256: str | None = None,
@@ -368,7 +369,7 @@ def _checked_status(
     last_error = ""
     while True:
         try:
-            with _port_forward(context, namespace, kubeconfig, remote_port) as url:
+            with _port_forward(context, namespace, kubeconfig, remote_port, resource=resource) as url:
                 status = _status(url, token)
                 bundle_status = status.get("policy_bundle")
                 policy_status = status.get("policy")
@@ -587,6 +588,7 @@ def deploy_bundle(
     kubeconfig: str | None = None,
     dry_run: bool = False,
     existing: str | None = None,
+    gateway_deployment: str | None = None,
     expected_current: str | None = None,
 ) -> dict:
     """Deploy or switch to a currently authorized bundle and verify serving."""
@@ -594,7 +596,7 @@ def deploy_bundle(
         raise ValueError("배포 검증 파일과 조회·추론 토큰 파일이 필요합니다")
     return apply_bundle(
         bundle_dir, bundle_root, context, namespace, status_url, token_env_file,
-        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing,
+        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing, gateway_deployment=gateway_deployment,
         deployment_guard_path=deployment_guard_path, expected_current=expected_current,
     )
 
@@ -605,11 +607,12 @@ class _GatewayConnection:
     namespace: str
     kubeconfig: str | None
     port: int
+    resource: str
 
     def restart_and_wait(self) -> None:
         rollout = _kubectl(self.context, self.namespace, self.kubeconfig) + ["rollout"]
-        _run(rollout + ["restart", gateway_resource()])
-        _run(rollout + ["status", gateway_resource(), "--timeout=180s"])
+        _run(rollout + ["restart", self.resource])
+        _run(rollout + ["status", self.resource, "--timeout=180s"])
 
 
 def apply_bundle(
@@ -623,6 +626,7 @@ def apply_bundle(
     kubeconfig: str | None = None,
     dry_run: bool = False,
     existing: str | None = None,
+    gateway_deployment: str | None = None,
     deployment_guard_path: str | None = None,
     expected_current: str | None = None,
 ) -> dict:
@@ -643,7 +647,7 @@ def apply_bundle(
     if expected_current is not None and not _ID.fullmatch(expected_current):
         raise ValueError("expected current bundle ID 형식이 잘못되었습니다")
     root = Path(bundle_root)
-    connection = _GatewayConnection(context, namespace, kubeconfig, parsed_url.port)
+    connection = _GatewayConnection(context, namespace, kubeconfig, parsed_url.port, gateway_resource(gateway_deployment))
     lock = nullcontext() if dry_run else _deployment_lock(root)
     with lock:
         return _apply_at_root(
@@ -714,6 +718,7 @@ def _apply_at_root(
             connection.port,
             token,
             candidate.bundle_id,
+            resource=connection.resource,
             expected_target_id=candidate.target_ref,
             expected_bundle_sha256=candidate.sha256,
             canary_model=target_document["model"]["id"],
@@ -737,7 +742,7 @@ def _apply_at_root(
         else:
             _checked_status(
                 connection.context, connection.namespace, connection.kubeconfig, connection.port,
-                token, source.bundle_id,
+                token, source.bundle_id, resource=connection.resource,
             )
             final_verification = None
         if _link_identity(current) != applied_link:

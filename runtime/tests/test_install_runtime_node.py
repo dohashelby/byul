@@ -210,6 +210,14 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         with self.assertRaises(installer.InstallError):
             installer.load_config(self.config)
 
+    def test_gateway_target_is_bound_to_sudo_and_agent(self):
+        self.write_config(self.text + "GATEWAY_DEPLOYMENT=edge.one\nGATEWAY_PORT=9001\n")
+        files = installer.render(installer.load_config(self.config))
+        self.assertIn(b"BYUL_GATEWAY_DEPLOYMENT=edge.one\n", files["agent.env"])
+        self.assertIn(b"BYUL_GATEWAY_PORT=9001\n", files["agent.env"])
+        self.assertIn(rb"\:9001 --gateway-deployment edge\.one (", files["sudoers"])
+        self.assertNotIn(b"8080", files["sudoers"])
+
     def test_render_preserves_sudo_scope_and_safe_agent_defaults(self):
         config = installer.load_config(self.config)
         config.update(GATEWAY_DATA_GID="12000", OBSERVE_GID="12010")
@@ -253,7 +261,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     rendered,
                     template.replace("--context lab-context", "--context " + context.replace(".", r"\.")).replace(
                         "--namespace serving", "--namespace serving-test"
-                    ),
+                    ).replace("8080 ", "8080 --gateway-deployment serving-gateway "),
                 )
                 line = next(line for line in rendered.splitlines() if line.startswith("Cmnd_Alias"))
                 # This template uses the common Python re / POSIX ERE subset.
@@ -262,7 +270,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     command = (
                         "-B -m serving_runtime bundle deploy --bundle-root /srv/serving/bundles "
                         f"--context {context} --namespace serving-test "
-                        "--status-url http://127.0.0.1:8080 "
+                        "--status-url http://127.0.0.1:8080 --gateway-deployment serving-gateway "
                         + bundle
                         + " --kubeconfig /etc/serving-runtime/kubeconfig "
                         "--token-env-file /etc/serving-runtime/deployment-tokens.env "
@@ -272,6 +280,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     self.assertIsNotNone(re.fullmatch(regex, command))
                     self.assertIsNotNone(re.fullmatch(regex, command + " --dry-run"))
                     for wrong in (
+                        command.replace("serving-gateway", "another-gateway"),
+                        command.replace(":8080", ":9090"),
                         command.replace("bundle deploy", "bundle apply"),
                         command.replace("deployment-guard.json", "other-guard.json"),
                         command.replace("--expected-current current-bundle ", ""),

@@ -21,7 +21,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener, HTTPSHandler
 
 from serving_runtime.common.observation_cli import add_once_mode
-from serving_runtime.common.kube_context import gateway_port, sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
+from serving_runtime.common.kube_context import gateway_port, gateway_resource, sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
 from serving_runtime.operations import bundle_tools
 from serving_runtime.operations.bundle_tools import NoRedirect
 from ..enforcement.intent import load_intent as load_intent, TETRAGON_RULE_MODES as TETRAGON_RULE_MODES
@@ -186,6 +186,8 @@ class Agent(BundleValidation):
                 "--status-url",
                 cfg.status_url or f"http://127.0.0.1:{gateway_port()}",
             ]
+            if "BYUL_GATEWAY_DEPLOYMENT" in os.environ:
+                command += ["--gateway-deployment", gateway_resource().removeprefix("deployment/")]
             command += ["--existing", existing] if existing else ["--bundle-dir", str(source)]
             if cfg.kubeconfig:
                 command += ["--kubeconfig", cfg.kubeconfig]

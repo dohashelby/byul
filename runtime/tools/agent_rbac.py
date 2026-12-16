@@ -94,11 +94,23 @@ def _split(resource: str) -> tuple[str, str | None]:
 def _daemonset(name: str | None) -> str:
     if name is None:
         name = os.environ.get("BYUL_TETRAGON_DAEMONSET", "tetragon")
+    return _workload(name)
+
+
+def _workload(name: str) -> str:
     if len(name) > 253 or not all(
         re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", part) for part in name.split(".")
     ):
-        raise ValueError("invalid Tetragon DaemonSet name")
+        raise ValueError("invalid workload name")
     return name
+
+
+def _names(resource: str, daemonset: str) -> list[str]:
+    if resource == "daemonsets":
+        return [daemonset]
+    if resource == "deployments":
+        return [_workload(os.environ.get("BYUL_GATEWAY_DEPLOYMENT", RESOURCE_NAMES[resource][0]))]
+    return RESOURCE_NAMES[resource]
 
 
 def _rules(entries, daemonset) -> list[dict[str, Any]]:
@@ -109,7 +121,7 @@ def _rules(entries, daemonset) -> list[dict[str, Any]]:
     for (group, resource), verbs in sorted(grouped.items()):
         rule = {"apiGroups": [group], "resources": [resource], "verbs": sorted(verbs)}
         if resource in RESOURCE_NAMES:
-            rule["resourceNames"] = [daemonset] if resource == "daemonsets" else RESOURCE_NAMES[resource]
+            rule["resourceNames"] = _names(resource, daemonset)
         rules.append(rule)
     return rules
 
@@ -187,7 +199,7 @@ def _can_i(
     base_resource, sub = _split(resource)
     target = f"{base_resource}.{group}" if group else base_resource
     if base_resource in RESOURCE_NAMES and (scope, verb, resource, group) in {r[:4] for r in REQUIRED}:
-        target += "/" + (daemonset if base_resource == "daemonsets" else RESOURCE_NAMES[base_resource][0])
+        target += "/" + _names(base_resource, daemonset)[0]
     command = base + ["auth", "can-i", verb, target]
     if sub:  # "pods/log" would mean "the pod named log"; subresources need the flag
         command += ["--subresource", sub]

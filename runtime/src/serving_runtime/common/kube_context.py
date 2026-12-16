@@ -10,8 +10,9 @@ from argparse import ArgumentParser
 _KUBE_CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,252}")
 
 
-def gateway_resource() -> str:
-    name = os.environ.get("BYUL_GATEWAY_DEPLOYMENT", "serving-gateway")
+def gateway_resource(name: str | None = None) -> str:
+    if name is None:
+        name = os.environ.get("BYUL_GATEWAY_DEPLOYMENT", "serving-gateway")
     if len(name) > 253 or not all(
         re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", label) for label in name.split(".")
     ):

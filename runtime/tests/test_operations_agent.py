@@ -852,6 +852,19 @@ class GuardedBundleAgentTest(unittest.TestCase):
 
 
 class PrivilegedApplyTest(unittest.TestCase):
+    def test_custom_target_survives_sudo_environment_reset(self):
+        from serving_runtime.cli import main
+        agent = Agent(Mock(), Config("node", "/fixed", "test", "test", execute=True, sudo_bundle_apply=True,
+                                     deployment_guard="/guard", deployment_token_env_file="/tokens"))
+        process = Mock(returncode=0, stdout='{"state":"succeeded","code":"OK"}')
+        with patch.dict("os.environ", BYUL_GATEWAY_DEPLOYMENT="edge.one", BYUL_GATEWAY_PORT="9001"), \
+                patch("serving_runtime.operations.agent.subprocess.run", return_value=process) as run:
+            agent.execute_bundle(None, "previous", "current")
+        with patch("serving_runtime.operations.bundle_tools.apply_bundle", return_value={}) as apply:
+            main(run.call_args.args[0][6:])
+        self.assertEqual(apply.call_args.args[4], "http://127.0.0.1:9001")
+        self.assertEqual(apply.call_args.kwargs["gateway_deployment"], "edge.one")
+
     def test_privileged_restore_is_reverified_and_output_bounded(self):
         from serving_runtime.operations.agent import RestoreReported
         from serving_runtime.operations.bundle_tools import BundleApplyError

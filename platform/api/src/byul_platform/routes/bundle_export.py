@@ -136,6 +136,14 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
     if not python.is_file():
         return _reject("BUNDLE_RUNTIME_UNAVAILABLE", [{"path": "/", "message": "runtime Python 실행 파일을 찾을 수 없습니다"}], 503)
 
+    # Resolve the configured checkout before changing cwd. An installed-only
+    # interpreter should use its own packages, not the Platform's PYTHONPATH.
+    runtime_env = os.environ.copy()
+    runtime_env.pop("PYTHONPATH", None)
+    source = (runtime_dir / "src").resolve()
+    if (source / "serving_runtime" / "__init__.py").is_file():
+        runtime_env["PYTHONPATH"] = str(source)
+
     with tempfile.TemporaryDirectory(prefix="byul-bundle-export-") as temporary:
         root = Path(temporary)
         _json(root / "policy.json", policy.document)
@@ -148,7 +156,7 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
         try:
             built = subprocess.run(
                 command, cwd=runtime_dir, capture_output=True, text=True, timeout=60, check=False,
-                env={**os.environ, "BYUL_BUNDLE_EXPORT_DIAGNOSTICS": "1"},
+                env={**runtime_env, "BYUL_BUNDLE_EXPORT_DIAGNOSTICS": "1"},
             )
         except (OSError, subprocess.TimeoutExpired):
             return _reject("BUNDLE_BUILD_FAILED", [{"path": "/", "message": "runtime 묶음 생성 명령을 실행할 수 없습니다"}], 503)
@@ -180,7 +188,7 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
             manifest_raw = (bundle_dir / "bundle.json").read_bytes()
             try:
                 verified = subprocess.run([str(python), "-B", "-m", "serving_runtime", "bundle", "verify",
-                                           "--bundle-dir", str(bundle_dir)], cwd=runtime_dir,
+                                           "--bundle-dir", str(bundle_dir)], cwd=runtime_dir, env=runtime_env,
                                           capture_output=True, timeout=60, check=False)
                 if verified.returncode:
                     raise ValueError

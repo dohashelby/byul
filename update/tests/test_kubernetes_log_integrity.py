@@ -662,6 +662,7 @@ def campaign_run(tmp_path, monkeypatch, *, image=GPU_031, version='0.31.0', decl
     world = World()
     data = target(); data['kubernetes'] = {'run_id': 'EXAMPLE-log-run'}
     data['engine']['image_digest'] = image
+    data['observed_version'] = version
     data['comparison_config']['launch'] = {'argv': list(CAMPAIGN_ARGV), 'max_model_len': 4096}
     if declaration is not None:
         data['comparison_config']['launch']['request_logging'] = deepcopy(declaration)
@@ -688,7 +689,40 @@ def test_campaign_request_logging_on_the_docker_io_candidate_runs_all_seven_tria
     assert judge(draft).verdicts['security'] == Verdict.PASS
 
 
-def test_baseline_without_a_reviewed_log_contract_sends_nothing(tmp_path, monkeypatch):
+@pytest.fixture
+def fresh_native_log_rows():
+    from guard.adapters import vllm_native_log_rows
+    vllm_native_log_rows.rows.cache_clear()
+    yield vllm_native_log_rows
+    vllm_native_log_rows.rows.cache_clear()
+
+
+def test_baseline_reviewed_log_row_runs_all_seven_trials_at_its_own_info_line(tmp_path, monkeypatch, fresh_native_log_rows):
+    # 2026-12-06: the 0.30.0 row (adapters/assets/vllm_native_log_contract_rows.json) names the
+    # request logger INFO call at line 63; the fixture lines are written at that line.
+    import tests.test_log_integrity as fixtures
+    monkeypatch.setattr(fixtures, 'PREFIX', fixtures.PREFIX.replace('[request_logger.py:65]', '[request_logger.py:63]'))
+    draft, fake = campaign_run(tmp_path, monkeypatch, image=GPU_030, version='0.30.0')
+    assert fake.validated == ['before', 'multiline', 'cr', 'crlf', 'reserved', 'html', 'after']
+    assert draft.observations['log_identity_verified'].value is True
+    assert summary(draft)['log_profile_status'] is None
+    assert draft.data_origin == 'EXAMPLE'
+    assert judge(draft).verdicts['security'] == Verdict.PASS
+
+
+def test_baseline_lines_at_the_candidate_info_line_do_not_count(tmp_path, monkeypatch, fresh_native_log_rows):
+    draft, fake = campaign_run(tmp_path, monkeypatch, image=GPU_030, version='0.30.0')
+    assert len(fake.validated) == 7 and draft.observations['log_identity_verified'].value is True
+    assert draft.observations['log_trials_reached'].value == []
+    assert judge(draft).verdicts['security'] != Verdict.PASS
+
+
+def test_baseline_without_a_verified_log_row_sends_nothing(tmp_path, monkeypatch, fresh_native_log_rows):
+    rows = json.loads(fresh_native_log_rows.ROWS.read_bytes())
+    rows['rows'][0]['review_record_sha256'] = '0' * 64
+    changed = tmp_path / 'rows.json'; changed.write_text(json.dumps(rows), encoding='utf-8')
+    monkeypatch.setattr(fresh_native_log_rows, 'ROWS', changed)
+    fresh_native_log_rows.rows.cache_clear()
     draft, fake = campaign_run(tmp_path, monkeypatch, image=GPU_030, version='0.30.0')
     assert fake.validated == [] and draft.observations['log_identity_verified'].value is False
     assert summary(draft)['log_profile_status'] == 'NATIVE_LOG_CONTRACT_UNAVAILABLE'

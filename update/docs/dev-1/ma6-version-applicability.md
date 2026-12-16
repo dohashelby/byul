@@ -390,6 +390,8 @@ J02 첫 실행(2026-11-15, L4 1장, 두 판본 동시 기동)에서 69개가 모
 | `v1.request`·`v1.core.sched.output` | 지점 없음(객체 속성 읽기) | `RequestStatus` enum 순서, `SchedulerOutput` 필드 같음 | 0.30.0 행 |
 | `core_client`·`kv_cache_coordinator`·`serve.utils.api_utils`·`completion.serving` | 지점 없음, 기반이 읽지 않음 | 검토하지 않음 | 행 없음 |
 
+2026-12-08 후속(requalify-e2a7f4b60bf7): 일괄 합성 `/37`만 지점 없는 네 모듈에 0.30.0 설치 bytes 행을 더했다(`vllm_campaign_lifecycle_sensor.RELEASE030_LIFECYCLE_ROWS`). 근거는 pre-boot `preboot-88db0972383d` 설치 bytes의 함수 단위 대조다([검토 기록](campaign030-lifecycle-v2-review.json)). `completion.serving`·`api_utils`는 docstring만 다르다. `core_client`는 abort 경로 함수가 같다. `kv_cache_coordinator`는 기반이 읽는 `single_type_managers` 구성이 DCP 인자만 다르다. `/25` 파일과 `/26` 등 다른 profile은 그대로다. `default_loader`는 설치 bytes에서도 세 지점이 모두 달라 처음에는 공백으로 남겼다. 같은 날 관측 의미를 다시 검토했다. 기반이 세 지점에서 읽는 값은 `_prepare_weights` 반환 모양만 다르다(0.30.0은 3원소, `index_file`은 지역 변수). 그래서 `/37`에만 0.30.0 고정값(`RELEASE030_LOADER_ROWS`)과 3원소 판독기(`PreparedWeights030Observation`)를 함께 넣었다. 판독기는 검증된 모듈이 그 0.30.0 bytes일 때만 3원소를 읽고 index 이름은 null(미관측)로 둔다. 0.31.0 고정값과 `/38`은 그대로다. 실측 확인 전이다. V2 runner 소비 관측(`add_requests`·`sample`)도 두 함수가 달라 0.30.0 고정값을 더하지 않았다.
+
 `RELEASE_ROWS` 18행 중 5행(input_processor·kv_cache_manager·block_pool·gpu_model_runner·gpu_input_batch)은 이미지 승격된 `vllm_observer_pin_rows.json` 행과 bytes가 같다(직접 시험으로 고정). 나머지는 태그 소스 bytes이며, 결정 31 대조에서 후보 이미지 vLLM 파일은 Git blob 2,479개가 태그와 일치했다.
 
 ### 22.3 열린 실행기와 남은 공백 (0.30.0)

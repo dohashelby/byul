@@ -11,9 +11,10 @@ from guard.core.compare import (
     EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT,
     compare,
     security_comparison_v2,
+    security_comparison_v3,
     security_comparison_verdict,
 )
-from guard.core.failure_reason import failure_reason
+from guard.core.failure_reason import failure_reason, reason_counts_of, violations_below_high
 from guard.models import Comparison, ExecStatus, GuardObject, Ref, SecurityFailureTag, Verdict
 from guard.models.objects import Evidence, Plan, Policy, Report, Result
 
@@ -161,8 +162,15 @@ def validate_relationships(obj: GuardObject, resolve: Resolver) -> None:
         if obj.security_verdict_version == "binary-v1":
             # binary-v2 keeps this marker, so the same execution-state rule covers it.
             status = evidence.execution.status
-            tags = obj.security_failure_tags
-            if (obj.verdicts.security == Verdict.PASS and status != ExecStatus.COMPLETED
+            if obj.verdict_version == "binary-v3":
+                # binary-v3 (2026-12-09): an unfinished execution can be PASS, but its reason tags
+                # must record it.
+                tags = obj.security_reason_tags
+                unfinished_untagged = status != ExecStatus.COMPLETED and not tags
+            else:
+                tags = obj.security_failure_tags
+                unfinished_untagged = obj.verdicts.security == Verdict.PASS and status != ExecStatus.COMPLETED
+            if (unfinished_untagged
                     or (SecurityFailureTag.NOT_RUN in tags) != (status == ExecStatus.NOT_RUN)
                     or (SecurityFailureTag.ABORTED in tags) != (status == ExecStatus.ABORTED)):
                 raise IntegrityError("RES security verdict or tags differ from the execution state")
@@ -188,8 +196,9 @@ def _validate_report(report: Report, resolve: Resolver) -> None:
     if len({row.check_id for row in report.by_check}) != len(report.by_check):
         raise IntegrityError("RPT repeats a check ID")
     binary = report.security_verdict_version == "binary-v1"
-    v2 = report.verdict_version == "binary-v2"
-    _validate_summaries(report, v2)
+    v3 = report.verdict_version == "binary-v3"
+    v2 = report.verdict_version == "binary-v2" or v3  # security axis only
+    _validate_summaries(report, v2, v3)
     sides = ("baseline", "candidate") if plan.mode == "update" else ("single",)
     if binary and not {item.check_id for item in plan.items if item.selected} <= {row.check_id for row in report.by_check}:
         raise IntegrityError("RPT omits a selected check")
@@ -201,7 +210,9 @@ def _validate_report(report: Report, resolve: Resolver) -> None:
             _carryover(row.check_id, row.carried_over, resolve)
         if binary and item.selected and any(getattr(row, name) is None for name in sides):
             raise IntegrityError("RPT omits a selected side")
-        if v2 and item.selected and plan.mode == "update":
+        if v3 and item.selected and plan.mode == "update":
+            _validate_v3_comparison(row, report, resolve)
+        elif v2 and item.selected and plan.mode == "update":
             _validate_v2_comparison(row, report, resolve)
         elif v2 and row.functional_comparison is not None:
             raise IntegrityError("binary-v2 RPT compares only the security axis")
@@ -217,8 +228,9 @@ def _validate_report(report: Report, resolve: Resolver) -> None:
             if side is None:
                 continue
             current = item.selected and name in sides
-            _validate_failure_reason(side, v2)
-            evidence, result = _report_side(row.check_id, side, manifest, resolve, binary=binary and current)
+            _validate_failure_reason(side, v2, v3)
+            evidence, result = _report_side(row.check_id, side, manifest, resolve, binary=binary and current,
+                                            v3=v3)
             if current and result is not None and (
                     result.security_verdict_version != report.security_verdict_version
                     or result.verdict_version != report.verdict_version):
@@ -258,9 +270,14 @@ def _validate_report(report: Report, resolve: Resolver) -> None:
                     raise IntegrityError("RPT result does not belong to the current policy")
                 if report.as_of is not None and result.as_of is not None and report.as_of != result.as_of:
                     raise IntegrityError("RPT and RES judgment times differ")
+    if v3:
+        last = sides[-1]
+        if (report.reason_counts != reason_counts_of(report.by_check, last)
+                or report.confirmed_violation_not_failed != violations_below_high(report.by_check, sides)):
+            raise IntegrityError("RPT reason counts or violations below HIGH differ from its rows")
 
 
-def _report_side(check_id, side, manifest, resolve, *, binary=False):
+def _report_side(check_id, side, manifest, resolve, *, binary=False, v3=False):
     result = resolve(side.result) if side.result is not None else None
     if result is not None and (ref_key(side.result) not in manifest or result.check_id != check_id):
         raise IntegrityError("RPT result is outside its check or input manifest")
@@ -270,6 +287,7 @@ def _report_side(check_id, side, manifest, resolve, *, binary=False):
         or side.performance not in (None, result.verdicts.performance)
         or side.verification_level not in (None, result.verification_level)
         or side.security_failure_tags != result.security_failure_tags
+        or list(side.security_reason_tags) != (list(result.security_reason_tags) if v3 else [])
     ):
         raise IntegrityError("RPT verdict, security failure tags or verification level differs from the stored RES")
     if side.evidence_ref is None and (side.execution_status is not None or side.data_origin is not None):
@@ -277,7 +295,7 @@ def _report_side(check_id, side, manifest, resolve, *, binary=False):
     ref = side.evidence_ref if side.evidence_ref is not None else (result.evidence if result is not None else None)
     if ref is None:
         if binary:
-            _validate_unjudged_side(side, None)
+            _validate_unjudged_side(side, None, v3)
         return None, result
     evidence = resolve(ref)
     if (not isinstance(evidence, Evidence) or ref_key(ref) not in manifest or evidence.check_id != check_id
@@ -289,25 +307,45 @@ def _report_side(check_id, side, manifest, resolve, *, binary=False):
         raise IntegrityError("RPT evidence status or origin differs from the stored EVD")
     if side.evidence_ref is not None and result is None:
         if binary:
-            _validate_unjudged_side(side, evidence.execution.status)
+            _validate_unjudged_side(side, evidence.execution.status, v3)
         elif side.security != Verdict.UNKNOWN or side.functional is not None or side.performance is not None:
             raise IntegrityError("RPT reports a verdict without a RES")
     return evidence, result
 
 
-def _validate_unjudged_side(side, status):
+def _validate_unjudged_side(side, status, v3=False):
     expected = {SecurityFailureTag.INSUFFICIENT_EVIDENCE}
     if status == ExecStatus.NOT_RUN:
         expected.add(SecurityFailureTag.NOT_RUN)
     elif status == ExecStatus.ABORTED:
         expected.add(SecurityFailureTag.ABORTED)
+    if v3:
+        # binary-v3: a side without a RES has no confirmed violation, so it is PASS with reason tags.
+        if (side.security != Verdict.PASS or side.security_failure_tags
+                or set(side.security_reason_tags or ()) != expected
+                or side.functional is not None or side.performance is not None
+                or side.verification_level is not None):
+            raise IntegrityError("RPT reports an unsupported verdict or tag without a RES")
+        return
+    if side.security_reason_tags:
+        raise IntegrityError("security reason tags belong only to binary-v3 reports")
     if (side.security != Verdict.FAIL or set(side.security_failure_tags or ()) != expected
             or side.functional is not None or side.performance is not None or side.verification_level is not None):
         raise IntegrityError("RPT reports an unsupported verdict or tag without a RES")
 
 
-def _validate_failure_reason(side, v2: bool) -> None:
-    """binary-v2 sides show only the security axis; a security FAIL carries its derived Korean reason."""
+def _validate_failure_reason(side, v2: bool, v3: bool = False) -> None:
+    """binary-v2/v3 sides show only the security axis; a security FAIL carries its derived Korean reason.
+
+    binary-v3 PASS sides with reason tags carry ``pass_reason`` derived the same way from those tags.
+    """
+    if not v3 and (side.pass_reason is not None or side.security_reason_tags):
+        raise IntegrityError("PASS reasons and reason tags belong only to binary-v3 reports")
+    if v3:
+        expected_pass = (failure_reason(side.security_reason_tags)
+                         if side.security == Verdict.PASS and side.security_reason_tags else None)
+        if side.pass_reason != expected_pass:
+            raise IntegrityError("RPT PASS reason differs from the recorded reason tags")
     if not v2:
         if side.failure_reason is not None:
             raise IntegrityError("failure reasons belong only to binary-v2 reports")
@@ -319,11 +357,21 @@ def _validate_failure_reason(side, v2: bool) -> None:
         raise IntegrityError("RPT failure reason differs from the recorded security verdict and tags")
 
 
-def _validate_summaries(report: Report, v2: bool) -> None:
+def _validate_summaries(report: Report, v2: bool, v3: bool = False) -> None:
     for summary in (*report.by_purpose.values(), *report.by_area.values()):
         if not v2:
             if summary.failure_basis is not None or summary.failure_reason is not None:
                 raise IntegrityError("failure basis belongs only to binary-v2 reports")
+            continue
+        if v3:
+            # binary-v3: an aggregated FAIL is always a confirmed violation; PASS may have an
+            # incomplete inventory (shown by inventory_complete=false and limitations).
+            if summary.security == Verdict.UNKNOWN:
+                raise IntegrityError("binary-v3 aggregation never reports UNKNOWN")
+            if summary.security == Verdict.FAIL and (
+                    summary.failure_basis != "CONFIRMED_VIOLATION" or summary.failure_reason is None
+                    or summary.failure_reason != failure_reason(summary.failure_reason.tags)):
+                raise IntegrityError("binary-v3 aggregated FAIL needs a confirmed violation basis")
             continue
         if summary.security == Verdict.UNKNOWN:
             raise IntegrityError("binary-v2 aggregation never reports UNKNOWN")
@@ -355,6 +403,33 @@ def _validate_v2_comparison(row, report: Report, resolve: Resolver) -> None:
         expected = security_comparison_v2(
             row.baseline.security, row.baseline.security_failure_tags, base.comparability,
             row.candidate.security, row.candidate.security_failure_tags, cand.comparability,
+        )
+    else:
+        expected = (Comparison.NOT_COMPARABLE, [EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT])
+    if row.comparison != expected[0] or list(row.comparison_reasons or []) != expected[1]:
+        raise IntegrityError("RPT security comparison or its reasons contradict the recorded verdicts and conditions")
+
+
+def _validate_v3_comparison(row, report: Report, resolve: Resolver) -> None:
+    """Recompute the binary-v3 security comparison, including NOT_COMPARABLE and its reason codes."""
+    if row.functional_comparison is not None:
+        raise IntegrityError("binary-v3 RPT compares only the security axis")
+    evidence = {}
+    for name in ("baseline", "candidate"):
+        ref = getattr(row, name).evidence_ref
+        value = resolve(ref) if ref is not None else None
+        if value is not None and not isinstance(value, Evidence):
+            raise IntegrityError("RPT evidence reference must resolve to an EVD")
+        evidence[name] = value
+    base, cand = evidence["baseline"], evidence["candidate"]
+    same_attempt = (base is not None and cand is not None
+                    and base.execution.attempt_id == cand.execution.attempt_id
+                    and (report.execution_attempt_id is None
+                         or base.execution.attempt_id == report.execution_attempt_id))
+    if same_attempt:
+        expected = security_comparison_v3(
+            row.baseline.security, row.baseline.security_reason_tags, base.comparability,
+            row.candidate.security, row.candidate.security_reason_tags, cand.comparability,
         )
     else:
         expected = (Comparison.NOT_COMPARABLE, [EXECUTION_ATTEMPT_INCOMPLETE_OR_DIFFERENT])

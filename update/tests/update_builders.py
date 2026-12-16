@@ -13,7 +13,7 @@ from guard.core.judge import judge_plan, judge_plan_locked
 from guard.core.report import build_report
 from guard.core.select import select
 from guard.executors.fake import SCENARIOS_BY_CHECK
-from guard.models import Evidence, sha256_hex
+from guard.models import Evidence, load_pack, sha256_hex
 from guard.models.artifacts import model_closure_sha256
 from guard.store import Store, StoredArtifact
 from guard.store.integrity import validate_relationships
@@ -112,18 +112,19 @@ class _PureGraph:
 
 def build_update_case(tmp_path, *, candidate_fail=False, baseline_fail=False, different_config=False,
                       same_version=False, same_image=False, mutate_evidence=None, in_memory=False,
-                      model_metadata=None, binary_security=True, verdict_mode=None):
+                      model_metadata=None, binary_security=True, verdict_mode=None, pack_dir=None):
     """Build only synthetic objects with the real pack/rules and product report.
 
     mutate_evidence(cid, side, raw) may modify test input before sealing and
     judging, so a negative scenario cannot pass only because of a stale hash.
     binary_security=True keeps the sealed binary-v1 graph; verdict_mode="binary-v2" builds the current graph.
+    pack_dir (default: the immutable seed PACK_DIR) selects another verified pack folder, e.g. tests.impact_pack.impact_pack_dir().
     Returns (sealed_report_dict, all_stored_object_dicts, verified_pack).
     """
-    pack = baseline_pack()
+    pack = baseline_pack() if pack_dir is None else load_pack(pack_dir)
     store = _PureGraph() if in_memory else Store(tmp_path / "store")
     if not in_memory:
-        put_pack(store, PACK_DIR)
+        put_pack(store, PACK_DIR if pack_dir is None else pack_dir)
     envs = [
         environment(id=f"ENV-SYNTHETIC-{side.upper()}", origin="DECLARED",
                     engine={"name": "vllm", "version": "test-1" if side == "baseline" or same_version else "test-2",

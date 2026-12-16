@@ -150,7 +150,7 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 - binary-v3 비교는 판정값만으로 결론을 낸다. 사유 있는 PASS가 낀 비교는 `comparison_reasons`에 `BASELINE_PASS_UNVERIFIED`·`CANDIDATE_PASS_UNVERIFIED`를, 영향도 HIGH 아래 위반 확인 PASS는 `BASELINE_VIOLATION_BELOW_HIGH`·`CANDIDATE_VIOLATION_BELOW_HIGH`를 단다. 사유 있는 PASS → FAIL도 `REGRESSED`로 판정한다.
 - binary-v2(2026-12-04): 보안 판정 PASS/FAIL만, `CONFIRMED_VIOLATION`이 없는 FAIL은 PASS 미입증이고 비교는 `NOT_COMPARABLE`(`BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`)이다. 기능·성능 축과 `functional_comparison`은 null이다.
 - 판본 조건은 스키마의 `if`/`then`이 아니라 `tools/check_contracts.py`가 검사한다: `security_reason_tags`가 있으면 최상위 `verdict_version == "binary-v3"`, binary-v3 `security == "FAIL"`이면 `security_reason_tags == security_failure_tags`이고 `CONFIRMED_VIOLATION`을 포함하며 점검 행 `impact`는 `"HIGH"`다.
-- 플랫폼은 원본 RPT의 판본과 비어 있지 않은 쪽별 사유 태그를 계약 필드로 옮기고 화면에 표시한다. 이 통합판의 Guard는 binary-v2 보고서를 생성한다.
+- 플랫폼 변환(`rpt_to_verification_result`)은 원본 RPT의 판본과 비어 있지 않은 쪽별 사유 태그를 계약 필드로 옮기고, 화면은 `ReportEntry.raw_checks` 대신 이 계약 필드에서 읽어 표시한다. Guard는 PR #329부터 기본으로 binary-v3 보고서를 생성한다.
 
 ### 2026-11-25 · 쪽별 보안 미충족 사유
 

@@ -1,0 +1,147 @@
+{
+  "schema": "guard-release-profiles/1",
+  "engine": "sglang",
+  "basis": "SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측(2026-12-13 사용자 지시: vLLM에 한 조치를 SGLang에도 적용해 NOT_RUN·ABORTED 0). 이미지는 Docker Hub 레지스트리의 linux/amd64 manifest digest와 image config(Entrypoint·User·Env·SGLANG_BUILD_COMMIT)에서 읽었다. 기동 인자·캐시 환경·/ready probe는 runtime/deploy/gpu-lab-sglang/engine.yaml의 실제 기동 구성과 같다. 설치 파일 고정값·GPU 실측·생산자 등록을 대신하지 않는다.",
+  "profiles": [
+    {
+      "role": "기준 판본",
+      "version": "0.5.22",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+        "lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e"
+      ],
+      "index_digest": "sha256:e3a4f06001a29542fc4a8638536d9ffc5eb9c9942b08603c09b19a56eae4a1ae",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "pin_status": "candidate_pin",
+      "qualification": "레지스트리 manifest·config 근거의 후보 고정이다. 실제 노드 pull digest와 설치 판본은 앞단이 기동 때 다시 확인한다.",
+      "launch": {
+        "command": ["python3", "-m", "sglang.launch_server"],
+        "model_argument": "--model-path",
+        "engine": "sglang-srt",
+        "port": 8000,
+        "argument_names": {
+          "served_model_name": "--served-model-name",
+          "host": "--host",
+          "port": "--port",
+          "tensor_parallel_size": "--tp-size",
+          "max_model_len": "--context-length",
+          "max_num_seqs": "--max-running-requests",
+          "gpu_memory_utilization": "--mem-fraction-static"
+        },
+        "env": {"SGLANG_RUST_SERVER": "0", "TMPDIR": "/cache/tmp", "PYTHONPYCACHEPREFIX": "/cache/pycache"},
+        "removed_env": ["VLLM_NO_USAGE_STATS", "DO_NOT_TRACK", "VLLM_CACHE_ROOT"],
+        "cache_directories": ["tmp", "home", "config", "xdg", "hf", "inductor", "triton", "cuda", "pycache"],
+        "readiness_path": "/ready",
+        "health_path": "/health",
+        "request_logging": {"args": ["--log-requests", "--log-requests-level", "2"], "environment": {}},
+        "responses_store": {"args": ["--enable-response-store"], "environment": {}},
+        "forbidden_args": ["--trust-remote-code", "--chat-template", "--enable-lora", "--lora-paths",
+                           "--json-model-override-args", "--preferred-sampling-params", "--revision",
+                           "--enable-custom-logit-processor"],
+        "process_title_prefix": "sglang::"
+      },
+      "installed_package": {"distribution": "sglang", "site_root": "/opt/sglang/lib/python3.12/site-packages"},
+      "http": {
+        "error_envelope": "openai-error-object",
+        "safe_probe_candidates": [],
+        "safe_probe_review": "SGLang 관리 경로(/flush_cache·/start_profile 등)는 상태를 바꾸므로 안전 프로브로 쓰지 않는다.",
+        "tokenize_max_model_len": "tokenizer_model_max_length",
+        "tokenize_review": "/tokenize 응답의 max_model_len은 tokenizer.model_max_length다(64비트 정수가 아닐 때만 모델 context_len). --context-length 서빙 창이 아니다(serving_tokenize.py, 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-14 실측 campaign-b5fa15cf8ede)."
+      },
+      "usage_report_source": null,
+      "stock_campaign": {
+        "schema": "guard-stock-campaign-admission/1",
+        "basis": "엔진 안 guard 센서(lifecycle·callback·profiler)는 vLLM 고정값이라 SGLang 기본 이미지에는 붙이지 않는다. 아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기만 실제로 하고, 엔진 기록이 필요한 단계는 미시도와 원인 코드로 남긴다.",
+        "executors": [
+          "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
+          "log_integrity", "observation_state", "profiler_observation", "request_termination",
+          "response_content", "sampling_validation", "stored_responses", "stream_buffer",
+          "supply_boot", "template_validation", "unix_ipc"
+        ],
+        "engine_records": {
+          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
+                            "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
+          "initialization": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-07"],
+                             "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
+          "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
+                                   "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
+          "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
+                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
+          "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
+                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
+        }
+      }
+    },
+    {
+      "role": "후보 판본",
+      "version": "0.5.23",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+        "lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5"
+      ],
+      "index_digest": "sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "pin_status": "candidate_pin",
+      "qualification": "레지스트리 manifest·config 근거의 후보 고정이다. 실제 노드 pull digest와 설치 판본은 앞단이 기동 때 다시 확인한다.",
+      "launch": {
+        "command": ["python3", "-m", "sglang.launch_server"],
+        "model_argument": "--model-path",
+        "engine": "sglang-srt",
+        "port": 8000,
+        "argument_names": {
+          "served_model_name": "--served-model-name",
+          "host": "--host",
+          "port": "--port",
+          "tensor_parallel_size": "--tp-size",
+          "max_model_len": "--context-length",
+          "max_num_seqs": "--max-running-requests",
+          "gpu_memory_utilization": "--mem-fraction-static"
+        },
+        "env": {"SGLANG_RUST_SERVER": "0", "TMPDIR": "/cache/tmp", "PYTHONPYCACHEPREFIX": "/cache/pycache"},
+        "removed_env": ["VLLM_NO_USAGE_STATS", "DO_NOT_TRACK", "VLLM_CACHE_ROOT"],
+        "cache_directories": ["tmp", "home", "config", "xdg", "hf", "inductor", "triton", "cuda", "pycache"],
+        "readiness_path": "/ready",
+        "health_path": "/health",
+        "request_logging": {"args": ["--log-requests", "--log-requests-level", "2"], "environment": {}},
+        "responses_store": {"args": ["--enable-response-store"], "environment": {}},
+        "forbidden_args": ["--trust-remote-code", "--chat-template", "--enable-lora", "--lora-paths",
+                           "--json-model-override-args", "--preferred-sampling-params", "--revision",
+                           "--enable-custom-logit-processor"],
+        "process_title_prefix": "sglang::"
+      },
+      "installed_package": {"distribution": "sglang", "site_root": "/opt/sglang/lib/python3.12/site-packages"},
+      "http": {
+        "error_envelope": "openai-error-object",
+        "safe_probe_candidates": [],
+        "safe_probe_review": "SGLang 관리 경로(/flush_cache·/start_profile 등)는 상태를 바꾸므로 안전 프로브로 쓰지 않는다.",
+        "tokenize_max_model_len": "tokenizer_model_max_length",
+        "tokenize_review": "/tokenize 응답의 max_model_len은 tokenizer.model_max_length다(64비트 정수가 아닐 때만 모델 context_len). --context-length 서빙 창이 아니다(serving_tokenize.py, 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-14 실측 campaign-b5fa15cf8ede)."
+      },
+      "usage_report_source": null,
+      "stock_campaign": {
+        "schema": "guard-stock-campaign-admission/1",
+        "basis": "엔진 안 guard 센서(lifecycle·callback·profiler)는 vLLM 고정값이라 SGLang 기본 이미지에는 붙이지 않는다. 아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기만 실제로 하고, 엔진 기록이 필요한 단계는 미시도와 원인 코드로 남긴다.",
+        "executors": [
+          "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
+          "log_integrity", "observation_state", "profiler_observation", "request_termination",
+          "response_content", "sampling_validation", "stored_responses", "stream_buffer",
+          "supply_boot", "template_validation", "unix_ipc"
+        ],
+        "engine_records": {
+          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
+                            "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
+          "initialization": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-07"],
+                             "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
+          "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
+                                   "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
+          "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
+                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"},
+          "supply_boot": {"cause": "SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT",
+                          "checks": ["LIF-01", "SUP-05", "SUP-07", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
+                          "next": "SGLang 설치 소스 계약 검토와 고정값(기동 적재 로그 줄, 설정 파서·모델 클래스·Python 모드 추적 지점, compile 캐시 로그, safetensors 읽기 로그, plugin entry point 그룹)"}
+        }
+      }
+    }
+  ]
+}

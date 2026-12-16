@@ -4,6 +4,11 @@
 
 가상기업 VE-NURI 시험 입력이며 실제 고객 환경이나 정책 결정이 아닙니다. 가상 입력 설계 이력은 개정 기록 `authority.decided_by`와 `delegation` 메타데이터에 표시되어 있습니다. 결정 연쇄 개정 기록은 `update/docs/dev-1/mvp-enterprise-policy-20261202.json`(POLICY-MVP-VE-NURI-20261202-V4)이다. 이 개정 기록은 캠페인 결정 연쇄(`update/tools/campaign_config.py`의 `ENTERPRISE_DECISIONS`) 4번째로 연결했다(2026-12-03). 다음 실측부터 캠페인 정책값에 반영된다. 2026-12-04 Pack@40 이행(공급 점검 기록 인증 조건을 PASS 규칙에서 뺀 사용자 결정)은 값을 바꾸지 않는 5번째 개정 `mvp-enterprise-policy-20261204.json`(`previous_pack_ref` @39 → `pack_ref` @40)으로 연쇄를 이었고, 예시 정책의 `verification.pack.revision`도 40으로 맞췄다. 같은 날 사용자 결정 "남은 PASS 경로 세 갈래를 연다"에 따른 Pack@41 이행(SUP-03·SUP-04 PASS·FAIL 규칙)은 6번째 개정 `mvp-enterprise-policy-20261204b.json`(`previous_pack_ref` @40 → `pack_ref` @41)이다. 새 정책 키 두 개(SUP-03 `approved_supply_files`, SUP-04 `approved_launch`)는 새 값이 아니라 요구사항 2.1의 기존 값(`approved_files` 파일 행 11개와 `approved_template_sha256`, `approved_settings.entrypoint`와 "코드 선택 인자·env 없음")을 결정이 허락한 대로 해석한 것이다. 예시 정책의 `verification.pack.revision`은 41이고, 두 키 값을 `verification.values`에 넣었다.
 
+판본 올림 시나리오 확장(같은 팩 @41):
+- 7번째 개정 `mvp-enterprise-policy-20261211.json`(2026-12-11 사용자 결정)은 SUP-04 승인 이미지에 vLLM 0.32.0·0.33.0 고정 이미지를 더했다.
+- 8번째 개정 `mvp-enterprise-policy-20261213.json`(2026-12-13 사용자 결정)은 SUP-04 승인 이미지에 SGLang 0.5.22·0.5.23 고정 이미지를 더했다. 승인 기동(`approved_launch`)도 SGLang 기동 명령 `python3 -m sglang.launch_server`를 더한 목록(`entrypoints`)으로 바꿨다.
+- 두 개정 모두 기존 vLLM 값은 남긴다. 이 폴더의 판본별 예시 정책(`policy-vllm0300.json`·`policy-vllm0310.json`)은 0.30·0.31 입력이라 그대로 둔다.
+
 ## 원칙: 판정 결과에 맞춘 값이 아님
 
 값은 가공 회사의 업무·배포 사실과 결정 연쇄(20261116 → 20261118 → 20261130)의 확정값에서 정했다. 측정된 위반을 없애거나 PASS를 만들려고 바꾼 값은 없다. 바꾼 값은 회사 배포 사실(단일 L4, TP 1, 실제 마운트)에 맞추거나 허용 범위를 좁히거나 금지 항목을 늘리는 방향이다. 예외는 SUP-04 승인 목록에 0.31.0 후보 digest(a4a4c043…)를 더한 것 하나로, 변경 티켓 1단계 시험 승인에 따른 허용 범위 확대이며 후보의 SUP-04 판정에 영향을 줄 수 있다. 실행기가 받지 못하는 회사 값(OBS-02 어휘, SUP-13)은 실행기에 맞춰 줄이지 않았다. 열린 결정은 2026-12-03에 정했다(아래 "열린 결정 해소" 절). REQ-07은 회사 업무 예산 1792로 올렸고(결과와 무관하게 10회차 위반은 남는다), 4.2 공용 계정 대응은 not_applicable로 정했다. 이 값으로 나온 판정은 준비·시험 결과로만 다루며 실측 PASS나 고객 승인으로 올리지 않는다.

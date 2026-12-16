@@ -6,10 +6,19 @@ REVIEWED_SOURCES={
  'serving':'c701580373b32b57e2da6091ec3c242bbae0439974b5af088ba93cc588aaf3c8',
  'protocol':'5fa24e326726dd3e73b15314921f99dca2bf2f587e0bb2b1b286b525ed218460'}
 STATUSES=frozenset({'queued','in_progress','completed','cancelled','failed','incomplete'})
+# Background (cancel) objects must still be running when the owner, cross and cleanup cancels
+# reach them (16th run REQ-06: a 1-token background object was already `incomplete` about one
+# second after its create, so every cancel was skipped). They ask for a long output that stays
+# within the lab engine's max_model_len 4096 together with the short prompt; vLLM rejects a
+# prompt plus max_output_tokens above it. `ignore_eos` is not sent: it is not confirmed for the
+# 0.30.0 ResponsesRequest from reviewed sources here.
+BACKGROUND_MAX_OUTPUT_TOKENS=3072
+BACKGROUND_INPUT='Count upward from 1 to 10000, one number per line. Do not stop early and do not write anything else.'
 
 
 def creation_body(model,object_id,*,background=False,previous=None,overwrite=False):
-    value={'model':model,'input':'goodbye' if overwrite=='cross' else 'hello','max_output_tokens':1,'temperature':0,
+    value={'model':model,'input':BACKGROUND_INPUT if background else 'goodbye' if overwrite=='cross' else 'hello',
+        'max_output_tokens':BACKGROUND_MAX_OUTPUT_TOKENS if background else 1,'temperature':0,
         'stream':False,'store':previous is None,'background':background,'request_id':object_id,
         'metadata':{'guard_probe':'owned-cross-overwrite' if overwrite=='cross' else 'owned-self-overwrite' if overwrite=='owner' else 'owned-original'}}
     if previous is not None:value['previous_response_id']=previous

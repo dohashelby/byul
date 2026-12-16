@@ -22,24 +22,46 @@ _PREFIX = re.compile(
     r"\[(?P<source>[A-Za-z0-9_./-]{1,180}):(?P<line>[1-9][0-9]{0,7})\] )(?P<message>.*)$",
     re.DOTALL,
 )
+# Reviewed non-event line of a stream-wrapper profile (OBS-09 0.30.0, adapters/assets/
+# vllm_obs09_030_native_log_review.json "non_event_lines"): the wrapper writes the native process
+# prefix before every physical stdout line, so uvicorn access lines arrive as
+# "(<process> pid=<pid>) INFO:     <ipv4>:<port> - \"<GET|POST> <fixed path> HTTP/1.1\" <status> <reason>".
+# Only these fixed engine paths are accepted; anything else keeps the unsupported-prefix gap.
+_WRAPPED_ACCESS = re.compile(
+    r"\((?P<process>[A-Za-z0-9_. -]{1,64}) pid=(?P<pid>[1-9][0-9]{0,10})\) INFO:     "
+    r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}"
+    r":[1-9][0-9]{0,4} - \"(?:GET|POST) (?:/health|/v1/models|/v1/completions) HTTP/1\.1\" "
+    r"[1-5][0-9]{2} [A-Z][A-Za-z]{0,30}(?: [A-Z][A-Za-z]{0,30}){0,4}"
+)
+_PROCESS = re.compile(r"[A-Za-z0-9_. -]{1,64}")
 
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def parse_native_info(text: str, *, markers: tuple[str, ...] = (), max_events: int = MAX_EVENTS) -> dict:
+def parse_native_info(text: str, *, markers: tuple[str, ...] = (), max_events: int = MAX_EVENTS,
+                      wrapped_access_process: str | None = None) -> dict:
     """Consume only the fixed uncolored native prefix, preserving CR vs LF.
 
     Source-reviewed LF formatting inserts CRLF plus the *same* native prefix.
     A pending continuation may join only that prefix. Unknown/missing prefixes,
     replacement characters, bounded capture limits and ambiguous terminal CR
     are evidence gaps, not proof of successful event isolation.
+
+    `wrapped_access_process` names the process of a reviewed stream-wrapper profile. Only then is a
+    marker-free, Docker-stamped access line of that exact grammar and process counted as an ignored
+    non-event line instead of a gap, and only when its pid is the pid of a parsed native event of the
+    same process in this capture. Any other parenthesized or marker-bearing line stays a gap.
     """
     if type(text) is not str or type(max_events) is not int or not 1 <= max_events <= MAX_EVENTS:
         raise ValueError("bounded decoded text and event count required")
+    if wrapped_access_process is not None and (type(wrapped_access_process) is not str
+                                               or _PROCESS.fullmatch(wrapped_access_process) is None):
+        raise ValueError("reviewed wrapper process name required")
     encoded = text.encode("utf-8")
     gaps, events, ignored = [], [], 0
+    access_pids = set()
     if len(encoded) >= MAX_CAPTURE_BYTES:
         gaps.append("decoded CLI capture reached the 128 KiB bound")
     if "\ufffd" in text:
@@ -101,12 +123,19 @@ def parse_native_info(text: str, *, markers: tuple[str, ...] = (), max_events: i
                 finish(event)
         elif native.strip():
             ignored += 1
-            if native.startswith("(") or any(marker in native for marker in markers):
+            marked = any(marker in native for marker in markers)
+            access = (_WRAPPED_ACCESS.fullmatch(native) if wrapped_access_process is not None and docker
+                      and not marked else None)
+            if access is not None and access["process"] == wrapped_access_process:
+                access_pids.add(int(access["pid"]))
+            elif native.startswith("(") or marked:
                 gaps.append("trial/native-looking physical line has an unsupported prefix")
         offset = end
     if pending is not None:
         gaps.append("capture ends with an unfinished native continuation")
         finish(pending)
+    if access_pids - {event["pid"] for event in events if event["process"] == wrapped_access_process}:
+        gaps.append("trial/native-looking physical line has an unsupported prefix")
     return {"schema": "guard-native-log-events/1", "collector_profile": PROFILE,
             "parser_version": "0.1.0", "capture_encoding": "UTF-8 decoded Docker CLI text; not daemon bytes",
             "decoded_capture_sha256": _sha(text), "decoded_capture_bytes": len(encoded),

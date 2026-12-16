@@ -48,10 +48,23 @@ def normal_safetensors_reader_transport(target, env, *, duration, binary="kubect
     return normal_startup_load_transport(target, env, duration=duration, binary=binary, runner=runner)
 
 
-def _reader_profile(adapter, env):
+def _reader_lookup(adapter, env):
+    """The reviewed reader contract of the adapter, else of the engine provider (unvalidated)."""
     method = getattr(adapter, "safetensors_reader_source", None)
-    profile = (method(env) if callable(method) else
-               get_provider(env.engine.name).evidence_contract("safetensors_reader_source", env))
+    return (method(env) if callable(method) else
+            get_provider(env.engine.name).evidence_contract("safetensors_reader_source", env))
+
+
+def reader_source_absence(adapter, env, check_id="SUP-12"):
+    """The release's declared absence when its startup or reader source contract is missing, else None."""
+    from .kubernetes_normal_startup_load import _source_lookup
+    from .supply_source_absence import contract_absence
+    return contract_absence(env, check_id, lambda: (
+        None if _source_lookup(adapter, env) is None or _reader_lookup(adapter, env) is None else True))
+
+
+def _reader_profile(adapter, env):
+    profile = _reader_lookup(adapter, env)
     if (type(profile) is not dict or profile.keys() != {"file_sha256", *_CALLS}
             or type(profile["file_sha256"]) is not dict or profile["file_sha256"].keys() != _SOURCES
             or any(type(sha) is not str or not _SHA.fullmatch(sha) for sha in profile["file_sha256"].values())
@@ -173,6 +186,11 @@ class KubernetesNormalSafetensorsReaderExecutor:
             target = strict_json(dependency(self.cfg["target"], None), limit=65536)
             self._target_sha256(target, expected_target_sha256)
             adapter = get_provider(env.engine.name).adapter()
+            if reader_source_absence(adapter, env, check.id) is not None:
+                from .supply_source_absence import boot_transport
+                boot_transport(target, env, duration=self.cfg.get("max_duration_seconds", 20),
+                               binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self.runner)
+                return
             startup = _source_profile(adapter, env)
             _reader_profile(adapter, env)
             argv = target["comparison_config"]["launch"]["argv"]
@@ -187,15 +205,30 @@ class KubernetesNormalSafetensorsReaderExecutor:
         self.validate_policy(check, values)
         started = utcnow()
         duration = self.cfg.get("max_duration_seconds", 20)
+        absence = None
         try:
             with Path(self.cfg["target"]).open("rb") as stream:
                 target = strict_json(stream.read(65537), limit=65536)
             target_sha = self._target_sha256(target)
-            startup = _source_profile(adapter, env)
-            profile = _reader_profile(adapter, env)
-            logs, source_reader = self._configured_readers(target, env)
+            absence = reader_source_absence(adapter, env, check.id) if adapter is not None else None
+            if absence is not None:
+                from .supply_source_absence import boot_transport
+                logs = boot_transport(target, env, duration=duration, binary=self.cfg.get("kubectl_binary", "kubectl"),
+                                      runner=self.runner)
+            else:
+                startup = _source_profile(adapter, env)
+                profile = _reader_profile(adapter, env)
+                logs, source_reader = self._configured_readers(target, env)
         except (AttributeError, KeyError, OSError, TypeError, ValueError, KubernetesBindingError):
             raise ValueError("SUP12_READER_TARGET_OR_SOURCE_UNVERIFIED") from None
+        if absence is not None:
+            # No reviewed reader source for this release (declared): the owned boot reads only.
+            from .supply_source_absence import finish_boot
+            return finish_boot(self, check, env, transport=logs, target=target, target_sha256=target_sha,
+                               absence=absence, gap_prefix="SUP12_READER",
+                               base_missing=[*_MISSING, "ordinary_boot_reader_selection"], option=NORMAL_OPTION,
+                               profile=PROFILE, artifact_name="normal_safetensors_reader.json", started=started,
+                               workdir=workdir)
 
         prefix = target["startup_log_prefix"]
         observed = source_hashes = None

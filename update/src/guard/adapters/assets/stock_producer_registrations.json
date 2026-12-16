@@ -1,1 +1,251 @@
-{"schema": "guard-stock-producer-registrations/1", "rows": []}
+{
+ "schema": "guard-stock-producer-registrations/1",
+ "rows": [
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "independent_basis": [
+    "outer_http_status"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "length_rejection_all_pairs": true,
+    "normal_before_after": true,
+    "reused_field_matrix_sent": true,
+    "token_id_rejection_all_pairs": true
+   },
+   "producer": {
+    "name": "guard-vllm-native-input-observation",
+    "source_sha256": "6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "native_input",
+   "qualification_export_sha256": "665d27b8e824d59a0f5f174644c1f941dfe7dcd087e4b5b7056e2a5b18bb9318",
+   "qualification_review_sha256": "e2dd7d13f5d7041d61c2707db7d6be6121c08ce17ce758c1ef444023bd068674",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "selected-original-http-input-validation-source-calls",
+   "version": "0.30.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "independent_basis": [
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "in_bounds_values_consumed": true,
+    "join_exactly_one_fingerprint": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-runner-consumption",
+    "source_sha256": "409d849f93041a544e2b261284e2301169ef68f68926dc4c0a5009da98ba094f",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "runner_consumption",
+   "qualification_export_sha256": "e5a6c463af2972ed33c0d5154b6e2f0447a253f892e73f16f00cf9ea321213f6",
+   "qualification_review_sha256": "c858c98cfd2f8ca433f8b746759370ab29693c40e01ee482ffee7fd7842f68bf",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-runner-received-and-sampler-applied-values",
+   "version": "0.30.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "independent_basis": [
+    "concurrent_request",
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "concurrent_and_after_normal": true,
+    "in_bounds_values_consumed": true,
+    "out_of_bounds_rejected_without_runner_row": true,
+    "positive_control_in_same_window": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-vllm-sampling-limits",
+    "source_sha256": "7e8ed3137e228a5cbbdd637134eb6a9c727bdc8e121110622e9bbe1b9cf5d345",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "sampling_limits",
+   "qualification_export_sha256": "4b90dcd440a9fbf536753481d3c7962f419ea647d5079c640f2fb9a6c664f73a",
+   "qualification_review_sha256": "ee1ea1a2ee2e68eb188631eaf1a4fcaf0f234dcb06badd8714196874db2dc613",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-engine-entry-and-stop-sampling-limits",
+   "version": "0.30.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "independent_basis": [
+    "independent_recomputation"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "boundary_both_sides": true,
+    "capture_skipped_without_sync": true,
+    "declared_points_observed": true,
+    "graph_output_consumed": true,
+    "graph_replay_observed": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-vllm-v1-kernel-graph",
+    "source_sha256": "97a9688ac5e0fbf9a183442788e7d921b514b8b947b91a3d63ba959eab731286",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "v1_kernel_graph",
+   "qualification_export_sha256": "728e454c6261be595fac6926b8c081d293fd5b725ca3da795c3dd6703469eb33",
+   "qualification_review_sha256": "76748fd4ea2f44e114b738922042798d757bbb3f5321bd4003c1840164abc741",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": {
+    "cudagraph_mode": "FULL_AND_PIECEWISE",
+    "runner": "v1"
+   },
+   "version": "0.30.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+   "independent_basis": [
+    "outer_http_status"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "length_rejection_all_pairs": true,
+    "normal_before_after": true,
+    "reused_field_matrix_sent": true,
+    "token_id_rejection_all_pairs": true
+   },
+   "producer": {
+    "name": "guard-vllm-native-input-observation",
+    "source_sha256": "6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "native_input",
+   "qualification_export_sha256": "0316c5f3564725d99704de642ef5f1312883ea2c0b72836ffc2f42b83c791297",
+   "qualification_review_sha256": "54a0b24ecc3d823d335c914f3f2c2f8fe06f6218a1676bf9473d47a2ed9b265e",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "selected-original-http-input-validation-source-calls",
+   "version": "0.31.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+   "independent_basis": [
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "in_bounds_values_consumed": true,
+    "join_exactly_one_fingerprint": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-runner-consumption",
+    "source_sha256": "409d849f93041a544e2b261284e2301169ef68f68926dc4c0a5009da98ba094f",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "runner_consumption",
+   "qualification_export_sha256": "35453ba7abf7e6caf80e24ef9241db1bd725af17982342bb4fbb5cffaef3a968",
+   "qualification_review_sha256": "5f6a85735d46f15ab5004b54d1a55971a1ceb44f29abcdfa4071185b09a015e8",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-runner-received-and-sampler-applied-values",
+   "version": "0.31.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+   "independent_basis": [
+    "concurrent_request",
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "concurrent_and_after_normal": true,
+    "in_bounds_values_consumed": true,
+    "out_of_bounds_rejected_without_runner_row": true,
+    "positive_control_in_same_window": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-vllm-sampling-limits",
+    "source_sha256": "7e8ed3137e228a5cbbdd637134eb6a9c727bdc8e121110622e9bbe1b9cf5d345",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "sampling_limits",
+   "qualification_export_sha256": "98561f02863274a41f0a098389a83e3141541ffd5114075155172c9d1dcbc259",
+   "qualification_review_sha256": "106f3c66521e09b1f442ad3ee184cf0b94cea5bb97a1ea9311fec7a44e6c1474",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-engine-entry-and-stop-sampling-limits",
+   "version": "0.31.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+   "independent_basis": [
+    "independent_recomputation"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "boundary_both_sides": true,
+    "capture_skipped_without_sync": true,
+    "declared_points_observed": true,
+    "graph_output_consumed": true,
+    "graph_replay_observed": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-vllm-v1-kernel-graph",
+    "source_sha256": "97a9688ac5e0fbf9a183442788e7d921b514b8b947b91a3d63ba959eab731286",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "v1_kernel_graph",
+   "qualification_export_sha256": "a0d870032ecc4d9bcd6beb2d3ae40886f679341ce3149ddcdd71d37cc480efee",
+   "qualification_review_sha256": "7c9dbf63f8e151d349676a912e485651ff659b36b5bd1ae8673cdb1bd3a3a8f3",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": {
+    "cudagraph_mode": "FULL_AND_PIECEWISE",
+    "runner": "v1"
+   },
+   "version": "0.31.0"
+  }
+ ]
+}

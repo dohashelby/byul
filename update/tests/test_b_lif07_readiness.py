@@ -253,6 +253,7 @@ def test_import_capture_rejects_unbound_or_unsafe_files_before_store_clone(case,
     assert not error.value.safe_facts['rows']
 
 
+@pytest.mark.current_verdict_default  # the CLI subprocess always judges with the product default (binary-v3)
 def test_import_cli_actual_producer_records_roundtrip_without_live_execution(case):
     import os
     from types import SimpleNamespace
@@ -276,8 +277,14 @@ def test_import_cli_actual_producer_records_roundtrip_without_live_execution(cas
     st=Store.read_only(out/'store');restored=Store.read_only(out/'restored');assert tool._refs(st)==tool._refs(restored) and st.verify()==restored.verify()==[]
     assert tool._inventory(case['source'].root)==before and p.read_bytes()==input_before
     evd,=st.iter_kind('EVD');res,=st.iter_kind('RES');assert evd.data_origin.value=='DECLARED' and len(evd.artifacts)==1
-    assert res.verdicts.model_dump(mode='json') == UNVERIFIED_VERDICTS
-    assert_unconfirmed_security_failure(res)
+    # The CLI subprocess is outside the suite's binary-v2 pin (tests/conftest.py) and judges with the product
+    # default binary-v3 (DECISIONS 2026-12-09): the same unproven, unconfirmed result is a PASS that keeps its
+    # reason tags, never a FAIL and never a confirmed violation.
+    assert res.verdict_version == 'binary-v3' and res.verdicts.model_dump(mode='json') == {'security': 'PASS'}
+    assert res.security_failure_tags == [] and res.security_reason_tags
+    assert 'CONFIRMED_VIOLATION' not in res.security_reason_tags
+    assert summary['verdicts'] == {'security': 'PASS'} and summary['security_failure_tags'] == []
+    assert summary['security_reason_tags'] == [tag.value for tag in res.security_reason_tags]
 
 
 def test_import_and_live_modes_are_explicitly_separate(case):

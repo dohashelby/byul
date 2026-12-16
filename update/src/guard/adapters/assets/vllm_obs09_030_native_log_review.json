@@ -1,0 +1,1040 @@
+{
+  "schema": "guard-obs09-native-log-review/1",
+  "check_id": "OBS-09",
+  "contract_profile": "request-info-v1",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_at": "2026-12-06",
+  "method": "Installed files decoded from the two pre-boot exports (base64, SHA-256 and size rechecked against each export record) and copied to tests/fixtures/vllm-<version>/<path>.txt. Spans are [first decorator line, ast end_lineno] of the named module-level or class-level definition (tools/obs09_release_row.index keys); span_sha256 is SHA-256 of those '\\n'-terminated lines; regions are the line diff of the two spans. tests/test_obs09_030_native_log_row.py recomputes all of it, reruns tools/obs09_release_row.review on the fixtures and replays the two releases' formatter and stream code on fixed records.",
+  "sources": {
+    "0.30.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "export": "preboot-512ccf67a06e baseline/image-sources.json (read-only probe Pod; not a run, not evidence)",
+      "export_sha256": "263e3f69c7d65672ad1d3a81d547d3a8c516264f361af904b9fb78d4622570dc"
+    },
+    "0.31.0": {
+      "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+      "export": "preboot-512ccf67a06e candidate/image-sources.json (read-only probe Pod; not a run, not evidence)",
+      "export_sha256": "acbe59c228f4fa0c26df5d294edc93a5c59d895fa7d579197995db7b9b77986a"
+    }
+  },
+  "side": {
+    "version": "0.30.0",
+    "image": "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+  },
+  "reference": {
+    "version": "0.31.0",
+    "image": "vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+    "contract": "VllmAdapter.native_log_contract(<a4a4 manifest>, '0.31.0'): logger 27-33,64-103; formatter 60-73; request_logger 36-66; INFO line 65"
+  },
+  "files": {
+    "vllm/logger.py": {
+      "0.30.0": {
+        "sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+        "bytes": 11786
+      },
+      "0.31.0": {
+        "sha256": "4e26afd9feab3448f2af529867b00e8bed6a22690defd81a54d2df6b5afdd010",
+        "bytes": 14971
+      }
+    },
+    "vllm/logging_utils/formatter.py": {
+      "0.30.0": {
+        "sha256": "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c",
+        "bytes": 4545
+      },
+      "0.31.0": {
+        "sha256": "cc2153d8edfd59ed401f0c3f3ae985a7dd678799daad6829a2d33ac6ccb20ea5",
+        "bytes": 4964
+      }
+    },
+    "vllm/entrypoints/serve/utils/request_logger.py": {
+      "0.30.0": {
+        "sha256": "c4212c34eafb043be73503079d0cbb880148b5fb476b5264736865e4667cb83e",
+        "bytes": 3439
+      },
+      "0.31.0": {
+        "sha256": "e7839742189c6f336f7d9fa3355cd78ccb1b1d63a8a24361b8b13a7f7cd0e83d",
+        "bytes": 3980
+      }
+    },
+    "vllm/utils/system_utils.py": {
+      "0.30.0": {
+        "sha256": "837e6ff0ab524c06c048d6b42d4f35b77baba2e9d9e57837fe333ca0aaee1cfb",
+        "bytes": 10525
+      },
+      "0.31.0": {
+        "sha256": "9be361854412a4d58cc9eef6b999346c606ab11d388e2644fc47fb454546255d",
+        "bytes": 8873
+      }
+    },
+    "vllm/entrypoints/launchers/api_server/entry.py": {
+      "0.30.0": {
+        "sha256": "db689f8486e5d2c9eb59d347e03a27ce837d014f8d3d7f84d55a0e382813ca84",
+        "bytes": 7748
+      },
+      "0.31.0": {
+        "sha256": "4f60dee4693159b79016c6a84f016eb0ade024433807ff393ea782a31bb9f7e4",
+        "bytes": 7806
+      }
+    },
+    "vllm/entrypoints/cli/serve.py": {
+      "0.30.0": {
+        "sha256": "c182c88347f1eb3440a816986f1c2025a2ab2a13236cd68b0ad0146250d031ff",
+        "bytes": 16188
+      },
+      "0.31.0": {
+        "sha256": "c182c88347f1eb3440a816986f1c2025a2ab2a13236cd68b0ad0146250d031ff",
+        "bytes": 16188
+      }
+    },
+    "vllm/v1/utils.py": {
+      "0.30.0": {
+        "sha256": "5b6015d60ea96ab24b0f2e0b7701abaa90d6107bca01b51ac3d4bc361fbdfcff",
+        "bytes": 31874
+      },
+      "0.31.0": {
+        "sha256": "6d8d703e2918686bfe791936fc0e5e196cb77e4724e05f0da340ae783b12cb73",
+        "bytes": 32005
+      }
+    }
+  },
+  "tool_comparison": {
+    "tool": "tools/obs09_release_row.py",
+    "result": "refused (no candidate_row): the AST-equality rule cannot accept 0.30.0 because the format string, the color test and the dictConfig template changed and the formatter body differs in a nested docstring. This record reviews each refused target instead and keeps the tool's refusals as recorded facts.",
+    "functions": [
+      {
+        "path": "vllm/logger.py",
+        "qualname": "_FORMAT",
+        "status": "CHANGED",
+        "reference_span": "27-31",
+        "side_span": "22-25"
+      },
+      {
+        "path": "vllm/logger.py",
+        "qualname": "_DATE_FORMAT",
+        "status": "IDENTICAL",
+        "reference_span": "32-32",
+        "side_span": "26-26"
+      },
+      {
+        "path": "vllm/logger.py",
+        "qualname": "_use_color",
+        "status": "CHANGED",
+        "reference_span": "63-72",
+        "side_span": "29-38"
+      },
+      {
+        "path": "vllm/logger.py",
+        "qualname": "DEFAULT_LOGGING_CONFIG",
+        "status": "CHANGED",
+        "reference_span": "75-109",
+        "side_span": "41-72"
+      },
+      {
+        "path": "vllm/logging_utils/formatter.py",
+        "qualname": "NewLineFormatter.format",
+        "status": "DOCSTRING_ONLY",
+        "reference_span": "18-74",
+        "side_span": "20-75"
+      },
+      {
+        "path": "vllm/entrypoints/serve/utils/request_logger.py",
+        "qualname": "RequestLogger.log_inputs",
+        "status": "IDENTICAL",
+        "reference_span": "37-70",
+        "side_span": "35-68"
+      }
+    ],
+    "refusals": [
+      {
+        "code": "FUNCTION_CHANGED",
+        "path": "vllm/logger.py",
+        "qualname": "_FORMAT"
+      },
+      {
+        "code": "FUNCTION_CHANGED",
+        "path": "vllm/logger.py",
+        "qualname": "_use_color"
+      },
+      {
+        "code": "FUNCTION_CHANGED",
+        "path": "vllm/logger.py",
+        "qualname": "DEFAULT_LOGGING_CONFIG"
+      },
+      {
+        "code": "FUNCTION_DOCSTRING_ONLY",
+        "path": "vllm/logging_utils/formatter.py",
+        "qualname": "NewLineFormatter.format"
+      },
+      {
+        "code": "CONTRACT_LINES_UNMAPPED",
+        "path": "vllm/logger.py",
+        "lines": [
+          "64-103"
+        ]
+      },
+      {
+        "code": "CONTRACT_LINES_UNMAPPED",
+        "path": "vllm/logging_utils/formatter.py",
+        "lines": [
+          "60-73"
+        ]
+      }
+    ],
+    "request_logger_line": {
+      "reference": 65,
+      "side": 63
+    },
+    "known_side_pins": "engine_provider.native_log_replay_profile(<5f5e>, '0.30.0'): same three file SHA-256 values and INFO line 63"
+  },
+  "points": [
+    {
+      "id": "logger-format",
+      "path": "vllm/logger.py",
+      "qualname": "_FORMAT",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          22,
+          25
+        ],
+        "0.31.0": [
+          27,
+          31
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "33aba20eda7599e71373d1c0842ed510eef8d2b55a2b590982182c5f5778a9e9",
+        "0.31.0": "4d6a8e268c2db69c9d9ce8203dc7bb41270c36fb8c9ed49e4c15f33af6483f90"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            23,
+            23
+          ],
+          "0.31.0": [
+            28,
+            29
+          ],
+          "kind": "code",
+          "change": "0.30.0 has no '(%(vllm_process_name)s pid=%(process)d) ' part; the rest of the format string (VLLM_LOGGING_PREFIX, levelname, asctime, fileinfo:lineno, message) is the same.",
+          "judgment": "non_affecting",
+          "reasoning": "Compensated, not dropped: with VLLM_LOGGING_PREFIX='' the 0.30.0 formatter output starts at the level, and decorate_logs('APIServer') in run_server installs _add_prefix on sys.stdout, which writes '(APIServer pid=<os.getpid()>) ' (VLLM_LOGGING_COLOR='0' selects the uncolored form, system_utils.py 204-209) before every physical line, including each line the NewLineFormatter continues with '\\r\\n' + level prefix. The 0.31.0 record path gives the same text: vllm_process_name 'APIServer' from the same decorate_logs call and %(process)d = os.getpid() of the same process. The trusted fields the parser reads (process, pid, level, source, line) therefore have the same text and origin class (engine-set, not request-set)."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "The native line text format. 0.31.0 formats the process prefix in the record; 0.30.0 formats only level, time, file and line and relies on the stdout write wrapper (system-utils-add-prefix) for the same prefix text."
+    },
+    {
+      "id": "logger-date-format",
+      "path": "vllm/logger.py",
+      "qualname": "_DATE_FORMAT",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          26,
+          26
+        ],
+        "0.31.0": [
+          32,
+          32
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "e6f359ed3dc7c168ee4c25f8184e1bc0001e8931f7a7dd98bca68fb5a7c7eb08",
+        "0.31.0": "e6f359ed3dc7c168ee4c25f8184e1bc0001e8931f7a7dd98bca68fb5a7c7eb08"
+      },
+      "same_text": true,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "Timestamp format; identical text."
+    },
+    {
+      "id": "logger-use-color",
+      "path": "vllm/logger.py",
+      "qualname": "_use_color",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          29,
+          38
+        ],
+        "0.31.0": [
+          63,
+          72
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "d6b9e0ed083052764061ce4d3c1c621aa15d2e0de3aaad68ce291fc0d258d9a2",
+        "0.31.0": "cde0cb83e5db64b67fdb9e36c7c2daab90b3482f32287abaf010adc467a4ce5f"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            32,
+            32
+          ],
+          "0.31.0": [
+            66,
+            66
+          ],
+          "kind": "code",
+          "change": "0.31.0 adds 'or envs.FORCE_COLOR' to the VLLM_LOGGING_COLOR == '1' test.",
+          "judgment": "non_affecting",
+          "reasoning": "Unreachable under the fixed environment: line 30 (0.30.0) / 64 (0.31.0) returns False first because VLLM_LOGGING_COLOR is '0'. Both select the plain 'vllm' formatter."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Chooses the colored formatter; the fixed environment VLLM_LOGGING_COLOR='0' returns False at the first test in both releases."
+    },
+    {
+      "id": "logger-default-config",
+      "path": "vllm/logger.py",
+      "qualname": "DEFAULT_LOGGING_CONFIG",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          41,
+          72
+        ],
+        "0.31.0": [
+          75,
+          109
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "679c2fbcc8f97379e1e578bf9e2f1a40f080df3352f02c51dc4c8000cf4bf399",
+        "0.31.0": "6a5ae4642a49fd613669e711bb5b922fe9bedc470e0fda5d1f8a88e2a5c79f73"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            77,
+            77
+          ],
+          "kind": "comment",
+          "change": "0.31.0 adds a comment about the '()' factory form.",
+          "judgment": "non_affecting",
+          "reasoning": "Comment only."
+        },
+        {
+          "0.30.0": [
+            44,
+            44
+          ],
+          "0.31.0": [
+            79,
+            79
+          ],
+          "kind": "code",
+          "change": "Formatter 'vllm': 0.30.0 names the class with 'class', 0.31.0 with the '()' factory key.",
+          "judgment": "non_affecting",
+          "reasoning": "Both construct vllm.logging_utils.NewLineFormatter with the same format and datefmt. The factory form only lets 0.31.0 pass log_level (next region)."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            82,
+            82
+          ],
+          "kind": "code",
+          "change": "0.31.0 passes log_level=envs.VLLM_LOGGING_LEVEL to the formatter.",
+          "judgment": "non_affecting",
+          "reasoning": "0.31.0 NewLineFormatter.__init__ uses it only for use_relpath = (log_level == 'DEBUG'); 0.30.0 reads envs.VLLM_LOGGING_LEVEL directly for the same flag (formatter-init). With the fixed INFO level both keep use_relpath False, so fileinfo is record.filename."
+        },
+        {
+          "0.30.0": [
+            49,
+            49
+          ],
+          "0.31.0": [
+            85,
+            85
+          ],
+          "kind": "code",
+          "change": "Formatter 'vllm_color': same 'class' to '()' change.",
+          "judgment": "non_affecting",
+          "reasoning": "The colored formatter is not selected (logger-use-color)."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            88,
+            88
+          ],
+          "kind": "code",
+          "change": "0.31.0 passes log_level to the colored formatter.",
+          "judgment": "non_affecting",
+          "reasoning": "Not selected under VLLM_LOGGING_COLOR='0'."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "dictConfig template: formatter class NewLineFormatter with _FORMAT/_DATE_FORMAT, StreamHandler on VLLM_LOGGING_STREAM at VLLM_LOGGING_LEVEL, logger 'vllm' with propagate False. Same handler, stream, level and logger keys in both releases."
+    },
+    {
+      "id": "formatter-format",
+      "path": "vllm/logging_utils/formatter.py",
+      "qualname": "NewLineFormatter.format",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          20,
+          75
+        ],
+        "0.31.0": [
+          18,
+          74
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "102820c810f688d8a7855fd41ea0924e1667625cad3aa10b3109ed0a7d18793a",
+        "0.31.0": "f58b704595fa9ef2abf9894cfc677bd6246cbe1e530faf55fdec13da4205f577"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            22,
+            23
+          ],
+          "0.31.0": [
+            20,
+            20
+          ],
+          "kind": "docstring",
+          "change": "Docstring of the nested shrink_path starts on the opening line in 0.31.0.",
+          "judgment": "non_affecting",
+          "reasoning": "Docstring text; no runtime effect."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            36,
+            36
+          ],
+          "kind": "docstring",
+          "change": "0.31.0 adds a blank line inside the shrink_path docstring.",
+          "judgment": "non_affecting",
+          "reasoning": "Docstring text; no runtime effect."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            39,
+            39
+          ],
+          "kind": "docstring",
+          "change": "0.31.0 adds a second blank line inside the shrink_path docstring.",
+          "judgment": "non_affecting",
+          "reasoning": "Docstring text; no runtime effect."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Sets fileinfo (record.filename at INFO) and replaces every '\\n' in the formatted text with '\\r\\n' + the text before the message. Executable lines are identical; only the nested shrink_path docstring layout differs."
+    },
+    {
+      "id": "request-logger-log-inputs",
+      "path": "vllm/entrypoints/serve/utils/request_logger.py",
+      "qualname": "RequestLogger.log_inputs",
+      "use": "contract_target",
+      "span": {
+        "0.30.0": [
+          35,
+          68
+        ],
+        "0.31.0": [
+          37,
+          70
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "c7725e4aff61fce310e661bda096de88afdf3ca2e59b8caafa87aee4ff2cf681",
+        "0.31.0": "c7725e4aff61fce310e661bda096de88afdf3ca2e59b8caafa87aee4ff2cf681"
+      },
+      "same_text": true,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "The 'Received request %s: params: %s, lora_request: %s.' INFO call; identical text, call at line 63 in 0.30.0 and 65 in 0.31.0."
+    },
+    {
+      "id": "formatter-init",
+      "path": "vllm/logging_utils/formatter.py",
+      "qualname": "NewLineFormatter.__init__",
+      "use": "configuration",
+      "span": {
+        "0.30.0": [
+          13,
+          18
+        ],
+        "0.31.0": [
+          11,
+          16
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "c95187a2a30dd05ffb85474ee6caf55e761fce30a531dc360395f56c3bc8ac67",
+        "0.31.0": "f52aac3fc8ce6dd498e0c77db4a741f9af43c37eebe4e2d9643bab01eebc5500"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            13,
+            13
+          ],
+          "0.31.0": [
+            11,
+            11
+          ],
+          "kind": "code",
+          "change": "0.31.0 adds the keyword-only log_level parameter.",
+          "judgment": "non_affecting",
+          "reasoning": "Supplied only by the 0.31.0 factory config; 0.30.0 is constructed with fmt and datefmt."
+        },
+        {
+          "0.30.0": [
+            16,
+            16
+          ],
+          "0.31.0": [
+            14,
+            14
+          ],
+          "kind": "code",
+          "change": "use_relpath comes from envs.VLLM_LOGGING_LEVEL (0.30.0) instead of log_level (0.31.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Both are the fixed 'INFO' level, so use_relpath is False and format() sets fileinfo = record.filename ('request_logger.py') in both releases."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Decides use_relpath, which selects the source field text (fileinfo)."
+    },
+    {
+      "id": "logger-configure",
+      "path": "vllm/logger.py",
+      "qualname": "_configure_vllm_root_logger",
+      "use": "configuration",
+      "span": {
+        "0.30.0": [
+          172,
+          217
+        ],
+        "0.31.0": [
+          207,
+          272
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "fb1dc2444edbe7bf75503d9fa3fca6afe46a4e227fa8bcaf85998c6c40a6de6f",
+        "0.31.0": "c6ed2fec0574ac2bf59a41f7a60720441201edfc9ca42b1e614725e080e275f3"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            172,
+            172
+          ],
+          "0.31.0": [
+            207,
+            208
+          ],
+          "kind": "code",
+          "change": "0.31.0 takes an optional LoggingConfig and has a docstring.",
+          "judgment": "non_affecting",
+          "reasoning": "0.30.0 reads the same values from envs; the values are the fixed environment."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            210,
+            217
+          ],
+          "kind": "code",
+          "change": "0.31.0 selects configure_logging/log_level/log_config_file from the config or envs.",
+          "judgment": "non_affecting",
+          "reasoning": "Same environment values in 0.30.0 through envs.* directly."
+        },
+        {
+          "0.30.0": [
+            175,
+            175
+          ],
+          "0.31.0": [
+            219,
+            219
+          ],
+          "kind": "code",
+          "change": "Guard condition reads the selected values instead of envs.",
+          "judgment": "non_affecting",
+          "reasoning": "Not taken: logging is configured and no config path is set."
+        },
+        {
+          "0.30.0": [
+            177,
+            180
+          ],
+          "0.31.0": [
+            221,
+            223
+          ],
+          "kind": "code",
+          "change": "RuntimeError message text.",
+          "judgment": "non_affecting",
+          "reasoning": "Not raised under the fixed environment."
+        },
+        {
+          "0.30.0": [
+            183,
+            184
+          ],
+          "0.31.0": [
+            226,
+            230
+          ],
+          "kind": "code",
+          "change": "0.31.0 installs _VllmLogRecordFactory and deep-copies the template; 0.30.0 uses DEFAULT_LOGGING_CONFIG itself.",
+          "judgment": "non_affecting",
+          "reasoning": "The record factory is the 0.31.0 source of %(vllm_process_name)s (logger-record-factory); 0.30.0 has no such field in _FORMAT and puts the process prefix on the stream instead (system-utils-add-prefix). The copy only protects the module template from mutation; the applied dict is the same."
+        },
+        {
+          "0.30.0": [
+            188,
+            188
+          ],
+          "0.31.0": [
+            234,
+            234
+          ],
+          "kind": "code",
+          "change": "Handler level from log_level (0.31.0) or envs.VLLM_LOGGING_LEVEL (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Both INFO."
+        },
+        {
+          "0.30.0": [
+            193,
+            193
+          ],
+          "0.31.0": [
+            239,
+            241
+          ],
+          "kind": "code",
+          "change": "Logger level from log_level, and 0.31.0 also writes log_level into each formatter entry.",
+          "judgment": "non_affecting",
+          "reasoning": "Both INFO; the formatter log_level only sets use_relpath False (formatter-init)."
+        },
+        {
+          "0.30.0": [
+            195,
+            196
+          ],
+          "0.31.0": [
+            243,
+            244
+          ],
+          "kind": "code",
+          "change": "Custom config path read from log_config_file (0.31.0) or envs.VLLM_LOGGING_CONFIG_PATH (0.30.0).",
+          "judgment": "non_affecting",
+          "reasoning": "Not taken: the executor requires VLLM_LOGGING_CONFIG_PATH unset or empty."
+        },
+        {
+          "0.30.0": [
+            199,
+            199
+          ],
+          "0.31.0": [
+            247,
+            247
+          ],
+          "kind": "code",
+          "change": "Error argument names the selected path variable.",
+          "judgment": "non_affecting",
+          "reasoning": "Not taken."
+        },
+        {
+          "0.30.0": [
+            201,
+            201
+          ],
+          "0.31.0": [
+            249,
+            249
+          ],
+          "kind": "code",
+          "change": "open() of the selected path variable.",
+          "judgment": "non_affecting",
+          "reasoning": "Not taken."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            266,
+            272
+          ],
+          "kind": "code",
+          "change": "0.31.0 lowers httpx/httpx2 loggers to WARNING at INFO.",
+          "judgment": "non_affecting",
+          "reasoning": "Affects only third-party loggers, not the vllm handler, format or the request logger INFO event."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Applies DEFAULT_LOGGING_CONFIG with the handler level, stream and formatter refreshed from the environment. 0.30.0 calls it at import (logger.py 257); 0.31.0 from configure_logging. Under the fixed environment (VLLM_CONFIGURE_LOGGING=1, VLLM_LOGGING_LEVEL=INFO, VLLM_LOGGING_STREAM=ext://sys.stdout, VLLM_LOGGING_COLOR=0, no VLLM_LOGGING_CONFIG_PATH; the executor rejects --log-config-file and --logging-config) both apply the same handler, stream, formatter and logger level."
+    },
+    {
+      "id": "system-utils-add-prefix",
+      "path": "vllm/utils/system_utils.py",
+      "qualname": "_add_prefix",
+      "use": "process_field",
+      "span": {
+        "0.30.0": [
+          201,
+          234
+        ],
+        "0.31.0": null
+      },
+      "span_sha256": {
+        "0.30.0": "88f5c10153e9343be6c34a62c4431a298ba6b16b1721e86f24e66ff123fdba64",
+        "0.31.0": null
+      },
+      "same_text": null,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "0.30.0 only. Replaces file.write with write_with_prefix: when start_new_line is set it writes prefix '(<worker_name> pid=<pid>) ' (uncolored when VLLM_LOGGING_COLOR == '0'), then writes up to and including each '\\n' and writes the prefix again before the next physical line. The state lives on the file object, so the output does not depend on how one record is split across write calls. The value is engine-set (worker_name argument and os.getpid()); request text cannot reach it."
+    },
+    {
+      "id": "system-utils-decorate-logs",
+      "path": "vllm/utils/system_utils.py",
+      "qualname": "decorate_logs",
+      "use": "process_field",
+      "span": {
+        "0.30.0": [
+          237,
+          253
+        ],
+        "0.31.0": [
+          196,
+          203
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "352a8d13681cf87bf2379c1fbdb813cabc43bde0c220cf450a77aa2ec6af05f9",
+        "0.31.0": "1a8def0e1119bfb6dcd7d5b0d5f1faff3745ac62cfc25594d9f6d20f98f80624"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            240,
+            247
+          ],
+          "0.31.0": [
+            199,
+            199
+          ],
+          "kind": "code",
+          "change": "0.30.0 docstring, VLLM_CONFIGURE_LOGGING early return and skip-if-already-wrapped check; 0.31.0 docstring only.",
+          "judgment": "non_affecting",
+          "reasoning": "VLLM_CONFIGURE_LOGGING is '1' in the fixed environment, so 0.30.0 proceeds; the skip check only avoids a double prefix when run_server is entered again in one process."
+        },
+        {
+          "0.30.0": [
+            251,
+            253
+          ],
+          "0.31.0": [
+            203,
+            203
+          ],
+          "kind": "code",
+          "change": "0.30.0 wraps sys.stdout and sys.stderr with (process_name, os.getpid()); 0.31.0 calls set_vllm_process_name(process_name, skip_if_set=...).",
+          "judgment": "non_affecting",
+          "reasoning": "Same name ('APIServer') and the same process id reach the prefix text in both releases; only the place the prefix is attached differs (stream in 0.30.0, record in 0.31.0). The 'vllm' StreamHandler stream is sys.stdout (ext://sys.stdout resolved at configure time), the same object whose write is wrapped."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Both releases call decorate_logs('APIServer', skip_if_decorated=True) from run_server. 0.30.0 wraps sys.stdout and sys.stderr with _add_prefix; 0.31.0 records the name for the log record factory."
+    },
+    {
+      "id": "entry-run-server",
+      "path": "vllm/entrypoints/launchers/api_server/entry.py",
+      "qualname": "run_server",
+      "use": "process_field",
+      "span": {
+        "0.30.0": [
+          163,
+          176
+        ],
+        "0.31.0": [
+          160,
+          172
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "426e6b60636ad583d08f1eadba9e284fe7471851f43fec238a38e10b61eac032",
+        "0.31.0": "cdd5eabbed79a4cd2df09c2e3912a4971c666cd1346b42b0a5370fea8aeba12d"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": [
+            165,
+            165
+          ],
+          "0.31.0": null,
+          "kind": "blank",
+          "change": "0.30.0 has a blank line after the docstring.",
+          "judgment": "non_affecting",
+          "reasoning": "Blank line."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "First statement in both releases: decorate_logs('APIServer', skip_if_decorated=True), before setup_server and run_server_worker, so every request log of this API server process is written after the prefix is in place."
+    },
+    {
+      "id": "serve-cmd",
+      "path": "vllm/entrypoints/cli/serve.py",
+      "qualname": "ServeSubcommand.cmd",
+      "use": "process_field",
+      "span": {
+        "0.30.0": [
+          51,
+          154
+        ],
+        "0.31.0": [
+          51,
+          154
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "1c17de90fc960ab1c647c0b2ba9f340521eaff00f7c9ef9d45db51bce1a7a3e7",
+        "0.31.0": "1c17de90fc960ab1c647c0b2ba9f340521eaff00f7c9ef9d45db51bce1a7a3e7"
+      },
+      "same_text": true,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "Identical bytes in both images. With one API server (no --headless, no data-parallel load-balancing flags, VLLM_USE_RUST_FRONTEND unset (envs.py default '0'), api_server_count resolving to 1) the serve command runs uvloop.run(run_server(args)) in the serving process (lines 151-154)."
+    },
+    {
+      "id": "v1-utils-api-server-worker",
+      "path": "vllm/v1/utils.py",
+      "qualname": "run_api_server_worker_proc",
+      "use": "process_field",
+      "span": {
+        "0.30.0": [
+          518,
+          534
+        ],
+        "0.31.0": [
+          519,
+          539
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": "672438d12d5ba6d35d3a05193cd1636b2574dbb9a358045192c7ed4a51ef76c6",
+        "0.31.0": "9e57d9030e29c705fa163d6a383627982682ead3171c611dff9ffc189ff39389"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            523,
+            524
+          ],
+          "kind": "code",
+          "change": "0.31.0 applies an optional logging_config argument first.",
+          "judgment": "non_affecting",
+          "reasoning": "No such argument in the fixed launch; 0.30.0 has no LoggingConfig."
+        },
+        {
+          "0.30.0": null,
+          "0.31.0": [
+            526,
+            527
+          ],
+          "kind": "code",
+          "change": "0.31.0 configure_logging call and blank line.",
+          "judgment": "non_affecting",
+          "reasoning": "Same as above."
+        },
+        {
+          "0.30.0": [
+            528,
+            528
+          ],
+          "0.31.0": [
+            533,
+            533
+          ],
+          "kind": "comment",
+          "change": "Comment wording.",
+          "judgment": "non_affecting",
+          "reasoning": "Comment only."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Alternate multi-API-server path: both releases call decorate_logs() (process name from multiprocessing) before run_server_worker, so the prefix mechanism of that path is the same release-specific one as above."
+    },
+    {
+      "id": "logger-record-factory",
+      "path": "vllm/logger.py",
+      "qualname": "_VllmLogRecordFactory",
+      "use": "process_field",
+      "span": {
+        "0.30.0": null,
+        "0.31.0": [
+          37,
+          51
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": null,
+        "0.31.0": "662ef2b996be20901a39c13f1978e716c92ee0d516a7655ed865f0cf15503b22"
+      },
+      "same_text": null,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "0.31.0 only. Sets record.vllm_process_name to the name given by set_vllm_process_name for the current pid, else record.processName. 0.30.0 has neither this factory nor the format field."
+    },
+    {
+      "id": "logger-set-process-name",
+      "path": "vllm/logger.py",
+      "qualname": "set_vllm_process_name",
+      "use": "process_field",
+      "span": {
+        "0.30.0": null,
+        "0.31.0": [
+          54,
+          60
+        ]
+      },
+      "span_sha256": {
+        "0.30.0": null,
+        "0.31.0": "c78a558fa489fc8529c787fcd74c3f06a1cd120a95a6afda59b2a77987d3d3b8"
+      },
+      "same_text": null,
+      "regions": [
+
+      ],
+      "meaning_holds": true,
+      "reasoning": "0.31.0 only. Stores (process_name, os.getpid()) for the record factory."
+    }
+  ],
+  "non_event_lines": {
+    "added_at": "2026-12-08",
+    "class": "wrapped-uvicorn-access",
+    "process": "APIServer",
+    "observed": "Measured, not inferred: in one AWS TP2 provider run (2026-11-25, req13-sequential-execution) the same kubectl logs --timestamps capture of the 0.30.0 engine (image 5f5e5352) wrote '(APIServer pid=1) INFO:     10.244.0.222:57138 - \"GET /health HTTP/1.1\" 200 OK', and of the 0.31.0 engine (image a4a4c04) the same access line without the prefix. Exact lines: tests/fixtures/obs09-030-wrapped-access (PROVENANCE.json names the source logs and their startup-receipt SHA-256).",
+    "mechanism": "difference above: _add_prefix (system-utils-add-prefix) prefixes every physical line written to the wrapped stream, so uvicorn's own access logger (not a 'vllm' logger, not the reviewed formatter) also gets '(APIServer pid=<os.getpid()>) '.",
+    "accepted_grammar": "Docker/CRI timestamp, then '(APIServer pid=<pid>) INFO:     <IPv4>:<port> - \"<GET|POST> </health|/v1/models|/v1/completions> HTTP/1.1\" <3-digit status> <reason words>' as the whole physical line (no CR), carrying no trial marker, with <pid> equal to the pid of a parsed native APIServer event of the same capture (log_integrity_parser._WRAPPED_ACCESS, wrapped_access_process).",
+    "kept_as_gaps": "Every other '('-prefixed unparsed line (for example uvicorn 'Started server process', other paths, other processes, other pids), any line containing a trial request ID, and any line without a timestamp stay 'trial/native-looking physical line has an unsupported prefix'.",
+    "judgment": "non_affecting",
+    "reasoning": "The access line is written by a different logger than the request logger, holds no request ID or body text (only peer address, fixed method, fixed path and status) and never becomes a native event, so accepting it changes no trusted field and no event boundary. The 0.31.0 unprefixed line of the same class is already an ignored other-format line without a gap; this keeps the 0.30.0 wrapper form of the same line equal to it. The /health form is measured; /v1/models and /v1/completions are the fixed paths of the OBS-09 window (byte lengths of the 15th campaign 0.30.0 capture: 110-byte and 119-byte unparsed lines are consistent with this grammar for /v1/models and /v1/completions respectively), not separately measured raw 0.30.0 lines.",
+    "meaning_holds": true,
+    "open": "Confirm on the next GPU campaign that the 0.30.0 OBS-09 capture has parser_gaps=[] and the same ignored_other_format_lines count."
+  },
+  "process_field": {
+    "0.31.0": "Formatter field: _FORMAT '(%(vllm_process_name)s pid=%(process)d) ' with vllm_process_name from _VllmLogRecordFactory / set_vllm_process_name('APIServer') (decorate_logs in run_server).",
+    "0.30.0": "Stream prefix: decorate_logs('APIServer') in run_server wraps sys.stdout.write with _add_prefix, which writes '(APIServer pid=<os.getpid()>) ' at the start of every physical line of the stream the 'vllm' handler writes to.",
+    "equivalence": "For one record written by the 'vllm' StreamHandler, both releases produce '(APIServer pid=N) INFO MM-DD HH:MM:SS [request_logger.py:L] <message>' and, for each '\\n' in the message, '\\r\\n(APIServer pid=N) INFO MM-DD HH:MM:SS [request_logger.py:L] <rest>'. CR without LF is not changed by either. The request id stays inside <message>; it never reaches process, pid, level, source or line. L is 63 (0.30.0) and 65 (0.31.0).",
+    "difference": "0.30.0 also prefixes every other write to the process's stdout and stderr (for example non-vllm loggers or prints), and a write that ends without '\\n' leaves the next record without a leading prefix. Such lines fail the fixed native prefix and become collection gaps; they cannot give request text a trusted field because request text is always written after the formatter's level/time/source part on the same physical line.",
+    "points": [
+      "system-utils-add-prefix",
+      "system-utils-decorate-logs",
+      "entry-run-server",
+      "serve-cmd",
+      "v1-utils-api-server-worker",
+      "logger-record-factory",
+      "logger-set-process-name"
+    ],
+    "contract_sources": "Not added to the contract sources: the 0.31.0 contract does not list its record factory either, and the row keeps the exact contract of engine_provider.native_log_replay_profile for this image so saved and live native_contract_sha256 values stay comparable. The files above are pinned here by SHA-256 and span digests."
+  },
+  "row": {
+    "version": "0.30.0",
+    "images": [
+      "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+      "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
+    ],
+    "request_logger_line": 63,
+    "logger_sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+    "formatter_sha256": "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c",
+    "sources": [
+      {
+        "path": "vllm/logger.py",
+        "sha256": "17a9293737985a6e5f68c5d7dd848b4c9ac666e55e9c867ae6a4db84a2c7645c",
+        "lines": "22-69,173-202"
+      },
+      {
+        "path": "vllm/logging_utils/formatter.py",
+        "sha256": "d8caa69bf25884f6d4f59ca1b3c27e1162f7ab775874b236afc32e0696d5fe7c",
+        "lines": "59-75"
+      },
+      {
+        "path": "vllm/entrypoints/serve/utils/request_logger.py",
+        "sha256": "c4212c34eafb043be73503079d0cbb880148b5fb476b5264736865e4667cb83e",
+        "lines": "35-68"
+      }
+    ],
+    "contract_sha256": "db9a4969aad6e704a7f6923da2ca2c3f37412b21794bebc73e47942144564173",
+    "source_coverage": [
+      {
+        "path": "vllm/logger.py",
+        "lines": "22-69",
+        "points": [
+          "logger-format",
+          "logger-date-format",
+          "logger-use-color",
+          "logger-default-config"
+        ],
+        "note": "Lines 27-28 and 39-40 are blank. Lines 70-72 of DEFAULT_LOGGING_CONFIG ('version': 1, 'disable_existing_loggers': False, closing brace) are outside the range, as 0.31.0 range 64-103 also stops inside the template."
+      },
+      {
+        "path": "vllm/logger.py",
+        "lines": "173-202",
+        "points": [
+          "logger-configure"
+        ],
+        "note": "Configure body from the empty config through reading a custom config file (not taken). The dictConfig call (216-217) is outside the range."
+      },
+      {
+        "path": "vllm/logging_utils/formatter.py",
+        "lines": "59-75",
+        "points": [
+          "formatter-format"
+        ],
+        "note": "fileinfo selection and the newline continuation; the 0.31.0 range 60-73 covers the same statements."
+      },
+      {
+        "path": "vllm/entrypoints/serve/utils/request_logger.py",
+        "lines": "35-68",
+        "points": [
+          "request-logger-log-inputs"
+        ],
+        "note": "The whole log_inputs function, INFO call at line 63."
+      }
+    ]
+  },
+  "open": [
+    "Python standard library logging (StreamHandler.emit, dictConfig 'class' and '()' construction) and TextIOWrapper attribute assignment are not in the exports; both releases depend on the same library, and the 0.30.0 wrapper keeps its line state on the file object, so a split write does not change the text.",
+    "launchers/cli_args.py (the --api-server-count default) is not in the exports (null). The single-server path is the one the fixed one-GPU launch is expected to take; the 'before' event's process and pid are what the analysis compares later events with.",
+    "No GPU run has measured 0.30.0 OBS-09 with this row yet. This record makes the contract available; PASS or FAIL comes only from a run."
+  ],
+  "judgment": "non_affecting"
+}

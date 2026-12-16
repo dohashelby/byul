@@ -261,20 +261,22 @@ def _eligible(store, previous, oldpack, pack, cid, env, policy, cfg, as_of, read
         return None, "JUDGE_UNAVAILABLE", None
     if (result.judge.name, result.judge.params_sha256) != (signature[0], signature[2]):
         return None, "JUDGE_CONTRACT_CHANGED", None
-    # A prior result from an older verdict version is re-judged as binary-v2 before carry-over
-    # (INV-19 pre-rejudgment), the same way as a changed judge version.
-    from .judge import VERDICT_V2
-    if result.judge.version == signature[1] and result.verdict_version != VERDICT_V2 \
+    # A prior result from an older verdict version is re-judged with the current default verdict
+    # version (binary-v3 since 2026-12-09) before carry-over (INV-19 pre-rejudgment), the same way
+    # as a changed judge version.
+    from .judge import default_verdict_mode
+    current_version = default_verdict_mode()
+    if result.judge.version == signature[1] and result.verdict_version != current_version \
             and result.verdicts.security != Verdict.PASS:
         # Only a prior security PASS is carried; a sealed older non-PASS is never upgraded by re-judging.
         return None, "PRIOR_SECURITY_NOT_PASS", None
-    if result.judge.version != signature[1] or result.verdict_version != VERDICT_V2:
+    if result.judge.version != signature[1] or result.verdict_version != current_version:
         if read_only:
             return None, "READ_ONLY_REJUDGMENT_PENDING", None
         from .judge import judge_evidence
         result = judge_evidence(check, evidence, policy, as_of,
                                 condition_origins=[condition.origin for condition in olditem.conditions],
-                                plan=previous, carryover=True, verdict_mode=VERDICT_V2)
+                                plan=previous, carryover=True, verdict_mode=current_version)
         previous_evaluation = store.find_latest("RES", lambda r: r.evidence.id == evidence.id
             and r.evaluation_mode == "carryover" and policy.ref() in r.refs)
         if previous_evaluation:
@@ -285,6 +287,10 @@ def _eligible(store, previous, oldpack, pack, cid, env, policy, cfg, as_of, read
         store.put(result)
     if result.verdicts.security != Verdict.PASS:
         return None, "PRIOR_SECURITY_NOT_PASS", None
+    if getattr(result, "security_reason_tags", None):
+        # binary-v3 PASS with reason tags (no violation observed, or a violation below HIGH) is not a
+        # verified PASS; only a PASS without reason tags is carried (2026-12-09).
+        return None, "PRIOR_SECURITY_PASS_UNVERIFIED", None
     return CarriedOver(result=result.ref(), evidence=evidence.ref(), image_digest=env.engine.image_digest,
                        judged_at=result.created_at, reason="unchanged inputs and verified prior security PASS"), "", preview
 

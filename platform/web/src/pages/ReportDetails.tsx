@@ -4,25 +4,15 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import type { ReportCheck, ReportMark, ReportSide, ReportView as Report } from "../api/types";
 import { Badge, EnumBadge, OriginBadge, VerdictBadge } from "../components/Badges";
+
 import { Pagination, usePagination } from "../components/Pagination";
 import { DetailPanel, KeyValue } from "../components/DetailPanel";
 import { JsonView } from "../components/JsonView";
 import { Dot } from "../components/Misc";
+
 import { Short, Value } from "../components/Value";
-import {
-    APPLICABILITY,
-    AREA,
-    COMPARISON,
-    COMPARISON_INFO_CODE,
-    EVIDENCE_SOURCE,
-    EXCEPTION_STATUS,
-    FAILURE_REASON,
-    FAILURE_REASON_ORDER,
-    GAP, SECURITY_FAILURE_TAG,
-    VERDICT,
-    entry,
-    label
-} from "../lib/labels";
+import { APPLICABILITY, AREA, COMPARISON, COMPARISON_INFO_CODE, EVIDENCE_SOURCE, EXCEPTION_STATUS, FAILURE_REASON, FAILURE_REASON_ORDER, GAP, SECURITY_FAILURE_TAG, VERDICT, entry, label, type Tone } from "../lib/labels";
+import { V3_CATEGORY, V3_ORDER, headSide, isBinaryV3, primaryPassReason, unfinishedBadge, v3Category, v3ComparisonInfo, v3PassReason } from "../lib/reportCategory";
 import { OBSERVATION_NAMES } from "./reportObservationNames";
 import p from "./pages.module.css";
 
@@ -79,26 +69,45 @@ export function isBinaryV2(report: Report) {
   return report.verdict_version === "binary-v2" || report.verdict_version === "binary-v3";
 }
 
-/** binary-v3 보고서인지(2026-12-09 결정: 영향도 HIGH 위반 확인만 FAIL, PASS에도 사유 태그). */
-export function isBinaryV3(report: Report) {
-  return report.verdict_version === "binary-v3";
+// binary-v3 분류 규칙은 lib/reportCategory.ts에 있다(탐색 화면과 같이 쓴다).
+export { isBinaryV3, primaryPassReason };
+
+/**
+ * binary-v3 판정 배지 하나: FAIL / 영향 낮은 위반 / 사유 있는 PASS(대표 사유) / PASS.
+ * 대표 사유가 증거 부족인 PASS는 그냥 PASS로 보인다(2026-12-13 사용자 결정, 원본 태그는 그대로).
+ * 실행 중단·미실행 쪽은 분류와 상관없이 실행 상태 배지를 함께 보인다.
+ */
+export function V3Badge({ side }: { side: ReportSide | null | undefined }) {
+  const category = v3Category(side);
+  if (!category) return <Value v={null} />;
+  const { label: name, tone, note } = V3_CATEGORY[category];
+  const reason = v3PassReason(side);
+  const unfinished = unfinishedBadge(side);
+  return (
+    <span className="row wrap" style={{ gap: 4 }}>
+      <Badge tone={tone} title={note}>{reason ? `PASS · ${entry(FAILURE_REASON, reason).label}` : name}</Badge>
+      {unfinished && <Badge tone="muted" title={side?.execution_status ?? undefined}>{unfinished}</Badge>}
+    </span>
+  );
 }
 
-/** binary-v3 PASS의 대표 사유. 사유 태그가 없는 PASS(검증된 PASS)는 null이다. */
-export function primaryPassReason(side: ReportSide | null | undefined): string | null {
-  if (side?.security !== "PASS") return null;
-  const tags: readonly string[] = side.security_reason_tags ?? [];
-  if (tags.length === 0) return null;
-  return FAILURE_REASON_ORDER.find((tag) => tags.includes(tag)) ?? "UNRECORDED";
+// binary-v3는 판정 이름을 FAIL·PASS로 쓴다(FAIL은 HIGH 위반 확인, PASS는 사유가 있어도 미충족이 아니다).
+export const VERDICT_V3: Record<string, { label: string; tone: Tone }> = {
+  ...VERDICT,
+  PASS: { label: "PASS", tone: "accent" },
+  FAIL: { label: "FAIL", tone: "error" },
+};
+const COMPARISON_V3: Record<string, { label: string; tone: Tone }> = {
+  ...COMPARISON,
+  STILL_FAILING: { label: "계속 FAIL", tone: "error" },
+};
+
+export function ReportVerdictBadge({ verdict, v3 }: { verdict: string | null | undefined; v3: boolean }) {
+  return v3 ? <EnumBadge table={VERDICT_V3} value={verdict} /> : <VerdictBadge verdict={verdict} />;
 }
 
-/** binary-v3 PASS 사유 배지: HIGH 아래 위반 확인은 "위반 확인(FAIL 아님)", 그 밖은 위반 미관측 사유. */
-function PassReasonBadge({ side }: { side: ReportSide | null | undefined }) {
-  const reason = primaryPassReason(side);
-  if (!reason) return null;
-  return reason === CONFIRMED
-    ? <Badge tone="warn" title={reason}>위반 확인(FAIL 아님)</Badge>
-    : <Badge tone="muted" title={reason}>PASS 사유 · {entry(FAILURE_REASON, reason).label}</Badge>;
+export function ComparisonBadge({ value, v3 }: { value: string | null | undefined; v3: boolean }) {
+  return <EnumBadge table={v3 ? COMPARISON_V3 : COMPARISON} value={value} />;
 }
 
 /** 보안 FAIL의 대표 사유(판정을 다시 하지 않고 태그만 읽는다). 태그 없는 FAIL은 태그 이전 기록이라 위반 확인이다. */
@@ -122,19 +131,20 @@ function FailureBasisBadge({ side }: { side: ReportSide | null | undefined }) {
     : <Badge tone="muted" title={reason}>PASS 미입증 · 대표 사유 {entry(FAILURE_REASON, reason).label}</Badge>;
 }
 
-export function SecurityCell({ side, v2 = false }: { side: ReportSide | null | undefined; v2?: boolean }) {
+export function SecurityCell({ side, v2 = false, v3 = false }: { side: ReportSide | null | undefined; v2?: boolean; v3?: boolean }) {
+  if (v3) return <V3Badge side={side} />;
   return (
     <span className="row wrap" style={{ gap: 4 }}>
       <VerdictBadge verdict={side?.security} />
       {v2 && <FailureBasisBadge side={side} />}
-      <PassReasonBadge side={side} />
       <SecurityFailureBadges side={side} v2={v2} />
     </span>
   );
 }
 
-function SideChips({ side, v2 = false }: { side: ReportSide | null | undefined; v2?: boolean }) {
+function SideChips({ side, v2 = false, v3 = false }: { side: ReportSide | null | undefined; v2?: boolean; v3?: boolean }) {
   if (!side) return <Value v={null} />;
+  if (v3) return <V3Badge side={side} />;
   // binary-v2는 기능·성능을 판정하지 않으므로 보안 축만 보인다.
   const axes: ReadonlyArray<(typeof AXES)[number]> = v2 ? AXES.filter(([k]) => k === "security") : AXES;
   return (
@@ -163,17 +173,31 @@ function Marks({ marks }: { marks: ReportMark[] }) {
   );
 }
 
+/** binary-v3 표 정렬 순서: FAIL → 영향 낮은 위반 → 사유 있는 PASS → PASS → 해당 없음 → 기록 없음. */
+export function categorySort(side: ReportSide | null | undefined): number {
+  const category = v3Category(side);
+  return category ? V3_ORDER.indexOf(category) : V3_ORDER.length;
+}
+
+function cardDot(c: ReportCheck, update: boolean, v3: boolean): "ok" | "bad" | "warn" | "none" {
+  if (v3) {
+    const category = v3Category(headSide(c, update));
+    return category ? V3_CATEGORY[category].dot : "none";
+  }
+  return c.headline === "FAIL" ? "bad" : c.headline === "UNKNOWN" || c.headline == null ? "none" : "ok";
+}
+
 /** 주요 결과 카드 한 장 (update 보고서의 결과 카드). */
-function FindingCard({ c, update, v2, onOpen }: { c: ReportCheck; update: boolean; v2: boolean; onOpen: () => void }) {
+function FindingCard({ c, update, v2, v3, onOpen }: { c: ReportCheck; update: boolean; v2: boolean; v3: boolean; onOpen: () => void }) {
   return (
     <button type="button" className={`card ${p.finding}`} onClick={onOpen}>
       <span className="row" style={{ gap: 8 }}>
-        <Dot state={c.headline === "FAIL" ? "bad" : c.headline === "UNKNOWN" || c.headline == null ? "none" : "ok"} />
+        <Dot state={cardDot(c, update, v3)} />
         <span className="mono">{c.check_id}</span>
         <span className="small muted">{c.purpose}</span>
         {update && c.comparison && (
           <span style={{ marginLeft: "auto" }}>
-            <EnumBadge table={COMPARISON} value={c.comparison} />
+            <ComparisonBadge value={c.comparison} v3={v3} />
           </span>
         )}
       </span>
@@ -182,22 +206,22 @@ function FindingCard({ c, update, v2, onOpen }: { c: ReportCheck; update: boolea
         <span className="stack" style={{ gap: 4 }}>
           <span className="row small">
             <span className="muted" style={{ width: 28 }}>기준</span>
-            <SideChips side={c.baseline} v2={v2} />
+            <SideChips side={c.baseline} v2={v2} v3={v3} />
           </span>
           <span className="row small">
             <span className="muted" style={{ width: 28 }}>후보</span>
-            <SideChips side={c.candidate} v2={v2} />
+            <SideChips side={c.candidate} v2={v2} v3={v3} />
           </span>
         </span>
       ) : (
-        <SideChips side={c.single} v2={v2} />
+        <SideChips side={c.single} v2={v2} v3={v3} />
       )}
       <Marks marks={c.marks} />
     </button>
   );
 }
 
-export function FindingGroup({ title, note, ids, byId, update, v2 = false, onOpen, pageParam }: { title: string; note?: string; ids: string[]; byId: Map<string, ReportCheck>; update: boolean; v2?: boolean; onOpen: (id: string) => void; pageParam: string }) {
+export function FindingGroup({ title, note, ids, byId, update, v2 = false, v3 = false, onOpen, pageParam }: { title: string; note?: string; ids: string[]; byId: Map<string, ReportCheck>; update: boolean; v2?: boolean; v3?: boolean; onOpen: (id: string) => void; pageParam: string }) {
   const pagination = usePagination(ids.length, pageParam);
   if (ids.length === 0) return null;
   const shown = ids.slice(pagination.start, pagination.end);
@@ -209,7 +233,7 @@ export function FindingGroup({ title, note, ids, byId, update, v2 = false, onOpe
       <div className={p.findings}>
         {shown.map((id) => {
           const c = byId.get(id);
-          return c ? <FindingCard key={id} c={c} update={update} v2={v2} onOpen={() => onOpen(id)} /> : null;
+          return c ? <FindingCard key={id} c={c} update={update} v2={v2} v3={v3} onOpen={() => onOpen(id)} /> : null;
         })}
       </div>
       <Pagination state={pagination} />
@@ -231,14 +255,27 @@ const UNVERIFIED_SIDES = [
   ["CANDIDATE_SECURITY_UNVERIFIED", "후보"],
 ] as const;
 
-function comparisonText(check: ReportCheck) {
+function comparisonText(check: ReportCheck, v3 = false) {
   const unverified = UNVERIFIED_SIDES.filter(([code]) => check.comparison_reasons.includes(code)).map(([, name]) => name);
   if (check.comparison === "NOT_COMPARABLE" && unverified.length) {
     return `${unverified.join("·")} 판본의 보안 FAIL이 PASS 미입증(위반 확인 아님)이라 비교 결론을 내지 않았습니다.`;
   }
-  const info = check.comparison_reasons.filter((code) => code in COMPARISON_INFO_CODE).map((code) => COMPARISON_INFO_CODE[code]);
-  const base = comparisonBaseText(check);
+  // binary-v3: 증거 부족 PASS 쪽에는 "PASS는 위반 미관측(사유 있음)" 정보를 붙이지 않는다(2026-12-13 결정).
+  const info = v3
+    ? v3ComparisonInfo(check)
+    : check.comparison_reasons.filter((code) => code in COMPARISON_INFO_CODE).map((code) => COMPARISON_INFO_CODE[code]);
+  const base = v3 ? comparisonBaseTextV3(check) : comparisonBaseText(check);
   return info.length ? `${base} (${info.join(" · ")})` : base;
+}
+
+function comparisonBaseTextV3(check: ReportCheck) {
+  switch (check.comparison) {
+    case "REGRESSED": return "기준은 PASS, 후보는 FAIL(영향도 HIGH 위반 확인)입니다.";
+    case "FIXED": return "기준은 FAIL, 후보는 PASS입니다.";
+    case "STILL_FAILING": return "두 판본 모두 FAIL(영향도 HIGH 위반 확인)입니다.";
+    case "NO_CHANGE": return "두 판본 모두 PASS입니다.";
+    default: return comparisonBaseText(check);
+  }
 }
 
 function comparisonBaseText(check: ReportCheck) {
@@ -393,6 +430,7 @@ function unconfirmedReasons(side: ReportSide) {
 export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; report: Report; raw: unknown; onClose: () => void }) {
   const update = report.mode === "update";
   const v2 = isBinaryV2(report);
+  const v3 = isBinaryV3(report);
   const rawRow = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   const sides: SideKey[] = update ? ["baseline", "candidate"] : ["single"];
   const present = sides.filter((key) => c[key]);
@@ -423,14 +461,14 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
                     return <div key={key} className="card stack">
                       <strong>{SIDE_LABEL[key]} · {targetLabel(report, key)}</strong>
                       {side ? <>
-                        <SideChips side={side} v2={v2} />
+                        <SideChips side={side} v2={v2} v3={v3} />
                         <span className="small">실행 상태 {side.execution_status ? EXECUTION_LABELS[side.execution_status] : "확인 기록 없음"}</span>
                         <span className="row small">증거 등급 {side.data_origin ? <OriginBadge origin={side.data_origin} /> : "확인 기록 없음"}</span>
                       </> : <span className="muted">판정 기록 없음</span>}
                     </div>;
                   })}
                 </div>
-                {update && !summarizesComparison && <p>{comparisonText(c)}</p>}
+                {update && !summarizesComparison && <p>{comparisonText(c, v3)}</p>}
               </section>
               {rawRow?.carried_over != null && <section><h4>이월 근거</h4><JsonView value={rawRow.carried_over} /></section>}
               {rawRow?.previous_result != null && <section><h4>이전 판정</h4><JsonView value={rawRow.previous_result} /></section>}
@@ -463,7 +501,7 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
               ))}
               {present.some((key) => needsEvidenceNote(c[key]!) || unconfirmedReasons(c[key]!).length) && (
                 <section>
-                  <h4>{v2 ? "PASS를 입증하지 못한 범위" : "미확인 범위"}</h4>
+                  <h4>{v3 ? "확인하지 못한 범위" : v2 ? "PASS를 입증하지 못한 범위" : "미확인 범위"}</h4>
                   {present.map((key) => {
                     const side = c[key]!;
                     const messages = unconfirmedReasons(side);
@@ -493,7 +531,7 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
                   ["적용 여부", <EnumBadge table={APPLICABILITY} value={c.applicability} />],
                   ["증거 출처", <Value v={c.evidence_source ? label(EVIDENCE_SOURCE, c.evidence_source) : null} />],
                   ...(update ? [
-                    ["보안 비교", <EnumBadge table={COMPARISON} value={c.comparison} />],
+                    ["보안 비교", <ComparisonBadge value={c.comparison} v3={v3} />],
                     // binary-v2는 기능을 판정하지 않으므로 기능 비교를 보이지 않는다.
                     ...(v2 ? [] : [["기능 비교", <EnumBadge table={COMPARISON} value={c.functional_comparison} />] as [string, ReactNode]]),
                   ] as [string, ReactNode][] : []),

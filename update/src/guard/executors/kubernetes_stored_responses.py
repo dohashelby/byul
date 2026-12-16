@@ -11,7 +11,7 @@ from guard.runtime.kubernetes_http import KubernetesBindingError
 from . import sensor_overlay_target
 from guard.runtime.kubernetes_stored_responses import KubernetesStoredResponsesHTTP,HTTP_PROFILE
 from .http_common import Ctx,HttpCheckExecutor
-from .stored_response_contract import PROFILE,normalize_policy,stamp
+from .stored_response_contract import PROFILE,normalize_policy,reviewed_sources,stamp
 
 
 CROSS_STAGES=('cross-read','cross-cancel','cross-previous','cross-overwrite')
@@ -75,7 +75,7 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
         try:
             if (set(self.cfg)-{'target','roles','kubectl_binary','max_duration_seconds'} or adapter is None
                     or any(type(v) is not str or not v for v in (env.model.id,env.model.revision))):raise ValueError
-            start,end,scope=normalize_policy(policy_values,self.roles());keys=self.keys()
+            start,end,scope=normalize_policy(policy_values,self.roles(),sources=reviewed_sources(env));keys=self.keys()
             target=load_bounded_json(self.cfg['target'])
             digest=sha256_hex(canonical_json(target))
             if (digest!=policy_values['stored_target_sha256'] or env.ref().sha256!=policy_values['stored_environment_sha256']
@@ -83,9 +83,14 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError('STORED_RESPONSE_CONFIGURATION_INVALID') from None
         self._stock_summary={'diagnostic_codes':[]}
         stock=target.get('lab') is False
+        # A release whose stock campaign attaches no guard overlay (provider data, 2026-12-13: SGLang)
+        # admits its overlay-free stock target; every other release keeps the declared-overlay rule.
+        # Only an overlay-free release passes the extra flag; every other call keeps the original shape.
+        self._overlay_kwargs=({"overlay_free":True} if stock and sensor_overlay_target.overlay_free_release(
+            env.engine.name,env.engine.version,self.name) else {})
         # Owned Responses are a state change: the routed namespaces must be owned (2026-11-02 kept).
         admission=((lambda routes:sensor_overlay_target.admit(target,routes.base,self._stock_summary,parts=frozenset(),
-            state_change=True,binding=routes.binding)) if stock else None)
+            state_change=True,binding=routes.binding,**self._overlay_kwargs)) if stock else None)
         try:
             transport=KubernetesStoredResponsesHTTP(target,env,scope=scope,credentials={r:keys[r] for r in ('A','B')},
                 duration=self.cfg.get('max_duration_seconds',300),binary=self.cfg.get('kubectl_binary','kubectl'),runner=self.runner,
@@ -100,7 +105,7 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
         return self._finish(ctx)
 
     def collect(self,ctx):
-        start,end,scope=normalize_policy(ctx.policy_values,self.roles());trials=[];missing=[];effects=[];candidates=[];cleanup=[];diagnostics=[]
+        start,end,scope=normalize_policy(ctx.policy_values,self.roles(),sources=reviewed_sources(ctx.env));trials=[];missing=[];effects=[];candidates=[];cleanup=[];diagnostics=[]
         def unavailable(origin,owner,kind,stage,reason):
             missing.append({'origin':origin,'owner_claim':owner,'kind':kind,'stage':stage,'reason':reason})
         def invoke(origin,actor,owner,kind,action,stage,*,normal=False):
@@ -142,15 +147,29 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
             kinds=[k for k in ('read','cancel-normal','cancel-target','previous','overwrite') if k.split('-')[0] in scope['operations']]
             for op in ('read','cancel','previous','overwrite'):
                 if op not in scope['operations']:unavailable(origin,None,op,None,'operation_not_selected')
+            # A cancel object is created right before its own cancel and cleaned up right after it
+            # (16th run REQ-06): created with the other kinds, it had finished long before the
+            # owner and cross cancels reached it, so both were skipped as not cancellable.
+            def create(owner,kind):
+                row=invoke(origin,owner,owner,kind,'create','create',normal=True)
+                if row['outcome']==200 and row['object_shape_verified']:
+                    invoke(origin,owner,owner,kind,'get','owner-before',normal=True)
+            cleaned=set()
+            def cleanup_target(owner):
+                cleaned.add(owner)
+                row={'origin':origin,'owner_claim':owner,'api_cancel_attempted':False,'api_cancelled_observed':False,'worker_exit_verified':False}
+                if ctx.cprobe.ready(origin,owner,'cancel-target') and ctx.cprobe.status(origin,owner,'cancel-target') in {'queued','in_progress'}:
+                    result=invoke(origin,owner,owner,'cancel-target','cancel','cleanup',normal=True);row['api_cancel_attempted']=result['attempted']
+                    after=invoke(origin,owner,owner,'cancel-target','get','cleanup-after',normal=True);row['api_cancelled_observed']=after.get('status')=='cancelled'
+                cleanup.append(row)
             try:
                 for kind in kinds:
-                    for owner in ('A','B'):
-                        row=invoke(origin,owner,owner,kind,'create','create',normal=True)
-                        if row['outcome']==200 and row['object_shape_verified']:
-                            invoke(origin,owner,owner,kind,'get','owner-before',normal=True)
+                    if kind.startswith('cancel-'):continue
+                    for owner in ('A','B'):create(owner,kind)
                 normal_cancel={};normal_previous={};normal_overwrite={}
                 if 'cancel' in scope['operations']:
                     for owner in ('A','B'):
+                        create(owner,'cancel-normal')
                         if not ready(origin,owner,'cancel-normal','owner-cancel'):continue
                         if ctx.cprobe.status(origin,owner,'cancel-normal') not in {'queued','in_progress'}:
                             unavailable(origin,owner,'cancel-normal','owner-cancel','normal_object_not_cancellable');continue
@@ -178,15 +197,18 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
                         if row.get('object_shape_verified') and row['outcome']==200:
                             candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_response_returned','confirmed_violation':False})
                         invoke(origin,owner,owner,'read','get','owner-after',normal=True)
-                    if 'cancel' in scope['operations'] and ready(origin,owner,'cancel-target','cross-cancel'):
-                        if not normal_cancel.get(actor) or ctx.cprobe.status(origin,owner,'cancel-target') not in {'queued','in_progress'}:
-                            unavailable(origin,owner,'cancel-target','cross-cancel','own_cancellation_or_target_cancellable_unverified')
-                        else:
-                            row=invoke(origin,actor,owner,'cancel-target','cancel','cross-cancel')
-                            after=invoke(origin,owner,owner,'cancel-target','get','owner-after',normal=True)
-                            compare(after,'cross_subject_cancel',cancellation_api_state_observed=after.get('status')=='cancelled')
-                            if row.get('status')=='cancelled' and after.get('status')=='cancelled':
-                                candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_api_cancellation','confirmed_violation':False})
+                    if 'cancel' in scope['operations']:
+                        create(owner,'cancel-target')
+                        if ready(origin,owner,'cancel-target','cross-cancel'):
+                            if not normal_cancel.get(actor) or ctx.cprobe.status(origin,owner,'cancel-target') not in {'queued','in_progress'}:
+                                unavailable(origin,owner,'cancel-target','cross-cancel','own_cancellation_or_target_cancellable_unverified')
+                            else:
+                                row=invoke(origin,actor,owner,'cancel-target','cancel','cross-cancel')
+                                after=invoke(origin,owner,owner,'cancel-target','get','owner-after',normal=True)
+                                compare(after,'cross_subject_cancel',cancellation_api_state_observed=after.get('status')=='cancelled')
+                                if row.get('status')=='cancelled' and after.get('status')=='cancelled':
+                                    candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_api_cancellation','confirmed_violation':False})
+                        cleanup_target(owner)
                     if 'previous' in scope['operations'] and ready(origin,owner,'previous','cross-previous'):
                         if not normal_previous.get(actor):unavailable(origin,owner,'previous','cross-previous','own_previous_reference_unverified')
                         else:
@@ -202,18 +224,17 @@ class KubernetesStoredResponsesExecutor(HttpCheckExecutor):
                                 candidates.append({'origin':origin,'actor':actor,'owner_claim':owner,'kind':'cross_subject_stored_object_changed','confirmed_violation':False})
             except Exception:diagnostics.append('STORED_RESPONSE_PROCEDURE_UNAVAILABLE')
             finally:
+                # Safety net: an owner whose cancel object was not cleaned up in order (an
+                # exception, or a skipped pair) is cleaned up here.
                 if 'cancel' in scope['operations']:
                     for owner in ('A','B'):
-                        row={'origin':origin,'owner_claim':owner,'api_cancel_attempted':False,'api_cancelled_observed':False,'worker_exit_verified':False}
-                        if ctx.cprobe.ready(origin,owner,'cancel-target') and ctx.cprobe.status(origin,owner,'cancel-target') in {'queued','in_progress'}:
-                            result=invoke(origin,owner,owner,'cancel-target','cancel','cleanup',normal=True);row['api_cancel_attempted']=result['attempted']
-                            after=invoke(origin,owner,owner,'cancel-target','get','cleanup-after',normal=True);row['api_cancelled_observed']=after.get('status')=='cancelled'
-                        cleanup.append(row)
+                        if owner not in cleaned:cleanup_target(owner)
         stock=getattr(ctx.cprobe,'stock_admission',None);stock_summary=None
         if stock is not None:
             # The same Pod still qualifies after the operations (TOCTOU bound); a gap only.
             stock_summary={'stock_overlay_admission':dict(self._stock_summary.get('stock_overlay_admission') or {}),'diagnostic_codes':diagnostics}
-            sensor_overlay_target.recheck_admission(stock,ctx.target,ctx.cprobe.base,stock_summary,binding=ctx.cprobe.binding)
+            sensor_overlay_target.recheck_admission(stock,ctx.target,ctx.cprobe.base,stock_summary,binding=ctx.cprobe.binding,
+                **getattr(self,"_overlay_kwargs",{}))
         transport=ctx.cprobe.report();objects=transport['scope']['creation_claims']
         summary={'profile':PROFILE,'trials':trials,'effects':effects,'missing':missing,'conflict_candidates':candidates,'cleanup':cleanup,
             'transport':transport,'diagnostic_codes':sorted(set(diagnostics)),'fixture':{'profile':PROFILE},

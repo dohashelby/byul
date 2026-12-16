@@ -20,6 +20,7 @@ from guard.executors.kubernetes_request_termination import KubernetesRequestTerm
 from guard.models import DataOrigin, ExecStatus, Mode, Side, canonical_json, load_pack, new_id, sha256_hex
 from guard.readiness_support import assess_check_support
 from tests.builders import environment, policy
+from tests.lifecycle_fixtures import external  # noqa: F401 (fixture)
 
 
 EXCLUDED = {"LIF-08", "LIF-11", "REQ-14", "REQ-16", "REQ-21", "SUP-06"}
@@ -285,3 +286,38 @@ def test_req19_reviewed_entry_is_the_normal_kernel_shape_executor(pack):
                 {"engine_sensor": settings, "record_attestation": "x"}):
         with pytest.raises(ValueError, match=f"^{NORMAL_KERNEL_SHAPE_SCOPE_ERROR}$"):
             registry.build_executor("engine_sensor", "kubernetes", cfg, engine="vllm", version="0.31.0")
+
+
+@pytest.mark.parametrize("check_id", ["PLT-01", "PLT-04"])
+def test_plt_worker_probe_manifest_is_an_optional_reviewed_input_file(pack, external, check_id):
+    """PLT-01·PLT-04 may carry the prepared owned worker probe; nothing else may."""
+    from guard.collectors import worker_security
+    from guard.configuration import REVIEWED_OPTIONAL_FILES
+    from guard.core.reviewed_normal_dispatch import eligible, required_input_gap, uses_reviewed_entry
+    from guard.executors.kubernetes_container_config import KubernetesContainerConfigExecutor
+    from guard.executors.kubernetes_credential_exposure import KubernetesCredentialExposureExecutor
+
+    candidates = ["/run/secrets/byul-canary", "/var/run/secrets/kubernetes.io/serviceaccount/token"]
+    worker_security.prepare_assets(external / "worker", Path(__file__).resolve().parents[2],
+                                   credential_paths=candidates, sentinel_paths=["/guard-security-denied"],
+                                   expected_ranks=[0], permission_paths=["/", "/cache"])
+    manifest = str(external / "worker/manifest.json")
+    assert REVIEWED_OPTIONAL_FILES[check_id] == "worker_prepared"
+    cls = KubernetesContainerConfigExecutor if check_id == "PLT-01" else KubernetesCredentialExposureExecutor
+    check = pack.checks[check_id]
+    for settings in ({"target": "target.json"}, {"target": "target.json", "worker_prepared": manifest}):
+        executor = cls(dict(settings))
+        assert uses_reviewed_entry(check_id, settings) and eligible(check, settings, executor)
+        values = {"credential_candidate_paths": candidates} if check_id == "PLT-04" else {}
+        assert required_input_gap(check, None, values, executor, "0" * 64) is None
+    for broken in ({"target": "target.json", "worker_prepared": ""}, {"target": "target.json", "worker_prepared": None},
+                   {"target": "target.json", "manifest": manifest}):
+        assert not eligible(check, broken, cls(dict(broken)))
+    executor = cls({"target": "target.json", "worker_prepared": str(external / "missing.json")})
+    assert required_input_gap(check, None, {}, executor, "0" * 64) == "WORKER_SECURITY_PREPARED_INVALID"
+    if check_id == "PLT-04":
+        executor = cls({"target": "target.json", "worker_prepared": manifest})
+        assert (required_input_gap(check, None, {"credential_candidate_paths": candidates[:1]}, executor, "0" * 64)
+                == "WORKER_SECURITY_CREDENTIAL_PATHS_MISMATCH")
+    # SUP-04 shares the executor but never the optional worker file.
+    assert "SUP-04" not in REVIEWED_OPTIONAL_FILES

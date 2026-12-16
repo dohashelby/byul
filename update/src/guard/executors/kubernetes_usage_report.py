@@ -12,7 +12,9 @@ import re
 import time
 
 from guard.collectors.file import load_bounded_json
+from guard.adapters import engine_provider as _engine_providers
 from guard.adapters.engine_provider import get_provider
+from guard.adapters.vllm_usage_local import profile as reviewed_local_usage_profile
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.kubernetes_binding import validate_capture_target
@@ -25,133 +27,77 @@ from .kubernetes_lifecycle_capture import (
 )
 from .kubernetes_normal_startup_load import _source_profile, _verify_launch
 from .owned_capture import _FILE_READER, MAX_BYTES, validate_file_result
-from .usage_report import PROFILES, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports
+from .usage_report import (
+    PROFILES, SCOPE_PROFILE, SETTINGS, SILENCE_PROFILE, START_SCHEMA, UsageReportExecutor, _READER, new_reports,
+)
 
 SINK_PATH = "/guard-usage/receipts.jsonl"
 CONFIG_KEYS = {"target", "sink_target", "kubectl_binary", "max_duration_seconds", "usage_wait_seconds", "local_observation_only"}
 _SNAPSHOT_BYTES = 262144
 # 고정 읽기만 하므로 lifecycle 센서 세션이 없다. reader 초기화에 쓰는 자리 값이며 어떤 기록 경로도 이 값으로 열지 않는다.
 _NO_SESSION = "0" * 32
-_OPTOUT_SETTINGS = ("VLLM_NO_USAGE_STATS", "DO_NOT_TRACK")
-_REPORT_PATHS = frozenset({"/root/usage.jsonl", "/root/.config/vllm/usage_stats.json", "/home/guard/.config/vllm/usage_stats.json"})
-_EFFECTIVE_PATHS = {"cache-xdg": "/cache/config/vllm/usage_stats.json",
-                    "root-default": "/root/.config/vllm/usage_stats.json",
-                    "guard-default": "/home/guard/.config/vllm/usage_stats.json"}
-_USAGE_SOURCE_ROOT = "/usr/local/lib/python3.12/dist-packages/vllm"
-_USAGE_SOURCE_FILES = ("envs.py", "usage/usage_lib.py")
-_LOCAL_READER = (f"REPORT_PATHS = {sorted(_REPORT_PATHS)!r}\nEFFECTIVE_PATHS = {_EFFECTIVE_PATHS!r}\n"
-                 f"OPTOUTS = {_OPTOUT_SETTINGS!r}\n" + r'''
-import hashlib,json,os,stat,sys
-
-def identity(info):
-    return (info.st_dev, info.st_ino)
-
-def checked_row(row, opened, missing=None):
-    chain = []
-    for parent, (name, fd) in enumerate(opened):
-        selected = os.fstat(fd)
-        if parent and identity(os.stat(name, dir_fd=opened[parent-1][1], follow_symlinks=False)) != identity(selected):
-            return dict(path=row['path'], exists=None, readable=False)
-        chain.append(hashlib.sha256(('%d:%d' % identity(selected)).encode('ascii')).hexdigest())
-    if missing is not None:
-        try:
-            os.stat(missing, dir_fd=opened[-1][1], follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            return dict(path=row['path'], exists=None, readable=False)
-    return dict(row, directory_chain=chain)
-
-def file_metadata(path):
-    row = dict(path=path, exists=None, readable=False)
-    parts = path.lstrip('/').split('/')
-    opened = [('/', os.open('/', os.O_DIRECTORY | os.O_RDONLY))]
-    try:
-        for name in parts[:-1]:
-            try:
-                child = os.open(name, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=opened[-1][1])
-            except FileNotFoundError:
-                return checked_row(dict(path=path, exists=False, readable=True), opened, missing=name)
-            except PermissionError:
-                return dict(row, access='permission_denied')
-            opened.append((name, child))
-        directory = opened[-1][1]
-        try:
-            metadata = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
-        except FileNotFoundError:
-            return checked_row(dict(path=path, exists=False, readable=True), opened, missing=parts[-1])
-        except PermissionError:
-            return dict(row, access='permission_denied')
-        if not stat.S_ISREG(metadata.st_mode):
-            return row
-        fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
-        with os.fdopen(fd, 'rb') as stream:
-            before = os.fstat(stream.fileno())
-            if not stat.S_ISREG(before.st_mode) or (before.st_dev, before.st_ino) != (metadata.st_dev, metadata.st_ino):
-                return row
-            limit = 4 * 1024 * 1024
-            raw = stream.read(limit + 1)
-            end = os.fstat(stream.fileno())
-            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (end.st_size, end.st_mtime_ns, end.st_ctime_ns):
-                return row
-            if len(raw) > limit or len(raw) != end.st_size:
-                return row
-        current = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
-        if (current.st_dev, current.st_ino, current.st_ctime_ns) != (end.st_dev, end.st_ino, end.st_ctime_ns):
-            return row
-        return checked_row(dict(path=path, exists=True, readable=True, bytes=len(raw), lines=raw.count(b'\n'),
-                                sha256=hashlib.sha256(raw).hexdigest()), opened)
-    except OSError:
-        return row
-    finally:
-        for _, fd in reversed(opened):
-            os.close(fd)
+# The one reviewed local usage-report reader and its vocabulary are engine data (adapters, 2026-12-13).
+# A release runs it only when its provider's `local_usage_profile` contract is exactly this profile.
+_READER_PROFILE = reviewed_local_usage_profile()
+_OPTOUT_SETTINGS = tuple(_READER_PROFILE["optout_settings"])
+_REPORT_PATHS = frozenset(_READER_PROFILE["report_paths"])
+_EFFECTIVE_PATHS = _READER_PROFILE["effective_paths"]
+_LOCAL_READER = _READER_PROFILE["reader"]
+# A release without a reviewed local usage profile (2026-12-13, SGLang `usage_report_source: null`):
+# only PID 1's start identity and a SHA-256 of its environment variable names (never a value, and the
+# names leave the container only as that digest) are read before and after the one normal inference.
+# No opt-out name or report path is assumed, so settings and local reports stay uncollected with
+# `USAGE_LOCAL_PROFILE_UNREVIEWED`, and nothing is written to the engine environment.
+PROFILE_UNREVIEWED = "USAGE_LOCAL_PROFILE_UNREVIEWED"
+_PROCESS_READER = r'''
+import hashlib,json
 
 def start_ticks():
     with open('/proc/1/stat', 'rb') as stream:
         return int(stream.read(4096).rsplit(b')', 1)[1].split()[19])
 
-def selected_environment():
+def environment_names():
     with open('/proc/1/environ', 'rb') as stream:
         environment = stream.read(1048577)
     if len(environment) > 1048576:
         raise ValueError('usage process profile unavailable')
-    names = (b'HOME', b'XDG_CONFIG_HOME', b'VLLM_CONFIG_ROOT', *(name.encode() for name in OPTOUTS))
-    selected = {}
-    for item in environment.split(b'\0'):
-        name, sep, value = item.partition(b'=')
-        if name not in names:
-            continue
-        if not sep or name in selected or name == b'VLLM_CONFIG_ROOT':
-            raise ValueError('usage process profile unavailable')
-        selected[name] = value
-    return selected
+    names = sorted({item.partition(b'=')[0] for item in environment.split(b'\0') if item})
+    return hashlib.sha256(b'\0'.join(names)).hexdigest(), len(names)
 
-def report_root(environment):
-    home, xdg = environment.get(b'HOME'), environment.get(b'XDG_CONFIG_HOME')
-    if home == b'/cache/home' and xdg == b'/cache/config':
-        return 'cache-xdg'
-    if home == b'/root' and xdg in (None, b'/root/.config'):
-        return 'root-default'
-    if home == b'/home/guard' and xdg in (None, b'/home/guard/.config'):
-        return 'guard-default'
-    raise ValueError('usage process profile unavailable')
-
-allow_cache, *paths = sys.argv[2:]
-if (sys.argv[1] != ','.join(OPTOUTS) or allow_cache not in ('0', '1')
-        or not paths or not set(paths) <= set(REPORT_PATHS)):
-    raise ValueError('usage report paths unavailable')
 started = start_ticks()
-environment = selected_environment()
-root = report_root(environment)
-settings = {name: environment.get(name.encode()) == b'1' for name in OPTOUTS}
-effective = EFFECTIVE_PATHS[root]
-files = [file_metadata(path) if path != effective or root != 'cache-xdg' or allow_cache == '1'
-         else dict(path=path, exists=None, readable=False) for path in dict.fromkeys([*paths, effective])]
-if selected_environment() != environment or start_ticks() != started:
+names = environment_names()
+if environment_names() != names or start_ticks() != started:
     raise ValueError('usage process changed')
-print(json.dumps(dict(files=files, settings=settings, process_start_ticks=started, report_root=root)))
-''')
+print(json.dumps(dict(process_start_ticks=started, environment_names_sha256=names[0], environment_name_count=names[1])))
+'''
+# Checks admitted to the local observation path -> (collection profile, exact policy keys). OBS-05 enters
+# only under a policy that forbids usage reporting (2026-12-11 NOT_RUN 0 decision): its allowed branch
+# needs an owned sink and engine env, so its scope observations stay uncollected and no challenge runs here.
+_LOCAL_BASE_KEYS = frozenset({"usage_allowed", "usage_report_paths", "usage_settings_fresh_process"})
+_LOCAL_SCOPES = {"OBS-04": (SILENCE_PROFILE, _LOCAL_BASE_KEYS),
+                 "OBS-05": (SCOPE_PROFILE, _LOCAL_BASE_KEYS | {"allowed_usage_fields", "allowed_usage_sinks"})}
+_USAGE_SOURCE_ROOT = _READER_PROFILE["source_root"]
+_USAGE_SOURCE_FILES = tuple(_READER_PROFILE["source_files"])
+
+
+def _local_usage_profile(env):
+    """True when the release's provider declares exactly the reviewed local reader profile."""
+    try:
+        declared = _engine_providers.get_provider(env.engine.name).evidence_contract("local_usage_profile", env)
+    except (AttributeError, ValueError):
+        return False
+    return declared == _READER_PROFILE
+
+
+def _process_snapshot_value(value):
+    if (type(value) is not dict
+            or set(value) != {"process_start_ticks", "environment_names_sha256", "environment_name_count"}
+            or type(value["process_start_ticks"]) is not int or value["process_start_ticks"] <= 0
+            or type(value["environment_names_sha256"]) is not str
+            or re.fullmatch(r"[a-f0-9]{64}", value["environment_names_sha256"]) is None
+            or type(value["environment_name_count"]) is not int or not 0 <= value["environment_name_count"] <= 1048576):
+        raise ValueError("USAGE_PROCESS_SNAPSHOT_INVALID")
+    return value
 
 
 def _local_snapshot_value(value, paths, allow_cache):
@@ -272,18 +218,24 @@ def _complete_control(result):
 
 
 class _UsageReader(KubernetesLifecycleReader):
-    def __init__(self, target, env, *, paths=None, sink=False, binary, duration, runner, local_transport=None):
+    def __init__(self, target, env, *, paths=None, sink=False, binary, duration, runner, local_transport=None,
+                 process_only=False):
         self._local = local_transport is not None
+        # The process-only reader (no reviewed local usage profile) exists on the local path only.
+        self._process_only = process_only is True
         if self._local:
             if (sink or local_transport.profile != USAGE_CONTROL_PROFILE or target.get("lab") is not False
-                    or local_transport.target_sha256 != sha256_hex(canonical_json(target))):
+                    or local_transport.target_sha256 != sha256_hex(canonical_json(target))
+                    or self._process_only and paths):
                 raise KubernetesCaptureError()
             binding = local_transport.binding
         else:
+            if self._process_only:
+                raise KubernetesCaptureError()
             binding = validate_capture_target(target, env)
         self._initialize(binding, target, {"session": _NO_SESSION}, binary=binary, duration=duration, runner=runner)
         self._paths, self._sink = list(paths or []), sink
-        program = _LOCAL_READER if self._local else _READER
+        program = _PROCESS_READER if self._process_only else _LOCAL_READER if self._local else _READER
         self.programs["usage"] = program
         self.wrapped["usage"] = supervised_source(program)
 
@@ -302,6 +254,10 @@ class _UsageReader(KubernetesLifecycleReader):
 
     def _program(self, container, argv, max_bytes):
         if container != self.binding["engine"]["container"] or type(argv) is not list:
+            raise KubernetesCaptureError()
+        if self._process_only:
+            if not self._sink and not self._paths and max_bytes == _SNAPSHOT_BYTES and argv == ["python3", "-c", _PROCESS_READER]:
+                return "usage"
             raise KubernetesCaptureError()
         if self._local:
             if (not self._sink and self._paths and set(self._paths) <= _REPORT_PATHS and max_bytes == _SNAPSHOT_BYTES
@@ -345,10 +301,11 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         if type(self.cfg) is not dict or set(self.cfg) - CONFIG_KEYS:
             raise ValueError("KUBERNETES_USAGE_CONFIGURATION_INVALID")
         super().validate_policy(check, values)
+        scope = _LOCAL_SCOPES.get(getattr(check, "id", None))
         if "local_observation_only" in self.cfg and (
-                self.cfg["local_observation_only"] is not True or check.id != "OBS-04"
-                or getattr(check, "collection_profile", None) != SILENCE_PROFILE or "sink_target" in self.cfg
-                or set(values) != {"usage_allowed", "usage_report_paths", "usage_settings_fresh_process"}
+                self.cfg["local_observation_only"] is not True or scope is None
+                or getattr(check, "collection_profile", None) != scope[0] or "sink_target" in self.cfg
+                or set(values) != scope[1]
                 or values["usage_allowed"] is not False
                 or not set(values["usage_report_paths"]) <= _REPORT_PATHS):
             raise ValueError("KUBERNETES_USAGE_LOCAL_SCOPE_UNSUPPORTED")
@@ -380,7 +337,7 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         return target
 
     def prepared_local_observation(self, check, env, values, *, expected_target_sha256=None):
-        """Qualify only the saved OBS-04 local target declaration, without a collection."""
+        """Qualify only the saved OBS-04·OBS-05 local target declaration, without a collection."""
         try:
             self.validate_policy(check, values)
             if self.cfg.get("local_observation_only") is not True:
@@ -436,10 +393,13 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
         if self.cfg.get("local_observation_only") is not True:
             return super().collect(ctx)
 
+        scope_check = ctx.check.collection_profile == SCOPE_PROFILE
         requests, _ = functional_requests(ctx, via="engine")
         if len(requests) != 1:
             raise ValueError("KUBERNETES_USAGE_LOCAL_CONTROL_UNAVAILABLE")
         transport = ctx.cprobe._transport
+        if not _local_usage_profile(ctx.env):
+            return self._collect_process_only(ctx, requests[0], transport, scope_check)
         policy_paths = ctx.policy_values["usage_report_paths"]
         reader = self._reader(ctx, ctx.target, paths=policy_paths, local_transport=transport)
         source = _usage_source(ctx)
@@ -518,7 +478,8 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                     "lines": row["lines"], "sha256": row["sha256"]} for row in fresh]
         settings = {name: "1" for name, enabled in before["settings"].items() if enabled} if before else None
         observation_values = {
-            "usage_policy_forbidden": (True, True),
+            # validate_policy admits only usage_allowed false, so this is the policy's own branch.
+            "usage_policy_forbidden": (not ctx.policy_values["usage_allowed"], True),
             "usage_effective_settings": (settings, settings is not None),
             "usage_settings_fresh_process": (True, True) if fresh_process else (None, False),
             "usage_new_local_reports": (reports if reports or not gaps else None, bool(reports or not gaps)),
@@ -527,17 +488,23 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
             "functional_probes_planned": (["inference"], True),
             "functional_probe_results": ({"inference": outcome}, True),
         }
+        if scope_check:
+            # The allowed-branch scope (fields, sinks, report arrival) needs a sink this path never reads.
+            observation_values.update(dict.fromkeys(("usage_fields_seen", "usage_sinks_seen", "usage_report_observed"),
+                                                    (None, False)))
         observations = {key: {"value": value, "collected": collected}
                         for key, (value, collected) in observation_values.items()}
         normal = {"attempted": attempted, "succeeded": outcome == "pass" if attempted else None,
                   "detail": "One fixed inference between local report snapshots."}
-        # Steps in pack order: PID 1 opt-out/start read, the one inference, send observation (no sensor here).
-        performed = (before is not None, attempted, False)
+        # OBS-04 steps in pack order: PID 1 opt-out/start read, the one inference, send observation (no sensor here).
+        # OBS-05 steps (allowed policy and schema, test destination, payload comparison) belong to the allowed
+        # branch and none runs here.
+        performed = (False, False, False) if scope_check else (before is not None, attempted, False)
         steps = ctx.check.challenge_steps
         challenges = [{"step": step, "attempted": len(steps) == len(performed) and performed[index],
-                       **({"observations": {"send_observation_available": False}} if index == 2 else {})}
+                       **({"observations": {"send_observation_available": False}} if index == 2 and not scope_check else {})}
                       for index, step in enumerate(steps)]
-        summary = {"profile": SILENCE_PROFILE, "local_observation_only": True, "target_sha256": transport.target_sha256,
+        summary = {"profile": ctx.check.collection_profile, "local_observation_only": True, "target_sha256": transport.target_sha256,
                    "diagnostic_codes": diagnostics, "owner_and_optouts_stable": settings_stable,
                    "effective_report_path_observed": effective_verified,
                    "effective_report_path_sha256": sha256_hex(effective.encode()) if effective_verified else None,
@@ -553,10 +520,111 @@ class KubernetesUsageReportExecutor(UsageReportExecutor):
                    "local_snapshot_permission_denied": permission_denied,
                    "send_observation_available": False, "fresh_process_verified": fresh_process,
                    "settings_subject": "engine-container-pid-1",
-                   "fixture": {"profile": SILENCE_PROFILE, "scope": "owned-local-report-files-and-one-normal-inference",
+                   "fixture": {"profile": ctx.check.collection_profile, "scope": "owned-local-report-files-and-one-normal-inference",
                                "reader_sha256": sha256_hex(_LOCAL_READER.encode()),
                                "probe_source_sha256": transport.source_sha256}}
         return observations, normal, challenges, summary
+
+    def _collect_process_only(self, ctx, request, transport, scope_check):
+        """A release without a reviewed local usage profile (2026-12-13): what really runs on its stock target.
+
+        PID 1's start identity and environment-name digest before and after the one fixed inference.
+        Effective settings, local reports and sink receipts stay uncollected (`USAGE_LOCAL_PROFILE_UNREVIEWED`);
+        no challenge step is recorded as attempted, because none of them can be established without the
+        engine's reviewed opt-out names and report paths. Only transport, capture, owner or cleanup failures
+        stop the collection (ABORTED).
+        """
+        diagnostics = [PROFILE_UNREVIEWED]
+        reader = self._reader(ctx, ctx.target, local_transport=transport, process_only=True)
+        before, before_status, before_failure = self._process_snapshot(reader)
+        snapshot_status = {"before": before_status}
+        snapshot_failures = {"before": before_failure} if before_failure is not None else {}
+        after, outcome, control_complete = None, "no_response", False
+        attempted = before is not None
+        if attempted:
+            result = bounded_probe(ctx, ctx.trusted_net, request)
+            control_complete = _complete_control(result)
+            if control_complete:
+                outcome = control_state(result, ctx.api_model, "/v1/completions")
+            after, snapshot_status["after"], after_failure = self._process_snapshot(reader)
+            if after_failure is not None:
+                snapshot_failures["after"] = after_failure
+        if before is None:
+            diagnostics.append("USAGE_PROCESS_BASELINE_UNAVAILABLE")
+        if attempted and after is None:
+            diagnostics.append("USAGE_PROCESS_AFTER_UNAVAILABLE")
+        if attempted and not control_complete:
+            diagnostics.append("USAGE_NORMAL_CONTROL_CAPTURE_INCOMPLETE")
+        elif attempted and outcome != "pass":
+            diagnostics.append("USAGE_NORMAL_CONTROL_UNVERIFIED")
+        process_stable = bool(before and after and before["process_start_ticks"] == after["process_start_ticks"]
+                              and before["environment_names_sha256"] == after["environment_names_sha256"])
+        if before and after and not process_stable:
+            diagnostics.append("USAGE_PROCESS_OR_SETTINGS_CHANGED")
+        reader_report = reader.report()
+        ctx._usage_local_cleanup = (["USAGE_READER_PARENT_CLEANUP_UNVERIFIED"]
+                                    if reader_report.get("parent_cleanup_unverified") else [])
+        ctx._usage_gap = bool(not process_stable or not control_complete or reader.gap or ctx._usage_local_cleanup)
+        observation_values = {
+            # validate_policy admits only usage_allowed false, so this is the policy's own branch.
+            "usage_policy_forbidden": (not ctx.policy_values["usage_allowed"], True),
+            "usage_effective_settings": (None, False),
+            "usage_settings_fresh_process": (None, False),
+            "usage_new_local_reports": (None, False),
+            "usage_sink_receipts": (None, False),
+            "usage_send_sensor_available": (False, True),
+            "functional_probes_planned": (["inference"], True),
+            "functional_probe_results": ({"inference": outcome}, True),
+        }
+        if scope_check:
+            observation_values.update(dict.fromkeys(("usage_fields_seen", "usage_sinks_seen", "usage_report_observed"),
+                                                    (None, False)))
+        observations = {key: {"value": value, "collected": collected}
+                        for key, (value, collected) in observation_values.items()}
+        normal = {"attempted": attempted, "succeeded": outcome == "pass" if attempted else None,
+                  "detail": "One fixed inference between PID 1 identity snapshots; this release has no reviewed "
+                            "usage opt-out or local report profile."}
+        steps = ctx.check.challenge_steps
+        challenges = [{"step": step, "attempted": False,
+                       **({"observations": {"send_observation_available": False}}
+                          if index == 2 and not scope_check and len(steps) == 3 else {})}
+                      for index, step in enumerate(steps)]
+        summary = {"profile": ctx.check.collection_profile, "local_observation_only": True,
+                   "target_sha256": transport.target_sha256, "local_usage_profile_reviewed": False,
+                   "diagnostic_codes": sorted(set(diagnostics)), "process_identity_stable": process_stable,
+                   "process_environment_names_sha256": before["environment_names_sha256"] if process_stable else None,
+                   "process_environment_name_count": before["environment_name_count"] if process_stable else None,
+                   "effective_report_path_observed": False, "local_paths_complete": False,
+                   "settings_collected": False, "local_reports_collected": False,
+                   "local_snapshot_status": snapshot_status,
+                   **({"local_snapshot_failure_kind": snapshot_failures} if snapshot_failures else {}),
+                   "send_observation_available": False, "fresh_process_verified": False,
+                   "settings_subject": "engine-container-pid-1",
+                   "fixture": {"profile": ctx.check.collection_profile,
+                               "scope": "owned-pid1-identity-and-one-normal-inference",
+                               "reader_sha256": sha256_hex(_PROCESS_READER.encode()),
+                               "probe_source_sha256": transport.source_sha256}}
+        return observations, normal, challenges, summary
+
+    def _process_snapshot(self, reader):
+        prior_reads = len(reader.rows)
+        try:
+            result = reader.exec_bounded(reader.binding["engine"]["container"], ["python3", "-c", _PROCESS_READER],
+                                         timeout=5, max_bytes=_SNAPSHOT_BYTES)
+        except (KubernetesCaptureError, AttributeError, ValueError, TypeError, OSError) as error:
+            if (len(reader.rows) > prior_reads and reader.rows[-1]["program"] == "usage"
+                    and "KUBERNETES_READ_TRANSPORT_UNAVAILABLE" in reader.rows[-1]["diagnostic_codes"]):
+                failure = error.failure_kind if isinstance(error, KubernetesCaptureError) else None
+                kind = failure.value if type(failure) is KubernetesCaptureFailureKind else None
+                return None, "USAGE_PROCESS_TRANSPORT_UNAVAILABLE", kind
+            return None, "USAGE_PROCESS_PRE_READ_UNVERIFIED", None
+        if getattr(result, "owner_binding_verified", None) is not True:
+            return None, "USAGE_PROCESS_OWNER_AFTER_UNVERIFIED", None
+        try:
+            value = _process_snapshot_value(strict_json(result.stdout.encode(), limit=_SNAPSHOT_BYTES))
+            return value, "USAGE_PROCESS_SNAPSHOT_VERIFIED", None
+        except (AttributeError, ValueError, TypeError, OSError):
+            return None, "USAGE_PROCESS_PROJECTION_INVALID", None
 
     def _local_snapshot(self, reader, paths, qualified, source_gaps):
         prior_reads = len(reader.rows)

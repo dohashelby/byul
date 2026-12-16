@@ -200,7 +200,8 @@ def test_campaign_selects_the_engine_path_and_asks_only_for_its_own_session(tmp_
     config = campaign.build(PACK, envs, checks, targets)
     assert config["check_config"]["LIF-12"] == {RETRY_NONOCCURRENCE_OPTION: True, "shared_lifecycle_session": True,
                                                 nonoccurrence.SUBJECTS_KEY: str(campaign.RETRY_SUBJECT_DECLARATION),
-                                                "node_image_verification": "local-containerd-v1"}
+                                                "node_image_verification": "local-containerd-v1",
+                                                "max_duration_seconds": 300}
     row = campaign.operator_declarations(PACK, config)["LIF-12"]
     assert row["required"] == [] and row["missing"] == {}
     assert row["executor_files"] == ["prepared"]

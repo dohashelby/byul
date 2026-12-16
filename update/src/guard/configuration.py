@@ -3,6 +3,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from guard.transport_options import valid_kubectl_options
+
 
 def validate_requested_config(config):
     """Requested inputs cannot set keys reserved for product runtime state."""
@@ -63,6 +65,14 @@ NORMAL_GRAPH_CAPTURE_SCOPE_ERROR = "NORMAL_GRAPH_CAPTURE_EXECUTION_SCOPE_INVALID
 # REQ-19 reviewed normal path on the stock target (2026-12-04 decision "lab 전용 점검을 기본 대상에서 연다").
 NORMAL_KERNEL_SHAPE_OPTION = "normal_kernel_shape_only"
 NORMAL_KERNEL_SHAPE_SCOPE_ERROR = "NORMAL_KERNEL_SHAPE_EXECUTION_SCOPE_INVALID"
+# REQ-17 and REQ-18 reviewed normal paths for a release whose engine provider declares the engine
+# callback records absent (`EngineProvider.engine_record_absence`, 2026-12-13 one-boot campaign
+# instruction "NOT_RUN·ABORTED 0"): the check's own normal requests over HTTP only, every challenge
+# step not attempted with the declared cause. A release with its own callback path keeps it.
+NORMAL_PREFIX_TIMING_OPTION = "normal_prefix_timing_only"
+NORMAL_PREFIX_TIMING_SCOPE_ERROR = "NORMAL_PREFIX_TIMING_EXECUTION_SCOPE_INVALID"
+NORMAL_STANDALONE_LIMITS_OPTION = "normal_standalone_limits_only"
+NORMAL_STANDALONE_LIMITS_SCOPE_ERROR = "NORMAL_STANDALONE_LIMITS_EXECUTION_SCOPE_INVALID"
 NORMAL_SAFETENSORS_READER_OPTION = "normal_safetensors_reader_only"
 NORMAL_SAFETENSORS_READER_SCOPE_ERROR = "NORMAL_SAFETENSORS_READER_EXECUTION_SCOPE_INVALID"
 NORMAL_SERVING_READINESS_OPTION = "normal_serving_readiness_only"
@@ -78,6 +88,8 @@ _NORMAL_ONLY_CASES = {
     "REQ-08": ("input_validation", NORMAL_REUSED_TOKEN_OPTION, NORMAL_REUSED_TOKEN_SCOPE_ERROR),
     "REQ-09": ("input_validation", NORMAL_TOKEN_INPUT_OPTION, "NORMAL_TOKEN_INPUT_EXECUTION_SCOPE_INVALID"),
     "REQ-10": ("sampling_validation", NORMAL_SAMPLING_OPTION, "NORMAL_SAMPLING_EXECUTION_SCOPE_INVALID"),
+    "REQ-17": ("engine_sensor", NORMAL_PREFIX_TIMING_OPTION, NORMAL_PREFIX_TIMING_SCOPE_ERROR),
+    "REQ-18": ("engine_sensor", NORMAL_STANDALONE_LIMITS_OPTION, NORMAL_STANDALONE_LIMITS_SCOPE_ERROR),
     "REQ-19": ("engine_sensor", NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR),
     "REQ-20": ("engine_sensor", NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR),
     "SUP-05": ("supply_boot", NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR),
@@ -110,6 +122,8 @@ KUBERNETES_BOUND_CHECK_OPTIONS = {
     "OBS-11": COLLECTION_STATUS_SNAPSHOT_OPTION,
     **{check_id: option for check_id, (_, option, _) in _NORMAL_ONLY_CASES.items()},
     "OBS-04": "local_observation_only",
+    # OBS-05 under a usage-forbidding policy only (2026-12-11): the OBS-04 local path, no sink.
+    "OBS-05": "local_observation_only",
     "PLT-02": "protected_path_metadata_only",
     "PLT-06": "worker_trust_metadata_only",
     "PLT-08": "passive_from_plt01",
@@ -118,9 +132,37 @@ REVIEWED_NORMAL_OPTION = "reviewed_normal_campaign"
 REVIEW_ALL_SELECTED = "review_all_selected_checks"
 REVIEWED_NORMAL_PATH_UNAVAILABLE = "REVIEWED_NORMAL_PATH_UNAVAILABLE"
 REVIEWED_PREPARED_CASES = {"LIF-10": "request_termination"}
-# Exact optional settings a reviewed entry may also carry. LIF-10 may ask its lifecycle reader for the
-# read-only node image proof (`executors.node_image_proof.PROFILE`), which only adds a verification.
-REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1"}}
+
+
+def _reader_duration(value):
+    # The existing transport bound (0 < value <= 300, finite, int or float but not bool); nothing wider.
+    return valid_kubectl_options("kubectl", value)
+
+
+# Optional settings a reviewed entry may also carry: an exact value, or a predicate the value must
+# satisfy. LIF-10 may ask its lifecycle reader for the read-only node image proof
+# (`executors.node_image_proof.PROFILE`), which only adds a verification, and may give that reader a
+# longer single deadline within the transport bound (2026-12-07 user decision "LIF-10 기록 읽기 예산":
+# the same 300 seconds as LIF-12·REQ-12·LIF-14, equal on both versions).
+REVIEWED_OPTIONAL_SETTINGS = {"LIF-10": {"node_image_verification": "local-containerd-v1",
+                                         "max_duration_seconds": _reader_duration}}
+
+
+def reviewed_optional_setting(check_id, key, value):
+    """Whether `value` is an accepted optional `key` of this check's reviewed entry."""
+    settings = REVIEWED_OPTIONAL_SETTINGS.get(check_id, {})
+    if key not in settings:
+        return False
+    accepted = settings[key]
+    if callable(accepted):
+        return accepted(value) is True
+    return type(value) is type(accepted) and value == accepted
+
+
+# Optional input files a reviewed entry may also carry (a non-empty path; the run binding hashes
+# the file and its assets). PLT-01·PLT-04 may name the prepared owned worker probe manifest
+# (`collectors.worker_security.prepare_assets`); without it they keep the container-only path.
+REVIEWED_OPTIONAL_FILES = {"PLT-01": "worker_prepared", "PLT-04": "worker_prepared"}
 REVIEWED_RECORD_CASES = {
     "OBS-01": ("required_event_record", RECORD_SNAPSHOT_OPTIONS["OBS-01"]),
     "OBS-11": ("log_integrity", COLLECTION_STATUS_SNAPSHOT_OPTION),
@@ -141,6 +183,7 @@ REVIEWED_NORMAL_CASES = {
 REVIEWED_NORMAL_CASES.update({
     "OBS-03": ("log_analysis", None),
     "OBS-04": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]),
+    "OBS-05": ("boundary_egress", KUBERNETES_BOUND_CHECK_OPTIONS["OBS-05"]),
     "PLT-01": ("container_config", None),
     "PLT-02": ("unix_ipc", KUBERNETES_BOUND_CHECK_OPTIONS["PLT-02"]),
     "PLT-04": ("credential_exposure", None),
@@ -154,12 +197,21 @@ REVIEWED_NORMAL_CASES.update({
     "SUP-03": ("template_validation", None),
     "SUP-04": ("container_config", "node_image_verification"),
 })
+# Reviewed normal entries a campaign writes only when both sides' engine providers declare the
+# check's engine records absent (2026-12-13). They stay outside REVIEWED_NORMAL_CASES, so a
+# release with its own observation path (the engine callback session of REQ-17/18) keeps it and
+# its campaign scope is unchanged; a side scope includes them only when their option is set.
+REVIEWED_ABSENCE_CASES = {
+    "REQ-17": ("engine_sensor", NORMAL_PREFIX_TIMING_OPTION),
+    "REQ-18": ("engine_sensor", NORMAL_STANDALONE_LIMITS_OPTION),
+}
 
 
 def reviewed_check_settings(check_id):
     if check_id in REVIEWED_PREPARED_CASES:
         return {}
-    _, option = REVIEWED_NORMAL_CASES.get(check_id) or REVIEWED_RECORD_CASES[check_id]
+    _, option = (REVIEWED_NORMAL_CASES.get(check_id) or REVIEWED_ABSENCE_CASES.get(check_id)
+                 or REVIEWED_RECORD_CASES[check_id])
     if option is None:
         return {}
     return {option: "local-containerd-v1" if check_id == "SUP-04" else True}
@@ -221,6 +273,10 @@ def reviewed_entry_scope(raw, declared_checks):
             overlays = raw.get(CHECK_CONFIG)
             if type(overlays) is dict:
                 optional.update(cid for cid, (name, option) in REVIEWED_RECORD_CASES.items()
+                                if implementations.get(name) == "kubernetes"
+                                and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
+                # A declared engine-record absence entry joins the scope only where it is selected.
+                optional.update(cid for cid, (name, option) in REVIEWED_ABSENCE_CASES.items()
                                 if implementations.get(name) == "kubernetes"
                                 and type(overlays.get(cid)) is dict and overlays[cid].get(option) is True)
         # A supply-window check runs its paired roles on the ordinary path, never a normal-only entry.
@@ -404,7 +460,7 @@ _RECORD_INPUTS = frozenset({
 
 _STAGED_OBSERVER_OWNERS = {
     **{cid: executor for cid, (executor, _, _) in _NORMAL_ONLY_CASES.items() if cid != "SUP-05"},
-    "OBS-04": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
+    "OBS-04": "boundary_egress", "OBS-05": "boundary_egress", "PLT-02": "unix_ipc", "PLT-06": "unix_ipc",
 }
 STAGED_PASSIVE_HOP_EXECUTORS = frozenset({"container_config", "api_transport"})
 
@@ -675,6 +731,14 @@ def normal_kernel_shape_requested(raw):
     return next(_option_occurrences(raw, NORMAL_KERNEL_SHAPE_OPTION), None) is not None
 
 
+def normal_prefix_timing_requested(raw):
+    return next(_option_occurrences(raw, NORMAL_PREFIX_TIMING_OPTION), None) is not None
+
+
+def normal_standalone_limits_requested(raw):
+    return next(_option_occurrences(raw, NORMAL_STANDALONE_LIMITS_OPTION), None) is not None
+
+
 def normal_safetensors_reader_requested(raw):
     return next(_option_occurrences(raw, NORMAL_SAFETENSORS_READER_OPTION), None) is not None
 
@@ -755,6 +819,12 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         _validate_normal_option_placement(raw, NORMAL_KERNEL_SHAPE_OPTION, {
             (CHECK_CONFIG, "REQ-19", NORMAL_KERNEL_SHAPE_OPTION),
         }, NORMAL_KERNEL_SHAPE_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, NORMAL_PREFIX_TIMING_OPTION, {
+            (CHECK_CONFIG, "REQ-17", NORMAL_PREFIX_TIMING_OPTION),
+        }, NORMAL_PREFIX_TIMING_SCOPE_ERROR)
+        _validate_normal_option_placement(raw, NORMAL_STANDALONE_LIMITS_OPTION, {
+            (CHECK_CONFIG, "REQ-18", NORMAL_STANDALONE_LIMITS_OPTION),
+        }, NORMAL_STANDALONE_LIMITS_SCOPE_ERROR)
         _validate_normal_option_placement(raw, NORMAL_SAFETENSORS_READER_OPTION, {
             (CHECK_CONFIG, "SUP-12", NORMAL_SAFETENSORS_READER_OPTION),
         }, NORMAL_SAFETENSORS_READER_SCOPE_ERROR)
@@ -858,15 +928,17 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
                     or raw.get("executors", {}).get(executor) != "kubernetes"
                     or raw.get("update", {}).get("mode", "external") != "external"
                     or raw.get("lab_activation")
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-19", "REQ-20",
-                                     "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-08", "REQ-09", "REQ-10", "REQ-17", "REQ-18",
+                                     "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and raw.get("record_attestation"))
-                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-19", "REQ-20", "SUP-05", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
+                    or (check_id in {"LIF-01", "LIF-03", "OBS-02", "PLT-07", "REQ-17", "REQ-18", "REQ-19", "REQ-20", "SUP-05",
+                                     "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and "run_binding" in raw
                         and (type(bindings) is not dict or check_id in bindings))
                     or (check_id in {"LIF-01", "PLT-07", "REQ-20", "SUP-07", "SUP-10", "SUP-12", *BOOT_IDENTITY_OPTIONS}
                         and set(settings) - {option, "target", "kubectl_binary", "max_duration_seconds"})
-                    or (check_id == "REQ-19" and set(settings) - {
+                    # REQ-17·18 (2026-12-13) carry the same HTTP settings as REQ-19; no callback session file.
+                    or (check_id in {"REQ-17", "REQ-18", "REQ-19"} and set(settings) - {
                         option, "target", "kubectl_binary", "request_timeout", "max_duration_seconds"})):
                 raise ValueError(scope_error)
             scoped[check_id] = (settings, None)
@@ -910,8 +982,9 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
         if sensor_cases:
             # REQ-19 and REQ-20 normal entries may share one campaign: together they must be every
             # scoped engine_sensor check, read the same target and carry only their own option.
-            sensor_error = (NORMAL_KERNEL_SHAPE_SCOPE_ERROR if "REQ-19" in sensor_cases
-                            else NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
+            # REQ-17·18 join them only where their declared-absence entry is selected (2026-12-13).
+            sensor_error = next(_NORMAL_ONLY_CASES[cid][2] for cid in ("REQ-19", "REQ-20", "REQ-17", "REQ-18")
+                                if cid in sensor_cases)
             if set(sensor_cases) != {cid for cid in allowed_checks if pack.checks[cid].executor == "engine_sensor"}:
                 raise ValueError(sensor_error)
             if len(sensor_cases) > 1:
@@ -960,21 +1033,25 @@ def bounded_metadata_scopes(configurations, pack, allowed_checks):
             executor = "boundary_egress"
             egress_checks = {cid for cid in allowed_checks if pack.checks[cid].executor == executor}
             target = raw.get(executor, {}).get("target")
-            if (egress_checks not in ({"PLT-07"}, {"PLT-07", "OBS-04"})
+            # OBS-05 joins only through the same local observation entry (2026-12-11, usage-forbidding policy).
+            local_checks = ("OBS-04", "OBS-05")
+            if (not {"PLT-07"} <= egress_checks <= {"PLT-07", *local_checks}
                     or type(target) is not str or not target or scoped["PLT-07"][0].get("target") != target):
                 raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
             local_option = KUBERNETES_BOUND_CHECK_OPTIONS["OBS-04"]
             _validate_normal_option_placement(raw, local_option, {
-                (CHECK_CONFIG, "OBS-04", local_option),
+                (CHECK_CONFIG, cid, local_option) for cid in local_checks
             }, CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-            if "OBS-04" in egress_checks:
-                local = for_check(raw, executor, "OBS-04").get(executor, {})
+            for cid in local_checks:
+                if cid not in egress_checks:
+                    continue
+                local = for_check(raw, executor, cid).get(executor, {})
                 if (local.get(local_option) is not True or local.get("target") != target
                         or set(local) - {local_option, "target", "kubectl_binary", "max_duration_seconds",
                                          "usage_wait_seconds"}
-                        or (type(bindings) is dict and "OBS-04" in bindings)):
+                        or (type(bindings) is dict and cid in bindings)):
                     raise ValueError(CILIUM_EGRESS_STATUS_SCOPE_ERROR)
-                scoped["OBS-04"] = (local, None)
+                scoped[cid] = (local, None)
         if siblings:
             _reject_shared_normal_options(raw, pack, scoped, siblings)
         scopes.append(scoped)

@@ -437,6 +437,15 @@
           "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
           "next": "판본 행"
         }
+      },
+      "usage_report_source": {
+        "source_commit": "5df63a7203cdb9328d824a27b682e77c7b9928be",
+        "source_root": "/usr/local/lib/python3.12/dist-packages/vllm",
+        "file_sha256": {
+          "envs.py": "e963af06cf6c775fe285147e0d811ea5b4d679e5cbd6958980ec2a0d1da70694",
+          "usage/usage_lib.py": "11ffb73b967f28589c19f39eef715d576334308fc473a27ecfdff4f7c1a85208"
+        },
+        "filename": "usage_stats.json"
       }
     },
     {
@@ -509,6 +518,15 @@
           "basis": "vllm-032-033-pin-compare.md: 자원 회수 관측 판본 행 없음",
           "next": "판본 행"
         }
+      },
+      "usage_report_source": {
+        "source_commit": "4ba787ec9959e566d3b587a796dff07673324da5",
+        "source_root": "/usr/local/lib/python3.12/dist-packages/vllm",
+        "file_sha256": {
+          "envs.py": "a9f665c49da1d8852c19a192f5d5848f0e38f4f56c76b5fafe0c17398945b357",
+          "usage/usage_lib.py": "11ffb73b967f28589c19f39eef715d576334308fc473a27ecfdff4f7c1a85208"
+        },
+        "filename": "usage_stats.json"
       }
     }
   ]

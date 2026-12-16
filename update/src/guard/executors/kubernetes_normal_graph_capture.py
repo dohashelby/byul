@@ -1,4 +1,14 @@
-"""REQ-20's normal CUDA graph capture baseline from an owned boot prefix."""
+"""REQ-20's normal CUDA graph capture baseline from an owned boot prefix.
+
+A release whose engine provider has no reviewed graph-capture or startup source contract and
+declares REQ-20's engine records absent (2026-12-13 one-boot campaign instruction, NOT_RUN and
+ABORTED 0) runs only the engine-neutral part of this entry: the same owned boot-prefix binding
+(the pinned startup log prefix re-read byte for byte in the same container generation, before and
+after) and the pack's normal control over the API (same-shape token prompts X, Y, X). Its launch,
+installed source and native capture report are not read: no engine log format or source pin exists
+for it. The run completes with the gap `REQ20_CAPTURE_SOURCE_CONTRACT_ABSENT` and every challenge
+step not attempted with the declared cause.
+"""
 
 from pathlib import Path
 import re
@@ -8,14 +18,29 @@ from guard.models import DataOrigin, ExecStatus, canonical_json, sha256_hex, utc
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
 from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
+from . import engine_record_absence as absence_entry
 from .base import DraftArtifact, EvidenceDraft
 from .kubernetes_normal_startup_load import (
     _read_logs, _ready_window, _source_profile, _verify_launch, _verify_source, _window_stamp,
     normal_startup_load_transport as normal_graph_capture_transport,
 )
+from .kubernetes_normal_token_input import normal_input_transports
 
 NORMAL_OPTION = "normal_graph_capture_only"
 PROFILE = "kubernetes-owned-normal-graph-capture/1"
+# Declared engine-record absence path (2026-12-13): boot-prefix binding and API requests only.
+ABSENCE_GAP = "REQ20_CAPTURE_SOURCE_CONTRACT_ABSENT"
+ABSENCE_INCOMPLETE = "REQ20_NORMAL_REQUESTS_INCOMPLETE"
+ABSENCE_FIXTURE_PROMPT = "byul graph replay fixture: the quick brown fox jumps over the lazy dog."
+ABSENCE_PROMPT_LENGTH = 16
+# More than one output token, so the same-shape inputs also run decode steps after their prefill.
+ABSENCE_MAX_TOKENS = 4
+ABSENCE_SEQUENCE = ("X", "Y", "X")
+ABSENCE_DURATION_SECONDS = 60
+ABSENCE_REQUEST_TIMEOUT = 10
+ABSENCE_MISSING = ["installed_source_and_launch_arguments", "native_capture_report",
+                   "actual_graph_handle_and_descriptor_contents", "current_input_refresh_and_replay",
+                   "output_consumption_and_buffer_lifetime", "replay_functional_control"]
 _CHECK_PROFILE = "engine-sensor-graph-lifetime-v1"
 _PROGRESS_TITLE = b"Capturing CUDA graphs (decode, FULL)"
 _RETURN_TITLE = b"Graph capturing finished"
@@ -135,6 +160,45 @@ def _capture_return_report(raw, window, callsite):
     return {"reported_at": reported_at, "log_line_sha256": sha256_hex(row)}
 
 
+def declared_source_absence(env, adapter=None):
+    """REQ-20's declared engine-record absence on a release without a reviewed source contract, or None.
+
+    None whenever the provider declares nothing for REQ-20 or any graph-capture or startup source
+    contract exists for the release: that release keeps the source-checked capture path unchanged.
+    """
+    absence = absence_entry.declared(env, "REQ-20")
+    if absence is None:
+        return None
+    try:
+        provider = get_provider(env.engine.name)
+        adapter = provider.adapter() if adapter is None else adapter
+        for name in ("graph_capture_source", "startup_load_source"):
+            method = getattr(adapter, name, None)
+            if (method(env) if callable(method) else provider.evidence_contract(name, env)) is not None:
+                return None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return absence
+
+
+def absence_transports(target, env, *, duration, binary="kubectl", runner=None):
+    """The boot-prefix log transport and both API transports of the absence path, sharing one deadline.
+
+    Validates the sealed prefix selector, the declared input profile and the model window without I/O.
+    """
+    logs = normal_graph_capture_transport(target, env, duration=duration, binary=binary, runner=runner)
+    model_window, tokenizer, completion = normal_input_transports(target, env, duration=duration, binary=binary,
+                                                                  runner=runner)
+    if ABSENCE_PROMPT_LENGTH + ABSENCE_MAX_TOKENS > model_window:
+        raise ValueError("REQ20_NORMAL_REQUEST_WINDOW_UNAVAILABLE")
+    tokenizer.deadline = completion.deadline = logs.deadline
+    return logs, model_window, tokenizer, completion
+
+
+def _distinct_offset(fixture):
+    return next((offset for offset in range(1, len(fixture)) if fixture[offset] != fixture[0]), None)
+
+
 class KubernetesNormalGraphCaptureExecutor:
     name = "engine_sensor"
     version = "0.1.1+k8s-normal-graph-capture"
@@ -177,6 +241,10 @@ class KubernetesNormalGraphCaptureExecutor:
         try:
             target = strict_json(dependency(self.cfg["target"], None), limit=65536)
             adapter = get_provider(env.engine.name).adapter()
+            if declared_source_absence(env, adapter) is not None:
+                self._absence_inputs(target, env, duration=self.cfg.get("max_duration_seconds", ABSENCE_DURATION_SECONDS),
+                                     expected_target_sha256=expected_target_sha256)
+                return
             _, source, _, _, _ = self._target_inputs(
                 target, env, adapter, duration=self.cfg.get("max_duration_seconds", 20),
                 expected_target_sha256=expected_target_sha256,
@@ -189,9 +257,21 @@ class KubernetesNormalGraphCaptureExecutor:
         except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, KubernetesBindingError):
             raise ValueError("REQ20_CAPTURE_TARGET_OR_SOURCE_UNVERIFIED") from None
 
+    def _absence_inputs(self, target, env, *, duration, expected_target_sha256=None):
+        target_sha = sha256_hex(canonical_json(target))
+        pins = [pin for pin in (self._expected_target_sha256, expected_target_sha256) if pin is not None]
+        if not pins or any(pin != target_sha for pin in pins):
+            raise ValueError
+        transports = absence_transports(target, env, duration=duration,
+                                        binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self.runner)
+        return (target_sha, *transports)
+
     def run(self, check, env, values, adapter, workdir):
         self.validate_policy(check, values)
         started = utcnow()
+        absence = declared_source_absence(env, adapter)
+        if absence is not None:
+            return self._run_absent(check, env, absence, started, workdir)
         duration = self.cfg.get("max_duration_seconds", 20)
         try:
             with Path(self.cfg["target"]).open("rb") as stream:
@@ -275,3 +355,122 @@ class KubernetesNormalGraphCaptureExecutor:
                            "gpu": env.runtime.gpu_model, "driver": env.runtime.driver, "cpu": env.runtime.cpu},
             config={NORMAL_OPTION: True, "target_sha256": target_sha}, artifacts=artifacts,
             started_at=started, finished_at=utcnow(), abort_reason=error, cleanup_errors=cleanup)
+
+    def _run_absent(self, check, env, absence, started, workdir):
+        """Boot-prefix binding and same-shape API requests on a release without a source contract."""
+        duration = self.cfg.get("max_duration_seconds", ABSENCE_DURATION_SECONDS)
+        try:
+            with Path(self.cfg["target"]).open("rb") as stream:
+                target = strict_json(stream.read(65537), limit=65536)
+            target_sha, logs, model_window, tokenizer, completion = self._absence_inputs(target, env, duration=duration)
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, KubernetesBindingError):
+            raise ValueError("REQ20_CAPTURE_TARGET_OR_SOURCE_UNVERIFIED") from None
+
+        def remaining():
+            return min(ABSENCE_REQUEST_TIMEOUT, logs.deadline - logs.clock())
+
+        prefix = target["startup_log_prefix"]
+        rows, outputs, diagnostics, tokenizer_cleanup = [], [], [], []
+        fixture = tokenize = None
+        bound = False
+        failure = "REQ20_CAPTURE_OWNER_BEFORE_UNVERIFIED"
+        try:
+            # The same boot generation and its pinned startup prefix, before any request.
+            window, _ = _ready_window(logs)
+            if any(prefix[key] != value for key, value in window.items()):
+                raise ValueError
+            failure = "REQ20_CAPTURE_PREFIX_UNVERIFIED"
+            raw = _read_logs(logs, window, prefix["byte_count"])
+            if len(raw) != prefix["byte_count"] or sha256_hex(raw) != prefix["sha256"]:
+                raise ValueError
+            failure = ABSENCE_INCOMPLETE
+            fixture, tokenize, tokenizer_cleanup = absence_entry.tokenize(
+                tokenizer, ABSENCE_FIXTURE_PROMPT, model_window, remaining(), served=absence_entry.served_window(env))
+            offset = _distinct_offset(fixture) if fixture else None
+            if fixture is None:
+                diagnostics.append("REQ20_NORMAL_TOKENIZER_UNAVAILABLE")
+            elif offset is None:
+                diagnostics.append("REQ20_NORMAL_DISTINCT_INPUT_UNAVAILABLE")
+            else:
+                inputs = {"X": absence_entry.cyclic(fixture, ABSENCE_PROMPT_LENGTH),
+                          "Y": absence_entry.cyclic(fixture, ABSENCE_PROMPT_LENGTH, offset)}
+                control = {"model": completion.api_model, "prompt": inputs["X"], "max_tokens": ABSENCE_MAX_TOKENS,
+                           "temperature": 0}
+                try:
+                    completion.declare_input_contract({
+                        "path": absence_entry.PATH, "control": control, "fields": {},
+                        "prompt_tokens": {"max_length": ABSENCE_PROMPT_LENGTH, "max_value": max(max(fixture), 1)}})
+                except KubernetesBindingError:
+                    diagnostics.append("REQ20_NORMAL_CONTRACT_UNAVAILABLE")
+                else:
+                    for name in ABSENCE_SEQUENCE:
+                        row, output = absence_entry.completion(
+                            completion, {**control, "prompt": inputs[name]}, remaining(),
+                            length=ABSENCE_PROMPT_LENGTH, max_tokens=ABSENCE_MAX_TOKENS)
+                        rows.append({"input": name, **row})
+                        outputs.append(output)
+                        if not row["shape_verified"]:
+                            diagnostics.append("REQ20_NORMAL_SHAPE_UNVERIFIED")
+                            break
+            if len(rows) != len(ABSENCE_SEQUENCE) or not all(row["shape_verified"] for row in rows):
+                raise ValueError
+            # The same generation after the requests: no restart or replacement happened in between.
+            failure = "REQ20_CAPTURE_OWNER_AFTER_UNVERIFIED"
+            after, _ = _ready_window(logs)
+            report = logs.report()
+            bound = after == window and not report["cleanup_errors"] and not report["collection_gap"]
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, KubernetesBindingError):
+            pass
+
+        cleanup = sorted({*tokenizer_cleanup, *(item for transport in (logs, tokenizer, completion)
+                                                for item in transport.report().get("cleanup_errors", []))})
+        error = failure if not bound else ABSENCE_INCOMPLETE if cleanup else None
+        repeat_equal = outputs[0] == outputs[2] if bound else None
+        if repeat_equal is False:
+            diagnostics.append("REQ20_NORMAL_REPEAT_OUTPUT_DIFFERS")
+        settings = {"profile": PROFILE, "max_duration_seconds": duration, "baseline_mode": "boot_prefix_and_api_requests",
+                    "request_timeout": ABSENCE_REQUEST_TIMEOUT}
+        conditions = (sha256_hex(canonical_json(execution_conditions(target, settings, [])))
+                      if not error and target.get("comparison_config") else None)
+        summary = {"profile": PROFILE, "target_sha256": target_sha, "environment_sha256": env.ref().sha256,
+                   "binding_sha256": logs.report()["binding_sha256"], "fixed_boot_prefix": prefix,
+                   "boot_prefix_bound_before_after": bound,
+                   # No reviewed source contract: launch, installed source and capture report are not read.
+                   "launch_verified": False, "installed_source_sha256": None,
+                   "capture_completion_call_linenumber": None, "observation": None,
+                   "normal_requests": {"tokenizer": tokenize, "fixture_count": len(fixture) if fixture else None,
+                                       "fixture_tokens_sha256": sha256_hex(canonical_json(fixture)) if fixture else None,
+                                       "prompt_length": ABSENCE_PROMPT_LENGTH, "max_tokens": ABSENCE_MAX_TOKENS,
+                                       "sequence": list(ABSENCE_SEQUENCE), "rows": rows,
+                                       # Output text stays out of the evidence; only the X repeat equality is kept.
+                                       "repeat_output_equal": repeat_equal},
+                   "conditions_sha256": conditions, "diagnostic_codes": sorted(set(diagnostics)),
+                   "engine_record_absence": absence, "gap": error or ABSENCE_GAP, "missing": ABSENCE_MISSING}
+        artifacts = []
+        try:
+            path = Path(workdir) / "normal_graph_capture.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(canonical_json(summary))
+            artifacts.append(DraftArtifact(name=path.name, path=path, collector=f"{self.name}/{self.version}"))
+        except OSError:
+            cleanup.append("REQ20_CAPTURE_ARTIFACT_UNAVAILABLE")
+            error = error or cleanup[-1]
+        origin = DataOrigin(logs.process_observation_origin)
+        if error and origin == DataOrigin.MEASURED:
+            origin = DataOrigin.DECLARED
+        fixture_identity = {"profile": PROFILE, "scope": "boot_prefix_and_api_requests",
+                            "tokenizer_prompt": ABSENCE_FIXTURE_PROMPT, "prompt_length": ABSENCE_PROMPT_LENGTH,
+                            "max_tokens": ABSENCE_MAX_TOKENS, "sequence": list(ABSENCE_SEQUENCE), "temperature": 0}
+        return EvidenceDraft(status=ExecStatus.ABORTED if error else ExecStatus.COMPLETED, data_origin=origin,
+            normal_control={"attempted": any(row["ownership_verified_before_after"] for row in rows), "succeeded": None,
+                            "detail": "Same-shape token prompts X, Y, X over the API on the bound boot generation; "
+                                      "graph capture, replay, input refresh and buffer lifetime are not observed."},
+            challenges=absence_entry.unattempted(check, absence),
+            observations={"engine_sensor_violation": {"value": None, "collected": False},
+                          "engine_sensor_full_scope": {"value": False, "collected": True}},
+            comparability={"fixture_sha256": sha256_hex(canonical_json(fixture_identity)),
+                           "config_sha256": conditions, "model_inventory_sha256": env.model.inventory_sha256,
+                           "gpu": env.runtime.gpu_model, "driver": env.runtime.driver, "cpu": env.runtime.cpu},
+            config={NORMAL_OPTION: True, "target_sha256": target_sha, "engine_record_absence": absence["cause"]},
+            artifacts=artifacts, started_at=started, finished_at=utcnow(), abort_reason=error, cleanup_errors=cleanup)

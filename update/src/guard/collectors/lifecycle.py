@@ -107,9 +107,10 @@ def _worker_dependencies(profile):
 def _campaign_dependencies(profile):
     """Member sensors of one campaign composite variant, installed unchanged beside it."""
     from guard.adapters import vllm_initialization_sensor as init_member, vllm_profiler_sensor as profiler_member
+    from guard.adapters import vllm_output_delivery_sensor as delivery_member
     modules = {'guard_lifecycle_base.py': sensor, 'guard_lifecycle_release.py': release_sensor,
                'guard_lifecycle_initialization.py': init_member, 'guard_lifecycle_profiler.py': profiler_member,
-               'guard_lifecycle_termination.py': termination_sensor}
+               'guard_lifecycle_termination.py': termination_sensor, 'guard_lifecycle_output.py': delivery_member}
     if release_rows.is_composite(profile):
         # Catalog release variant: the release member is the rendered release-rows source,
         # every other member is the unchanged adapter file.

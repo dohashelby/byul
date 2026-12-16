@@ -62,8 +62,9 @@ REQUIRED_EVIDENCE = {
         'positive': ('in_bounds_values_consumed', 'join_exactly_one_fingerprint'),
         'independent_basis': ('outer_http_response',)},
     'v1_kernel_graph': {
+        # graph_output_consumed: REQ-20 CONSUME point (2026-12-07 user decision), every replay step consumed.
         'positive': ('declared_points_observed', 'boundary_both_sides', 'capture_skipped_without_sync',
-                     'graph_replay_observed'),
+                     'graph_replay_observed', 'graph_output_consumed'),
         'independent_basis': ('independent_recomputation',)},
 }
 SCOPES = {

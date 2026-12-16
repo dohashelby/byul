@@ -661,7 +661,7 @@ def test_binary_v3_report_view_reads_pass_reasons_from_the_contract(contracts, w
 
     rpt = _binary_v3_rpt()
     vr = rpt_to_verification_result(rpt)
-    # 2026-12-09 보고서 계약의 판정 판본과 PASS·FAIL 사유 태그를
+    # 계약 2026-12-09(update/docs/dev-1/contract-proposal-binary-v3.md): 판정 판본과 PASS·FAIL 사유 태그를
     # 계약으로 옮긴다. 화면은 원본 RPT 행이 없어도(예시 모드) 계약 필드만으로 같은 binary-v3 화면을 만든다.
     assert contracts.errors("verification-result", vr) == []
     assert vr["verdict_version"] == "binary-v3"

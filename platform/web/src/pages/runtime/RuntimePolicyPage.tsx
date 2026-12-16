@@ -67,7 +67,7 @@ export function RuntimePolicyPage() {
                 </table>
                 <Pagination state={validityPagination} />
               </TableCard>
-              <TableCard title={<>정책 이력 <span className="muted small">{store.state === "ok" ? "저장 정상" : "저장 상태 확인 필요"}</span></>}>
+              <TableCard title={<>정책 이력 <span className="muted small">{!store ? "저장 상태 미제공" : store.state === "ok" ? "저장 정상" : "저장 상태 확인 필요"}</span></>}>
                 <table className={rt.statusTable}>
                   <thead>
                     <tr>
@@ -88,7 +88,7 @@ export function RuntimePolicyPage() {
                         <td>{h.policy_id}</td>
                         <td className={rt.version}>{h.policy_version ?? "—"}</td>
                         <td className="mono" title={h.sha256 ?? undefined}>
-                          {h.sha256 && <CopyId value={h.sha256} />}
+                          {h.sha256 ? <CopyId value={h.sha256} /> : "—"}
                         </td>
                         <td className={rt.version}>{h.previous_version ?? "—"}</td>
                         <td>{h.same_version_content_changed && "같은 버전 내용 변경"}</td>

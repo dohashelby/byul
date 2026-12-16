@@ -184,3 +184,14 @@ it("감사 상세 응답이 없으면 오류 없음과 구분한다", async () =
   expect(screen.getByText("엔진 감사 상세 미수집").closest("details")).toBeNull();
   expect(row.textContent).not.toContain("관측 없음");
 });
+
+it("이력 저장소 정보와 해시를 제외한 조회용 응답도 정책 화면에서 표시한다", async () => {
+  const viewer = Object.values(import.meta.glob("./fixtures/runtime-viewer-api.json", {
+    eager: true, import: "default",
+  }))[0] as Record<string, unknown>;
+  mockApi(viewer);
+  renderAt("/runtime/policy", "/runtime/policy", <RuntimePolicyPage />);
+  expect(await screen.findByText("저장 상태 미제공")).toBeTruthy();
+  expect(screen.getByText("읽기 완료")).toBeTruthy();
+  expect(screen.queryByText("저장 정상")).toBeNull();
+});

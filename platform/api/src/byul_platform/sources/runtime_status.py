@@ -262,6 +262,10 @@ def runtime_status(
     history = _l(target.get("history"))
     last_hist = _d(history[0]) if history else None
     st_policy = _d(status.get("policy"))
+    flags = _d(st_policy.get("feature_switches"))
+    complete = flags.keys() == {"tools", "structured_output", "multimodal"} and all(
+        isinstance(value, bool) for value in flags.values()
+    )
     approval = _d(st_policy.get("approval"))
     approval_state = approval.get("state")
     current_policy = _d(policy.get("current"))
@@ -338,8 +342,9 @@ def runtime_status(
         },
         "policy": {
             "policy_ref": _policy_ref(st_policy),
-            # runtime은 번들 ID를 아직 기록하지 않는다(정책 번들 배포 미구현).
-            "bundle_id": None,
+            "bundle_id": _local_id(_d(status.get("policy_bundle")).get("bundle_id")),
+            "feature_switches": flags if complete else None,
+            "tested_combination": _bool(st_policy.get("tested_combination")) if complete else None,
             "loaded": st_policy.get("loaded") is True,
             "gateway_active": st_policy.get("gateway_active") is True,
             "approval_state": approval_state if approval_state in _APPROVAL_STATES else "error",

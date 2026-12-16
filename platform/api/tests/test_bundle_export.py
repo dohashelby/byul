@@ -349,9 +349,9 @@ def test_profiled_archive_reproduces_approved_bytes_with_stub_verdict(store_clie
     generation = ["one"]
     monkeypatch.setattr(api, "check_deployment", lambda *_: (ref, tuple(generation)))
 
-    def issue(operator):
+    def issue(operator, supplied=None):
         request = api.BundleExportRequest(environment_id=env["environment_id"], environment_revision=1,
-            bundle_id="paired", approved_update_report=None if operator else report)
+            bundle_id="paired", approved_update_report=supplied if operator else report)
         return api.build_bundle_archive(saved.doc_id, 1, request, state,
             requested_by_role="runtime_operator" if operator else "approver",
             requested_by=None if operator else policy["approval"]["approved_by"])
@@ -360,11 +360,19 @@ def test_profiled_archive_reproduces_approved_bytes_with_stub_verdict(store_clie
     first = issue(False)
     assert first.status_code == 200, first.body[:300]
     assert issue(False).status_code == 409
-    second = issue(True)
+    assert issue(True, dict(report, revision=2)).status_code == 409
+    second = issue(True, report)
     assert second.status_code == 200, second.body[:300]
     assert first.headers["X-Byul-Bundle-Metadata"] == second.headers["X-Byul-Bundle-Metadata"]
     with tarfile.open(fileobj=io.BytesIO(second.body), mode="r:gz") as archive:
         manifest = json.load(archive.extractfile("paired/bundle.json"))
     assert manifest["update_verification"]["report_ref"] == report
+    metadata = json.loads(base64.urlsafe_b64decode(second.headers["X-Byul-Bundle-Metadata"]))
+    operation = dict(kind="bundle.apply", deployment_profile=["REQ-03"], approved_update_report=report,
+                     payload=dict(policy_id=saved.doc_id, policy_revision=1, bundle_id="paired",
+                                  bundle_sha256=metadata["bundle_sha256"]))
+    api.recheck_operation(state, operation)
     generation.append("two")
+    with pytest.raises(api.Unbound, match="DEPLOYMENT_APPROVAL_MISMATCH"):
+        api.recheck_operation(state, operation)
     assert issue(True).status_code == 409

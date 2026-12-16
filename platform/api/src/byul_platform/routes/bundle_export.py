@@ -112,7 +112,9 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
                 need(approval["bundle_id"] == bundle_id and approval["policy_sha256"] == policy.sha256
                      and approval["required_checks"] == list(required), "DEPLOYMENT_APPROVAL_MISMATCH")
                 requested_by = approval["approved_by"]
-                report = ApprovedUpdateReport.model_validate(approval["report_ref"])
+                approved_report = ApprovedUpdateReport.model_validate(approval["report_ref"])
+                need(report is None or report == approved_report, "DEPLOYMENT_REPORT_MISMATCH")
+                report = approved_report
             need(report is not None, "DEPLOYMENT_REPORT_REQUIRED")
             need(state.settings.login_enabled and requested_by and requested_by == policy.document["approval"]["approved_by"]
                  and policy.author_id and policy.author_id != requested_by, "DEPLOYMENT_APPROVER_REQUIRED")
@@ -204,6 +206,8 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
                     "files": files, "environment": {"id": body.environment_id, "revision": body.environment_revision,
                     "sha256": environment.sha256}, "server_values_source": "environment_revision",
                     "human_input_paths": []}
+        if approval:
+            metadata["approved_update_report"] = approval["report_ref"]
         record = {**metadata, "requested_by_role": requested_by_role,
                   "created_at": datetime.now(UTC).isoformat(), "policy": {"id": doc_id, "revision": revision}}
         audit_dir.mkdir(parents=True, exist_ok=True)
@@ -236,3 +240,36 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
             "Content-Disposition": f'attachment; filename="{bundle_id}.tar.gz"',
             "X-Byul-Bundle-Metadata": encoded,
         })
+
+
+def recheck_operation(state, op):
+    """Revalidate a queued rollout against its original approval and live generation."""
+    required = state.settings.deployment_required_checks
+    if op["kind"] == "bundle.switch" and required:
+        raise Unbound("DEPLOYMENT_REQUIRES_APPROVED_BUNDLE_APPLY")
+    if op["kind"] != "bundle.apply" or not (required or op.get("deployment_profile")):
+        return
+    try:
+        need(state.settings.login_enabled and required and op.get("deployment_profile") == list(required),
+             "DEPLOYMENT_PROFILE_CHANGED")
+        payload = op["payload"]
+        bundle_id = payload["bundle_id"]
+        receipt = state.policies.dir.parent / "bundle_exports" / (
+            "approval-" + hashlib.sha256(bundle_id.encode()).hexdigest() + ".json")
+        record = read_json(receipt)
+        approval = record["deployment_approval"]
+        policy = state.policies.get(payload["policy_id"], payload["policy_revision"])
+        need(record["requested_by_role"] in {"admin", "approver"}
+             and record["bundle_sha256"] == payload["bundle_sha256"]
+             and record["policy"] == {"id": policy.doc_id, "revision": policy.revision}
+             and canonical_sha256(policy.document) == policy.sha256 == approval["policy_sha256"]
+             and approval["approved_by"] == policy.document["approval"]["approved_by"]
+             and approval["required_checks"] == list(required)
+             and approval["bundle_id"] == bundle_id
+             and approval["report_ref"] == op["approved_update_report"], "DEPLOYMENT_APPROVAL_MISMATCH")
+        _, identity = check_deployment(state, policy, approval["report_ref"], required)
+        need(approval["identity_sha256"] == canonical_sha256(identity), "DEPLOYMENT_APPROVAL_MISMATCH")
+    except Unbound:
+        raise
+    except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, sqlite3.Error):
+        raise Unbound("DEPLOYMENT_EVIDENCE_INVALID") from None

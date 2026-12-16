@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..operations import ID, SHA, OperationStore, authenticate, deny, utcnow
 from ..state import AppState, get_state
-from .bundle_export import BundleExportRequest, build_bundle_archive
+from .bundle_export import ApprovedUpdateReport, BundleExportRequest, build_bundle_archive, recheck_operation
+from ..sources.check_update_evidence import Unbound
 
 router = APIRouter(prefix="/api/runtime/operations", tags=["runtime operations (internal)"])
 Identifier = Annotated[str, Field(pattern=ID)]
@@ -45,6 +46,7 @@ class OperationRequest(Closed):
     bundle_sha256: Digest | None = None
     components: list[Literal["tetragon", "cilium"]] | None = None
     cilium_apply: bool = Field(default=False, strict=True)
+    approved_update_report: ApprovedUpdateReport | None = None
     server_values_override: dict | None = None
     policy_name: Identifier | None = None
     mode: Literal["monitor", "enforce"] | None = None
@@ -184,6 +186,13 @@ def _find(records, op_id, who):
     return op
 
 
+def _check_rollout(state, op):
+    try:
+        recheck_operation(state, op)
+    except Unbound as error:
+        deny(str(error))
+
+
 def _public(op):
     return {k: v for k, v in op.items() if k != "lease_id"}
 
@@ -197,6 +206,8 @@ def _require_observation_mode(kind: str, mode: str | None) -> None:
 def request_operation(body: OperationRequest, state: AppState = Depends(get_state), who=Depends(actor)):
     _role(who, {"runtime_operator"})
     _require_observation_mode(body.kind, body.mode)
+    if body.approved_update_report is not None and body.kind != "bundle.apply":
+        deny("REPORT_REQUIRES_BUNDLE_APPLY", 422)
     if body.kind == "bundle.apply" and not all((body.policy_id, body.policy_revision, body.environment_id, body.environment_revision)):
         deny("BUNDLE_INPUT_REQUIRED", 422)
     if body.kind == "bundle.switch" and state.settings.deployment_required_checks:
@@ -225,6 +236,7 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
         if body.kind == "bundle.apply":
             response = build_bundle_archive(body.policy_id, body.policy_revision, BundleExportRequest(
                 environment_id=body.environment_id, environment_revision=body.environment_revision,
+                approved_update_report=body.approved_update_report,
                 server_values_override=body.server_values_override,
                 bundle_id=body.bundle_id), state, requested_by_role=who["role"])
             if response.status_code != 200:
@@ -243,6 +255,9 @@ def request_operation(body: OperationRequest, state: AppState = Depends(get_stat
               "approval_required": needs, "requested_by": who["id"], "requested_role": who["role"],
               "approvals": [], "lab_self_approval": state.settings.operation_lab_self_approval and body.kind != "enforcement.apply",
               "created_at": utcnow(), "expires_at": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()}
+        if body.kind == "bundle.apply" and state.settings.deployment_required_checks:
+            op["deployment_profile"] = list(state.settings.deployment_required_checks)
+            op["approved_update_report"] = metadata["approved_update_report"]
         _record(store, op, who, "requested")
         return _public(op)
 
@@ -297,6 +312,7 @@ def approve(op_id: str, state: AppState = Depends(get_state), who=Depends(actor)
             deny("SELF_APPROVAL_FORBIDDEN", 403)
         if who["role"] != "approver" and not self_approval:
             deny("FORBIDDEN", 403)
+        _check_rollout(state, op)
         op["approvals"].append({"token_id": who["id"], "role": who["role"], "at": utcnow(), "self_approval": self_approval})
         op["state"] = "approved"
         _record(store, op, who, "approved")
@@ -313,6 +329,7 @@ def claim(op_id: str, body: Claim, state: AppState = Depends(get_state), who=Dep
         _require_observation_mode(op["kind"], op.get("payload", {}).get("mode"))
         if op["state"] != "approved":
             deny("STATE_CONFLICT")
+        _check_rollout(state, op)
         op.update(state="claimed", claimed_by=who["id"], lease_id=uuid4().hex,
                   claimed_at=utcnow(),
                   lease_until=(datetime.now(timezone.utc) + timedelta(seconds=state.settings.operation_lease_seconds)).isoformat())
@@ -329,7 +346,11 @@ def download(op_id: str, state: AppState = Depends(get_state), who=Depends(actor
         op = _find(records, op_id, who)
         if op["kind"] != "bundle.apply" or op["state"] != "claimed" or op["claimed_by"] != who["id"]:
             deny("STATE_CONFLICT")
-        return Response((store.root / f"{op['id']}.tar.gz").read_bytes(), media_type="application/gzip")
+        _check_rollout(state, op)
+        archive = (store.root / f"{op['id']}.tar.gz").read_bytes()
+        if hashlib.sha256(archive).hexdigest() != op["payload"]["archive_sha256"]:
+            deny("ARCHIVE_HASH_MISMATCH")
+        return Response(archive, media_type="application/gzip")
 
 
 @router.post("/{op_id}/result")

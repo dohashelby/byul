@@ -215,6 +215,49 @@ def policy_diff(doc_id: str, from_revision: int, to_revision: int, state: AppSta
     return _diff(state.policies, doc_id, from_revision, to_revision)
 
 
+def _field_opening_rejection(state, document, environment):
+    """Check cross-document constraints at each trust boundary, including stored revisions."""
+    gateway = (document.get("runtime") or {}).get("gateway") or {}
+    env = environment.document if environment is not None else {}
+    version = (env.get("deployment") or {}).get("gateway_schema_version")
+    if "field_opening" not in gateway and version != "runtime-mvp/1.3":
+        return None
+
+    def invalid(message):
+        return _reject("SCHEMA_INVALID", [{"path": "/runtime/gateway/field_opening", "message": message}])
+
+    if errors := _schema_errors(state, "policy", document):
+        return _reject("SCHEMA_INVALID", errors)
+    if version != "runtime-mvp/1.3" or not document.get("environment_ref"):
+        return invalid("Gateway 1.3을 지정한 환경 판본을 연결하세요.")
+    if (canonical_sha256(env) != environment.sha256 or document["environment_ref"]["sha256"] != environment.sha256
+            or env["target"]["target_ref"] != document["target_ref"]):
+        return invalid("정책과 환경 판본의 대상 또는 해시가 다릅니다.")
+    if gateway.get("profile", "default") not in ("default", "agent") or gateway.get("max_n", 1) != 1:
+        return invalid("Gateway 1.3 고객 설정은 default 또는 agent 프로필과 단일 응답을 지원합니다.")
+    if "field_opening" not in gateway:
+        if gateway.get("profile") == "agent":
+            return invalid("agent 프로필에서 도구와 구조화 출력의 허용 여부를 명시하세요.")
+        return None
+    if not state.settings.login_enabled:
+        return invalid("필드 허용 설정에는 로그인과 작성자 외 계정의 승인이 필요합니다.")
+    if gateway.get("extra_fields", {}).keys() & {
+        "tools", "tool_choice", "parallel_tool_calls", "response_format", "structured_outputs"
+    }:
+        return invalid("도구와 구조화 출력 필드를 추가 요청 필드에 중복 지정할 수 없습니다.")
+    tools = gateway["field_opening"]["tools"]
+    structured = gateway["field_opening"]["structured_output"]
+    if any(isinstance(v, float) for section in (tools, structured.get("limits", {})) for v in section.values()):
+        return invalid("개수와 크기 상한을 정수로 지정하세요.")
+    if "tool_roles" in tools and set(tools["tool_roles"]) != set(tools.get("allowed_tool_names", [])):
+        return invalid("도구별 역할은 허용한 도구 목록과 일치해야 합니다.")
+    if tools.get("max_tool_definition_bytes", 8192) > tools.get("max_total_definition_bytes", 32768):
+        return invalid("도구 하나의 크기 상한이 전체 크기 상한보다 큽니다.")
+    if "registered_sha256" in structured and structured.get("mode") != "registered":
+        return invalid("등록한 스키마만 허용하려면 registered 모드를 선택하세요.")
+    return None
+
+
 def _customer_profile_rejection(document):
     runtime = document.get("runtime")
     gateway = runtime.get("gateway") if isinstance(runtime, dict) else None
@@ -266,6 +309,8 @@ def save_policy(document: PolicyDraftDoc, actor: dict[str, str] = Depends(requir
     errors = _schema_errors(state, "policy", doc)
     if errors:
         return _reject("SCHEMA_INVALID", errors)
+    if rejected := _field_opening_rejection(state, doc, stored_env):
+        return rejected
     prepared = resolve_policy(state, doc)
     if prepared.errors:
         return _reject("SCHEMA_INVALID", [e.model_dump() for e in prepared.errors])
@@ -322,6 +367,7 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
     if rejected := _customer_profile_rejection(doc):
         return rejected
     env_ref = doc.get("environment_ref")
+    environment = None
     engine = engine_identity({})
     if env_ref is not None:
         environment = state.environments.get(env_ref["id"], env_ref["revision"])
@@ -333,6 +379,8 @@ def confirm_policy(doc_id: str, body: PolicyConfirm, request: Request,
                 return _reject("BAD_REQUEST", [{"path": "/environment_ref",
                                "message": "저장된 승인 대상과 환경이 다릅니다"}], 409)
             engine = engine_identity(target["engine"])
+    if rejected := _field_opening_rejection(state, doc, environment):
+        return rejected
     try:
         report = latest_result(state, engine)
     except (OSError, ValueError, RecursionError):

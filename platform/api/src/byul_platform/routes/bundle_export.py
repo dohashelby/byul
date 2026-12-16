@@ -27,7 +27,7 @@ from ..sources.deployment_report import check_deployment
 from .verification import engine_identity
 from ..bundle_inputs import bundle_intent, bundle_server_values, missing_bundle_inputs
 from ..state import AppState, get_state
-from .documents import _customer_profile_rejection, _get, _reject
+from .documents import _customer_profile_rejection, _field_opening_rejection, _get, _reject
 
 router = APIRouter(prefix="/api", tags=["policies"])
 
@@ -79,6 +79,8 @@ def build_bundle_archive(doc_id: str, revision: int, body: BundleExportRequest,
     if policy.document.get("target_ref") != environment.document.get("target", {}).get("target_ref"):
         return _reject("TARGET_MISMATCH", [{"path": "/target_ref", "message": "정책과 환경의 대상 ID가 다릅니다"}], 409)
 
+    if rejected := _field_opening_rejection(state, policy.document, environment):
+        return rejected
     if body.server_values_override:
         return _reject("SERVER_VALUES_OVERRIDE_FORBIDDEN", [{
             "path": "/server_values_override",

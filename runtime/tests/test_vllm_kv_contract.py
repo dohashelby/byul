@@ -41,6 +41,14 @@ def test_signature_mismatch_leaves_engine_methods_unwrapped(monkeypatch):
 
 
 def test_downloaded_wheel_signatures_and_calls():
+    _check_wheel("BYUL_VLLM_KV_WHEEL", "7d96231fc141ad4b3a441292b77362b285b335ca7d1b0e2ab441d4ebde82f405")
+
+
+def test_x86_64_wheel_signatures_and_calls():
+    _check_wheel("BYUL_VLLM_034_WHEEL", "79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2")
+
+
+def _check_wheel(variable, digest):
     import ast
     import hashlib
     import os
@@ -48,13 +56,11 @@ def test_downloaded_wheel_signatures_and_calls():
 
     from serving_runtime.audit_plugin.kv_contract import MANAGER, POOL, SCHEDULER
 
-    path = os.environ.get("BYUL_VLLM_KV_WHEEL")
+    path = os.environ.get(variable)
     if not path:
-        pytest.skip("official Linux wheel path has not been supplied")
+        pytest.skip(f"{variable} not supplied")
     with open(path, "rb") as wheel_file:
-        assert hashlib.file_digest(wheel_file, "sha256").hexdigest() == (
-            "7d96231fc141ad4b3a441292b77362b285b335ca7d1b0e2ab441d4ebde82f405"
-        )
+        assert hashlib.file_digest(wheel_file, "sha256").hexdigest() == digest
     with ZipFile(path) as wheel:
         def source(name):
             return ast.parse(wheel.read("vllm/v1/" + name + ".py"))

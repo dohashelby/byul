@@ -402,6 +402,50 @@ def _build_tools_meta(
     return None, policy_allowed
 
 
+def _tool_role_failure(document, declared_names, tools_policy, roles):
+    required = dict(tools_policy.tool_roles)
+    if not required:
+        return None
+    registered = {role for required_roles in required.values() for role in required_roles}
+    current = roles & registered
+    if len(current) != 1:
+        return _fail("DENIED", 403, "TOOL_ROLE_REQUIRED", "exactly one registered tool role is required",
+                     rule_id="field_opening.tools.required_role")
+    names = list(declared_names)
+    choice = document.get("tool_choice")
+    if isinstance(choice, dict) and choice.get("type") == "function" and set(choice) == {"type", "function"}:
+        function = choice.get("function")
+        if (isinstance(function, dict) and set(function) == {"name"}
+                and isinstance(function.get("name"), str) and _TOOL_NAME_RE.fullmatch(function["name"])):
+            names.append(function["name"])
+    messages = document.get("messages")
+    pending = {}
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "assistant":
+            calls = message.get("tool_calls")
+            for call in calls if isinstance(calls, list) else []:
+                function = call.get("function") if isinstance(call, dict) else None
+                if isinstance(function, dict) and isinstance(function.get("name"), str):
+                    names.append(function["name"])
+                    call_id = call.get("id")
+                    if not isinstance(call_id, str) or call_id in pending:
+                        return _fail("INVALID", 400, "TOOL_HISTORY_UNBOUND", "tool call history is ambiguous",
+                                     rule_id="field_opening.tools.required_role")
+                    pending[call_id] = function["name"]
+        elif message.get("role") == "tool":
+            call_id = message.get("tool_call_id")
+            expected = pending.pop(call_id, None) if isinstance(call_id, str) else None
+            if expected is None or ("name" in message and message["name"] != expected):
+                return _fail("INVALID", 400, "TOOL_HISTORY_UNBOUND", "tool result must match a preceding tool call",
+                             rule_id="field_opening.tools.required_role")
+    if any(name not in required or not current.intersection(required[name]) for name in names):
+        return _fail("DENIED", 403, "TOOL_ROLE_REQUIRED", "principal lacks a required tool role",
+                     rule_id="field_opening.tools.required_role")
+    return None
+
+
 def validate_agent_fields(
     document: dict[str, Any],
     field_opening: FieldOpeningPolicy,
@@ -438,6 +482,9 @@ def validate_agent_fields(
             return err
         passed_extras.append(("tools", "validate"))
 
+    if uses_tools and (role_error := _tool_role_failure(document, declared_tool_names, tools_policy, roles)) is not None:
+        return role_error
+
     err, tool_choice_mode, include_choice = _validate_tool_choice(
         document, tools_policy, declared_tool_names, auto_tool_choice_enabled, tool_call_parser_configured
     )
@@ -459,6 +506,10 @@ def validate_agent_fields(
     tools_meta, allowed_response_tools = _build_tools_meta(
         declared_tool_names, total_definition_bytes, tool_choice_mode, tools_policy
     )
+    if allowed_response_tools is not None and tools_policy.tool_roles:
+        tool_roles = dict(tools_policy.tool_roles)
+        allowed_response_tools = frozenset(name for name in allowed_response_tools
+                                          if roles.intersection(tool_roles.get(name, ())))
     schema_meta: dict[str, Any] | None = None
     if field_opening.handles_structured_output and "response_format" in document:
         err, schema_meta = _validate_response_format(document["response_format"], structured_policy, roles)

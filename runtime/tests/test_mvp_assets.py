@@ -320,7 +320,7 @@ class AssetIntegrityTests(unittest.TestCase):
             collector_interval_s=0.05,
             collector_stale_after_s=1,
         )
-        with patch("serving_runtime.gateway.app.check_assets", side_effect=delayed_check):
+        with patch("serving_runtime.gateway.gateway_collectors.check_assets", side_effect=delayed_check):
             start_time = time.monotonic()
             gateway = GatewayApp(config, load_policy(POLICY), engine.address).start()
             self.addCleanup(gateway.stop)

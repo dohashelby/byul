@@ -67,6 +67,25 @@ def changing_client(tmp_path: Path, monkeypatch):
         yield client, runtime
 
 
+@pytest.mark.parametrize("size,cut", [(301, False), (3100, False), (4096, True)])
+def test_summary_chart_exceeds_detail_limit(changing_client, monkeypatch, size, cut):
+    client, runtime = changing_client
+    sample = CAPTURE["endpoints"]["requests"]["requests"][0]
+    def serve(self, request):
+        assert request.url.path == "/api/requests"
+        assert dict(request.url.params) == {"dashboard": "1"}
+        return httpx.Response(200, json={
+            "detail_level": "summary", "window": {"truncated": cut, "max_requests": 4096},
+            "requests": [dict(sample, request_id=f"{i:032x}") for i in range(size)],
+        })
+    monkeypatch.setattr(type(runtime), "__call__", serve)
+    data = client.get("/api/runtime/requests").json()
+    assert len(data["items"]) == size
+    assert {item["request_id"] for item in data["items"]} == {f"{i:032x}" for i in range(size)}
+    assert data["truncated"] is cut
+    assert all(row["observation_session_id"] is None for row in data["items"])
+
+
 def test_detail_and_evidence_reflect_retention_immediately(changing_client):
     client, runtime = changing_client
     first = client.get(PUBLIC_PATH)
@@ -334,5 +353,81 @@ def test_late_list_is_followed_by_newer_refresh_and_eviction():
             assert len(first.result(5).candidates) == 1
             assert second.result(5).candidates == []
         assert source._final_events == {}
+    finally:
+        client.close()
+
+
+def test_trend_has_3100_consistent_rows_and_no_raw_evidence():
+    from byul_platform.sources.runtime import RuntimeInvalidResponse
+
+    points = [{"recorded_at": "2026-12-15T00:00:00Z", "result": "ALLOWED" if i < 3000 else "DENIED",
+               "reason_code": "OK" if i < 3000 else "ROLE_DENIED", "native": "private"} for i in range(3100)]
+    def handler(request):
+        assert request.url.path == "/api/summary" and request.url.params["trend"] == "1"
+        return httpx.Response(200, json={"counts": {"ALLOWED": 3000, "DENIED": 100}, "total": 3100,
+                                        "trend": points, "window": {"truncated": True, "counts_lower_bound": True}})
+    client, source = make_source(handler, ttl=0)
+    try:
+        summary = source.summary()
+        assert summary.total == len(summary.trend) == 3100 and summary.counts_lower_bound
+        assert len([p for p in summary.trend if p["outcome"] == "denied"]) == 100
+        assert all(set(p) == {"recorded_at", "outcome", "reason_code"} for p in summary.trend)
+        points[0]["result"] = "DENIED"
+        with pytest.raises(RuntimeInvalidResponse):
+            source.summary()
+    finally:
+        client.close()
+
+
+def test_dashboard_summary_reauthorizes_and_tracks_the_next_list_poll():
+    from byul_platform.sources.runtime import RuntimeUnauthorized
+
+    sample = CAPTURE["endpoints"]["requests"]["requests"][0]
+    size, status = 1, 200
+
+    def serve(request):
+        assert request.headers["authorization"] == "Bearer viewer"
+        if status != 200:
+            return httpx.Response(status, json={})
+        if request.url.path == "/api/requests":
+            return httpx.Response(200, json={
+                "detail_level": "summary", "window": {"truncated": False, "max_requests": 4096},
+                "requests": [dict(sample, request_id=f"{i:032x}") for i in range(size)],
+            })
+        points = [{"recorded_at": "2026-11-08T00:00:00+00:00", "result": "ALLOWED"}] * size
+        return httpx.Response(200, json={"counts": {"ALLOWED": size}, "total": size, "trend": points})
+
+    client = RuntimeClient("http://runtime.test", "viewer", transport=httpx.MockTransport(serve))
+    try:
+        source = LiveRuntimeSource(client, "http://runtime.test", cache_ttl=60)
+        assert source.summary().total == 1
+        size = 2
+        assert len(source.request_rows().candidates) == source.summary().total == 2
+        status = 403
+        with pytest.raises(RuntimeUnauthorized):
+            source.summary()
+    finally:
+        client.close()
+
+
+def test_request_rows_preserves_legacy_summary_limit_and_truncation():
+    sample = CAPTURE["endpoints"]["requests"]["requests"][0]
+    requests = []
+
+    def serve(request):
+        assert request.url.path == "/api/requests"
+        assert request.method == "GET"
+        assert request.headers["authorization"] == "Bearer viewer"
+        requests.append(dict(request.url.params))
+        limit = int(request.url.params.get("limit", "200"))
+        return httpx.Response(200, json={"detail_level": "summary", "requests": [
+            dict(sample, request_id=f"{i:032x}") for i in range(limit)
+        ]})
+
+    client = RuntimeClient("http://runtime.test", "viewer", transport=httpx.MockTransport(serve))
+    try:
+        snapshot = LiveRuntimeSource(client, "http://runtime.test").request_rows()
+        assert len(snapshot.candidates) == 1000 and snapshot.truncated
+        assert requests == [{"dashboard": "1"}, {"limit": "1000"}]
     finally:
         client.close()

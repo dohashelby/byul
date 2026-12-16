@@ -114,6 +114,10 @@
         "instance_observed_at": {
           "$ref": "common.schema.json#/$defs/nullable_timestamp"
         },
+        "scope_started_at": {
+          "description": "Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier.",
+          "$ref": "common.schema.json#/$defs/nullable_timestamp"
+        },
         "instance_pod": {
           "type": [
             "string",

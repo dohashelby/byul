@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from serving_runtime.observation.observation_time_index import database_path, journal_identity, record_times
+from serving_runtime.observation.observation_time_index import database_path, fingerprint_matches, journal_fingerprint, journal_identity, record_times
 from serving_runtime.observation.store import JsonlStore
 
 
@@ -54,6 +54,10 @@ class EventKeyIndex:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS observation_time_state (id INTEGER PRIMARY KEY CHECK(id=1), "
                     "device INTEGER, inode INTEGER, size INTEGER, modified INTEGER, invalid INTEGER NOT NULL)"
+                )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS observation_journal_fingerprint ("
+                    "id INTEGER PRIMARY KEY CHECK(id=1), offset INTEGER, length INTEGER, sha256 TEXT)"
                 )
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS observation_index_integrity ("
@@ -107,6 +111,13 @@ class EventKeyIndex:
         saved = self._time_state()
         if self.db.execute("SELECT dirty FROM observation_index_integrity WHERE id=1").fetchone() != (0,):
             saved = None
+        if (saved is not None and current[0] is not None
+                and (saved[0] is None or saved[2] > current[2])):
+            saved = None
+        if saved is not None and current[0] is not None:
+            with self.store._open(os.O_RDONLY) as source:
+                if not fingerprint_matches(self.db, source, saved[2]):
+                    saved = None
         if saved is not None and saved[:4] == current:
             return
         # Inside this process JsonlStore serializes appends and replaces
@@ -121,6 +132,7 @@ class EventKeyIndex:
                 self.db.execute("DELETE FROM keys")
                 self.db.execute("DELETE FROM observation_times")
             invalid = saved[4] if appended else 0
+            fingerprint = None
             if current[0] is not None:
                 with self.store._open(os.O_RDONLY) as source:
                     if appended and saved[2]:
@@ -141,16 +153,22 @@ class EventKeyIndex:
                             invalid += 1
                             continue
                         invalid += self._index_record(raw, offset)
+                    fingerprint = journal_fingerprint(source, current[2])
                     if journal_identity(os.fstat(source.fileno())) != current:
                         raise OSError("observation journal changed while indexing")
-            self._save_state(current, invalid)
+            self._save_state(current, invalid, fingerprint)
 
     def _time_state(self):
         return self.db.execute(
             "SELECT device, inode, size, modified, invalid FROM observation_time_state WHERE id=1"
         ).fetchone()
 
-    def _save_state(self, identity, invalid):
+    def _save_state(self, identity, invalid, fingerprint):
+        self.db.execute("DELETE FROM observation_journal_fingerprint")
+        if fingerprint is not None:
+            self.db.execute(
+                "INSERT INTO observation_journal_fingerprint VALUES (1, ?, ?, ?)", fingerprint
+            )
         self.db.execute(
             "INSERT OR REPLACE INTO observation_time_state VALUES (1, ?, ?, ?, ?, ?)", (*identity, invalid)
         )
@@ -187,12 +205,14 @@ class EventKeyIndex:
             try:
                 with self.store._open(os.O_RDONLY) as source:
                     previous = journal_identity(os.fstat(source.fileno()))
+                    prefix_valid = fingerprint_matches(self.db, source, previous[2])
                     if previous[2]:
                         source.seek(-1, os.SEEK_END)
                         if source.read(1) != b"\n":
                             raise OSError("observation journal ends in an incomplete record")
             except FileNotFoundError:
                 previous = None
+                prefix_valid = False
             if records:
                 self.store.append_batch(records)
-                self._sync(previous)
+                self._sync(previous if prefix_valid else None)

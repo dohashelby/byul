@@ -126,6 +126,10 @@ def install_aux_collectors(
         sampler = ProcessMemorySampler(writer, interval_s=mem_interval, pod_uid=pod_uid)
         writer.memory_sampler = sampler
         sampler.start()
+    if env_bool(env, "BYUL_AUDIT_SHARED_MEMORY", False):
+        from serving_runtime.audit_plugin.shared_memory import install_shared_memory_observer
+
+        writer.shared_memory_observer = install_shared_memory_observer(writer, pod_uid=pod_uid)
     if env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
         from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
 

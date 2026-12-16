@@ -1,6 +1,6 @@
 """Pure request validation and policy decisions for the MVP gateway."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import re
@@ -16,8 +16,8 @@ from serving_runtime.policy.policy import (
     DuplicateKeyError,
     ExtraFieldRule,
     PolicyState,
-    _object_without_duplicates,
-    _reject_json_constant,
+    object_without_duplicates,
+    reject_json_constant,
 )
 from serving_runtime.policy.selected_profile import SAMPLING_FIELDS, UNSUPPORTED_ENTRY_GROUPS
 
@@ -101,14 +101,15 @@ class Decision:
     source: str = "gateway"
     engine_http_status: int | None = None
     retry_after: str | None = None
-    # Non-dataclass optional metadata so dataclasses.asdict(Decision) keeps its
-    # 12-field contract intact for strict/default requests.
+    # Legacy optional metadata remains outside the public decision projection.
+    # Value-free response proof is a separate explicit request-local field.
     tools_meta: ClassVar[dict[str, Any] | None] = None
     schema_meta: ClassVar[dict[str, Any] | None] = None
     allowed_response_tool_names: ClassVar[frozenset[str] | None] = None
     tool_messages_meta: ClassVar[dict[str, Any] | None] = None
     tool_call_markers_meta: ClassVar[dict[str, Any] | None] = None
     image_meta: ClassVar[dict[str, Any] | None] = None
+    response_evidence: dict[str, bool] = field(default_factory=dict, compare=False, repr=False, kw_only=True)
 
 
 def attach_image_meta(decision: Decision, image_meta: dict[str, Any] | None) -> Decision:
@@ -227,8 +228,8 @@ def _parse_request_document(body: bytes) -> dict[str, Any] | Decision:
         text = body.decode("utf-8")
         document = json.loads(
             text,
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError:
         return _decision("INVALID", 400, "MALFORMED_JSON", "request body is not UTF-8")
@@ -303,6 +304,16 @@ def _output_limit_field(document: dict[str, Any], *, lab: bool) -> str | Decisio
     return "max_completion_tokens"
 
 
+def _token_id_array(value: Any) -> bool:
+    # A batch of token-ID sequences is distinct from text batches and malformed
+    # arrays. Empty arrays and booleans do not establish a token-ID input.
+    return isinstance(value, list) and bool(value) and (
+        all(type(item) is int and item >= 0 for item in value)
+        or all(isinstance(item, list) and item and all(type(token) is int and token >= 0 for token in item)
+               for item in value)
+    )
+
+
 def _validate_input(
     document: dict[str, Any], request_kind: str, model: str, *, allow_message_names: bool, allow_image_parts: bool
 ) -> Decision | None:
@@ -335,6 +346,7 @@ def _validate_input(
                 400,
                 "INVALID_MESSAGES",
                 "messages do not match the supported format",
+                rule_id="input_validation",
                 model=model,
             )
     elif not isinstance(document.get("prompt"), str):
@@ -343,6 +355,7 @@ def _validate_input(
             400,
             "INVALID_PROMPT_TYPE",
             "prompt must be a single string; arrays and token-id arrays are unsupported",
+            rule_id="token_id_input" if _token_id_array(document.get("prompt")) else "input_validation",
             model=model,
         )
     return None
@@ -420,6 +433,7 @@ def validate_request(
             400,
             "UNSUPPORTED_FIELD",
             f"unsupported field(s): {', '.join(unsupported)}",
+            rule_id="token_id_input" if set(unsupported) & {"prompt_token_ids", "input_ids"} else None,
         )
 
     model_value = document.get("model")

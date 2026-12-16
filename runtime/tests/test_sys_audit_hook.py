@@ -18,6 +18,40 @@ from serving_runtime.audit_plugin.plugin import AuditSpanWriter, WriterOptions, 
 
 
 class SysAuditHookTests(unittest.TestCase):
+    def test_local_date_round_trip_preserves_request_scope(self):
+        from datetime import date
+        import pickle
+
+        from serving_runtime.audit_plugin.sys_audit import (
+            SysAuditCollector,
+            install_sys_audit_hook,
+            uninstall_sys_audit_hook,
+        )
+
+        # Only decode a plain date produced here. No external binary input.
+        sample = date(2026, 12, 15)
+        payload = pickle.dumps(sample)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log = Path(tmpdir) / "engine_audit.jsonl"
+            with AuditSpanWriter(log, options=WriterOptions(async_write=False)) as writer:
+                collector = SysAuditCollector(writer, pod_uid="pod-local")
+                collector.mark_startup_complete()
+                install_sys_audit_hook(collector)
+                try:
+                    for rid in ("a" * 32, "b" * 32):
+                        with request_context("chatcmpl-" + rid):
+                            self.assertEqual(pickle.loads(payload), sample)
+                    self.assertEqual(pickle.loads(payload), sample)
+                finally:
+                    uninstall_sys_audit_hook()
+            records = [json.loads(line) for line in log.read_text().splitlines()]
+            events = [row for row in records if row["audit_event"] == "pickle.find_class"]
+            self.assertEqual([(row["scope"], row["gateway_request_id"]) for row in events],
+                             [("request", "a" * 32), ("request", "b" * 32), ("background", None)])
+            for row in events:
+                self.assertEqual(row["pod_uid"], "pod-local")
+                self.assertEqual(row["detail"], {"module": "datetime", "name": "date"})
+
     def test_audit_hook_captures_threat_events_and_scopes_without_blocking(self) -> None:
         from serving_runtime.audit_plugin.sys_audit import (
             SysAuditCollector,

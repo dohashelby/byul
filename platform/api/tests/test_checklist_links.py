@@ -25,16 +25,16 @@ def test_all_selected_links_match_pack_and_do_not_add_exclusions():
 
 
 def test_mapping_is_source_specific_and_does_not_make_verdicts():
-    assert checks_for_record({"decision": {"rule_id": "authentication"}}, "gateway") == ["OBS-01", "REQ-04"]
+    assert checks_for_record({"decision": {"rule_id": "authentication"}}, "gateway") == ["REQ-04"]
     assert checks_for_record({"rule_id": "TG-SECRET-01"}, "tetragon") == ["PLT-04"]
-    assert checks_for_record({"rule_id": "TG-SECRET-01"}, "gateway") == ["OBS-01"]
+    assert checks_for_record({"rule_id": "TG-SECRET-01"}, "gateway") == []
     assert checks_for_record({"related_checks": ["CHK-SUP-001", "SUP-01", "garbage"]}, "unknown") == []
     assert checks_for_record({"related_checks": ["CHK-REQ-004", "REQ-04"]}, "unknown") == ["REQ-04"]
     report = coverage([{"related_checks": ["REQ-04"], "outcome": "denied", "data_origin": "MEASURED"}])
     row = next(r for r in report["items"] if r["framework_id"] == "CHK-REQ-004")
-    assert row["observed_events"] == 1 and row["observation_state"] == "observed"
+    assert row["observed_events"] == 0 and row["declared_events"] == 1 and row["observation_state"] == "declared"
     assert not any(k in row for k in ("verdict", "pass", "approved"))
-    assert sum(r["observed_events"] for r in report["items"]) == 1
+    assert sum(r["observed_events"] for r in report["items"]) == 0
 
 
 def test_refs_keep_exact_hash_and_drop_malformed_values():
@@ -46,18 +46,18 @@ def test_refs_keep_exact_hash_and_drop_malformed_values():
 def test_code_selection_gateway_rule_counts_as_sup_008_only_for_gateway():
     record = {"decision": {"rule_id": "request_code_selection", "result": "INVALID"}}
     related = checks_for_record(record, "gateway")
-    assert related == ["OBS-01", "SUP-08"]
+    assert related == ["SUP-08"]
     for source in ("tetragon", "hubble", "management_listener", "unknown"):
         assert "SUP-08" not in checks_for_record(record, source)
         assert "SUP-08" not in checks_for_record({"rule_id": "request_code_selection"}, source)
     # Legacy gateway records without a decision object use the top-level rule.
     assert checks_for_record({"rule_id": "request_code_selection"}, "gateway") == related
     assert checks_for_record({"decision": {"rule_id": None},
-                              "rule_id": "request_code_selection"}, "gateway") == ["OBS-01"]
+                              "rule_id": "request_code_selection"}, "gateway") == []
     report = coverage([{"related_checks": related}])
     row = next(r for r in report["items"] if r["framework_id"] == "CHK-SUP-008")
     assert row["rules"] == ["request_code_selection", "TG-CODE-01", "launch_settings_drift"]
-    assert row["observed_events"] == 1 and row["observation_state"] == "observed"
+    assert row["observed_events"] == 0 and row["declared_events"] == 1 and row["observation_state"] == "declared"
     assert not any(k in row for k in ("verdict", "pass", "approved"))
 
 
@@ -84,4 +84,4 @@ def test_coverage_counts_and_windows_come_from_one_snapshot(example_client):
     example_client.app.state.byul.runtime.events = events
     result = example_client.get("/api/runtime/checks").json()
     assert len(calls) == 1 and result["source_windows"] == window
-    assert next(r for r in result["items"] if r["update"]["id"] == "REQ-04")["observed_events"] == 1
+    assert next(r for r in result["items"] if r["update"]["id"] == "REQ-04")["declared_events"] == 1

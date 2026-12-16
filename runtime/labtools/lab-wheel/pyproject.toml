@@ -13,3 +13,6 @@ dependencies = []
 where = ["src"]
 include = ["byul_runtime_lab*"]
 namespaces = false
+
+[tool.setuptools.package-data]
+byul_runtime_lab = ["fixtures/*.json"]

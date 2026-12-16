@@ -20,7 +20,7 @@ import stat
 from threading import Lock
 from typing import Any
 
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import DuplicateKeyError, object_without_duplicates, reject_json_constant
 
 
 SCHEMA_VERSION = "runtime-auth/1.0"
@@ -385,8 +385,8 @@ def _parse_auth_bytes(path_text: str, raw: bytes) -> AuthState:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except DuplicateKeyError as error:
         return _error(path_text, loaded_at, "DUPLICATE_KEY", str(error), digest)

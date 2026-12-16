@@ -3,6 +3,7 @@ import { requestBreakdown, reasonScope } from "./runtime/requestStats";
 import { reportSearch } from "../lib/reportRef";
 import { verification } from "../components/spatial/protection";
 import { RuntimeConsole } from "../components/spatial/RuntimeConsole";
+import { AccountActivityPanel } from "./runtime/AccountActivityPanel";
 import { useSpatialMode } from "../components/spatial/Stage";
 import { useState } from "react";
 import { isNetworkDrop } from "./runtime/presentation";
@@ -18,7 +19,8 @@ import { bucketize, inRange } from "../lib/time";
 import { carry } from "../lib/url";
 import { collectorNeedsAttention } from "./runtime/problems";
 import { EventWindowNote } from "./runtime/EventWindowNote";
-import { engineText, healthText, ServingStatus, Verification } from "./runtime/ui/DashboardStatus";
+import { engineText, healthText, ServingResourceTrends, ServingStatus, Verification } from "./runtime/ui/DashboardStatus";
+import { useDashboardGpu } from "./runtime/ui/dashboardGpu";
 import { EventPanel } from "./runtime/ui/EventPanel";
 import { attributionFor, eventResult, RESULT_SERIES, isImportant, isExample } from "./runtime/ui/eventDisplay";
 import { CopyId, Fold, RuntimeState } from "./runtime/ui/Panels";
@@ -40,6 +42,11 @@ export function DashboardPage() {
   const accessDenied = [overview.error, requests.error, events.error].some((error) => errorKind(error) === "forbidden");
   const observedStatus = o?.status?.item;
   const status = scopeReady && (!view.selectedTarget || observedStatus?.target.target_ref === view.selectedTarget) ? observedStatus : null;
+  const allowGpu = scopeReady && (!view.selectedTarget || status) && !gpu.isError;
+  const { gpu: dashboardGpu, epoch: gpuEpoch, observedStatus: resourceStatus, kvScope, kvScopePending } =
+    useDashboardGpu(observedStatus, allowGpu ? gpu.data : undefined);
+  const servingStatus = scopeReady && (!view.selectedTarget || resourceStatus?.target.target_ref === view.selectedTarget)
+    && !overview.isError && !o?.status_error ? resourceStatus : null;
   const binding = verification(overview.isError ? null : status);
   const qrows = (requests.data?.items ?? []).filter((r) => inRange(r.recorded_at, view.range) && view.match(r.target_ref));
   const scopedEvents = (events.data?.items ?? []).filter((e) => inRange(e.recorded_at, view.range) && view.match(e.target_ref));
@@ -158,7 +165,7 @@ export function DashboardPage() {
         status={overview.isError ? undefined : status}
         requests={requests.isSuccess && scopeReady ? qrows : undefined}
         events={events.isSuccess && scopeReady ? erows : undefined}
-        gpu={scopeReady && (!view.selectedTarget || status) ? gpu.data?.item ?? undefined : undefined}
+        gpu={dashboardGpu?.item}
         gpuFailed={gpu.isError} reasons={requests.isSuccess ? top : []}
         stats={stats} blocked={stats.stopped}
         dropped={erows.filter(isNetworkDrop).length}
@@ -217,10 +224,16 @@ export function DashboardPage() {
       <div className={`${m.lower} ${layout.charts}`}>
         {events.isSuccess && scopeReady && <Observations range={view.range} rows={erows} href={link} partial={!!limitedEvents}/>}
       <RuntimeSection title="서빙 상태" info="현재 수집기가 확인한 수치만 표시합니다." to={link("/runtime/target")}>
-        <ServingStatus status={status} gpu={scopeReady && (!view.selectedTarget || status) ? gpu.data : undefined} to={link("/runtime/observe/collectors")} />
+        <ServingStatus status={servingStatus} gpu={dashboardGpu} kvScopePending={kvScopePending} to={link("/runtime/observe/collectors")} />
       </RuntimeSection>
       </div>
       </>)}
+      <AccountActivityPanel />
+      <ServingResourceTrends key={JSON.stringify([view.env, view.selectedTarget])}
+        identity={resourceStatus}
+        live={scopeReady && (o?.status?.source?.mode === "live" || gpu.data?.source.mode === "live")}
+        status={o?.status?.source?.mode === "live" && !kvScopePending ? servingStatus : null}
+        gpu={dashboardGpu?.source.mode === "live" ? dashboardGpu.item : undefined} gpuEpoch={gpuEpoch} kvScope={kvScope} />
       <div className={m.lower}>
         <RecentEvents events={important} eventPath={link("/runtime/events")} onEvent={(id) => view.patch({ sel: id })} />
       </div>

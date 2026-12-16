@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -1994,10 +1995,13 @@ class EvidenceTests(unittest.TestCase):
         import os
 
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             public = root / "public"
             public.mkdir(mode=0o2750)
             public.chmod(0o2750)
+            # Darwin can discard setgid on directories at creation. Linux must retain it.
+            initial_mode = stat.S_IMODE(public.stat().st_mode)
+            self.assertIn(initial_mode, (0o750, 0o2750) if sys.platform == "darwin" else (0o2750,))
             checker = AWSAcceptance(
                 arguments(root, cases=("AWS-06",), public_report_dir=public), runner=FakeRunner(), http=FakeHTTP([])
             )
@@ -2036,7 +2040,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertNotIn(secret, published.read_text())
             self.assertEqual(stat.S_IMODE(published.stat().st_mode), 0o640)
             self.assertEqual(published.stat().st_gid, public.stat().st_gid)
-            self.assertEqual(stat.S_IMODE(public.stat().st_mode), 0o2750)
+            self.assertEqual(stat.S_IMODE(public.stat().st_mode), initial_mode)
             for path in (private, markdown):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(list(public.glob(".verification-*")), [])
@@ -2046,7 +2050,7 @@ class EvidenceTests(unittest.TestCase):
         from serving_runtime.devtools.lab_report import LabReportSource, REPORT_SCHEMA
 
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             report = {
                 "run_id": "aws-acceptance-20200101T000000Z-1",
                 "started_at": "2020-01-01T00:00:00Z",
@@ -2085,7 +2089,7 @@ class EvidenceTests(unittest.TestCase):
 
         for status, expected in (("failed", 1), ("unknown", 3), ("not_run", 3), ("passed", 0)):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
+                root = Path(temporary).resolve()
                 public = root / "public"
                 public.mkdir(mode=0o2750)
                 args = arguments(root, cases=("AWS-06",), public_report_dir=public)
@@ -2103,7 +2107,7 @@ class EvidenceTests(unittest.TestCase):
         from labtools.aws_lab_acceptance import ConfigurationError
 
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             checker = AWSAcceptance(
                 arguments(root, cases=("AWS-06",), public_report_dir=root / "missing"),
                 runner=FakeRunner(),

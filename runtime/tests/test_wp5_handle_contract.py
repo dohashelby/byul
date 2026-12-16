@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from serving_runtime.gateway import request_flow as module
+from serving_runtime.gateway import request_flow as module, request_validation
 from serving_runtime.gateway.auth import AuthResult, Principal, CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.cache_isolation import CacheSaltKey
@@ -19,7 +19,18 @@ from serving_runtime.policy.policy import Policy, PolicyState
 from serving_runtime.policy.policy_state import RevocationState
 
 
+def decision_contract(value):
+    # This fixture replaces the relay, so response inspection cannot have run.
+    # Assert that boundary explicitly, then retain the frozen public decision
+    # trace. Actual response proof is covered by producer/API regressions.
+    result = asdict(value)
+    assert result.pop("response_evidence") == {}
+    return result
+
+
 def normalized(value):
+    if isinstance(value, Decision):
+        return normalized(decision_contract(value))
     if is_dataclass(value):
         return normalized(asdict(value))
     if isinstance(value, bytes):
@@ -169,7 +180,7 @@ class Records(EventSource):
 
     def build(self, event, request_id, decision, **kwargs):
         self.event("build:" + event, request_id, decision, **kwargs)
-        return {"event": event, "request_id": request_id, "decision": asdict(decision), **kwargs}
+        return {"event": event, "request_id": request_id, "decision": decision_contract(decision), **kwargs}
 
     def append(self, record):
         self.event("append:" + record["event"], record)
@@ -405,7 +416,7 @@ def observe(options):
         lambda target: ("TARGET_TEST_HOLD", "test target conflict") if "hold" in errors else None,
         cache_salt_key=key,
     )
-    real_evaluate, real_validate = module.evaluate_policy, module.validate_request
+    real_evaluate, real_validate = module.evaluate_policy, request_validation.validate_request
 
     def evaluate(*args, **kwargs):
         events.append(["evaluate_policy"])
@@ -429,7 +440,7 @@ def observe(options):
             return {"ready": True}
         return module_isolation(*args, **kwargs)
 
-    module_isolation = module.isolation_status
+    module_isolation = request_validation.isolation_status
 
     def clock():
         value = (
@@ -456,8 +467,9 @@ def observe(options):
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(module, "evaluate_policy", evaluate))
-        stack.enter_context(patch.object(module, "validate_request", validate))
-        stack.enter_context(patch.object(module, "isolation_status", isolation))
+        stack.enter_context(patch.object(request_validation, "evaluate_policy", evaluate))
+        stack.enter_context(patch.object(request_validation, "validate_request", validate))
+        stack.enter_context(patch.object(request_validation, "isolation_status", isolation))
         stack.enter_context(patch.object(module.time, "monotonic", clock))
         stack.enter_context(patch.object(module, "write_response_before", write))
         if "salt-failure" in errors:

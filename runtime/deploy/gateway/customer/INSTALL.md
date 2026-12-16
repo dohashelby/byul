@@ -2,7 +2,7 @@
 
 **로그인은 기본으로 켜져 있습니다. `BYUL_LOGIN_DISABLED=1`은 개발용입니다. 고객 환경에서는 로그인을 끄지 마세요. 끄면 모든 쓰기가 열립니다.**
 
-대상은 Kubernetes, Cilium/Hubble, Tetragon과 승인된 vLLM 또는 SGLang 엔진이 이미 있는 고객 클러스터다. 고객이 승인한 정책·대상·관측 intent로 새 묶음을 발급한다. 고객 입력은 `customer-bundle-template/`을 참고한다. `gateway_cache_isolation`을 생략하면 제품 기본값인 `per_principal`이 적용된다.
+대상은 Kubernetes, Cilium/Hubble, Tetragon과 승인된 vLLM 또는 SGLang 엔진이 이미 있는 고객 클러스터다. 고객이 승인한 정책·대상·관측 intent로 새 묶음을 발급한다. 고객 입력 예시는 배포 묶음의 `customer-bundle-template/`에서 확인한다. 소스 저장소에서는 `runtime/tests/fixtures/bundle-server-vllm.json`과 `runtime/tests/fixtures/bundle-server-sglang.json`으로 입력 구조를 볼 수 있다. 시험 파일의 예시 해시와 대상을 운영에 사용하지 않는다. `gateway_cache_isolation`을 생략하면 제품 기본값인 `per_principal`이 적용된다.
 
 명령은 운영자 단말에서 실행한다. 호스트 명령은 지정한 Gateway 노드에서 실행한다. 토큰·계정·IP·인증서 원문은 설치 기록에 남기지 않는다. 빈 변수나 예시 digest로는 진행하지 않는다.
 
@@ -85,7 +85,7 @@ sudo ctr --namespace k8s.io images ls
 
 ## 3. 고객 정책 묶음 발급·검증
 
-고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. 아래 블록을 실행하기 전에 플랫폼 승인 기록의 값을 `POLICY_SHA256` 환경변수로 내보낸다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 입력 예시는 `customer-bundle-template/server-values.example.json`이다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
+고객 플랫폼에서 CONFIRMED 정책의 정확한 파일과 **독립 승인 해시(`POLICY_SHA256`)**, 엔진 실측값을 대입한 `SERVER_VALUES_FILE`, 승인 intent를 준비한다. 아래 블록을 실행하기 전에 플랫폼 승인 기록의 값을 `POLICY_SHA256` 환경변수로 내보낸다. `SERVER_VALUES_FILE`의 엔진 image digest·모델 revision·제품 wheel SHA-256을 live 엔진과 이 패키지의 wheel 해시에 대조한다. 배포 묶음에서 `customer-bundle-template/server-values.example.json`의 제공 여부를 확인한다. 예시가 없으면 플랫폼 담당자에게 승인된 입력값을 요청한다. `gateway_cache_isolation`을 생략한 고객 입력에서 제품 기본값이 결과에 반영됐는지 검사한다.
 
 ```sh
 (

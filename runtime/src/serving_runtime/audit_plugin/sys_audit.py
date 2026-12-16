@@ -5,8 +5,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import sys
 import threading
@@ -17,6 +19,7 @@ from serving_runtime.audit_plugin.context import (
     PLUGIN_VERSION,
     current_request_id,
     gateway_request_id,
+    request_context,
 )
 from serving_runtime.common.request_ids import tagged_vllm_batch_id
 
@@ -135,7 +138,11 @@ def active_batch_context(request_ids: Iterable[str]) -> Iterator[None]:
     """Bind the engine-core/worker active batch request IDs for sys.audit attribution."""
     token = _SCOPED_BATCH_IDS.set(_normalized_batch_ids(request_ids))
     try:
-        yield
+        # A batch may be entered from a request task. Its inherited request
+        # does not identify all scheduled work. A nested explicit request
+        # context may still bind a genuinely per-request operation.
+        with request_context(None):
+            yield
     finally:
         _SCOPED_BATCH_IDS.reset(token)
 
@@ -147,8 +154,75 @@ def _sanitize_open_path(raw_path: object, prefixes: tuple[str, ...]) -> str | No
         return None
     for prefix in prefixes:
         if path_str.startswith(prefix) or (prefix.startswith("/.") and prefix in path_str):
-            return f"{prefix.rstrip('/')}/{Path(path_str).name}" if path_str != prefix else prefix
+            return hashlib.sha256(os.fsencode(path_str)).hexdigest()
     return None
+
+
+_FILE_TOKEN = object()
+
+
+def _file_start(path: Path) -> tuple[str, str]:
+    if not path.is_absolute() or ".." in path.parts or path.anchor != "/":
+        raise ValueError("absolute file target required")
+    return hashlib.sha256(str(path).encode("utf-8")).hexdigest(), datetime.now(timezone.utc).isoformat()
+
+
+def _read_verified_bytes(path: Path, expected_sha256: str) -> bytes:
+    """Pin each directory and reject links, special files, changes and wrong bytes."""
+    directory = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb", buffering=0) as source:
+            before = os.fstat(source.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_mode & 0o022
+                    or before.st_uid not in {0, os.geteuid()} or not 0 < before.st_size <= 8192):
+                raise PermissionError("verified audit read requires a safe small regular file")
+            data = os.read(fd, before.st_size)
+            after = os.fstat(source.fileno())
+            current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            signature = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if (signature(before) != signature(after) or signature(after) != signature(current)
+                    or len(data) != before.st_size or hashlib.sha256(data).hexdigest() != expected_sha256):
+                raise ValueError("verified audit read changed or differs from approved bytes")
+            return data
+    finally:
+        os.close(directory)
+
+
+def audited_read_bytes(path: Path, *, expected_sha256: str | None = None) -> bytes:
+    """Optionally require verified bytes and a synchronous fail-closed request audit."""
+    target, start = _file_start(path)
+    collector = _ACTIVE_COLLECTOR
+    if expected_sha256 is not None:
+        if (collector is None or not _DISPATCHER_INSTALLED or not collector._pod_uid
+                or collector._resolve_scope()[0] != "request"
+                or not collector._writer.runtime_fail_closed or collector._writer.async_write):
+            raise RuntimeError("verified file read requires fail-closed synchronous request auditing")
+        collector._writer.ensure_healthy()
+        data = _read_verified_bytes(path, expected_sha256)
+    else:
+        data = path.read_bytes()
+    if data:
+        sys.audit("byul.file.read", _FILE_TOKEN, target, start)
+    if expected_sha256 is not None:
+        if collector is not _ACTIVE_COLLECTOR:
+            raise RuntimeError("audit collector changed during verified file read")
+        collector._writer.sync()
+    return data
+
+
+def audited_create_bytes(path: Path, data: bytes) -> int:
+    """Write a new file exclusively, reporting only a completed nonempty write."""
+    target, start = _file_start(path)
+    with path.open("xb") as stream:
+        count = stream.write(data)
+    if count and count == len(data):
+        sys.audit("byul.file.write", _FILE_TOKEN, target, start)
+    return count
 
 
 def _sanitize_event_detail(
@@ -198,7 +272,9 @@ def _sanitize_event_detail(
         if matched is None:
             return None
         mode = str(args[1])[:16] if len(args) > 1 and args[1] is not None else None
-        return {"path_match": matched, "mode": mode}
+        return {"target_sha256": matched, "mode": mode}
+    if event in ("byul.file.read", "byul.file.write") and len(args) == 3 and args[0] is _FILE_TOKEN:
+        return {"target_sha256": args[1], "access": event.rsplit(".", 1)[1], "started_at": args[2]}
     return None
 
 
@@ -213,6 +289,8 @@ _WATCHED_EXACT: frozenset[str] = frozenset(
         "os.posix_spawn",
         "socket.connect",
         "open",
+        "byul.file.read",
+        "byul.file.write",
     }
 )
 
@@ -271,7 +349,6 @@ class SysAuditCollector:
         self._writer = writer
         self._engine = getattr(writer, "engine", "vllm")
         self._plugin_sha256 = getattr(writer, "plugin_sha256", None)
-        self._pid = os.getpid()
         self._allowed_import_roots = allowed_import_roots
         self._sensitive_path_prefixes = sensitive_path_prefixes
         self._pod_uid = pod_uid or os.environ.get("BYUL_AUDIT_POD_UID") or os.environ.get("POD_UID")
@@ -327,7 +404,7 @@ class SysAuditCollector:
                 gw_req_id,
                 batch_ids,
                 self._pod_uid,
-                self._pid,
+                os.getpid(),
                 threading.get_native_id(),
                 time.monotonic_ns(),
                 time.time_ns(),

@@ -42,6 +42,8 @@ class KubectlFetch:
             return self.runner(command, capture_output=True, text=True, timeout=timeout_s or self.timeout_s, check=False, **extra)
         except subprocess.TimeoutExpired as error:
             raise PullFailure("TIMEOUT") from error
+        except UnicodeError as error:
+            raise PullFailure("BAD_RESPONSE") from error
         except FileNotFoundError as error:
             raise PullFailure("KUBECTL_MISSING") from error
         except OSError as error:
@@ -74,9 +76,12 @@ class KubectlFetch:
             raise PullFailure("AGENT_LOOKUP_FAILED")
         try:
             items = json.loads(done.stdout)["items"]
-            for item in items:
-                if self._ready_on_node(item):
-                    return item["metadata"]["name"]
+            ready = [item["metadata"]["name"] for item in items
+                     if not item["metadata"].get("deletionTimestamp") and self._ready_on_node(item)]
+            if len(ready) > 1:
+                raise PullFailure("AGENT_LOOKUP_FAILED")
+            if ready and _POD_NAME.fullmatch(ready[0]):
+                return ready[0]
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise PullFailure("AGENT_LOOKUP_FAILED") from error
         raise PullFailure("AGENT_NOT_FOUND")

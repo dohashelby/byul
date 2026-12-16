@@ -58,6 +58,29 @@ describe("요청의 실제 처리 Pod와 관측 근거", () => {
     );
   });
 
+  it.each([
+    ["byul.file.read", "파일 읽기", true], ["byul.file.write", "파일 쓰기", true],
+    ["subprocess.Popen", "프로세스 실행", true], ["byul.file.read", "파일 읽기", false],
+  ] as const)("limits audited action to the matched request %s %s %s", async (audit_event, label, own) => {
+    const detail = structuredClone(sample);
+    const at = "2026-11-25T07:33:21Z";
+    const match = { request_id: own ? detail.request_id : "9".repeat(32), upstream_request_id: null,
+      source: "sys_audit" as const, audit_event };
+    detail.tetragon_attribution = {
+      state: "candidate", gateway_window: "read", observation_window: "read", truncated: false,
+      entries: [{
+        event_id: "feed:" + "a".repeat(64), observed_at: at, actor_state: "confirmed", request_state: "candidate",
+        basis: "same_pod_node_and_gateway_interval", candidate_count: 2, reason: "time_overlap",
+        clock: {state:"bounded", evidence_sha256:"b".repeat(64), gateway_earliest_at:at,
+          gateway_latest_at:at, gateway_observation_session_id:"c".repeat(32)},
+        attribution_evidence: { tier:"plugin_matched", plugin_match:match, plugin_matches:[match] },
+      }],
+    };
+    renderRequest(detail);
+    const section = within(await screen.findByRole("region", {name:"Tetragon 요청 귀속"}));
+    expect(Boolean(section.queryByText(new RegExp("감사 기록과 일치한 동작 · " + label)))).toBe(own);
+  });
+
   it("shows a missing clock separately from unverified sensor continuity", async () => {
     const detail = structuredClone(sample);
     const retained = { earliest_at: "2026-11-25T07:33:20Z", latest_at: "2026-11-25T07:33:21Z" };

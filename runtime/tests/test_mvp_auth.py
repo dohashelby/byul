@@ -18,8 +18,6 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import pytest
-
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.gateway.auth import (
     CHAT_ROUTE,
@@ -626,12 +624,14 @@ class AuthGatewayHttpTests(AuthHttpBase):
     def test_key_removal_denies_new_completions_and_allows_open_stream_to_finish(self) -> None:
         self.check_active_stream_revocation("/v1/completions", "remove")
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Timing-dependent rotation can observe two in-flight requests before the stream slot is released',
-        raises=pytest.RaisesExc(AssertionError, match='2 != 1'),
-        strict=False,
-    )
+    def wait_for_slots(self, expected: int, timeout: float = 2) -> None:
+        # The last HTTP bytes and final audit record can precede slot release.
+        deadline = time.monotonic() + timeout
+        while self.gateway._concurrency.status()["in_flight"] > expected:
+            self.assertLess(time.monotonic(), deadline, "the previous request kept its concurrency slot")
+            time.sleep(0.005)
+        self.assertEqual(self.gateway._concurrency.status()["in_flight"], expected)
+
     def test_key_rotation_preserves_the_original_stream_deadline(self) -> None:
         self.check_active_stream_revocation("/v1/chat/completions", "rotate", request_deadline_s=2)
 
@@ -681,7 +681,12 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.assertEqual(other["auth"]["principal_id"], "client-b")
                 self.assertTrue(other["delivery"]["attempted"])
                 if change == "rotate":
-                    self.assertEqual(self.post(normal, rotated_token, path=route)[0], 200)
+                    rotated_status, rotated_headers, _ = self.post(normal, rotated_token, path=route)
+                    self.assertEqual(rotated_status, 200)
+                    rotated = self.final_record(rotated_headers["X-Request-ID"])
+                    self.assertEqual(rotated["final_outcome"], "completed")
+                    self.assertEqual(rotated["auth"]["principal_id"], "client-a")
+                self.wait_for_slots(1, timeout=0.5)
                 self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 1)
 
                 if request_deadline_s is None:
@@ -720,14 +725,6 @@ class AuthGatewayHttpTests(AuthHttpBase):
         with patch("serving_runtime.gateway.request_flow.PrincipalRateLimiter", return_value=limiter):
             self.start(self.write_json("auth.json", document), max_concurrent_requests=1)
 
-        def wait_for_slot_release() -> None:
-            # Reading the last HTTP bytes or the final record can precede the
-            # request thread's release of the single concurrency slot.
-            deadline = time.monotonic() + 2
-            while self.gateway._concurrency.status()["in_flight"]:
-                self.assertLess(time.monotonic(), deadline, "the previous request kept its concurrency slot")
-                time.sleep(0.01)
-
         for token, model, code in (
             (None, "test-model", 401),
             (VIEWER_TOKEN, "test-model", 403),
@@ -738,7 +735,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
         status, headers, _ = self.post(chat(), INFERENCE_TOKEN)
         self.assertEqual(status, 200)
         self.final_record(headers["X-Request-ID"])
-        wait_for_slot_release()
+        self.wait_for_slots(0)
         before = self.receipts()
 
         completion = json.dumps({"model": "test-model", "prompt": "hello"}).encode()
@@ -753,7 +750,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
         self.assertEqual(record["decision"]["rule_id"], "principal_rate_limit")
         self.assertEqual(record["auth"]["principal_id"], "client-a")
         self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
-        wait_for_slot_release()
+        self.wait_for_slots(0)
 
         now_ns = 60 * 1_000_000_000
         self.engine.stall_after_events = 1
@@ -777,7 +774,7 @@ class AuthGatewayHttpTests(AuthHttpBase):
                 self.engine.release_stalled_streams()
             self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
             self.assertEqual(self.final_record(response.headers["X-Request-ID"])["final_outcome"], "completed")
-        wait_for_slot_release()
+        self.wait_for_slots(0)
         self.assertEqual(self.gateway.status()["concurrency"]["in_flight"], 0)
         self.assertEqual(self.post(completion, second_token, path="/v1/completions")[0], 200)
 

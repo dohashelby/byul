@@ -9,7 +9,9 @@ import re
 from typing import Any, Iterable
 
 from serving_runtime.common.clock import utc_now as _utc_now
-from serving_runtime.enforcement.process_events import EventError, exec_process, process_exit, process_metadata
+from serving_runtime.enforcement.process_events import EventError, exec_process, matches_engine, process_exit, process_metadata
+from serving_runtime.observation.event_scope import EventScope
+from serving_runtime.observation.scoped_journal import read_scoped, SCAN_BYTES, SCAN_RECORDS
 from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
 from serving_runtime.observation.store import JsonlStore, unique_event_keys
 
@@ -192,26 +194,6 @@ def _image_digest(process: Any) -> str | None:
     return match.group(0) if match else None
 
 
-def _matches_engine(event: dict[str, Any], intent: Any) -> bool:
-    process = event.get("process")
-    pod = process.get("pod") if isinstance(process, dict) else None
-    labels = pod.get("pod_labels") if isinstance(pod, dict) else None
-    container = pod.get("container") if isinstance(pod, dict) else None
-    container_name = container.get("name") if isinstance(container, dict) else None
-    return (
-        isinstance(pod, dict)
-        and pod.get("namespace") == intent.namespace
-        and isinstance(labels, dict)
-        and all(labels.get(key) == value for key, value in intent.engine.labels.items())
-        and (
-            intent.engine.container_name is None
-            or not isinstance(container_name, str)
-            or not container_name
-            or container_name == intent.engine.container_name
-        )
-    )
-
-
 def parse_tetragon(
     document: Any,
     *,
@@ -309,7 +291,7 @@ def parse_tetragon(
                     binary in allowlist
                     if binary is not None
                     and allowlist
-                    and (exec_policy is None or _matches_engine(event, exec_policy.intent))
+                    and (exec_policy is None or matches_engine(event, exec_policy.intent))
                     else None
                 ),
             }
@@ -317,7 +299,7 @@ def parse_tetragon(
         normalized["process"] = exec_process(event)
         # Suspect paths are suspicious in every Pod. Engine phases, exceptions,
         # and the engine cache root require positive selector attribution.
-        if exec_policy is not None and _matches_engine(event, exec_policy.intent):
+        if exec_policy is not None and matches_engine(event, exec_policy.intent):
             parent = event.get("parent")
             parent_binary = (
                 parent.get("binary")
@@ -447,6 +429,11 @@ def parse_tetragon(
             "action_mode": action_mode,
         }
     )
+    # Host PIDs are not comparable with Python's PID inside the engine container.
+    if identity and identity.get("state") == "confirmed":
+        ns_pid = identity.get("ns_pid")
+        if type(ns_pid) is int and ns_pid > 0:
+            normalized["container_pid"] = ns_pid
     if exec_policy is not None and normalized["rule_id"] == "TG-CACHE-01":
         normalized.update(exec_policy.classify_cache_write(file_path))
     if code_rule:
@@ -680,6 +667,10 @@ class ObservationQuery:
         "verdict",
         "rule_id",
         "rule_ids",
+        "from",
+        "to",
+        "event_id",
+        "flow",
         "data_origin",
         "environment",
         "run_id",
@@ -694,6 +685,7 @@ class ObservationQuery:
         if unknown:
             raise ValueError(f"unknown observation filters: {', '.join(sorted(unknown))}")
         rule_ids = active.pop("rule_ids", None)
+        scope = EventScope(active, rule_ids)
         rules = None
         if rule_ids is not None:
             rules = rule_ids.split(",")
@@ -707,14 +699,20 @@ class ObservationQuery:
                 raise ValueError(
                     "rule_ids requires source=tetragon and 1 through 5 distinct TG rule IDs; cannot combine with rule_id"
                 )
-        records, corrupt, history_truncated = self.store.read_recent()
+        def matches(item):
+            return (all(item.get(name) == value for name, value in active.items())
+                    and (rules is None or item.get("rule_id") in rules)
+                    and scope.matches(item))
+
+        scoped = bool(scope.start or scope.end or scope.event_id)
+        if scoped:
+            records, corrupt, history_truncated = read_scoped(
+                self.store, matches, scope.event_id[5:] if scope.event_id else None,
+                start=scope.start, end=scope.end)
+        else:
+            records, corrupt, history_truncated = self.store.read_recent()
         records, duplicate_event_keys = unique_event_keys(records)
-        filtered = [
-            item
-            for item in records
-            if all(item.get(name) == value for name, value in active.items())
-            and (rules is None or item.get("rule_id") in rules)
-        ]
+        filtered = [item for item in records if matches(item)]
         filtered.sort(key=lambda item: str(item.get("observed_at", "")), reverse=True)
         dimensions = (
             "source",
@@ -747,7 +745,7 @@ class ObservationQuery:
         hubble_dropped = [item for item in hubble_items if item.get("verdict") == "dropped"][:25]
         hubble_other = [item for item in hubble_items if item.get("verdict") != "dropped"]
         hubble_observations = hubble_dropped + hubble_other[: 50 - len(hubble_dropped)]
-        observations = filtered[:50]
+        observations = scope.recent(filtered)
         if rules is not None:
             # One protected tail read for the whole group; reserve ten rows for
             # each rule before applying the existing 50-row response ceiling.
@@ -768,11 +766,12 @@ class ObservationQuery:
             "corrupt_details": corrupt[:20],
             "duplicate_event_keys": duplicate_event_keys,
             "window": {
-                "truncated": history_truncated,
-                "counts_lower_bound": history_truncated,
+                "truncated": history_truncated or scope.incomplete,
+                "counts_lower_bound": history_truncated or scope.incomplete,
                 "max_bytes": 4 * 1024 * 1024,
                 "max_records": 4096,
-                "scope": "recent_journal_tail",
+                "scope": "filtered_retained_journal" if scoped else "recent_journal_tail",
+                **({"scan_max_bytes": SCAN_BYTES, "scan_max_records": SCAN_RECORDS} if scoped else {}),
                 "rule_groups": {"max_rules": 5, "per_rule_limit": 10},
             },
             "generated_at": _utc_now(),

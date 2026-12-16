@@ -144,3 +144,23 @@ it("viewer의 Hubble 상세에는 원본 탭을 표시하지 않는다", async (
   expect(await screen.findByRole("heading", { name: "네트워크 기록" })).toBeTruthy();
   expect(screen.queryByRole("tab", { name: "원본 기록" })).toBeNull();
 });
+
+it("정책 차단 필터는 일반 드롭과 전달을 제외하고 클릭한 경로와 근거를 보여 준다", async () => {
+  const items = [["DROPPED", "policy_denied"], ["DROPPED", "OTHER"], ["FORWARDED", "POLICY_DENIED"]].map(([verdict, reason], i) => ({
+    ...hubble, event_id: `network-${i}`,
+    observation: { ...hubble.observation, src_pod: `client-${i}`, dst_pod: "engine", verdict, reason },
+  }));
+  const calls = mockApi({ "/api/runtime/events": { items, source: SOURCE, invalid: [], truncated: true } });
+  renderAt("/hubble", "/hubble", <HubbleEvents />);
+  const option = await screen.findByRole("option", { name: "정책 차단만" });
+  fireEvent.change(option.closest("select")!, { target: { value: "policy_denied" } });
+  await screen.findByRole("button", { name: "기록 보기" });
+  expect(calls.some(({ url }) => url.includes("verdict=policy_denied") && url.includes("source=hubble"))).toBe(true);
+  expect(screen.getByText(/네트워크 기록 일부만/)).toBeTruthy();
+  fireEvent.change(screen.getByRole("textbox", { name: "네트워크 검색" }), { target: { value: "정책 차단" } });
+  fireEvent.click(screen.getByRole("button", { name: "기록 보기" }));
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.textContent).toContain("client-0");
+  expect(panel.textContent).toContain("engine");
+  expect(panel.textContent).toContain("네트워크 정책 차단");
+});

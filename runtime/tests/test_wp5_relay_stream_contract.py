@@ -402,7 +402,7 @@ def observe(options):
                 patch.object(module, "_COMPLETION_STREAM_BODY_LIMIT", 32 if scenario == "total-limit" else 128)
             )
         if scenario in {"emitted-limit", "comment-emitted-limit"}:
-            stack.enter_context(patch.object(module, "_sanitize_sse_event", sanitize))
+            stack.enter_context(patch.object(module.Relay, "_sanitize_sse_event", staticmethod(sanitize)))
         try:
             value = relay.relay_stream(
                 Downstream(),

@@ -219,6 +219,65 @@ class PluginAttributionScenariosTests(unittest.TestCase):
             for item in projected_no_plugin:
                 self.assertNotIn("attribution_evidence", item["request_attribution"]["request"])
 
+    def test_pickle_audit_does_not_assign_a_kernel_incident_to_an_account(self) -> None:
+        at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        first, second = "a" * 32, "b" * 32
+        shared_upstream = f"chatcmpl-{first}"
+        event = _tetragon_event(at, event_key="a" * 64, at_s=2, pid=100, tid=101)
+        event["event_type"] = "process_connect"
+        pickle_event = {
+            "record_kind": "sys_audit",
+            "engine": "vllm",
+            "audit_event": "pickle.find_class",
+            "detail": {"module": "datetime", "name": "date"},
+            "pod_uid": "pod-uid-a",
+            "pid": 100,
+            "tid": 101,
+            "wall": _iso(at, 2),
+        }
+        startup = {**pickle_event, "scope": "startup"}
+        request = {**pickle_event, "scope": "request", "request_id": shared_upstream, "gateway_request_id": second}
+        batch = {**pickle_event, "scope": "batch", "batch_request_ids": [shared_upstream]}
+        background = {**pickle_event, "scope": "background"}
+        direct_connect = {**request, "audit_event": "socket.connect", "detail": {}}
+        colliding_connect = {**direct_connect, "gateway_request_id": None}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = JsonlStore(Path(tmpdir) / "gateway_records.jsonl")
+            for rid, principal in ((first, "account-a"), (second, "account-b")):
+                started, final = _gateway_pair(at, request_id=rid, upstream_id=shared_upstream, start_s=0, end_s=4)
+                store.append(started)
+                store.append({**final, "auth": {"state": "authenticated", "principal_id": principal}})
+
+            single = JsonlStore(Path(tmpdir) / "one_gateway_request.jsonl")
+            for row in _gateway_pair(at, request_id=first, upstream_id=shared_upstream, start_s=0, end_s=4):
+                single.append(row)
+            projected = project_request_attribution([event], single, audit_bundle=([startup], {}))[0]
+            attribution = projected["request_attribution"]["request"]
+            self.assertEqual((attribution["state"], attribution["candidate_count"]), ("candidate", 1))
+            self.assertEqual(attribution["attribution_evidence"]["tier"], "time_window_only")
+            self.assertIsNone(attribution["attribution_evidence"]["plugin_match"])
+
+            cases = (
+                ("startup without a request", [startup], "time_window_only", set()),
+                ("startup with an apparent request ID", [{**request, "scope": "startup"}], "time_window_only", set()),
+                ("batch with one member", [batch], "time_window_only", set()),
+                ("background", [background], "time_window_only", set()),
+                ("direct pickle request context", [request], "time_window_only", set()),
+                ("independent direct connect", [startup, direct_connect], "plugin_matched", {second}),
+                ("colliding upstream ID", [startup, colliding_connect], "plugin_candidates", {first, second}),
+            )
+            for label, records, tier, matches in cases:
+                with self.subTest(label=label):
+                    projected = project_request_attribution([event], store, audit_bundle=(records, {}))[0]
+                    attribution = projected["request_attribution"]["request"]
+                    evidence = attribution["attribution_evidence"]
+                    self.assertEqual(attribution["candidate_count"], 2)
+                    self.assertEqual(evidence["tier"], tier)
+                    self.assertEqual({entry["request_id"] for entry in evidence["plugin_matches"]}, matches)
+                    self.assertEqual(evidence["plugin_match"]["request_id"] if evidence["plugin_match"] else None,
+                                     second if tier == "plugin_matched" else None)
+
     def test_cli_engine_audit_dir_argument_defaults_to_none_and_accepts_path(self) -> None:
         parser = argparse.ArgumentParser()
         sub = parser.add_subparsers(dest="command")

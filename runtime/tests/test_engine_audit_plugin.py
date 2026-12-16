@@ -69,6 +69,12 @@ class EngineAuditPluginTests(unittest.TestCase):
             ),
         ]
 
+    def test_default_digest_identifies_plugin_entrypoint(self) -> None:
+        from serving_runtime.audit_plugin import plugin
+        with tempfile.TemporaryDirectory() as directory:
+            with AuditSpanWriter(Path(directory) / "audit.jsonl") as writer:
+                self.assertEqual(writer.plugin_sha256, compute_file_sha256(plugin.__file__))
+
     def test_stage_recording_privacy_and_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             log_path = Path(directory) / "engine_audit.jsonl"

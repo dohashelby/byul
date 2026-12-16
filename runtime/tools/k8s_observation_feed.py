@@ -24,6 +24,10 @@ import time
 from typing import BinaryIO, Callable, Sequence
 from uuid import uuid4
 
+if __package__:
+    from tools.feed_outputs import AppendTargets
+else:
+    from feed_outputs import AppendTargets
 from serving_runtime.config.config import DEFAULT_COLLECTOR_INTERVAL_S, DEFAULT_COLLECTOR_STALE_AFTER_S
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.observation_feed import HEARTBEAT_SCHEMA
@@ -329,7 +333,7 @@ def _open_append(path: Path) -> BinaryIO:
     try:
         descriptor = os.open(
             path,
-            os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK,
             0o600,
         )
     except OSError as error:
@@ -337,9 +341,14 @@ def _open_append(path: Path) -> BinaryIO:
             raise OSError(f"refusing symbolic link append target: {path}") from error
         raise
     try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid not in {0, os.geteuid()}:
+            raise OSError("append target must be an owned, singly linked regular file")
         os.fchmod(descriptor, 0o600)
         _share_fd(descriptor)
-        return os.fdopen(descriptor, "ab")
+        opened = os.fdopen(descriptor, "ab")
+        opened.byul_append_path = path.absolute()
+        return opened
     except Exception:
         os.close(descriptor)
         raise
@@ -530,6 +539,7 @@ class _FeedGroup:
         self.heartbeat_path = heartbeat_path
         self.gap_path = gap_path
         self.children = children
+        self.outputs = AppendTargets()
         self.health_check = health_check
         self.supports_backfill = supports_backfill
         # The writer start time stays fixed so backfilled events remain in window.
@@ -1240,6 +1250,7 @@ class _Supervisor:
         since = self._prior_backfill_since(group, since)
         started: list[_Child] = []
         try:
+            group.outputs.refresh(group.children, _open_append)
             if since is not None:
                 # Re-check the context before talking to a cluster again.
                 assert_safe_context(self.context)
@@ -1314,7 +1325,7 @@ class _Supervisor:
                                 "pump_error": error_class or "PumpStopped",
                             }
                         )
-                failures = exited + dead_pumps
+                failures = exited + dead_pumps + group.outputs.failures(group.children)
                 if group.health_check is not None:
                     try:
                         failures += group.health_check()

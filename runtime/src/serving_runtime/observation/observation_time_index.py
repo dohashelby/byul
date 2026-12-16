@@ -1,6 +1,7 @@
 """Time lookup for the Gateway observation journal's validated SQLite snapshot."""
 
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import stat
 from serving_runtime.observation.store import JsonlStore
 
 TIME_FIELDS = ("observed_at", "recorded_at", "time")
+FINGERPRINT_BYTES = 4096
 
 
 def database_path(path: Path) -> Path:
@@ -19,6 +21,28 @@ def database_path(path: Path) -> Path:
 
 def journal_identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def journal_fingerprint(source, size):
+    """Bind the retained tail without rescanning an append-only journal.
+
+    This detects repairs in the last block even when stat timestamps collide.
+    Earlier same-size edits outside this block still require atomic replacement.
+    """
+    offset = max(0, size - FINGERPRINT_BYTES)
+    length = size - offset
+    source.seek(offset)
+    data = source.read(length)
+    if len(data) != length:
+        raise OSError("observation journal fingerprint read was incomplete")
+    return offset, length, hashlib.sha256(data).hexdigest()
+
+
+def fingerprint_matches(db, source, size):
+    saved = db.execute(
+        "SELECT offset, length, sha256 FROM observation_journal_fingerprint WHERE id=1"
+    ).fetchone()
+    return saved is not None and saved == journal_fingerprint(source, size)
 
 
 def record_times(record):
@@ -58,7 +82,8 @@ def indexed_window(path, start, end, max_read_bytes):
                         "SELECT device, inode, size, modified, invalid FROM observation_time_state WHERE id=1"
                     ).fetchone()
                     integrity = db.execute("SELECT dirty FROM observation_index_integrity WHERE id=1").fetchone()
-                    if binding is None or binding[:4] != journal_identity(journal) or integrity != (0,):
+                    if (binding is None or binding[:4] != journal_identity(journal) or integrity != (0,)
+                            or not fingerprint_matches(db, source, journal.st_size)):
                         coverage.update(truncated=True, index_state="stale")
                         return rows, coverage
                     if type(binding[4]) is not int or binding[4] < 0:
@@ -81,7 +106,8 @@ def indexed_window(path, start, end, max_read_bytes):
                                 or not any(lower <= value <= upper for value in record_times(record))):
                             raise ValueError("observation index range does not match journal")
                         rows.append((offset, record))
-                    if journal_identity(os.fstat(source.fileno())) != journal_identity(journal):
+                    if (journal_identity(os.fstat(source.fileno())) != journal_identity(journal)
+                            or not fingerprint_matches(db, source, journal.st_size)):
                         raise ValueError("observation journal changed during read")
                 finally:
                     db.close()

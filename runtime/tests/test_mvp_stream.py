@@ -16,8 +16,6 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import pytest
-
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.mock_engine import MockEngine
@@ -187,12 +185,6 @@ class StreamingHttpTests(unittest.TestCase):
         phases = [record["phase"] for record in records if record["request_id"] == request_id]
         self.assertEqual(phases, ["started", "response_started", "final"])
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Timing-dependent nonreading client can still hold its slot at the in-flight assertion',
-        raises=pytest.RaisesExc(AssertionError, match='2 != 1'),
-        strict=False,
-    )
     def test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests(self) -> None:
         _, gateway, data_dir = self.start_pair(
             engine_options={"stream_events": 2000, "stream_interval_s": 0},
@@ -259,8 +251,18 @@ class StreamingHttpTests(unittest.TestCase):
                                              "mock response")
                             return response.getheader("X-Request-ID")
 
-                self.assertNotEqual(normal_request(), request_id)
+                # Receiving a complete HTTP body precedes the handler's finally block.
+                # Wait for that request to finish while the first socket stays blocked.
+                normal_id = normal_request()
+                self.assertNotEqual(normal_id, request_id)
+                normal_final = self.final(data_dir, normal_id, timeout=1)
+                self.assertIsNotNone(normal_final)
+                self.assertEqual(normal_final["final_outcome"], "completed")
+                deadline = time.monotonic() + 0.5
+                while gateway.status()["concurrency"]["in_flight"] == 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
                 self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+                self.assertFalse(finished_blocked_write.is_set())
                 self.assertTrue(finished_blocked_write.wait(3))
                 final = self.final(data_dir, request_id, timeout=4)
                 self.assertIsNotNone(final)

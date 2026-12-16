@@ -200,6 +200,10 @@ class SoakTests(TestCase):
         self.assertEqual(rotation_delta(previous, previous), {"state": "same_observation"})
         stale = {**previous, "checked_at": "2026-12-13T09:59:00Z"}
         self.assertEqual(rotation_delta(previous, stale), {"state": "observation_reordered"})
+        older_writer = {**stale, "rotation_generation_sha256": "retired"}
+        self.assertEqual(rotation_delta(previous, older_writer), {"state": "observation_reordered"})
+        for invalid in ({"rotation_count": -1}, {"rotation_generation_sha256": ["a"]}):
+            self.assertEqual(rotation_delta(previous, {**previous, **invalid}), {"state": "unavailable"})
         newer = {**previous, "checked_at": "2026-12-13T10:01:00Z", "rotation_count": 9}
         self.assertEqual(rotation_delta(previous, newer), {"state": "sampled", "count": 1})
 

@@ -20,10 +20,12 @@
 |---|---|
 | 대시보드 실행 및 계정 관리 | [시작과 환경변수](../platform/README.md) · [로그인과 계정 관리](../platform/docs/로그인_계정관리.md) |
 | Gateway와 수집기 설치 | [설치 전 요구 사항](../runtime/deploy/gateway/customer/README.md) · [설치 절차](../runtime/deploy/gateway/customer/INSTALL.md) |
-| 추론 요청과 캐시 정책 확인 | [요청·캐시 설정](../runtime/deploy/gateway/customer/요청_및_캐시_설정.md) · [이미지 입력](../runtime/deploy/multimodal/README.md) |
+| 추론 요청과 캐시 정책 확인 | [요청·캐시 설정](../runtime/deploy/gateway/customer/요청_및_캐시_설정.md) · [채팅 이미지 허용 조건](../runtime/deploy/multimodal/README.md) · [엔진별 이미지 시험 결과](validation.md#이미지-입력과-역직렬화) |
 | 장애 대응과 변경 철회 | [복구·철회 사전 점검](../runtime/deploy/gateway/customer/복구_철회_사전점검.md) |
 | 사건과 감사 기록 조사 | [런타임 구성과 주요 기능](../runtime/README.md) · [감사 대조표](../runtime/docs/ISMS-P_감사_대조표.md) |
 
 ## 검증 근거와 이력
 
 [기능별 검증 결과](validation.md)에서 확인한 엔진, 시험 조건, 결과 해석의 범위를 볼 수 있습니다. 과거 [설계 기록](plan/README.md)과 [개발 기준 동기화 기록](../update/docs/FRAMEWORK_SYNC_20261027.md)은 해당 시점의 결정을 확인할 때 사용하세요.
+
+회차별 환경과 관측값은 [Runtime GPU 시험 보고서 1~17회](../runtime/validation-reports/)에서 확인합니다. [3차 실환경 시험 1회차 기록](3차-실환경-시험/01회차/)에는 당시 환경 구성과 캐시 분리 설정이 남아 있습니다.

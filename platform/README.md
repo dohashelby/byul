@@ -21,7 +21,7 @@ platform/
 - 서버는 기본적으로 로그인과 CSRF 검사를 사용하며 `127.0.0.1:8700`에서 시작합니다. 고객 인수 환경에서는 초기 관리자 비밀번호를 변경하고 별도 영속 데이터 디렉터리를 지정하세요.
 - API에 등록 입력 변환용 Guard가 연결되어야 하며, 별도 실행용 Python에서도 같은 Guard 소스를 찾을 수 있어야 합니다. 설치 환경을 변경하면 서버를 다시 시작하세요.
 - `web/dist`가 없으면 `/api/*` 밖의 경로는 503 `WEB_NOT_BUILT`를 반환합니다.
-- 화면 개발: API를 띄운 채 `cd web && npm run dev`를 실행합니다(Vite가 `/api`를 8700으로 전달합니다).
+- 화면 개발: API를 띄운 채 저장소 루트에서 `cd platform/web && npm run dev`를 실행합니다(Vite가 `/api`를 8700으로 전달합니다).
 
 ### BYUL Runtime과 함께 실행
 
@@ -32,11 +32,11 @@ platform/scripts/run-with-runtime.sh               # runtime :8080(모의 엔진
 RUNTIME_DEMO=1 platform/scripts/run-with-runtime.sh  # runtime 시연 요청과 저장소의 합성 관측 자료도 적재
 ```
 
-기존 시험 기록이 있으면 자동으로 연결합니다. BYUL Runtime 기본 기록 폴더(`~/.local/state/serving-runtime/mvp`)와 kind lab 보고서 폴더(`~/.local/state/serving-runtime/k8s-lab/reports`)를 읽으며, 다른 경로를 쓰려면 `RUNTIME_DATA_DIR`·`RUNTIME_LAB_REPORT`를 지정합니다. Cilium 상태 연동은 `RUNTIME_CILIUM=1`로 켭니다. Runtime 화면은 3초마다 갱신됩니다.
+기존 시험 기록과 kind lab 보고서 폴더(기본값 `~/.local/state/serving-runtime/k8s-lab/reports`)를 자동으로 연결하며, 다른 경로를 쓰려면 `RUNTIME_DATA_DIR`·`RUNTIME_LAB_REPORT`를 지정합니다. Cilium 상태 연동은 `RUNTIME_CILIUM=1`로 켭니다. Runtime 화면은 3초마다 갱신됩니다.
 
 BYUL Update도 별도 HTML 보고서를 생성하지 않습니다. 실행 스크립트는 `update/out`의 RPT JSON을 기본으로 읽으며(`UPDATE_REPORTS_DIR`로 변경 가능), 검증 결과 탭에서 RPT 보고서의 전체 내용(종합 판정, 주요 결과, 영역·보호 목적, 증거 출처, 한계, 전체 표, 수동 시험, 미선정, 승인·입력 목록)을 조회합니다.
 
-BYUL Runtime 기록은 `platform/.runtime-data`에 저장되며 Git에는 포함되지 않습니다. 조회 보호를 켠 BYUL Runtime이라면 `RUNTIME_VIEWER_TOKEN`을 함께 설정하세요.
+기록 경로를 직접 지정하지 않으면 실행 스크립트가 `$XDG_STATE_HOME/serving-runtime/mvp`(기본값 `~/.local/state/serving-runtime/mvp`) 폴더를 먼저 찾습니다. 해당 폴더가 없으면 `platform/.runtime-data`에 저장합니다. 조회 보호를 켠 BYUL Runtime이라면 `RUNTIME_VIEWER_TOKEN`을 함께 설정하세요.
 
 ## 환경변수
 

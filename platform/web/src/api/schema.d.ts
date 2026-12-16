@@ -245,6 +245,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/checks/{framework_id}/update-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Update Evidence */
+        get: operations["check_update_evidence_api_runtime_checks__framework_id__update_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/account-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity */
+        get: operations["activity_api_runtime_account_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update/results": {
         parameters: {
             query?: never;
@@ -800,6 +834,45 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountActivity */
+        AccountActivity: {
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Buckets */
+            buckets: components["schemas"]["ActivityBucket"][];
+        };
+        /** ActivityBucket */
+        ActivityBucket: {
+            /**
+             * Minute
+             * Format: date-time
+             */
+            minute: string;
+            /** Principal Id */
+            principal_id: string | null;
+            /** Requests */
+            requests: number;
+            /** Allowed */
+            allowed: number;
+            /** Denied */
+            denied: number;
+            /** Token Samples */
+            token_samples: number;
+            /** Prompt Tokens */
+            prompt_tokens: number;
+            /** Completion Tokens */
+            completion_tokens: number;
+        };
         /** AuthMe */
         AuthMe: {
             /** Login Enabled */
@@ -1026,6 +1099,8 @@ export interface components {
             reason?: string | null;
             /** Gpus */
             gpus?: components["schemas"]["GpuRow"][];
+            /** Scope Started At */
+            scope_started_at?: string | null;
         };
         /** GpuStatusResponse */
         GpuStatusResponse: {
@@ -1310,7 +1385,7 @@ export interface components {
         };
         /** Overview */
         Overview: {
-            requests: components["schemas"]["RequestSummary"] | null;
+            requests: components["schemas"]["RequestTotals"] | null;
             requests_error?: components["schemas"]["ErrorBody"] | null;
             status: components["schemas"]["RuntimeStatusResponse"] | null;
             status_error?: components["schemas"]["ErrorBody"] | null;
@@ -1881,6 +1956,41 @@ export interface components {
              * @default false
              */
             history_truncated: boolean;
+            /** Trend */
+            trend?: components["schemas"]["RequestTrendPoint"][] | null;
+        };
+        /** RequestTotals */
+        RequestTotals: {
+            counts: components["schemas"]["RequestCounts"];
+            /** Total */
+            total: number;
+            /** Corrupt Lines */
+            corrupt_lines: number | null;
+            /** Generated At */
+            generated_at: string | null;
+            source: components["schemas"]["SourceInfo"];
+            /**
+             * Counts Lower Bound
+             * @default false
+             */
+            counts_lower_bound: boolean;
+            /**
+             * History Truncated
+             * @default false
+             */
+            history_truncated: boolean;
+        };
+        /** RequestTrendPoint */
+        RequestTrendPoint: {
+            /** Recorded At */
+            recorded_at: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "allowed" | "denied" | "invalid" | "engine_rejected" | "error" | "unknown";
+            /** Reason Code */
+            reason_code: string | null;
         };
         /** Result */
         Result: {
@@ -2108,6 +2218,14 @@ export interface components {
             source_windows?: {
                 [key: string]: components["schemas"]["RuntimeSourceWindow"];
             };
+            /** Mapping Issues */
+            mapping_issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Supporting Evidence */
+            supporting_evidence?: {
+                [key: string]: unknown;
+            }[];
         };
         /** RuntimeCheckLink */
         RuntimeCheckLink: {
@@ -2126,15 +2244,26 @@ export interface components {
             /** Limitation */
             limitation: string;
             update: components["schemas"]["CheckPackLink"];
+            update_execution?: components["schemas"]["UpdateCheckExecution"];
             /** Observed Events */
             observed_events: number;
+            /**
+             * Declared Events
+             * @default 0
+             */
+            declared_events: number;
+            /**
+             * Related Events
+             * @default 0
+             */
+            related_events: number;
             /** Evidence Refs */
             evidence_refs: components["schemas"]["CheckEvidenceRef"][];
             /**
              * Observation State
              * @enum {string}
              */
-            observation_state: "observed" | "unobserved";
+            observation_state: "observed" | "unobserved" | "declared";
         };
         /** RuntimeEventList */
         RuntimeEventList: {
@@ -2696,6 +2825,37 @@ export interface components {
             load?: components["schemas"]["TetragonLoad"] | null;
             /** Error */
             error?: string | null;
+        };
+        /** UpdateCheckExecution */
+        UpdateCheckExecution: {
+            /**
+             * State
+             * @default missing
+             * @enum {string}
+             */
+            state: "missing" | "retired" | "blocked" | "bound";
+            /** Basis */
+            basis?: ("historical" | "current") | null;
+            /** Recorded Verdict */
+            recorded_verdict?: ("PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE") | null;
+            /** Reason Codes */
+            reason_codes?: string[];
+            /** Report Ref */
+            report_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Result Ref */
+            result_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Evidence Ref */
+            evidence_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Links */
+            links?: {
+                [key: string]: string | null;
+            };
         };
         /** UpdateExecutionSettings */
         UpdateExecutionSettings: {
@@ -3490,6 +3650,17 @@ export interface components {
                 model: string | null;
                 max_tokens: number | null;
                 n: number | null;
+                /**
+                 * @description KV 전체 계측 또는 일부 생산자 출처를 확인하지 못한 사유.
+                 * @enum {unknown}
+                 */
+                kv_prefix_reuse_reason?: "audit_not_configured" | "request_window_incomplete" | "request_records_ambiguous" | "request_context_unverified" | "audit_window_incomplete" | "audit_record_missing" | "audit_records_ambiguous" | "audit_context_mismatch" | "audit_hits_invalid_or_clipped" | "producer_unverified" | "audit_read_failed";
+                /** @description vLLM이 이 요청에서 관측한 재사용 블록 수. 항목이 없으면 계측 미확인. */
+                kv_prefix_reuse?: {
+                    same_principal_blocks: number;
+                    cross_principal_blocks: number;
+                    source_unknown_blocks: number;
+                };
                 /** @description 요청에 적용된 사용자별 prefix cache 분리 상태. applied가 null이면 구형 runtime 또는 확인할 수 없는 형식이다. */
                 cache_isolation: {
                     /** @enum {unknown} */
@@ -3825,6 +3996,8 @@ export interface components {
                 instance_id: string | null;
                 instance_state: string;
                 instance_observed_at: components["schemas"]["Common_nullable_timestamp"];
+                /** @description Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier. */
+                scope_started_at?: components["schemas"]["Common_nullable_timestamp"];
                 instance_pod: string | null;
                 instance_restart_count: number | null;
                 /** @description 대상 불일치로 신규 추론 요청을 보류(503)하는 중이면 그 사유. */
@@ -4577,7 +4750,13 @@ export interface operations {
     };
     events_api_runtime_events_get: {
         parameters: {
-            query?: never;
+            query?: {
+                source?: ("tetragon" | "hubble") | null;
+                from?: string | null;
+                to?: string | null;
+                event_id?: string | null;
+                verdict?: ("dropped" | "forwarded" | "policy_denied") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4591,6 +4770,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeEventList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4793,6 +4981,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuStatusResponse"];
+                };
+            };
+        };
+    };
+    check_update_evidence_api_runtime_checks__framework_id__update_evidence_get: {
+        parameters: {
+            query: {
+                report_id: string;
+                revision: number;
+                sha256: string;
+                artifact_sha256?: string | null;
+            };
+            header?: never;
+            path: {
+                framework_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_api_runtime_account_activity_get: {
+        parameters: {
+            query?: {
+                minutes?: "30" | "60";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -4,6 +4,9 @@ from pathlib import Path
 from unittest.mock import patch
 from server_checks import Live,CheckFailure
 
+LAB_NAMESPACE = "serving-lab"
+
+
 class Socket:
     def setsockopt(self,*_):pass
     def close(self):pass
@@ -28,7 +31,7 @@ class Process:
 
 class FakeLive(Live):
     def __init__(self,out,mutation=None):
-        self.out=out/uuid.uuid4().hex;self.out.mkdir();self.gateway='http://localhost:18080';self.context='byul-aws-lab';self.ns='serving-lab'
+        self.out=out/uuid.uuid4().hex;self.out.mkdir();self.gateway='http://localhost:18080';self.context='byul-aws-lab';self.ns=LAB_NAMESPACE
         self.tokens={'RUNTIME_INFERENCE_TOKEN':'synthetic-fixture'};self.forward=None
         self.command_log=[];self.output_log=[];self.mutation=mutation;self.lock=threading.Lock()
         self.sent=0;self.normal_count=0;self.restored=0
@@ -96,7 +99,7 @@ def check_feed_upgrade():
     from server_checks import upgraded_feed_unit
     original='[Service]\nWorkingDirectory=/old/runtime\nExecStart=/usr/bin/python3 -B tools/k8s_observation_feed.py --kube-context byul-aws-lab --hubble-only --reader-group 10010\n'
     upgraded=upgraded_feed_unit(original)
-    assert '--target-namespace serving-lab' in upgraded and '--hubble-only' in upgraded
+    assert f'--target-namespace {LAB_NAMESPACE}' in upgraded and '--hubble-only' in upgraded
     assert '--reader-group 10010' in upgraded and '--kube-context byul-aws-lab' in upgraded
     assert upgraded_feed_unit(upgraded)==upgraded
     try:upgraded_feed_unit(original.replace('--hubble-only','--target-namespace another-namespace'))
@@ -157,7 +160,7 @@ def check_cilium_and_launch_fake_inputs():
         calls.append(argv)
         return SimpleNamespace(returncode=0,stdout=json.dumps({'items':[{
             'metadata':{'name':'runtime-engine-ingress'},'status':{'nodes':{'fixture':{'enforcing':True}}}}]}))
-    value,origin=CiliumPolicyCollector(timeout_s=2,context='byul-aws-lab',namespace='serving-lab',runner=runner).collect()
+    value,origin=CiliumPolicyCollector(timeout_s=2,context='byul-aws-lab',namespace=LAB_NAMESPACE,runner=runner).collect()
     assert value['object_count']==1 and value['policies'][0]['node_status']['enforcing']==1
     assert calls[0][1:3]==['--context','byul-aws-lab'] and origin=='kubernetes_api'
     counts=[]

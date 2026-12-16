@@ -11,23 +11,26 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
-import hashlib
 import http.client
 import json
-import math
 import os
 from pathlib import Path
 import re
-import statistics
 import time
 from typing import Any, Callable, Sequence
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+if __package__:
+    from .perf_plan import Mode, PLAN_SCHEMA, PerfPlan, PlanError, validate_gateway_url, load_plan
+    from .perf_metrics import build_block_comparisons, summarize_phase
+else:  # Direct invocation from the labtools directory.
+    from perf_plan import Mode, PLAN_SCHEMA, PerfPlan, PlanError, validate_gateway_url, load_plan
+    from perf_metrics import build_block_comparisons, summarize_phase
 
-PLAN_SCHEMA = "runtime-perf-plan/1.0"
+
 REPORT_SCHEMA = "runtime-perf-report/1.0"
 RAW_SCHEMA = "runtime-perf-raw/1.0"
 DEFAULT_WARMUP = 20
@@ -48,207 +51,11 @@ CONCURRENCY_STEPS = (1, 2, 4, 8, 16, 32)
 _TOKEN = re.compile(r"[\x21-\x7e]{16,512}")
 
 
-class PlanError(ValueError):
-    """The comparison plan is malformed or unsafe to use."""
+def read_inference_token(path: Path) -> str:
+    return read_token(path, "RUNTIME_INFERENCE_TOKEN")
 
 
-@dataclass(frozen=True)
-class Mode:
-    gateway_url: str
-    description: str
-
-
-@dataclass(frozen=True)
-class PerfPlan:
-    source_sha256: str
-    modes: dict[str, Mode]
-    model: str
-    prompts: tuple[str, ...]
-    prompt_bundle_sha256: str
-    prompt_source: str
-    max_tokens: int
-    # None omits the option. An explicit value must satisfy all modes' policies.
-    temperature: float | None
-    n: int
-    concurrency: int
-    request_timeout_s: float
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise PlanError(f"duplicate JSON field: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> None:
-    raise PlanError(f"non-standard JSON constant is not allowed: {value}")
-
-
-def _load_json(raw: bytes, description: str) -> Any:
-    try:
-        return json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-        )
-    except UnicodeDecodeError as error:
-        raise PlanError(f"{description} must be UTF-8") from error
-    except (json.JSONDecodeError, RecursionError) as error:
-        raise PlanError(f"{description} is not valid JSON: {error}") from error
-
-
-def _positive_integer(value: object, field: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise PlanError(f"{field} must be a positive integer")
-    return value
-
-
-def _positive_number(value: object, field: str) -> float:
-    if (
-        not isinstance(value, (int, float))
-        or isinstance(value, bool)
-        or not math.isfinite(float(value))
-        or float(value) <= 0
-    ):
-        raise PlanError(f"{field} must be a positive finite number")
-    return float(value)
-
-
-def _gateway_url(value: object, field: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise PlanError(f"{field} must be a non-empty URL")
-    try:
-        parsed = urlsplit(value)
-        parsed.port
-    except ValueError as error:
-        raise PlanError(f"{field} is not a valid URL") from error
-    if (
-        parsed.scheme not in {"http", "https"}
-        or parsed.hostname is None
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise PlanError(f"{field} must be an http(s) base URL without credentials, query, or fragment")
-    return value.rstrip("/")
-
-
-def _prompts(value: object, field: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or not value or any(not isinstance(item, str) or not item for item in value):
-        raise PlanError(f"{field} must be a non-empty array of non-empty strings")
-    return tuple(value)
-
-
-def load_plan(path: str | Path) -> PerfPlan:
-    """Load and strictly validate one runtime-perf-plan/1.0 document."""
-
-    plan_path = Path(path)
-    try:
-        raw = plan_path.read_bytes()
-    except OSError as error:
-        raise PlanError(f"performance plan could not be read: {type(error).__name__}") from error
-    document = _load_json(raw, "performance plan")
-    if not isinstance(document, dict):
-        raise PlanError("performance plan must be a JSON object")
-    allowed = {
-        "schema",
-        "modes",
-        "model",
-        "prompts",
-        "prompt_file",
-        "max_tokens",
-        "temperature",
-        "n",
-        "concurrency",
-        "request_timeout_s",
-    }
-    unknown = sorted(set(document) - allowed)
-    if unknown:
-        raise PlanError(f"unknown performance plan field(s): {', '.join(unknown)}")
-    required = {"schema", "modes", "model", "max_tokens", "n"}
-    missing = sorted(required - set(document))
-    if missing:
-        raise PlanError(f"missing performance plan field(s): {', '.join(missing)}")
-    if document["schema"] != PLAN_SCHEMA:
-        raise PlanError(f"schema must be {PLAN_SCHEMA}")
-
-    raw_modes = document["modes"]
-    gateway_modes = {"B0", "B1", "B2"}
-    if not isinstance(raw_modes, dict) or set(raw_modes) not in (gateway_modes, gateway_modes | {"DIRECT"}):
-        raise PlanError("modes must contain B0, B1, B2 and optionally DIRECT")
-    modes: dict[str, Mode] = {}
-    for name in ("B0", "B1", "B2", "DIRECT"):
-        if name not in raw_modes:
-            continue
-        item = raw_modes[name]
-        url_field = "engine_url" if name == "DIRECT" else "gateway_url"
-        if not isinstance(item, dict) or set(item) != {url_field, "description"}:
-            raise PlanError(f"modes.{name} must contain {url_field} and description")
-        description = item["description"]
-        if not isinstance(description, str) or not description.strip():
-            raise PlanError(f"modes.{name}.description must be a non-empty string")
-        modes[name] = Mode(_gateway_url(item[url_field], f"modes.{name}.{url_field}"), description)
-    if "DIRECT" in modes and any(
-        modes["DIRECT"].gateway_url == modes[name].gateway_url for name in gateway_modes
-    ):
-        raise PlanError("DIRECT must have a separate endpoint")
-
-    model = document["model"]
-    if not isinstance(model, str) or not model.strip():
-        raise PlanError("model must be a non-empty string")
-    has_inline = "prompts" in document
-    has_file = "prompt_file" in document
-    if has_inline == has_file:
-        raise PlanError("exactly one of prompts or prompt_file is required")
-    if has_inline:
-        prompts = _prompts(document["prompts"], "prompts")
-        prompt_source = "inline"
-    else:
-        prompt_file = document["prompt_file"]
-        if not isinstance(prompt_file, str) or not prompt_file:
-            raise PlanError("prompt_file must be a non-empty path")
-        prompt_path = Path(prompt_file)
-        if not prompt_path.is_absolute():
-            prompt_path = plan_path.parent / prompt_path
-        try:
-            prompt_raw = prompt_path.read_bytes()
-        except OSError as error:
-            raise PlanError(f"prompt_file could not be read: {type(error).__name__}") from error
-        prompts = _prompts(_load_json(prompt_raw, "prompt_file"), "prompt_file")
-        prompt_source = "file"
-
-    temperature = document.get("temperature")
-    if temperature is not None and (
-        not isinstance(temperature, (int, float))
-        or isinstance(temperature, bool)
-        or not math.isfinite(float(temperature))
-    ):
-        raise PlanError("temperature must be a finite number or null")
-    prompt_encoding = json.dumps(list(prompts), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return PerfPlan(
-        source_sha256=hashlib.sha256(raw).hexdigest(),
-        modes=modes,
-        model=model,
-        prompts=prompts,
-        prompt_bundle_sha256=hashlib.sha256(prompt_encoding).hexdigest(),
-        prompt_source=prompt_source,
-        max_tokens=_positive_integer(document["max_tokens"], "max_tokens"),
-        temperature=None if temperature is None else float(temperature),
-        n=_positive_integer(document["n"], "n"),
-        concurrency=_positive_integer(document.get("concurrency", 2), "concurrency"),
-        request_timeout_s=_positive_number(document.get("request_timeout_s", 300), "request_timeout_s"),
-    )
-
-
-def _read_inference_token(path: Path) -> str:
-    return _read_token(path, "RUNTIME_INFERENCE_TOKEN")
-
-
-def _read_token(
+def read_token(
     path: Path,
     key_name: str,
     *,
@@ -332,7 +139,7 @@ def _has_output_delta(document: object) -> bool:
     return False
 
 
-def _request_once(
+def request_once(
     gateway_url: str,
     payload: dict[str, Any],
     *,
@@ -468,80 +275,10 @@ def _drain_to_close(response: Any) -> None:
         pass
 
 
-def _percentile(values: list[float], fraction: float) -> float | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = max(0, math.ceil(fraction * len(ordered)) - 1)
-    return ordered[index]
-
-
-def _latency_stats(values: list[float]) -> dict[str, Any]:
-    return {
-        "denominator": len(values),
-        "mean_ms": None if not values else round(statistics.fmean(values), 6),
-        "p50_ms": None if not values else round(_percentile(values, 0.50) or 0.0, 6),
-        "p95_ms": None if not values else round(_percentile(values, 0.95) or 0.0, 6),
-        "p99_ms": None if not values else round(_percentile(values, 0.99) or 0.0, 6),
-    }
-
-
-def _summarize_phase(rows: list[dict[str, Any]], elapsed_s: float, *, included: bool) -> dict[str, Any]:
-    successful = [row for row in rows if row["success"]]
-    error_codes: dict[str, int] = {}
-    http_statuses: dict[str, int] = {}
-    gateway_concurrency_rejections = 0
-    gateway_rate_rejections = 0
-    other_gateway_rejections = 0
-    for row in rows:
-        if row["http_status"] is not None:
-            key = str(row["http_status"])
-            http_statuses[key] = http_statuses.get(key, 0) + 1
-        if not row["success"]:
-            key = row["error_code"] or "UNKNOWN_ERROR"
-            error_codes[key] = error_codes.get(key, 0) + 1
-            if row["mode"] != "DIRECT" and row.get("error_source") == "gateway":
-                if row["http_status"] == 429 and key == "CONCURRENCY_LIMIT":
-                    gateway_concurrency_rejections += 1
-                elif row["http_status"] == 429 and key == "RATE_LIMIT":
-                    gateway_rate_rejections += 1
-                elif isinstance(row["http_status"], int) and 400 <= row["http_status"] < 500:
-                    other_gateway_rejections += 1
-    token_values = [row["output_tokens"] for row in successful if isinstance(row["output_tokens"], int)]
-    return {
-        "included_in_metrics": included,
-        "attempted": len(rows),
-        "successful": len(successful),
-        "errors": len(rows) - len(successful),
-        "gateway_concurrency_rejections": gateway_concurrency_rejections,
-        "gateway_rate_rejections": gateway_rate_rejections,
-        "other_gateway_client_rejections": other_gateway_rejections,
-        "other_errors": (
-            len(rows) - len(successful) - gateway_concurrency_rejections
-            - gateway_rate_rejections - other_gateway_rejections
-        ),
-        "error_codes": dict(sorted(error_codes.items())),
-        "http_statuses": dict(sorted(http_statuses.items())),
-        "wall_duration_s": round(elapsed_s, 6),
-        "completed_requests_per_second": round(len(successful) / elapsed_s, 6) if elapsed_s > 0 else None,
-        "e2e": _latency_stats([float(row["e2e_ms"]) for row in successful]),
-        "ttft": _latency_stats([float(row["ttft_ms"]) for row in successful if row["ttft_ms"] is not None]),
-        "output_tokens": {
-            "denominator": len(token_values),
-            "total": sum(token_values),
-            "per_second": (
-                round(sum(token_values) / elapsed_s, 6)
-                if successful and len(token_values) == len(successful) and elapsed_s > 0 else None
-            ),
-            "mean": None if not token_values else round(statistics.fmean(token_values), 6),
-        },
-    }
-
-
 RequestFunction = Callable[..., dict[str, Any]]
 
 
-def _run_phase(
+def run_phase(
     plan: PerfPlan,
     mode_name: str,
     phase: str,
@@ -596,77 +333,10 @@ def _run_phase(
             rows.append(future.result())
     elapsed_s = (time.monotonic_ns() - started) / 1_000_000_000
     rows.sort(key=lambda row: row["request_index"])
-    return _summarize_phase(rows, elapsed_s, included=phase != "warmup"), rows
+    return summarize_phase(rows, elapsed_s, included=phase != "warmup"), rows
 
 
-def _change(candidate: float | None, baseline: float | None, *, decrease: bool) -> float | None:
-    if candidate is None or baseline is None or baseline <= 0:
-        return None
-    value = (1 - candidate / baseline) if decrease else (candidate / baseline - 1)
-    return round(value * 100, 6)
-
-
-def _phase_comparison(baseline: dict[str, Any], candidate: dict[str, Any], *, stream: bool) -> dict[str, Any]:
-    latency = {
-        name: _change(candidate["e2e"][name], baseline["e2e"][name], decrease=False)
-        for name in ("mean_ms", "p50_ms", "p95_ms")
-    }
-    result: dict[str, Any] = {
-        "latency_increase_pct": latency,
-        "throughput_decrease_pct": _change(
-            candidate["completed_requests_per_second"],
-            baseline["completed_requests_per_second"],
-            decrease=True,
-        ),
-        "baseline_successful": baseline["successful"],
-        "candidate_successful": candidate["successful"],
-        "baseline_errors": baseline["errors"],
-        "candidate_errors": candidate["errors"],
-    }
-    if stream:
-        result["ttft_increase_pct"] = {
-            name: _change(candidate["ttft"][name], baseline["ttft"][name], decrease=False)
-            for name in ("mean_ms", "p50_ms", "p95_ms")
-        }
-    unavailable = []
-    if any(value is None for value in latency.values()):
-        unavailable.append("e2e_latency")
-    if result["throughput_decrease_pct"] is None:
-        unavailable.append("throughput")
-    if stream and any(value is None for value in result["ttft_increase_pct"].values()):
-        unavailable.append("ttft")
-    result["status"] = "unavailable" if unavailable else "calculated"
-    result["unavailable_metrics"] = unavailable
-    return result
-
-
-def build_block_comparisons(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compare Gateway modes against B0 and, when present, the direct engine."""
-
-    by_mode = {run["mode"]: run for run in runs}
-    result: dict[str, Any] = {}
-    pairs = [("B1", "B0"), ("B2", "B0")]
-    if "DIRECT" in by_mode:
-        pairs.extend((mode, "DIRECT") for mode in ("B0", "B1", "B2"))
-    for candidate_name, baseline_name in pairs:
-        candidate = by_mode[candidate_name]
-        baseline = by_mode[baseline_name]
-        result[f"{candidate_name}_vs_{baseline_name}"] = {
-            "normal": _phase_comparison(
-                baseline["phases"]["normal"],
-                candidate["phases"]["normal"],
-                stream=False,
-            ),
-            "stream": _phase_comparison(
-                baseline["phases"]["stream"],
-                candidate["phases"]["stream"],
-                stream=True,
-            ),
-        }
-    return result
-
-
-def _utc_now() -> str:
+def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -727,7 +397,7 @@ def execute_plan(
     normal_count: int = DEFAULT_NORMAL,
     stream_count: int = DEFAULT_STREAM,
     block_count: int | None = None,
-    request_function: RequestFunction = _request_once,
+    request_function: RequestFunction = request_once,
     run_id: str | None = None,
     bearer_token: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -747,7 +417,7 @@ def execute_plan(
         raise ValueError(f"block_count must be between 1 and {len(block_orders)}")
 
     actual_run_id = run_id or (datetime.now(timezone.utc).strftime("perf-%Y%m%dT%H%M%S.%fZ-") + uuid4().hex[:8])
-    started_at = _utc_now()
+    started_at = utc_now()
     overall_started = time.monotonic_ns()
     blocks: list[dict[str, Any]] = []
     raw_rows: list[dict[str, Any]] = []
@@ -763,7 +433,7 @@ def execute_plan(
                 ("normal", normal_count),
                 ("stream", stream_count),
             ):
-                summary, rows = _run_phase(
+                summary, rows = run_phase(
                     plan,
                     mode_name,
                     phase,
@@ -804,7 +474,7 @@ def execute_plan(
         "schema": REPORT_SCHEMA,
         "run_id": actual_run_id,
         "started_at": started_at,
-        "finished_at": _utc_now(),
+        "finished_at": utc_now(),
         "wall_duration_s": round(elapsed_s, 6),
         "timing_basis": "client time.monotonic_ns; no cross-host clock subtraction",
         "measurement_type": "builtin",
@@ -1000,7 +670,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         plan = load_plan(args.plan)
-        bearer_token = _read_inference_token(Path(args.token_env_file).expanduser()) if args.token_env_file else None
+        bearer_token = read_inference_token(Path(args.token_env_file).expanduser()) if args.token_env_file else None
         steps = CONCURRENCY_STEPS if args.concurrency_sweep else (plan.concurrency,)
         passed = True
         for concurrency in steps:
@@ -1025,6 +695,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"성능 비교 실패: {error}", file=os.sys.stderr)
         return 1
     return 0 if passed else 3
+
+
+# Existing command modules and callers still import these historical names.
+_gateway_url = validate_gateway_url
+_read_token = read_token
+_read_inference_token = read_inference_token
+_request_once = request_once
+_run_phase = run_phase
+_utc_now = utc_now
 
 
 if __name__ == "__main__":

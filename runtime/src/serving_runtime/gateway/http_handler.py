@@ -139,6 +139,7 @@ class HandlerDependencies:
         404, {"error": {"code": "NOT_FOUND"}}, None
     )
     incident_query: Callable[..., dict[str, Any]] | None = None
+    account_activity: Callable[[int], dict[str, Any]] | None = None
     authorize_evidence_export: Callable[[str | None], tuple[int, str, str] | None] | None = None
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
@@ -415,6 +416,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/phase-timeline",
             "/api/tetragon-status",
             "/api/gpu-status",
+            "/api/usage/evidence",
             "/api/route-rejections",
             "/v1/chat/completions",
             "/v1/completions",
@@ -506,6 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                 request_id,
                 self.dependencies.receipt_lookup,
                 self.dependencies.observation_session_id,
+                include_kv=evidence,
             )
         except QueryWindowIncompleteError:
             self._send_query_error(
@@ -540,7 +543,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorize_get(self, path):
         authorize = self.dependencies.authorize_read
-        if path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/")):
+        if path == "/api/usage/evidence" or (
+            path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/"))
+        ):
             authorize = getattr(self.dependencies, "authorize_evidence_export", None)
             if authorize is None:
                 self._send_read_refusal(403, "EVIDENCE_EXPORT_ROLE_REQUIRED", "evidence export is unavailable")
@@ -626,8 +631,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/gpu-status":
             self._send_management('gpu-status', self.dependencies.gpu_status)
             return
+        if path == "/api/usage/evidence":
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            if params not in ({"minutes": ["30"]}, {"minutes": ["60"]}):
+                self._send_query_error(400, "INVALID_QUERY", "minutes must be 30 or 60")
+            elif self.dependencies.account_activity is None:
+                self._send_query_error(404, "NOT_FOUND", "account activity is unavailable")
+            else:
+                try:
+                    payload = self.dependencies.account_activity(int(params["minutes"][0]))
+                except OSError:
+                    self._send_query_error(503, "QUERY_UNAVAILABLE", "account activity is unavailable")
+                else:
+                    self._send_json(200, payload, extra_headers={"Cache-Control": "no-store"})
+            return
         if path == "/api/summary":
-            self._send_management('summary', self.dependencies.queries.summary)
+            load = (self.dependencies.queries.dashboard_summary if parsed.query == "trend=1"
+                    else self.dependencies.queries.summary)
+            self._send_management("summary", load)
             return
         if path == "/api/requests":
             serve_requests_list(self, parsed.query)

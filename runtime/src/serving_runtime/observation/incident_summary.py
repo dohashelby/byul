@@ -1,5 +1,13 @@
 """Allowlisted viewer projections for observation and incident queries."""
 
+import re
+from serving_runtime.gateway.response_evidence import safe_response_evidence
+
+
+def _recorded_target(row):
+    value = row.get("target_id")
+    return {"target_id": value} if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", value) else {}
+
 
 def _select(row, fields):
     return {key: row[key] for key in fields if key in row}
@@ -22,12 +30,13 @@ def event_summary(event):
     attribution = event.get("request_attribution") or {}
     request = attribution.get("request") or {}
     plugin = request.get("attribution_evidence") or {}
-    reason = event.get("reason") or event.get("drop_reason")
+    reason = event.get("reason") or event.get("drop_reason") or event.get("reason_code")
     reason_code = {}
     if event.get("source") == "hubble" and isinstance(reason, str) and reason:
-        reason_code["reason_code"] = "POLICY_DENIED" if reason == "POLICY_DENIED" else "OTHER"
+        reason_code["reason_code"] = "POLICY_DENIED" if reason.upper() == "POLICY_DENIED" else "OTHER"
     return {
         **reason_code,
+        **_recorded_target(event),
         **_select(event, ("event_key", "observed_at", "kind", "event_type", "source",
                           "rule_id", "verdict", "exec_verdict", "code_load_verdict", "action_mode",
                           "data_origin")),
@@ -69,8 +78,12 @@ def request_view_summary(view):
         "unobserved_audit_phases",
         "observation_session_id", "environment", "run_id",
     ))
+    public.update(_recorded_target(view))
     public["cache_isolation"] = _select(view.get("cache_isolation") or {}, ("mode", "applied"))
     public["delivery"] = _select(view.get("delivery") or {}, ("attempted", "response", "error_code", "backend_receipt"))
+    evidence = safe_response_evidence((view.get("delivery") or {}).get("response_evidence"))
+    if evidence:
+        public["delivery"]["response_evidence"] = evidence
     return public
 
 

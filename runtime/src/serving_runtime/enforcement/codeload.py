@@ -8,6 +8,7 @@ import unicodedata
 from serving_runtime.observation.identity_scope import confirmed_identity_scope_ref
 
 from .intent import EnforcementIntent
+from .process_events import matches_engine
 
 RULE_ID = "TG-CODE-01"
 CODE_SUFFIXES = (".py", ".pyc", ".pyo", ".so")
@@ -63,10 +64,9 @@ def classify_code_open(record: dict, event: dict, policy, identity: dict | None)
     pod = process.get("pod") if isinstance(process.get("pod"), dict) else {}
     container = pod.get("container") if isinstance(pod.get("container"), dict) else {}
     intent = policy.intent
-    from .events import _matches_engine
 
     attributed = (
-        _matches_engine(event, intent)
+        matches_engine(event, intent)
         and bool(record.get("binary"))
         and type(process.get("pid")) is int
         and process["pid"] > 0

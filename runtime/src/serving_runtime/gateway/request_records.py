@@ -15,6 +15,7 @@ from serving_runtime.gateway.request_timing import current_request_timing
 from serving_runtime.policy.policy import PolicyState, policy_feature_status
 from serving_runtime.observation.store import AppendRollbackError, JsonlStore
 from serving_runtime.gateway.validator import Decision
+from serving_runtime.gateway.response_evidence import safe_response_evidence
 
 
 _LOG = logging.getLogger(__name__)
@@ -178,6 +179,7 @@ class RequestRecords:
         backend_cancel: str | None = None,
         sglang_response_rid: str | None = None,
         response_tool_calls: dict[str, Any] | None = None,
+        token_usage: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         response_rid = (
             validated_sglang_response_rid(sglang_response_rid)
@@ -282,7 +284,10 @@ class RequestRecords:
                 "backend_receipt": backend_receipt,
                 "response": response,
                 "error_code": error_code,
+                **({"response_evidence": safe_response_evidence(decision.response_evidence)}
+                   if phase == "final" and attempted and safe_response_evidence(decision.response_evidence) else {}),
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
+                **({"token_usage": token_usage.copy()} if phase == "final" and attempted and token_usage is not None else {}),
                 **(
                     {"response_tool_calls": deepcopy(response_tool_calls)}
                     if phase == "final" and attempted and response_tool_calls is not None

@@ -136,7 +136,13 @@ class RequestCounts(BaseModel):
     unknown: int
 
 
-class RequestSummary(BaseModel):
+class RequestTrendPoint(BaseModel):
+    recorded_at: str
+    outcome: Literal["allowed", "denied", "invalid", "engine_rejected", "error", "unknown"]
+    reason_code: str | None
+
+
+class RequestTotals(BaseModel):
     counts: RequestCounts
     total: int
     corrupt_lines: int | None
@@ -144,6 +150,10 @@ class RequestSummary(BaseModel):
     source: SourceInfo
     counts_lower_bound: bool = False
     history_truncated: bool = False
+
+
+class RequestSummary(RequestTotals):
+    trend: list[RequestTrendPoint] | None = None
 
 
 class RuntimeStatusResponse(BaseModel):
@@ -497,7 +507,7 @@ class Meta(BaseModel):
 
 
 class Overview(BaseModel):
-    requests: RequestSummary | None
+    requests: RequestTotals | None
     requests_error: ErrorBody | None = None
     status: RuntimeStatusResponse | None
     status_error: ErrorBody | None = None

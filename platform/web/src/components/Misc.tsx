@@ -1,3 +1,4 @@
+import charts from "./charts.module.css";
 import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -216,11 +217,11 @@ export function FilterBar({ children }: { children: ReactNode }) {
 
 export function Legend({ items }: { items: { key: string; label: string; color: string; pattern?: boolean }[] }) {
   return (
-    <div className={s.legend}>
+    <div className={charts.legend}>
       {items.map((i) => (
         <span key={i.key}>
           <span
-            className={s.legendSwatch}
+            className={charts.legendSwatch}
             style={{
               background: i.pattern
                 ? `repeating-linear-gradient(45deg, ${i.color} 0 2px, transparent 2px 4px)`

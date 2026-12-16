@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from serving_runtime.gateway import app as module
+from serving_runtime.gateway import app as module, gateway_collectors
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.policy.policy import load_policy
@@ -335,16 +335,21 @@ def observe(root, options):
             "ConcurrencyLimiter",
             "RequestFlow",
             "RecordRetention",
+            "CollectorManager",
+        ]:
+            original = getattr(module, name)
+            stack.enter_context(patch.object(module, name, wrapped(name, original)))
+        for name in [
+            "EngineClient",
             "Collector",
             "ObservationFeed",
             "validate_kube_context",
             "CiliumPolicyCollector",
             "KubernetesTargetCollector",
             "TargetPodSnapshotCollector",
-            "CollectorManager",
         ]:
-            original = getattr(module, name)
-            stack.enter_context(patch.object(module, name, wrapped(name, original)))
+            original = getattr(gateway_collectors, name)
+            stack.enter_context(patch.object(gateway_collectors, name, wrapped(name, original)))
         # Patch the defining modules of lazy imports; they remain lazy in the product.
         from serving_runtime.devtools import lab_report
         from serving_runtime.observation import native_receipts, engine_health_events, cache_observation

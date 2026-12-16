@@ -53,6 +53,7 @@ export function outcomeBadge(event: RuntimeEvent) {
 }
 
 const rules: Record<string, string> = {
+  "field_opening.tools.required_role": "도구 사용·직무 권한",
   output_max_tokens: "출력 토큰 상한", max_body_bytes: "본문 크기 상한",
   max_context_tokens: "문맥 토큰 상한", principal_max_concurrent: "주체별 동시 요청 상한",
   code_revision: "코드 버전", trust_remote_code: "원격 코드 신뢰",

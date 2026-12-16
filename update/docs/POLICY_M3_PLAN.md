@@ -71,7 +71,7 @@ M2는 승인된 입력 전제·팩 보호·두 정책 등록 범위에서 완료
 | EVD / execution / artifacts | PLAN·ENV Ref, check_id/side, manual-entry 0.2.0, 입력자 자기 신고, 내용 주소 첨부 | 사람 판정은 declared_verdicts 등 관측. 새 실행이 아니며 MEASURED로 올릴 수 없음 |
 | [judge_plan/judge_evidence/pass_gate](../src/guard/core/judge.py) | PLAN의 정확한 POL, 최신 EVD, 실행기 default_judge → declared | declared는 필수 정책 키·첨부·필수 설명을 검사. 공통 코어는 정상 대조·챌린지 시도·구조화 관측을 검사 |
 | RES | EVD/POL Ref, 판정기 버전·params hash, 축별 판정·reasons·missing_observations | 기존 판정기 프로토콜과 객체를 재사용. 판정 플러그인은 저장소/네트워크/시계에 접근하지 않음 |
-| [build_report](../src/guard/core/report.py) / [render_html](../src/guard/report/html.py) | 최신 EVD를 가리키는 RES, 입력 manifest, 출처·한계·축별 집계 | **현재 RPT SideResult에는 RES.reasons가 복사되지 않는다.** HTML도 항목별 근거를 표시하지 않는다 |
+| [build_report](../src/guard/core/report.py) / render_html (당시 경로 `../src/guard/report/html.py`) | 최신 EVD를 가리키는 RES, 입력 manifest, 출처·한계·축별 집계 | **현재 RPT SideResult에는 RES.reasons가 복사되지 않는다.** HTML도 항목별 근거를 표시하지 않는다 |
 | [cli._plan_and_pack](../src/guard/cli.py) | judge/report/manual 양식·import는 검증한 저장 팩 fallback 가능 | run의 팩 불일치는 거부. 현재 팩으로 과거 정의를 덮어 쓰지 않음 |
 
 **해석:** EVD/RES 안에 정보를 넣었다고 JSON/HTML 사용자에게 설명됐다고 볼 수 없다. 다음 구현에는 판정과 보고의 연결이 필요하다. 기존 Report.limitations를 사용한 최소 표시를 우선 검토하고, 항목별 새 객체/모델은 당장 추가하지 않는 것이 적절하다.

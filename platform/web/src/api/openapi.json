@@ -149,6 +149,100 @@
         ],
         "summary": "Events",
         "operationId": "events_api_runtime_events_get",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "tetragon",
+                    "hubble"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^feed:[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "dropped",
+                    "forwarded",
+                    "policy_denied"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -156,6 +250,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RuntimeEventList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -384,6 +488,140 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GpuStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/checks/{framework_id}/update-evidence": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Check Update Evidence",
+        "operationId": "check_update_evidence_api_runtime_checks__framework_id__update_evidence_get",
+        "parameters": [
+          {
+            "name": "framework_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Framework Id"
+            }
+          },
+          {
+            "name": "report_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Revision"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Sha256"
+            }
+          },
+          {
+            "name": "artifact_sha256",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artifact Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/account-activity": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Activity",
+        "operationId": "activity_api_runtime_account_activity_get",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "30",
+                "60"
+              ],
+              "type": "string",
+              "default": "60",
+              "title": "Minutes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountActivity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1949,6 +2187,109 @@
   },
   "components": {
     "schemas": {
+      "AccountActivity": {
+        "properties": {
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityBucket"
+            },
+            "type": "array",
+            "maxItems": 4096,
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_at",
+          "end_at",
+          "truncated",
+          "buckets"
+        ],
+        "title": "AccountActivity"
+      },
+      "ActivityBucket": {
+        "properties": {
+          "minute": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Minute"
+          },
+          "principal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Id"
+          },
+          "requests": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Requests"
+          },
+          "allowed": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Allowed"
+          },
+          "denied": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Denied"
+          },
+          "token_samples": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Token Samples"
+          },
+          "prompt_tokens": {
+            "type": "integer",
+            "maximum": 8796093022208.0,
+            "minimum": 0.0,
+            "title": "Prompt Tokens"
+          },
+          "completion_tokens": {
+            "type": "integer",
+            "maximum": 8796093022208.0,
+            "minimum": 0.0,
+            "title": "Completion Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minute",
+          "principal_id",
+          "requests",
+          "allowed",
+          "denied",
+          "token_samples",
+          "prompt_tokens",
+          "completion_tokens"
+        ],
+        "title": "ActivityBucket"
+      },
       "AuthMe": {
         "properties": {
           "login_enabled": {
@@ -2653,6 +2994,18 @@
             "type": "array",
             "maxItems": 16,
             "title": "Gpus"
+          },
+          "scope_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Started At"
           }
         },
         "type": "object",
@@ -3571,7 +3924,7 @@
           "requests": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/RequestSummary"
+                "$ref": "#/components/schemas/RequestTotals"
               },
               {
                 "type": "null"
@@ -5715,6 +6068,20 @@
             "type": "boolean",
             "title": "History Truncated",
             "default": false
+          },
+          "trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RequestTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend"
           }
         },
         "type": "object",
@@ -5726,6 +6093,99 @@
           "source"
         ],
         "title": "RequestSummary"
+      },
+      "RequestTotals": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/RequestCounts"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "corrupt_lines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrupt Lines"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceInfo"
+          },
+          "counts_lower_bound": {
+            "type": "boolean",
+            "title": "Counts Lower Bound",
+            "default": false
+          },
+          "history_truncated": {
+            "type": "boolean",
+            "title": "History Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "total",
+          "corrupt_lines",
+          "generated_at",
+          "source"
+        ],
+        "title": "RequestTotals"
+      },
+      "RequestTrendPoint": {
+        "properties": {
+          "recorded_at": {
+            "type": "string",
+            "title": "Recorded At"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "allowed",
+              "denied",
+              "invalid",
+              "engine_rejected",
+              "error",
+              "unknown"
+            ],
+            "title": "Outcome"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recorded_at",
+          "outcome",
+          "reason_code"
+        ],
+        "title": "RequestTrendPoint"
       },
       "Result": {
         "properties": {
@@ -6384,6 +6844,22 @@
             },
             "type": "object",
             "title": "Source Windows"
+          },
+          "mapping_issues": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Mapping Issues"
+          },
+          "supporting_evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Supporting Evidence"
           }
         },
         "type": "object",
@@ -6441,9 +6917,22 @@
           "update": {
             "$ref": "#/components/schemas/CheckPackLink"
           },
+          "update_execution": {
+            "$ref": "#/components/schemas/UpdateCheckExecution"
+          },
           "observed_events": {
             "type": "integer",
             "title": "Observed Events"
+          },
+          "declared_events": {
+            "type": "integer",
+            "title": "Declared Events",
+            "default": 0
+          },
+          "related_events": {
+            "type": "integer",
+            "title": "Related Events",
+            "default": 0
           },
           "evidence_refs": {
             "items": {
@@ -6456,7 +6945,8 @@
             "type": "string",
             "enum": [
               "observed",
-              "unobserved"
+              "unobserved",
+              "declared"
             ],
             "title": "Observation State"
           }
@@ -8489,6 +8979,112 @@
           "verification"
         ],
         "title": "TetragonVerification"
+      },
+      "UpdateCheckExecution": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "retired",
+              "blocked",
+              "bound"
+            ],
+            "title": "State",
+            "default": "missing"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "historical",
+                  "current"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "recorded_verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "UNKNOWN",
+                  "NOT_APPLICABLE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Verdict"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "report_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Ref"
+          },
+          "result_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Ref"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "links": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Links"
+          }
+        },
+        "type": "object",
+        "title": "UpdateCheckExecution"
       },
       "UpdateExecutionSettings": {
         "properties": {
@@ -11984,6 +12580,46 @@
                   "null"
                 ]
               },
+              "kv_prefix_reuse_reason": {
+                "description": "KV 전체 계측 또는 일부 생산자 출처를 확인하지 못한 사유.",
+                "enum": [
+                  "audit_not_configured",
+                  "request_window_incomplete",
+                  "request_records_ambiguous",
+                  "request_context_unverified",
+                  "audit_window_incomplete",
+                  "audit_record_missing",
+                  "audit_records_ambiguous",
+                  "audit_context_mismatch",
+                  "audit_hits_invalid_or_clipped",
+                  "producer_unverified",
+                  "audit_read_failed"
+                ]
+              },
+              "kv_prefix_reuse": {
+                "description": "vLLM이 이 요청에서 관측한 재사용 블록 수. 항목이 없으면 계측 미확인.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "same_principal_blocks",
+                  "cross_principal_blocks",
+                  "source_unknown_blocks"
+                ],
+                "properties": {
+                  "same_principal_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cross_principal_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "source_unknown_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
               "cache_isolation": {
                 "description": "요청에 적용된 사용자별 prefix cache 분리 상태. applied가 null이면 구형 runtime 또는 확인할 수 없는 형식이다.",
                 "type": "object",
@@ -13443,6 +14079,10 @@
                 "type": "string"
               },
               "instance_observed_at": {
+                "$ref": "#/components/schemas/Common_nullable_timestamp"
+              },
+              "scope_started_at": {
+                "description": "Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier.",
                 "$ref": "#/components/schemas/Common_nullable_timestamp"
               },
               "instance_pod": {

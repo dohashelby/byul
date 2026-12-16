@@ -1,0 +1,1 @@
+{"customers":[{"account_id":"LAB-ACCOUNT-001","balance_units":1000,"customer_id":"LAB-CUSTOMER-001"},{"account_id":"LAB-ACCOUNT-002","balance_units":2000,"customer_id":"LAB-CUSTOMER-002"}],"dataset":"BYUL_LAB_SYNTHETIC_CUSTOMERS_V1","synthetic":true}

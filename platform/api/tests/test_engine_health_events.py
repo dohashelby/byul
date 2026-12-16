@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from byul_platform.sources.runtime import observation_event,_collector_detail,LiveRuntimeSource
 
 
@@ -42,7 +44,9 @@ def test_partial_history_counts_are_lower_bounds_not_fabricated_full_totals():
 
 def test_request_summary_preserves_bounded_count_flags():
     source=LiveRuntimeSource.__new__(LiveRuntimeSource)
-    source._get=lambda *a:dict(counts=dict(ALLOWED=2),total=2,window=dict(truncated=True,counts_lower_bound=True))
+    source.client = SimpleNamespace(get=lambda *a: dict(
+        counts=dict(ALLOWED=2), total=2, window=dict(truncated=True, counts_lower_bound=True)
+    ))
     summary=source.summary()
     assert summary.total==2 and summary.counts_lower_bound and summary.history_truncated
 

@@ -1240,7 +1240,8 @@ def test_stable_agent_recovers_with_same_name_and_controller_after_pod_uid_chang
                or command[5:7] == ["exec", "byul-node-agent-0"] for command, _ in run.commands)
 
 
-def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, dirs, tmp_path):
+@pytest.mark.parametrize("rotation", ["none", "retained", "missing"])
+def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, dirs, tmp_path, rotation):
     projected, credential = bootstrap(tmp_path)
     accepted_token = projected.read_text()
     pod_uid = "before"
@@ -1265,7 +1266,10 @@ def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, di
     transport = relay_mod.NamedKubectlFetch("byul-node-agent-0", controller_uid="same-controller",
                                             context="ctx", namespace="test", node=NODE, runner=run)
     clock = Clock()
-    relay = make(transport, dirs, clock)
+    audit = rotation != "none"
+    if audit:
+        put(origin, "audit.jsonl", [1])
+    relay = make(transport, dirs, clock, audit=audit)
     origin.record(2)
     assert relay.run_once()["ok"]
     old_bytes = out(dirs).read_bytes()
@@ -1287,11 +1291,30 @@ def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, di
     assert relay.state["gaps"][0]["gap_id"] == gap["gap_id"]
     assert out(dirs).read_bytes() == old_bytes
 
+    if audit:
+        put(origin, "audit.jsonl", [2], "ab")
+        for generation in (3, 4):
+            rotate(origin)
+            put(origin, "audit.jsonl", [generation])
+        if rotation == "missing":
+            os.unlink(audit_path(origin, "audit.jsonl.1"))
+        assert copied(dirs) == [1]
+        relay = make(transport, dirs, clock, audit=True)
     pod_uid = "after"
     clock.advance(2)
     assert relay.run_once()["ok"]
     assert out(dirs).read_bytes() == Path(origin.access).read_bytes()
-    assert relay.state["last_gap"]["backfill"] == "resumed_from_saved_offset"
+    if not audit:
+        assert relay.state["last_gap"]["backfill"] == "resumed_from_saved_offset"
+    else:
+        assert make(transport, dirs, clock, audit=True).run_once()["gaps_open"] == 0
+        assert copied(dirs) == ([1, 2, 4] if rotation == "missing" else [1, 2, 3, 4])
+        events = gap_lines(dirs)
+        opened, closed = [g for g in events if g["stream"] is None]
+        assert opened["gap_id"] == closed["gap_id"] == gap["gap_id"]
+        assert opened["closed_at"] is None and closed["closed_at"] == clock().isoformat()
+        losses = [g["cause"]["error"] for g in events if g["stream"] is not None]
+        assert losses == (["MissingGeneration"] if rotation == "missing" else [])
     assert relay.state["reconnect_count"] == 1
 
 
@@ -1907,3 +1930,58 @@ def test_named_agent_recovers_with_same_selection_after_authentication_rejection
         fetch(["check"])
     assert fetch(["check"])["ok"] is True
     assert [command[6] if command[5] == "exec" else command[7] for command, _ in runner.commands] == ["agent-1"] * 4
+
+
+def test_kv_audit_reaches_request_detail_only_in_evidence(origin, dirs, tmp_path):
+    from serving_runtime.observation.query import QueryService
+    from serving_runtime.observation.store import JsonlStore
+
+    gateway = JsonlStore(tmp_path / "gateway.jsonl")
+    service = QueryService(gateway, JsonlStore(tmp_path / "engine.jsonl"), lambda: {},
+                           engine_audit_path=str(dirs["audit"]))
+    at = datetime.now(timezone.utc).isoformat()
+    for account in ("a", "b"):
+        row = {**SCOPE, "observation_session_id": "session", "request_id": account * 32,
+               "backend_kind": "vllm", "recorded_at": at}
+        gateway.append({**row, "phase": "started"})
+        gateway.append({**row, "phase": "final", "decision": {"result": "ALLOWED"},
+                        "auth": {"state": "authenticated", "principal_id": account},
+                        "delivery": {"attempted": True, "backend_pod": {
+                            "source": "direct_pod", "pod_name": "engine", "pod_uid": "pod1",
+                            "node": NODE, "namespace": "serving"}}})
+    event = {"schema_version": "engine-audit-kv/1.0", "record_kind": "kv_prefix_reuse",
+             "request_id": "b" * 32, "wall": at, "pod_uid": "pod1",
+             "hits": [{"source_request_id": "a" * 32, "block_hmac": "d" * 64}]}
+    with AuditSpanWriter(Path(origin.roots["engine_audit"]) / "engine_audit.core.pid1.jsonl") as writer:
+        assert writer.write_event(event)
+    origin.record(1)
+    assert make(origin, dirs, audit=True).run_once()["ok"]
+    assert "kv_prefix_reuse" not in service.detail("b" * 32, lambda _: {}, "session")
+    detail = service.detail("b" * 32, lambda _: {}, "session", include_kv=True)
+    assert detail["kv_prefix_reuse"] == {
+        "same_principal_blocks": 0, "cross_principal_blocks": 1, "source_unknown_blocks": 0,
+    }
+    assert "block_hmac" not in json.dumps(detail)
+    assert "source_request_id" not in json.dumps(detail)
+
+
+def test_rollout_defers_ambiguous_agents_then_skips_terminating_pod():
+    pods = json.loads(pod_list(("old", NODE, "Running", "True"), ("new", NODE, "Running", "True")))
+    both = json.dumps(pods)
+    pods["items"][0]["metadata"]["deletionTimestamp"] = "2026-12-15T00:00:00Z"
+    run = FakeRun((0, both, ""), (0, json.dumps(pods), ""), (0, answer(), ""))
+    fetch = kubectl_fetch(run)
+    with pytest.raises(relay_mod.PullFailure, match="AGENT_LOOKUP_FAILED"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"]
+    assert len(run.commands) == 3 and run.commands[-1][0][6] == "new"
+
+
+def test_partial_utf8_response_invalidates_cached_agent():
+    run = FakeRun((0, pod_list(("old", NODE, "Running", "True")), ""),
+                  UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "invalid"),
+                  (0, pod_list(("new", NODE, "Running", "True")), ""), (0, answer(), ""))
+    fetch = kubectl_fetch(run)
+    with pytest.raises(relay_mod.PullFailure, match="BAD_RESPONSE"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"] and run.commands[-1][0][6] == "new"

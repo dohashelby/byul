@@ -106,7 +106,7 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 설치된 서비스(`serving-runtime-agent`, `serving-runtime-tetragon-status`, `serving-runtime-gpu-status`, `serving-runtime-monitor-window` 및 선택 `byul-cache-observer`)를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
 
-근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
+근거: [AWS 5회차](../../validation-reports/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../validation-reports/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../validation-reports/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../validation-reports/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
 
 ## 고객 Gateway 배포 뒤 실제 명세 점검
 

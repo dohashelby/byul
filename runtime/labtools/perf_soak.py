@@ -23,12 +23,12 @@ from serving_runtime.common.kube_context import validate_kube_context
 from labtools.perf_compare import (
     PerfPlan,
     PlanError,
-    _gateway_url,
-    _read_inference_token,
-    _read_token,
-    _request_once,
-    _run_phase,
-    _utc_now,
+    validate_gateway_url as _gateway_url,
+    read_inference_token as _read_inference_token,
+    read_token as _read_token,
+    request_once as _request_once,
+    run_phase as _run_phase,
+    utc_now as _utc_now,
     load_plan,
 )
 
@@ -243,20 +243,20 @@ def rotation_delta(previous, current):
     count = current.get("rotation_count")
     generation = current.get("rotation_generation_sha256")
     checked_at = _checked_at(current)
-    if current.get("state") != "ok" or type(count) is not int or not generation or checked_at is None:
+    if current.get("state") != "ok" or type(count) is not int or count < 0 or not isinstance(generation, str) or not generation or checked_at is None:
         return {"state": "unavailable"}
     if not previous or not previous.get("rotation_generation_sha256"):
         return {"state": "first_sample"}
-    if previous["rotation_generation_sha256"] != generation:
-        return {"state": "writer_generation_changed"}
     previous_count = previous.get("rotation_count")
     previous_at = _checked_at(previous)
-    if previous.get("state") != "ok" or type(previous_count) is not int or previous_at is None:
+    if previous.get("state") != "ok" or type(previous_count) is not int or previous_count < 0 or previous_at is None:
         return {"state": "unavailable"}
-    if checked_at == previous_at:
-        return {"state": "same_observation"}
     if checked_at < previous_at:
         return {"state": "observation_reordered"}
+    if previous["rotation_generation_sha256"] != generation:
+        return {"state": "writer_generation_changed"}
+    if checked_at == previous_at:
+        return {"state": "same_observation"}
     if count < previous_count:
         return {"state": "counter_decreased"}
     return {"state": "sampled", "count": count - previous_count}

@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any
 
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import DuplicateKeyError, object_without_duplicates, reject_json_constant
 
 
 from serving_runtime.common.clock import utc_now as _utc_now
@@ -71,6 +71,7 @@ class Collector:
         self.last_error: str | None = None
         self.last_error_kind: str | None = None
         self.last_value: Any = None
+        self.last_value_observed_at: str | None = None
         self.data_origin: str | None = None
         self._last_attempt_monotonic: float | None = None
         self._last_success_monotonic: float | None = None
@@ -97,6 +98,7 @@ class Collector:
                 self._last_attempt_monotonic = attempted_monotonic
                 if idle.last_value is not None:
                     self.last_value = idle.last_value
+                    self.last_value_observed_at = attempted_at
                 if idle.data_origin is not None:
                     self.data_origin = idle.data_origin
             return
@@ -108,6 +110,7 @@ class Collector:
                 self.last_error_kind = type(error).__name__
                 if isinstance(error, CollectionFailure):
                     self.last_value = error.last_value
+                    self.last_value_observed_at = attempted_at
                     self.data_origin = error.data_origin
             self._notify_updated(
                 {
@@ -127,6 +130,7 @@ class Collector:
             self.last_error = None
             self.last_error_kind = None
             self.last_value = value
+            self.last_value_observed_at = completed_at
             self.data_origin = data_origin if isinstance(data_origin, str) else None
             self._last_attempt_monotonic = attempted_monotonic
             self._last_success_monotonic = completed_monotonic
@@ -171,6 +175,7 @@ class Collector:
             last_error = self.last_error
             last_error_kind = self.last_error_kind
             last_value = self.last_value
+            last_value_observed_at = self.last_value_observed_at
             data_origin = self.data_origin
             success_monotonic = self._last_success_monotonic
         if self.fetch is None:
@@ -230,6 +235,7 @@ class Collector:
             "last_error": last_error,
             "last_error_kind": last_error_kind,
             "last_value": last_value,
+            "last_value_observed_at": last_value_observed_at,
             "data_origin": data_origin,
         }
 
@@ -372,8 +378,8 @@ def load_declaration(path: str | Path | None, *, kind: str) -> DeclarationState:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except (UnicodeDecodeError, DuplicateKeyError, json.JSONDecodeError, ValueError, RecursionError) as error:
         return DeclarationState(

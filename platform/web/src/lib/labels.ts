@@ -363,6 +363,7 @@ export const GATEWAY_REASON: Record<string, string> = {
   AUTH_UNAVAILABLE: "인증 설정 사용 불가 (엔진 미전달)",
   AUTH_REQUIRED: "인증 정보 누락 (엔진 미전달)",
   AUTH_INVALID: "인증 실패 (엔진 미전달)",
+  TOOL_ROLE_REQUIRED: "직무별 도구 권한 부족 (엔진 미전달)",
   ROLE_NOT_ALLOWED: "역할 권한 부족 (엔진 미전달)",
   PRINCIPAL_MODEL_NOT_ALLOWED: "요청 주체 모델 권한 부족 (엔진 미전달)",
   CACHE_ISOLATION_UNAVAILABLE: "사용자별 캐시 격리 불가 (엔진 미전달)",

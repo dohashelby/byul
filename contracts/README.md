@@ -3,7 +3,7 @@
 update(격리 검증, 원래 serving-guard), runtime(탐지·차단, 원래 serving-runtime), platform(통합 화면)이 **밖으로 주고받는 데이터**의 형식이다. 각 프로젝트의 내부 구조는 바꾸지 않는다. 경계에서만 이 형식으로 변환한다.
 
 - 상태: **DRAFT**. 세 구성요소(Update·Runtime·Platform) 담당자 합의를 거쳐 확정하기 전까지 `0.x`로 유지하며, runtime 설계의 검증 도구 연동(D-03) 기준을 정의한다.
-- 근거: serving-guard `SPEC.md` §2·§4, serving-runtime `docs/내부_기록형식.md`와 계획서 v1.4 §5.4(파일 교환 계약). 새 개념은 만들지 않았고 두 저장소에 이미 있는 것을 맞췄다.
+- 근거: [Update 명세](../update/SPEC.md) §2·§4, [Runtime 내부 기록 형식](../runtime/docs/내부_기록형식.md)와 계획서 v1.4 §5.4(파일 교환 계약). 새 개념은 만들지 않았고 두 저장소에 이미 있는 것을 맞췄다.
 - 확인: `uv run --no-project --with jsonschema python contracts/tools/check_contracts.py`
 
 ## 흐름
@@ -134,7 +134,7 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 2. **사건 → 점검 매핑:** Tetragon 규칙 `SP3-EXEC`를 어느 `check_id`와 잇는지. 매핑표를 누가 관리할지.
 3. **운영 사건 보존 기간과 저장소:** 사건 규모에 따라 Postgres로 충분한지, OpenSearch가 필요한지.
 4. **환경 `facts`와 runtime 관측의 충돌:** runtime이 관측한 값(예: prefix cache 사용)이 platform 신고와 다를 때 environment를 어떻게 갱신할지. 지금은 runtime이 environment를 고치지 않는다.
-5. **verification-result 생산 위치:** 지금은 platform이 RPT를 읽어 변환한다(`platform/api/.../sources/update.py`). update가 직접 내보낼지는 미정.
+5. **verification-result 생산 위치:** 지금은 platform이 RPT를 읽어 변환한다([보고서 변환 코드](../platform/api/src/byul_platform/sources/update.py)). update가 직접 내보낼지는 미정.
 6. **번들 전달 경로:** 같은 호스트의 관리 디렉터리(§5.4)로 시작한다. LAB 수신 방식은 runtime 결정 기록(`runtime/docs/결정기록_정책묶음_수신.md`) 참조. 원격 전달은 미정.
 7. **보고서 표시 규칙의 소유:** 대표 상태·종합 판정·비공식 사유의 표시 규칙은 update HTML 보고서에서 platform으로 옮겨 왔다. 이 값들을 update가 RPT에 직접 넣을지 정해야 한다.
 

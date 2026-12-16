@@ -48,6 +48,7 @@ def parse(output: str) -> list[dict[str, Any]]:
     if len(rows) > MAX_GPUS:
         raise ValueError("TOO_MANY_GPUS")
     gpus = []
+    indices = set()
     for line in rows:
         parts = [part.strip() for part in line.split(",")]
         if len(parts) != len(FIELDS):
@@ -55,6 +56,9 @@ def parse(output: str) -> list[dict[str, Any]]:
         index, name = parts[0], parts[1]
         if not index.isdigit() or not name or len(name) > 64 or not name.isprintable():
             raise ValueError("PARSE_ERROR")
+        if int(index) in indices:
+            raise ValueError("PARSE_ERROR")
+        indices.add(int(index))
         try:
             util, used, total, temp, power = (_number(p) for p in parts[2:])
         except ValueError:

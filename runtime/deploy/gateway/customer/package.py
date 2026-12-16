@@ -25,6 +25,7 @@ EXTRA = (
     Path("runtime/src/serving_runtime/observation/audit_time_index.py"),
     Path("runtime/tools/engine_receipts.py"),
     Path("runtime/tools/gpu_status.py"),
+    Path("runtime/tools/feed_outputs.py"),
     Path("runtime/tools/tetragon_observation_io.py"),
     Path("runtime/tools/tetragon_status.py"),
     Path("runtime/tools/tetragon_capability.py"),

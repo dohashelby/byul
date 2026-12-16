@@ -121,7 +121,7 @@ def main():
         return {'existing_AWS_evaluator_reused':True,'AWS_negative_probes':probes+2,'nonpass_states_rejected':4,
                 'matrix_exact_count_negative_probes':3}
     record('existing_and_round_predicate_fake_inputs',predicates)
-    from rehearsal_checks import check_live_script_logic,check_mac_failure_stop,check_feed_upgrade,check_cilium_and_launch_fake_inputs
+    from rehearsal_checks import LAB_NAMESPACE,check_live_script_logic,check_mac_failure_stop,check_feed_upgrade,check_cilium_and_launch_fake_inputs
     record('live_N06_N07_scripts_fake_input_and_rollback',check_live_script_logic)
     record('Mac_launcher_approval_and_failure_stop_fake_calls',check_mac_failure_stop)
     record('user_feed_unit_minimal_upgrade_fake_inputs',check_feed_upgrade)
@@ -145,7 +145,7 @@ def main():
             for name in ['agent.token','viewer.env','kubeconfig']:
                 f=temp/name;f.write_text('synthetic-local-fixture\n');f.chmod(0o600)
             config=temp/'install.env'
-            config.write_text('\n'.join(['CONTEXT=byul-aws-lab','NAMESPACE=serving-lab','SERVER_ID=wp7-local',
+            config.write_text('\n'.join(['CONTEXT=byul-aws-lab',f'NAMESPACE={LAB_NAMESPACE}','SERVER_ID=wp7-local',
                 'PLATFORM_URL=https://platform.example.invalid','OBSERVATION_USER='+__import__('getpass').getuser(),
                 'AGENT_TOKEN_FILE='+str(temp/'agent.token'),'VIEWER_ENV_FILE='+str(temp/'viewer.env'),
                 'KUBECONFIG_FILE='+str(temp/'kubeconfig')])+'\n');config.chmod(0o600)

@@ -18,8 +18,8 @@ from typing import Any, Literal, Protocol
 
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
-    _object_without_duplicates,
-    _reject_json_constant,
+    object_without_duplicates,
+    reject_json_constant,
     parse_policy_time,
 )
 
@@ -102,8 +102,8 @@ def _parse_entries(raw: bytes) -> tuple[dict[str, str], ...]:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError as error:
         raise ValueError("approval list is not UTF-8") from error

@@ -16,6 +16,7 @@ export const GPU_REASON: Record<string, string> = {
 export function gpuChipState(item: GpuSnapshot | undefined): [string, "off" | "synthetic" | "real"] {
   if (!item || item.state === "not_configured") return ["미연결", "off"];
   if (item.state === "missing") return ["관측 불가 · 수집 결과 없음", "off"];
+  if (item.reason === "BEFORE_INSTANCE") return ["관측 대기 · 새 인스턴스 GPU 표본 미수집", "off"];
   if (item.state === "stale") return ["관측 불가 · 수집 중단(마지막 값 오래됨)", "off"];
   if (item.state === "error") return [`관측 불가 · ${GPU_REASON[item.reason ?? ""] ?? "오류"}`, "off"];
   return [`수집 정상 · ${item.gpus?.length ?? 0}개`, "real"];

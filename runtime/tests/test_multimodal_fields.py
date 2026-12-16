@@ -31,6 +31,12 @@ PNG = base64.b64decode(
 )
 
 
+def complete_images():
+    import json
+    fixtures = json.loads((Path(__file__).parent / "fixtures/valid-images.json").read_text())
+    return [(mime, base64.b64decode(value)) for mime, value in fixtures.items()]
+
+
 def data_uri(image=PNG, mime="png"):
     return "data:image/" + mime + ";base64," + base64.b64encode(image).decode("ascii")
 
@@ -59,7 +65,10 @@ class MultimodalFieldsTests(unittest.TestCase):
             ("webp", bytes.fromhex("52494646 16000000 57454250 56503858 0a000000 00000000000000000000")),
         ]
         policy = load(profile="multimodal")
-        for mime, image in cases:
+        for mime, image in cases[1:]:
+            result = validate(policy, messages=messages(data_uri(image, mime)))
+            self.assertEqual(result.reason_code, "IMAGE_CONTAINER_INVALID")
+        for mime, image in complete_images():
             self.assertEqual(validate(policy, messages=messages(data_uri(image, mime))).result, "ALLOWED")
         for url, reason in (
             (data_uri(b"inert text"), "IMAGE_FORMAT_MISMATCH"),

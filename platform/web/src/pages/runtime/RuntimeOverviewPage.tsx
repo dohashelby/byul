@@ -13,6 +13,8 @@ import { Value } from "../../components/Value";
 import { APPROVAL_DETAIL, ENGINE_NAME } from "../../lib/labels";
 import { bucketize, inRange } from "../../lib/time";
 import { isTetragonBlockAttempt } from "../../lib/tetragon";
+import { GpuTrend } from "./GpuPanel";
+import { AccountActivityPanel } from "./AccountActivityPanel";
 import { fmt, gpuChipState } from "../../lib/gpu";
 import { carry, useGlobalFilters } from "../../lib/url";
 import p from "../pages.module.css";
@@ -64,7 +66,7 @@ function mostCommon(values: (string | null | undefined)[]): string | null {
 export function RuntimeOverviewPage() {
   const statusQ = useRuntimeStatus();
   const summaryQ = useRequestSummary();
-  const requests = useRequests();
+  const requests = useRequests(!summaryQ.isPending && summaryQ.data?.trend == null);
   const events = useRuntimeEvents();
   const gpuQ = useGpuStatus();
   const gpu = gpuQ.data?.item;
@@ -74,7 +76,11 @@ export function RuntimeOverviewPage() {
   const [timeMode, setTimeMode] = useState("total");
   const [mixMode, setMixMode] = useState("results");
 
-  const reqRows = useMemo(() => (requests.data?.items ?? []).filter((x) => inRange(x.recorded_at, range)), [requests.data, range]);
+  const trend = summaryQ.data?.trend;
+  const trendCut = trend != null
+    ? summaryQ.data?.counts_lower_bound || summaryQ.data?.history_truncated
+    : requests.data?.truncated || requests.data?.invalid?.length;
+  const reqRows = useMemo(() => (trend ?? requests.data?.items ?? []).filter((x) => inRange(x.recorded_at, range)), [trend, requests.data, range]);
   const observations = useMemo(() => (events.data?.items ?? []).filter((e) => e.observation), [events.data]);
   const chart = bucketize(reqRows, (x) => x.recorded_at, (x) => x.outcome as RequestKey, REQUEST_SERIES.map((x) => x.key), range);
 
@@ -203,7 +209,7 @@ export function RuntimeOverviewPage() {
                   <span className={ui.metricTitle}>거부·오류 사유</span>
                   <span className={ui.bigNumber}>
                     <span>{topReasons.reduce((a, [, n]) => a + n, 0)}</span>
-                    <span className={ui.bigCaption}>최근 {reqRows.length}건 중 거부·오류</span>
+                    <span className={ui.bigCaption}>{trendCut ? "최근 조회분" : "선택 기간"} {reqRows.length}건 중 거부·오류</span>
                   </span>
                   <table className={ui.miniTable}>
                     <thead>
@@ -271,7 +277,7 @@ export function RuntimeOverviewPage() {
                   active={timeMode}
                   onTab={setTimeMode}
                   total={reqRows.length}
-                  note="최근 요청"
+                  note={trendCut ? `최근 조회분만 표시 · 선택 기간 ${reqRows.length}건` : `선택 기간 ${reqRows.length}건`}
                 >
                   {timeMode === "total" ? (
                     <TimeLine buckets={chart.buckets} size={chart.size} keys={REQUEST_SERIES.map((x) => x.key)} />
@@ -353,9 +359,11 @@ export function RuntimeOverviewPage() {
                       ...(gpu?.state === "stale" ? ([["주의", "수집기가 멈춰 마지막 값이 오래됐습니다(현재 값 아님)", { problem: true }]] as Row[]) : []),
                     ]}
                   />
+                  {gpuQ.data?.source.mode === "live" && <GpuTrend gpu={gpuQ.isError ? undefined : gpu} />}
                 </article>
               </div>
 
+              <AccountActivityPanel />
               <div className={rt.chipRow} aria-label="수집 상태">
                 <ObservationChip label="네트워크" state={observationState(origins.network_flow, col.observation_feed_hubble)} />
                 <ObservationChip label="프로세스" state={observationState(origins.process_exec, col.observation_feed_tetragon)} />

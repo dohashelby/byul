@@ -1,3 +1,4 @@
+import charts from "./charts.module.css";
 // 그래프. serving-runtime 대시보드(Chart.js)와 같은 모양을 recharts로 그린다:
 // 탭이 있는 카드, 큰 숫자, x축 격자 없음, 둥근 사각형 범례, surface-2 툴팁.
 import { useState, type ReactNode } from "react";
@@ -49,8 +50,8 @@ export function ChartCard({
   footer?: ReactNode;
 }) {
   return (
-    <article className={`card ${s.chartCard}`}>
-      <div className={s.chartHeader}>
+    <article className={`card ${charts.chartCard}`}>
+      <div className={charts.chartHeader}>
         <h3>{title}</h3>
         {tabs && (
           <div className={s.cardTabs} role="tablist" aria-label={title}>
@@ -84,7 +85,7 @@ function TimeTooltip<K extends string>({ active, payload, series, size }: { acti
   if (!active || !payload?.length) return null;
   const start = payload[0]?.payload?.start ?? 0;
   return (
-    <div className={s.tooltip}>
+    <div className={charts.tooltip}>
       <div style={{ marginBottom: 4, fontWeight: 600 }}>
         {formatLocal(new Date(start).toISOString())} ~ {formatLocal(new Date(start + size).toISOString()).slice(size >= 86_400_000 ? 0 : 11)}
       </div>
@@ -96,7 +97,7 @@ function TimeTooltip<K extends string>({ active, payload, series, size }: { acti
             return (
               <tr key={ser.key}>
                 <td>
-                  <span className={s.legendSwatch} style={{ background: ser.color }} />
+                  <span className={charts.legendSwatch} style={{ background: ser.color }} />
                   {ser.label}
                 </td>
                 <td className={s.num}>{p.value ?? 0}</td>
@@ -182,7 +183,7 @@ export function TimeBars<K extends string>({
   const patterns = series.filter((x) => x.pattern);
   return (
     <>
-      <div className={s.chartBox} style={{ height, userSelect: "none" }}>
+      <div className={charts.chartBox} style={{ height, userSelect: "none" }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={buckets}
@@ -239,7 +240,7 @@ export function TimeLine<K extends string>({ buckets, size, keys, label = "요�
   const data = buckets.map((b) => ({ start: b.start, label: b.label, total: keys.reduce((a, k) => a + (b[k] as number), 0) }));
   if (data.every((d) => d.total === 0)) return empty(height);
   return (
-    <><div className={s.chartBox} style={{ height }}>
+    <><div className={charts.chartBox} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -20 }} onClick={(e: ChartEvent) => {
           const start = e?.activePayload?.[0]?.payload?.start ?? buckets.find((b) => b.label === e?.activeLabel)?.start;
@@ -262,8 +263,8 @@ export function Donut({ items, height = 240, compact = false, onSelectItem }: { 
   const Legend = onSelectItem ? "button" : "span";
   if (items.every((i) => i.value === 0)) return empty(compact ? 128 : height);
   return (
-    <div className={`row ${compact ? s.donutCompact : ""}`} style={{ height: compact ? undefined : height, alignItems: "center" }}>
-      <div className={s.chartBox} style={{ height: compact ? 128 : height, flex: compact ? "none" : 1, width: compact ? "100%" : undefined, minWidth: 0 }}>
+    <div className={`row ${compact ? charts.donutCompact : ""}`} style={{ height: compact ? undefined : height, alignItems: "center" }}>
+      <div className={charts.chartBox} style={{ height: compact ? 128 : height, flex: compact ? "none" : 1, width: compact ? "100%" : undefined, minWidth: 0 }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie onClick={onSelectItem ? (_, index) => onSelectItem(items[index].key) : undefined} style={{cursor: onSelectItem ? 'pointer' : undefined}} data={items} dataKey="value" nameKey="label" innerRadius="68%" outerRadius="100%" startAngle={90} endAngle={-270} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
@@ -275,7 +276,7 @@ export function Donut({ items, height = 240, compact = false, onSelectItem }: { 
               isAnimationActive={false}
               content={({ active, payload }) =>
                 active && payload?.length ? (
-                  <div className={s.tooltip}>
+                  <div className={charts.tooltip}>
                     {String(payload[0].name)} {String(payload[0].value)}
                   </div>
                 ) : null
@@ -284,12 +285,12 @@ export function Donut({ items, height = 240, compact = false, onSelectItem }: { 
           </PieChart>
         </ResponsiveContainer>
       </div>
-      <div className={`stack ${compact ? s.donutLegend : ""}`} style={{ gap: 6, flex: "none" }}>
+      <div className={`stack ${compact ? charts.donutLegend : ""}`} style={{ gap: 6, flex: "none" }}>
         {items.map((i) => (
           <Legend key={i.key} type={onSelectItem ? "button" : undefined} onClick={onSelectItem ? () => onSelectItem(i.key) : undefined}
             style={onSelectItem ? {background:"transparent", border:0, padding:"3px 0", textAlign:"left"} : undefined}
-            className={`small muted ${compact ? s.donutLegendItem : "nowrap"}`}>
-            <span className={s.legendSwatch} style={{ background: i.color, width: compact ? 10 : 22 }} />
+            className={`small muted ${compact ? charts.donutLegendItem : "nowrap"}`}>
+            <span className={charts.legendSwatch} style={{ background: i.color, width: compact ? 10 : 22 }} />
             {i.label}
             <span style={{ marginLeft: compact ? "auto" : 8, color: "var(--text-2)" }}>{i.value}</span>
           </Legend>
@@ -304,13 +305,13 @@ export function HBars({ rows, height = 240 }: { rows: [string, number][]; height
   if (rows.length === 0) return empty(height);
   const data = rows.map(([name, value]) => ({ name, value }));
   return (
-    <div className={s.chartBox} style={{ height }}>
+    <div className={charts.chartBox} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 8, bottom: 0, left: 8 }}>
           <CartesianGrid horizontal={false} stroke="var(--grid)" />
           <XAxis type="number" allowDecimals={false} tick={AXIS} tickLine={false} axisLine={false} />
           <YAxis type="category" dataKey="name" tick={{ ...AXIS, fill: "var(--text-2)" }} tickLine={false} axisLine={false} width={130} />
-          <Tooltip cursor={{ fill: "var(--surface-2)" }} isAnimationActive={false} content={({ active, payload }) => (active && payload?.length ? <div className={s.tooltip}>{String(payload[0].payload.name)} {String(payload[0].value)}</div> : null)} />
+          <Tooltip cursor={{ fill: "var(--surface-2)" }} isAnimationActive={false} content={({ active, payload }) => (active && payload?.length ? <div className={charts.tooltip}>{String(payload[0].payload.name)} {String(payload[0].value)}</div> : null)} />
           <Bar dataKey="value" fill="var(--accent)" barSize={14} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>

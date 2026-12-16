@@ -89,7 +89,7 @@ Tetragon 1.7.1의 `lsm_file_open`은 BPF LSM 활성화가 필요하다. 다음�
 
 openat Equal 값 끝의 `\u0000`은 기존 코드가 명시적으로 붙인 종결자다. [1.7.1 writeMatchStrings](https://github.com/cilium/tetragon/blob/v1.7.1/pkg/selectors/kernel.go#L701-L707)는 string 타입에 trimNulSuffix를 켜고, [ArgStringSelectorValue](https://github.com/cilium/tetragon/blob/v1.7.1/pkg/selectors/selectors.go#L353-L359)는 끝 NUL을 제거한다. 따라서 string Equal 비교에는 필수가 아니며 실측에서 매치된 것과도 일치한다. 기존 생성값의 호환성을 위해 유지한다. 제거 대조 실험은 미실행이며, 파일 객체 경로를 쓰는 LSM 값에는 붙이지 않는다.
 
-새 정책은 monitor로 로드한다. 기존 syscall+Sigkill 묶음은 바꾸지 않으며 수집한 실제 action의 `contains_sigkill`에 따라 화면·API·에이전트가 `ENGINE_RESTART` 확인을 요구한다. 이전 상태 자료에 이 정보가 없으면 기존 Sigkill 계열 방식의 확인을 보수적으로 유지한다. 상세 실측은 [7회차 결과](../../docs/AWS_GPU_서버7회차_결과_20261108.md)를 참조한다.
+새 정책은 monitor로 로드한다. 기존 syscall+Sigkill 묶음은 바꾸지 않으며 수집한 실제 action의 `contains_sigkill`에 따라 화면·API·에이전트가 `ENGINE_RESTART` 확인을 요구한다. 이전 상태 자료에 이 정보가 없으면 기존 Sigkill 계열 방식의 확인을 보수적으로 유지한다. 상세 실측은 [7회차 결과](../../validation-reports/AWS_GPU_서버7회차_결과_20261108.md)를 참조한다.
 
 ## Gateway 시간 제한과 수집
 

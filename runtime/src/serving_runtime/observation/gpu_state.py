@@ -39,6 +39,11 @@ def _gpu(value: Any) -> dict[str, Any]:
         ):
             raise ValueError("invalid gpu")
         row[key] = number
+    if row["utilization_percent"] is not None and row["utilization_percent"] > 100:
+        raise ValueError("invalid gpu utilization")
+    used, total = row["memory_used_mib"], row["memory_total_mib"]
+    if used is not None and total is not None and used > total:
+        raise ValueError("invalid gpu memory")
     return row
 
 
@@ -73,7 +78,11 @@ def read_gpu_state(
         reason = value.get("reason")
         if value["state"] == "error" and reason not in REASONS:
             raise ValueError("reason")
-        gpus = [_gpu(item) for item in value["gpus"][:16]]
+        if len(value["gpus"]) > 16 or (value["state"] == "ok" and not value["gpus"]):
+            raise ValueError("invalid gpu count")
+        gpus = [_gpu(item) for item in value["gpus"]]
+        if len({row["index"] for row in gpus}) != len(gpus):
+            raise ValueError("duplicate gpu index")
         age = ((now or datetime.now(timezone.utc)) - written).total_seconds()
         stale = age > stale_after_s or age < -5
         result.update(

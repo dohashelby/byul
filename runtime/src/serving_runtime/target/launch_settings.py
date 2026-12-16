@@ -374,7 +374,11 @@ def observe(container_spec: Any, engine: str | None, *, image_digest: str | None
     # Shell wrappers and external config can override or hide the declaration.
     if any(v.rsplit("/", 1)[-1] in {"sh", "bash", "dash", "zsh", "-c", "-lc"} for v in argv):
         unknown = True
-    reviewed_launcher = bool(not unknown and _reviewed_launcher(container_spec.get("command", []), engine))
+    reviewed_launcher = bool(not unknown and container_spec.get("command") and _reviewed_launcher(argv, engine))
+    # A custom entrypoint can reinterpret even legacy flags and defaults.
+    # Explicit args-only legacy snapshots retain their existing limited meaning.
+    if not unknown and container_spec.get("command") and not reviewed_launcher:
+        unknown = True
     invalid: set[str] = set() if reviewed_launcher else set(extended)
     spellings = {key.replace("_", "-") for key in DEFAULTS.get(engine, {})}
     if engine == "vllm":

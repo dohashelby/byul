@@ -52,3 +52,37 @@ def test_older_gateway_without_route_is_not_configured(tmp_path):
         client.app.state.byul.runtime = LiveRuntimeSource(runtime, 'http://runtime.test')
         assert client.get('/api/runtime/gpu-status').json()['item']['state'] == 'not_configured'
     runtime.close()
+
+
+def test_live_gpu_exposes_time_boundary_without_instance_identity(tmp_path):
+    snapshot = {"state": "stale", "fresh": False, "reason": "BEFORE_INSTANCE", "gpus": [],
+                "collected_at": "2026-11-09T00:00:00Z", "scope_started_at": "2026-11-09T00:00:10Z",
+                "instance_id": "private-instance"}
+    runtime, app = _live(tmp_path, lambda _: httpx.Response(200, json=snapshot))
+    with TestClient(app) as client:
+        client.app.state.byul.runtime = LiveRuntimeSource(runtime, "http://runtime.test")
+        response = client.get("/api/runtime/gpu-status")
+        assert response.status_code == 200
+        assert response.json()["item"]["scope_started_at"] == "2026-11-09T00:00:10Z"
+        assert response.json()["item"]["gpus"] == []
+        assert "private-instance" not in response.text
+    runtime.close()
+
+
+def test_viewer_status_preserves_scope_time_without_instance_identity():
+    from byul_platform.sources.runtime_status import runtime_status
+    from byul_platform.viewer_projection import viewer_status
+
+    scope = "2026-12-15T04:14:14.612755Z"
+    observed = "2026-12-15T04:14:22.385457+00:00"
+    upstream = {"target": {"instance": {
+        "observed_at": observed, "scope_started_at": scope,
+        "current": {"instance_id": "private-instance", "pod": "private-pod"},
+    }}}
+    status = runtime_status(upstream, {}, {})
+    assert status["target"]["scope_started_at"] == scope
+    assert status["target"]["instance_observed_at"] == observed
+    viewer = viewer_status(status)["target"]
+    assert viewer["scope_started_at"] == scope
+    assert viewer["instance_id"] is None and viewer["instance_pod"] is None
+    assert "scope_started_at" not in runtime_status({}, {}, {})["target"]

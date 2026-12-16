@@ -10,7 +10,8 @@ import { EventPanel } from "./runtime/ui/EventPanel";
 import { attributionFor, categoryText, eventResult, eventTitle, RESULT_SERIES, ruleText, isExample, sourceText } from "./runtime/ui/eventDisplay";
 import { CopyId, RuntimeState } from "./runtime/ui/Panels";
 import { ResultTrend } from "./runtime/ui/ResultTrend";
-import { useRuntimeView, useViewEvents } from "./runtime/ui/ViewControls";
+import { useRuntimeView } from "./runtime/ui/ViewControls";
+import { useRuntimeEvents } from "../api/hooks";
 import { EventFilters, eventFilterValues, eventMatches } from "./runtime/ui/EventFilters";
 import s from "./runtime/ui/runtime-ui.module.css";
 import m from "./runtime/ui/mantine-runtime.module.css";
@@ -19,15 +20,24 @@ import { RuntimeEventTable } from "./runtime/ui/RuntimeEventTable";
 
 export function EventsPage() {
   const view = useRuntimeView();
-  const q = useViewEvents(view.refresh);
+  const source = view.params.get("source");
+  const selected = view.params.get("sel");
+  const pinned = view.params.get("event_id");
+  const requested = selected ?? pinned;
+  const custom = view.params.get("period") === "custom";
+  const q = useRuntimeEvents(true, source === "tetragon" || source === "hubble" ? {
+    source,
+    from: custom && view.range.from !== null ? new Date(view.range.from).toISOString() : null,
+    to: custom && view.range.to !== null ? new Date(view.range.to).toISOString() : null,
+    event_id: requested,
+  } : undefined, view.refresh);
   const auth = useAuth();
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
   const data = q.data;
-  const selected = view.params.get("sel");
   const all = data?.items ?? [];
   const scoped = all.filter((event) => inRange(event.recorded_at, view.range) && view.match(event.target_ref));
   const values = eventFilterValues(view.params);
-  const rows = scoped.filter((event) => eventMatches(event, values));
+  const rows = scoped.filter((event) => (!pinned || event.event_id === pinned) && eventMatches(event, values));
   const current = all.find((event) => event.event_id === selected);
   const chart = bucketize(rows, (event) => event.recorded_at, eventResult, RESULT_SERIES.map((series) => series.key), view.range);
   const unknown = view.env || view.selectedTarget ? all.filter((event) => !event.target_ref && inRange(event.recorded_at, view.range)).length : 0;
@@ -60,6 +70,9 @@ export function EventsPage() {
     <div className={m.filters} aria-label="사건 필터" data-runtime-align="filters">
       <TargetFilter view={view} targets={all.map((event) => event.target_ref)} />
       <EventFilters view={view} scoped={scoped} />
+      {pinned && <button type="button" onClick={() => view.patch({ event_id: null, sel: null, page: null })}>
+        사건 ID 필터 해제
+      </button>}
       {unknown > 0 && <span className={s.muted}>대상 미확인 {unknown}건</span>}
       {(data?.truncated || Object.keys(data?.source_windows ?? {}).length > 0) && <details className={s.statusDetails} data-technical>
         <summary>조회 범위</summary><EventWindowNote data={data} />
@@ -78,7 +91,10 @@ export function EventsPage() {
       <summary>형식 오류 {data!.invalid.length}건</summary>
       {exporter && <ul>{data!.invalid.map((issue, index) => <li key={index}>{issue.errors.join(" · ")}</li>)}</ul>}
     </details>}
-    {selected && (current ? <EventPanel event={current} all={all} params={view.params} onClose={() => view.patch({ sel: null })} />
-      : data && <RuntimeState state="empty" retry={retry} />)}
+    {selected && current && <EventPanel event={current} all={all} params={view.params} onClose={() => view.patch({ sel: null })} />}
+    {requested && data && !rows.some((row) => row.event_id === requested) && !current && <Banner kind="unofficial">
+        선택한 사건을 현재 조회 결과에서 찾지 못했습니다. 기간과 출처를 확인하세요.
+        {data.truncated && " 원천 조회 범위를 벗어난 기록은 표시되지 않을 수 있습니다."}
+      </Banner>}
   </MantineRuntime>;
 }

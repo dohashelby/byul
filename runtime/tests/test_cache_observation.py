@@ -282,6 +282,8 @@ def test_producer_source_pin_covers_critical_helper_modules_and_entrypoint():
         "serving_runtime.target.asset_binding",
         "serving_runtime.enforcement.intent",
         "serving_runtime.target.target",
+        "serving_runtime.target.registration",
+        "serving_runtime.enforcement.intent_types",
         "serving_runtime.observation.native_receipts",
         "serving_runtime.policy.policy",
         "serving_runtime.tools.cache_observation_feed",

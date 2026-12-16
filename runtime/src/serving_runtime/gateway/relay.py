@@ -2,101 +2,65 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from http.client import HTTPException
 import json
-import re
-from collections import OrderedDict
 import socket
 import threading
 import time
-from typing import Any, Callable, Protocol
-from urllib.error import URLError
+from typing import Any, Callable
 
 from serving_runtime.gateway.pod_dispatch import PodDispatch
-from serving_runtime.common.request_ids import validated_sglang_response_rid
-from serving_runtime.gateway.backend import BackendConfig, upstream_request_id
+from serving_runtime.common.request_ids import validated_sglang_response_rid as validated_sglang_response_rid
+from serving_runtime.gateway.backend import BackendConfig, upstream_request_id as upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.response_timeout import DeadlineWatchdog, set_response_timeout
 from serving_runtime.gateway.request_timing import mark_request_timing
 from serving_runtime.gateway.stream_liveness import ChatStreamLiveness, PendingChatReset
-from serving_runtime.gateway.agent_audit import AuditDigestKey, ObservedToolCall, ResponseToolCallAccumulator
-from serving_runtime.gateway.validator import Decision, attach_agent_meta, attach_image_meta
-from serving_runtime.gateway.response_privacy import sanitize_response_metadata
-from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
+from serving_runtime.gateway.agent_audit import (
+    AuditDigestKey,
+    ObservedToolCall,
+    ResponseToolCallAccumulator as ResponseToolCallAccumulator,
+)
+from serving_runtime.gateway.validator import (
+    Decision,
+    attach_agent_meta as attach_agent_meta,
+    attach_image_meta as attach_image_meta,
+)
+from serving_runtime.gateway.response_privacy import sanitize_response_metadata, ResponsePrivacyError
+from serving_runtime.gateway.response_evidence import note_response_evidence, response_decision
+from serving_runtime.policy.policy import object_without_duplicates, reject_json_constant
+
+from .relay_protocol import (
+    StreamResponse,
+    engine_error,
+    ENGINE_ERROR_BODY_LIMIT as _ENGINE_ERROR_BODY_LIMIT,
+    RelayDeadline as _RelayDeadline,
+    PendingClientReset as _PendingClientReset,
+    RelayOversize as _RelayOversize,
+    RelayBadEvent as _RelayBadEvent,
+    requested_response_fields as _requested_response_fields,
+    validate_completion_response,
+    validate_completion_stream as validate_completion_stream,
+    retry_after_seconds as retry_after_seconds,
+    engine_rejection,
+    is_timeout,
+    relay_payload,
+    response_id_receipt as response_id_receipt,
+    ResponseIds as _ResponseIds,
+    StreamResponseId as _StreamResponseId,
+    ResponseToolCalls as _ResponseToolCalls,
+    StreamCall as _StreamCall,
+    StreamTransport as _StreamTransport,
+)
+from .stream_delivery import StreamDelivery
 
 
-class StreamResponse(Protocol):
-    """The HTTP operations the stream relay is allowed to perform."""
-
-    def start_stream_response(self, request_id: str) -> None: ...
-
-    def write_stream_chunk(self, chunk: bytes) -> None: ...
-
-
-def engine_error(
-    status: int,
-    code: str,
-    message: str,
-    allowed: Decision,
-    *,
-    source: str = "engine",
-) -> Decision:
-    decision = attach_agent_meta(
-        Decision(
-            result="ERROR",
-            http_status=status,
-            reason_code=code,
-            rule_id=None,
-            message=message,
-            model=allowed.model,
-            max_tokens=allowed.max_tokens,
-            # Keep what was (or would have been) relayed so failure records stay accurate.
-            extra_fields=allowed.extra_fields,
-            n=allowed.n,
-            source=source,
-        ),
-        tools_meta=allowed.tools_meta,
-        schema_meta=allowed.schema_meta,
-        allowed_response_tool_names=allowed.allowed_response_tool_names,
-        tool_messages_meta=allowed.tool_messages_meta,
-        tool_call_markers_meta=allowed.tool_call_markers_meta,
-    )
-    return attach_image_meta(decision, allowed.image_meta)
-
-
-_ENGINE_ERROR_BODY_LIMIT = 64 * 1024
-_RETRY_AFTER_SECONDS = re.compile(r"[0-9]{1,10}")
 _CHAT_SSE_LINE_LIMIT = 1024 * 1024
 _CHAT_SSE_EVENT_LIMIT = 4 * 1024 * 1024
 _COMPLETION_STREAM_BODY_LIMIT = 64 * 1024 * 1024
 # A buffered response stays resident until JSON validation and client write.
 # Match the existing completion stream cap to bound that retained body.
 _COMPLETION_BODY_LIMIT = _COMPLETION_STREAM_BODY_LIMIT
-
-
-class _RelayDeadline(TimeoutError):
-    pass
-
-
-class _PendingClientReset(Exception):
-    pass
-
-
-class _RelayOversize(ValueError):
-    pass
-
-
-class _RelayBadEvent(ValueError):
-    pass
-
-
-def _requested_response_fields(document: dict, allowed: Decision) -> frozenset[str]:
-    return frozenset(
-        name
-        for name, _mode in allowed.extra_fields
-        if name in document and document[name] is not None and document[name] is not False
-    )
 
 
 def _sanitize_response_json(
@@ -106,9 +70,10 @@ def _sanitize_response_json(
     reject_error: bool = False,
     observe_response_id: Callable[[object], None] | None = None,
     observe_tool_calls: Callable[[dict[str, Any]], None] | None = None,
+    observe_privacy: Callable[[str], None] | None = None,
 ) -> bytes:
     value = json.loads(
-        body.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant
+        body.decode("utf-8"), object_pairs_hook=object_without_duplicates, parse_constant=reject_json_constant
     )
     if not isinstance(value, dict):
         raise ValueError("successful response must be an object")
@@ -116,7 +81,14 @@ def _sanitize_response_json(
         # HTTP 200 does not make an upstream SSE error a successful chunk.
         # Keep raw engine error contents out of client output and records.
         raise ValueError("upstream stream error envelope")
-    safe = sanitize_response_metadata(value, requested_fields=requested)
+    try:
+        safe = sanitize_response_metadata(value, requested_fields=requested)
+    except ResponsePrivacyError:
+        if observe_privacy is not None:
+            observe_privacy("failed")
+        raise
+    if observe_privacy is not None:
+        observe_privacy("checked" if safe == value else "removed")
     encoded = body if safe == value else json.dumps(safe, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if len(encoded) > _COMPLETION_BODY_LIMIT:
         raise ValueError("sanitized response exceeds byte limit")
@@ -137,6 +109,7 @@ def _sanitize_sse_event(
     allow_initial_bom: bool = False,
     observe_response_id: Callable[[object], None] | None = None,
     observe_tool_calls: Callable[[dict[str, Any]], None] | None = None,
+    observe_privacy: Callable[[str], None] | None = None,
 ) -> tuple[bytes, bool]:
     # EventSource discards a leading UTF-8 BOM before interpreting field names.
     if allow_initial_bom:
@@ -157,6 +130,7 @@ def _sanitize_sse_event(
             reject_error=True,
             observe_response_id=observe_response_id,
             observe_tool_calls=observe_tool_calls,
+            observe_privacy=observe_privacy,
         )
     except (UnicodeError, ValueError, RecursionError) as error:
         raise _RelayBadEvent() from error
@@ -179,178 +153,6 @@ def _sanitize_sse_event(
         except _RelayOversize as error:
             raise _RelayBadEvent() from error
     return encoded, False
-
-
-def _completion_choices(value: object) -> bool:
-    return (
-        isinstance(value, list)
-        and bool(value)
-        and all(isinstance(choice, dict) and isinstance(choice.get("text"), str) for choice in value)
-    )
-
-
-def validate_completion_response(body: bytes) -> bool:
-    """Validate the minimal non-stream vLLM completions response shape."""
-
-    try:
-        document = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
-        return False
-    if not isinstance(document, dict) or document.get("object") != "text_completion":
-        return False
-    if not _completion_choices(document.get("choices")):
-        return False
-    usage = document.get("usage")
-    if not isinstance(usage, dict):
-        return False
-    return all(
-        isinstance(usage.get(name), int) and not isinstance(usage.get(name), bool)
-        for name in ("prompt_tokens", "completion_tokens", "total_tokens")
-    )
-
-
-def validate_completion_stream(body: bytes) -> bool:
-    """Validate completion SSE data chunks and require a terminal [DONE]."""
-
-    saw_chunk = False
-    saw_done = False
-    for raw_line in body.splitlines():
-        line = raw_line.rstrip(b"\r")
-        if not line.startswith(b"data:"):
-            continue
-        data = line[5:].strip()
-        if data == b"[DONE]":
-            if saw_done:
-                return False
-            saw_done = True
-            continue
-        if saw_done:
-            return False
-        try:
-            document = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
-            return False
-        if not isinstance(document, dict) or not _completion_choices(document.get("choices")):
-            return False
-        saw_chunk = True
-    return saw_chunk and saw_done
-
-
-def retry_after_seconds(value: str | None) -> str | None:
-    """Return a canonical bounded delta-seconds value, never an HTTP date."""
-
-    if value is None:
-        return None
-    stripped = value.strip()
-    if _RETRY_AFTER_SECONDS.fullmatch(stripped) is None:
-        return None
-    return str(int(stripped))
-
-
-def engine_rejection(
-    status: int,
-    body: bytes,
-    allowed: Decision,
-    *,
-    truncated: bool,
-    retry_after: str | None = None,
-) -> Decision:
-    if status in {401, 403}:
-        # This is the Gateway's upstream credential/configuration failure, not
-        # a client authentication challenge. Preserve the engine status only in
-        # the record and do not expose its response body to the client.
-        decision = Decision(
-            result="ERROR",
-            http_status=502,
-            reason_code="ENGINE_AUTHORIZATION_FAILED",
-            rule_id=None,
-            message="engine authorization failed",
-            model=allowed.model,
-            max_tokens=allowed.max_tokens,
-            extra_fields=allowed.extra_fields,
-            n=allowed.n,
-            source="engine",
-            engine_http_status=status,
-        )
-        return attach_image_meta(decision, allowed.image_meta)
-    if status == 429:
-        code = "ENGINE_CAPACITY_REJECTED"
-        classification = "engine capacity rejection"
-        client_retry_after = retry_after_seconds(retry_after)
-    else:
-        code = "ENGINE_REJECTED_REQUEST"
-        classification = "engine request rejection"
-        client_retry_after = None
-    # Upstream text can contain private prompts, paths, or credentials. Keep
-    # the status and origin, but never copy that detail into the client error.
-    message = f"{classification} (HTTP {status})"
-    decision = Decision(
-        result="ENGINE_REJECTED",
-        http_status=status,
-        reason_code=code,
-        rule_id=None,
-        message=message,
-        model=allowed.model,
-        max_tokens=allowed.max_tokens,
-        extra_fields=allowed.extra_fields,
-        n=allowed.n,
-        source="engine",
-        engine_http_status=status,
-        retry_after=client_retry_after,
-    )
-
-    return attach_image_meta(decision, allowed.image_meta)
-
-def is_timeout(error: BaseException) -> bool:
-    if isinstance(error, (socket.timeout, TimeoutError)):
-        return True
-    if isinstance(error, URLError):
-        if isinstance(error.reason, BaseException):
-            return is_timeout(error.reason)
-        return "timed out" in str(error.reason).lower()
-    return False
-
-
-def relay_payload(
-    backend: BackendConfig,
-    document: dict[str, Any],
-    allowed: Decision,
-    *,
-    stream: bool,
-    route: str = CHAT_ROUTE,
-    cache_salt: str | None = None,
-    priority: int | None = None,
-) -> bytes:
-    relay_document: dict[str, Any] = {}
-    # Policy-approved extra fields keep the client's original value; the
-    # Gateway-owned fields below are written last so they always win.
-    for name, mode in allowed.extra_fields:
-        if name == "parallel_tool_calls" and mode == "inject_false":
-            relay_document[name] = False
-        else:
-            relay_document[name] = document[name]
-    input_field = "messages" if route == CHAT_ROUTE else "prompt"
-    if route not in {CHAT_ROUTE, COMPLETIONS_ROUTE}:
-        raise ValueError("unsupported relay route")
-    relay_document.update(
-        {
-            "model": backend.mapped_model(allowed.model),
-            input_field: document[input_field],
-            # Each engine gets its own name for the output limit (SP2: the vLLM
-            # schema is not applied to SGLang as-is).
-            backend.output_tokens_field(route): allowed.max_tokens,
-            "stream": stream,
-        }
-    )
-    if allowed.n is not None and allowed.n > 1:
-        relay_document["n"] = allowed.n
-    # The client cannot supply these fields. Write the derived Gateway values
-    # after every client-controlled field.
-    if cache_salt is not None:
-        relay_document["cache_salt"] = cache_salt
-    if priority is not None:
-        relay_document["priority"] = priority
-    return json.dumps(relay_document, ensure_ascii=False).encode("utf-8")
 
 
 def _advance_chat_sse(buffer: bytes, chunk: bytes, event_bytes: int) -> tuple[bytes, bool, int]:
@@ -383,163 +185,23 @@ def sse_done(buffer: bytes, chunk: bytes) -> tuple[bytes, bool]:
     return remainder, done
 
 
-def response_id_receipt(request_id: str, value: object, *, backend_kind: str = "unknown") -> str:
-    """Classify the engine response ``id`` against the forwarded X-Request-ID.
-
-    vLLM's OpenAI server names responses ``chatcmpl-<X-Request-Id>`` /
-    ``cmpl-<X-Request-Id>`` when the header is honored; other engines may use
-    their own IDs. Only exact forms count as an echo match.
-    """
-    if not isinstance(value, str) or not value:
-        return "engine_response_id_absent"
-    # Keep exact untagged echo forms for existing engines and recognize the
-    # canonical vLLM callback ID actually forwarded by BackendConfig.
-    forwarded_ids = (request_id,)
-    if backend_kind == "vllm":
-        forwarded_ids += (upstream_request_id("vllm", request_id),)
-    for forwarded in forwarded_ids:
-        if value in {forwarded, f"chatcmpl-{forwarded}", f"cmpl-{forwarded}"}:
-            return "engine_response_id_matched"
-    return "engine_response_id_mismatch"
-
-
-@dataclass
-class _ResponseId:
-    echo_receipt: str | None = None
-    sglang_rid: str | None = None
-    sglang_response_seen: bool = False
-
-
-class _ResponseIds:
-    """Bounded per-request response metadata; consumed once by the final record."""
-
-    def __init__(self, limit: int = 4096, *, backend_kind: str = "unknown") -> None:
-        self._backend_kind = backend_kind
-        self._items: OrderedDict[str, _ResponseId] = OrderedDict()
-        self._limit = limit
-        self._lock = threading.Lock()
-
-    def _slot(self, request_id: str) -> _ResponseId:
-        entry = self._items.get(request_id)
-        if entry is None:
-            entry = _ResponseId()
-            self._items[request_id] = entry
-            if len(self._items) > self._limit:
-                self._items.popitem(last=False)
-        return entry
-
-    def note(self, request_id: str, value: object) -> None:
-        with self._lock:
-            entry = self._slot(request_id)
-            if entry.echo_receipt is None:
-                entry.echo_receipt = response_id_receipt(request_id, value, backend_kind=self._backend_kind)
-
-    def note_sglang_response(self, request_id: str, value: object) -> None:
-        with self._lock:
-            entry = self._slot(request_id)
-            if not entry.sglang_response_seen:
-                entry.sglang_response_seen = True
-                entry.sglang_rid = validated_sglang_response_rid(value)
-            elif value is not None and value != entry.sglang_rid:
-                # A stream can contain multiple engine RIDs (e.g. n > 1).
-                # A single RID would be ambiguous, even if it appeared first.
-                entry.sglang_rid = None
-
-    def pop(self, request_id: str) -> tuple[str, str | None]:
-        with self._lock:
-            entry = self._items.pop(request_id, None)
-        return (entry.echo_receipt or "not_available", entry.sglang_rid) if entry else ("not_available", None)
-
-
-class _StreamResponseId:
-    """Inspect the first chat SSE data line in memory, with bounded buffering."""
-
-    LIMIT = 64 * 1024
-
-    def __init__(self) -> None:
-        self.pending = b""
-        self.finished = False
-
-    def feed(self, chunk: bytes) -> tuple[bool, object]:
-        if self.finished:
-            return False, None
-        self.pending += chunk
-        while b"\n" in self.pending:
-            line, self.pending = self.pending.split(b"\n", 1)
-            if len(line) > self.LIMIT:
-                break
-            if not line.startswith(b"data:"):
-                continue
-            try:
-                value = json.loads(line[5:].strip())
-            except (ValueError, UnicodeDecodeError, RecursionError):
-                continue
-            if isinstance(value, dict):
-                self.finished, self.pending = True, b""
-                return True, value.get("id")
-        else:
-            if len(self.pending) <= self.LIMIT:
-                return False, None
-        # An oversized first event cannot supply trustworthy ID evidence.
-        self.finished, self.pending = True, b""
-        return False, None
-
-
-class _ResponseToolCalls:
-    """Bounded per-request observed response tool calls (names + arg sizes/HMAC-SHA256); consumed once."""
-
-    def __init__(
-        self,
-        limit: int = 4096,
-        max_names_per_request: int = 64,
-        digest_key: AuditDigestKey | None = None,
-    ) -> None:
-        self._items: OrderedDict[str, ResponseToolCallAccumulator] = OrderedDict()
-        self._limit = limit
-        self._max_calls = max_names_per_request
-        self._digest_key = digest_key
-        self._lock = threading.Lock()
-
-    def note_payload(self, request_id: str, payload: dict[str, Any]) -> None:
-        with self._lock:
-            acc = self._items.get(request_id)
-            if acc is None:
-                acc = ResponseToolCallAccumulator(max_calls=self._max_calls, digest_key=self._digest_key)
-                self._items[request_id] = acc
-                if len(self._items) > self._limit:
-                    self._items.popitem(last=False)
-            acc.note_payload(payload)
-
-    def pop(self, request_id: str) -> tuple[ObservedToolCall, ...]:
-        with self._lock:
-            acc = self._items.pop(request_id, None)
-        return acc.finalize() if acc is not None else ()
-
-
-@dataclass(frozen=True)
-class _StreamCall:
-    response: StreamResponse
-    request_id: str
-    document: dict[str, Any]
-    allowed: Decision
-    started_at: float
-    route: str
-    cache_salt: str | None
-    observe_response_id: Callable[[object], None] | None = None
-    observe_tool_calls: Callable[[dict[str, Any]], None] | None = None
-    priority: int | None = None
-
-
-@dataclass(frozen=True)
-class _StreamTransport:
-    connection: Any
-    watchdog: Any
-    start_response: Callable[[], None]
-    response_started: Callable[[], bool]
-
-
-class Relay:
+class Relay(StreamDelivery):
     """Relay validated completion requests to one fixed backend."""
+
+    _sanitize_sse_event = staticmethod(_sanitize_sse_event)
+    _advance_chat_sse = staticmethod(_advance_chat_sse)
+
+    @staticmethod
+    def _mark_request_timing(event):
+        mark_request_timing(event)
+
+    @property
+    def _completion_stream_limit(self):
+        return _COMPLETION_STREAM_BODY_LIMIT
+
+    @staticmethod
+    def _monotonic():
+        return time.monotonic()
 
     def __init__(
         self,
@@ -602,6 +264,7 @@ class Relay:
         pod_dispatch: PodDispatch | None = None,
         downstream: socket.socket | None = None,
     ) -> tuple[Decision, bytes | None]:
+        allowed = response_decision(allowed)
         started_at = time.monotonic() if started_at is None else started_at
         deadline_at = started_at + self._request_deadline_s
         remaining = deadline_at - time.monotonic()
@@ -708,6 +371,7 @@ class Relay:
                     body,
                     _requested_response_fields(document, allowed),
                     observe_tool_calls=(self._tool_call_observer(request_id) if route == CHAT_ROUTE else None),
+                    observe_privacy=lambda state: note_response_evidence(allowed, state),
                 )
             except (UnicodeError, ValueError, RecursionError):
                 return engine_error(
@@ -720,7 +384,8 @@ class Relay:
                 self._response_ids.note_sglang_response(request_id, parsed.get("id"))
             return allowed, body
         except _RelayOversize:
-            return (engine_error(502, "ENGINE_BAD_RESPONSE", "backend returned an oversized response", allowed), None)
+            return (engine_error(502, "ENGINE_BAD_RESPONSE", "backend returned an oversized response", allowed,
+                                 rule_id="response_size_limit"), None)
         except _RelayDeadline:
             return (engine_error(504, "ENGINE_DEADLINE", "deadline exceeded", allowed), None)
         except _PendingClientReset:
@@ -795,6 +460,7 @@ class Relay:
         priority: int | None = None,
         pod_dispatch: PodDispatch | None = None,
     ) -> tuple[Decision, str, bool]:
+        allowed = response_decision(allowed)
         path = "/v1/chat/completions" if route == CHAT_ROUTE else "/v1/completions"
         remaining = self._request_deadline_s - (time.monotonic() - started_at)
         if remaining <= 0:
@@ -1007,405 +673,3 @@ class Relay:
                     engine_response.close()
                 raise _PendingClientReset() from None
         return engine_response
-
-    def _read_completion_chunk(self, call, transport, engine_response, last_chunk_at, response_socket):
-        started_at = call.started_at
-        watchdog = transport.watchdog
-        now = time.monotonic()
-        deadline_remaining = self._request_deadline_s - (now - started_at)
-        idle_remaining = self._stream_idle_timeout_s - (now - last_chunk_at)
-        if deadline_remaining <= 0 or watchdog.expired():
-            code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            return None, response_socket, code, outcome
-        if idle_remaining <= 0:
-            code, outcome = "STREAM_IDLE_TIMEOUT", "idle_timeout"
-            return None, response_socket, code, outcome
-        response_socket = set_response_timeout(response_socket, min(deadline_remaining, idle_remaining))
-        try:
-            chunk = engine_response.read1(1024)
-        except (AttributeError, ValueError):
-            if watchdog.expired():
-                return None, response_socket, "STREAM_DEADLINE", "deadline_exceeded"
-            return (b"", response_socket)
-        except (socket.timeout, TimeoutError):
-            if watchdog.expired():
-                code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            else:
-                code, outcome = "STREAM_IDLE_TIMEOUT", "idle_timeout"
-            return None, response_socket, code, outcome
-        except (OSError, HTTPException):
-            code, outcome = (
-                ("STREAM_DEADLINE", "deadline_exceeded")
-                if watchdog.expired()
-                else ("STREAM_RELAY_ERROR", "relay_error")
-            )
-            return None, response_socket, code, outcome
-        if watchdog.expired():
-            code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            return None, response_socket, code, outcome
-        return (chunk, response_socket)
-
-    def _read_chat_chunk(self, call, transport, engine_response, last_chunk_at, response_socket):
-        started_at = call.started_at
-        watchdog = transport.watchdog
-        now = time.monotonic()
-        deadline_remaining = self._request_deadline_s - (now - started_at)
-        idle_remaining = self._stream_idle_timeout_s - (now - last_chunk_at)
-        if deadline_remaining <= 0 or watchdog.expired():
-            code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            return None, response_socket, code, outcome
-        if idle_remaining <= 0:
-            code, outcome = "STREAM_IDLE_TIMEOUT", "idle_timeout"
-            return None, response_socket, code, outcome
-        response_socket = set_response_timeout(response_socket, min(deadline_remaining, idle_remaining))
-        try:
-            chunk = engine_response.read1(1024)
-        except (AttributeError, ValueError):
-            if watchdog.expired():
-                return None, response_socket, "STREAM_DEADLINE", "deadline_exceeded"
-            return (b"", response_socket)
-        except (socket.timeout, TimeoutError):
-            if watchdog.expired():
-                code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            else:
-                code, outcome = "STREAM_IDLE_TIMEOUT", "idle_timeout"
-            return None, response_socket, code, outcome
-        except (OSError, HTTPException):
-            code, outcome = (
-                ("STREAM_DEADLINE", "deadline_exceeded")
-                if watchdog.expired()
-                else ("STREAM_RELAY_ERROR", "relay_error")
-            )
-            return None, response_socket, code, outcome
-        if watchdog.expired():
-            code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-            return None, response_socket, code, outcome
-        return (chunk, response_socket)
-
-    def _write_completion_comment(self, call, transport, event, emitted_size, stop_stream):
-        response = call.response
-        watchdog = transport.watchdog
-        try:
-            emitted_size += len(event)
-            if emitted_size > _COMPLETION_STREAM_BODY_LIMIT:
-                raise _RelayBadEvent()
-            response.write_stream_chunk(event)
-        except _RelayBadEvent:
-            code, outcome = "ENGINE_BAD_RESPONSE", "oversized_completion_stream"
-            stop_stream = True
-            return emitted_size, (code, outcome), stop_stream
-        except (BrokenPipeError, ConnectionResetError):
-            code, outcome = (
-                ("STREAM_DEADLINE", "deadline_exceeded")
-                if watchdog.expired()
-                else ("CLIENT_DISCONNECTED", "client_disconnected")
-            )
-            stop_stream = True
-            return emitted_size, (code, outcome), stop_stream
-        return (emitted_size, None, stop_stream)
-
-    def _check_completion_data(self, request_id, data_lines, saw_done, saw_chunk, stop_stream):
-        for data in data_lines:
-            if data == b"[DONE]":
-                if saw_done or not saw_chunk:
-                    code, outcome = "ENGINE_BAD_RESPONSE", "invalid_completion_stream"
-                    stop_stream = True
-                    break
-                saw_done = True
-            elif saw_done:
-                code, outcome = "ENGINE_BAD_RESPONSE", "invalid_completion_stream"
-                stop_stream = True
-                break
-            else:
-                try:
-                    item = json.loads(data.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
-                    item = None
-                if not isinstance(item, dict) or not _completion_choices(item.get("choices")):
-                    code, outcome = "ENGINE_BAD_RESPONSE", "invalid_completion_stream"
-                    stop_stream = True
-                    break
-                if not saw_chunk:
-                    self._response_ids.note(request_id, item.get("id"))
-                saw_chunk = True
-        if stop_stream:
-            return saw_done, saw_chunk, stop_stream, (code, outcome)
-        return (saw_done, saw_chunk, stop_stream, None)
-
-    def _write_completion_event(self, call, transport, event, emitted_size, stop_stream):
-        response, document, allowed = (call.response, call.document, call.allowed)
-        watchdog, start_response = (transport.watchdog, transport.start_response)
-        _response_started = transport.response_started
-        try:
-            safe_event, _ = _sanitize_sse_event(
-                event,
-                _requested_response_fields(document, allowed),
-                observe_response_id=call.observe_response_id,
-            )
-            emitted_size += len(safe_event)
-            if emitted_size > _COMPLETION_STREAM_BODY_LIMIT:
-                raise _RelayBadEvent()
-            if not _response_started():
-                start_response()
-            response.write_stream_chunk(safe_event)
-        except _RelayBadEvent:
-            code, outcome = "ENGINE_BAD_RESPONSE", "invalid_completion_stream"
-            stop_stream = True
-            return emitted_size, (code, outcome), stop_stream
-        except (BrokenPipeError, ConnectionResetError):
-            code, outcome = (
-                ("STREAM_DEADLINE", "deadline_exceeded")
-                if watchdog.expired()
-                else ("CLIENT_DISCONNECTED", "client_disconnected")
-            )
-            stop_stream = True
-            return emitted_size, (code, outcome), stop_stream
-        return (emitted_size, None, stop_stream)
-
-    def _completion_events(self, call, transport, progress):
-        request_id = call.request_id
-        pending, emitted_size, first_sse_event, saw_chunk, saw_done, stop_stream = progress
-        _response_started = transport.response_started
-        while True:
-            # Forward only complete, validated SSE events. A partial
-            # JSON event is never exposed to the client.
-            match = re.search(rb"\r\n\r\n|\r\n\n|\n\r\n|\n\n|\r\r", pending)
-            if match is None:
-                break
-            event, pending = pending[: match.end()], pending[match.end() :]
-            if first_sse_event:
-                event = event.removeprefix(b"\xef\xbb\xbf")
-                first_sse_event = False
-            if event.startswith(b"\xef\xbb\xbf"):
-                code, outcome = "ENGINE_BAD_RESPONSE", "invalid_completion_stream"
-                stop_stream = True
-                break
-            data_lines = [line[5:].strip() for line in event.splitlines() if line.startswith(b"data:")]
-            if not data_lines:
-                if _response_started():
-                    emitted_size, failure, stop_stream = self._write_completion_comment(
-                        call, transport, event, emitted_size, stop_stream
-                    )
-                    if failure is not None:
-                        code, outcome = failure
-                        break
-                continue
-            saw_done, saw_chunk, stop_stream, failure = self._check_completion_data(
-                request_id, data_lines, saw_done, saw_chunk, stop_stream
-            )
-            if failure is not None:
-                code, outcome = failure
-            if stop_stream:
-                break
-            emitted_size, failure, stop_stream = self._write_completion_event(
-                call, transport, event, emitted_size, stop_stream
-            )
-            if failure is not None:
-                code, outcome = failure
-                break
-        if stop_stream:
-            return pending, emitted_size, first_sse_event, saw_chunk, saw_done, stop_stream, (code, outcome)
-        return (pending, emitted_size, first_sse_event, saw_chunk, saw_done, stop_stream, None)
-
-    def _completion_result(self, call, transport, code, outcome):
-        allowed = call.allowed
-        _response_started = transport.response_started
-        if not _response_started():
-            if code == "CLIENT_DISCONNECTED":
-                return engine_error(200, code, "client disconnected", allowed, source="client"), outcome, False
-            status = 504 if code in {"STREAM_DEADLINE", "STREAM_IDLE_TIMEOUT"} else 502
-            return engine_error(status, code, outcome.replace("_", " "), allowed), outcome, False
-        return (
-            engine_error(
-                200,
-                code,
-                outcome.replace("_", " "),
-                allowed,
-                source=("client" if code == "CLIENT_DISCONNECTED" else "engine"),
-            ),
-            outcome,
-            True,
-        )
-
-    def _completion_stream(self, call, transport, engine_response):
-        allowed = call.allowed
-        connection, watchdog = (transport.connection, transport.watchdog)
-        _response_started = transport.response_started
-        pending = b""
-        total_size = 0
-        emitted_size = 0
-        first_sse_event = True
-        saw_chunk = False
-        saw_done = False
-        last_chunk_at = time.monotonic()
-        response_socket = connection.sock or getattr(
-            getattr(getattr(engine_response, "fp", None), "raw", None), "_sock", None
-        )
-        while True:
-            read = self._read_completion_chunk(call, transport, engine_response, last_chunk_at, response_socket)
-            if len(read) == 4:
-                _, response_socket, code, outcome = read
-                break
-            chunk, response_socket = read
-            if not chunk:
-                if saw_done and not pending:
-                    if watchdog.finish():
-                        code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-                        break
-                    return allowed, "completed", _response_started()
-                code, outcome = "STREAM_TRUNCATED", "backend_truncated"
-                break
-            last_chunk_at = time.monotonic()
-            total_size += len(chunk)
-            if total_size > _COMPLETION_STREAM_BODY_LIMIT:
-                code, outcome = "ENGINE_BAD_RESPONSE", "oversized_completion_stream"
-                break
-            pending += chunk
-            stop_stream = False
-            pending, emitted_size, first_sse_event, saw_chunk, saw_done, stop_stream, failure = self._completion_events(
-                call, transport, (pending, emitted_size, first_sse_event, saw_chunk, saw_done, stop_stream)
-            )
-            if failure is not None:
-                code, outcome = failure
-            if stop_stream:
-                break
-        return self._completion_result(call, transport, code, outcome)
-
-    def _chat_events(
-        self, call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk, *, liveness=None
-    ):
-        response, document, allowed = (call.response, call.document, call.allowed)
-        watchdog = transport.watchdog
-        pending_event += chunk
-        try:
-            while True:
-                boundary = re.search(rb"\r\n\r\n|\r\n\n|\n\r\n|\n\n|\r\r", pending_event)
-                if boundary is None:
-                    break
-                event, pending_event = pending_event[: boundary.end()], pending_event[boundary.end() :]
-                safe_event, terminal = _sanitize_sse_event(
-                    event,
-                    _requested_response_fields(document, allowed),
-                    chat=True,
-                    allow_initial_bom=first_sse_event,
-                    observe_response_id=call.observe_response_id,
-                    observe_tool_calls=call.observe_tool_calls,
-                )
-                first_sse_event = False
-                has_data = any(line.startswith(b"data:") for line in safe_event.splitlines())
-                if (terminal and (saw_done or not saw_chunk)) or (saw_done and has_data):
-                    raise _RelayBadEvent()
-                if liveness is None:
-                    response.write_stream_chunk(safe_event)
-                else:
-                    liveness.write(safe_event, terminal=terminal)
-                if terminal:
-                    mark_request_timing("chat_done_flushed")
-                elif has_data and not saw_chunk:
-                    mark_request_timing("chat_first_data_flushed")
-                saw_done = saw_done or terminal
-                saw_chunk = saw_chunk or (has_data and not terminal)
-        except _RelayBadEvent:
-            code, outcome = "ENGINE_BAD_RESPONSE", "invalid_chat_stream"
-            return pending_event, first_sse_event, saw_done, saw_chunk, (code, outcome)
-        except (BrokenPipeError, ConnectionResetError):
-            code, outcome = (
-                ("STREAM_DEADLINE", "deadline_exceeded")
-                if watchdog.expired()
-                else ("CLIENT_DISCONNECTED", "client_disconnected")
-            )
-            return pending_event, first_sse_event, saw_done, saw_chunk, (code, outcome)
-        return (pending_event, first_sse_event, saw_done, saw_chunk, None)
-
-    def _chat_result(self, allowed, code, outcome):
-        return (
-            engine_error(
-                200,
-                code,
-                outcome.replace("_", " "),
-                allowed,
-                source=("client" if code == "CLIENT_DISCONNECTED" else "engine"),
-            ),
-            outcome,
-            True,
-        )
-
-    def _chat_stream(self, call, transport, engine_response, *, liveness=None):
-        request_id, allowed = (call.request_id, call.allowed)
-        connection, watchdog = (transport.connection, transport.watchdog)
-        line_buffer = b""
-        stream_id = _StreamResponseId()
-        pending_event = b""
-        first_sse_event = True
-        event_bytes = 0
-        saw_done = False
-        saw_chunk = False
-        last_chunk_at = time.monotonic()
-        response_socket = self._upstream_stream_socket(connection, engine_response)
-        while True:
-            read = self._read_chat_chunk(call, transport, engine_response, last_chunk_at, response_socket)
-            if len(read) == 4:
-                _, response_socket, code, outcome = read
-                break
-            chunk, response_socket = read
-            if not chunk:
-                if saw_done and not pending_event:
-                    if watchdog.finish():
-                        code, outcome = "STREAM_DEADLINE", "deadline_exceeded"
-                        break
-                    return allowed, "completed", True
-                code, outcome = "STREAM_TRUNCATED", "backend_truncated"
-                break
-            last_chunk_at = time.monotonic()
-            found_id, value = stream_id.feed(chunk)
-            if found_id:
-                self._response_ids.note(request_id, value)
-            try:
-                line_buffer, found_done, event_bytes = _advance_chat_sse(line_buffer, chunk, event_bytes)
-            except _RelayOversize:
-                code, outcome = "ENGINE_BAD_RESPONSE", "oversized_chat_stream"
-                break
-            pending_event, first_sse_event, saw_done, saw_chunk, failure = self._chat_events(
-                call, transport, chunk, pending_event, first_sse_event, saw_done, saw_chunk, liveness=liveness
-            )
-            if failure is not None:
-                code, outcome = failure
-                break
-        return self._chat_result(allowed, code, outcome)
-
-    def _stream_exception(self, error, allowed, response_started, watchdog):
-        if watchdog.expired():
-            return (
-                engine_error(
-                    200 if response_started else 504,
-                    "STREAM_DEADLINE" if response_started else "ENGINE_TIMEOUT",
-                    "deadline exceeded",
-                    allowed,
-                ),
-                "deadline_exceeded" if response_started else "ENGINE_TIMEOUT",
-                response_started,
-            )
-        if is_timeout(error):
-            return (
-                engine_error(
-                    200 if response_started else 504,
-                    "STREAM_WRITE_TIMEOUT" if response_started else "ENGINE_TIMEOUT",
-                    f"{self._backend_label()} request timed out",
-                    allowed,
-                ),
-                "write_timeout" if response_started else "ENGINE_TIMEOUT",
-                response_started,
-            )
-        return (
-            engine_error(
-                200 if response_started else 502,
-                "CLIENT_DISCONNECTED" if response_started else "ENGINE_UNREACHABLE",
-                "client disconnected during streaming"
-                if response_started
-                else f"{self._backend_label()} is unreachable",
-                allowed,
-                source="client" if response_started else "engine",
-            ),
-            "client_disconnected" if response_started else "ENGINE_UNREACHABLE",
-            response_started,
-        )

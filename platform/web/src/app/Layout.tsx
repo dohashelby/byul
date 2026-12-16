@@ -15,7 +15,7 @@ import { carry, useGlobalFilters, useParams } from "../lib/url";
 import { AREAS, areaFor, isDashboardPath, matchesNavPath, titleFor, type AreaKey } from "./nav";
 import { logout, ROLE_NAMES, useAuth } from "../api/auth";
 import {
-  Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
+  Users, Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
   ChevronRight, CirclePlay, ClipboardCheck, CloudCog, Cpu, FileCheck2, FileSearch,
   FolderSync, History, Layers3, ListFilter, Network, PanelLeft, Radar, Server, Settings2,
   ShieldCheck, Waypoints, type LucideIcon,
@@ -44,6 +44,7 @@ const navIcons: Record<string, LucideIcon> = {
   "/runtime/enforce/cilium": Waypoints,
   "/runtime/enforce/tetragon": Boxes,
   "/runtime/enforce/lab": BookOpenCheck,
+  "/runtime/access": Users,
   "/runtime/settings": Settings2,
   "/evidence": Archive,
 };
@@ -141,6 +142,8 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
   const activePath = isDashboardPath(pathname) ? current.home : pathname;
+  const auth = useAuth();
+  const admin = auth.status === "signed_in" && auth.user.role === "admin";
   const showLab = hasLabReportSource(useLabReport().data);
   const reval = useRevalidation();
   const keep = carry(params);
@@ -185,7 +188,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
           {current.groups.map((g) => (
             <div key={g.title} className={l.group}>
               <span className={l.groupTitle}>{g.title}</span>
-              {g.items.filter(i => !i.requiresLab || showLab).map((i) => {
+              {g.items.filter(i => (!i.requiresLab || showLab) && (i.path !== "/runtime/access" || admin)).map((i) => {
                 const active = matchesNavPath(activePath, i.path);
                 const badge = badgeOf(i.badge);
                 const Icon = navIcons[i.path];

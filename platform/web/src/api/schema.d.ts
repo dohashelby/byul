@@ -262,6 +262,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Access */
+        get: operations["read_access_api_runtime_access_get"];
+        /** Update Access */
+        put: operations["update_access_api_runtime_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/account-activity": {
         parameters: {
             query?: never;
@@ -834,6 +852,117 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessChange */
+        AccessChange: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Principal Id */
+            principal_id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled: boolean;
+            /** Token */
+            token?: string | null;
+            /**
+             * Revoke
+             * @default false
+             */
+            revoke: boolean;
+        };
+        /** AccessGroup */
+        AccessGroup: {
+            /** Roles */
+            roles: string[];
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Group Id */
+            group_id: string;
+        };
+        /** AccessMember */
+        AccessMember: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Principal Id */
+            principal_id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled: boolean;
+            effective: components["schemas"]["AccessValues"];
+            /** Revoked */
+            revoked: boolean;
+        };
+        /** AccessSnapshot */
+        AccessSnapshot: {
+            /** Revision */
+            revision: string;
+            /** Groups */
+            groups: components["schemas"]["AccessGroup"][];
+            /** Users */
+            users: components["schemas"]["AccessMember"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /** AccessUpdate */
+        AccessUpdate: {
+            /** Revision */
+            revision: string;
+            /** Groups */
+            groups: components["schemas"]["AccessGroup"][];
+            /** Users */
+            users: components["schemas"]["AccessChange"][];
+        };
+        /** AccessValues */
+        AccessValues: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+        };
         /** AccountActivity */
         AccountActivity: {
             /**
@@ -1579,6 +1708,19 @@ export interface components {
             blocking: boolean;
         } & {
             [key: string]: unknown;
+        };
+        /** RateLimit */
+        RateLimit: {
+            /** Requests Per Minute */
+            requests_per_minute: number;
+            /** Burst */
+            burst: number;
+            /** Max Concurrent */
+            max_concurrent?: number | null;
+            /** Tokens Per Minute */
+            tokens_per_minute?: number | null;
+            /** Token Burst */
+            token_burst?: number | null;
         };
         /** ReportCheck */
         ReportCheck: {
@@ -5027,6 +5169,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_access_api_runtime_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessSnapshot"];
+                };
+            };
+        };
+    };
+    update_access_api_runtime_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessSnapshot"];
                 };
             };
             /** @description Validation Error */

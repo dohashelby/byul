@@ -54,11 +54,11 @@ export async function getJson<T>(path: string): Promise<T> {
   return body as T;
 }
 
-export async function postJson<T>(path: string, payload: unknown): Promise<T> {
+export async function postJson<T>(path: string, payload: unknown, method: "POST" | "PUT" = "POST"): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
-      method: "POST",
+      method,
       headers: { Accept: "application/json", "Content-Type": "application/json", ...csrfHeaders() },
       body: JSON.stringify(payload),
     });

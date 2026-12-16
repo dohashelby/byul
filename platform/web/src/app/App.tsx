@@ -21,6 +21,7 @@ const RuntimeObservePage = lazy(() => import("../pages/runtime/RuntimeObservePag
 const AlertsPage = lazy(() => import("../pages/runtime/AlertsPage").then((m) => ({ default: m.AlertsPage })));
 const PhaseTimelinePage = lazy(() => import("../pages/runtime/PhaseTimelinePage").then((m) => ({ default: m.PhaseTimelinePage })));
 const RuntimePolicyPage = lazy(() => import("../pages/runtime/RuntimePolicyPage").then((m) => ({ default: m.RuntimePolicyPage })));
+const RuntimeAccessPage = lazy(() => import("../pages/runtime/RuntimeAccessPage"));
 const RuntimeSettingsPage = lazy(() => import("../pages/runtime/RuntimeSettingsPage").then((m) => ({ default: m.RuntimeSettingsPage })));
 const RuntimeTargetPage = lazy(() => import("../pages/runtime/RuntimeTargetPage").then((m) => ({ default: m.RuntimeTargetPage })));
 const DashboardPage = lazy(() => import("../pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
@@ -59,6 +60,7 @@ export const routes: RouteObject[] = [
       { path: "runtime/enforce/tetragon", element: <TetragonPolicyPage /> },
       { path: "runtime/enforce/:sub", element: <RuntimeEnforcePage /> },
       { path: "runtime/events", element: <EventsPage /> },
+      { path: "runtime/access", element: <RuntimeAccessPage /> },
       { path: "runtime/settings", element: <RuntimeSettingsPage /> },
       { path: "runtime/revalidation", element: <RevalidationPage /> },
       // 이전 주소 호환

@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { useAuth } from "../../api/auth";
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
@@ -10,6 +12,7 @@ import { KeyValue } from "../../components/DetailPanel";
 import { PageHead } from "../../components/Misc";
 
 export function RuntimeSettingsPage() {
+  const auth = useAuth();
   const q = useRuntimeStatus();
   const meta = useMeta();
   const theme = typeof document !== "undefined" ? document.documentElement.dataset.theme : undefined;
@@ -18,6 +21,17 @@ export function RuntimeSettingsPage() {
     <div className={runtimeUi.surface}>
       <PageHead title="설정·인증" />
       <Scope home status={q.data?.item} updated={q.dataUpdatedAt} />
+      <article className="card card-pad stack">
+        <h3>운영 설정</h3>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+          {auth.status === "signed_in" && auth.user.role === "admin" &&
+            <Link className="btn btn-primary" to="/runtime/access">사용자·그룹</Link>}
+          <Link className="btn" to="/policies">정책 편집</Link>
+          <Link className="btn" to="/environments">배포 환경</Link>
+          <Link className="btn" to="/runtime/operations">운영 요청</Link>
+          <Link className="btn" to="/runtime/policy">적용 정책 확인</Link>
+        </div>
+      </article>
       <article id="system-info" className="card card-pad stack">
         <h3>시스템 정보</h3>
         {meta.isError ? <StateView kind="disconnected" detail="자료 출처와 연동 정보를 불러오지 못했습니다. 연결 설정을 확인하세요." /> : meta.data ? <>
@@ -51,7 +65,7 @@ export function RuntimeSettingsPage() {
                     ["실행 ID", s.run_id ? <CopyValue value={s.run_id} label="실행 ID" /> : "기록 없음"],
                   ]}
                 />
-                <p className="notice">읽기 전용입니다. 정책과 수집 설정은 Gateway 실행 옵션과 설정 파일에서 변경하세요.</p>
+                <p className="notice">수집 설정은 Gateway 실행 옵션과 설정 파일에서 변경하세요.</p>
               </article>
               <article className="card card-pad stack">
                 <h3>인증</h3>

@@ -50,3 +50,24 @@ def test_customer_source_rejects_the_unbundled_development_entry_point(tmp_path)
     ], cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(tmp_path)}, text=True, capture_output=True)
     assert result.returncode == 2
     assert "development Gateway command is unavailable" in result.stderr
+
+
+def test_wheel_rejects_source_parent_and_stages_importable_package(tmp_path):
+    import pytest
+    from zipfile import ZipFile
+
+    spec = importlib.util.spec_from_file_location("wheel_builder", RUNTIME / "deploy/gateway/build_wheel.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    project = RUNTIME / "pyproject.toml"
+    dist = tmp_path / "dist"
+    with pytest.raises(ValueError, match="serving_runtime"):
+        builder.build_wheel(project, RUNTIME / "src", dist)
+    assert not dist.exists()
+    package = tmp_path / "serving_runtime"
+    source_builder().stage(RUNTIME / "src/serving_runtime", package)
+    wheel, _ = builder.build_wheel(project, package, dist)
+    with ZipFile(wheel) as archive:
+        assert "serving_runtime/__main__.py" in archive.namelist()
+        assert "serving_runtime/common/response_evidence.py" in archive.namelist()
+        assert not any(name.startswith(("src/", "serving_runtime/devtools/")) for name in archive.namelist())

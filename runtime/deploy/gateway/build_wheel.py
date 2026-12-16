@@ -42,6 +42,8 @@ def build_wheel(
     meta = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))["project"]
     name = str(meta["name"])
     norm_name = name.replace("-", "_")
+    if src_pkg_dir.name != norm_name or not (src_pkg_dir / "__init__.py").is_file():
+        raise ValueError(f"--src must point to the {norm_name} package directory")
     version = str(meta["version"])
     dist_info_name = f"{norm_name}-{version}.dist-info"
 

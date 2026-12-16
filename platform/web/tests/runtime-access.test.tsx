@@ -105,3 +105,25 @@ it("keeps per-user defaults and the shared group budget independent", async () =
   });
   expect(body.users[0]).not.toHaveProperty("shared_rate_limit");
 });
+
+it("previews without publishing and discards the projection on the next edit", async () => {
+  const fetch = show();
+  await screen.findByText("alice");
+  fetch.mockResolvedValueOnce(Response.json({
+    revision: "r1", added: [], removed: [], changed: ["alice"], unchanged: 0,
+  }));
+  fill("최대 출력 토큰", "7"); click("변경 영향 미리보기");
+  expect(await screen.findByText("변경 대상 alice")).toBeTruthy();
+  expect(fetch.mock.calls[1][0]).toBe("/api/runtime/access/preview");
+  expect(fetch.mock.calls[1][1].method).toBe("POST");
+  expect(JSON.parse(String(fetch.mock.calls[1][1].body)).users[0].max_output_tokens).toBe(7);
+  fill("최대 출력 토큰", "8");
+  expect(screen.queryByText("변경 대상 alice")).toBeNull();
+  fetch.mockResolvedValueOnce(Response.json({
+    revision: "r1", added: [], removed: ["alice"], changed: [], unchanged: 0,
+  }));
+  click("삭제 영향 미리보기");
+  expect(await screen.findByText("삭제 대상 alice")).toBeTruthy();
+  expect(JSON.parse(String(fetch.mock.calls[2][1].body)).users).toEqual([]);
+  expect(fetch.mock.calls.some(([, options]) => options.method === "PUT")).toBe(false);
+});

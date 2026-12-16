@@ -642,6 +642,47 @@
         }
       }
     },
+    "/api/runtime/access/preview": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Preview Access",
+        "operationId": "preview_access_api_runtime_access_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runtime/account-activity": {
       "get": {
         "tags": [
@@ -672,6 +713,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountActivity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/maintenance": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Maintenance",
+        "operationId": "read_maintenance_api_runtime_maintenance_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Change Maintenance",
+        "operationId": "change_maintenance_api_runtime_maintenance_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceState"
                 }
               }
             }
@@ -2930,6 +3031,49 @@
         ],
         "title": "AccessMember"
       },
+      "AccessPreview": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "added",
+          "removed",
+          "changed",
+          "unchanged"
+        ],
+        "title": "AccessPreview"
+      },
       "AccessSnapshot": {
         "properties": {
           "revision": {
@@ -4451,6 +4595,129 @@
         ],
         "title": "LoginBody"
       },
+      "MaintenanceRequest": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "upgrade",
+              "rollback",
+              "backup",
+              "restore",
+              "renew"
+            ],
+            "title": "Action"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "action"
+        ],
+        "title": "MaintenanceRequest"
+      },
+      "MaintenanceState": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "releases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Releases"
+          },
+          "backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Backups"
+          },
+          "restores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restores"
+          },
+          "credential_ready": {
+            "type": "boolean",
+            "title": "Credential Ready"
+          },
+          "credential_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "configured",
+          "current",
+          "previous",
+          "releases",
+          "backups",
+          "restores",
+          "credential_ready",
+          "credential_expires_at"
+        ],
+        "title": "MaintenanceState"
+      },
       "ManifestRef": {
         "properties": {
           "kind": {
@@ -5011,6 +5278,19 @@
               }
             ],
             "title": "Revision"
+          },
+          "failure_threshold": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Threshold"
           }
         },
         "additionalProperties": false,
@@ -5028,6 +5308,22 @@
             },
             "type": "array",
             "title": "Channels"
+          },
+          "failure_threshold": {
+            "type": "integer",
+            "title": "Failure Threshold",
+            "default": 2
+          },
+          "current_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Threshold"
           },
           "revision": {
             "type": "string",

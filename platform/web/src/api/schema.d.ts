@@ -280,6 +280,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/access/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Access */
+        post: operations["preview_access_api_runtime_access_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/account-activity": {
         parameters: {
             query?: never;
@@ -291,6 +308,24 @@ export interface paths {
         get: operations["activity_api_runtime_account_activity_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Maintenance */
+        get: operations["read_maintenance_api_runtime_maintenance_get"];
+        put?: never;
+        /** Change Maintenance */
+        post: operations["change_maintenance_api_runtime_maintenance_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1030,6 +1065,19 @@ export interface components {
             /** Revoked */
             revoked: boolean;
         };
+        /** AccessPreview */
+        AccessPreview: {
+            /** Revision */
+            revision: string;
+            /** Added */
+            added: string[];
+            /** Removed */
+            removed: string[];
+            /** Changed */
+            changed: string[];
+            /** Unchanged */
+            unchanged: number;
+        };
         /** AccessSnapshot */
         AccessSnapshot: {
             /** Revision */
@@ -1517,6 +1565,39 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MaintenanceRequest */
+        MaintenanceRequest: {
+            /** Revision */
+            revision: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "upgrade" | "rollback" | "backup" | "restore" | "renew";
+            /** Target */
+            target?: string | null;
+        };
+        /** MaintenanceState */
+        MaintenanceState: {
+            /** Revision */
+            revision: string;
+            /** Configured */
+            configured: boolean;
+            /** Current */
+            current: string | null;
+            /** Previous */
+            previous: string | null;
+            /** Releases */
+            releases: string[];
+            /** Backups */
+            backups: string[];
+            /** Restores */
+            restores: string[];
+            /** Credential Ready */
+            credential_ready: boolean;
+            /** Credential Expires At */
+            credential_expires_at: string | null;
+        };
         /** ManifestRef */
         ManifestRef: {
             /** Kind */
@@ -1689,11 +1770,20 @@ export interface components {
             channel: string;
             /** Revision */
             revision?: string | null;
+            /** Failure Threshold */
+            failure_threshold?: number | null;
         };
         /** NotificationSnapshot */
         NotificationSnapshot: {
             /** Channels */
             channels: string[];
+            /**
+             * Failure Threshold
+             * @default 2
+             */
+            failure_threshold: number;
+            /** Current Threshold */
+            current_threshold?: number | null;
             /**
              * Revision
              * @default
@@ -5493,6 +5583,39 @@ export interface operations {
             };
         };
     };
+    preview_access_api_runtime_access_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     activity_api_runtime_account_activity_get: {
         parameters: {
             query?: {
@@ -5511,6 +5634,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_maintenance_api_runtime_maintenance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceState"];
+                };
+            };
+        };
+    };
+    change_maintenance_api_runtime_maintenance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceState"];
                 };
             };
             /** @description Validation Error */

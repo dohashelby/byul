@@ -1,3 +1,4 @@
+import type { components } from "../../api/schema";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../api/auth";
@@ -44,9 +45,11 @@ function Effective({ user, applied, group }: { user: User; applied: boolean; gro
   </section>;
 }
 
-function Editor({ row, group, data, applied, save, dirty }: {
+type Impact = components["schemas"]["AccessPreview"] & { deletion: boolean };
+function Editor({ row, group, data, applied, save, dirty, preview }: {
+  preview?: Impact;
   row?: User | Group; group: boolean; data: Access; applied: boolean;
-  save: (form: FormData, remove: boolean) => void; dirty: () => void;
+  save: (form: FormData, remove: boolean, previewOnly?: boolean) => void; dirty: () => void;
 }) {
   const user = row && "principal_id" in row ? row : undefined;
   const id = user?.principal_id ?? row?.group_id ?? "";
@@ -107,10 +110,23 @@ function Editor({ row, group, data, applied, save, dirty }: {
     </>}
     <div className={s.actions}>
       <button className="btn btn-primary" type="submit">저장</button>
+      <button type="button" className="btn" onClick={e => {
+        const form = e.currentTarget.form!;
+        if (form.reportValidity()) save(new FormData(form), false, true);
+      }}>변경 영향 미리보기</button>
+      {row && <button type="button" className="btn" disabled={members.length > 0}
+        onClick={e => save(new FormData(e.currentTarget.form!), true, true)}>삭제 영향 미리보기</button>}
       {row && <button type="button" className="btn" disabled={members.length > 0}
         onClick={e => { if (window.confirm(id + " 항목을 삭제할까요?")) save(new FormData(e.currentTarget.form!), true); }}>삭제</button>}
       {members.length > 0 && <span className="small muted">구성원을 먼저 이동해야 삭제할 수 있습니다.</span>}
     </div>
+    {preview && <section className="stack" aria-label="접근 권한 영향">
+      <h4>{preview.deletion ? "삭제" : "변경"} 예상 영향 · 저장 전</h4>
+      <p>추가 {preview.added.length}명 · 변경 {preview.changed.length}명 · 삭제 {preview.removed.length}명 · 유지 {preview.unchanged}명</p>
+      {preview.added.length > 0 && <p>추가 대상 {preview.added.join(", ")}</p>}
+      {preview.changed.length > 0 && <p>변경 대상 {preview.changed.join(", ")}</p>}
+      {preview.removed.length > 0 && <p>삭제 대상 {preview.removed.join(", ")}</p>}
+    </section>}
     {user && <Effective user={user} applied={applied} group={data.groups.find(g => g.group_id === user.group_id)} />}
   </form>;
 }
@@ -133,12 +149,14 @@ function AccessPanel({ admin }: { admin: string }) {
   const [selected, select] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<Impact>();
+  const [previewOnly, setPreviewOnly] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [version, reset] = useState(0);
   function choose(next: boolean, id?: string) {
     if (dirty && !window.confirm("저장하지 않은 변경 사항을 버릴까요?")) return false;
-    select(id); setGroup(next); setDirty(false); setSaved(false); setError(""); reset(v => v + 1);
+    setPreview(undefined); select(id); setGroup(next); setDirty(false); setSaved(false); setError(""); reset(v => v + 1);
     return true;
   }
   const data = query.data;
@@ -146,13 +164,19 @@ function AccessPanel({ admin }: { admin: string }) {
   const ids = group ? data.groups.map(g => g.group_id) : data.users.map(u => u.principal_id);
   const id = selected ?? ids[0];
   const row = group ? data.groups.find(g => g.group_id === id) : data.users.find(u => u.principal_id === id);
-  async function save(form: FormData, remove: boolean) {
+  async function save(form: FormData, remove: boolean, check = false) {
     if (!data || busy) return;
-    setError(""); setSaved(false); setBusy(true);
+    setPreviewOnly(check); setPreview(undefined); setError(""); setSaved(false); setBusy(true);
     try {
       const target = String(form.get("id"));
       if (!row && ids.includes(target)) throw new Error("이미 등록된 ID입니다.");
       const payload = change(data, form, group, remove);
+      if (check) {
+        const impact = await postJson<components["schemas"]["AccessPreview"]>(path + "/preview", payload);
+        if (impact.revision !== data.revision) throw new Error("기준 판본이 달라졌습니다. 다시 조회하세요.");
+        setPreview({ ...impact, deletion: remove });
+        return;
+      }
       const next = await postJson<Access>(path, payload, "PUT");
       client.setQueryData(key, next);
       select(remove ? undefined : target);
@@ -168,7 +192,7 @@ function AccessPanel({ admin }: { admin: string }) {
   const applied = !query.isError && !query.isFetching && !busy && !error && data.status === "applied";
   return <fieldset className="stack" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }} disabled={busy || query.isFetching}>
     <div className={s.actions}>
-      <strong role="status">{busy ? "저장 중" : query.isFetching ? "확인 중" : query.isError ? "조회 실패 · 이전 기록" : error ? "저장 실패 · 이전 기록" :
+      <strong role="status">{busy ? (previewOnly ? "영향 확인 중" : "저장 중") : query.isFetching ? "확인 중" : query.isError ? "조회 실패 · 이전 기록" : error ? (previewOnly ? "영향 확인 실패" : "저장 실패 · 이전 기록") :
         (saved ? "저장 완료 · " : "") + statusLabel[data.status]}</strong>
       <span className="small muted">Gateway 확인 {data.checked_at ? new Date(data.checked_at).toLocaleString("ko-KR") : "기록 없음"}</span>
       <button className="btn btn-small" onClick={() => { if (choose(group, selected)) void query.refetch(); }}>다시 조회</button>
@@ -186,7 +210,7 @@ function AccessPanel({ admin }: { admin: string }) {
             <button className="btn" key={i} aria-pressed={id === i} onClick={() => choose(group, i)}>{i}</button>)}</div>
         </aside>
         <div className="stack">
-          <Editor key={version} row={row} data={data} group={group} save={save} dirty={() => setDirty(true)} applied={applied} />
+          <Editor key={version} row={row} data={data} group={group} preview={preview} save={save} dirty={() => { setPreview(undefined); setSaved(false); setDirty(true); }} applied={applied} />
           {error && <p role="alert" style={{ color: "var(--error)" }}>{error}</p>}
         </div>
       </div>}

@@ -1,3 +1,4 @@
+import { MaintenanceSettings } from "./MaintenanceSettings";
 import { NodeSettings } from "./NodeSettings";
 import { RetentionSettings } from "./RetentionSettings";
 import { Link } from "react-router-dom";
@@ -36,7 +37,8 @@ export function RuntimeSettingsPage() {
       </article>
       {auth.status === "signed_in" && auth.user.role === "admin" &&
         <><NodeSettings key={"node:" + auth.user.id} admin={auth.user.id} />
-          <RetentionSettings key={auth.user.id} admin={auth.user.id} /></>}
+          <RetentionSettings key={auth.user.id} admin={auth.user.id} />
+          <MaintenanceSettings key={"maintenance:" + auth.user.id} admin={auth.user.id} /></>}
       <article id="system-info" className="card card-pad stack">
         <h3>시스템 정보</h3>
         {meta.isError ? <StateView kind="disconnected" detail="자료 출처와 연동 정보를 불러오지 못했습니다. 연결 설정을 확인하세요." /> : meta.data ? <>

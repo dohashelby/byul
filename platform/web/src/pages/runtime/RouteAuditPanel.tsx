@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/client";
@@ -17,7 +18,10 @@ type Audit = {
 };
 
 export function RouteAuditPanel() {
-  const query = useQuery({ queryKey: ["runtime", "route-audit"], queryFn: () => getJson<Audit>("/api/runtime/route-audit?limit=100"), refetchInterval: RUNTIME_REFRESH_MS });
+  const [limit, setLimit] = useState("");
+  const query = useQuery({ queryKey: ["runtime", "route-audit", limit],
+    queryFn: () => getJson<Audit>("/api/runtime/route-audit" + (limit ? "?limit=" + limit : "")),
+    refetchInterval: RUNTIME_REFRESH_MS });
   const title = "지원하지 않는 경로의 접근 감사";
   return <Query q={query}>{(result) => {
     const audit = result.item;
@@ -30,7 +34,12 @@ export function RouteAuditPanel() {
       }[result.state] ?? "감사 자료 형식을 확인하지 못했습니다.";
       return <p className={styles.inlineNotice}>{title} · {message}</p>;
     }
-    const stats = <p className="small muted">
+    const stats = <>
+      <label className="small">경로 감사 조회 건수 <select className="select" value={limit} onChange={e => setLimit(e.target.value)}>
+        <option value="">서버 기본값</option>
+        {[25, 50, 100, 200].map(n => <option value={n} key={n}>{n}건</option>)}
+      </select></label>
+      <p className="small muted">
       현재 프로세스: 시도 {audit.status.attempted_count} · 저장 {audit.status.recorded_count}
       {" · "}기록 한도 초과 {audit.status.overflow_count} · 저장 실패 {audit.status.write_failure_count}<br />
       최근 읽은 기록 {audit.window.returned}건 · 전체 건수 미집계
@@ -38,7 +47,7 @@ export function RouteAuditPanel() {
       {" · "}읽은 범위 {audit.window.scanned_bytes}/{audit.window.max_bytes}바이트
       {audit.status.last_write_error_class && <><br />최근 저장 오류 {audit.status.last_write_error_class} · {formatTime(audit.status.last_write_failure_at)}</>}
       {audit.window.read_error_class && <><br />조회 오류 {audit.window.read_error_class}</>}
-    </p>;
+    </p></>;
     if (!audit.items.length) {
       return <details className={styles.inlineNotice}>
         <summary>{title} · 최근 읽은 범위에 기록이 없습니다.</summary>

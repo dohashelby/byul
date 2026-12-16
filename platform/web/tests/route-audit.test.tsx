@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { RouteAuditPanel } from "../src/pages/runtime/RouteAuditPanel";
 import { mockApi, renderAt } from "./helpers";
@@ -14,6 +14,9 @@ it("경로 감사 손실과 파일 조회 범위를 추론 건수와 구분해 �
   expect(screen.getByText(/기록 한도 초과 3 · 저장 실패 1/)).toBeTruthy();
   expect(screen.getByText(/조회 범위 잘림/)).toBeTruthy();
   expect(screen.getByText(/주체 미귀속/)).toBeTruthy();
+  expect(calls[0].url).toBe("/api/runtime/route-audit");
+  fireEvent.change(screen.getByLabelText("경로 감사 조회 건수"), { target: { value: "200" } });
+  await waitFor(() => expect(calls.at(-1)?.url).toBe("/api/runtime/route-audit?limit=200"));
   expect(calls.every((call) => call.method === "GET")).toBe(true);
   expect(calls.some((call) => call.url.includes("requests"))).toBe(false);
 });

@@ -689,6 +689,66 @@
         }
       }
     },
+    "/api/runtime/retention": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Retention",
+        "operationId": "read_retention_api_runtime_retention_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Save Retention",
+        "operationId": "save_retention_api_runtime_retention_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/update/results": {
       "get": {
         "tags": [
@@ -3180,6 +3240,56 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Claim"
+      },
+      "CurrentRetention": {
+        "properties": {
+          "max_age_days": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "enforce": {
+            "type": "boolean",
+            "title": "Enforce"
+          },
+          "managed": {
+            "type": "boolean",
+            "title": "Managed"
+          },
+          "error": {
+            "type": "boolean",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_age_days",
+          "max_bytes",
+          "enforce",
+          "managed",
+          "error"
+        ],
+        "title": "CurrentRetention"
       },
       "DiffEntry": {
         "properties": {
@@ -7044,6 +7154,106 @@
           "started_at"
         ],
         "title": "Result"
+      },
+      "RetentionSnapshot": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "applied",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrentRetention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "status",
+          "checked_at",
+          "max_age_days",
+          "max_bytes",
+          "current"
+        ],
+        "title": "RetentionSnapshot"
+      },
+      "RetentionUpdate": {
+        "properties": {
+          "max_age_days": {
+            "type": "integer",
+            "maximum": 36500.0,
+            "minimum": 1.0,
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Bytes"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_age_days",
+          "max_bytes",
+          "revision"
+        ],
+        "title": "RetentionUpdate"
       },
       "RevalidationList": {
         "properties": {

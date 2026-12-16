@@ -297,6 +297,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Retention */
+        get: operations["read_retention_api_runtime_retention_get"];
+        /** Save Retention */
+        put: operations["save_retention_api_runtime_retention_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update/results": {
         parameters: {
             query?: never;
@@ -1089,6 +1107,19 @@ export interface components {
         };
         /** Claim */
         Claim: Record<string, never>;
+        /** CurrentRetention */
+        CurrentRetention: {
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Bytes */
+            max_bytes: number | null;
+            /** Enforce */
+            enforce: boolean;
+            /** Managed */
+            managed: boolean;
+            /** Error */
+            error: boolean;
+        };
         /** DiffEntry */
         DiffEntry: {
             /** Path */
@@ -2187,6 +2218,32 @@ export interface components {
             policies?: components["schemas"]["EnforcementPolicyResult"][];
             /** Components */
             components?: components["schemas"]["EnforcementComponentResult"][];
+        };
+        /** RetentionSnapshot */
+        RetentionSnapshot: {
+            /** Revision */
+            revision: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
+            /** Checked At */
+            checked_at: string | null;
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Bytes */
+            max_bytes: number | null;
+            current: components["schemas"]["CurrentRetention"] | null;
+        };
+        /** RetentionUpdate */
+        RetentionUpdate: {
+            /** Max Age Days */
+            max_age_days: number;
+            /** Max Bytes */
+            max_bytes: number;
+            /** Revision */
+            revision: string;
         };
         /** RevalidationList */
         RevalidationList: {
@@ -5253,6 +5310,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_retention_api_runtime_retention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSnapshot"];
+                };
+            };
+        };
+    };
+    save_retention_api_runtime_retention_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSnapshot"];
                 };
             };
             /** @description Validation Error */

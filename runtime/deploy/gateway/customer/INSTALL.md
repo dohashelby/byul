@@ -93,7 +93,7 @@ sudo ctr --namespace k8s.io images import "$RELEASE/images/gateway-linux-amd64.t
 sudo ctr --namespace k8s.io images ls
 ```
 
-배포 전에 컨테이너 런타임에서 렌더에 쓸 고정 참조를 조회한다. tar 체크섬, 이미지 manifest digest, 등록소 digest는 각각 기록한다. Gateway 롤아웃 뒤 Pod의 실제 노드와 `imageID`를 고정값과 대조한다.
+예시 파일의 0으로만 채운 이미지 digest는 렌더링 단계에서 거부한다. 배포 전에 컨테이너 런타임에서 렌더에 쓸 고정 참조를 조회한다. tar 체크섬, 이미지 manifest digest, 등록소 digest는 각각 기록한다. Gateway 롤아웃 뒤 Pod의 실제 노드와 `imageID`를 고정값과 대조한다.
 
 ## 3. 고객 정책 묶음 발급·검증
 

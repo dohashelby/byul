@@ -19,8 +19,8 @@ def main():
     a = p.parse_args()
     if not 0 < a.runtime_uid < 2**31:
         p.error("a non-root runtime UID is required")
-    if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", a.gateway_image):
-        p.error("Gateway image must be digest-pinned")
+    if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", a.gateway_image) or a.gateway_image.endswith("0" * 64):
+        p.error("Gateway image must have a nonzero SHA-256 digest")
     if not re.fullmatch(r"[0-9a-f]{64}", a.product_wheel_sha256):
         p.error("product wheel SHA-256 is required")
     path = Path(a.engine_audit_host_path)

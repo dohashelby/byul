@@ -126,6 +126,7 @@ def test_installer_verifies_approved_active_policies(monkeypatch):
 def test_collector_heartbeat_paths_match_gateway_with_a_different_host_mount(tmp_path):
     host = "/srv/byul/observation"
     values = json.loads((CUSTOMER / "customer.example.json").read_text())
+    values["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
     values["observation_host_path"] = host
     path = tmp_path / "gateway.json"
     path.write_text(json.dumps(values))
@@ -187,6 +188,7 @@ def test_status_writer_uses_the_same_sensor_credential_and_gateway_volume(monkey
     import render
 
     values = json.loads((CUSTOMER / "customer.example.json").read_text())
+    values["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
     manifest = render.render(values)
     config_map = next(item for item in manifest if item["kind"] == "ConfigMap")
     gateway_config = tomllib.loads(config_map["data"]["node.toml"])
@@ -275,8 +277,12 @@ def test_staged_timing_validation_runs_without_installed_runtime(tmp_path, monke
     package.stage_inputs(CUSTOMER.parents[3], tmp_path)
     assert (tmp_path / "runtime/src/serving_runtime/config/config.py").is_file()
     manifest = tmp_path / "runtime/deploy/gateway/customer"
+    values = json.loads((manifest / "customer.example.json").read_text())
+    values["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
+    configured = tmp_path / "configured.json"
+    configured.write_text(json.dumps(values))
     for command in ([tmp_path / "install_collectors.py", "install", "--config",
                      tmp_path / "collector.example.json", "--dry-run"],
-                    [manifest / "render.py", manifest / "customer.example.json"]):
+                    [manifest / "render.py", configured]):
         subprocess.run([sys.executable, "-B", "-S", *command], cwd=tmp_path, env={"HOME":str(tmp_path)},
                        check=True, stdout=subprocess.PIPE, timeout=15)

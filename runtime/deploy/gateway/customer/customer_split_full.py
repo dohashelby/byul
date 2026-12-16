@@ -16,7 +16,6 @@ if not RENDERER.is_file():
 SPEC = importlib.util.spec_from_file_location("byul_customer_render", RENDERER)
 customer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(customer)
-IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}\Z")
 PATHS = (
     "engine_code", "engine_management", "engine_gpu", "engine_audit", "engine_model",
     "control_management", "control_asset_report", "control_audit", "control_gpu",
@@ -34,8 +33,8 @@ def render(base: dict, split: dict, *, stable_agent: bool = False) -> list[dict]
     required = set(PATHS) | {"agent_image", "engine_node_selector", "engine_node_name"}
     if set(split) != required:
         raise ValueError(f"split keys differ: missing={sorted(required-set(split))}, extra={sorted(set(split)-required)}")
-    if not IMAGE.fullmatch(split["agent_image"]):
-        raise ValueError("agent_image must be pinned to a SHA-256 digest")
+    if not customer.pinned_image(split["agent_image"]):
+        raise ValueError("agent_image must be pinned to a nonzero SHA-256 digest")
     if not customer._selector(split["engine_node_selector"]):
         raise ValueError("engine_node_selector must be explicit")
     if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", split["engine_node_name"]):

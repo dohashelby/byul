@@ -106,6 +106,7 @@ def test_customer_nondefault_service_ids(tmp_path):
         import customer_split_full as split
     ids = {"runtime_uid": 24000, "agent_uid": 24005, "reader_gid": 24010}
     cfg = json.loads((ROOT / "customer.example.json").read_text())
+    cfg["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
     cfg.update(ids, node_selector={"kubernetes.io/hostname": "control"})
     extra = {key: "/srv/customer/" + key for key in split.PATHS}
     extra.update(agent_image="registry.example/agent@sha256:" + "a" * 64,

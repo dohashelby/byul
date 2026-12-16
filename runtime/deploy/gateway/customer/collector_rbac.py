@@ -170,8 +170,8 @@ def render_rotator(args):
         raise ValueError('invalid Kubernetes node name')
     if args.uid <= 0 or args.gid <= 0:
         raise ValueError('rotator requires the existing non-root collector UID and GID')
-    if not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', args.image):
-        raise ValueError('rotator requires a pinned customer Python image')
+    if not re.fullmatch(r'[^\s@]+@sha256:[a-f0-9]{64}', args.image) or args.image.endswith('0' * 64):
+        raise ValueError('rotator requires a customer Python image pinned to a nonzero SHA-256 digest')
     directory = args.host_directory
     relay_directory = Path('/etc/byul/relay-credentials')
     allowed = {Path('/etc/byul/collector-credentials'), Path('/etc/byul/observation-credential'),

@@ -37,6 +37,10 @@ DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
 SCOPE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
+def pinned_image(value):
+    return isinstance(value, str) and IMAGE.fullmatch(value) is not None and not value.endswith("0" * 64)
+
+
 def _absolute(path):
     return (
         isinstance(path, str) and path.startswith("/") and path != "/"
@@ -77,8 +81,8 @@ def _validate(values):
     secret_names = [values[field] for field in ("auth_secret", "tls_secret", "cache_salt_secret", "backend_credential_secret") if field in values]
     if len(set(secret_names)) != len(secret_names):
         raise ValueError("auth, TLS and cache salt require separate Secrets")
-    if not isinstance(values["gateway_image"], str) or not IMAGE.fullmatch(values["gateway_image"]):
-        raise ValueError("gateway_image must use an immutable SHA-256 digest")
+    if not pinned_image(values["gateway_image"]):
+        raise ValueError("gateway_image must use a nonzero immutable SHA-256 digest")
     if not _selector(values["node_selector"]) or not _selector(values["client_labels"]):
         raise ValueError("node_selector and client_labels require explicit labels")
     tolerations = values.get("tolerations", [])

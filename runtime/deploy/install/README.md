@@ -31,6 +31,8 @@ sudo systemctl enable --now serving-runtime-agent
 
 설치 전 `/etc/sudoers.d`의 관리 파일 `serving-runtime-agent` 이외 파일에서 `BYUL_BUNDLE_APPLY` 또는 `runtime-agent` 규칙을 발견하면 `SUDOERS_ALIAS_CONFLICT` 또는 `SUDOERS_RULE_CONFLICT`와 **파일 이름만** 보고하고 중단한다. 주석은 제외하며 백업 파일도 점검한다. 자동 삭제하지 않으므로 운영자가 기존 규칙을 검수·통합한 뒤 재실행한다. sudoers를 설치한 뒤 전체 `visudo -c`가 종료 0이고 stderr 경고가 없어야 systemd 설치·서비스 시작을 진행한다. 실패 시 설치한 sudoers는 남으므로 아래 백업·복원 절차를 따른다. context는 검증된 식별자에서 `-`·`_`를 유지하고 정규식의 `.`만 `\.`로 이스케이프한다.
 
+`AGENT_TOKEN_FILE`은 0600 권한으로 보관하세요. 토큰은 공백 없는 표시 가능 ASCII 한 줄이며 마지막에 LF 또는 CRLF를 한 번 허용합니다. 파일 전체는 1 MiB 이하여야 합니다. 기존 파일에 공백이나 빈 줄이 있으면 설치 전 발급한 원문과 대조하세요.
+
 실제 설치는 세 서비스를 먼저 중지하고 계정 → root 소유 코드/venv/.pth → 비밀 설정 → sudoers → systemd → 공유 폴더 → baseline → 서비스 순으로 진행한다. Python 의존성이 없는 현재 runtime에 맞춰 `venv --without-pip`와 두 경로의 `.pth`를 사용하므로 패키지 다운로드도 없다. 동일 파일은 교체하지 않고 권한을 검증한다. 설정 파일은 root 소유 디렉터리(0750 root:runtime-agent)에 두며, agent.token만 0600 runtime-agent, viewer.env/kubeconfig/agent.env/선택 CA는 0640 root:runtime-agent다. 설치 경로의 링크, root 소유/go-w 위반은 거부한다. 실패하면 즉시 중단하며 이미 적용한 단계는 남으므로 원인을 수정한 뒤 같은 명령을 다시 실행한다.
 
 BPF LSM이 활성 목록에 없으면 기본 중단한다. 유지보수 승인을 받은 운영자가 `--enable-bpf-lsm`을 명시하면 커널 지원을 확인하고 현재 목록의 순서를 유지하며 `bpf`를 추가한다. 기존 다른 GRUB 파일의 `lsm=` 인자가 있으면 자동 통합하지 않고 중단한다. 관리 파일을 쓰고 `update-grub`을 통과하면 **종료 2(재부팅 필요)**를 반환한다. 자동 재부팅·서비스 시작·baseline 캡처는 하지 않는다. 운영자가 재부팅 후 같은 명령을 다시 실행한다. 기존 관리 파일도 내용이 같을 때만 재사용하며 다른 설정으로 덮어쓰지 않는다.

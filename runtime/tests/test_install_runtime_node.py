@@ -50,6 +50,23 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         )
         self.write_config(self.text)
 
+    def test_token_input_agrees_with_platform_client_before_install(self):
+        from serving_runtime.common.platform_client import PlatformClient
+
+        path = self.inputs["token"]
+        for raw in (b"key", b"key\n", b"key\r\n"):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                installer.load_config(self.config)
+                PlatformClient("https://platform.invalid", path)
+        for raw in (b"space key", b"key\n\n", b"\x00key", b"key\xff", b"\n"):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaises(installer.InstallError):
+                    installer.load_config(self.config)
+                with self.assertRaises(ValueError):
+                    PlatformClient("https://platform.invalid", path)
+
     def test_sensor_settings_reach_status_and_agent(self):
         settings = {"TETRAGON_CONTAINER": "custom-agent", "TETRAGON_DAEMONSET": "custom.ds",
                     "TETRAGON_SELECTOR": "role=agent,tenant=blue"}

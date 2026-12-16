@@ -159,7 +159,22 @@ def input_bytes(path, *, private=False):
         owners.add(int(sudo_uid))
     require(info.st_uid in owners and not info.st_mode & 0o022, "입력 소유자 또는 쓰기 권한이 안전하지 않습니다.")
     require(not private or not info.st_mode & 0o077, "비밀 입력은 0600이어야 합니다.")
-    return path.read_bytes()
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        opened = os.fstat(source.fileno())
+        require(os.path.samestat(info, opened) and info.st_mode == opened.st_mode
+                and info.st_uid == opened.st_uid, "입력 파일 또는 권한이 변경됐습니다.")
+        data = source.read(info.st_size + 1)
+        require(len(data) == info.st_size, "입력 크기가 변경됐습니다.")
+        return data
+
+
+def service_input(config, key):
+    data = input_bytes(config[key], private=key in {"AGENT_TOKEN_FILE", "VIEWER_ENV_FILE"})
+    # The standalone installer runs before Runtime is importable.
+    if key == "AGENT_TOKEN_FILE":
+        require(re.fullmatch(rb"[!-~]+(?:\r?\n)?", data), "에이전트 토큰에 공백 없는 ASCII 한 줄이 필요합니다.")
+    return data
 
 
 def load_config(path, role="all"):
@@ -226,7 +241,7 @@ def load_config(path, role="all"):
     for key in ("AGENT_TOKEN_FILE", "VIEWER_ENV_FILE", "KUBECONFIG_FILE", "PLATFORM_CA_FILE"):
         if config.get(key):
             require(re.fullmatch(r"/[A-Za-z0-9_./+-]+", config[key]), "입력 경로 형식이 잘못됐습니다.")
-            input_bytes(config[key], private=key in {"AGENT_TOKEN_FILE", "VIEWER_ENV_FILE"})
+            service_input(config, key)
     cache = [config[key] for key in ("CACHE_SETTINGS_FILE", "CACHE_SETTINGS_SHA256", "CACHE_KUBECONFIG_FILE")]
     require(not any(cache) or all(cache), "캐시 관측 설정·해시·전용 kubeconfig를 함께 지정하세요.")
     if all(cache):
@@ -757,7 +772,7 @@ def install_files(config, account, artifacts, role="all"):
         ):
             write_file(
                 ETC / name,
-                input_bytes(config[key], private=key != "KUBECONFIG_FILE"),
+                service_input(config, key),
                 uid=uid,
                 gid=account.pw_gid,
                 mode=mode,

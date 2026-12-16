@@ -816,12 +816,12 @@ def main(argv=None) -> int:
     target.add_argument("--gateway-url", help="Gateway 주소(예: 포트포워드한 http://127.0.0.1:18080)")
     target.add_argument("--context", help="kubectl context(매 주기 Gateway 포트포워드)")
     target.add_argument("--delivery-status", action="store_true", help="전송 상태 파일의 수신 결과를 로컬에서 조회")
-    parser.add_argument("--namespace", default="serving")
+    parser.add_argument("--namespace", default=os.environ.get("BYUL_NAMESPACE", "serving"))
     parser.add_argument("--kubeconfig")
     parser.add_argument("--env-file", type=Path, help="0600 파일: ALERT_WEBHOOK_URL, 선택 RUNTIME_VIEWER_TOKEN")
     parser.add_argument("--state", type=Path, default=Path("/var/lib/serving-runtime/alert-state.json"))
     parser.add_argument("--format", choices=FORMATS, default="slack")
-    parser.add_argument("--label", default="lab", help="메시지 앞 서버 구분 이름(영문·숫자)")
+    parser.add_argument("--label", default=os.environ.get("BYUL_ALERT_LABEL", "gateway"), help="메시지 앞 서버 구분 이름(영문·숫자)")
     parser.add_argument("--send", action="store_true", help="실제 웹훅 전송. 없으면 보낼 내용만 출력")
     parser.add_argument(
         "--health-only", action="store_true", help="가용성·수집 상태·기록 저장소만 조회하고 사건 목록은 읽지 않음"
@@ -892,9 +892,10 @@ def main(argv=None) -> int:
             elif args.gateway_url:
                 connection = nullcontext(args.gateway_url)
             else:
+                from serving_runtime.common.kube_context import gateway_port
                 from serving_runtime.operations.bundle_tools import _port_forward
 
-                connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
+                connection = _port_forward(args.context, args.namespace, args.kubeconfig, gateway_port())
             try:
                 with connection as url:
                     alerts = [] if url is None else collect(

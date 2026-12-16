@@ -10,6 +10,22 @@ from argparse import ArgumentParser
 _KUBE_CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,252}")
 
 
+def gateway_resource() -> str:
+    name = os.environ.get("BYUL_GATEWAY_DEPLOYMENT", "serving-gateway")
+    if len(name) > 253 or not all(
+        re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", label) for label in name.split(".")
+    ):
+        raise ValueError("invalid Gateway deployment name")
+    return "deployment/" + name
+
+
+def gateway_port() -> int:
+    value = os.environ.get("BYUL_GATEWAY_PORT", "8080")
+    if not re.fullmatch("[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+        raise ValueError("invalid Gateway port")
+    return int(value)
+
+
 def sensor_container() -> str:
     name = os.environ.get("BYUL_TETRAGON_CONTAINER", "tetragon")
     if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", name):

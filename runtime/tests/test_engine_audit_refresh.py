@@ -78,10 +78,17 @@ def test_rollout_stops_before_gateway_if_wheel_receipt_is_missing(tmp_path):
 
     def kube(*args):
         calls.append(args)
+        if args[0] == "apply":
+            return deployed
         if args[:2] == ("get", "replicasets,pods"):
             return json.dumps({"items": [rs, pod]})
         return json.dumps(current)
 
+    deployed = "deployment.apps/a\ndeployment.apps/b"
+    with pytest.raises(ValueError, match="AMBIGUOUS_GATEWAY_DEPLOYMENT"):
+        tool.rollout(kube, RELEASE, tmp_path / "gateway.yaml", apply=True)
+    assert not any(args[0] == "patch" and "--dry-run=server" not in args for args in calls)
+    deployed = "deployment.apps/tenant-gateway"
     with pytest.raises(ValueError, match="WHEEL_RECEIPT_MISMATCH"):
         tool.rollout(kube, RELEASE, tmp_path / "gateway.yaml", apply=True)
     assert any(args[0] == "patch" and "--dry-run=server" not in args for args in calls)
@@ -90,6 +97,7 @@ def test_rollout_stops_before_gateway_if_wheel_receipt_is_missing(tmp_path):
     assert tool.rollout(kube, RELEASE, tmp_path / "gateway.yaml", apply=True) == {
         "state": "verified", "engine_pods": 1,
     }
+    assert calls[-1][2] == deployed
 
 
 @pytest.mark.parametrize("location", ["deployment", "pod"])

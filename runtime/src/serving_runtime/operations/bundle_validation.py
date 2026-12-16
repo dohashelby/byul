@@ -12,7 +12,7 @@ import stat
 import tarfile
 
 from serving_runtime.operations import bundle_tools
-from serving_runtime.common.kube_context import sensor_container, sensor_daemonset, sensor_selector
+from serving_runtime.common.kube_context import gateway_port, sensor_container, sensor_daemonset, sensor_selector
 from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
 from ..enforcement.tetragon import comparable_spec
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
@@ -60,7 +60,7 @@ class BundleValidation:
         token = bundle_tools._token(cfg.token_env_file)
         try:
             state = bundle_tools._gateway_status(
-                cfg.context, cfg.namespace, cfg.kubeconfig, 8080, token, status_url=cfg.status_url
+                cfg.context, cfg.namespace, cfg.kubeconfig, gateway_port(), token, status_url=cfg.status_url
             )
         except bundle_tools.StatusUnavailable:
             reject("VALIDATION_FAILED", reason_code="STATUS_UNREACHABLE")

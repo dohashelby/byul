@@ -22,6 +22,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from serving_runtime.common.kube_context import gateway_resource
 from serving_runtime.common.checked_file import read_checked_file
 from serving_runtime.operations.bundle_input import (
     BUNDLE_ID as _ID,
@@ -195,10 +196,10 @@ def _kubectl(context: str, namespace: str, kubeconfig: str | None) -> list[str]:
 
 @contextmanager
 def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_port: int, *,
-                  resource: str = "deployment/serving-gateway"):
+                  resource: str | None = None):
     command = _kubectl(context, namespace, kubeconfig) + [
         "port-forward",
-        resource,
+        resource if resource is not None else gateway_resource(),
         f":{remote_port}",
         "--address",
         "127.0.0.1",
@@ -607,8 +608,8 @@ class _GatewayConnection:
 
     def restart_and_wait(self) -> None:
         rollout = _kubectl(self.context, self.namespace, self.kubeconfig) + ["rollout"]
-        _run(rollout + ["restart", "deployment/serving-gateway"])
-        _run(rollout + ["status", "deployment/serving-gateway", "--timeout=180s"])
+        _run(rollout + ["restart", gateway_resource()])
+        _run(rollout + ["status", gateway_resource(), "--timeout=180s"])
 
 
 def apply_bundle(

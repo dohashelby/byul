@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener, HTTPSHandler
 
 from serving_runtime.common.observation_cli import add_once_mode
-from serving_runtime.common.kube_context import sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
+from serving_runtime.common.kube_context import gateway_port, sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
 from serving_runtime.operations import bundle_tools
 from serving_runtime.operations.bundle_tools import NoRedirect
 from ..enforcement.intent import load_intent as load_intent, TETRAGON_RULE_MODES as TETRAGON_RULE_MODES
@@ -180,7 +180,7 @@ class Agent(BundleValidation):
                 "--namespace",
                 cfg.namespace,
                 "--status-url",
-                cfg.status_url or "http://127.0.0.1:8080",
+                cfg.status_url or f"http://127.0.0.1:{gateway_port()}",
             ]
             command += ["--existing", existing] if existing else ["--bundle-dir", str(source)]
             if cfg.kubeconfig:
@@ -213,7 +213,7 @@ class Agent(BundleValidation):
             cfg.bundle_root,
             cfg.context,
             cfg.namespace,
-            cfg.status_url or "http://127.0.0.1:8080",
+            cfg.status_url or f"http://127.0.0.1:{gateway_port()}",
             deployment_tokens,
             kubeconfig=cfg.kubeconfig,
             existing=existing,
@@ -312,7 +312,7 @@ class Agent(BundleValidation):
         connection = (
             nullcontext(cfg.status_url)
             if cfg.status_url
-            else bundle_tools._port_forward(cfg.context, cfg.namespace, cfg.kubeconfig, 8080)
+            else bundle_tools._port_forward(cfg.context, cfg.namespace, cfg.kubeconfig, gateway_port())
         )
         with connection as url:
             headers = {"Content-Type": "application/json"}

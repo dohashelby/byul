@@ -6,6 +6,7 @@ from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -88,8 +89,14 @@ def main(argv=None):
     for flag in ("credentials", "accounts", "state", "web", "platform-python"):
         parser.add_argument("--" + flag, required=True, type=Path)
     parser.add_argument("--gateway-port", type=int, default=18080)
+    parser.add_argument("--gateway-deployment", default=os.environ.get("BYUL_GATEWAY_DEPLOYMENT", "serving-gateway"))
+    parser.add_argument("--gateway-remote-port", type=int, default=os.environ.get("BYUL_GATEWAY_PORT", "8080"))
     parser.add_argument("--platform-port", type=int, default=8700)
     args = parser.parse_args(argv)
+    if not 1 <= args.gateway_remote_port <= 65535 or len(args.gateway_deployment) > 253 or not all(
+        re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", label) for label in args.gateway_deployment.split(".")
+    ):
+        parser.error("invalid Gateway deployment or remote port")
     if not all(1024 <= port <= 65535 for port in (args.gateway_port, args.platform_port)) or (
         args.gateway_port == args.platform_port
     ):
@@ -103,7 +110,8 @@ def main(argv=None):
             accounts=args.accounts, state=args.state, web=args.web,
         )
         forward = ["kubectl", "--context", args.context, "--namespace", args.namespace, "port-forward",
-                   "--address", "127.0.0.1", "deployment/serving-gateway", f"{args.gateway_port}:8080"]
+                   "--address", "127.0.0.1", "deployment/" + args.gateway_deployment,
+                   f"{args.gateway_port}:{args.gateway_remote_port}"]
         with child(forward, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
             gateway_ready(gateway, args.gateway_port, viewer)
             if gateway.poll() is not None:

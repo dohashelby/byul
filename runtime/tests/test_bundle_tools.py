@@ -803,3 +803,27 @@ def test_d3_permission_error_precedes_bundle_root_metadata_check(tmp_path):
         pytest.raises(PermissionError, match="--dry-run도 sudo"),
     ):
         apply_bundle(str(tmp_path / "bundle"), str(root), "ctx", "ns", "http://127.0.0.1:8080", None, dry_run=True)
+
+
+class GatewayEndpointTests(unittest.TestCase):
+    def test_forward_target_and_port_use_operator_settings(self):
+        from serving_runtime.common.kube_context import gateway_port
+        from serving_runtime.operations.bundle_tools import _port_forward
+        with patch.dict(os.environ, BYUL_GATEWAY_DEPLOYMENT="new-api.v2", BYUL_GATEWAY_PORT="12345"):
+            with patch("subprocess.Popen", side_effect=OSError("stop before kubectl")) as run:
+                with self.assertRaisesRegex(OSError, "stop before kubectl"):
+                    with _port_forward("local", "other", None, gateway_port()):
+                        self.fail()
+                argv = run.call_args.args[0]
+                self.assertIn("deployment/new-api.v2", argv)
+                self.assertIn(":12345", argv)
+                self.assertIn("other", argv)
+
+    def test_invalid_target_or_port_fails_closed(self):
+        from serving_runtime.common.kube_context import gateway_port, gateway_resource
+        for name, port in [("", ""), ("../bad", "0"), ("--help", "65536"), ("pod/x", "12:34")]:
+            with patch.dict(os.environ, BYUL_GATEWAY_DEPLOYMENT=name, BYUL_GATEWAY_PORT=port):
+                with self.assertRaises(ValueError):
+                    gateway_resource()
+                with self.assertRaises(ValueError):
+                    gateway_port()

@@ -59,7 +59,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
     && (!required?.length || !!approvedReport) && !pending;
   const context = environment.data?.document.deployment?.kubernetes_context ?? "<ctx>";
   const namespace = environment.data?.document.deployment?.namespace ?? "<ns>";
-  const command = result ? `sudo -E env KUBECONFIG="$HOME/.kube/config" PATH="$PATH" .venv/bin/python -B -m serving_runtime bundle deploy \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root /srv/serving/bundles --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig "$HOME/.kube/config" --status-url http://127.0.0.1:8080 --token-env-file '<조회·추론 토큰 파일>' \\\n  --deployment-guard '<운영 승인·검증 근거 설정 파일>' --dry-run` : "";
+  const command = result ? `sudo '<설치 환경의 Python 절대 경로>' -B -m serving_runtime bundle deploy \\\n  --bundle-dir '<받은-묶음-폴더>' --bundle-root '<설치한 묶음 루트>' --context ${shellQuote(context)} --namespace ${shellQuote(namespace)} \\\n  --kubeconfig '<전용 kubeconfig 경로>' --status-url '<Gateway 상태 조회 주소>' --token-env-file '<조회·추론 토큰 파일>' \\\n  --deployment-guard '<운영 승인·검증 근거 설정 파일>' --dry-run` : "";
 
   async function generate() {
     if (!canExport) return;
@@ -97,7 +97,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
 
   return <section className="card card-pad stack">
     <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
-    <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
+    <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} profileKnown={profileKnown} requireApprovalId={!!required?.length} />
     {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
     <div className="row wrap">
       <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} disabled={pending}

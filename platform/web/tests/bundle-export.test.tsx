@@ -131,3 +131,31 @@ it("필수 배포 점검은 같은 승인 정책의 보고서를 직접 선택�
   fireEvent.change(screen.getByLabelText("묶음 정책 판본"), { target: { value: "1" } });
   expect(submit.disabled).toBe(true);
 });
+
+it("적용 담당자는 현재 묶음과 승인받은 새 묶음을 분리해 보낸다", async () => {
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json({ id: "op-1" });
+    }
+    return Response.json(url === "/api/update/results" ? { deployment_required_checks: ["REQ-03"], items: [] } : routes[url] ?? {});
+  }));
+  renderAt("/", "/", <BundleExport canIssue={false} policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
+  const field = await screen.findByLabelText("승인받은 새 묶음 ID");
+  const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  if (screen.queryByLabelText("운영 토큰")) {
+    fill("운영 토큰", "test-token");
+    fireEvent.click(screen.getByText("토큰 저장"));
+  }
+  fill("서버 ID", "node");
+  fill("현재 적용 묶음 ID", "current");
+  const submit = screen.getByRole("button", {name:"적용 요청"}) as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(field, {target:{value:"approved"}});
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(sent).toEqual([expect.objectContaining({
+    bundle_id:"approved", expected:{bundle_id:"current", approval:"verified"}
+  })]));
+});

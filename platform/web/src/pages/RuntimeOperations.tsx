@@ -40,20 +40,22 @@ export function OperationCredentials({ token, setToken, actor, unknownRoleLabel 
   </div>;
 }
 
-export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed }: {
-  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean;
+export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed, requireApprovalId, profileKnown }: {
+  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean; requireApprovalId: boolean; profileKnown: boolean;
 }) {
   const [token, setToken] = useOperationToken();
   const [server, setServer] = useState("");
   const [expected, setExpected] = useState("");
   const serverHelp = useId();
   const expectedHelp = useId();
+  const [approvedId, setApprovedId] = useState("");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   async function request() {
     setPending(true);
     try {
       const item = await operationApi<{ id: string }>(token, "", { kind: "bundle.apply", server,
+        bundle_id: requireApprovalId ? approvedId.trim() : undefined,
         expected: { bundle_id: expected, approval: "verified" }, policy_id: policyId, policy_revision: revision,
         environment_id: environmentId, environment_revision: environmentRevision });
       setMessage(`적용 요청 등록: ${item.id} · 별도 승인 필요`);
@@ -63,6 +65,8 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
   return <div className="stack">
     <h3>서버 적용 요청</h3>
     <p className="small muted">선택한 정책과 환경을 서버에 적용하도록 요청합니다. 요청은 별도 승인을 거쳐 실행됩니다.</p>
+    {requireApprovalId && <label className="small">승인받은 새 묶음 ID <input className="input"
+      value={approvedId} onChange={e => setApprovedId(e.target.value)} /></label>}
     <OperationCredentials token={token} setToken={setToken} unknownRoleLabel="" tokenHelp="운영 요청을 등록할 권한이 있는 토큰을 입력하세요." />
     <div className="row wrap">
       <div className="stack">
@@ -75,7 +79,7 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
       </div>
     </div>
     <div className="row wrap">
-      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
+      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || !profileKnown || (requireApprovalId && !approvedId.trim()) || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
       <Link className="btn" to="/runtime/operations">운영 요청 목록</Link>
     </div>
     {message && <p role="status">{message}</p>}

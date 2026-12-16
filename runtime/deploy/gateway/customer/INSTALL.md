@@ -533,6 +533,8 @@ python3 - "$RELEASE/collector.example.json" /secure/customer-collector.json <<'P
 import json, os, sys
 from pathlib import Path
 cfg=json.loads(Path(sys.argv[1]).read_text())
+capacity=json.loads(Path(os.environ["CUSTOMER_JSON"]).read_text()).get("capacity", {})
+cfg.update({key:capacity[key] for key in ("collector_interval_s","collector_stale_after_s","target_snapshot_interval_s") if key in capacity})
 cfg.update(tetragon_selector=os.environ['TETRAGON_SELECTOR'],
            tetragon_container=os.environ['TETRAGON_CONTAINER'],
            sensor_namespace=os.environ['SENSOR_NAMESPACE'], hubble_service=os.environ['HUBBLE_SERVICE'],
@@ -544,6 +546,8 @@ cfg.update(tetragon_selector=os.environ['TETRAGON_SELECTOR'],
 Path(sys.argv[2]).write_text(json.dumps(cfg, indent=2)+'\n')
 PY
 ```
+
+Gateway의 `capacity`에서 `collector_interval_s`, `collector_stale_after_s`, `target_snapshot_interval_s`를 바꾸면 위 단계에서 같은 값으로 수집기 설정을 다시 생성하고 설치한다. 기본 Pod 조회 간격 5초와 조회 제한 4초, Gateway 수집 주기를 합한 시간보다 만료 기준이 길어야 한다.
 
 수집기 설정에 `"gateway_selector": "app=serving-gateway"`와 원하는 `identity_poll_seconds`(기본 2초, 허용 1~10초)를 넣는다. 수집기는 같은 namespace의 준비된 Gateway Pod 하나를 고르고, 현재 컨테이너 기동 로그에서 관측 세션을 읽는다. 새 Pod 또는 컨테이너가 준비되면 해당 세션으로 다시 결속한다. 기존 고객 설정의 고정 `gateway_pod`·`gateway_session`을 자동 결속으로 바꿀 때는 두 필드를 지우고 selector를 넣는다.
 

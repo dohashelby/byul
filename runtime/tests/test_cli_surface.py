@@ -135,6 +135,13 @@ class CliSurfaceContractTests(unittest.TestCase):
             (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
             (False, None, "float", "SECONDS"),
         )
+        for command in ("mvp", "serve"):
+            interval, = [action for action in actual["parsers"][command]["actions"]
+                         if action["options"] == ["--target-snapshot-interval-s"]]
+            self.assertEqual(
+                (interval["required"], interval["default"], interval["type"], interval["metavar"]),
+                (False, None, "float", "SECONDS"),
+            )
         snapshot_age = next(
             action for action in actual["parsers"]["mvp"]["actions"]
             if action["options"] == ["--target-stale-grace-s"]
@@ -148,7 +155,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                        if action["options"] == ["--sensor-namespace"]]
             self.assertEqual((sensor["required"], sensor["default"], sensor["dest"]),
                              (False, "kube-system", "sensor_namespace"))
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 168)
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 169)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -161,7 +168,7 @@ class CliSurfaceContractTests(unittest.TestCase):
                 "mvp --retention-enforce,--no-retention-enforce",
                 "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
-                "mvp --engine-audit-dir",
+                "mvp --engine-audit-dir", "mvp --target-snapshot-interval-s",
                 "bundle apply --gateway-deployment",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
                 "agent --sensor-namespace", "enforce sync --sensor-namespace",
@@ -169,7 +176,7 @@ class CliSurfaceContractTests(unittest.TestCase):
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 17)
+        self.assertEqual(len(allowed), 18)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

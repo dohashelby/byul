@@ -335,3 +335,25 @@ def test_customer_queue_settings_reach_serve(tmp_path, wait, waiting):
 def test_invalid_customer_capacity_stops_before_render(key, value):
     with pytest.raises(ValueError, match=key):
         resources(dict(json.loads(EXAMPLE.read_text()), capacity={key: value}))
+
+def test_customer_snapshot_freshness_uses_effective_poll():
+    values = json.loads(EXAMPLE.read_text())
+    values["capacity"] = {"collector_interval_s": 8, "collector_stale_after_s": 17}
+    with pytest.raises(ValueError, match="Gateway"):
+        resources(values)
+    values["capacity"]["collector_stale_after_s"] = 18
+    assert resources(values)
+
+def test_cli_uses_declared_snapshot_interval_and_effective_override():
+    parser = build_parser()
+    argv = ["mvp", "--target-pod-snapshot", "pods.json", "--collector-stale-after", "12"]
+    with pytest.raises(ValueError, match="Gateway"):
+        MVPConfig(**_options_from_args(parser.parse_args(argv)))
+    config = MVPConfig(**_options_from_args(parser.parse_args(argv + ["--target-snapshot-interval-s", "2"])))
+    assert config.target_snapshot_interval_s == 2
+
+
+def test_snapshot_cannot_expire_before_next_gateway_poll():
+    with pytest.raises(ValueError, match="Gateway"):
+        MVPConfig(target_pod_snapshot="pods.json", target_snapshot_interval_s=3.5,
+                  collector_interval_s=2.5, collector_stale_after_s=2.5)

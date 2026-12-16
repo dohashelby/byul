@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig
+from serving_runtime.config.config import DEFAULT_PRODUCTION_AUTH_CONFIG, MVPConfig, DEFAULT_TARGET_INTERVAL_S
 from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
 
 try:
@@ -99,6 +99,8 @@ def _add_arguments_1(mvp_parser, *, production):
         metavar="PATH",
         help=("호스트가 쓴 runtime-target-pods-snapshot/1.0 파일로 대상 Pod를 관측"),
     )
+    mvp_parser.add_argument("--target-snapshot-interval-s", type=float, metavar="SECONDS",
+                            help="호스트 수집기에 지정한 대상 Pod 조회 간격(초)")
     mvp_parser.add_argument(
         "--target-pod-route-port",
         type=int,
@@ -231,6 +233,9 @@ def _check_conflicts(args, parser):
 
 
 def _options_from_args(args):
+    snapshot_interval = args.target_snapshot_interval_s
+    if args.target_pod_snapshot and snapshot_interval is None:
+        snapshot_interval = DEFAULT_TARGET_INTERVAL_S
     options = {
         "policy_path": args.policy or "examples/mvp/policy.json",
         "gateway_port": args.gateway_port,
@@ -293,6 +298,7 @@ def _options_from_args(args):
         "observation_timeline_path": args.observation_timeline,
         "target_pod_status": args.target_pod_status,
         "target_pod_snapshot": args.target_pod_snapshot,
+        "target_snapshot_interval_s": snapshot_interval,
         "target_pod_route_port": args.target_pod_route_port,
         "kube_context": args.kube_context,
         "engine_audit_dir": args.engine_audit_dir,

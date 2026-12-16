@@ -12,8 +12,17 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 
 from collector_rbac import read_kubernetes
+# Use the source tree for standalone dry runs, the wheel on installed nodes.
+if __name__ == "__main__":
+    _here = Path(__file__).resolve().parent
+    _src = _here.parents[2] / "src" if _here.name == "customer" and _here.parent.name == "gateway" else _here / "runtime/src"
+    if (_src / "serving_runtime/config/config.py").is_file() and str(_src) not in sys.path:
+        sys.path.insert(0, str(_src))
+
+from serving_runtime.config.config import snapshot_poll_settings
 
 MARK = "# managed-by: byul-customer-collector/1\n"
 UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
@@ -24,7 +33,7 @@ FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
 OPTIONAL_FIELDS = {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector",
                     "required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector",
-                    "tetragon_container"}
+                    "tetragon_container", "collector_interval_s", "collector_stale_after_s", "target_snapshot_interval_s"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -96,6 +105,7 @@ def settings(path: Path) -> dict:
         raise ValueError("required_policies must contain names")
     if set(required) - set(doc["policies"]):
         raise ValueError("missing required policy subscriptions")
+    snapshot_poll_settings(doc)
     return doc
 
 
@@ -115,10 +125,12 @@ def render(cfg: dict) -> dict[str, str]:
     py, root, context, ns = (cfg[key] for key in ("python", "runtime_root", "context", "namespace"))
     output, group = cfg["output_dir"], str(cfg["reader_gid"])
     common = [py, "-B", "-m"]
+    interval, poll, stale = snapshot_poll_settings(cfg)
     result = {
         UNITS[0]: unit(common + ["tools.k8s_observation_feed", "--kube-context", context,
                        "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
                        "--target-container", cfg.get("engine_container", "engine"),
+                       "--target-interval", str(interval), "--gateway-collector-interval", str(poll), "--gateway-stale-after", str(stale),
                        "--output-dir", output, "--reader-group", group, "--phase-timeline",
                        "--phase-engine", cfg.get("engine_kind", "vllm"),
                        "--hubble-only", "--include-forwarded",

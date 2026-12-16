@@ -242,3 +242,41 @@ def test_required_profile_policy_cannot_be_omitted_before_install(tmp_path):
     cfg["policies"].append("custom-engine-watch")
     path.write_text(json.dumps(cfg))
     assert "--policy custom-engine-watch" in installer.render(installer.settings(path))[installer.UNITS[1]]
+
+@pytest.mark.parametrize("poll,stale", [(5,8), (8,17), (5,float("nan"))])
+def test_collector_rejects_unsafe_gateway_snapshot_age(tmp_path, poll, stale):
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    cfg.update(collector_interval_s=poll, collector_stale_after_s=stale)
+    path = tmp_path / "collector.json"
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match="Gateway"):
+        installer.settings(path)
+
+
+def test_feed_unit_uses_nondefault_gateway_timing(tmp_path):
+    from tools import k8s_observation_feed as feed
+    cfg = json.loads((CUSTOMER / "collector.example.json").read_text())
+    cfg.update(collector_interval_s=9, collector_stale_after_s=16, target_snapshot_interval_s=2)
+    path = tmp_path / "collector.json"
+    path.write_text(json.dumps(cfg))
+    unit = installer.render(installer.settings(path))[installer.UNITS[0]]
+    args = feed.build_parser().parse_args(shlex.split(unit.split("tools.k8s_observation_feed ")[1].splitlines()[0]))
+    assert (args.target_interval, args.gateway_collector_interval, args.gateway_stale_after) == (2, 9, 16)
+    feed.TargetPodSnapshotWriter(path, None, interval_s=2, gateway_interval_s=9, gateway_stale_after_s=16)
+    with pytest.raises(ValueError, match="Gateway"):
+        feed.TargetPodSnapshotWriter(path, None, interval_s=2, gateway_interval_s=9, gateway_stale_after_s=15)
+
+
+def test_staged_timing_validation_runs_without_installed_runtime(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(CUSTOMER))
+    spec = importlib.util.spec_from_file_location("timing_package", CUSTOMER / "package.py")
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    package.stage_inputs(CUSTOMER.parents[3], tmp_path)
+    assert (tmp_path / "runtime/src/serving_runtime/config/config.py").is_file()
+    manifest = tmp_path / "runtime/deploy/gateway/customer"
+    for command in ([tmp_path / "install_collectors.py", "install", "--config",
+                     tmp_path / "collector.example.json", "--dry-run"],
+                    [manifest / "render.py", manifest / "customer.example.json"]):
+        subprocess.run([sys.executable, "-B", "-S", *command], cwd=tmp_path, env={"HOME":str(tmp_path)},
+                       check=True, stdout=subprocess.PIPE, timeout=15)

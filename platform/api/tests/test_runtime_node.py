@@ -163,3 +163,21 @@ def test_external_backend_timeouts_cannot_be_overwritten_from_node_editor(tmp_pa
         updated = dict(revision=initial["revision"], settings=settings | {"fair_queue_wait_s": 0.0})
         assert client.put(BASE, json=updated, headers=headers).status_code == 200
         assert "request_deadline_s = 11" in path.read_text()
+
+def test_snapshot_timing_rejects_stale_updates_but_allows_repair(tmp_path):
+    path = tmp_path / "node.toml"
+    raw = b'target_pod_snapshot = "/mnt/target-pods.json"\ncollector_interval_s = 5\ncollector_stale_after_s = 8\n'
+    path.write_bytes(raw)
+    with make(tmp_path, node_config_file=path) as client:
+        headers, _ = session_headers(client, "admin")
+        current = client.get(BASE).json()
+        body = dict(revision=current["revision"], settings=current["settings"])
+        body["settings"]["collector_stale_after_s"] = 14
+        invalid = client.put(BASE, json=body, headers=headers)
+        assert invalid.status_code == 422
+        assert "Pod" in invalid.json()["detail"]
+        assert path.read_bytes() == raw
+        body["settings"]["collector_stale_after_s"] = 15
+        accepted = client.put(BASE, json=body, headers=headers)
+        assert accepted.status_code == 200, accepted.text
+        assert client.get(BASE).json()["settings"]["collector_stale_after_s"] == 15

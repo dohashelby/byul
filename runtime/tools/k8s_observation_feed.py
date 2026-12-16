@@ -28,7 +28,10 @@ if __package__:
     from tools.feed_outputs import AppendTargets
 else:
     from feed_outputs import AppendTargets
-from serving_runtime.config.config import DEFAULT_COLLECTOR_INTERVAL_S, DEFAULT_COLLECTOR_STALE_AFTER_S
+from serving_runtime.config.config import (
+    DEFAULT_COLLECTOR_INTERVAL_S, DEFAULT_COLLECTOR_STALE_AFTER_S, DEFAULT_TARGET_INTERVAL_S,
+    TARGET_QUERY_TIMEOUT_S, validate_target_timing,
+)
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.observation_feed import HEARTBEAT_SCHEMA
 from serving_runtime.target.target import (
@@ -421,30 +424,6 @@ GAP_SCHEMA = "runtime-observation-feed-gap/1.0"
 BACKOFF_INITIAL_S = 1.0
 BACKOFF_MAX_S = 30.0
 BACKFILL_MARGIN = timedelta(seconds=1)
-# With the Gateway defaults, the worst observed age is bounded by writer
-# interval + kubectl timeout + Gateway poll interval. Keep that sum strictly
-# below the Gateway stale window: 5 + 4 + 5 = 14 < 15 seconds.
-DEFAULT_TARGET_INTERVAL_S = 5.0
-MAX_TARGET_INTERVAL_S = 5.0
-MAX_TARGET_QUERY_TIMEOUT_S = 5.0
-TARGET_QUERY_TIMEOUT_S = 4.0
-
-
-def _validate_target_timing(interval_s: float, timeout_s: float) -> None:
-    if not math.isfinite(interval_s) or interval_s <= 0:
-        raise ValueError("target interval must be a positive finite number")
-    if interval_s > MAX_TARGET_INTERVAL_S:
-        raise ValueError(f"target interval must be at most {MAX_TARGET_INTERVAL_S:g} seconds")
-    if not math.isfinite(timeout_s) or timeout_s <= 0 or timeout_s > MAX_TARGET_QUERY_TIMEOUT_S:
-        raise ValueError(
-            "target query timeout must be a positive finite number no greater "
-            f"than {MAX_TARGET_QUERY_TIMEOUT_S:g} seconds"
-        )
-    worst_case_age_s = interval_s + timeout_s + DEFAULT_COLLECTOR_INTERVAL_S
-    if worst_case_age_s >= DEFAULT_COLLECTOR_STALE_AFTER_S:
-        raise ValueError(
-            "target interval + query timeout + Gateway poll interval must be below the Gateway stale window"
-        )
 
 
 def _target_interval_argument(value: str) -> float:
@@ -453,7 +432,7 @@ def _target_interval_argument(value: str) -> float:
     except ValueError as error:
         raise argparse.ArgumentTypeError("must be a number") from error
     try:
-        _validate_target_timing(interval_s, TARGET_QUERY_TIMEOUT_S)
+        validate_target_timing(interval_s, TARGET_QUERY_TIMEOUT_S)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
     return interval_s
@@ -754,9 +733,12 @@ class TargetPodSnapshotWriter:
         *,
         interval_s: float,
         timeout_s: float = TARGET_QUERY_TIMEOUT_S,
+        gateway_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S,
+        gateway_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     ) -> None:
-        _validate_target_timing(interval_s, timeout_s)
+        validate_target_timing(interval_s, timeout_s, gateway_interval_s=gateway_interval_s,
+                               gateway_stale_after_s=gateway_stale_after_s)
         self.path = path
         self.selector = selector
         self.interval_s = float(interval_s)
@@ -1407,6 +1389,8 @@ def run(
     target_namespace: str | None = None,
     target_container: str = "engine",
     target_interval_s: float = DEFAULT_TARGET_INTERVAL_S,
+    gateway_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S,
+    gateway_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S,
     phase_timeline: bool = False,
     phase_engine: str = "vllm",
 ) -> int:
@@ -1429,6 +1413,7 @@ def run(
             output_dir / "target-pods.json",
             KubernetesSelector(context, target_namespace, target_selector, target_container),
             interval_s=target_interval_s,
+            gateway_interval_s=gateway_interval_s, gateway_stale_after_s=gateway_stale_after_s,
         )
         if phase_timeline:
             phase_writer = EnginePhaseTimelineWriter(
@@ -1613,10 +1598,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_TARGET_INTERVAL_S,
         metavar="SECONDS",
         help=(
-            "대상 Pod 조회 간격 (기본: 5, 최대: 5). 조회 제한 4초와 Gateway "
-            "poll 5초를 더한 최악 age를 stale 15초보다 작게 유지"
+            "대상 Pod 조회 간격과 조회 제한, Gateway 수집 주기의 합은 만료 기준보다 작아야 합니다."
         ),
     )
+    parser.add_argument("--gateway-collector-interval", type=float, default=DEFAULT_COLLECTOR_INTERVAL_S)
+    parser.add_argument("--gateway-stale-after", type=float, default=DEFAULT_COLLECTOR_STALE_AFTER_S)
     return parser
 
 
@@ -1636,6 +1622,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_namespace=args.target_namespace,
             target_container=args.target_container,
             target_interval_s=args.target_interval,
+            gateway_interval_s=args.gateway_collector_interval,
+            gateway_stale_after_s=args.gateway_stale_after,
             phase_timeline=args.phase_timeline,
             phase_engine=args.phase_engine,
         )

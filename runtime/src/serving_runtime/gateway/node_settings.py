@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from serving_runtime.config.config import MVPConfig
+from serving_runtime.config.config import MVPConfig, SnapshotTimingError, DEFAULT_TARGET_INTERVAL_S, validate_target_timing
 from serving_runtime.config.node_config import ALIASES, load_node_defaults
 from .backend import load_backend_config
 
@@ -28,10 +28,14 @@ def public_settings(config, backend, gateway_port):
                 backend_overrides=overrides)
 
 
-def saved_settings(path):
+def saved_settings(path, *, check_timing=True):
     defaults = load_node_defaults(path)
     fields = (*NODE_FIELDS, *BACKEND_TIMEOUTS, "backend", "gateway_port", "engine_port", "backend_config_path")
     config = MVPConfig(**{key: defaults[ALIASES.get(key, key)] for key in fields if ALIASES.get(key, key) in defaults})
+    if check_timing and defaults.get("target_pod_snapshot"):
+        validate_target_timing(defaults.get("target_snapshot_interval_s", DEFAULT_TARGET_INTERVAL_S),
+                               gateway_interval_s=config.collector_interval_s,
+                               gateway_stale_after_s=config.collector_stale_after_s)
     if config.backend == "mock":
         from .backend import BackendConfig
         backend = BackendConfig.mock((config.host, config.engine_port))
@@ -46,4 +50,7 @@ def saved_settings(path):
 
 
 if __name__ == "__main__":
-    print(json.dumps(saved_settings(sys.argv[1])))
+    try:
+        print(json.dumps(saved_settings(sys.argv[1], check_timing=sys.argv[2:] != ["--read-only"])))
+    except SnapshotTimingError:
+        sys.exit(64)

@@ -10,6 +10,15 @@ import re
 import sys
 
 
+# Both the standalone renderer and the split renderer use the staged source.
+if not __package__:
+    _runtime_src = str(Path(__file__).resolve().parents[3] / "src")
+    if _runtime_src not in sys.path:
+        sys.path.insert(0, _runtime_src)
+
+from serving_runtime.config.config import snapshot_poll_settings
+
+
 NAME = "serving-gateway"
 CONFIG = "/etc/byul/config"
 BUNDLES = "/etc/byul/bundles"
@@ -21,7 +30,7 @@ CAPACITY_FIELDS = {
     "max_concurrent_requests", "max_connections", "relay_timeout_s", "stream_idle_timeout_s",
     "request_deadline_s", "request_header_timeout_s", "request_body_timeout_s", "stream_liveness_interval_s",
     "status_timeout_s", "fair_queue_wait_s", "fair_queue_max_waiting", "retention_interval_s",
-    "collector_interval_s", "collector_stale_after_s", "asset_interval_s",
+    "collector_interval_s", "collector_stale_after_s", "asset_interval_s", "target_snapshot_interval_s",
 }
 IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
@@ -146,6 +155,7 @@ def _validate(values):
             raise ValueError(f"{key} must be a positive integer")
         if key == "stream_liveness_interval_s" and value < 0.1:
             raise ValueError("stream_liveness_interval_s must be at least 0.1 seconds")
+    snapshot_poll_settings(capacity)
     return ports
 
 

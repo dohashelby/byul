@@ -97,14 +97,16 @@ def restart_node(body: NodeRestart, request: Request, actor=Depends(admin), stat
     return manage(request, actor, state, body)
 
 
-def validate(state, path):
+def validate(state, path, *, read_only=False):
     root = state.settings.bundle_runtime_dir
     result = subprocess.run(
         [str(state.settings.bundle_runtime_python or sys.executable), "-B", "-P", "-m",
-         "serving_runtime.gateway.node_settings", str(path)],
+         "serving_runtime.gateway.node_settings", str(path), *(["--read-only"] if read_only else [])],
         cwd=root, env={"PYTHONPATH": str((root / "src").resolve())},
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
     )
+    if result.returncode == 64:
+        raise HTTPException(422, "대상 Pod 조회 간격과 조회 제한, Gateway 수집 주기의 합보다 만료 시간을 길게 설정하세요.")
     if result.returncode:
         raise HTTPException(503, "Runtime에서 노드 설정을 검증할 수 없습니다.")
     return NodeSettings.model_validate_json(result.stdout)
@@ -236,7 +238,7 @@ def manage(request, actor, state, body=None):
             revision = digest(raw)
             if body and body.revision != revision:
                 raise HTTPException(409, "노드 설정이 변경되었습니다. 새로고침하세요.")
-            settings = validate(state, path)
+            settings = validate(state, path, read_only=not isinstance(body, NodeRestart))
             if digest(read_file(path)[0]) != revision:
                 raise HTTPException(409, "노드 설정이 변경되었습니다. 새로고침하세요.")
 

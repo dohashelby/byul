@@ -266,6 +266,12 @@ def runtime_status(
     complete = flags.keys() == {"tools", "structured_output", "multimodal"} and all(
         isinstance(value, bool) for value in flags.values()
     )
+    features = {}
+    if "feature_switches" in st_policy or "tested_combination" in st_policy:
+        features = {
+            "feature_switches": flags if complete else None,
+            "tested_combination": _bool(st_policy.get("tested_combination")) if complete else None,
+        }
     approval = _d(st_policy.get("approval"))
     approval_state = approval.get("state")
     current_policy = _d(policy.get("current"))
@@ -343,8 +349,7 @@ def runtime_status(
         "policy": {
             "policy_ref": _policy_ref(st_policy),
             "bundle_id": _local_id(_d(status.get("policy_bundle")).get("bundle_id")),
-            "feature_switches": flags if complete else None,
-            "tested_combination": _bool(st_policy.get("tested_combination")) if complete else None,
+            **features,
             "loaded": st_policy.get("loaded") is True,
             "gateway_active": st_policy.get("gateway_active") is True,
             "approval_state": approval_state if approval_state in _APPROVAL_STATES else "error",

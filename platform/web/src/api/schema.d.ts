@@ -297,6 +297,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Notifications */
+        get: operations["read_notifications_api_runtime_notifications_get"];
+        /** Save Notifications */
+        put: operations["save_notifications_api_runtime_notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/retention": {
         parameters: {
             query?: never;
@@ -1515,6 +1533,36 @@ export interface components {
             check_id: string | null;
             /** Reason */
             reason: string | null;
+        };
+        /** NotificationSelection */
+        NotificationSelection: {
+            /** Channel */
+            channel: string;
+            /** Revision */
+            revision?: string | null;
+        };
+        /** NotificationSnapshot */
+        NotificationSnapshot: {
+            /** Channels */
+            channels: string[];
+            /**
+             * Revision
+             * @default
+             */
+            revision: string;
+            /** Channel */
+            channel?: string | null;
+            /** Current */
+            current?: string | null;
+            /** Mode */
+            mode?: ("preview" | "send") | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
         };
         /** OperationRequest */
         OperationRequest: {
@@ -5310,6 +5358,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_notifications_api_runtime_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSnapshot"];
+                };
+            };
+        };
+    };
+    save_notifications_api_runtime_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSnapshot"];
                 };
             };
             /** @description Validation Error */

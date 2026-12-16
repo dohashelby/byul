@@ -7,7 +7,6 @@ import {
     JsonField,
     ListField,
     NumberField,
-    SelectField,
     TextField, getIn,
     issuesAt,
     setIn, type FormCtx,
@@ -21,6 +20,7 @@ import {
     visible, type Requirement
 } from "../lib/frameworkCatalog";
 import { packFields } from "../lib/inputPreparation";
+import { GatewayFeatures } from "./GatewayFeatures";
 import p from "./pages.module.css";
 import { InputNavigation, PreparationGroup, StateCard } from "../components/InputEditor";
 import { openInputSection, explainInputIssue, inputIssueGroup } from "../lib/inputUx";
@@ -110,7 +110,7 @@ function normalizePolicy(d: PolicyDoc): PolicyDoc {
 // runtime 정책 값은 해당 보호 요구 카드에서 받는다. 오류가 있으면 그 카드를 펼친다.
 const GATEWAY_PATHS: Record<string, string[]> = {
   "1.2": ["allowed_models"],
-  "3.1": ["output_default_tokens", "output_max_tokens", "max_body_bytes", "max_context_tokens", "max_n", "extra_fields"],
+  "3.1": ["output_default_tokens", "output_max_tokens", "max_body_bytes", "max_context_tokens", "max_n", "extra_fields", "profile", "field_opening"],
 };
 
 function GatewayFields({ req, ctx }: { req: string; ctx: FormCtx }) {
@@ -126,6 +126,7 @@ function GatewayFields({ req, ctx }: { req: string; ctx: FormCtx }) {
         <NumberField ctx={ctx} path="/runtime/gateway/max_context_tokens" label="최대 문맥 토큰 (입력+출력)" nullable />
         <NumberField ctx={ctx} path="/runtime/gateway/max_n" label="max_n (선택)" optional />
       </div>
+      <GatewayFeatures ctx={ctx} />
       <ExtraFieldsEditor ctx={ctx} />
       <FieldMessages ctx={ctx} path="/runtime/gateway" exact />
     </div>
@@ -584,7 +585,6 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
               <FieldMessages ctx={ctx} path="/verification/pack" />
               <ListField ctx={ctx} path="/verification/scope/include" label="범위 포함" />
               <ListField ctx={ctx} path="/verification/scope/exclude" label="범위 제외" />
-              <SelectField ctx={ctx} path="/runtime/gateway/profile" label="집행 프로필" options={[{ value: "default", label: "기본 (default)" }, { value: "zeroday-lab", label: "시험용 (zeroday-lab)" }]} />
               <JsonField ctx={ctx} path="/verification/values" label="점검별 정책 값 (check_id → 값)" rows={6} />
               <JsonField ctx={ctx} path="/verification/exceptions" label="예외 목록" rows={4} />
               <JsonField ctx={ctx} path="/runtime/enforcement" label="집행 의도" rows={8} hint="집행 의도 원본 JSON을 입력합니다. 쓰지 않으면 null로 둡니다." />

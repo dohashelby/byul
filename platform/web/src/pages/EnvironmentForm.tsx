@@ -321,8 +321,8 @@ function ContractFields({ cond, ctx, doc }: { cond: string; ctx: FormCtx; doc: E
               {deployment.kind === "kubernetes" && <TextField ctx={ctx} path="/deployment/kubernetes_context" label="Kubernetes context" nullable />}
               {deployment.kind === "kubernetes" && <TextField ctx={ctx} path="/deployment/namespace" label="namespace" nullable />}
               {deployment.kind === "kubernetes" && <TextField ctx={ctx} path="/deployment/engine_container" label="엔진 컨테이너" nullable />}
-              <SelectField ctx={ctx} path="/deployment/gateway_schema_version" label="Gateway 정책 스키마" options={[{ value: "runtime-mvp/1.1", label: "Gateway 1.1" }, { value: "runtime-mvp/1.2", label: "Gateway 1.2" }]} />
-              <SelectField ctx={ctx} path="/deployment/gateway_cache_isolation" label="Gateway cache isolation (1.2)" options={["off", "per_principal"].map((value) => ({ value, label: value }))} />
+              <SelectField ctx={ctx} path="/deployment/gateway_schema_version" label="Gateway 정책 스키마" options={[{ value: "runtime-mvp/1.1", label: "Gateway 1.1" }, { value: "runtime-mvp/1.2", label: "Gateway 1.2" }, { value: "runtime-mvp/1.3", label: "Gateway 1.3" }]} />
+              <SelectField ctx={ctx} path="/deployment/gateway_cache_isolation" label="Gateway cache isolation (1.2·1.3)" options={["off", "per_principal"].map((value) => ({ value, label: value }))} />
               <NumberField ctx={ctx} path="/deployment/engine_port" label="엔진 포트" nullable />
               <NumberField ctx={ctx} path="/deployment/management_port" label="관리 포트" nullable />
               <LabelsField ctx={ctx} path="/deployment/gateway_labels" label="Gateway labels" />

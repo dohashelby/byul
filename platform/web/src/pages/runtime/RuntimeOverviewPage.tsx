@@ -114,9 +114,9 @@ export function RuntimeOverviewPage() {
           const policyRows: Row[] = [
             ["정책", pol.policy_ref?.policy_id],
             ["판본", pol.policy_ref?.policy_version],
-            ["프로필", pol.test_only ? `${pol.profile} (시험 전용)` : pol.profile || "default", { problem: pol.test_only }],
+            ["프로필", pol.test_only ? `${pol.profile} (시험 전용)` : pol.profile || "미확인", { problem: pol.test_only }],
             ["대상", s.target.target_id],
-            ["SHA-256", pol.policy_ref ? `${pol.policy_ref.sha256.slice(0, 12)}…` : null, { mono: true, title: pol.policy_ref?.sha256 }],
+            ["SHA-256", pol.policy_ref?.sha256 ? `${pol.policy_ref.sha256.slice(0, 12)}…` : null, { mono: true, title: pol.policy_ref?.sha256 }],
             ["적재", formatTime(pol.loaded_at)],
             ["적재 검증", pol.load_valid ? "유효" : "무효 — 추론 요청은 503", { problem: !pol.load_valid }],
             ["승인 확인", APPROVAL_DETAIL[pol.approval_state] ?? pol.approval_state, { problem: !["not_configured", "verified"].includes(pol.approval_state) }],
@@ -307,7 +307,7 @@ export function RuntimeOverviewPage() {
               {pol.test_only && (
                 <RuntimeWarning>
                   시험 전용 프로필({pol.profile}): 검사하지 않고 엔진에 전달하는 필드 {pol.passthrough_fields.length}개
-                  {pol.passthrough_fields.length ? ` (${pol.passthrough_fields.join(", ")})` : ""} · 검사 후 전달 <Value v={pol.validate_count} />개 · 허용 n 최대 {pol.max_n ?? 1}. 승인된 운영 정책이
+                  {pol.passthrough_fields.length ? ` (${pol.passthrough_fields.join(", ")})` : ""} · 검사 후 전달 <Value v={pol.validate_count} />개 · 허용 n 최대 {pol.max_n ?? "미확인"}. 승인된 운영 정책이
                   아닙니다.
                 </RuntimeWarning>
               )}

@@ -3701,7 +3701,7 @@ export interface components {
                 };
                 engine_container?: string | null;
                 /** @enum {unknown} */
-                gateway_schema_version?: "runtime-mvp/1.1" | "runtime-mvp/1.2";
+                gateway_schema_version?: "runtime-mvp/1.1" | "runtime-mvp/1.2" | "runtime-mvp/1.3";
                 /** @enum {unknown} */
                 gateway_cache_isolation?: "off" | "per_principal";
                 /** @description 정책에 intent가 없을 때 쓰는 runtime-enforcement-intent/1.1 원본. runtime이 내부 필드를 검증한다. */
@@ -3940,7 +3940,7 @@ export interface components {
                 }[];
             };
             runtime: {
-                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                /** @description runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
                 gateway: {
                     allowed_models: string[];
                     output_default_tokens: number;
@@ -3950,6 +3950,36 @@ export interface components {
                     profile?: string;
                     max_n?: number;
                     extra_fields?: Record<string, never>;
+                    /** @description Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다. */
+                    field_opening?: {
+                        tools: {
+                            enabled: boolean;
+                            required_role?: string;
+                            allowed_tool_names?: string[];
+                            tool_roles?: {
+                                [key: string]: string[];
+                            };
+                            max_tools?: number;
+                            max_tool_definition_bytes?: number;
+                            max_total_definition_bytes?: number;
+                            tool_choice?: ("none" | "named" | "required" | "auto")[];
+                            parallel_tool_calls?: boolean;
+                        };
+                        structured_output: {
+                            enabled: boolean;
+                            required_role?: string;
+                            /** @enum {unknown} */
+                            mode?: "limits" | "registered";
+                            registered_sha256?: string[];
+                            limits?: {
+                                max_schema_bytes?: number;
+                                max_depth?: number;
+                                max_properties?: number;
+                                max_enum_items?: number;
+                                allowed_keywords?: ("type" | "properties" | "required" | "items" | "enum" | "const" | "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems" | "additionalProperties" | "description" | "title")[];
+                            };
+                        };
+                    };
                 };
                 /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
                 enforcement: null | {
@@ -5139,7 +5169,7 @@ export interface components {
                 }[];
             };
             runtime: {
-                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                /** @description runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
                 gateway: {
                     allowed_models: string[];
                     output_default_tokens: number;
@@ -5149,6 +5179,36 @@ export interface components {
                     profile?: string;
                     max_n?: number;
                     extra_fields?: Record<string, never>;
+                    /** @description Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다. */
+                    field_opening?: {
+                        tools: {
+                            enabled: boolean;
+                            required_role?: string;
+                            allowed_tool_names?: string[];
+                            tool_roles?: {
+                                [key: string]: string[];
+                            };
+                            max_tools?: number;
+                            max_tool_definition_bytes?: number;
+                            max_total_definition_bytes?: number;
+                            tool_choice?: ("none" | "named" | "required" | "auto")[];
+                            parallel_tool_calls?: boolean;
+                        };
+                        structured_output: {
+                            enabled: boolean;
+                            required_role?: string;
+                            /** @enum {unknown} */
+                            mode?: "limits" | "registered";
+                            registered_sha256?: string[];
+                            limits?: {
+                                max_schema_bytes?: number;
+                                max_depth?: number;
+                                max_properties?: number;
+                                max_enum_items?: number;
+                                allowed_keywords?: ("type" | "properties" | "required" | "items" | "enum" | "const" | "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems" | "additionalProperties" | "description" | "title")[];
+                            };
+                        };
+                    };
                 };
                 /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
                 enforcement: null | {

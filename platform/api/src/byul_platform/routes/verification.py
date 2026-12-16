@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..models import RevalidationList, VerificationDetail, VerificationList
+from ..sources.deployment_report import deployment_candidate
 from ..sources.report_evidence import enrich_report, report_engine
 from ..sources.update import ReportEntry, report_view
 from ..state import AppState, get_state, partition
@@ -82,6 +83,7 @@ def result(
     report = report_view(entry.candidate, entry)
     enrich_report(report, entry.candidate, entry.object_store)
     return {
+        "deployment_candidate": deployment_candidate(state, entry),
         "item": entry.candidate,
         "raw_checks": entry.raw_checks,
         "raw_path": entry.path,

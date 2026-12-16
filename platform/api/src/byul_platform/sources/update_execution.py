@@ -216,12 +216,12 @@ class UpdateExecutionService:
         if reason:
             return reason
         if not self._child_guard_matches_source:
-            return "검증 실행용 Python의 Guard 설치가 서버 소스와 다릅니다. 설치를 확인하고 서버를 다시 시작하세요"
+            return "검증 실행용 Python에서 Guard 소스 판본 또는 필수 모듈을 확인하지 못했습니다. 설치 후 서버를 다시 시작하세요"
         return None
 
     @cached_property
     def _child_guard_matches_source(self) -> bool:
-        # This is a package lookup, not CLI execution or a host readiness check.
+        # Check the package origin before importing the CLI without invoking a command.
         source_cli = self.update_dir / "src/guard/cli.py"
         source_package = source_cli.parent
         if not source_cli.is_file():
@@ -238,11 +238,15 @@ class UpdateExecutionService:
             installed = Path(origin).resolve().parent
             if version != [3, 12]:
                 return False
-            if installed == source_package.resolve():
-                return True
-            return all((installed / path.relative_to(source_package)).read_bytes() == path.read_bytes()
-                       for path in source_package.rglob("*") if path.is_file()
-                       and "__pycache__" not in path.parts and path.suffix != ".pyc")
+            if installed != source_package.resolve() and not all(
+                (installed / path.relative_to(source_package)).read_bytes() == path.read_bytes()
+                for path in source_package.rglob("*") if path.is_file()
+                and "__pycache__" not in path.parts and path.suffix != ".pyc"
+            ):
+                return False
+            subprocess.run([str(self.python), "-B", "-c", "import guard.cli"], cwd=self.update_dir,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+            return True
         except (OSError, TypeError, ValueError, subprocess.SubprocessError):
             return False
 

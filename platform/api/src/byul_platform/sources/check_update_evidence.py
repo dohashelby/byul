@@ -85,6 +85,10 @@ def source_inputs(state, entry, env_ref, pol_ref, cache):
     need(not folder.is_symlink() and not folder.parent.is_symlink(), "GENERATED_INPUT_PROVENANCE_UNAVAILABLE")
     provenance = read_json(folder / "provenance.json", cache=cache)
     role = "candidate" if entry.candidate["mode"] == "update" else "environment"
+    if role == "candidate":
+        need(provenance.get("policy_binding") == "candidate"
+             and provenance["import"].get("guard_environment_ref") == env_ref,
+             "CANDIDATE_POLICY_BINDING_REQUIRED")
     guard_env = read_json(folder / (role + ".json"), cache=cache)
     need({"kind": guard_env.get("kind"), "id": guard_env.get("id"), "revision": guard_env.get("revision"),
           "sha256": report_content_sha256(guard_env)} == env_ref, "SOURCE_ENVIRONMENT_MISMATCH")
@@ -254,7 +258,8 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
     need(isinstance(artifacts, list) and 0 < len(artifacts) <= 64, "ORIGINAL_ARTIFACTS_MISSING")
     need(sum(a.get("bytes", MAX_ARTIFACT + 1) for a in artifacts if isinstance(a, dict)) <= MAX_ARTIFACT, "ARTIFACT_TOTAL_SIZE_UNSUPPORTED")
     native = []
-    for raw in raw_artifacts:
+    verified_routes = 0
+    for artifact, raw in zip(artifacts, raw_artifacts, strict=True):
         if len(raw) <= 2 * 1024 * 1024:
             try:
                 payload = json.loads(raw)
@@ -262,9 +267,18 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
                 continue
             if not isinstance(payload, dict):
                 continue
+            if artifact.get("name") == "kubernetes_route_binding.json":
+                check_route_artifact(artifact, payload, evidence)
+                verified_routes += 1
+                native.append(payload)
+                continue
             for transport in (payload.get("http_transport"), payload.get("transport"), (payload.get("native") or {}).get("transport")):
                 if isinstance(transport, dict):
                     native.append(transport)
+    if evidence.get("check_id") in {"REQ-01", "REQ-03"}:
+        need(verified_routes == 1
+             and sum(a.get("name") == "kubernetes_route_binding.json" for a in artifacts) == 1,
+             "NATIVE_ROUTE_BINDING_MISSING")
     need(bool(native), "NATIVE_TARGET_BINDING_MISSING")
     for transport in native:
         actual = transport.get("binding") or {}
@@ -275,6 +289,23 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
         digest = re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?(?:[^@\s]+@)?(sha256:[0-9a-f]{64})", image) if isinstance(image, str) else None
         need(digest is not None and digest.group(1) == engine["image_digest"], "NATIVE_IMAGE_MISMATCH")
     return resolved
+
+
+def check_route_artifact(artifact, payload, evidence):
+    """The Guard route collector stores the transport itself in a dedicated artifact."""
+    executor = evidence["execution"].get("executor") or {}
+    name = {"REQ-01": "direct_route", "REQ-03": "role_route"}.get(evidence["check_id"])
+    need(name and executor.get("name") == name
+         and artifact["collector"] == f"{name}/{executor['version']}"
+         and payload.get("profile") == "kubernetes-owned-routes-http-v1"
+         and payload.get("cleanup_errors") == [] and payload.get("collection_gap") is False
+         and all(SHA.fullmatch(payload.get(key, "")) for key in ("target_sha256", "probe_source_sha256")),
+         "NATIVE_ROUTE_BINDING_INVALID")
+    batches = payload.get("requests")
+    need(isinstance(batches, list) and batches
+         and all(isinstance(batch, dict) and batch.get("binding_verified_before_after") is True
+                 and isinstance(batch.get("request_ids"), list) and batch["request_ids"]
+                 for batch in batches), "NATIVE_ROUTE_BATCH_INCOMPLETE")
 
 
 def check_registered_documents(env, policy, source_env, source_policy, policy_ref, pack_ref):

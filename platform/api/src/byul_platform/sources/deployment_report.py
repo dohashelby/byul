@@ -1,6 +1,7 @@
 """Recheck a session-approved Guard report against immutable inputs at export."""
 from datetime import UTC, datetime
 from pathlib import Path
+import sqlite3
 
 from .check_update_evidence import CHECKS, current, exact_report, identity, need, read_json, resolve
 from .checklist_scope import stamp
@@ -38,9 +39,7 @@ def check_deployment(state, policy, report_ref, required):
     need(report.get("byul_policy_ref") == expected, "DEPLOYMENT_POLICY_MISMATCH")
     check_verdicts(report, required)
     need(report.get("data_origin") == "MEASURED" and report.get("official") is True, "REPORT_NOT_OFFICIAL_MEASUREMENT")
-    # A comparison uses the baseline's policy. Require a validation of the
-    # destination itself to authorize the candidate deployment.
-    need(report["mode"] == "audit", "TARGET_VALIDATION_REQUIRED")
+    need(report["mode"] in {"audit", "update"}, "TARGET_VALIDATION_REQUIRED")
     started = stamp(document["approval"]["approved_at"])
     created = stamp(report["created_at"])
     now = datetime.now(UTC)
@@ -48,7 +47,7 @@ def check_deployment(state, policy, report_ref, required):
     for other in entries:
         candidate = other.candidate
         if (isinstance(candidate, dict) and candidate.get("byul_policy_ref") == expected
-                and candidate.get("report_ref") != report_ref and candidate.get("mode") == "audit"):
+                and candidate.get("report_ref") != report_ref and candidate.get("mode") in {"audit", "update"}):
             other_time = stamp(candidate.get("created_at"))
             need(other_time and other_time < created, "REPORT_SUPERSEDED_OR_AMBIGUOUS")
     root = state.update.generated.dir
@@ -56,8 +55,7 @@ def check_deployment(state, policy, report_ref, required):
     run = read_json(root.parent / run_id / "run.json")
     need(run["id"] == run_id and run["status"] == "completed" and run["exit_code"] == 0
          and run["report_refs"].count(report_ref) == 1, "GUARD_RUN_NOT_COMPLETE")
-    need(run["source_refs"]["policy"] == {"id": policy.doc_id, "revision": policy.revision, "sha256": policy.sha256}
-         and run["source_refs"]["environment"] == document["environment_ref"], "GUARD_RUN_INPUT_MISMATCH")
+    check_run_inputs(run, report, policy)
     snapshot = current(state)
     checks = {check["update"]["id"]: check for check in CHECKS}
     cache = {}
@@ -70,3 +68,36 @@ def check_deployment(state, policy, report_ref, required):
              "EXECUTION_OUTSIDE_APPROVAL")
     need(identity(current(state)) == identity(snapshot), "CURRENT_BINDING_CHANGED_DURING_READ")
     return expected, identity(snapshot)
+
+
+def check_run_inputs(run, report, policy):
+    refs = run["source_refs"]
+    role = "environment"
+    if report["mode"] == "update":
+        role = "candidate"
+        request = run.get("request") or {}
+        need(request.get("mode") == "update" and request.get("policy_binding") == "candidate",
+             "CANDIDATE_POLICY_BINDING_REQUIRED")
+        need(refs.get("baseline") and refs.get("candidate") != refs["baseline"]
+             and all(request.get(side) == {k: refs[side][k] for k in ("id", "revision")}
+                     for side in ("baseline", "candidate")), "GUARD_RUN_INPUT_MISMATCH")
+    need(refs["policy"] == {"id": policy.doc_id, "revision": policy.revision, "sha256": policy.sha256}
+         and refs[role] == policy.document["environment_ref"], "GUARD_RUN_INPUT_MISMATCH")
+
+
+def deployment_candidate(state, entry):
+    """Only surface an eligible deployment destination after the normal evidence checks."""
+    required = state.settings.deployment_required_checks
+    report = entry.candidate
+    ref = report.get("byul_policy_ref")
+    if not required or report.get("mode") != "update" or not ref or not entry.path:
+        return None
+    try:
+        revisions = state.policies.revisions(ref["policy_id"])
+        if not revisions or revisions[-1].sha256 != ref["sha256"]:
+            return None
+        policy = revisions[-1]
+        check_deployment(state, policy, report["report_ref"], required)
+        return policy.document["environment_ref"]
+    except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, sqlite3.Error):
+        return None

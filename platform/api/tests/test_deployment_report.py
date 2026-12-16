@@ -144,3 +144,84 @@ def test_policy_expiry_and_replacement_generation_block_old_execution():
         check_window(dict(validity=validity), dict(instance=instance), start, end, now + timedelta(minutes=1))
     with pytest.raises(Unbound, match="EXECUTION_OUTSIDE_CURRENT_GENERATION"):
         check_window(dict(validity=validity), dict(instance=dict(instance, scope_started_at=end.isoformat())), start, end, now)
+
+
+def test_candidate_policy_preparation_and_missing_evidence_block_real_cli(tmp_path, monkeypatch):
+    """The real external comparison has no local target inventory; never invent a run."""
+    import os
+    import sys
+    from pathlib import Path
+    from test_update_execution import settled
+    from byul_platform.sources.deployment_report import check_run_inputs
+
+    monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT / "update/src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    config = tmp_path / "guard.toml"
+    config.write_text((REPO_ROOT / "update/examples/update-external.toml").read_text())
+    with make(tmp_path, deployment_required_checks=("REQ-01",), update_config_file=config,
+              update_python=Path(sys.executable), bundle_runtime_python=Path(sys.executable)) as client:
+        state = client.app.state.byul
+        headers, path, policy = confirm(client, load_pack(REPO_ROOT / "update/packs/PACK-BASELINE"))
+        baseline = state.environments.get("bundle-test-env", 1).document
+        baseline["environment_id"] = "older-environment"
+        baseline["target"]["engine"]["version"] = "0.30.0"
+        result = client.post("/api/environments", headers=headers, json=baseline)
+        assert result.status_code == 201, result.text
+        selection = dict(mode="update", baseline=dict(id="older-environment", revision=1),
+                         candidate=dict(id="bundle-test-env", revision=1), policy=dict(id=policy.doc_id, revision=2))
+        assert client.post("/api/update/runs/prepare", headers=headers, json=selection).status_code == 422
+        selection["policy_binding"] = "candidate"
+        prepared = client.post("/api/update/runs/prepare", headers=headers, json=selection)
+        assert prepared.status_code == 202, prepared.text
+        run = settled(client, prepared.json()["id"])
+        assert run["status"] == "blocked", run
+        assert not run["preparation"]["guidance"]["engine_started"] and not run["report_refs"]
+        assert client.post(f"/api/update/runs/{run['id']}/execute", headers=headers).status_code == 409
+        denied = client.post(path + "/revisions/2/bundle", headers=headers, json=dict(
+            environment_id="bundle-test-env", environment_revision=1, bundle_id="no-guard-run"))
+        assert denied.status_code == 409 and denied.json()["code"] == "DEPLOYMENT_REPORT_REQUIRED"
+        folder = state.update.generated.dir.parent / run["id"] / "inputs"
+        provenance = json.loads((folder / "provenance.json").read_bytes())
+        assert provenance["policy_binding"] == "candidate"
+        assert provenance["import"]["environment_ref"] == policy.document["environment_ref"]
+        assert load_environment(folder / "candidate.json").ref().model_dump(mode="json") == provenance["import"]["guard_environment_ref"]
+        assert load_environment(folder / "baseline.json").ref().model_dump(mode="json") == provenance["baseline_environment_ref"]
+        assert load_policy(folder / "policy.json", load_pack(folder / "pack")).source_document_sha256 == policy.sha256
+        check_run_inputs(run, {"mode": "update"}, policy)
+        run["request"]["policy_binding"] = "baseline"
+        with pytest.raises(Unbound, match="CANDIDATE_POLICY_BINDING_REQUIRED"):
+            check_run_inputs(run, {"mode": "update"}, policy)
+        run["request"]["policy_binding"] = "candidate"
+        run["source_refs"]["candidate"]["sha256"] = "0" * 64
+        with pytest.raises(Unbound, match="GUARD_RUN_INPUT_MISMATCH"):
+            check_run_inputs(run, {"mode": "update"}, policy)
+
+
+def test_candidate_verdict_cannot_inherit_baseline_pass():
+    ok = dict(security="PASS", result_ref={"kind": "RES"})
+    row = dict(check_id="REQ-01", selected=True, sides={"baseline": ok})
+    report = dict(mode="update", checks=[row], summary=dict(by_area={}, by_purpose={}))
+    with pytest.raises(Unbound, match="REQUIRED_CHECK_NOT_PASSED"):
+        check_verdicts(report, ["REQ-01"])
+    row["sides"]["candidate"] = dict(ok, security="FAIL")
+    with pytest.raises(Unbound, match="UPDATE_VERIFICATION_FAIL"):
+        check_verdicts(report, ["REQ-01"])
+    row["sides"]["candidate"] = dict(ok, security_reason_tags=["insufficient"])
+    with pytest.raises(Unbound, match="REQUIRED_CHECK_NOT_PASSED"):
+        check_verdicts(report, ["REQ-01"])
+
+
+@pytest.mark.parametrize("check,executor", [("REQ-01", "direct_route"), ("REQ-03", "role_route")])
+def test_route_binding_artifact_requires_complete_native_batches(check, executor):
+    from byul_platform.sources.check_update_evidence import check_route_artifact
+    from guard.runtime.kubernetes_routes import PROFILE
+
+    evidence = dict(check_id=check, execution=dict(executor=dict(name=executor, version="1")))
+    artifact = dict(name="kubernetes_route_binding.json", collector=executor + "/1")
+    batch = dict(binding_verified_before_after=True, request_ids=["id"])
+    payload = dict(profile=PROFILE, cleanup_errors=[], collection_gap=False, requests=[batch],
+                   target_sha256="0"*64, probe_source_sha256="a"*64)
+    check_route_artifact(artifact, payload, evidence)
+    for change in [dict(profile="wrong"), dict(cleanup_errors=["gap"]), dict(collection_gap=True),
+                   dict(requests=[]), dict(requests=[dict(batch, binding_verified_before_after=False)])]:
+        with pytest.raises(Unbound):
+            check_route_artifact(artifact, payload | change, evidence)

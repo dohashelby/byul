@@ -404,7 +404,14 @@ class ReportView(BaseModel):
     verdict_version: Literal["binary-v2", "binary-v3"] | None
 
 
+class DeploymentCandidate(BaseModel):
+    id: str
+    revision: int
+    sha256: str
+
+
 class VerificationDetail(BaseModel):
+    deployment_candidate: DeploymentCandidate | None = None
     item: VerificationResultDoc
     report: ReportView = Field(description="계약(verification-result 0.2)에서 만든 보고서 화면 자료.")
     raw_checks: dict[str, JsonValue] | None = Field(

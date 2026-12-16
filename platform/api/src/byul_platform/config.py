@@ -36,6 +36,7 @@ class Settings:
     examples_override: Path | None = None
     node_config_file: Path | None = None
     node_restart_hook: Path | None = None
+    maintenance_dir: Path | None = None
     notify_dir: Path | None = None
     retention_file: Path | None = None
     runtime_auth_file: Path | None = None
@@ -111,6 +112,7 @@ class Settings:
             web_dist=_path("BYUL_WEB_DIST") or DEFAULT_WEB_DIST,
             node_config_file=_path("BYUL_NODE_CONFIG_FILE"),
             node_restart_hook=_path("BYUL_NODE_RESTART_HOOK"),
+            maintenance_dir=_path("BYUL_MAINTENANCE_DIR"),
             notify_dir=_path("BYUL_NOTIFY_DIR"),
             retention_file=_path("BYUL_RETENTION_FILE"),
             runtime_auth_file=_path("BYUL_RUNTIME_AUTH_FILE"),

@@ -19,6 +19,10 @@ TOOLS = Path("runtime/deploy/gateway/customer")
 # The Platform API validates the read-only LAB response even when the source is unconfigured.
 REPORT_SCHEMA = Path("contracts/schemas/runtime-lab-report.schema.json")
 DISALLOWED_COMPONENT = re.compile(r"(?:^|[._-])(?:lab(?:tools)?|inject[a-z]*|devtools|raw)(?:$|[._-])", re.I)
+INTERNAL_COMPONENT = re.compile(
+    r"(?:^|[._-])handoff(?:$|[._-])|^(?:agents[.]md|claude[.]md|node_modules|[.]git)$"
+    r"|^[.]env(?:[.]|$)|[.]map$", re.I,
+)
 NONCUSTOMER_TOOLS = {
     "runtime/tools/tetragon_exec_demo.py",
     "runtime/tools/tetragon_exec_trial.py",
@@ -113,8 +117,10 @@ def verify_wheel_sources(wheel, runtime):
 def _excluded(name):
     if name == REPORT_SCHEMA.as_posix():
         return False
+    if name.lower().startswith(("update/out/", "update/docs/")):
+        return True
     return name in NONCUSTOMER_TOOLS or any(
-        DISALLOWED_COMPONENT.search(part) for part in PurePosixPath(name).parts
+        DISALLOWED_COMPONENT.search(part) or INTERNAL_COMPONENT.search(part) for part in PurePosixPath(name).parts
     )
 
 

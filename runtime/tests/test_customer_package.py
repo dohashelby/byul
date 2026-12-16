@@ -51,15 +51,21 @@ def test_gateway_node_image_import_and_pinning_are_in_the_shipped_guide(tmp_path
     assert (tmp_path / "verify_platform_runtime.py").is_file()
 
 
-@pytest.mark.parametrize("name", ["runtime/labtools/tool.py", "runtime/audit/lab_adapter.py",
+@pytest.mark.parametrize("name", ["runtime/labtools/tool.py",
+                                  "platform/web/dist/assets/CURRENT_HANDOFF.md",
+                                  "platform/web/dist/assets/AGENTS.md", "CLAUDE.md",
+                                  "platform/web/dist/assets/app.js.map",
+                                  "platform/web/dist/assets/.env.local", "handoff/tasks/task.txt",
+                                  "update/out/5b/exposed/guard.toml", "update/docs/evidence/run.json",
+                                  "platform/web/dist/assets/node_modules/x.js", "runtime/audit/lab_adapter.py",
                                   "runtime/audit/injection.py", "runtime/devtools/mock_engine.py", "evidence/raw-2/example.json",
                                   "runtime/tools/tetragon_trial.py", "runtime/tools/trial_cli.py",
                                   "runtime/tools/tetragon_exec_demo.py", "runtime/tools/tetragon_exec_trial.py"])
-def test_customer_allowlist_rejects_lab_components(name):
+def test_customer_allowlist_rejects_nonproduct_files(name):
     spec = importlib.util.spec_from_file_location("customer_package_policy", SCRIPT)
     package = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(package)
-    package.require_customer_paths(["runtime/observation/labels.py"])
+    package.require_customer_paths(["runtime/observation/labels.py", "assets/map.js", "licenses/agents/LICENSE"])
     with pytest.raises(ValueError, match="noncustomer"):
         package.require_customer_paths([name])
 

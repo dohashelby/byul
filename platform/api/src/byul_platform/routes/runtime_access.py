@@ -174,17 +174,16 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def validate_runtime(state, raw: bytes, status: int):
+def validate_runtime(state, raw: bytes, status: int, *, previous: bytes | None = None):
     # The API can be installed separately. Use the same configured runtime checkout as export.
     root = state.settings.bundle_runtime_dir
     python = state.settings.bundle_runtime_python or sys.executable
     try:
         result = subprocess.run(
-            [str(python), "-B", "-P", "-c",
-             "from serving_runtime.gateway.auth import _parse_auth_bytes; import sys; "
-             "sys.exit(0 if _parse_auth_bytes('',sys.stdin.buffer.read()).state=='ok' else 2)"],
-            input=raw, cwd=root, env={"PYTHONPATH": str((root / "src").resolve())},
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+            [str(python), "-B", "-P", "-m", "serving_runtime.gateway.access_check",
+             *([str(len(previous))] if previous is not None else [])],
+            input=(previous or b"") + raw, cwd=root, env={"PYTHONPATH": str((root / "src").resolve())},
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
         )
     except subprocess.TimeoutExpired:
         raise HTTPException(503, "Runtime 인증 설정 검증 시간이 초과되었습니다.") from None
@@ -192,6 +191,8 @@ def validate_runtime(state, raw: bytes, status: int):
         raise HTTPException(status, "Runtime 인증 설정 형식이나 중복된 키를 확인하세요.")
     if result.returncode:
         raise HTTPException(503, "Runtime 인증 설정 검증기를 실행하지 못했습니다.")
+    if previous is not None:
+        return AccessPreview(revision=digest(previous), **json.loads(result.stdout))
 
 
 def effective(user, groups):
@@ -300,16 +301,6 @@ def reference(data, nonce):
     return "byul-access-" + digest(encode([nonce, data]))
 
 
-def impact(before, after, revision):
-    # Compare the expanded grants delivered to the Gateway. Only IDs cross the API.
-    old, new = split(before)[2], split(after)[2]
-    common = old.keys() & new.keys()
-    changed = sorted(key for key in common if old[key] != new[key])
-    return AccessPreview(revision=revision, added=sorted(new.keys() - old.keys()),
-                         removed=sorted(old.keys() - new.keys()), changed=changed,
-                         unchanged=len(common) - len(changed))
-
-
 def publish(path, directory, raw, data, original, audit, nonce, ref):
     # Write immutable inheritance state first. The auth file is the sole commit point.
     with (directory / ref).open("xb") as sidecar:
@@ -367,9 +358,9 @@ def access(state, update, audit, *, preview=False):
                 ref = reference(data, nonce)
                 candidate["auth_ref"] = ref
                 encoded = encode(candidate)
-                validate_runtime(state, encoded, 422)
                 if preview:
-                    return impact(document, candidate, update.revision)
+                    return validate_runtime(state, encoded, 422, previous=raw)
+                validate_runtime(state, encoded, 422)
                 publish(path, directory, encoded, data, raw, audit, nonce, ref)
                 document, raw = candidate, encoded
             groups = {g["group_id"]: AccessGroup(**g) for g in data["groups"]}

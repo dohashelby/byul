@@ -237,3 +237,20 @@ def test_preview_compares_inherited_grants_without_publishing(tmp_path, auth_fil
         assert client.post(preview, headers=headers, json=body).status_code == 422
         assert auth_file.read_bytes() == before and set(tmp_path.rglob("*")) == sidecars
         assert client.post(preview, json=body).status_code == 403
+
+
+def test_preview_uses_gateway_defaults_for_unmanaged_file(auth_file, tmp_path):
+    document = json.loads(auth_file.read_bytes())
+    document["principals"].extend(
+        dict(principal_id=name, token_sha256=hashlib.sha256(name.encode()).hexdigest(),
+             roles=["inference"], rate_limit=dict(burst=2, requests_per_minute=10, tokens_per_minute=30))
+        for name in ["alice", "bob"]
+    )
+    auth_file.write_text(json.dumps(document))
+    with make(tmp_path, runtime_auth_file=auth_file) as client:
+        headers, _ = session_headers(client, "admin")
+        body = update(snapshot(client))
+        body["users"][0]["max_output_tokens"] = 7
+        result = client.post(URL + "/preview", headers=headers, json=body).json()
+        assert result["changed"] == ["alice"]
+        assert result["unchanged"] == 1

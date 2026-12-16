@@ -63,9 +63,9 @@ class Admission:
 class PrincipalRateLimiter:
     """Use one continuous-refill token bucket per configured principal ID."""
 
-    def __init__(self, clock_ns: Callable[[], int] = monotonic_ns) -> None:
+    def __init__(self, clock_ns: Callable[[], int] = monotonic_ns, *, store=None) -> None:
         self._clock_ns = clock_ns
-        self._store = BudgetStore(os.environ.get("BYUL_SHARED_BUDGET_DIR"), clock_ns)
+        self._store = store if store is not None else BudgetStore(os.environ.get("BYUL_SHARED_BUDGET_DIR"), clock_ns)
         self._lock = Lock()
         self._budgets: dict[str, _Budget] = {}
         self._token_budgets: dict[str, _TokenBudget] = {}

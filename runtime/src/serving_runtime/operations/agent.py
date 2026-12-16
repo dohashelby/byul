@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
+import hmac
 import importlib.util
 import json
 import os
@@ -66,13 +67,16 @@ class PlatformClient:
         context = ssl.create_default_context(cafile=ca_file)
         self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
 
-    def request(self, path="", body=None, *, binary=False):
+    def derive_key(self, domain: bytes) -> bytes:
+        return hmac.digest(self._token.encode("ascii"), domain, "sha256")
+
+    def request(self, path="", body=None, *, binary=False, timeout=30):
         req = Request(
             self.base + path,
             data=None if body is None else json.dumps(body).encode(),
             headers={"Authorization": "Bearer " + self._token, "Content-Type": "application/json"},
         )
-        with self.opener.open(req, timeout=30) as response:
+        with self.opener.open(req, timeout=timeout) as response:
             raw = response.read(16 * 1024 * 1024 + 1)
         if len(raw) > 16 * 1024 * 1024:
             reject("VALIDATION_FAILED")

@@ -125,6 +125,7 @@ class RequestFlow(RequestValidation, RequestDelivery):
         tool_call_parser_configured: Callable[[], bool] | None = None,
         scheduling_policy_priority: Callable[[], bool] | None = None,
         bundle_valid_until: datetime | None = None,
+        remote_budget=None,
     ) -> None:
         self._pod_dispatch = pod_dispatch
         self._sglang_cache_route_verified = sglang_cache_route_verified or (lambda: False)
@@ -132,6 +133,8 @@ class RequestFlow(RequestValidation, RequestDelivery):
         self._tool_call_parser_configured = tool_call_parser_configured or (lambda: False)
         self._scheduling_policy_priority = scheduling_policy_priority or (lambda: False)
         self._auth_state = auth_state or not_configured
+        if remote_budget:
+            self._stream_auth_state = remote_budget.stream_state
         self._target_hold = target_hold or (lambda _policy_target: None)
         self._backend = backend
         self._policy_state = policy_state
@@ -143,7 +146,7 @@ class RequestFlow(RequestValidation, RequestDelivery):
         self._engine_client = engine_client
         self._relay = relay
         self._concurrency = concurrency
-        self._principal_rates = PrincipalRateLimiter()
+        self._principal_rates = PrincipalRateLimiter(store=remote_budget) if remote_budget else PrincipalRateLimiter()
         self.request_timings: RequestTimings | None = None
 
     def finish_without_relay(

@@ -8,7 +8,7 @@ written to records, status, or logs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -96,6 +96,7 @@ class Principal:
     max_output_tokens: int | None = None
     group_id: str | None = None
     shared_rate_limit: PrincipalRateLimit | None = None
+    remote_generation: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,9 @@ class AuthState:
             "error_message": self.error_message,
         }
 
+    def credential_digest(self, token: str) -> str:
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
     def authenticate(self, authorization: str | None) -> AuthResult:
         if self.state == "not_configured":
             return AuthResult("not_configured")
@@ -197,7 +201,7 @@ class AuthState:
         token = token.strip()
         if scheme.lower() != "bearer" or _TOKEN.fullmatch(token) is None:
             return AuthResult("invalid")
-        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        digest = self.credential_digest(token)
         matched: Principal | None = None
         # Compare against every principal so timing does not reveal position.
         for principal in self.principals:

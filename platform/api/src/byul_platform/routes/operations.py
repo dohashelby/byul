@@ -14,10 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..operations import ID, SHA, OperationStore, authenticate, deny, utcnow
 from ..state import AppState, get_state
+from . import gateway_budget
 from .bundle_export import ApprovedUpdateReport, BundleExportRequest, build_bundle_archive, recheck_operation
 from ..sources.check_update_evidence import Unbound
 
 router = APIRouter(prefix="/api/runtime/operations", tags=["runtime operations (internal)"])
+router.include_router(gateway_budget.router)
 Identifier = Annotated[str, Field(pattern=ID)]
 Digest = Annotated[str, Field(pattern=SHA)]
 

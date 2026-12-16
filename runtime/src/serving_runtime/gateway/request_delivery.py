@@ -139,7 +139,8 @@ class RequestDelivery:
 
         def still_allowed():
             nonlocal revoked
-            if not revoked and not principal_still_allowed(self._auth_state(), prepared.principal, route):
+            reader = getattr(self, "_stream_auth_state", self._auth_state)
+            if not revoked and not principal_still_allowed(reader(), prepared.principal, route):
                 revoked = True
             return not revoked
 

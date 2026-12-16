@@ -232,7 +232,9 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
         self._approval_verifier: ApprovalVerifier | None = approval_verifier
         if self._approval_verifier is None and config.policy_approvals_path is not None:
             self._approval_verifier = HashListApprovalVerifier(config.policy_approvals_path)
-        self._auth_reader = AuthConfigReader(
+        from .remote_budget import RemoteBudget
+
+        self._auth_reader = RemoteBudget.configured(config, self.request_deadline_s) or AuthConfigReader(
             config.effective_auth_config_path, **({"require_read_role": True} if config.require_client_auth else {}),
         )
         self._auth_reader.current()
@@ -364,6 +366,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
             self._target_hold,
             approval_result=self._approval_result,
             cache_salt_key=self._cache_salt_key,
+            **({"remote_budget": self._auth_reader} if getattr(self._auth_reader, "shared", False) is True else {}),
             **({"bundle_valid_until": bundle_expiry} if bundle_expiry is not None else {}),
             **({"pod_dispatch": self._select_pod_dispatch} if config.target_pod_route_port is not None else {}),
             **({"sglang_cache_route_verified": self._sglang_cache_route_verified}

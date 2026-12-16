@@ -100,11 +100,11 @@ class BudgetStore:
                 return "budget_unavailable", 1
         return None
 
-    def _apply(self, db, scopes, operation, amount):
+    def _apply(self, db, scopes, operation, amount, *, owner=None):
         now = self.clock()
         for scope, name, limit in scopes:
             key = scope + ":" + hashlib.sha256(name.encode()).hexdigest()
-            refusal = self._change(db, key, scope, limit, now, operation, amount)
+            refusal = self._change(db, key, scope, limit, now, operation, amount, owner or self.pid)
             if refusal:
                 return refusal
         return None
@@ -112,7 +112,7 @@ class BudgetStore:
     def _active(self, db, key):
         count = 0
         for pid, n in db.execute("SELECT pid,n FROM active WHERE id=?", (key,)).fetchall():
-            if pid != self.pid:
+            if isinstance(pid, int) and pid != self.pid:
                 try:
                     os.kill(pid, 0)  # Probe only. Shared stores require the same host and PID namespace.
                 except ProcessLookupError:
@@ -121,12 +121,12 @@ class BudgetStore:
             count += n
         return count
 
-    def _change(self, db, key, scope, limit, now, operation, amount):
+    def _change(self, db, key, scope, limit, now, operation, amount, owner):
         if operation in ("release", "cancel"):
-            changed = db.execute("UPDATE active SET n=n-1 WHERE id=? AND pid=? AND n>0", (key, self.pid))
+            changed = db.execute("UPDATE active SET n=n-1 WHERE id=? AND pid=? AND n>0", (key, owner))
             if not changed.rowcount:
                 raise RuntimeError("shared admission counter underflow")
-            db.execute("DELETE FROM active WHERE id=? AND pid=? AND n=0", (key, self.pid))
+            db.execute("DELETE FROM active WHERE id=? AND pid=? AND n=0", (key, owner))
             if operation == "release":
                 return None
         if limit:
@@ -160,7 +160,67 @@ class BudgetStore:
                        (key, now, str(rate), str(balance), rpm, tpm))
         if operation == "reserve":
             db.execute("INSERT INTO active VALUES(?,?,1) ON CONFLICT(id,pid) DO UPDATE SET n=n+1",
-                       (key, self.pid))
+                       (key, owner))
+        return None
+
+    def lease(self, principal, *, owner, ticket, version, operation, amount, lifetime):
+        """Platform only. One lease per authenticated Gateway request, timed by this host."""
+        key = "lease:" + ticket
+        refused = ("budget_unavailable", 1)
+        with self.lock:
+            db = self._db()
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                now = self.clock()
+                db.execute("CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, owner TEXT, "
+                           "principal TEXT, version TEXT, expires INTEGER, charge INTEGER, refund INTEGER, closed TEXT)")
+                db.execute("CREATE INDEX IF NOT EXISTS expiry ON leases(expires)")
+                db.execute("CREATE INDEX IF NOT EXISTS active_owner ON active(pid)")
+                db.execute("CREATE INDEX IF NOT EXISTS open_expiry ON leases(expires) WHERE closed IS NULL")
+                # Mark expired tickets once. Keep tombstones to reject late retries.
+                db.execute("DELETE FROM active WHERE pid IN (SELECT id FROM leases WHERE closed IS NULL "
+                           "AND expires <= ?)", (now,))
+                db.execute("UPDATE leases SET closed='expired' WHERE closed IS NULL AND expires <= ?", (now,))
+                db.execute("DELETE FROM leases WHERE expires <= ?", (now - 60 * MINUTE,))
+                row = db.execute("SELECT owner,principal,version,expires,charge,refund,closed FROM leases WHERE id=?",
+                                 (key,)).fetchone()
+                if row:
+                    if row[:3] != (owner, principal.principal_id, version) or row[3] <= now:
+                        return refused
+                    charge, refund, closed = row[4:]
+                    if closed:
+                        return None if closed == operation else refused
+                    if operation == "reserve":
+                        return None
+                    if operation == "tokens" and charge is not None:
+                        return None if charge == amount else refused
+                    if operation == "refund":
+                        if charge is None or amount > charge:
+                            return refused
+                        if refund is not None:
+                            return None if refund == amount else refused
+                    if operation == "cancel" and charge is not None:
+                        return refused
+                elif operation != "reserve":
+                    return refused
+                if operation == "release":
+                    db.execute("DELETE FROM active WHERE pid=?", (key,))
+                else:
+                    action = "tokens" if operation == "refund" else operation
+                    refusal = self._apply(db, self._scopes(principal), action,
+                                          -amount if operation == "refund" else amount, owner=key)
+                    if refusal:
+                        db.rollback()
+                        return refusal
+                if operation == "reserve":
+                    db.execute("INSERT INTO leases VALUES(?,?,?,?,?,NULL,NULL,NULL)",
+                               (key, owner, principal.principal_id, version, now + lifetime * 1_000_000_000))
+                elif operation == "tokens":
+                    db.execute("UPDATE leases SET charge=? WHERE id=?", (amount, key))
+                elif operation == "refund":
+                    db.execute("UPDATE leases SET refund=? WHERE id=?", (amount, key))
+                else:
+                    db.execute("UPDATE leases SET closed=? WHERE id=?", (operation, key))
         return None
 
 

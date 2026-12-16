@@ -65,4 +65,4 @@ uv run --frozen guard verify --store "$demo_dir/store"
 
 - [설치 패키지 검증](docs/INSTALLED_VERIFICATION.md) · [플랫폼 입력과 결과 연결](docs/BYUL_INTEGRATION.md)
 - [멀티모달 CPU 입력 경로](docs/dev-1/consumption-links-cpu.md) · [IPC 소유권](docs/dev-1/plt02-ipc-ownership.md) · [디코더 구성요소 시험](docs/b2-decoder/TYPED_CPU.md)
-- [제품 기능별 검증 결과](../docs/validation.md) · [이전 팩의 실증 이력과 개발 기록](https://github.com/dohashelby/byul/blob/9c1dd3fa63313497c02e8ec412d330d751b14ffa/update/README.md)
+- [제품 기능별 검증 결과](../docs/validation/README.md) · [이전 팩의 실증 이력과 개발 기록](https://github.com/dohashelby/byul/blob/9c1dd3fa63313497c02e8ec412d330d751b14ffa/update/README.md)

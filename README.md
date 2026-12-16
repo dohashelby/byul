@@ -1,5 +1,7 @@
 # BYUL
 
+[제품 문서](docs/README.md) · [설치 순서](docs/installation/README.md) · [공격별 대응과 37개 점검](docs/security/README.md) · [사건 조사와 원복](docs/operations/README.md)
+
 BYUL은 LLM 서빙 엔진의 업데이트 전후 보안 검증과 운영 중 요청 통제·행위 관측을 수행합니다. 운영자는 BYUL Update로 배포 전 검증 보고서를 검토하고, 배포 후에는 BYUL Runtime으로 요청이 어디에서 거부됐는지 또는 어떤 엔진 Pod가 처리했는지 BYUL Platform에서 조사할 수 있습니다.
 
 | 하려는 일 | 시작할 곳 |
@@ -7,7 +9,7 @@ BYUL은 LLM 서빙 엔진의 업데이트 전후 보안 검증과 운영 중 요
 | 엔진이나 모델을 바꾸기 전에 검사 항목과 결과 확인 | [Update](update/README.md) |
 | 요청 정책 설정, 엔진 접근 제한, 사고 조사 | [Runtime 도입·운영 안내](runtime/docs/고객_운영_안내.md) |
 | 환경과 정책 초안 등록, 검증 보고서와 운영 기록 조회 | [Platform](platform/README.md) |
-| 실험 결과와 아직 검증되지 않은 범위 확인 | [기능별 검증 결과](docs/validation.md) |
+| 실험 결과와 아직 검증되지 않은 범위 확인 | [기능별 검증 결과](docs/validation/README.md) |
 
 ## 운영 환경에 적용하기
 

@@ -201,7 +201,7 @@ def main():
     while True:
         try:
             result = check(args, url, token, deadline if args.wait_seconds else None)
-            passed = all(result.values())
+            passed = bool(result) and all(result.values())
             retryable = not passed
         except CheckDeadlineReached:
             break
@@ -211,6 +211,9 @@ def main():
             passed = False
             retryable = code == "GATEWAY_CONNECTION_FAILED" or status in {408, 429, 502, 503, 504}
         remaining = deadline - time.monotonic()
+        if args.wait_seconds and remaining <= 0 and passed:
+            result = GatewayCheckError("GATEWAY_CHECK_TIMEOUT").details
+            passed = False
         if passed or not retryable or remaining <= 0:
             break
         time.sleep(min(2, remaining))

@@ -53,7 +53,7 @@ def test_fresh_exact_heartbeat_required(change):
     assert rollout.ready(heartbeat, session, prepared, start, start + 3) is False
 
 
-@pytest.mark.parametrize("failure", [None, "readiness", "restart", "fifo"])
+@pytest.mark.parametrize("failure", [None, "readiness", "restart", "fifo", "late"])
 def test_explicit_handover_or_exact_legacy_restore(tmp_path, failure):
     units = tmp_path / "units"
     units.mkdir()
@@ -87,7 +87,7 @@ def test_explicit_handover_or_exact_legacy_restore(tmp_path, failure):
     with (
         patch.object(rollout, "command", side_effect=command),
         patch.object(rollout, "ready", return_value=failure not in {"readiness", "fifo"}),
-        patch.object(rollout.time, "monotonic", side_effect=[0, 2]),
+        patch.object(rollout.time, "monotonic", side_effect=[0, 2 if failure in {"readiness", "fifo", "late"} else 0.1]),
     ):
         if failure:
             with pytest.raises(RuntimeError):

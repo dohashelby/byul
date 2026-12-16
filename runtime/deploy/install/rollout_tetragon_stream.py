@@ -134,11 +134,13 @@ def _rollout(prepared_dir, *, unit_dir=None, observation=DEFAULT_OBSERVATION, ti
                 session = json.loads(read_file(observation / "stream-session.json"))
             except (OSError, ValueError):
                 heartbeat, session = {}, {}
-            if ready(heartbeat, session, prepared, started, time.time(), observation=observation):
-                break
-            if time.monotonic() >= deadline:
+            fresh = ready(heartbeat, session, prepared, started, time.time(), observation=observation)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise RuntimeError("FRESH_SCOPED_STREAM_NOT_READY")
-            time.sleep(0.2)
+            if fresh:
+                break
+            time.sleep(min(0.2, remaining))
         atomic(feed_path, after)
         command("daemon-reload")
         command("start", FEED)

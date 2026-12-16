@@ -69,8 +69,46 @@ def test_receipt_collector_reads_the_approved_engine_container(tmp_path):
     config.update(engine_container="engine-server")
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(config))
-    unit = installer.render(installer.settings(path))[installer.UNITS[3]]
-    assert "--container engine-server " in unit
+    units = installer.render(installer.settings(path))
+    assert "--container engine-server " in units[installer.UNITS[3]]
+    assert "--target-container engine-server " in units[installer.UNITS[0]]
+
+
+def test_custom_sensor_container_reaches_all_tetragon_readers(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config.update(tetragon_container="sensor-agent", sensor_namespace="monitoring")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    units = installer.render(installer.settings(path))
+    for index in (1, 2, 4):
+        assert "Environment=BYUL_TETRAGON_CONTAINER=sensor-agent\n" in units[installer.UNITS[index]]
+    for index in (0, 3):
+        assert "BYUL_TETRAGON_CONTAINER" not in units[installer.UNITS[index]]
+
+
+@pytest.mark.parametrize("field", ["engine_container", "tetragon_container"])
+@pytest.mark.parametrize("value", ["bad name", "--other", "", "a" * 64, None])
+def test_invalid_container_stops_unit_creation(tmp_path, field, value):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config[field] = value
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match=field):
+        installer.settings(path)
+
+
+def test_engine_selector_is_shared_by_all_collectors(tmp_path):
+    config = json.loads((CUSTOMER / "collector.example.json").read_text())
+    config["engine_selector"] = "org.io/role==engine,tenant=blue"
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    for unit in installer.render(installer.settings(path)).values():
+        assert "org.io/role=engine,tenant=blue" in unit.split()
+    for invalid in ("tenant=blue,tenant=red", "role=", "role=engine,,tenant=blue"):
+        config["engine_selector"] = invalid
+        path.write_text(json.dumps(config))
+        with pytest.raises(ValueError, match="engine_selector"):
+            installer.settings(path)
 
 
 def test_installer_verifies_approved_active_policies(monkeypatch):

@@ -55,6 +55,7 @@ export COLLECTOR_KUBECONFIG=/secure/byul-collector.kubeconfig
 export VIEWER_TOKEN_FILE=/secure/byul-viewer-token
 export SENSOR_NAMESPACE=kube-system
 export TETRAGON_SELECTOR='app.kubernetes.io/name=tetragon'
+export TETRAGON_CONTAINER=tetragon    # 센서 Pod에서 tetra를 실행하는 컨테이너
 export HUBBLE_SELECTOR='k8s-app=hubble-relay'
 export HUBBLE_SERVICE=hubble-relay
 export HUBBLE_PORT=80  # Relay Service의 spec.ports[].port
@@ -529,6 +530,7 @@ import json, os, sys
 from pathlib import Path
 cfg=json.loads(Path(sys.argv[1]).read_text())
 cfg.update(tetragon_selector=os.environ['TETRAGON_SELECTOR'],
+           tetragon_container=os.environ['TETRAGON_CONTAINER'],
            sensor_namespace=os.environ['SENSOR_NAMESPACE'], hubble_service=os.environ['HUBBLE_SERVICE'],
            hubble_port=int(os.environ['HUBBLE_PORT']), reader_gid=int(os.environ['READER_GID']),
            context=os.environ['BYUL_CONTEXT'], namespace=os.environ['BYUL_NAMESPACE'],

@@ -13,7 +13,7 @@ import time
 from tools.tetragon_capability import classify_capabilities
 from tools.tetragon_observation_io import atomic_json, run
 from tools.tetragon_public import public_snapshot
-from tools.tetragon_node_scope import node_readiness, engine_nodes
+from tools.tetragon_node_scope import node_readiness, engine_nodes, sensor_container
 from tools.k8s_observation_feed import check_reader_group
 from serving_runtime.common.kube_context import add_cli_context
 from serving_runtime.common.observation_cli import (
@@ -83,7 +83,7 @@ class StatusCollector:
         return self.run(["kubectl", "--context", self.context, "-n", os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), *args])
 
     def node_read(self, pod, *args):
-        result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
+        result = self.kube("exec", pod, "-c", sensor_container(), "--", *args)
         return result.stdout if result.returncode == 0 else None
 
     def collect(self):
@@ -134,7 +134,7 @@ class StatusCollector:
                             (
                                 s.get("restartCount")
                                 for s in p.get("status", {}).get("containerStatuses", [])
-                                if s.get("name") == "tetragon"
+                                if s.get("name") == sensor_container()
                             ),
                             None,
                         )
@@ -175,7 +175,7 @@ class StatusCollector:
                 name = pod["metadata"]["name"]
                 node = pod.get("spec", {}).get("nodeName")
                 agent = next(
-                    (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
+                    (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == sensor_container()), {}
                 )
                 reason = (
                     "node_not_ready" if not ready_nodes.get(node, False)

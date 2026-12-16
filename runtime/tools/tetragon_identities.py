@@ -24,7 +24,7 @@ from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_observation_io import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
 from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, read_bracket
-from tools.tetragon_node_scope import node_readiness
+from tools.tetragon_node_scope import node_readiness, sensor_container
 
 # The process list is restricted by Kubernetes container IDs before any exe
 # metadata is read. Only argv0 and PATH are used locally to verify an alias;
@@ -213,7 +213,7 @@ class IdentityCollector:
                 "exec",
                 agent,
                 "-c",
-                "tetragon",
+                sensor_container(),
                 "--",
                 "sh",
                 "-c",
@@ -326,26 +326,22 @@ class IdentityCollector:
             stage = "scoped_policies"
             policies = json.loads(self.kube("get", "tracingpoliciesnamespaced", "-o", "json"))["items"]
             label_keys = {k for p in policies for k in p.get("spec", {}).get("podSelector", {}).get("matchLabels", {})}
+            # Legacy combined selectors also include ancillary proof Pods.
+            # Equality selectors already scope all returned Pods to the engine.
+            combined = self.selector.startswith("app in (serving-engine,")
             engine_nodes = {
                 pod.get("spec", {}).get("nodeName") for pod in pods
                 if not pod.get("metadata", {}).get("deletionTimestamp")
-                and pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine"
+                and (not combined or pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine")
                 and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
                 and pod.get("spec", {}).get("nodeName")
             }
-            if "serving-engine" not in self.selector:
-                engine_nodes = {
-                    pod.get("spec", {}).get("nodeName") for pod in pods
-                    if not pod.get("metadata", {}).get("deletionTimestamp")
-                    and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
-                    and pod.get("spec", {}).get("nodeName")
-                }
             stage = "agent_coverage"
             for agent in agents:
                 if agent["metadata"].get("deletionTimestamp"):
                     continue
                 state = next(
-                    (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == "tetragon"), {}
+                    (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == sensor_container()), {}
                 )
                 node = agent["spec"]["nodeName"]
                 reason = (
@@ -420,7 +416,7 @@ class IdentityCollector:
                     "exec",
                     by_node[node],
                     "-c",
-                    "tetragon",
+                    sensor_container(),
                     "--",
                     "sh",
                     "-c",
@@ -475,6 +471,11 @@ class IdentityCollector:
                 result["records"].extend(node_records)
                 coverage["sampled_container_count"] = len(sampled_containers)
                 coverage["process_count"] = len(node_records)
+            # Keep the collected coverage diagnostics on failure. An engine
+            # waiting for its first container also requires an agent.
+            if engine_nodes - by_node.keys():
+                stage = "agent_coverage"
+                raise ValueError("engine node has no Tetragon agent")
             if gateway is not None and self._gateway_binding(by_node) == gateway:
                 clock_samples = self._retain_clock_samples(clock_samples, gateway, agent_uids)
             else:

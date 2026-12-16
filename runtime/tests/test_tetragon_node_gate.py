@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import time
 import unittest
+from unittest.mock import patch
 
 from tools.tetragon_identities import IdentityCollector
 from tools.tetragon_status import StatusCollector
@@ -62,6 +63,53 @@ class Cluster:
 
 
 class NodeGateTests(unittest.TestCase):
+    def test_custom_selector_requires_an_agent_even_before_container_start(self):
+        for missing in (False, True):
+            cluster = Cluster(first_agent_ready=False)
+
+            def runner(command):
+                result = cluster(command)
+                if "role=serving-engine-preview" in command:
+                    data = json.loads(result.stdout)
+                    data["items"][0]["metadata"]["labels"] = {"role": "serving-engine-preview"}
+                    return response(data)
+                if missing and "app.kubernetes.io/name=tetragon" in command:
+                    return response({"items": []})
+                return result
+
+            with TemporaryDirectory() as directory:
+                result = IdentityCollector("test", "tenant", "role=serving-engine-preview",
+                                           Path(directory) / "ids.json", runner=runner).collect()
+                self.assertEqual(result["state"], "error")
+
+    @patch.dict("os.environ", {"BYUL_TETRAGON_CONTAINER": "sensor-agent"})
+    def test_nondefault_sensor_must_be_ready_and_used_for_exec(self):
+        cluster = Cluster()
+
+        def runner(command):
+            result = cluster(command)
+            if "app.kubernetes.io/name=tetragon" not in command:
+                return result
+            data = json.loads(result.stdout)
+            for pod in data["items"]:
+                pod["status"]["containerStatuses"][0]["name"] = "sensor-agent"
+            return response(data)
+
+        self.assertEqual(set(AgentEpochGuard("ctx", namespace="tenant", runner=runner).agents()), {"w1"})
+        self.assertRaises(ValueError, AgentEpochGuard("ctx", namespace="tenant", runner=cluster).agents)
+        with TemporaryDirectory() as directory:
+            result = IdentityCollector("ctx", "tenant", "app=serving-engine",
+                                       Path(directory) / "ids.json", runner=runner).collect()
+            self.assertEqual(result["state"], "ok", result["error"])
+            status = StatusCollector("ctx", Path(directory) / "state.json", directory, runner=runner,
+                                     engine_namespace="tenant")
+            status.collect()
+            status.spec_changed_at = time.monotonic() - 4
+            self.assertEqual(status.collect()["state"], "ok")
+            commands = [cmd for cmd in cluster.calls if "exec" in cmd]
+            self.assertTrue(commands)
+            self.assertTrue(all(cmd[cmd.index("-c") + 1] == "sensor-agent" for cmd in commands))
+
     def test_custom_selector_does_not_add_unrelated_default_workload_in_same_namespace(self):
         cluster = Cluster()
 

@@ -23,7 +23,8 @@ FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
 OPTIONAL_FIELDS = {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector",
-                    "required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
+                    "required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector",
+                    "tetragon_container"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -38,10 +39,12 @@ def settings(path: Path) -> dict:
     interval = doc.get("identity_poll_seconds", 2)
     if type(interval) is not int or not 1 <= interval <= 10:
         raise ValueError("identity_poll_seconds must be an integer from 1 to 10")
-    if "engine_container" in doc:
-        container = doc["engine_container"]
+    for field in ("engine_container", "tetragon_container"):
+        if field not in doc:
+            continue
+        container = doc[field]
         if not isinstance(container, str) or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", container):
-            raise ValueError("engine_container must be a Kubernetes container name")
+            raise ValueError(f"{field} must be a Kubernetes container name")
     binding = doc.keys() & CLOCK_BINDING
     if "gateway_selector" in doc:
         selector = doc["gateway_selector"]
@@ -56,6 +59,17 @@ def settings(path: Path) -> dict:
             raise ValueError(f"{key} has unsafe characters")
     if type(doc["reader_gid"]) is not int or doc["reader_gid"] <= 0:
         raise ValueError("reader_gid must be a positive integer")
+    # Match the equality selectors accepted by both target and receipt readers.
+    labels = {}
+    for term in doc["engine_selector"].split(","):
+        match = re.fullmatch(
+            r"((?:[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)"
+            r"==?([A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)", term,
+        )
+        if not match or match[1] in labels:
+            raise ValueError("engine_selector requires unique KEY=VALUE labels")
+        labels[match[1]] = match[2]
+    doc["engine_selector"] = ",".join(f"{key}={value}" for key, value in labels.items())
     if not isinstance(doc["policies"], list) or not doc["policies"] or any(
         not isinstance(item, str) or not SAFE.fullmatch(item) for item in doc["policies"]
     ):
@@ -103,6 +117,7 @@ def render(cfg: dict) -> dict[str, str]:
     result = {
         UNITS[0]: unit(common + ["tools.k8s_observation_feed", "--kube-context", context,
                        "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
+                       "--target-container", cfg.get("engine_container", "engine"),
                        "--output-dir", output, "--reader-group", group, "--phase-timeline",
                        "--phase-engine", cfg.get("engine_kind", "vllm"),
                        "--hubble-only", "--include-forwarded",
@@ -146,8 +161,10 @@ def render(cfg: dict) -> dict[str, str]:
         working_directory=root, kubeconfig=cfg["kubeconfig"], snapshot=snapshot,
         command=" ".join(watch), reader_gid=group, snapshot_directory=snapshot_directory,
     )
-    if cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector"}:
+    if cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector", "tetragon_container"}:
         for name in (UNITS[0], UNITS[1], UNITS[2], UNITS[4]):
+            if name == UNITS[0] and not cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "tetragon_selector"}:
+                continue
             env = f"Environment=BYUL_SENSOR_NAMESPACE={cfg.get('sensor_namespace', 'kube-system')}\n"
             if name == UNITS[0]:
                 env += f"Environment=BYUL_HUBBLE_SERVICE={cfg.get('hubble_service', 'hubble-relay')}\n"
@@ -155,6 +172,7 @@ def render(cfg: dict) -> dict[str, str]:
                 env += "Environment=KUBECTL_PORT_FORWARD_WEBSOCKETS=false\n"
             else:
                 env += "Environment=KUBECTL_REMOTE_COMMAND_WEBSOCKETS=false\n"
+                env += f"Environment=BYUL_TETRAGON_CONTAINER={cfg.get('tetragon_container', 'tetragon')}\n"
                 if "tetragon_selector" in cfg:
                     env += f"Environment=BYUL_TETRAGON_SELECTOR={cfg['tetragon_selector']}\n"
             result[name] = result[name].replace("ExecStart=", env + "ExecStart=", 1)

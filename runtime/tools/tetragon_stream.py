@@ -30,7 +30,7 @@ from tools.k8s_observation_feed import (
     GAP_SCHEMA,
 )
 from tools.tetragon_observation_io import run, atomic_json
-from tools.tetragon_node_scope import node_readiness, engine_nodes
+from tools.tetragon_node_scope import node_readiness, engine_nodes, sensor_container
 from serving_runtime.common.kube_context import add_cli_context
 from serving_runtime.common.observation_cli import (
     add_reader_group,
@@ -44,14 +44,15 @@ DEFAULT_ENGINE_LABEL = "app=serving-engine"
 
 def engine_process_filter(label: str) -> str:
     pairs = parse_label_selector(label)
-    if len(pairs) != 1:
-        raise ValueError("the engine process filter requires one KEY=VALUE label")
-    key, value = pairs[0]
-    return " || ".join(
-        f"(has({kind}.process.pod) && '{key}' in {kind}.process.pod.pod_labels "
-        f"&& {kind}.process.pod.pod_labels['{key}'] == '{value}')"
-        for kind in ("process_exec", "process_exit")
-    )
+    predicates = []
+    for kind in ("process_exec", "process_exit"):
+        labels = f"{kind}.process.pod.pod_labels"
+        conditions = [f"has({kind}.process.pod)"]
+        conditions.extend(
+            f"'{key}' in {labels} && {labels}['{key}'] == '{value}'" for key, value in pairs
+        )
+        predicates.append("(" + " && ".join(conditions) + ")")
+    return " || ".join(predicates)
 
 
 class StreamScopeError(ValueError):
@@ -130,7 +131,7 @@ class AgentEpochGuard:
             if pod["metadata"].get("deletionTimestamp"):
                 continue
             agent = next(
-                (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
+                (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == sensor_container()), {}
             )
             node = pod["spec"]["nodeName"]
             reason = (
@@ -216,7 +217,7 @@ class TetragonStream:
             "exec",
             agents[node]["name"],
             "-c",
-            "tetragon",
+            sensor_container(),
             "--",
             "sh",
             "-c",
@@ -321,7 +322,7 @@ class TetragonStream:
                     "exec",
                     agent["name"],
                     "-c",
-                    "tetragon",
+                    sensor_container(),
                     "--",
                 ]
                 result = self.run([*prefix, "ps", "-o", "pid,ppid,args"])
@@ -363,7 +364,7 @@ def main():
     parser.add_argument("--engine-process-events", action="store_true",
                         help="also collect exec and exit from the selected engine Pods")
     parser.add_argument("--engine-process-namespace", help="namespace for engine exec and exit, defaults to --namespace")
-    parser.add_argument("--engine-process-label", default=DEFAULT_ENGINE_LABEL, help="engine KEY=VALUE Pod label")
+    parser.add_argument("--engine-process-label", default=DEFAULT_ENGINE_LABEL, help="engine KEY=VALUE[,KEY=VALUE] labels")
     args = parser.parse_args()
     feed.check_reader_group(args.reader_group)
     feed._reader_gid = args.reader_group

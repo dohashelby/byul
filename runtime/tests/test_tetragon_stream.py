@@ -13,6 +13,35 @@ from tools.k8s_observation_feed import _FeedGroup, _Child, _Supervisor
 
 
 class StreamTests(unittest.TestCase):
+    @patch.dict("os.environ", {"BYUL_TETRAGON_CONTAINER": "agent-custom"})
+    def test_stream_uses_the_same_container_for_subscription_and_cleanup(self):
+        calls = []
+        def runner(command):
+            calls.append(command)
+            return SimpleNamespace(stdout="", returncode=0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            stream = TetragonStream("ctx", "tenant", ["rule"], directory, runner=runner)
+            stream.guard.agents = lambda: {"w1": {"name": "sensor"}}
+            calls.append(stream.command("w1"))
+            calls.append(stream.command("w1", engine_process=True))
+            stream.cleanup_remote(stream.tag)
+            self.assertGreater(len(calls), 2)
+            for command in calls:
+                self.assertEqual(command[command.index("-c") + 1], "agent-custom")
+
+    def test_multiple_engine_labels_are_required_on_both_lifecycle_events(self):
+        expression = stream_module.engine_process_filter("org.io/role=inference,tenant=blue")
+        branches = expression.split(" || ")
+        self.assertEqual(len(branches), 2)
+        for branch, kind in zip(branches, ("process_exec", "process_exit")):
+            for key, value in (("tenant", "blue"), ("org.io/role", "inference")):
+                labels = f"{kind}.process.pod.pod_labels"
+                self.assertIn(f" && '{key}' in {labels} && {labels}['{key}'] == '{value}'", branch)
+        for selector in ("tenant=blue,tenant=red", "tenant=blue,bad", "tenant=blue,org=bad'"):
+            with self.assertRaises(ValueError):
+                stream_module.engine_process_filter(selector)
+
     def test_custom_engine_subscription_keeps_the_named_policy_subscription(self):
         with tempfile.TemporaryDirectory() as directory:
             stream = TetragonStream("context", "serving-lab", ["rule"], directory,

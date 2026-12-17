@@ -31,7 +31,7 @@ from ..viewer_projection import (
 )
 from ..coverage_models import RuntimeCheckCoverage
 from ..sources.checklist_links import coverage
-from ..sources import check_update_evidence as update_checks
+from ..sources import check_update_evidence as update_checks, checklist_snapshot
 
 from .route_audit import router as route_audit_router
 
@@ -60,12 +60,13 @@ def _event_batch(state: AppState, exporter: bool, scope=None):
 def checks(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
     exporter = request is not None and _can_read_runtime_evidence(request, state)
     # An observation fallback does not change access to route and UPDATE evidence.
-    batch, _ = _event_batch(state, exporter)
+    batch, can_read_events = _event_batch(state, exporter)
     read_support = getattr(state.runtime, "checklist_evidence", None)
     support = read_support(include_route_details=exporter) if read_support is not None else []
     valid, _invalid = partition(state.contracts, "runtime-event", batch.candidates)
-    result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support)
-    update_checks.attach(state, result["items"], exporter=exporter)
+    result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support,
+                      include_requests=can_read_events)
+    checklist_snapshot.attach(state, result["items"], exporter=exporter)
     return {**result, "truncated": batch.truncated, "source_windows": batch.source_windows,
             "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}
 
@@ -312,6 +313,8 @@ def check_update_evidence(
         binding_state, reason_codes = "bound", []
         try:
             update_checks.resolve(state, selected, check, current, cache=cache)
+            update_checks.need(checklist_snapshot.collect(state, current)["state"] == "current",
+                               "CURRENT_SCOPE_UNAVAILABLE")
         except update_checks.Unbound as error:
             binding_state, reason_codes = "blocked", [str(error)]
         update_checks.need(update_checks.identity(update_checks.current(state)) == update_checks.identity(current), "CURRENT_BINDING_CHANGED_DURING_READ")

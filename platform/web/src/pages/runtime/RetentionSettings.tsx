@@ -1,3 +1,4 @@
+import { RuntimeCheckTag } from "./RuntimeCheckLinks";
 import type { components } from "../../api/schema";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -46,6 +47,7 @@ export function RetentionSettings({ admin, report }: { admin: string; report?: R
   return <article className="card card-pad stack">
     <div className={s.actions}>
       <h3>런타임 기록 보존</h3>
+      <RuntimeCheckTag id="OBS-12" />
       <strong role="status">{query.isFetching ? "조회 중" : query.isError ? "조회 실패" : saving ? "저장 중" :
         error ? "저장 실패" : data && (saved ? "저장 완료 · " : "") + statusLabel[data.status]}</strong>
       <button className="btn btn-small" disabled={saving || query.isFetching}

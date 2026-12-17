@@ -271,6 +271,7 @@ def recheck_operation(state, op):
              and approval["report_ref"] == op["approved_update_report"], "DEPLOYMENT_APPROVAL_MISMATCH")
         _, identity = check_deployment(state, policy, approval["report_ref"], required)
         need(approval["identity_sha256"] == canonical_sha256(identity), "DEPLOYMENT_APPROVAL_MISMATCH")
+        return canonical_sha256(record)
     except Unbound:
         raise
     except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, sqlite3.Error):

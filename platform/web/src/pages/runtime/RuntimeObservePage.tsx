@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { Technical } from "./ui/RuntimeChrome";
 import { EvidenceBadge } from "./ui/Panels";
 import runtimeUi from "./ui/runtime-ui.module.css";
@@ -301,6 +302,7 @@ export function RuntimeObservePage() {
         {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
         {useRecordedTime && (sub === "hubble" || sub === "tetragon") && <small>기간 기준 · 기록 시각</small>}
       </PageHead>
+      <RuntimeCheckLinks />
       {sub === "collectors" && item && (
         <div className={rt.collectorStats}>
           <strong>수집기 이상 {item.collectors.filter(collectorNeedsAttention).length}개</strong>

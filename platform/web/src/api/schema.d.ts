@@ -1334,6 +1334,23 @@ export interface components {
             /** Sha256 */
             sha256?: string | null;
         };
+        /** CheckOperation */
+        CheckOperation: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "enforced" | "monitoring" | "issue" | "disabled" | "unknown" | "expired" | "mismatch" | "restricted";
+            /** Setting */
+            setting: string;
+            /** Detail */
+            detail: string;
+            /** Observed At */
+            observed_at: string | null;
+            /** Source */
+            source: string | null;
+            privacy?: components["schemas"]["CheckPrivacy"] | null;
+        };
         /** CheckPackLink */
         CheckPackLink: {
             /** Id */
@@ -1346,6 +1363,37 @@ export interface components {
             executor: string | null;
             /** Sha256 */
             sha256: string;
+        };
+        /** CheckPrivacy */
+        CheckPrivacy: {
+            /**
+             * Scope
+             * @constant
+             */
+            scope: "gateway_request_journal";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unknown" | "observed" | "alert";
+            /** Allowed Fields */
+            allowed_fields: string[];
+            /** Sensitive Checks */
+            sensitive_checks: string[];
+            /** Checked Records */
+            checked_records: number;
+            /** Filtered Records */
+            filtered_records: number;
+            /** Sensitive Records */
+            sensitive_records: number;
+            /** Scan Errors */
+            scan_errors: number;
+            /** Started At */
+            started_at?: string | null;
+            /** Last Checked At */
+            last_checked_at: string | null;
+            /** Excluded Sources */
+            excluded_sources: string[];
         };
         /** Claim */
         Claim: Record<string, never>;
@@ -2635,6 +2683,8 @@ export interface components {
             finished_at?: string | null;
             before?: components["schemas"]["StateSummary"] | null;
             after?: components["schemas"]["StateSummary"] | null;
+            /** Release Binding Sha256 */
+            release_binding_sha256?: string | null;
             /** Steps */
             steps?: components["schemas"]["Step"][];
             /** Evidence Sha256 */
@@ -2906,6 +2956,7 @@ export interface components {
         };
         /** RuntimeCheckLink */
         RuntimeCheckLink: {
+            operation: components["schemas"]["CheckOperation"];
             /** Framework Id */
             framework_id: string;
             /** Question */
@@ -2936,6 +2987,8 @@ export interface components {
             related_events: number;
             /** Evidence Refs */
             evidence_refs: components["schemas"]["CheckEvidenceRef"][];
+            /** Latest Request Id */
+            latest_request_id?: string | null;
             /**
              * Observation State
              * @enum {string}
@@ -3513,6 +3566,8 @@ export interface components {
             state: "missing" | "retired" | "blocked" | "bound";
             /** Basis */
             basis?: ("historical" | "current") | null;
+            /** Finished At */
+            finished_at?: string | null;
             /** Recorded Verdict */
             recorded_verdict?: ("PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE") | null;
             /** Reason Codes */

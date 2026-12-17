@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./runtime/RuntimeCheckLinks";
 import type { VerificationResult } from "../api/types";
 import { RuntimeIndicator } from "./runtime/ui/RuntimeIndicator";
 import { Technical } from "./runtime/ui/RuntimeChrome";
@@ -333,6 +334,7 @@ export function RuntimeOperationsPage() {
   const detail = data?.items.find(op => op.id === selected);
   const rows = (data?.items ?? []).filter(op => !filter || op.state === filter).slice().sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return <div className={`${runtimeUi.surface} stack`}><h1>운영 요청</h1>
+    <RuntimeCheckLinks />
     <MonitorSettings data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} />
       <button className="btn" disabled={!token || pending} onClick={load}>운영 요청 조회</button></div>

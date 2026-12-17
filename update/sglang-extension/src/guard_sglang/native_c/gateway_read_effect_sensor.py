@@ -9,7 +9,7 @@ from pathlib import Path
 APP='serving_runtime.gateway.app'
 LEGACY_APP_SHA='a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555'
 APP_SHA='bf7db8728b540e25c86f55d9273de3e2264cf7500189d90361f443162d9a6abe'
-STATUS_SHA='e1b08d95873304c4ef33da4e46383f130c9eb76e830f8f7171bdbc6f1fd65b88'
+STATUS_SHA='4ed8ab79129e81b05bd997b075cb489afec0e504f88137db2743d5685c657768'
 
 
 def expected_app_sha(runtime_source):

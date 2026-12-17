@@ -34,6 +34,7 @@ from serving_runtime.config.config import (
 )
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.observation_feed import HEARTBEAT_SCHEMA
+from serving_runtime.target.registration import container_start
 from serving_runtime.target.target import (
     POD_SNAPSHOT_SCHEMA,
     KubernetesSelector,
@@ -50,6 +51,16 @@ from serving_runtime.enforcement.phase_signals import (
 
 
 PHASE_LOG_LIMIT_BYTES = 8 * 1024 * 1024
+
+# vLLM WorkerProc.worker_main and wait_for_ready (0.30–0.33 fixtures).
+# These are diagnostic signals only. Never retain the exception or prompt.
+_WORKER_LOG = re.compile(
+    r"(?:\([^()\n]{1,128}\) )?(?:ERROR (?:\d\d-\d\d \d\d:\d\d:\d\d )?"
+    r"(?:\[[^\]\n]{1,160}\] )?)?"
+    r"(?:(?P<worker>WorkerProc failed to start\.)|"
+    r"Exception: WorkerProc initialization failed due to an exception in a "
+    r"background process\. See stack trace for root cause\.)"
+)
 
 
 class _StopRequested(Exception):
@@ -716,11 +727,22 @@ def _reduce_pod(item: object, engine_container: str | None = None) -> dict[str, 
         source_state = container.get("state")
         if isinstance(source_state, dict):
             state = {name: {} for name in ("running", "waiting", "terminated") if name in source_state}
+            running = source_state.get("running")
+            if engine_container and container.get("name") == engine_container and isinstance(running, dict):
+                started = container_start(running.get("startedAt"))
+                if started:
+                    state["running"] = {"startedAt": started}
             if state:
                 reduced_container["state"] = state
         container_statuses.append(reduced_container)
     status["containerStatuses"] = container_statuses
-    return {"metadata": metadata, "spec": spec, "status": status}
+    from serving_runtime.target.pod_security import observe as observe_security
+
+    result = {"metadata": metadata, "spec": spec, "status": status}
+    security = observe_security(source_spec, engine_container)
+    if security is not None:
+        result["pod_security"] = security
+    return result
 
 
 class TargetPodSnapshotWriter:
@@ -838,6 +860,7 @@ class EnginePhaseTimelineWriter:
         self._incomplete = False
         self._order_unknown = False
         self._skipped: Counter[str] = Counter()
+        self._startup_failures: dict[str, str] = {}
 
     def _reset(self, uid: str | None, year: int) -> None:
         self._uid = uid
@@ -850,6 +873,7 @@ class EnginePhaseTimelineWriter:
         self._incomplete = False
         self._order_unknown = False
         self._skipped.clear()
+        self._startup_failures.clear()
 
     def _ingest(self, data: bytes, *, limited: bool, year: int) -> None:
         assert self._phase is not None
@@ -921,6 +945,10 @@ class EnginePhaseTimelineWriter:
                     continue
                 self._phase = _TimelineState(engine=self.engine, year=year, timezone_offset="Z")
                 self._incomplete = False
+            if self.engine == "vllm" and not _REQUEST_LINE.search(line):
+                failure = _WORKER_LOG.fullmatch(line[match.end():].strip())
+                if failure:
+                    self._startup_failures["worker" if failure["worker"] else "parent"] = at.isoformat()
             try:
                 self._phase.process_line(raw)
             except ValueError:
@@ -938,6 +966,8 @@ class EnginePhaseTimelineWriter:
         extraction = timeline["extraction"]
         extraction["skipped_lines"] = dict(self._skipped)
         extraction["history_incomplete"] = self._incomplete
+        if self._startup_failures:
+            extraction["startup_failures"] = dict(self._startup_failures)
         return ([] if self._incomplete else timeline["entries"]), extraction
 
     def _container_generation(self, pod: dict[str, object]) -> tuple[object, ...]:
@@ -1093,6 +1123,9 @@ class EnginePhaseTimelineWriter:
         }
         if extraction is not None:
             document["extraction"] = extraction
+            started = container_start(generation[3]) if generation is not None else None
+            if started:
+                document["collector"]["container_started_at"] = started
         _write_json_atomic(self.path, document)
         return document
 

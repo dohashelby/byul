@@ -140,6 +140,24 @@ def artifact_bytes(root, artifact):
     return raw
 
 
+def check_current_execution(result, evidence):
+    execution = evidence.get("execution", {})
+    need(evidence.get("data_origin") == "MEASURED" and execution.get("status") == "COMPLETED"
+         and execution.get("operator") is None and not execution.get("cleanup_errors"), "EXECUTION_NOT_AUTOMATED_COMPLETE")
+    need(bool(evidence.get("observations")) and not result.get("missing_observations")
+         and all(o.get("collected") is True for o in evidence["observations"].values()), "OBSERVATION_INCOMPLETE")
+    # Binary-v3 can record PASS even when the check was inconclusive.
+    # Keep the sealed verdict available through historical replay.
+    if result.get("verdicts", {}).get("security") == "PASS":
+        need(result.get("verification_level") == "MEASURED"
+             and not result.get("security_reason_tags") and not result.get("security_failure_tags")
+             and result.get("exception") is None, "SECURITY_PASS_UNPROVEN")
+        control = evidence.get("normal_control")
+        need(isinstance(control, dict) and control.get("attempted") is True
+             and control.get("succeeded") is True, "NORMAL_CONTROL_UNVERIFIED")
+    return execution
+
+
 def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=None, deployment_policy_ref=None):
     cache = {} if cache is None else cache
     vr = entry.candidate
@@ -229,11 +247,7 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
                     evidence={**evidence, "content_sha256": evidence_ref["sha256"]}, artifacts=artifacts, object_root=db.parent)
     if historical:
         return resolved
-    execution = evidence.get("execution", {})
-    need(evidence.get("data_origin") == "MEASURED" and execution.get("status") == "COMPLETED"
-         and execution.get("operator") is None and not execution.get("cleanup_errors"), "EXECUTION_NOT_AUTOMATED_COMPLETE")
-    need(bool(evidence.get("observations")) and not result.get("missing_observations")
-         and all(o.get("collected") is True for o in evidence["observations"].values()), "OBSERVATION_INCOMPLETE")
+    execution = check_current_execution(result, evidence)
     now = now or datetime.now(UTC)
     start, end = stamp(execution.get("started_at")), stamp(execution.get("finished_at"))
     need(start is not None and end is not None and start <= end <= now, "EXECUTION_TIME_INVALID")
@@ -359,6 +373,12 @@ def projection(check, *, reason=None, resolved=None, exporter=False):
                basis="historical" if reason and resolved else "current" if resolved else None, recorded_verdict=None, reason_codes=[reason] if reason else [], report_ref=None, result_ref=None,
                evidence_ref=None, links={"report": None, "evidence": None})
     if resolved:
+        evidence = resolved["evidence"]
+        execution = evidence.get("execution")
+        if evidence.get("data_origin") == "MEASURED" and isinstance(execution, dict) and execution.get("status") == "COMPLETED":
+            start, end = stamp(execution.get("started_at")), stamp(execution.get("finished_at"))
+            if start and end and start <= end <= datetime.now(UTC):
+                out["finished_at"] = end.isoformat()
         out["recorded_verdict"] = resolved["recorded_verdict"]
         if out["recorded_verdict"] != "PASS":
             out["reason_codes"].append("RECORDED_" + str(out["recorded_verdict"]))
@@ -392,10 +412,10 @@ def exact_report(entries, expected):
     return matches[0]
 
 
-def attach(state, rows, *, exporter=False):
+def attach(state, rows, *, snapshot, exporter=False):
+    """Resolve once per report. checklist_snapshot checks the final binding for all rows."""
     try:
         entries, _ = state.update.snapshot()
-        snapshot = current(state)
         selected = approved_report(entries, snapshot)
     except Unbound as error:
         for row in rows:
@@ -421,14 +441,3 @@ def attach(state, rows, *, exporter=False):
             row["update_execution"] = projection(row, resolved=resolved, exporter=exporter)
         except (Unbound, OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as error:
             row["update_execution"] = projection(row, reason=str(error) if isinstance(error, Unbound) else "UPDATE_EVIDENCE_INVALID", resolved=historical, exporter=exporter)
-
-    if any(row["update_execution"]["state"] == "bound" for row in rows):
-        try:
-            unchanged = identity(current(state)) == identity(snapshot)
-        except (OSError, ValueError, RuntimeError, LookupError):
-            unchanged = False
-        if not unchanged:
-            for row in rows:
-                item = row["update_execution"]
-                if item["state"] == "bound":
-                    item.update(state="blocked", basis="historical", reason_codes=["CURRENT_BINDING_CHANGED_DURING_READ"])

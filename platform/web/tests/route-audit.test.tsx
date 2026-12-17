@@ -64,3 +64,18 @@ it("조회 권한이 제한된 경로 감사를 기록 없음으로 표시하지
   expect(screen.queryByText(/기록이 없습니다/)).toBeNull();
   expect(screen.queryByLabelText("경로 감사 조회 건수")).toBeNull();
 });
+
+it("점검에서 선택한 감사 ID만 열고 전체 기록으로 복귀한다", async () => {
+  const entry = (id: string) => ({ event_id: id.repeat(32), request_id: "b".repeat(32),
+    recorded_at: "2026-11-06T01:00:00Z", method: "POST", path: "/" + id,
+    response_code: 404, reason: "NOT_FOUND", scope: {}, actor: { state: "unattributed" } });
+  mockApi({ "/api/runtime/route-audit": { state: "ok", item: {
+    status: { state: "ok", attempted_count: 2, recorded_count: 2, overflow_count: 0, write_failure_count: 0 },
+    window: { returned: 2, truncated: false }, items: [entry("a"), entry("c")],
+  } } });
+  renderAt("/audit?audit_event=" + "a".repeat(32), "/audit", <RouteAuditPanel />);
+  expect(await screen.findByText("POST /a")).toBeTruthy();
+  expect(screen.queryByText("POST /c")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "전체 기록" }));
+  expect(await screen.findByText("POST /c")).toBeTruthy();
+});

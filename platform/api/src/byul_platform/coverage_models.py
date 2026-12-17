@@ -20,6 +20,7 @@ class CheckEvidenceRef(BaseModel):
 class UpdateCheckExecution(BaseModel):
     state: Literal["missing", "retired", "blocked", "bound"] = "missing"
     basis: Literal["historical", "current"] | None = None
+    finished_at: str | None = None
     recorded_verdict: Literal["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"] | None = None
     reason_codes: list[str] = Field(default_factory=list)
     report_ref: dict | None = None
@@ -28,7 +29,31 @@ class UpdateCheckExecution(BaseModel):
     links: dict[str, str | None] = Field(default_factory=lambda: {"report": None, "evidence": None})
 
 
+class CheckPrivacy(BaseModel):
+    scope: Literal["gateway_request_journal"]
+    state: Literal["unknown", "observed", "alert"]
+    allowed_fields: list[str]
+    sensitive_checks: list[str]
+    checked_records: int
+    filtered_records: int
+    sensitive_records: int
+    scan_errors: int
+    started_at: str | None = None
+    last_checked_at: str | None
+    excluded_sources: list[str]
+
+
+class CheckOperation(BaseModel):
+    state: Literal["enforced", "monitoring", "issue", "disabled", "unknown", "expired", "mismatch", "restricted"]
+    setting: str
+    detail: str
+    observed_at: str | None
+    source: str | None
+    privacy: CheckPrivacy | None = None
+
+
 class RuntimeCheckLink(BaseModel):
+    operation: CheckOperation
     framework_id: str
     question: str
     devs: list[str]
@@ -42,6 +67,7 @@ class RuntimeCheckLink(BaseModel):
     declared_events: int = 0
     related_events: int = 0
     evidence_refs: list[CheckEvidenceRef]
+    latest_request_id: str | None = None
     observation_state: Literal["observed", "unobserved", "declared"]
 
 

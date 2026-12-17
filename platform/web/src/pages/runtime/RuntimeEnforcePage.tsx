@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
 // 통제 적용. 삭제된 runtime 대시보드 renderCilium()·renderLabReport()를 옮겼다.
@@ -28,6 +29,7 @@ export function RuntimeEnforcePage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title={sub === "lab" ? "검증 시험 (Lab)" : "네트워크 정책 (Cilium)"} />
+      <RuntimeCheckLinks />
       <Subtabs
         tabs={[
           { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", count: problems?.ciliumCount, badge: problems?.cilium, active: sub === "cilium" },

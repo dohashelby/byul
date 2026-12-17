@@ -12,6 +12,7 @@ function show(status = "applied") {
     ? { ...snapshot, max_age_days: 5, max_bytes: 500000, revision: "y", status: "pending" } : { ...snapshot, status }));
   vi.stubGlobal("fetch", fetch);
   renderAt("/", "/", <RetentionSettings admin="test" />);
+  expect(screen.getByRole("link", { name: /OBS-12/ }).getAttribute("href")).toBe("/runtime/observe/checks?check=OBS-12");
   return fetch;
 }
 afterEach(() => vi.unstubAllGlobals());

@@ -78,6 +78,7 @@ def _asset_history(root: Path, report: dict[str, Any]) -> list[dict[str, Any]]:
 
 class GatewayCollectors:
     def _init_collectors(self, config):
+        self._records.store.enable_request_monitoring()
         collectors = [
             Collector(
                 "engine_health",

@@ -3887,6 +3887,73 @@
         ],
         "title": "CheckEvidenceRef"
       },
+      "CheckOperation": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "enforced",
+              "monitoring",
+              "issue",
+              "disabled",
+              "unknown",
+              "expired",
+              "mismatch",
+              "restricted"
+            ],
+            "title": "State"
+          },
+          "setting": {
+            "type": "string",
+            "title": "Setting"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "privacy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckPrivacy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "setting",
+          "detail",
+          "observed_at",
+          "source"
+        ],
+        "title": "CheckOperation"
+      },
       "CheckPackLink": {
         "properties": {
           "id": {
@@ -3926,6 +3993,97 @@
           "sha256"
         ],
         "title": "CheckPackLink"
+      },
+      "CheckPrivacy": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "const": "gateway_request_journal",
+            "title": "Scope"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "observed",
+              "alert"
+            ],
+            "title": "State"
+          },
+          "allowed_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Fields"
+          },
+          "sensitive_checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sensitive Checks"
+          },
+          "checked_records": {
+            "type": "integer",
+            "title": "Checked Records"
+          },
+          "filtered_records": {
+            "type": "integer",
+            "title": "Filtered Records"
+          },
+          "sensitive_records": {
+            "type": "integer",
+            "title": "Sensitive Records"
+          },
+          "scan_errors": {
+            "type": "integer",
+            "title": "Scan Errors"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "excluded_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "state",
+          "allowed_fields",
+          "sensitive_checks",
+          "checked_records",
+          "filtered_records",
+          "sensitive_records",
+          "scan_errors",
+          "last_checked_at",
+          "excluded_sources"
+        ],
+        "title": "CheckPrivacy"
       },
       "Claim": {
         "properties": {},
@@ -8447,6 +8605,18 @@
               }
             ]
           },
+          "release_binding_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Binding Sha256"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/Step"
@@ -9245,6 +9415,9 @@
       },
       "RuntimeCheckLink": {
         "properties": {
+          "operation": {
+            "$ref": "#/components/schemas/CheckOperation"
+          },
           "framework_id": {
             "type": "string",
             "title": "Framework Id"
@@ -9309,6 +9482,17 @@
             "type": "array",
             "title": "Evidence Refs"
           },
+          "latest_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Request Id"
+          },
           "observation_state": {
             "type": "string",
             "enum": [
@@ -9321,6 +9505,7 @@
         },
         "type": "object",
         "required": [
+          "operation",
           "framework_id",
           "question",
           "devs",
@@ -11375,6 +11560,17 @@
               }
             ],
             "title": "Basis"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
           },
           "recorded_verdict": {
             "anyOf": [

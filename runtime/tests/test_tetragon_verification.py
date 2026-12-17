@@ -358,6 +358,7 @@ class SnapshotTests(unittest.TestCase):
                         engine_port=0,
                         policy_path=str(policy),
                         data_dir=directory,
+                        tetragon_state_path=str(path),
                         kube_context="kind-runtime-lab",
                     ),
                     load_policy(policy),
@@ -365,6 +366,15 @@ class SnapshotTests(unittest.TestCase):
                 ).start()
                 try:
                     url = f"http://{gateway.address[0]}:{gateway.address[1]}/api/tetragon-status"
+                    with urlopen(url, timeout=5) as response:
+                        self.assertTrue(json.load(response)["fresh"])
+                    path.unlink()
+                    with urlopen(url, timeout=5) as response:
+                        missing = json.load(response)
+                    self.assertEqual(missing["state"], "error")
+                    self.assertFalse(missing["fresh"])
+                    self.assertEqual(missing["error"], "tetragon_state_missing")
+                    path.write_text(json.dumps(snapshot(datetime.now(timezone.utc))))
                     with urlopen(url, timeout=5) as response:
                         self.assertTrue(json.load(response)["fresh"])
                     with self.assertRaises(HTTPError) as failed:

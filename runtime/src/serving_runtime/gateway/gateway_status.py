@@ -158,6 +158,7 @@ class GatewayStatus:
             self.config.tetragon_state_path or Path(self.config.data_dir) / "tetragon-state.json",
             context=self._tetragon_context,
             require_context=True,
+            configured=bool(self.config.tetragon_state_path),
         )
 
     def gpu_status(self) -> dict[str, Any]:
@@ -304,6 +305,7 @@ class GatewayStatus:
             )
             if dependency is not None:
                 audit["last_value"] = {**audit["last_value"],
+                                       "dependency_state": dependency["state"],
                                        "unapproved_import_count": dependency["unapproved_import_count"],
                                        "import_coverage_complete": dependency["import_coverage_complete"]}
         return {"collectors": snapshots, "generated_at": _utc_now()}
@@ -394,6 +396,8 @@ class GatewayStatus:
             "policy": {
                 "path": self.policy_state.path,
                 "valid": self.policy_state.ok,
+                "allowed_model_count": len(policy.allowed_models) if policy else None,
+                "max_body_bytes": policy.max_body_bytes if policy else None,
                 "schema_version": policy.schema_version if policy else None,
                 "policy_id": policy.policy_id if policy else None,
                 "policy_version": policy.policy_version if policy else None,
@@ -426,6 +430,8 @@ class GatewayStatus:
             "route_audit": self._route_rejections.status(),
             "policy_history_store": policy_runtime["history_storage"],
             "record_store": record_store,
+            "request_signals": self._records.store.request_signals.status(),
+            "collection_privacy": self._records.store.collection_privacy.status(),
             "concurrency": self._concurrency.status(),
             "connections": {
                 **(

@@ -376,3 +376,28 @@ def test_route_support_details_follow_actual_platform_login_roles(tmp_path):
             assert '/api/route-rejections' not in calls
             assert MARKER not in response.text and doc['items'][0]['event_id'] not in response.text
         finally:backend.close()
+
+
+def test_request_download_needs_matching_final_gateway_record():
+    from copy import deepcopy
+    from byul_platform.sources.checklist_links import coverage
+
+    at = "2026-12-17T00:00:00Z"
+    record = dict(request_id=RID, phase="final", recorded_at=at)
+    event = dict(source="gateway", event_id="req:" + RID, scope=dict(request_id=RID),
+                 recorded_at=at, native=dict(record=record))
+
+    def request(events, authorized=True):
+        docs = coverage(events, include_requests=authorized)
+        return next(row for row in docs["items"] if row["update"]["id"] == "OBS-01").get("latest_request_id")
+
+    assert request([event]) == RID
+    assert request([event], False) is None
+    assert request([event, event]) is None
+    assert request([dict(event, scope={"request_id": "f"*32})]) is None
+    assert request([dict(event, event_id="req:"+"f"*32)]) is None
+    assert request([dict(event, recorded_at=None)]) is None
+    assert request([dict(event, source="other", related_checks=["OBS-01"])]) is None
+    incomplete = deepcopy(event)
+    incomplete["native"]["record"]["phase"] = "started"
+    assert request([incomplete]) is None

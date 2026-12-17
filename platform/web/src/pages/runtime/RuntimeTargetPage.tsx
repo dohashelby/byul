@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { RuntimeWarning } from "./ui/RuntimeIndicator";
 import { Technical, RuntimeOrigin } from "./ui/RuntimeChrome";
 import { CopyId } from "./ui/Panels";
@@ -71,6 +72,7 @@ export function RuntimeTargetPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="대상 엔진" />
+      <RuntimeCheckLinks />
       <Query q={q}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;

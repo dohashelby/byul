@@ -13,6 +13,9 @@ import threading
 from typing import Any, Callable, Collection
 from uuid import uuid4
 
+from .collection_privacy import CollectionPrivacy
+from .request_signals import RequestSignals
+
 
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -120,6 +123,10 @@ class JsonlStore:
         self.path = Path(path)
         self._rollback_appends = rollback_appends or coalesce_appends
         self._append_group = _AppendGroup() if coalesce_appends else None
+        # Only the request writer opts in. Retention rewrites and reads must
+        # never change the counters, even when they access the same file.
+        self.request_signals: RequestSignals | None = None
+        self.collection_privacy: CollectionPrivacy | None = None
         self._append_uncertain = False
         self._lock = _lock_for(self.path)
         if any(type(gid) is not int or gid < 0 for gid in allowed_reader_gids):
@@ -271,14 +278,29 @@ class JsonlStore:
             output.flush()
             os.fsync(output.fileno())
 
+    def enable_request_monitoring(self) -> None:
+        """Register the Gateway journal during collector setup, before serving."""
+        with self._lock:
+            if self.collection_privacy is None:
+                self.collection_privacy = CollectionPrivacy()
+                self.request_signals = RequestSignals()
+
     def append_batch(self, records: list[dict[str, Any]]) -> None:
         if not records:
             return
+        monitor = self.collection_privacy
+        if monitor is not None:
+            prepared = [monitor.prepare(record) for record in records]
+            records = [row for row, _, _ in prepared]
         data = [(json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8") for record in records]
         with self._lock:
             self._require_append_boundary()
             with self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
                 self._write_batch(output, data)
+            if monitor is not None:
+                monitor.committed(prepared)
+            if self.request_signals is not None:
+                self.request_signals.observe(records)
 
     def _write_batch(self, output, data: list[bytes]) -> None:
         fd = output.fileno()

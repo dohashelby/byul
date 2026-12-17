@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import { Technical } from "./ui/RuntimeChrome";
 import runtimeUi from "./ui/runtime-ui.module.css";
@@ -44,6 +45,7 @@ export function TetragonPolicyPage() {
   const showLabMenu = hasLabReportSource(useLabReport().data);
   return <div className={runtimeUi.surface}>
     <PageHead title="파일·프로세스 정책 (Tetragon)" />
+    <RuntimeCheckLinks />
     <Subtabs tabs={[
       { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", active: false },
       { to: "/runtime/enforce/tetragon", label: "파일·프로세스 정책 (Tetragon)", active: true },

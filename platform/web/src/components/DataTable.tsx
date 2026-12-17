@@ -183,7 +183,7 @@ export function DataTable<T>({
                     } : undefined}
                   >
                     {shown.map((c) => (
-                      <td key={c.id} className={c.numeric ? s.num : undefined}>{c.cell(row)}</td>
+                      <td key={c.id} data-column={c.id} data-label={c.header} className={c.numeric ? s.num : undefined}>{c.cell(row)}</td>
                     ))}
                   </tr>
                     {detail != null && <tr data-row-detail="">

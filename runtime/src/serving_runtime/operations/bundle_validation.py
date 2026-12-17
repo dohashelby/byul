@@ -37,6 +37,19 @@ def owned_sensor(metadata, daemon_name, daemon_uid):
     )
 
 
+def release_binding(status):
+    """Bind the agent's verified final read to this gateway and engine generation."""
+    try:
+        values = [status["policy_bundle"]["bundle_id"], status["policy_bundle"]["sha256"],
+                  status["policy"]["sha256"], status["policy"]["target_id"],
+                  status["observation_session_id"], status["target"]["instance"]["current"]["instance_id"]]
+    except (KeyError, TypeError):
+        return None
+    if not all(isinstance(value, str) and value.strip() for value in values):
+        return None
+    return hashlib.sha256(json.dumps(["guarded-release/v1", *values], separators=(",", ":")).encode()).hexdigest()
+
+
 class BundleValidation:
     def current(self):
         cfg = self.config
@@ -80,6 +93,7 @@ class BundleValidation:
         ):
             reject("STATE_CHANGED", reason_code="STATUS_MISMATCH")
         self.target_ref = bundle.target_ref
+        self._release_binding = release_binding(state)
         return {
             "bundle_id": bundle.bundle_id,
             "approval": "verified",

@@ -278,7 +278,8 @@ def external_enforcement(snapshot, expected):
     ``expected`` must come from the immutable intent of the current verified
     Gateway bundle. Every sampled agent must have every expected policy.
     """
-    if not snapshot or snapshot.get("state") == "not_configured":
+    if (not snapshot or snapshot.get("state") == "not_configured"
+            or (snapshot.get("state") == "error" and snapshot.get("error") == "tetragon_state_missing")):
         return "not_connected"
     if snapshot.get("state") == "error":
         return "error"

@@ -39,14 +39,33 @@ router = APIRouter(prefix="/api/runtime", tags=["runtime"])
 router.include_router(route_audit_router)
 
 
+def _event_batch(state: AppState, exporter: bool, scope=None):
+    """Use the same authorized observation fields for event links and checklist counts."""
+    evidence_events = getattr(state.runtime, "evidence_events", None)
+    scoped_events = getattr(state.runtime, "scoped_events", None) if scope else None
+    try:
+        if scoped_events:
+            batch = scoped_events(scope, evidence=exporter)
+        else:
+            batch = evidence_events() if exporter and evidence_events else state.runtime.events()
+    except (RuntimeUnauthorized, RuntimeNotFound):
+        if scoped_events or not exporter or evidence_events is None:
+            raise
+        exporter = False
+        batch = state.runtime.events()
+    return batch, exporter
+
+
 @router.get("/checks", response_model=RuntimeCheckCoverage)
 def checks(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
-    batch = state.runtime.events()
+    exporter = request is not None and _can_read_runtime_evidence(request, state)
+    # An observation fallback does not change access to route and UPDATE evidence.
+    batch, _ = _event_batch(state, exporter)
     read_support = getattr(state.runtime, "checklist_evidence", None)
-    support = read_support(include_route_details=request is not None and _can_read_runtime_evidence(request, state)) if read_support is not None else []
+    support = read_support(include_route_details=exporter) if read_support is not None else []
     valid, _invalid = partition(state.contracts, "runtime-event", batch.candidates)
     result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support)
-    update_checks.attach(state, result["items"], exporter=request is not None and _can_read_runtime_evidence(request, state))
+    update_checks.attach(state, result["items"], exporter=exporter)
     return {**result, "truncated": batch.truncated, "source_windows": batch.source_windows,
             "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}
 
@@ -76,19 +95,7 @@ def events(
         ("source", source), ("from", start and start.isoformat()), ("to", end and end.isoformat()),
         ("event_id", event_id), ("flow", verdict),
     ) if val is not None}
-    exporter = _can_read_runtime_evidence(request, state)
-    evidence_events = getattr(state.runtime, "evidence_events", None)
-    scoped_events = getattr(state.runtime, "scoped_events", None) if source else None
-    try:
-        if scoped_events:
-            batch = scoped_events(scope, evidence=exporter)
-        else:
-            batch = evidence_events() if exporter and evidence_events else state.runtime.events()
-    except (RuntimeUnauthorized, RuntimeNotFound):
-        if scoped_events or not exporter or evidence_events is None:
-            raise
-        exporter = False
-        batch = state.runtime.events()
+    batch, exporter = _event_batch(state, _can_read_runtime_evidence(request, state), scope)
     valid, invalid = partition(state.contracts, "runtime-event", batch.candidates)
     if source:
         valid = [row for row in valid if row["source"] == source]

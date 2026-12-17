@@ -210,3 +210,32 @@ def test_explicit_route_role_rule_is_req03_but_authentication_is_req04():
     assert checks_for_record({'decision': {'rule_id': 'route_roles'}}, 'gateway')==['REQ-03']
     assert checks_for_record({'rule_id': 'route_roles'}, 'hubble')==[]
     assert checks_for_record({'decision': {'rule_id': 'authentication'}}, 'gateway')==['REQ-04']
+
+
+def test_checks_and_events_use_same_authorized_network_scope(example_client):
+    from fastapi import Request
+    from serving_runtime.observation.incident_summary import event_summary
+    from byul_platform.routes.runtime import checks, events
+
+    client, calls = install_live(example_client, record=event_summary(flow()))
+    state = example_client.app.state.byul
+    def evidence(request):
+        calls.append(request.url.path)
+        rows = [flow()] if request.url.params.get("source") == "hubble" else []
+        return httpx.Response(200, json=dict(observations=rows, counts=dict(total=len(rows))))
+    export_client = RuntimeClient("http://runtime.test", None, transport=httpx.MockTransport(evidence))
+    state.runtime = LiveRuntimeSource(client, "http://runtime.test", evidence_client=export_client,
+                                      protect_evidence_export=True)
+    try:
+        for role, count in (("viewer", 0), ("evidence_exporter", 1), ("viewer", 0)):
+            calls.clear()
+            request = Request({"type": "http", "query_string": b""})
+            request.state.account = {"role": role}
+            event, = events(request, state)["items"]
+            assert ("REQ-01" in event["related_checks"]) == bool(count)
+            row = next(item for item in checks(state, request)["items"] if item["update"]["id"] == "REQ-01")
+            assert row["observed_events"] == count
+            assert ("/api/observations/evidence" in calls) == bool(count)
+    finally:
+        export_client.close()
+        client.close()

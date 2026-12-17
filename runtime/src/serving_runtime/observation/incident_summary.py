@@ -36,6 +36,8 @@ def event_summary(event):
         reason_code["reason_code"] = "POLICY_DENIED" if reason.upper() == "POLICY_DENIED" else "OTHER"
     return {
         **reason_code,
+        **({"health_state": event["health_state"]} if event.get("source") == "engine_health"
+           and event.get("health_state") in ("healthy", "unavailable") else {}),
         **_recorded_target(event),
         **_select(event, ("event_key", "observed_at", "kind", "event_type", "source",
                           "rule_id", "verdict", "exec_verdict", "code_load_verdict", "action_mode",

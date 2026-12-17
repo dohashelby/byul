@@ -99,3 +99,21 @@ def test_dependency_changes_and_import_counts_are_visible_to_platform():
     }})
     assert observed["unapproved_import_count"] == 2
     assert observed["import_coverage_complete"] is False
+
+
+def test_health_summary_retains_only_supported_state_and_same_check(contracts):
+    from serving_runtime.observation.incident_summary import event_summary
+    from byul_platform.sources.checklist_links import coverage
+
+    for state, outcome in (("healthy", "observed"), ("unavailable", "error")):
+        summary = event_summary(record(state))
+        assert not {"target", "policy", "observation_session_id", "target_instance_id"} & summary.keys()
+        event = observation_event(summary)
+        assert not contracts.errors("runtime-event", event)
+        assert event["outcome"] == outcome
+        assert event["related_checks"] == ["LIF-08"]
+        row = next(item for item in coverage([event])["items"] if item["update"]["id"] == "LIF-08")
+        assert row["observed_events"] == row["related_events"] == 1
+    for invalid in ("secret", [], None):
+        assert "health_state" not in event_summary(record(invalid))
+    assert "health_state" not in event_summary(dict(record(), source="hubble"))

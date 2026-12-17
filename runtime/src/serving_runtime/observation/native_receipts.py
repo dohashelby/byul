@@ -16,7 +16,7 @@ import threading
 from serving_runtime.common.request_ids import validated_sglang_response_rid
 from serving_runtime.observation.collectors import CollectionFailure
 from serving_runtime.observation.request_attribution import direct_backend_pod
-from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import object_without_duplicates, reject_json_constant
 
 SCHEMA = "byul-runtime-native-receipt-feed/1"
 LIMIT = 4 * 1024 * 1024
@@ -206,8 +206,8 @@ def read_protected(path, reader_gid, *, owner_uid=0, limit=LIMIT, tail=False):
 def read_host_feed(path, reader_gid):
     return json.loads(
         read_protected(path, reader_gid).decode("utf-8", "strict"),
-        object_pairs_hook=_object_without_duplicates,
-        parse_constant=_reject_json_constant,
+        object_pairs_hook=object_without_duplicates,
+        parse_constant=reject_json_constant,
     )
 
 

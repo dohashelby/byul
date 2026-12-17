@@ -8,7 +8,7 @@ written to records, status, or logs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -20,7 +20,7 @@ import stat
 from threading import Lock
 from typing import Any
 
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import DuplicateKeyError, object_without_duplicates, reject_json_constant
 
 
 SCHEMA_VERSION = "runtime-auth/1.0"
@@ -46,8 +46,12 @@ _PRINCIPAL_FIELDS = {
     "roles",
     "token_sha256",
     "allowed_models",
+    "allowed_tools",
+    "max_output_tokens",
     "disabled",
     "rate_limit",
+    "group_id",
+    "shared_rate_limit",
     "service_class",
 }
 SERVICE_CLASSES = frozenset({"interactive", "standard", "batch"})
@@ -88,6 +92,11 @@ class Principal:
     disabled: bool = False
     rate_limit: PrincipalRateLimit | None = None
     service_class: str = "standard"
+    allowed_tools: tuple[str, ...] | None = None
+    max_output_tokens: int | None = None
+    group_id: str | None = None
+    shared_rate_limit: PrincipalRateLimit | None = None
+    remote_generation: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,8 @@ class AuthResult:
             "state": self.state,
             "method": METHOD if self.state != "not_configured" else None,
             "principal_id": principal.principal_id if principal else None,
+            **({"group_id": principal.group_id}
+               if self.state == "authenticated" and principal and principal.group_id else {}),
             "roles": list(principal.roles) if principal else [],
         }
 
@@ -178,6 +189,9 @@ class AuthState:
             "error_message": self.error_message,
         }
 
+    def credential_digest(self, token: str) -> str:
+        return hashlib.sha256(token.encode("ascii")).hexdigest()
+
     def authenticate(self, authorization: str | None) -> AuthResult:
         if self.state == "not_configured":
             return AuthResult("not_configured")
@@ -189,7 +203,7 @@ class AuthState:
         token = token.strip()
         if scheme.lower() != "bearer" or _TOKEN.fullmatch(token) is None:
             return AuthResult("invalid")
-        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        digest = self.credential_digest(token)
         matched: Principal | None = None
         # Compare against every principal so timing does not reveal position.
         for principal in self.principals:
@@ -261,6 +275,7 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
     if not isinstance(principals_value, list) or not principals_value:
         raise ValueError("principals must be a non-empty list")
     principals: list[Principal] = []
+    groups: dict[str, PrincipalRateLimit | None] = {}
     for index, item in enumerate(principals_value):
         where = f"principals[{index}]"
         if not isinstance(item, dict):
@@ -285,15 +300,33 @@ def _parse(document: object) -> tuple[str | None, tuple[Principal, ...], tuple[t
             ):
                 raise ValueError(f"{where}.allowed_models must be a non-empty list of strings")
             allowed_models = tuple(models)
+        tools = None
+        if "allowed_tools" in item:
+            raw = item["allowed_tools"]
+            tools = () if raw == [] else _string_list(raw, re.compile(r"[A-Za-z0-9_-]{1,64}"), f"{where}.allowed_tools")
+        output = item.get("max_output_tokens")
+        if "max_output_tokens" in item and (type(output) is not int or output <= 0):
+            raise ValueError(f"{where}.max_output_tokens must be a positive integer")
         disabled = item.get("disabled", False)
         if not isinstance(disabled, bool):
             raise ValueError(f"{where}.disabled must be a boolean")
         rate_limit = _parse_rate_limit(item["rate_limit"], where) if "rate_limit" in item else None
+        group = item.get("group_id")
+        if "group_id" in item and (not isinstance(group, str) or _ID.fullmatch(group) is None):
+            raise ValueError(f"{where}.group_id is invalid")
+        shared = None
+        if "shared_rate_limit" in item:
+            if not group:
+                raise ValueError(f"{where}.shared_rate_limit requires group_id")
+            shared = _parse_rate_limit(item["shared_rate_limit"], where + ".shared")
+        if group and groups.setdefault(group, shared) != shared:
+            raise ValueError("group members must agree on shared_rate_limit")
         service_class = item.get("service_class", "standard")
         if not isinstance(service_class, str) or service_class not in SERVICE_CLASSES:
             raise ValueError(f"{where}.service_class must be interactive, standard, or batch")
         principals.append(
-            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class)
+            Principal(principal_id, roles, digest, allowed_models, disabled, rate_limit, service_class, tools, output,
+                      group_id=group, shared_rate_limit=shared)
         )
     ids = [principal.principal_id for principal in principals]
     if len(ids) != len(set(ids)):
@@ -385,8 +418,8 @@ def _parse_auth_bytes(path_text: str, raw: bytes) -> AuthState:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except DuplicateKeyError as error:
         return _error(path_text, loaded_at, "DUPLICATE_KEY", str(error), digest)

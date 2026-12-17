@@ -6,6 +6,13 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:
+    from .lab_profile import ALLOW_SELF_APPROVAL
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}.lab_profile":
+        raise
+    ALLOW_SELF_APPROVAL = False
+
 # platform/api/src/byul_platform/config.py → byul/
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CONTRACTS_DIR = REPO_ROOT / "contracts"
@@ -27,6 +34,13 @@ class Settings:
     contracts_dir: Path = DEFAULT_CONTRACTS_DIR
     web_dist: Path = DEFAULT_WEB_DIST
     examples_override: Path | None = None
+    node_config_file: Path | None = None
+    node_restart_hook: Path | None = None
+    maintenance_dir: Path | None = None
+    notify_dir: Path | None = None
+    retention_file: Path | None = None
+    runtime_auth_file: Path | None = None
+    runtime_query_timeout_s: float = 5.0
     runtime_base_url: str | None = None
     runtime_target_ref: str | None = None
     runtime_viewer_token: str | None = field(default=None, repr=False)
@@ -37,6 +51,7 @@ class Settings:
     update_python: Path | None = None
     update_config_file: Path | None = None
     update_required_checks: tuple[str, ...] = ()
+    deployment_required_checks: tuple[str, ...] = ()
     mvp_policy_file: Path | None = None
     platform_data_dir: Path | None = None
     evidence_index_paths: tuple[Path, ...] = ()
@@ -81,6 +96,12 @@ class Settings:
         """예시 모드가 읽는 폴더. BYUL_EXAMPLES_DIR로 데모 자료(byul_platform.demo) 폴더를 줄 수 있다."""
         return self.examples_override or self.contracts_dir / "examples"
 
+    def __post_init__(self):
+        if type(self.runtime_query_timeout_s) not in (int, float) or not 0 < self.runtime_query_timeout_s <= 120:
+            raise ValueError("BYUL_RUNTIME_QUERY_TIMEOUT_S must be positive and at most 120 seconds")
+        if self.operation_lab_self_approval and not ALLOW_SELF_APPROVAL:
+            raise ValueError("LAB self-approval is unavailable in customer builds")
+
     @classmethod
     def from_env(cls) -> Settings:
         from .operations import load_tokens
@@ -92,6 +113,13 @@ class Settings:
             contracts_dir=_path("BYUL_CONTRACTS_DIR") or DEFAULT_CONTRACTS_DIR,
             examples_override=_path("BYUL_EXAMPLES_DIR"),
             web_dist=_path("BYUL_WEB_DIST") or DEFAULT_WEB_DIST,
+            node_config_file=_path("BYUL_NODE_CONFIG_FILE"),
+            node_restart_hook=_path("BYUL_NODE_RESTART_HOOK"),
+            maintenance_dir=_path("BYUL_MAINTENANCE_DIR"),
+            notify_dir=_path("BYUL_NOTIFY_DIR"),
+            retention_file=_path("BYUL_RETENTION_FILE"),
+            runtime_auth_file=_path("BYUL_RUNTIME_AUTH_FILE"),
+            runtime_query_timeout_s=float(os.environ.get("BYUL_RUNTIME_QUERY_TIMEOUT_S", "5")),
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,
             runtime_target_ref=os.environ.get("BYUL_RUNTIME_TARGET_REF", "").strip() or None,
             runtime_viewer_token=os.environ.get("RUNTIME_VIEWER_TOKEN", "").strip() or None,
@@ -103,6 +131,8 @@ class Settings:
             update_config_file=_path("BYUL_UPDATE_CONFIG"),
             update_required_checks=tuple(dict.fromkeys(check.strip() for check in
                 os.environ.get("BYUL_UPDATE_REQUIRED_CHECKS", "").split(",") if check.strip())),
+            deployment_required_checks=tuple(dict.fromkeys(check.strip() for check in
+                os.environ.get("BYUL_DEPLOYMENT_REQUIRED_CHECKS", "").split(",") if check.strip())),
             mvp_policy_file=_path("BYUL_MVP_POLICY_FILE"),
             platform_data_dir=_path("PLATFORM_DATA_DIR"),
             evidence_index_paths=tuple(_paths("EVIDENCE_INDEX_PATHS")),

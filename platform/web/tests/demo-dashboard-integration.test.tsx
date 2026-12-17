@@ -90,12 +90,14 @@ it("identifies a sole audit match to a different request", async () => {
   expect(section.getByText("다른 요청 귀속")).toBeTruthy();
 });
 
-it("links the dashboard collector summary to the API-backed collector rows", async () => {
-  mount(`/runtime/overview?${range}`);
+it("links the dashboard collector summary to the API-backed collector rows", { timeout: 10000 }, async () => {
+  const { router } = mount(`/runtime/overview?${range}`);
   const status = within(await screen.findByRole("region", { name: "통제·관측 현황" }));
   await status.findByText("2/2 정상");
   fireEvent.click(status.getByRole("link", { name: "수집 상태 보기" }));
-  const collector = (await screen.findByText("Tetragon 행위 관측")).closest("tr")!;
+  // The lazy route and its status request can outlast the default one-second DOM wait.
+  const collector = (await screen.findByText("Tetragon 행위 관측", {}, { timeout: 5000 })).closest("tr")!;
+  expect(router.state.location.pathname).toBe("/runtime/observe/collectors");
   expect(within(collector).getByText("정상")).toBeTruthy();
   expect(screen.getByText("엔진 지표")).toBeTruthy();
 });

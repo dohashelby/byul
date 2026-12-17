@@ -22,11 +22,11 @@ class DeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             record = prepare(
-                ROOT / "deploy/gpu-lab/intent.aws-lab.json", "python@sha256:" + "a" * 64, output, context="byul-aws-lab"
+                ROOT / "lab/gpu-lab/intent.aws-lab.json", "python@sha256:" + "a" * 64, output, context="byul-aws-lab"
             )
             self.assertEqual(record["status_service"], "serving-runtime-tetragon-status.service")
-            self.assertFalse((ROOT / "deploy/gpu-lab/host/byul-tetragon-status.service").exists())
-            self.assertNotIn("--hubble-only", (ROOT / "deploy/gpu-lab/host/byul-observation-feed.service").read_text())
+            self.assertFalse((ROOT / "lab/gpu-lab/host/byul-tetragon-status.service").exists())
+            self.assertNotIn("--hubble-only", (ROOT / "lab/gpu-lab/host/byul-observation-feed.service").read_text())
             documents = [json.loads(path.read_text()) for path in output.glob("tetragon-*.json")]
             self.assertEqual(set(record["policies"]), {d["metadata"]["name"] for d in documents})
             service = (output / "byul-tetragon-stream.service").read_text()
@@ -51,7 +51,7 @@ class DeploymentTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 prepare(
-                    ROOT / "deploy/gpu-lab/intent.aws-lab.json",
+                    ROOT / "lab/gpu-lab/intent.aws-lab.json",
                     record["sentinel_image"],
                     output,
                     context="byul-aws-lab",
@@ -69,7 +69,7 @@ class DeploymentTests(unittest.TestCase):
     def test_additional_engine_selector_constraints_are_preserved(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            document = json.loads((ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text())
+            document = json.loads((ROOT / "lab/gpu-lab/intent.aws-lab.json").read_text())
             document["namespace"] = "serving-s"
             document["engine"]["labels"]["lab-profile"] = "dev"
             path = root / "intent.json"
@@ -79,7 +79,7 @@ class DeploymentTests(unittest.TestCase):
             engine = json.loads((output / "tetragon-tg-secret-01.json").read_text())
             self.assertEqual(engine["metadata"]["namespace"], "serving-s")
             self.assertEqual(engine["spec"]["podSelector"]["matchLabels"], document["engine"]["labels"])
-            export_values = (ROOT / "deploy/lab/tetragon-values.yaml").read_text(encoding="utf-8")
+            export_values = (ROOT / "lab/kind/tetragon-values.yaml").read_text(encoding="utf-8")
             rows = (json.loads(line.strip()) for line in export_values.splitlines() if line.strip().startswith("{"))
             lifecycle = {"PROCESS_EXEC", "PROCESS_EXIT"}
             lifecycle_filters = [row for row in rows if lifecycle.intersection(row.get("event_set", ()))]
@@ -96,7 +96,7 @@ class DeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(ValueError):
                 prepare(
-                    ROOT / "deploy/gpu-lab/intent.aws-lab.json",
+                    ROOT / "lab/gpu-lab/intent.aws-lab.json",
                     "python:latest",
                     Path(temporary),
                     context="byul-aws-lab",

@@ -64,7 +64,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 "data: "
                 + json.dumps(
                     {
-                        "choices": [{"delta": {"content": SECRET_RESPONSE}}],
+                        "choices": [{"delta": {"content": SECRET_RESPONSE}, "finish_reason": "stop"}],
                         "usage": {"completion_tokens": 5},
                     }
                 )

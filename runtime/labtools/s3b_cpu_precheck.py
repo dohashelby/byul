@@ -22,28 +22,32 @@ from __future__ import annotations
 import argparse
 import copy
 from datetime import datetime, timezone
-import http.client
 import json
 import os
 from pathlib import Path
 import platform
 import re
-import socket
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable
-from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_STATE = Path.home() / ".local/state/serving-runtime/s3b-cpu"
-PROMPT = "Say hello in one short sentence."
+if not __package__:
+    # Direct invocation needs the package root for sibling tools.
+    sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
+DEFAULT_STATE = Path.home() / ".local/state/serving-runtime/s3b-cpu"
 
+from serving_runtime.devtools.demo_names import DEMO_MODEL_NAME
 from serving_runtime.gateway.backend import is_valid_credential_value, normalize_credential_value
+
+from labtools.cpu_engine_probe import EngineProbe
+
+
+PROMPT = "Say hello in one short sentence."
 
 
 class PrecheckConfigurationError(ValueError):
@@ -86,7 +90,7 @@ def _wait(predicate: Callable[[], Any], timeout: float) -> Any:
     return predicate()
 
 
-class Precheck:
+class Precheck(EngineProbe):
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.state = Path(args.state_dir).expanduser()
@@ -119,106 +123,6 @@ class Precheck:
         }
         document.update(updates)
         return json.dumps(document).encode("utf-8")
-
-    def post(self, payload: bytes, port: int | None = None) -> tuple[int, str | None, bytes]:
-        target_port = self.gateway_port if port is None else port
-        url = f"http://{self.gateway_host}:{target_port}/v1/chat/completions"
-        request = Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urlopen(request, timeout=300) as response:
-                return response.status, response.headers.get("X-Request-ID"), response.read()
-        except HTTPError as error:
-            with error:
-                return error.code, error.headers.get("X-Request-ID"), error.read()
-
-    def get(self, path: str, port: int | None = None) -> dict[str, Any]:
-        target_port = self.gateway_port if port is None else port
-        with urlopen(f"http://{self.gateway_host}:{target_port}{path}", timeout=30) as response:
-            return json.loads(response.read())
-
-    def final(self, request_id: str, port: int | None = None) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        detail = self.get(f"/api/requests/{request_id}", port)
-        finals = [item for item in detail["gateway_records"] if item.get("phase") == "final"]
-        return detail, (finals[-1] if finals else None)
-
-    def collector(self, source: str, port: int | None = None) -> dict[str, Any]:
-        return next(item for item in self.get("/api/collectors", port)["collectors"] if item["source"] == source)
-
-    def vllm_metric(self, name: str) -> float:
-        request = Request(f"{self.vllm}/metrics", headers={"Authorization": f"Bearer {self.key}"})
-        with urlopen(request, timeout=30) as response:
-            text = response.read().decode("utf-8")
-        return sum(
-            float(line.rsplit(" ", 1)[1])
-            for line in text.splitlines()
-            if line.startswith(name + "{") or line.startswith(name + " ")
-        )
-
-    def vllm_health(self) -> bool:
-        try:
-            with urlopen(f"{self.vllm}/health", timeout=5) as response:
-                return response.status == 200
-        except OSError:
-            return False
-
-    def vllm_logs_since(self, since: str) -> str:
-        """Container logs without any line that could contain the API key."""
-
-        completed = subprocess.run(
-            ["docker", "logs", "--since", since, self.args.container],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        lines = (completed.stdout + completed.stderr).splitlines()
-        return "\n".join(line for line in lines if "api_key" not in line.lower() and self.key not in line)
-
-    @staticmethod
-    def _received_log_present(logs: str, request_id: str | None) -> bool:
-        return bool(request_id and f"Received request chatcmpl-{request_id}" in logs)
-
-    @staticmethod
-    def _aborted_log_present(logs: str, request_id: str | None) -> bool:
-        return bool(request_id and f"Request chatcmpl-{request_id} aborted." in logs)
-
-    def stream(
-        self, payload: bytes, *, stop_after_first: bool = False, hold: threading.Event | None = None
-    ) -> tuple[int, str | None, bytes, float | None, float | None]:
-        connection = http.client.HTTPConnection(self.gateway_host, self.gateway_port, timeout=300)
-        connection.request("POST", "/v1/chat/completions", body=payload, headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        request_id = response.getheader("X-Request-ID")
-        if response.status != 200:
-            data = response.read()
-            connection.close()
-            return response.status, request_id, data, None, None
-        started = time.monotonic()
-        first_at: float | None = None
-        data = b""
-        while True:
-            chunk = response.read1(1024)
-            if not chunk:
-                break
-            if first_at is None:
-                first_at = time.monotonic() - started
-                if hold is not None:
-                    hold.wait(300)
-                if stop_after_first:
-                    if connection.sock is not None:
-                        connection.sock.close()
-                    connection.close()
-                    return 200, request_id, chunk, first_at, None
-            data += chunk
-        connection.close()
-        return 200, request_id, data, first_at, time.monotonic() - started
-
-    def _port_available(self, port: int) -> bool:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.bind((self.gateway_host, port))
-        except OSError:
-            return False
-        return True
 
     def stop_gateway(self, process: subprocess.Popen[bytes]) -> dict[str, Any]:
         cleanup: dict[str, Any] = {"terminate_attempted": True, "killed": False}
@@ -689,7 +593,6 @@ class Precheck:
         self.record("S3-05", "수집만 중단 / 엔진 중단 / 복구가 독립 표시", passed, actual, [])
 
     def s3_06(self, earlier_vllm_id: str) -> None:
-        sys.path.insert(0, str(REPO_ROOT / "src"))
         from serving_runtime.observation.store import JsonlStore
 
         records, _ = JsonlStore(self.state / "data/gateway_records.jsonl").read_all()
@@ -837,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gateway", default="http://127.0.0.1:18080", help="vLLM-mode Gateway URL")
     parser.add_argument("--vllm-url", default="http://127.0.0.1:8000", help="vLLM server URL")
     parser.add_argument("--container", default="s3b-vllm-cpu", help="vLLM Docker container name")
-    parser.add_argument("--model-alias", default="test-model", help="policy model name mapped to vLLM")
+    parser.add_argument("--model-alias", default=DEMO_MODEL_NAME, help="policy model name mapped to vLLM")
     parser.add_argument(
         "--metrics-failure-port",
         type=int,

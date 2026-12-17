@@ -8,9 +8,7 @@ from importlib.metadata import version
 from . import agent as _agent
 from . import file_info as _file_info
 from . import bundle as _bundle
-from . import mvp as _mvp
 from . import management_listener as _management_listener
-from . import demo as _demo
 from . import assets as _assets
 from . import revalidation as _revalidation
 from . import auth as _auth
@@ -19,17 +17,17 @@ from . import enforce as _enforce
 from . import incident as _incident
 from . import install_preflight as _install_preflight
 
+from . import mvp as _mvp
+from .mvp import demo as _demo
+
 __all__ = ["main", "build_parser"]
 
 _COMMANDS = {
     "agent": _agent,
     "file-info": _file_info,
     "bundle": _bundle,
-    "mvp": _mvp,
     "serve": _mvp,
     "management-listener": _management_listener,
-    "mvp-demo": _demo,
-    "mvp-acceptance": _demo,
     "assets": _assets,
     "revalidation": _revalidation,
     "auth": _auth,
@@ -40,10 +38,15 @@ _COMMANDS = {
 }
 
 
+if _demo is not None:
+    _COMMANDS.update({"mvp": _mvp, "mvp-demo": _demo, "mvp-acceptance": _demo})
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="serving-runtime",
-        description="Serving Runtime 개발 도구: 로컬 파일 확인과 런타임 통제 MVP 실행·시험.",
+        description="Serving Runtime 개발 도구: 로컬 파일 확인과 런타임 통제 MVP 실행·시험."
+        if _demo is not None else "BYUL Runtime 정책 검증과 Gateway 운영",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('serving-runtime')}")
     commands = parser.add_subparsers(dest="command")
@@ -51,10 +54,12 @@ def build_parser():
     child_parsers["agent"] = _agent.add_parser(commands)
     child_parsers["file-info"] = _file_info.add_parser(commands)
     child_parsers["bundle"] = _bundle.add_parser(commands)
-    child_parsers["mvp"] = _mvp.add_parser(commands)
+    if _demo is not None:
+        child_parsers["mvp"] = _mvp.add_parser(commands)
     child_parsers["serve"] = _mvp.add_parser(commands, name="serve")
     child_parsers["management-listener"] = _management_listener.add_parser(commands)
-    _demo.add_parser(commands)
+    if _demo is not None:
+        _demo.add_parser(commands)
     child_parsers["assets"] = _assets.add_parser(commands)
     child_parsers["revalidation"] = _revalidation.add_parser(commands)
     child_parsers["auth"] = _auth.add_parser(commands)
@@ -70,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     config_file = None
-    if arguments and arguments[0] in {"mvp", "serve"}:
+    if arguments and _COMMANDS.get(arguments[0]) is _mvp:
         from ..config.node_config import apply_node_defaults
 
         try:

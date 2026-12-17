@@ -18,7 +18,35 @@ from .sglang_reuse_a_send_wait import canonical_json,sha256_hex,_hash
 HEADER='X-Byul-Guard-Case'
 DOMAIN=b'guard-sglang-owned-gateway-case/1\0'
 SCHEMA='guard-sglang-owned-gateway-case/1'
-FLOW_SHA256='4f4b7fdac31207814683f35f0e711e7979468922e4df5a6322d2c09c44328d13'
+FLOW_SHA256='40e58fe32db6065f0b59e5a8c8f35068f17d895f5aa0ae1d954b29375c9ed483'
+
+
+_CHECKOUT_BASES = (
+    ('request_validation', 'RequestValidation', 'd7dd0847795bd0150831ef78033780ffb96c214adbffd31df0757f488a0e6904'),
+    ('request_delivery', 'RequestDelivery', '0b7e83fa43e2c3cfd59dc981f3d75ff2427dba13c813861bcd6e3d101ee6791f'),
+)
+
+
+def _check_flow_code(original, module, owner, raw):
+    """Match loaded methods against the pinned source, including inherited dispatch."""
+    import sys, types
+    compiled = compile(raw, vars(module)['__file__'], 'exec', dont_inherit=True, optimize=sys.flags.optimize)
+    bodies = [code for code in compiled.co_consts
+              if type(code) is types.CodeType and code.co_name == owner.__name__]
+    if len(bodies) != 1:
+        raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
+    for code in bodies[0].co_consts:
+        if type(code) is not types.CodeType or code.co_qualname != owner.__name__ + '.' + code.co_name:
+            continue
+        name = code.co_name
+        actual = vars(owner).get(name)
+        if (name in vars(original) or (owner is not type(original) and name in vars(type(original)))):
+            raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
+        if type(actual) in (staticmethod, classmethod):
+            actual = actual.__func__
+        if (type(actual) is not types.FunctionType or actual.__globals__ is not vars(module)
+                or actual.__code__ != code):
+            raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
 
 
 def signed_gateway_case_header(request,*,encoded_body,scope,key):
@@ -141,27 +169,21 @@ class SglangOwnedGatewayCaseBinding:
         if self.gateway_image is not None:
             from .sglang_reuse_a_gateway_image_sources import gateway_flow_source_sha256
             selected_flow_sha=gateway_flow_source_sha256(gateway_image=self.gateway_image,version=self.version,read=_checked_source_file)
-        raw=_checked_source_file(vars(module)['__file__'],selected_flow_sha)
-        # File existence/hash alone does not prove currently installed methods.
-        # Compile without executing, compare original class code/globals. The
-        # instance may carry explicitly injected test dependencies; production
-        # setup below rejects method shadowing on that actual flow instance.
-        compiled=compile(raw,vars(module)['__file__'],'exec',dont_inherit=True,optimize=sys.flags.optimize)
-        checked={}
-        def visit(code):
-            if code.co_qualname.startswith('RequestFlow.') and code.co_qualname.count('.')==1:
-                checked[code.co_name]=code
-            for child in code.co_consts:
-                if type(child) is types.CodeType:visit(child)
-        visit(compiled)
-        for name,code in checked.items():
-            actual=vars(cls).get(name)
-            if type(actual) in (staticmethod,classmethod):actual=actual.__func__
-            if (type(actual) is not types.FunctionType or actual.__globals__ is not vars(module)
-                    or actual.__code__!=code):raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
-        # Do not accept per-instance replacement of the source-selected call
-        # path in production. Test specimens use _CaseFlow explicitly instead.
-        if any(name in vars(original) for name in checked):raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
+        owners = [(module, cls, selected_flow_sha)]
+        if self.gateway_image is None:
+            # Local Runtime split validation and delivery out of RequestFlow.
+            # The fixed image retains the original single-class contract.
+            for name, owner_name, digest in _CHECKOUT_BASES:
+                owner_module = sys.modules.get('serving_runtime.gateway.' + name)
+                owner = vars(owner_module).get(owner_name) if type(owner_module) is types.ModuleType else None
+                if type(owner) is not type or owner.__module__ != owner_module.__name__:
+                    raise ValueError('SGLANG_GATEWAY_CASE_FLOW_SOURCE_INVALID')
+                owners.append((owner_module, owner, digest))
+            if cls.__bases__ != tuple(owner for _, owner, _ in owners[1:]):
+                raise ValueError('SGLANG_GATEWAY_CASE_FLOW_CODE_INVALID')
+        for owner_module, owner, digest in owners:
+            raw = _checked_source_file(vars(owner_module)['__file__'], digest)
+            _check_flow_code(original, owner_module, owner, raw)
         return _CaseFlow(original,self)
 
 

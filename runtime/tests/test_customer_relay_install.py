@@ -105,3 +105,80 @@ def test_relay_rejects_unrelated_uid_before_issuing_credentials(installer, monke
     monkeypatch.setattr(installer.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name="byul-runtime"))
     with pytest.raises(PermissionError, match="identity conflicts"):
         installer.provision_credential({})
+
+
+def test_stable_relay_installer_binds_verified_singleton_name_and_uid(installer, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    name = "byul-node-agent-0"
+    pod = {"metadata": {"name": name, "ownerReferences": [
+        {"kind": "StatefulSet", "name": "byul-node-agent", "uid": "controller-uid", "controller": True},
+    ]}, "spec": {"nodeName": "engine"},
+        "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
+    other = {"metadata": {"name": "legacy-agent"}, "spec": pod["spec"], "status": pod["status"]}
+    applies = []
+
+    def run(command, **kwargs):
+        if "statefulset" in command:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "metadata": {"name": "byul-node-agent", "uid": "controller-uid"}, "spec": {"replicas": 1},
+            }))
+        if "get" in command:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [other, pod]}))
+        if "can-i" in command:
+            allowed = f"pods/{name}" in command
+            return SimpleNamespace(returncode=0 if allowed else 1, stdout="yes" if allowed else "no", stderr="")
+        if "apply" in command:
+            applies.append(json.loads(kwargs["input"]))
+        return SimpleNamespace()
+
+    def issue(args):
+        args.output.write_text("fixture")
+        args.output.chmod(0o600)
+
+    monkeypatch.setattr(installer, "verify_relay_identity", Mock())
+    monkeypatch.setattr(installer, "issue", issue)
+    monkeypatch.setattr(installer.os, "chown", Mock())
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    config = {key: "/srv/byul/" + key for key in installer.REQUIRED}
+    config.update(kubeconfig=str(tmp_path / "relay.conf"), namespace="test", context="target",
+                  engine_node="engine", agent_pod=name)
+    controller = installer.provision_credential(config)
+    assert controller == "controller-uid"
+    assert len(applies) == 2
+    role = next(item for item in applies[-1]["items"] if item["kind"] == "Role")
+    assert role["rules"][-1] == {"apiGroups": [""], "resources": ["pods/exec"],
+                                 "verbs": ["create"], "resourceNames": [name]}
+    assert f"--agent-pod {name} --agent-controller-uid controller-uid" in installer.render(config, controller)
+
+
+def test_relay_timing_reaches_service_and_cli(installer, tmp_path):
+    import shlex
+    from tools import node_observation_relay
+
+    cfg = {key: "/srv/byul/" + key for key in installer.REQUIRED}
+    cfg.update(namespace="team", context="customer", engine_node="engine")
+    path = tmp_path / "settings.json"
+    timing = dict(interval_s=1.25, asset_interval_s=31, asset_timeout_s=240, gpu_interval_s=7)
+    path.write_text(json.dumps(dict(cfg, **timing)))
+    unit = installer.render(installer.settings(path))
+    command = shlex.split(unit.split("ExecStart=")[1].splitlines()[0])
+    args = node_observation_relay._parser().parse_args(command[4:])
+    for key, value in timing.items():
+        assert getattr(args, key.removesuffix("_s")) == value
+        for invalid in (True, 0, -1, float("nan"), float("inf"), "1"):
+            path.write_text(json.dumps(dict(cfg, **{key: invalid})))
+            with pytest.raises(ValueError):
+                installer.settings(path)
+
+
+@pytest.mark.parametrize("option", ["--interval", "--asset-interval", "--asset-timeout", "--gpu-interval"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "0", "-1"])
+def test_relay_rejects_invalid_timing_before_io(option, value, tmp_path):
+    from tools import node_observation_relay
+
+    args = ["run", "--once", "--context", "c", "--namespace", "ns", "--node", "n",
+            "--management-dir", str(tmp_path / "mgmt"), "--state-dir", str(tmp_path / "state")]
+    with pytest.raises(SystemExit) as error:
+        node_observation_relay.main(args + [f"{option}={value}"], fetch=Mock(side_effect=AssertionError))
+    assert error.value.code == 2

@@ -1,0 +1,122 @@
+{
+  "normal_flow_id_barrier_present": false,
+  "qualified_installed_source": false,
+  "schema": "guard-sglang-owned-strict-gateway-source-candidates/1",
+  "source_status": "LOCAL_REVIEWED_SOURCE_CANDIDATE",
+  "sources": [
+    {
+      "bytes": 29308,
+      "path": "serving_runtime/gateway/http_handler.py",
+      "reviewed_functions": [
+        "Handler.handle_one_request",
+        "Handler.do_POST"
+      ],
+      "sha256": "97c8df579c11a9cc750abd2e13d74def048a4785754167a9eb35c515131d1343"
+    },
+    {
+      "bytes": 31207,
+      "path": "serving_runtime/gateway/request_flow.py",
+      "reviewed_functions": [
+        "RequestFlow.finish_without_relay",
+        "RequestFlow.chat"
+      ],
+      "sha256": "40e58fe32db6065f0b59e5a8c8f35068f17d895f5aa0ae1d954b29375c9ed483"
+    },
+    {
+      "bytes": 13718,
+      "path": "serving_runtime/gateway/request_records.py",
+      "reviewed_functions": [
+        "RequestRecords.bind_context",
+        "RequestRecords.build",
+        "RequestRecords.append"
+      ],
+      "sha256": "9679c71482cd0a935b7bd723d0e149833b1127a1eca4efc77fc57988c8148798"
+    },
+    {
+      "bytes": 24151,
+      "path": "serving_runtime/gateway/validator.py",
+      "reviewed_functions": [
+        "validate_request",
+        "_code_selection_field"
+      ],
+      "sha256": "dd9623f268ec6a6a894d6a3efbe9bd49ca4e275098931707206a6583c5e72c9e"
+    },
+    {
+      "bytes": 22382,
+      "path": "serving_runtime/gateway/backend.py",
+      "reviewed_functions": [
+        "BackendConfig.request_headers"
+      ],
+      "sha256": "b63bbc6f6902d9316397fc695201349c483c9f5a7275cf9c9d9bbb9674e47658"
+    },
+    {
+      "bytes": 20418,
+      "path": "serving_runtime/gateway/engine_client.py",
+      "reviewed_functions": [
+        "EngineClient.receipt_not_queried"
+      ],
+      "sha256": "91131d14587acf84bef45f0c85a038cb695d127a48e7b508738b1bd6a145842b"
+    },
+    {
+      "bytes": 5148,
+      "path": "serving_runtime/policy/selected_profile.py",
+      "reviewed_functions": [
+        "UNSUPPORTED_ENTRY_GROUPS"
+      ],
+      "sha256": "28d9257e1051ca0b98803323829d00ba42f49899d389d04baeea64cb84ba52d6"
+    },
+    {
+      "bytes": 33360,
+      "path": "serving_runtime/policy/policy.py",
+      "reviewed_functions": [
+        "PolicyState"
+      ],
+      "sha256": "ea08587b3107b06afe95ff0140512def8287a258d518a314fa6794a82ac7d387"
+    },
+    {
+      "bytes": 29849,
+      "path": "serving_runtime/gateway/app.py",
+      "reviewed_functions": [
+        "GatewayApp._init_request_flow_and_retention",
+        "GatewayApp._init_records"
+      ],
+      "sha256": "bf7db8728b540e25c86f55d9273de3e2264cf7500189d90361f443162d9a6abe"
+    },
+    {
+      "bytes": 23731,
+      "path": "serving_runtime/gateway/request_validation.py",
+      "reviewed_functions": [
+        "RequestValidation._read_validated_request",
+        "RequestValidation._prepare_request"
+      ],
+      "sha256": "d7dd0847795bd0150831ef78033780ffb96c214adbffd31df0757f488a0e6904"
+    },
+    {
+      "bytes": 7938,
+      "path": "serving_runtime/gateway/request_delivery.py",
+      "reviewed_functions": [
+        "RequestDelivery._relay_stream_and_record",
+        "RequestDelivery._finish_stream_record"
+      ],
+      "sha256": "0b7e83fa43e2c3cfd59dc981f3d75ff2427dba13c813861bcd6e3d101ee6791f"
+    },
+    {
+      "bytes": 1997,
+      "path": "serving_runtime/gateway/request_types.py",
+      "reviewed_functions": [
+        "ChatIO",
+        "RequestCall",
+        "PreparedRequest"
+      ],
+      "sha256": "d270a3871c34f48db78880ad53d9bcb82d8f011c444a632963a24485e7e104e5"
+    },
+    {
+      "bytes": 1853,
+      "path": "serving_runtime/common/request_ids.py",
+      "reviewed_functions": [
+        "upstream_request_id"
+      ],
+      "sha256": "14f95571f9f43c76c430fa31284e19229743b51296fe8622b86fc323efedce06"
+    }
+  ]
+}

@@ -33,3 +33,11 @@ def test_audit_health_exposes_local_disk_usage_and_observed_rotation(tmp_path):
     result = collect_audit_writer_health(tmp_path, now=now)
     assert result["audit_storage_bytes"] == 3 + path.stat().st_size
     assert result["rotation_profiles"] == [{"max_bytes": 1024, "backup_count": 1}]
+
+    assert result["rotation_count"] is None and result["rotation_reporting_writers"] == 0
+    path.write_text(json.dumps({**heartbeat, "rotation_count": 0}))
+    result = collect_audit_writer_health(tmp_path, now=now)
+    assert result["rotation_count"] == 0 and result["rotation_reporting_writers"] == 1
+    (tmp_path / "legacy.audit-heartbeat.json").write_text(json.dumps({**heartbeat, "pid": 2}))
+    result = collect_audit_writer_health(tmp_path, now=now)
+    assert result["rotation_count"] is None and result["fresh_writers"] == 2

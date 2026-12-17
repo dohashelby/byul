@@ -29,7 +29,7 @@ def test_actual_native_callback_and_refusal_calls_are_distinct_without_claiming_
     state,base,env,pol,prepared=fixture(tmp_path,version)
     gate,writer=open_recording(base,prepared['scope'],'/guard-lifecycle/gateway-auth-settings.json')
     events=[];monitor=ReadEffectMonitor(gate,paths=['/api/collectors'],emit=lambda e,p:events.append((e,p)))
-    app=GatewayApp.__new__(GatewayApp);app._collectors=SimpleNamespace(snapshots=lambda:[{'EXAMPLE-private-return-marker':True}])
+    app=GatewayApp.__new__(GatewayApp);app._collectors=SimpleNamespace(snapshots=lambda:[{'source':'EXAMPLE','EXAMPLE-private-return-marker':True}])
     original=(GatewayApp.collectors_status,Handler.do_GET,Handler._send_json,Handler._send_read_refusal)
     assert monitor.start()
     try:

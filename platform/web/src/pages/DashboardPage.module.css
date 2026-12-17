@@ -202,3 +202,67 @@
     white-space: normal;
   }
 }
+
+/* Operational summary. Keep the four linked counters on one continuous surface. */
+.protection.protection {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  row-gap: 8px;
+}
+.protection > div { min-width: 0; overflow-wrap: anywhere; }
+.pulse {
+  --panel: #13294a;
+  --panel-text: #f6faff;
+  --panel-label: #c2d3eb;
+  --panel-line: #354b69;
+  --signal: #98bdff;
+  --signal-event: #62decc;
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.pulse > [data-runtime-align="metrics"] {
+  --ink: var(--panel-text);
+  --soft: var(--panel-label);
+  --accent: var(--signal);
+  --meaning-detected: var(--signal-event);
+  --line: var(--panel-line);
+  --surface: var(--panel);
+  --frame-hover: #203b60;
+  padding-block: 8px;
+  border: 0;
+}
+.pulse [data-result] > a { color: var(--panel-text); }
+.pulse [data-result] p { color: var(--panel-label); }
+.incidents.incidents {grid-template-columns:minmax(0, 1fr)}
+.incidents.incidents > section[data-runtime-align="table"] {padding:14px 0 0;gap:12px}
+.incidents > section > div:first-child {padding-inline:18px}
+.incidents table {font-variant-numeric:tabular-nums}
+.incidents table :is(td,th):first-child {padding-left:18px}
+.incidents table td button {font-weight:600;text-align:left}
+.incidents table td:nth-last-child(-n+2) {color:var(--soft);font-size:12px}
+.incidents table tr:focus-within {background:var(--frame-hover)}
+@media (max-width: 960px) {
+  .incidents table thead {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+  }
+  .incidents table, .incidents table tbody { display:block; }
+  .incidents table tbody tr {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"event verdict" "time attribution" "target source";
+    gap:4px 8px;
+    padding:12px 16px;
+    border-top:1px solid var(--line);
+  }
+  .incidents table tbody tr td:nth-child(n) {padding:0;border:none;min-width:0;overflow-wrap:anywhere}
+  .incidents td:nth-child(1) {grid-area:time}
+  .incidents td:nth-child(2) {grid-area:event}
+  .incidents td:nth-child(3) {grid-area:verdict;text-align:right}
+  .incidents td:nth-child(4) {grid-area:attribution;text-align:right}
+  .incidents td:nth-child(4)::before {content:"귀속 ";color:var(--soft);font-size:12px}
+  .incidents td:nth-child(5) {grid-area:source;text-align:right}
+  .incidents td:nth-child(6) {grid-area:target}
+}

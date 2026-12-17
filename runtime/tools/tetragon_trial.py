@@ -391,7 +391,7 @@ class KindTrial:
             self.report["kernel"] = kernel.stdout.strip() if kernel.returncode == 0 else None
             if not self.report["kernel"]:
                 raise RuntimeError("cannot read trial node kernel")
-            source = json.loads((ROOT / "deploy/lab/intent.lab-v1.1.json").read_text())
+            source = json.loads((ROOT / "lab/kind/intent.lab-v1.1.json").read_text())
             source["namespace"] = self.namespace
             source["engine"]["labels"] = {"app": "byul-tetragon-proof"}
             source["protected_paths"]["secret_paths"] = [PROBE_PATH]

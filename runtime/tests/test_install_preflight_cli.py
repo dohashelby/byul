@@ -48,6 +48,29 @@ def daemon_pod(node_name, *, ready=True, uid="daemon-uid", terminating=False):
 
 
 class InstallPreflightCliTests(unittest.TestCase):
+    @patch.dict("os.environ", {"BYUL_CILIUM_DAEMONSET": "network-agent"})
+    def test_cilium_daemonset_override(self):
+        code, _ = self.invoke({"items": [node("2")]}, overrides={
+            "daemonset/cilium": {}, "daemonset/network-agent": DAEMONSET,
+        })
+        self.assertEqual(code, 0)
+
+    @patch.dict("os.environ", {"BYUL_CILIUM_DAEMONSET": "../other"})
+    def test_invalid_cilium_daemonset_does_not_run_kubectl(self):
+        with patch("serving_runtime.cli.install_preflight.subprocess.run") as run:
+            with self.assertRaises(SystemExit):
+                main(["install-preflight", "--context", "test", "--kubeconfig", __file__, "--profile", "E0"])
+            run.assert_not_called()
+
+    @patch.dict("os.environ", {"BYUL_TETRAGON_DAEMONSET": "tenant-sensor", "BYUL_SENSOR_NAMESPACE": "sensors"})
+    def test_sensor_preflight_uses_approved_daemon_and_namespace(self):
+        code, _ = self.invoke({"items": [node("2")]}, overrides={
+            "daemonset/tetragon": {}, "daemonset/tenant-sensor": DAEMONSET,
+            "pods:--namespace=sensors": {"items": [daemon_pod("private-node-a")]},
+            "pods:--namespace=kube-system": {"items": []},
+        })
+        self.assertEqual(code, 0)
+
     def invoke(self, nodes, *, profile="E2", overrides=None, node_selector=None, show_names=False):
         pods = {"items": [daemon_pod(item["metadata"]["name"]) for item in nodes["items"]]}
         results = {

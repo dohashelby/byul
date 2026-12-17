@@ -15,7 +15,7 @@ import { carry, useGlobalFilters, useParams } from "../lib/url";
 import { AREAS, areaFor, isDashboardPath, matchesNavPath, titleFor, type AreaKey } from "./nav";
 import { logout, ROLE_NAMES, useAuth } from "../api/auth";
 import {
-  Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
+  Users, Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
   ChevronRight, CirclePlay, ClipboardCheck, CloudCog, Cpu, FileCheck2, FileSearch,
   FolderSync, History, Layers3, ListFilter, Network, PanelLeft, Radar, Server, Settings2,
   ShieldCheck, Waypoints, type LucideIcon,
@@ -44,6 +44,7 @@ const navIcons: Record<string, LucideIcon> = {
   "/runtime/enforce/cilium": Waypoints,
   "/runtime/enforce/tetragon": Boxes,
   "/runtime/enforce/lab": BookOpenCheck,
+  "/runtime/access": Users,
   "/runtime/settings": Settings2,
   "/evidence": Archive,
 };
@@ -141,6 +142,8 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
   const [params] = useSearchParams();
   const current = AREAS.find((a) => a.key === areaKey)!;
   const activePath = isDashboardPath(pathname) ? current.home : pathname;
+  const auth = useAuth();
+  const admin = auth.status === "signed_in" && auth.user.role === "admin";
   const showLab = hasLabReportSource(useLabReport().data);
   const reval = useRevalidation();
   const keep = carry(params);
@@ -185,7 +188,7 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
           {current.groups.map((g) => (
             <div key={g.title} className={l.group}>
               <span className={l.groupTitle}>{g.title}</span>
-              {g.items.filter(i => !i.requiresLab || showLab).map((i) => {
+              {g.items.filter(i => (!i.requiresLab || showLab) && (i.path !== "/runtime/access" || admin)).map((i) => {
                 const active = matchesNavPath(activePath, i.path);
                 const badge = badgeOf(i.badge);
                 const Icon = navIcons[i.path];
@@ -371,14 +374,14 @@ export function Layout() {
         <PasswordChangeWarning />
         {areaKey === "runtime" && meta.isError && !stale && <Banner kind="unofficial">자료 출처를 확인하지 못했습니다. 시스템 정보에서 연결 상태를 확인하세요.</Banner>}
         {stale && <Banner kind="unofficial">{stale} <Link to="/runtime/settings#system-info">연결 설정 보기</Link></Banner>}
+        {areaKey === "runtime" && <SourceExampleBanner meta={meta.data} />}
         <main id="byul-main" tabIndex={-1} className={areaKey === "runtime" ? l.runtimeBody : undefined}>
           <Suspense fallback={<StateView kind="loading" />}><Outlet /></Suspense>
         </main>
-        {areaKey === "runtime" && (unavailable.length > 0 || meta.data?.example_mode) && (
+        {areaKey === "runtime" && unavailable.length > 0 && (
           <details className={l.sourceNotes}>
-            <summary>자료 출처와 수집 범위{unavailable.length ? " · " + unavailable.join(", ") + " 수집 공백 확인 필요" : ""}</summary>
-            <SourceExampleBanner meta={meta.data} />
-            {unavailable.length > 0 && <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>}
+            <summary>수집 범위 · {unavailable.join(", ")} 수집 공백 확인 필요</summary>
+            <Banner kind="unofficial">관측 불가: 해당 구간 이벤트 누락 가능 ({unavailable.join(", ")})</Banner>
           </details>
         )}
       </div>

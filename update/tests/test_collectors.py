@@ -60,3 +60,18 @@ def test_policy_shorthand_and_sealed_forms_preserve_validity_and_source(tmp_path
     path.write_text(json.dumps(values), encoding="utf-8")
     with pytest.raises(ValueError, match="loaded pack"):
         load_policy(path, pack)
+
+
+def test_comparison_source_seal_preserves_legacy_env_and_detects_replacement(tmp_path):
+    legacy = load_environment(ROOT / "examples/env.yaml")
+    assert "source_document_sha256" not in legacy.to_dict()
+    path = tmp_path / "environment.json"
+    path.write_text(json.dumps(legacy.to_dict()))
+    assert load_environment(path).ref() == legacy.ref()
+    bound = legacy.model_copy(update={"source_document_sha256": "a" * 64}).seal()
+    assert bound.ref() != legacy.ref()
+    path.write_text(json.dumps(bound.to_dict()))
+    assert load_environment(path).ref() == bound.ref()
+    path.write_text(json.dumps(dict(bound.to_dict(), source_document_sha256="b" * 64)))
+    with pytest.raises(ValueError, match="ENV content hash is invalid"):
+        load_environment(path)

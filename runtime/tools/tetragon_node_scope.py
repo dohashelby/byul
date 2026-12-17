@@ -2,6 +2,8 @@
 
 import json
 
+from serving_runtime.common.kube_context import sensor_container as sensor_container
+
 
 def node_readiness(run, context):
     response = run(["kubectl", "--context", context, "get", "nodes", "-o", "json"])

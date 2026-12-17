@@ -23,14 +23,14 @@ KNOWN_VIOLATIONS = (
     ("cli/demo.py", "serving_runtime.devtools.demo", "명령 자체가 devtools 실행(WP3 결정)"),
     ("cli/demo.py", "serving_runtime.devtools.acceptance", "명령 자체가 devtools 실행(WP3 결정)"),
     (
-        "gateway/app.py",
+        "gateway/development.py",
         "serving_runtime.devtools.mock_engine",
         "기존 mock CLI 실행을 유지; 정적 지연 import, 2단계 설계",
     ),
-    ("gateway/app.py", "serving_runtime.devtools.lab_report", "기존 GatewayApp 생성 동작 유지; 2단계 설계"),
+    ("gateway/development.py", "serving_runtime.devtools.lab_report", "기존 GatewayApp 생성 동작 유지; 2단계 설계"),
     ("enforcement/sync_cli.py", "serving_runtime.operations.agent", "python -m 진입점 호환을 위해 위치 유지"),
 )
-KNOWN_CYCLES = (frozenset({"serving_runtime.enforcement.codeload", "serving_runtime.enforcement.events"}),)
+KNOWN_CYCLES = ()
 
 
 def files():

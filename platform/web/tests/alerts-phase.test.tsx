@@ -29,8 +29,9 @@ function flagged(id: string, verdict: string): RuntimeEvent {
 }
 
 describe("알림 심각도와 묶음", () => {
-  it("Gateway 사유 63개를 전문 용어로 표시하고 미전달 사유를 명시한다", () => {
-    expect(Object.keys(GATEWAY_REASON)).toHaveLength(63);
+  it("Gateway 사유 64개를 전문 용어로 표시하고 미전달 사유를 명시한다", () => {
+    expect(Object.keys(GATEWAY_REASON)).toHaveLength(64);
+    expect(GATEWAY_REASON.TOOL_ROLE_REQUIRED).toBe("직무별 도구 권한 부족 (엔진 미전달)");
     expect(GATEWAY_REASON.RATE_LIMIT).toBe("사용자 요청 빈도 한도 도달 (엔진 미전달)");
     expect(GATEWAY_REASON.CODE_SELECTION_FIELD).toBe("요청의 코드 선택 필드 거부");
     expect(GATEWAY_REASON.INPUT_PROCESSOR_FIELD).toBe("요청의 입력 처리기 선택 거부");

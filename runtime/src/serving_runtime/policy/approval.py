@@ -18,8 +18,8 @@ from typing import Any, Literal, Protocol
 
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
-    _object_without_duplicates,
-    _reject_json_constant,
+    object_without_duplicates,
+    reject_json_constant,
     parse_policy_time,
 )
 
@@ -102,8 +102,8 @@ def _parse_entries(raw: bytes) -> tuple[dict[str, str], ...]:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError as error:
         raise ValueError("approval list is not UTF-8") from error
@@ -180,6 +180,7 @@ class HashListApprovalVerifier:
         self._next_ticket = 0
         self._stored_ticket = -1
         self._stored_result: ApprovalResult | None = None
+        self._stored_selector: tuple[str, str, str, str | None] | None = None
 
     def verify(
         self,
@@ -217,8 +218,17 @@ class HashListApprovalVerifier:
         with self._lock:
             if ticket < self._stored_ticket:
                 # A newer read already decided; this older outcome is stale.
+                if selector != self._stored_selector:
+                    if result.state != "verified":
+                        return result
+                    return _result(
+                        "error", "POLICY_APPROVAL_SUPERSEDED",
+                        "a newer read evaluated a different policy selector; retry verification",
+                        checked_at=checked_at,
+                    )
                 assert self._stored_result is not None
                 return self._stored_result
+            self._stored_selector = selector
             self._stored_ticket = ticket
             self._stored_result = result
             if result.state == "verified":

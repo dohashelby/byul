@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+import hashlib
 import importlib
 import json
 import os
@@ -90,6 +91,7 @@ def test_sglang_entry_point_is_inert_unless_explicitly_selected(selection):
     root = Path(__file__).resolve().parents[1]
     entry = tomllib.loads((root / "pyproject.toml").read_text())["project"]["entry-points"]
     script = """
+import hashlib
 import importlib.metadata
 import sys
 plugin = importlib.metadata.EntryPoint("byul_audit", sys.argv[1], "sglang.srt.plugins")
@@ -189,7 +191,8 @@ def test_mock_request_scope_matches_marker_and_batch_never_singles(tmp_path, mon
         assert accept_hook(accept, object(), types.SimpleNamespace(rid=normal)) == normal
         records = [json.loads(line) for file in tmp_path.glob("*.jsonl") for line in file.read_text().splitlines()]
         assert any(row.get("audit_event") == "open" and row.get("request_id") == normal
-                   and row.get("detail", {}).get("path_match") == "/etc/shadow" for row in records)
+                   and row.get("detail", {}).get("target_sha256") == hashlib.sha256(b"/etc/shadow").hexdigest()
+                   and "/etc/shadow" not in json.dumps(row) for row in records)
         assert any(row.get("audit_event") == "socket.connect" and row.get("request_id") == normal
                    and row.get("detail", {}).get("port") == 443 for row in records)
         batch_token_hook = _HookRegistry.hooks[

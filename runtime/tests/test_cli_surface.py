@@ -74,6 +74,11 @@ class CliSurfaceContractTests(unittest.TestCase):
         self.assertTrue(prepare_flags["--selection"]["required"])
         self.assertTrue(prepare_flags["--output"]["required"])
         deploy_flags = {flag: row for row in actual["parsers"]["bundle deploy"]["actions"] for flag in row["options"]}
+        for name in ("bundle apply", "bundle deploy"):
+            target, = [action for action in actual["parsers"][name]["actions"]
+                       if action["options"] == ["--gateway-deployment"]]
+            self.assertEqual((target["required"], target["default"], target["dest"]),
+                             (False, None, "gateway_deployment"))
         self.assertTrue(deploy_flags["--deployment-guard"]["required"])
         self.assertTrue(deploy_flags["--token-env-file"]["required"])
         self.assertFalse(next(row for row in actual["parsers"]["bundle apply"]["actions"]
@@ -130,6 +135,13 @@ class CliSurfaceContractTests(unittest.TestCase):
             (liveness["required"], liveness["default"], liveness["type"], liveness["metavar"]),
             (False, None, "float", "SECONDS"),
         )
+        for command in ("mvp", "serve"):
+            interval, = [action for action in actual["parsers"][command]["actions"]
+                         if action["options"] == ["--target-snapshot-interval-s"]]
+            self.assertEqual(
+                (interval["required"], interval["default"], interval["type"], interval["metavar"]),
+                (False, None, "float", "SECONDS"),
+            )
         snapshot_age = next(
             action for action in actual["parsers"]["mvp"]["actions"]
             if action["options"] == ["--target-stale-grace-s"]
@@ -138,7 +150,12 @@ class CliSurfaceContractTests(unittest.TestCase):
             (snapshot_age["required"], snapshot_age["default"], snapshot_age["type"], snapshot_age["metavar"]),
             (False, 600.0, "float", "SECONDS"),
         )
-        self.assertEqual(surface.summary(legacy)["arguments_total"], 165)
+        for command in ("agent", "enforce sync"):
+            sensor, = [action for action in actual["parsers"][command]["actions"]
+                       if action["options"] == ["--sensor-namespace"]]
+            self.assertEqual((sensor["required"], sensor["default"], sensor["dest"]),
+                             (False, "kube-system", "sensor_namespace"))
+        self.assertEqual(surface.summary(legacy)["arguments_total"], 169)
         # Approved environment-dependent default: preserve the checkout/tools rule.
         tools = next(a for a in before["parsers"]["agent"]["actions"] if a.get("dest") == "tools_dir")
         self.assertEqual(Path(tools["default"]).name, "tools")
@@ -151,13 +168,15 @@ class CliSurfaceContractTests(unittest.TestCase):
                 "mvp --retention-enforce,--no-retention-enforce",
                 "mvp --config", "mvp --target-pod-route-port", "mvp --target-stale-grace-s", "mvp --require-client-auth", "mvp --stream-liveness-interval",
                 "mvp --fair-queue-wait", "mvp --fair-queue-max-waiting", "mvp --asset-report",
-                "mvp --engine-audit-dir",
+                "mvp --engine-audit-dir", "mvp --target-snapshot-interval-s",
+                "bundle apply --gateway-deployment",
                 "agent --deployment-guard", "agent --deployment-token-env-file",
+                "agent --sensor-namespace", "enforce sync --sensor-namespace",
             },
             {"mvp --kube-context"},
         )
         self.assertEqual(problems, [])
-        self.assertEqual(len(allowed), 14)
+        self.assertEqual(len(allowed), 18)
 
     def test_unapproved_argument_and_help_changes_are_rejected(self):
         before = json.loads(BASELINE.read_text(encoding="utf-8"))

@@ -498,3 +498,31 @@ class RelayDeadlineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_timed_out_connect_keeps_worker_capacity_until_it_really_exits():
+    from serving_runtime.gateway.response_timeout import DeadlineWatchdog
+    import pytest
+
+    permit = threading.BoundedSemaphore(1)
+    blocked, entered, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def blocking_connect():
+        entered.set()
+        blocked.wait(4)
+
+    slow = SimpleNamespace(connect=blocking_connect, close=finished.set, sock=None)
+    quick = SimpleNamespace(connect=lambda: calls.append("connected"), close=lambda: None, sock=None)
+    try:
+        with pytest.raises(TimeoutError):
+            DeadlineWatchdog(slow, time.monotonic() + 0.1, connect_slots=permit).connect()
+        assert entered.is_set()
+        with pytest.raises(TimeoutError):
+            DeadlineWatchdog(quick, time.monotonic() + 0.05, connect_slots=permit).connect()
+        assert calls == []
+    finally:
+        blocked.set()
+    assert finished.wait(2)
+    DeadlineWatchdog(quick, time.monotonic() + 1, connect_slots=permit).connect()
+    assert calls == ["connected"]

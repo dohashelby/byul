@@ -16,6 +16,21 @@ class RegisteredInputError(ValueError):
     pass
 
 
+def comparison_environment(source: dict, env_id: str):
+    """Derive the comparison side exactly, including fields not projected into Guard."""
+    from guard.models import Environment
+
+    target = source["target"]
+    return Environment(
+        id=env_id, created_at=source["created_at"], data_origin=source["data_origin"],
+        source_document_sha256=canonical_sha256(source),
+        engine=target["engine"], runtime=target["runtime"],
+        model={key: target["model"].get(key) for key in
+               ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")},
+        facts=source["facts"],
+    ).seal()
+
+
 class RegisteredUpdateInputs:
     def __init__(self, settings: Settings, contracts: Contracts, environments: DocumentStore, policies: DocumentStore):
         self.settings, self.contracts = settings, contracts
@@ -48,7 +63,7 @@ class RegisteredUpdateInputs:
             except (InvalidDocId, OSError, ValueError):
                 stored = None
             if stored is None:
-                label = {"policy": "정책", "environment": "환경", "baseline": "기준 환경", "candidate": "후보 환경"}[role]
+                label = {"policy": "정책", "environment": "환경", "baseline": "기준 환경", "candidate": "비교 환경"}[role]
                 raise RegisteredInputError(f"선택한 {label} 판본이 없습니다. 등록된 판본을 다시 선택하세요")
             kind = "policy" if role == "policy" else "environment"
             if (stored.doc_id != selection.id or stored.revision != selection.revision
@@ -60,11 +75,11 @@ class RegisteredUpdateInputs:
             if role == "policy" and stored.document["policy_id"] != stored.doc_id:
                 raise RegisteredInputError("저장된 정책과 선택한 정책 ID가 다릅니다")
             documents[role] = stored
-        environment = documents["environment" if request.mode == "validate" else "baseline"]
+        environment = documents["environment" if request.mode == "validate" else (request.policy_binding or "baseline")]
         policy = documents["policy"].document
         expected = {"id": environment.doc_id, "revision": environment.revision, "sha256": environment.sha256}
         if policy["environment_ref"] != expected:
-            raise RegisteredInputError("정책이 참조하는 환경 판본과 선택한 환경이 다릅니다. 정책의 기준 환경 판본을 선택하세요")
+            raise RegisteredInputError("정책이 참조하는 환경 판본과 선택한 환경이 다릅니다. 정책이 참조하는 판본과 비교 기준을 확인하세요")
         for role in ("environment", "baseline", "candidate"):
             if role in documents and documents[role].document["target"]["target_ref"] != policy["target_ref"]:
                 raise RegisteredInputError("선택한 환경의 대상과 정책의 적용 대상이 다릅니다")
@@ -82,7 +97,7 @@ class RegisteredUpdateInputs:
         return module
 
     def write(self, request: UpdateRunRequest, folder: Path) -> tuple[LegacyUpdateRunRequest, dict, dict]:
-        from guard.models import Environment, load_pack, new_id
+        from guard.models import load_pack, new_id
 
         documents = self.documents(request)
         policy = documents["policy"].document
@@ -98,7 +113,7 @@ class RegisteredUpdateInputs:
         if {"id": pack.ref().id, "revision": pack.ref().revision} != wanted:
             raise RegisteredInputError("정책의 검증 기준 판본이 서버와 다릅니다. 같은 Pack 판본을 준비하거나 새 정책을 등록하세요")
         boundary = self._boundary()
-        side = "environment" if request.mode == "validate" else "baseline"
+        side = "environment" if request.mode == "validate" else (request.policy_binding or "baseline")
         try:
             environment, converted_policy, mapping = boundary.convert_documents(
                 documents[side].document, policy, pack, self.contracts, as_of=datetime.now(UTC), version=2)
@@ -108,24 +123,20 @@ class RegisteredUpdateInputs:
         provenance = {"schema": "byul-platform-update-inputs/1", "source_refs": self.refs(documents),
                       "policy_binding": side, "import": mapping}
         if request.mode == "update":
-            # A comparison uses the baseline's common policy. Convert only the candidate
-            # ENV: do not rebind, copy or manufacture a candidate policy/approval.
-            source = documents["candidate"].document
+            # Only one side owns the registered policy. The other gets an ENV alone.
+            other = "candidate" if side == "baseline" else "baseline"
+            source = documents[other].document
             target = source["target"]
             runtime = target.get("runtime")
             if runtime is None or any(key not in runtime for key in ("nodes", "tp_groups")):
-                raise RegisteredInputError("후보 환경의 노드·병렬 구성 입력이 필요합니다")
+                raise RegisteredInputError("비교 환경의 노드·병렬 구성 입력이 필요합니다")
             try:
-                candidate = Environment(id=new_id("ENV"), created_at=source["created_at"], data_origin=source["data_origin"],
-                    engine={key: target["engine"][key] for key in (*boundary._GUARD_ENGINE_KEYS, "runtime_kind", "frontend") if key in target["engine"]},
-                    runtime={key: runtime[key] for key in (*boundary._GUARD_RUNTIME_KEYS, "tp_size", "pp_size", "dp_size") if key in runtime},
-                    model={key: target["model"].get(key) for key in ("id", "revision", "inventory_sha256", "tokenizer_revision", "components")},
-                    facts=source["facts"]).seal()
+                comparison = comparison_environment(source, new_id("ENV"))
             except ValueError:
-                raise RegisteredInputError("후보 환경을 검증 입력으로 변환할 수 없습니다. 모델·병렬 구성 입력을 확인하세요") from None
-            payloads["candidate.json"] = candidate.to_dict()
-            provenance["candidate_environment_ref"] = candidate.ref().model_dump(mode="json")
-            provenance["candidate_limitations"] = mapping["limitations"]
+                raise RegisteredInputError("비교 환경을 검증 입력으로 변환할 수 없습니다. 모델·병렬 구성 입력을 확인하세요") from None
+            payloads[f"{other}.json"] = comparison.to_dict()
+            provenance[f"{other}_environment_ref"] = comparison.ref().model_dump(mode="json")
+            provenance[f"{other}_limitations"] = mapping["limitations"]
         payloads.update({f"source-{role}.json": stored.document for role, stored in documents.items()})
         payloads["provenance.json"] = provenance
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)

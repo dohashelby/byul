@@ -10,6 +10,7 @@ import stat
 import shutil
 import sys
 import time
+from textwrap import indent
 
 import pytest
 from fastapi.testclient import TestClient
@@ -74,7 +75,7 @@ def execution(tmp_path):
     update = tmp_path / "update"
     (update / "guard").mkdir(parents=True)
     (update / "guard/__init__.py").touch()
-    (update / "guard/cli.py").write_text(CLI)
+    (update / "guard/cli.py").write_text('if __name__ == "__main__":\n' + indent(CLI, "    "))
     shutil.copytree(update / "guard", update / "src/guard")
     shutil.copytree(REPO_ROOT / "update/packs/PACK-BASELINE", update / "packs/PACK-BASELINE")
     (update / "tools").mkdir()
@@ -173,7 +174,7 @@ def test_prepare_execute_report_and_immutable_inputs(execution, mode, commands):
     done = settled(client, run["id"])
     assert done["status"] == "completed" and done["exit_code"] == 0, done
     assert done["requested_by"] == done["executed_by"] == "local-development"
-    assert done["request"] == {**payload(mode), **({"baseline": None, "candidate": None} if mode == "validate" else {"environment": None})}
+    assert done["request"] == {**payload(mode), "policy_binding": None, **({"baseline": None, "candidate": None} if mode == "validate" else {"environment": None})}
     assert done["source_refs"]["policy"]["sha256"] == client.app.state.byul.policies.get("policy-one", 1).sha256
     assert [argv[0] for argv in calls(update)] == commands
     for argv in calls(update):
@@ -496,7 +497,9 @@ def test_registered_conversion_preserves_sources_refs_and_common_policy(executio
     comparison_policy["environment_ref"] = {"id": source["environment_id"], "revision": source["revision"], "sha256": canonical_sha256(source)}
     boundary = state.update_execution.registered_inputs._boundary()
     expected, _, _ = boundary.convert_documents(source, comparison_policy, pack, state.contracts, as_of=datetime.now(UTC), version=2)
-    expected = expected.model_copy(update={"id": candidate.id}).seal()
+    # The side without a policy carries the complete registered revision seal in ENV.
+    assert candidate.source_document_sha256 == run["source_refs"]["candidate"]["sha256"]
+    expected = expected.model_copy(update={"id": candidate.id, "source_document_sha256": canonical_sha256(source)}).seal()
     assert candidate.to_dict() == expected.to_dict()
     assert not (folder / "candidate-policy.json").exists()
     assert json.loads((folder / "provenance.json").read_bytes())["policy_binding"] == "baseline"
@@ -577,3 +580,13 @@ def test_old_file_runs_remain_readable_without_accepting_file_based_execution(ex
     response = client.post(f"/api/update/runs/{run['id']}/execute", json={})
     assert response.status_code == 409 and response.json()["detail"]["code"] == "REGISTERED_INPUT_REQUIRED"
     assert len(calls(update)) == 1
+
+
+def test_missing_cli_dependency_rejected_before_preparation(execution):
+    _, update, settings = execution
+    for root in ("guard", "src/guard"):
+        (update / root / "cli.py").write_text("import byul_test_missing_cli_dependency\n")
+    with TestClient(create_app(settings)) as client:
+        assert not client.get("/api/update/execution-settings").json()["available"]
+        assert client.post("/api/update/runs/prepare", json=payload()).status_code == 503
+        assert calls(update) == []

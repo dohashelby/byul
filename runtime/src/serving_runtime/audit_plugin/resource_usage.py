@@ -19,6 +19,7 @@ from serving_runtime.audit_plugin.context import (
     external_request_id as _external_request_id,
     gateway_request_id as _gateway_request_id,
 )
+from serving_runtime.audit_plugin.kv_observation import record_kv_safely
 from serving_runtime.common.request_ids import vllm_gateway_id
 
 
@@ -196,7 +197,6 @@ def _wrap_kv_allocate(
     def wrapped_alloc(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         result = orig_alloc(self, request, *args, **kwargs)
         if kv_resource_audit:
-            from serving_runtime.audit_plugin.kv_prefix import _audit_safely
 
             def track_held() -> None:
                 req_id = request.request_id
@@ -208,9 +208,9 @@ def _wrap_kv_allocate(
                         writer.kv_resource_omitted = getattr(writer, "kv_resource_omitted", 0) + 1
 
             if pressure is not None:
-                _audit_safely(writer, lambda: pressure.note_allocation(self, request, result))
+                record_kv_safely(writer, lambda: pressure.note_allocation(self, request, result))
             if result is not None:
-                _audit_safely(writer, track_held)
+                record_kv_safely(writer, track_held)
             return result
         req_id = getattr(request, "request_id", None)
         if isinstance(req_id, str) and req_id:
@@ -294,9 +294,8 @@ def _wrap_scheduler_free(
     @functools.wraps(orig_free)
     def wrapped_free(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
         if kv_resource_audit:
-            from serving_runtime.audit_plugin.kv_prefix import _audit_safely
 
-            _audit_safely(writer, record, self, request)
+            record_kv_safely(writer, record, self, request)
             return orig_free(self, request, *args, **kwargs)
         try:
             record(self, request)

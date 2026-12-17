@@ -6,7 +6,7 @@ AWS 5–8회차의 계정·권한·baseline·systemd 수동 절차를 묶은 **�
 
 1. Python 3.12 이상과 venv 모듈, sudo(인자 정규식 지원 1.9.10 이상), systemd/systemd-analyze, visudo, kubectl, 계정 관리 도구를 준비한다. `crictl`이 없으면 설치기는 중단한다. 운영자가 버전·체크섬을 확인해 별도 설치하고 `/etc/crictl.yaml`의 CRI endpoint를 검수한다. 설치기는 자동 다운로드하지 않는다.
 2. 저장소 밖에 `install.env.example`을 복사해 **0600**으로 만든다. 설정은 literal `KEY=value`이며 따옴표·변수 치환·`export`·인라인 주석을 지원하지 않는다. 토큰과 viewer 입력도 0600, kubeconfig·공개 CA 입력은 소유자 외 쓰기가 없는 일반 파일이어야 한다. 모든 입력은 절대 경로이며 링크를 거부한다. `KUBECONFIG_FILE`은 필수다. kubeconfig는 인증서를 내장하거나 `/etc/serving-runtime` 안의 파일을 참조해야 한다. 홈 경로·외부 credential 실행 플러그인은 별도 검수한다.
-3. `OBSERVATION_USER`는 기존 별도 수집기 계정(현재 서버 `ubuntu`)이다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. Gateway UID·`--trusted-owner-uid`는 배포 정의의 **10000**을 유지한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
+3. 모든 역할에서 `OBSERVATION_USER`에 관측 폴더를 소유할 기존 비root 수집기 계정 이름을 직접 적는다. 기존 설치를 갱신할 때도 현재 폴더 소유자와 수집기 실행 계정을 확인해 입력한다. 누락하거나 비워 두면 설정 검사에서 중단한다. GID 10000/10010은 각각 `serving-bundles`/`serving-observe`여야 하며 다른 그룹과 충돌하면 중단한다. 다른 GID를 쓰면 Gateway 보조 그룹과 사용자 수집기도 함께 맞춘다. 배포의 Gateway UID를 `GATEWAY_UID`로 지정한다. 기본값은 10000이며 설치기가 감시 서비스의 `--trusted-owner-uid`에 전달한다. 설치 원본과 `/opt/byul/runtime`는 서로 다른 경로여야 한다.
 
 입력 파일의 소유자는 root 또는 설치 수행자여야 한다. `sudo` 실행 시 원래 호출자의 `SUDO_UID`도 허용하므로 같은 0600 입력으로 점검과 실제 설치를 실행할 수 있다.
 
@@ -23,6 +23,8 @@ sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --
 sudo systemctl enable --now serving-runtime-agent
 ```
 
+노드 설치기는 고객 패키지와 같은 소스 선별기를 사용한다. 갱신 중 이전 설치에서 복사된 개발 도구와 재현 자료는 `/opt/byul/byul-development-*` 아래 root 전용으로 옮긴다. 자기 승인 모듈이나 링크 등 신뢰할 수 없는 대상이 발견되면 설치를 중지한다. 기존 LAB 전환 준비는 검토한 저장소에서 별도로 수행한다.
+
 **에이전트는 자동으로 켜지지 않는다.** 설치기는 에이전트 단위 파일만 설치하고, 마지막 단계에서 `disable`해 부팅 때도 켜지지 않게 둔다. 모드(`--dry-run`/`--execute`)와 상관없다. 에이전트는 승인된 요청으로 서버를 바꿀 수 있으므로, 플랫폼 연결·승인 대기 요청을 확인한 사람만 위 명령으로 시작한다. 다시 설치하면 에이전트는 다시 꺼진 상태가 된다.
 
 설치기의 `--dry-run`은 **호스트 무변경 사전 점검**이다. 계정/파일/서비스/GRUB 변경, 클러스터 조회·접속, 다운로드를 하지 않는다. 실제 `visudo`·systemd 검증과 계정에서의 읽기·정책 수집은 설치 때 수행한다. `--execute`는 설치될 agent의 실행 모드만 바꾸므로 `--dry-run --execute`로 점검할 수 있다. 에이전트 기본은 기존 운영 값의 `--dry-run`이며 LAB 자기 승인·감시 기간 단축을 넣지 않는다. 입력 값, 파일 내용, 렌더링 결과, 외부 명령의 stdout/stderr는 출력하지 않는다. 셸 tracing을 켜지 않는다.
@@ -30,6 +32,8 @@ sudo systemctl enable --now serving-runtime-agent
 일반 계정의 점검은 필요한 호스트 파일을 읽을 수 있을 때만 가능하다. 기존 `/var/lib/serving-runtime`·`/etc/serving-runtime`·`/etc/sudoers.d` 등의 접근이 거부되면 `PERMISSION_DENIED`로 중단하므로 sudo로 다시 점검한다. 실패 출력은 단계 번호·점검 이름·이유 코드와 고정된 설명을 제공한다(0/9는 입력·사전 점검·설치 잠금/서비스 중지). 예: `단계 4/9; 점검 SUDOERS_VALIDATE; 이유 VISUDO_FAILED`, `PERMISSION_DENIED:/var/lib/serving-runtime`, `COMMAND_FAILED:systemctl`. 권한 오류의 경로는 허용된 고정 시스템 경로만 표시하며 입력 경로·설정 값·토큰·명령 출력은 숨긴다.
 
 설치 전 `/etc/sudoers.d`의 관리 파일 `serving-runtime-agent` 이외 파일에서 `BYUL_BUNDLE_APPLY` 또는 `runtime-agent` 규칙을 발견하면 `SUDOERS_ALIAS_CONFLICT` 또는 `SUDOERS_RULE_CONFLICT`와 **파일 이름만** 보고하고 중단한다. 주석은 제외하며 백업 파일도 점검한다. 자동 삭제하지 않으므로 운영자가 기존 규칙을 검수·통합한 뒤 재실행한다. sudoers를 설치한 뒤 전체 `visudo -c`가 종료 0이고 stderr 경고가 없어야 systemd 설치·서비스 시작을 진행한다. 실패 시 설치한 sudoers는 남으므로 아래 백업·복원 절차를 따른다. context는 검증된 식별자에서 `-`·`_`를 유지하고 정규식의 `.`만 `\.`로 이스케이프한다.
+
+`AGENT_TOKEN_FILE`은 0600 권한으로 보관하세요. 토큰은 공백 없는 표시 가능 ASCII 한 줄이며 마지막에 LF 또는 CRLF를 한 번 허용합니다. 파일 전체는 1 MiB 이하여야 합니다. 기존 파일에 공백이나 빈 줄이 있으면 설치 전 발급한 원문과 대조하세요.
 
 실제 설치는 세 서비스를 먼저 중지하고 계정 → root 소유 코드/venv/.pth → 비밀 설정 → sudoers → systemd → 공유 폴더 → baseline → 서비스 순으로 진행한다. Python 의존성이 없는 현재 runtime에 맞춰 `venv --without-pip`와 두 경로의 `.pth`를 사용하므로 패키지 다운로드도 없다. 동일 파일은 교체하지 않고 권한을 검증한다. 설정 파일은 root 소유 디렉터리(0750 root:runtime-agent)에 두며, agent.token만 0600 runtime-agent, viewer.env/kubeconfig/agent.env/선택 CA는 0640 root:runtime-agent다. 설치 경로의 링크, root 소유/go-w 위반은 거부한다. 실패하면 즉시 중단하며 이미 적용한 단계는 남으므로 원인을 수정한 뒤 같은 명령을 다시 실행한다.
 
@@ -41,15 +45,15 @@ baseline이 없을 때만 `--capture-baseline`을 사용한다. runtime-agent로
 
 ## 노드 역할(`--role`)
 
-Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split](../gpu-lab-split/README.md))에서는 노드마다 역할을 정한다. 기본값 `all`은 지금까지와 같다(한 노드에 전부).
+Gateway를 엔진이 없는 CPU 노드로 옮기는 분리 배치([gpu-lab-split](../../lab/gpu-lab-split/README.md))에서는 노드마다 역할을 정한다. 기본값 `all`은 지금까지와 같다(한 노드에 전부).
 
-| 역할 | 설치하는 서비스 | 준비하는 폴더 | 하지 않는 것 |
+| 역할 | 설치하는 서비스 | 준비하는 폴더 | 제외 항목 |
 |---|---|---|---|
 | `all` | tetragon-status, gpu-status, monitor-window, agent | 전부 | — |
 | `control` | tetragon-status, monitor-window, agent | 기록(DATA), bundles, verification, 관측 폴더 전부(`gpu-status` 포함: 엔진 노드 GPU 상태를 받아 쓰는 자리) | gpu-status 서비스 |
 | `engine` | gpu-status | 관측 폴더와 `gpu-status`만 | sudoers·agent·kubeconfig·플랫폼 입력, baseline, BPF LSM 설정, 기록·bundles·verification 폴더 |
 
-`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다(`OBSERVE_GID` 등 기본값만 있어도 된다). `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
+`engine` 역할의 설정 파일에는 플랫폼·토큰·kubeconfig 항목이 필요 없다. 관측 폴더 소유자인 `OBSERVATION_USER`는 필수이며 `OBSERVE_GID`는 기본값을 쓸 수 있다. `control` 노드에도 사용자 서비스(observation-feed, tetragon-stream, tetragon-identities, 선택으로 engine-receipts)는 설치기가 설치하지 않으며 아래 절차대로 둔다. 식별 서비스에는 Gateway와 같은 노드의 시계를 쓰도록 `--clock-gateway-pod`를 준다. 엔진 노드의 BPF LSM·Tetragon 설정은 이미 되어 있다고 보고 `engine` 역할이 바꾸지 않는다. monitor-window와 agent를 통제 노드에 두는 것은 두 서비스가 Gateway 기록·관측 폴더·bundles와 같은 노드에서 돌아야 해서이며, 설계 문서(09)에는 명시되지 않은 배치다.
 
 ```bash
 sudo bash deploy/install/install-runtime-node.sh --config /secure/install.env --role control --dry-run --capture-baseline
@@ -58,15 +62,15 @@ sudo bash deploy/install/install-runtime-node.sh --config /secure/engine.env --r
 
 ## 별도 사용자 서비스
 
-공유 폴더 단계 `6–7/9`의 `VERIFICATION_PERMISSIONS`는 `/srv/serving/verification`을 root 소유·OBSERVE_GID·2750으로, `approved`를 root 소유·GATEWAY_DATA_GID·2750으로, `candidates`를 OBSERVATION_USER 소유·OBSERVE_GID·2750으로 멱등 준비한다. 계정 단계는 OBSERVATION_USER의 관측 그룹 가입도 확인·보완한다. 기존 사용자 서비스는 재시작 후 그룹을 확인한다. 승인 파일은 자동 생성/교체하지 않는다. [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)의 도구가 후보/승인 문서·검토 기록을 명시 0640으로 원자 저장한다. Gateway에는 approved만 읽기 전용으로 붙인다. 모델 파일의 UID 10000 읽기 권한과 엔진/Gateway의 snapshot 일치는 운영자가 확인한다. 모델/구성 기준선은 설치기의 Tetragon baseline과 별개다. 새 Gateway의 폐기 목록 인자를 적용하기 전에 빈 목록 여부까지 사람이 검토·게시해야 하며, 파일 없음/읽기 오류는 기존 규칙대로 추론을 비활성화한다.
+공유 폴더 단계 `6–7/9`의 `VERIFICATION_PERMISSIONS`는 `/srv/serving/verification`을 root 소유·OBSERVE_GID·2750으로, `approved`를 root 소유·GATEWAY_DATA_GID·2750으로, `candidates`를 OBSERVATION_USER 소유·OBSERVE_GID·2750으로 멱등 준비한다. 계정 단계는 OBSERVATION_USER의 관측 그룹 가입도 확인·보완한다. 기존 사용자 서비스는 재시작 후 그룹을 확인한다. 승인 파일은 자동 생성/교체하지 않는다. [업데이트 검증 후보와 승인](../../docs/업데이트검증_후보와승인.md)의 도구가 후보/승인 문서·검토 기록을 명시 0640으로 원자 저장한다. Gateway에는 approved만 읽기 전용으로 붙인다. 모델 파일의 Gateway UID 읽기 권한과 엔진/Gateway의 snapshot 일치는 운영자가 확인한다. 모델/구성 기준선은 설치기의 Tetragon baseline과 별개다. 새 Gateway의 폐기 목록 인자를 적용하기 전에 빈 목록 여부까지 사람이 검토·게시해야 하며, 파일 없음/읽기 오류는 기존 규칙대로 추론을 비활성화한다.
 
-`byul-observation-feed`·`byul-tetragon-identities`는 현재 서버처럼 **ubuntu 사용자 서비스**로 유지한다. 설치기는 이 둘을 중지·설치·시작하지 않는다. [GPU LAB README](../gpu-lab/README.md)의 식별 수집 절차에 따라 설치기의 root 소유 코드·context·namespace·GID를 맞추고 사용자 manager의 그룹과 필요 시 linger를 검수한다. `/srv/serving/observation`의 소유자는 `OBSERVATION_USER`, GID는 10010, mode는 2750이며 새 식별 자료는 명시 0640이다. 실제 사용자 서비스 재시작 뒤 폴더 setgid와 파일 GID·0640, Gateway 읽기를 확인한다. 같은 경로에 수집기를 중복 실행하지 않는다.
+`byul-observation-feed`·`byul-tetragon-identities`는 `OBSERVATION_USER` 계정의 사용자 서비스로 유지한다. 설치기는 이 둘을 중지·설치·시작하지 않는다. [GPU LAB README](../../lab/gpu-lab/README.md)의 식별 수집 절차에 따라 설치기의 root 소유 코드·context·namespace·GID를 맞추고 사용자 manager의 그룹과 필요 시 linger를 검수한다. `/srv/serving/observation`의 소유자는 `OBSERVATION_USER`, GID는 10010, mode는 2750이며 새 식별 자료는 명시 0640이다. 실제 사용자 서비스 재시작 뒤 폴더 setgid와 파일 GID·0640, Gateway 읽기를 확인한다. 같은 경로에 수집기를 중복 실행하지 않는다.
 
 설치기는 관측 폴더 하위 `tetragon-status`를 runtime-agent 소유·관측 GID·2750으로, `lab-reports`를 OBSERVATION_USER 소유·관측 GID·2750으로 준비한다. 상위 2750에는 runtime-agent의 쓰기 권한이 없으므로 상태 전용 하위 폴더를 사용한다. 상태 서비스의 `--public-output`과 `ReadWritePaths`는 그 하위 폴더로 제한한다. 원본 `/var/lib/serving-runtime/tetragon-state.json`과 baseline/evidence 권한·위치는 유지한다. 공개 사본만 명시 0640으로 원자 교체하며 부모 setgid와 그룹을 보존한다. 최초 baseline 캡처에도 공개 사본 옵션을 쓴다.
 
 공개 사본은 허용 필드만 남기고 노드명·Pod UID·컨테이너 ID를 사본 내 별칭으로 바꾼다. raw 명령/출력·임의 부가 필드·오류 원문·복구 epochs는 내보내지 않는다. 모드·spec 해시·커널 기능과 재판정에 필요한 시험 이벤트/수치·시각은 유지한다. 별칭은 호스트의 실제 식별값이 아니며 다른 회차와 대조할 식별자로 사용하지 않는다. 상세 오류·원본 근거는 호스트 전용 기록에서 확인한다. Gateway는 기존 관측 readOnly mount로 사본을 읽으며 root 상태 폴더나 Kubernetes 자격을 받지 않는다.
 
-Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절차](../gpu-lab/README.md#대시보드-상태와-lab-보고서-연결)에 따라 운영자가 유지보수 시 실행하고 `lab-reports`에 0640 최소 JSON을 게시한다. 새 설치·아직 시험하지 않은 환경은 Gateway API에서 `missing`이다. 코드·상태 서비스·Gateway 이미지를 같은 판으로 갱신하고 수집기 재시작 뒤 Gateway 경로와 그룹 읽기를 확인한다.
+Lab 보고서는 자동 생성하지 않는다. [GPU LAB의 보고서 생성 절차](../../lab/gpu-lab/README.md#대시보드-상태와-lab-보고서-연결)에 따라 운영자가 유지보수 시 실행하고 `lab-reports`에 0640 최소 JSON을 게시한다. 새 설치·아직 시험하지 않은 환경은 Gateway API에서 `missing`이다. 코드·상태 서비스·Gateway 이미지를 같은 판으로 갱신하고 수집기 재시작 뒤 Gateway 경로와 그룹 읽기를 확인한다.
 
 ## 설치 전 클러스터 점검
 
@@ -85,6 +89,8 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 `--node-selector`로 Gateway·엔진을 배치할 노드를 선택한다. 생략하면 조회한 노드 전체를 점검한다. GPU 용량 집계에는 스케줄링 가능한 Ready 노드를 쓰고, Cilium·Tetragon 상태는 선택된 노드 모두에 표시한다. 기본 DaemonSet 이름은 `cilium`, `tetragon`이고, 이름공간은 각각 `kube-system`이다. 이름공간을 달리 설치했다면 `--cilium-namespace`, `--tetragon-namespace`로 지정한다. 운영자 읽기용 kubeconfig에는 노드 `list`, 지정 CRD·DaemonSet `get`, 두 구성요소 이름공간의 Pod `list` 권한이 필요하다.
 
+DaemonSet 이름이 다르면 `install-preflight` 실행 환경에서 `BYUL_CILIUM_DAEMONSET`과 `BYUL_TETRAGON_DAEMONSET`에 각각 실제 이름을 지정한다. 이름공간은 기존 옵션으로 따로 지정한다.
+
 노드별 `worker_coverage`는 해당 DaemonSet UID가 제어하는 할당 Pod를 확인한다. 종료 중이 아닌 Running·Ready Pod가 있으면 `ready`, 할당 Pod가 없으면 `absent`, 할당됐지만 준비된 Pod가 없으면 `unready`, Pod 목록을 확인할 수 없으면 `unknown`이다. 기본 출력은 노드 이름순으로 `worker-1`부터 표시한다. 운영자가 노드를 직접 식별하려면 `--show-node-names`를 명시한다. 클러스터 context, 리소스 원문, 자격 증명, kubectl 오류 원문은 출력하지 않는다.
 
 종료 코드 0은 위 조회 항목이 모두 충족된 상태, 1은 하나 이상 미충족, 2는 미충족 판정 없이 조회 실패·권한 부족 등으로 하나 이상 확인할 수 없는 상태다. GPU 수는 노드가 보고한 할당 가능 총량이다. 현재 여유 GPU, Pod의 노드 선택·taint 조건, 대상 노드별 센서 적재·수집과 실제 정책·추론은 배포 및 인수 단계에서 확인한다.
@@ -102,11 +108,11 @@ serving-runtime install-preflight --kubeconfig /secure/cluster-readonly.yaml \
 
 ## 되돌리기
 
-설치 전 `/etc/systemd/system/serving-runtime-{agent,tetragon-status,monitor-window}.service`, `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 세 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.
+설치 전 역할(`--role`)에 따라 해당되는 서비스 단위(`/etc/systemd/system/serving-runtime-{agent,tetragon-status,gpu-status,monitor-window}.service`, 선택 `byul-cache-observer.service`), `/etc/sudoers.d/serving-runtime-agent`, `/etc/serving-runtime`, `/opt/byul/runtime`, 관련 폴더 소유자·권한 및 각 서비스의 활성/enable 상태를 root 전용 장소에 백업한다. 토큰이 포함된 백업은 출력하거나 Git에 넣지 않는다.
 
-서비스 세 개를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 세 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
+설치된 서비스(`serving-runtime-agent`, `serving-runtime-tetragon-status`, `serving-runtime-gpu-status`, `serving-runtime-monitor-window` 및 선택 `byul-cache-observer`)를 `systemctl disable --now`로 중지한 뒤 기존 단위·코드·설정을 복원한다. sudoers 복원본은 반드시 `visudo -cf`를 통과한 뒤 설치하고 `systemctl daemon-reload`한다. 신규 설치 제거 시에는 이 설치기가 만든 단위와 sudoers만 제거한다. 원래 활성/enable 상태는 기록에 맞춰 복구한다. 비밀 설정과 코드 삭제는 경로를 직접 확인한 후 수행한다. 공유 데이터·묶음·baseline/evidence와 사용자 수집기는 보존하고, 계정·그룹은 다른 사용자가 없음을 확인하기 전 삭제하지 않는다. BPF LSM 변경을 되돌리려면 관리 파일만 백업/제거하고 기존 GRUB 설정을 복원해 `update-grub` 후 유지보수 재부팅한다. 자동 uninstall·자동 재부팅은 제공하지 않는다.
 
-근거: [AWS 5회차](../../docs/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../docs/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../docs/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../docs/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
+근거: [AWS 5회차](../../validation-reports/AWS_GPU_서버5회차_결과_20261106.md), [6회차](../../validation-reports/AWS_GPU_서버6회차_결과_20261108.md), [7회차](../../validation-reports/AWS_GPU_서버7회차_결과_20261108.md), [8회차](../../validation-reports/AWS_GPU_서버8회차_결과_20261108.md), [원격운영 §14](../../docs/원격운영_사용과검증.md#14-운영-배치-수집기https토큰).
 
 ## 고객 Gateway 배포 뒤 실제 명세 점검
 
@@ -212,7 +218,9 @@ cd /opt/byul/runtime
 
 `byul-observation-feed` template은 기존 Hubble+legacy Tetragon 기본 동작을 유지한다. template을 복사하는 것만으로 Tetragon을 끄지 않는다. 전환 시 기존 observation owner로 다음 한 명령을 실행한다. root system 설치기를 먼저 완료하고, `prepare_tetragon_deployment`로 생성·검토한 정책 이름과 실제 적용 정책·sentinel·현재 context를 대조한다. 이 명령은 클러스터 정책과 canonical 상태 서비스를 변경하지 않는다.
 
-기존 user feed가 `/usr/bin/python3`나 `%h` 코드 사본을 사용한다면, 먼저 동일 observation 사용자로 unit만 이행한다. 기존 unit과 실행/enable 상태를 사용자 전용 0700 백업 위치에 보존하고, root 설치기에서 복사한 새 template이 legacy Tetragon을 계속 포함하는지 검토한다. 다음 단계는 새 template의 기존 context·output·reader-group·selector·interval을 해당 서버의 원래 값과 대조한 뒤 수행한다. 값이 다르면 검토된 같은 값으로 조정하고 기존 unit을 덮기 전에 백업한다.
+SGLang 호스트 랩의 사용자 feed 템플릿은 [SGLang unit](../../lab/gpu-lab-sglang/byul-observation-feed.service)입니다. 저장소의 Runtime 디렉터리를 기준으로 해당 unit을 선택하고, 호스트 경로와 Python 버전을 확인합니다. 단계 시간표를 수집할 때는 `--phase-engine sglang`을 유지합니다. 아래 명령은 설치형 `/opt/byul/runtime`으로 이전하는 절차이며, SGLang을 이전하는 경우 검토용 unit에 같은 엔진 인자를 반영합니다.
+
+기존 user feed가 `/usr/bin/python3`나 `%h` 코드 사본을 사용한다면, 먼저 동일 observation 사용자로 unit만 이행한다. 기존 unit과 실행/enable 상태를 사용자 전용 0700 백업 위치에 보존하고, 검토할 저장소의 새 template이 legacy Tetragon을 계속 포함하는지 검토한다. 다음 단계는 새 template의 기존 context·output·reader-group·selector·interval을 해당 서버의 원래 값과 대조한 뒤 수행한다. 값이 다르면 검토된 같은 값으로 조정하고 기존 unit을 덮기 전에 백업한다.
 
 ```sh
 byul_unit_backup=$(mktemp -d "$HOME/.byul-observation-backup.XXXXXX")
@@ -221,10 +229,11 @@ cp -p "$HOME/.config/systemd/user/byul-observation-feed.service" "$byul_unit_bac
 chmod 600 "$byul_unit_backup/byul-observation-feed.service"
 systemctl --user is-active byul-observation-feed.service > "$byul_unit_backup/active-state.txt"
 systemctl --user is-enabled byul-observation-feed.service > "$byul_unit_backup/enabled-state.txt"
-cp /opt/byul/runtime/deploy/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
+# 저장소의 runtime 디렉터리에서 실행한다. SGLang은 위에 연결한 unit을 사용한다.
+cp lab/gpu-lab/host/byul-observation-feed.service "$byul_unit_backup/reviewed-feed.service"
 ```
 
-`reviewed-feed.service`의 context·output·reader-group·selector·interval을 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다.
+`reviewed-feed.service`의 context·output·reader-group·selector·interval과 SGLang의 엔진 인자를 기존 unit과 대조·조정한 뒤 다음을 실행한다. interpreter와 코드 경로는 `/opt/byul/runtime`을 유지한다. 아래 검사는 제공된 템플릿처럼 ExecStart 한 줄에 context와 절대 출력 경로를 직접 지정한 경우에 사용한다. 변수·지시자 치환이나 여러 줄을 쓰면 실제 적용값을 먼저 확인한다.
 
 ```sh
 cp "$byul_unit_backup/reviewed-feed.service" "$HOME/.config/systemd/user/byul-observation-feed.service"
@@ -233,21 +242,35 @@ export BYUL_FEED_RESTARTED_AT=$(date +%s)
 systemctl --user restart byul-observation-feed.service
 systemctl --user is-active --quiet byul-observation-feed.service
 # 새 프로세스의 Hubble/Tetragon heartbeat를 최대 30초 기다려 검증한다.
-/opt/byul/runtime/.venv/bin/python - <<'PYVERIFY'
+/opt/byul/runtime/.venv/bin/python - "$byul_unit_backup/reviewed-feed.service" <<'PYVERIFY'
 from datetime import datetime
-import json, os, time
+import json, os, shlex, sys, time
 from pathlib import Path
+command, = [line.split("=", 1)[1] for line in Path(sys.argv[1]).read_text().splitlines()
+            if line.startswith("ExecStart=")]
+args = shlex.split(command)
+def option(name):
+    if args.count(name) != 1 or any(x.startswith(name + "=") for x in args):
+        raise SystemExit("Check the reviewed ExecStart arguments")
+    value = args[args.index(name) + 1]
+    if not value or value.startswith("-") or any(c in value for c in "$%"):
+        raise SystemExit("Expected a literal argument")
+    return value
+context = option("--kube-context")
+output = Path(option("--output-dir"))
+if not output.is_absolute():
+    raise SystemExit("Expected an absolute observation directory")
 started = float(os.environ['BYUL_FEED_RESTARTED_AT'])
 for attempt in range(30):
     try:
-        rows = [json.loads((Path('/srv/serving/observation') / (kind+'.heartbeat.json')).read_bytes()) for kind in ('hubble','tetragon')]
+        rows = [json.loads((output / (kind+'.heartbeat.json')).read_bytes()) for kind in ('hubble','tetragon')]
         def valid(row):
             at = datetime.fromisoformat(row['updated_at'].replace('Z','+00:00')).timestamp()
             began = datetime.fromisoformat(row['started_at'].replace('Z','+00:00')).timestamp()
-            return (row['state']=='running' and row['kube_context']=='byul-aws-lab' and started <= began <= at <= time.time() and time.time()-at <= 10 and bool(row['processes']) and all(p['running'] is True for p in row['processes']))
+            return (row['state']=='running' and row['kube_context']==context and started <= began <= at <= time.time() and time.time()-at <= 10 and bool(row['processes']) and all(p['running'] is True for p in row['processes']))
         if all(valid(row) for row in rows):
             break
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     time.sleep(1)
 else:
@@ -272,7 +295,17 @@ PYVERIFY
 [캐시 관측 설정](../../docs/cache-observer.md)의 root 승인 파일·전용 namespace 한정 read-only kubeconfig를 준비하고 `install.env.example`의 CACHE 세 필드를 함께 채운다. 비어 있으면 설치/시작하지 않는다. 기존 agent 수동 시작, baseline 보존, BPF 재부팅 필요 시 수집 서비스 중지 규칙은 그대로 적용한다.
 
 
+### 센서 대상 지정
+
+`ENGINE_SELECTOR`에 엔진 Pod의 라벨을 입력한다(기본 `app=serving-engine`, 여러 조건은 쉼표로 구분). 최초 기준 상태 수집과 이후 상태 서비스가 같은 선택자를 사용한다. `MONITOR_POLICIES`를 지정하면 해당 namespace의 기준 상태에 지정한 정책이 모두 존재해야 하며 상태 수집과 감시 구간 산출에 같은 목록을 전달한다. 생략 시 기존 감시 구간 대상은 `runtime-tg-secret-01`이다. 이 값은 센서에 정책을 새로 설치하거나 차단 모드를 바꾸지 않는다.
+
+센서 이름을 바꾼 환경에서는 호스트 설치 파일의 `TETRAGON_DAEMONSET`, `TETRAGON_CONTAINER`, `TETRAGON_SELECTOR`를 실제 배포에 맞춘다. 수집기 설정에도 같은 컨테이너와 라벨을 쓴다. 별도 명령으로 설치 사전 점검이나 모드 조회를 실행할 때는 `BYUL_SENSOR_NAMESPACE`, `BYUL_TETRAGON_DAEMONSET`, `BYUL_TETRAGON_CONTAINER`, `BYUL_TETRAGON_SELECTOR` 환경변수를 지정한다. `tools.agent_rbac`의 render와 check는 `--tetragon-daemonset`으로 같은 이름을 지정한다. 에이전트는 DaemonSet UID와 Pod 소유자가 일치하는지 검사하고 모드 전환 전 준비된 단일 노드를 요구한다.
+
+`SENSOR_NAMESPACE`에는 Tetragon이 설치된 네임스페이스를 지정합니다. 기본값은 `kube-system`입니다.
+
 ### 번들 읽기 그룹 전달
+
+`GATEWAY_UID`는 Gateway의 실행 UID와 일치시킵니다. 기본값은 10000이며 데이터 폴더와 엔진 감사·관리 기록 폴더의 소유자, 모니터가 신뢰하는 작성자에 적용합니다.
 
 `GATEWAY_DATA_GID=12000`처럼 그룹을 바꿔 설치하면 설치기가 번들 루트를 `root:12000`, 모드 `2750`으로 준비합니다. 번들 적용·기존 번들 검증은 이 루트의 그룹을 사용합니다. 기본값은 10000입니다. 루트가 root 소유가 아니거나 그룹이 0이면 적용을 거부합니다. 그룹을 바꿀 때는 Gateway와 서비스의 그룹 설정도 같은 설치 입력으로 준비하세요.
 

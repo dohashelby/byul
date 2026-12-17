@@ -23,6 +23,7 @@ import { isTetragonBlockAttempt, tetragonBlockAction } from "../../lib/tetragon"
 import { collectorNeedsAttention, useRuntimeProblems } from "./problems";
 import { EventWindowNote } from "./EventWindowNote";
 import { RuntimeCheckScope } from "./RuntimeCheckScope";
+import { eventFilterValues, eventMatches } from "./ui/EventFilters";
 import { ObservationOriginBadge, ScopeBadges, StateBadge, Subtabs, TableCard, formatTime, rt } from "./parts";
 
 const FLAGGED = ["outside_allowlist", "suspect_binary", "exec_from_cache", "phase_unknown", "phase_signal_unverified"];
@@ -80,7 +81,7 @@ function CollectorSummary({ c }: { c: Collector }) {
   const d = c.detail;
   if (!d) {
     return c.source === "engine_audit_health"
-      ? <div className="small muted">KV 출처 표 누락 관측 없음 · 자원 누락 관측 없음<br />KV 훅 오류 관측 없음 · 설치 오류 관측 없음<br />vLLM 감사 훅 오류 관측 없음 · SGLang 감사 훅 오류 미수집</div>
+      ? <div className="small muted">엔진 감사 상세 미수집</div>
       : null;
   }
   const lines: [ReactNode, boolean][] = [];
@@ -93,12 +94,12 @@ function CollectorSummary({ c }: { c: Collector }) {
       c.state === "degraded",
     ]);
     lines.push([
-      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "관측 없음"} · 자원 누락 {d.kv_resource_omitted ?? "관측 없음"}
-        <br />KV 훅 오류 {d.kv_hook_errors ?? "관측 없음"} · 설치 오류 {d.kv_hook_install_errors ?? "관측 없음"}</>,
+      <>KV 출처 표 누락 {d.kv_prefix_omitted ?? "미수집"} · 자원 누락 {d.kv_resource_omitted ?? "미수집"}
+        <br />KV 훅 오류 {d.kv_hook_errors ?? "미수집"} · 설치 오류 {d.kv_hook_install_errors ?? "미수집"}</>,
       [d.kv_prefix_omitted, d.kv_resource_omitted, d.kv_hook_errors, d.kv_hook_install_errors].some((count) => (count ?? 0) > 0),
     ]);
     lines.push([
-      <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "관측 없음"}</>,
+      <>vLLM 감사 훅 오류 {d.vllm_hook_errors ?? "미수집"}</>,
       (d.vllm_hook_errors ?? 0) > 0,
     ]);
     lines.push([
@@ -279,12 +280,16 @@ export function RuntimeObservePage() {
   const kind = params.get("kind");
   const kindFilter = kind === "process" || kind === "file_access" || kind === "process_exec" || kind === "process_exit" ? kind : "";
   const scope: Record<string, string> = !env && targetRef ? { target: targetRef } : {};
-  const observations = (events.data?.items ?? []).filter((e) => e.observation);
-  // Hubble은 DROPPED를 먼저 보여준다.
-  const hubble = observations.filter((e) => e.source === "hubble"
-    && inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
-  const tetragonAll = observations.filter((e) => e.source === "tetragon");
-  const scoped = tetragonAll.filter((e) => inRange(e.occurred_at ?? e.recorded_at, range) && matchesTarget(e.target_ref, env, targetRef));
+  const useRecordedTime = params.get("event_time") === "recorded";
+  const filters = eventFilterValues(params);
+  const allObservations = (events.data?.items ?? []).filter((event) => event.observation);
+  const tetragonAll = allObservations.filter((event) => event.source === "tetragon");
+  const observations = allObservations.filter((event) =>
+    matchesTarget(event.target_ref, env, targetRef)
+      && inRange(useRecordedTime ? event.recorded_at : event.occurred_at ?? event.recorded_at, range)
+      && eventMatches(event, filters));
+  const hubble = observations.filter((e) => e.source === "hubble");
+  const scoped = observations.filter((e) => e.source === "tetragon");
   const tetragon = scoped.filter((e) => kindFilter === "process"
     ? ["process_exec", "process_exit"].includes(e.observation!.kind) : !kindFilter || e.observation!.kind === kindFilter);
   const item = status.data?.item;
@@ -294,6 +299,7 @@ export function RuntimeObservePage() {
       <PageHead title={sub === "checks" ? "점검 범위" : sub === "hubble" ? "네트워크 이벤트 (Hubble)" : sub === "tetragon" ? "프로세스·파일 이벤트 (Tetragon)" : "수집 상태"}>
         {sub !== "hubble" && <Technical title="관측 범위">관측 자료의 환경은 행마다 표시됩니다. 요청 화면의 엔진과 다른 환경일 수 있습니다.</Technical>}
         {sub !== "checks" && sub !== "collectors" && <EventWindowNote data={events.data} />}
+        {useRecordedTime && (sub === "hubble" || sub === "tetragon") && <small>기간 기준 · 기록 시각</small>}
       </PageHead>
       {sub === "collectors" && item && (
         <div className={rt.collectorStats}>
@@ -323,15 +329,21 @@ export function RuntimeObservePage() {
                 <div className={runtimeUi.tableBorder}>
                 <table className={rt.statusTable}>
                   <thead>
-                    <tr><th>관측 연결</th><th>상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
+                    <tr><th>관측 연결</th><th>수집 상태</th><th>최근 성공</th><th>오류</th><th>출처</th></tr>
                   </thead>
                   <tbody>
                     {res.item.collectors.slice(pagination.start, pagination.end).map((c) => (
                       <tr key={c.source}>
                         <td>
                           <strong>{collectorNames[c.source] ?? "기타 수집기"}</strong>
-                          <Technical title="수집 정보"><code>{c.source}</code>{c.detail?.kind !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
-                          {(c.detail?.kind === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
+                          {c.detail?.kind === "asset_integrity" && (
+                            <div className={c.detail.intact === false ? rt.problem : rt.sub}>
+                              {c.detail.intact === false ? "무결성 확인 필요"
+                                : c.state === "ok" && c.detail.intact === true ? "무결성 일치" : "무결성 미확인"}
+                            </div>
+                          )}
+                          <Technical title="수집 정보"><code>{c.source}</code>{c.source !== "engine_audit_health" && c.detail?.kind !== "record_retention" && <CollectorSummary c={c} />}</Technical>
+                          {(c.source === "engine_audit_health" || c.detail?.kind === "record_retention") && <CollectorSummary c={c} />}
                         </td>
                         <td><StateBadge value={c.state} /></td>
                         <td>{formatTime(c.last_success_at)}</td>
@@ -400,7 +412,7 @@ export function RuntimeObservePage() {
           <Pagination state={pagination} />
           {tetragon.length === 0 && <p className={rt.empty}>프로세스·파일 이벤트 미수집. 수집 상태와 기간을 확인하세요.</p>}
           <p className="notice" style={{ padding: "8px 16px 12px" }}>
-            프로세스·파일 이벤트 (Tetragon)의 Override는 차단 시도 기록입니다. 실제 EPERM 결과는 「검증 시험 (Lab)」의 L-05 결과에서 확인합니다.
+            Override는 차단 시도입니다. 실제 접근 거부(EPERM)는 Lab 시험 L-05에서 확인하세요.
           </p>
         </TableCard>
         }</Query>

@@ -1,3 +1,4 @@
+import { ReportDeployment } from "./ReportDeployment";
 import { formatLocal } from "../lib/time";
 import { useState } from "react";
 import { ReportConsole } from "../components/spatial/UpdateConsole";
@@ -48,7 +49,7 @@ export function ResultsPage() {
                   <span className="muted">보고서</span>
                   <select className="select" title={current && `${current.report_ref.id} · SHA-256 ${current.report_ref.sha256}`} value={current ? reportSearch(current.report_ref) : ""} onChange={(e) => {
                     const chosen = new URLSearchParams(e.target.value);
-                    patch({ report: chosen.get("report"), revision: chosen.get("revision"), sha256: chosen.get("sha256"), sel: null });
+                    patch({ report: chosen.get("report"), revision: chosen.get("revision"), sha256: chosen.get("sha256"), sel: null, apply: null });
                   }}>
                     {!current && <option value="" disabled>선택한 보고서 없음</option>}
                     {data.items.map((r) => (
@@ -74,9 +75,10 @@ function Report({ id, revision, sha256, selected, onSelect, spatial }: { spatial
   sha256: string | null; selected: string | null; onSelect: (id: string | null) => void }) {
   const [area,setArea] = useState("");
   const q = useResult(id, revision, sha256);
-  const overview = useOverview(null);
+  const overview = useOverview(null, spatial);
   return <Query q={q}>{(d) => <>
     {spatial && <ReportConsole overview={overview.data} overviewError={overview.isError} reference={d.item?.report_ref} report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
+    {d.item && <ReportDeployment report={d.item} candidate={d.deployment_candidate} />}
     <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />
   </>}</Query>;
 }

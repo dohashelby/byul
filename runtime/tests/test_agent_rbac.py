@@ -22,6 +22,33 @@ def allowed(objects, scope, verb, resource, group, namespace="serving-lab", tetr
 
 
 class RenderTests(unittest.TestCase):
+    def test_gateway_scope(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", BYUL_GATEWAY_DEPLOYMENT="edge.one"):
+            objects = agent_rbac.render("serving-lab", "kube-system")
+            args = (objects, "ns", "patch", "deployments", "apps")
+            self.assertTrue(allowed(*args, name="edge.one"))
+            self.assertFalse(allowed(*args, name="serving-gateway"))
+        with patch.dict("os.environ", BYUL_GATEWAY_DEPLOYMENT="*"), self.assertRaises(ValueError):
+            agent_rbac.render("serving-lab", "kube-system")
+
+    def test_renamed_daemonset_remains_name_scoped_in_role_and_check(self):
+        objects = agent_rbac.render("serving-lab", "kube-system", tetragon_daemonset="tenant-agent")
+        args = (objects, "tetragon", "get", "daemonsets", "apps")
+        self.assertTrue(allowed(*args, name="tenant-agent"))
+        self.assertFalse(allowed(*args, name="tetragon"))
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "no", "")
+
+        agent_rbac.check("ctx", "serving-lab", "kube-system", runner=runner, tetragon_daemonset="tenant-agent")
+        self.assertTrue(any("daemonsets.apps/tenant-agent" in command for command in calls))
+        self.assertFalse(any("daemonsets.apps/tetragon" in command for command in calls))
+        with self.assertRaises(ValueError):
+            agent_rbac.render("serving-lab", "kube-system", tetragon_daemonset="*")
+
     def setUp(self):
         self.objects = agent_rbac.render("serving-lab", "kube-system")
 

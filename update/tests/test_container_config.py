@@ -134,6 +134,38 @@ def _run(tmp_path, docker, values=None, cfg_extra=None, *, probe=_probe, gpu_cou
         del registry.EXECUTORS["container_config:sim"]
 
 
+@pytest.mark.parametrize("configured,expected", [(None, 30.0), (0.75, 0.75), (3, 3.0), (45, 45.0)])
+def test_normal_control_uses_explicit_request_timeout(tmp_path, configured, expected):
+    calls = []
+
+    def record(network, requests, timeout):
+        calls.append((network, timeout))
+        return _probe(network, requests, timeout)
+
+    settings = {} if configured is None else {"request_timeout": configured}
+    _run(tmp_path, FakeDocker("hardened"), cfg_extra=settings, probe=record)
+    assert calls == [("trusted", expected)]
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, float("nan"), float("inf"), "1"])
+def test_bad_normal_control_timeout_rejected_before_collection(bad):
+    docker = FakeDocker("hardened")
+    executor = ContainerConfigExecutor({"request_timeout": bad}, docker=docker)
+    with pytest.raises(ValueError, match="request_timeout"):
+        executor.validate_policy(None, LAB_POLICY)
+    assert not docker.calls
+
+
+def test_timeout_fingerprint_tracks_effective_control_timeout(tmp_path):
+    fingerprints = []
+    for name, settings in (("implicit", {}), ("same", {"request_timeout": 30}), ("short", {"request_timeout": 3})):
+        directory = tmp_path / name
+        directory.mkdir()
+        _, evd, _ = _run(directory, FakeDocker("hardened"), cfg_extra=settings)
+        fingerprints.append(evd.execution.executor.config_sha256)
+    assert fingerprints[0] == fingerprints[1] != fingerprints[2]
+
+
 def _summary(store, evd):
     return json.loads((store.root / evd.artifacts[0].path).read_text(encoding="utf-8").strip().splitlines()[-1])
 

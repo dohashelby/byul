@@ -290,8 +290,8 @@ native allowlist를 통과하지 못하며 증거에 저장하지 않는다.
 REQ-02의 `tools/capture_route_observations.py`는 기본 모드에서 ENV/입력만 읽고
 Docker·엔진·출력을 만들지 않는다. 명시적 `--execute`도 이미 소유한 컨테이너의
 자료를 읽는 명령이며 기동·pull은 없다. 자료는 DECLARED 첨부이고 EVD/RES·판정·
-자동 등록을 만들지 않는다. runtime `mvp/auth.py`의 권한 판단과
-`mvp/request_records.py`의 요청 기록만으로 rewrite와 최종 handler 실행의 연결은
+자동 등록을 만들지 않는다. Runtime의 [권한 판단](../../runtime/src/serving_runtime/gateway/auth.py)과
+[요청 기록](../../runtime/src/serving_runtime/gateway/request_records.py)만으로 rewrite와 최종 handler 실행의 연결은
 보장되지 않는다. 해당 담당자는 원 method/path·주체 digest·인가 입력/결정·변환 후
 method/path·최종 handler/작업/수행·서버 생성 ingress/upstream ID·요청 digest와 누락
 검출을 제공해야 한다. 클라이언트 ID·프록시 설정·HTTP 200으로 대체하지 않는다.

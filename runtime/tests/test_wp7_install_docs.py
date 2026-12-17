@@ -49,9 +49,9 @@ def test_new_authentication_instructions_create_private_distinct_tokens(tmp_path
 
 
 def test_first_lab_bundle_instructions_need_no_platform_or_previous_bundle(tmp_path, monkeypatch):
-    intent = json.loads((ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text())
+    intent = json.loads((ROOT / "lab/gpu-lab/intent.aws-lab.json").read_text())
     intent["assets"]["cache_generation"].update(image_id="a" * 64, compile_profile="reviewed-profile-1")
-    target = json.loads((ROOT / "deploy/gpu-lab/target.aws-lab.json").read_text())
+    target = json.loads((ROOT / "lab/gpu-lab/target.aws-lab.json").read_text())
     target["engine"]["image_digest"] = "sha256:" + "a" * 64
     (tmp_path / "intent.json").write_text(json.dumps(intent))
     (tmp_path / "target.json").write_text(json.dumps(target))
@@ -64,9 +64,9 @@ def test_first_lab_bundle_instructions_need_no_platform_or_previous_bundle(tmp_p
         valid_until=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
     )
     (tmp_path / "lab-input.json").write_text(json.dumps(cfg))
-    policy_folder = tmp_path / "deploy/gpu-lab"
+    policy_folder = tmp_path / "lab/gpu-lab"
     policy_folder.mkdir(parents=True)
-    (policy_folder / "policy.aws-lab.json").write_bytes((ROOT / "deploy/gpu-lab/policy.aws-lab.json").read_bytes())
+    (policy_folder / "policy.aws-lab.json").write_bytes((ROOT / "lab/gpu-lab/policy.aws-lab.json").read_bytes())
     monkeypatch.chdir(tmp_path)
     exec(compile(snippet("LAB_BUNDLE_SETUP"), str(DOC), "exec"), {})
     bundle = verify_policy_bundle(tmp_path / "lab-first-bundles/fresh-lab-1")

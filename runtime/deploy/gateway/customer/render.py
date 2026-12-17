@@ -10,6 +10,15 @@ import re
 import sys
 
 
+# Both the standalone renderer and the split renderer use the staged source.
+if not __package__:
+    _runtime_src = str(Path(__file__).resolve().parents[3] / "src")
+    if _runtime_src not in sys.path:
+        sys.path.insert(0, _runtime_src)
+
+from serving_runtime.config.config import snapshot_poll_settings
+
+
 NAME = "serving-gateway"
 CONFIG = "/etc/byul/config"
 BUNDLES = "/etc/byul/bundles"
@@ -20,11 +29,16 @@ OBSERVATION = "/srv/serving/observation"
 CAPACITY_FIELDS = {
     "max_concurrent_requests", "max_connections", "relay_timeout_s", "stream_idle_timeout_s",
     "request_deadline_s", "request_header_timeout_s", "request_body_timeout_s", "stream_liveness_interval_s",
-    "status_timeout_s",
+    "status_timeout_s", "fair_queue_wait_s", "fair_queue_max_waiting", "retention_interval_s",
+    "collector_interval_s", "collector_stale_after_s", "asset_interval_s", "target_snapshot_interval_s",
 }
 IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DNS_LABEL = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
 SCOPE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def pinned_image(value):
+    return isinstance(value, str) and IMAGE.fullmatch(value) is not None and not value.endswith("0" * 64)
 
 
 def _absolute(path):
@@ -46,11 +60,18 @@ def _validate(values):
         "client_namespace", "client_labels", "bundle_root", "journal", "observation_host_path", "kube_context",
     }
     optional = {
+        "runtime_uid", "agent_uid", "reader_gid", "gateway_port", "inference_port",
         "direct_engine_pod_port", "capacity", "tolerations", "resources",
         "observation_scope", "cache_salt_secret", "phase_timeline", "backend_credential_secret", "retention_hold",
     }
     if not isinstance(values, dict) or required - values.keys() or values.keys() - required - optional:
         raise ValueError("customer settings fields do not match the template")
+    ports = (values.get("gateway_port", 8080), values.get("inference_port", 9443))
+    if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or ports[0] == ports[1]:
+        raise ValueError("expected distinct unprivileged Gateway and inference ports")
+    ids = (values.get("runtime_uid", 10000), values.get("agent_uid", 10005), values.get("reader_gid", 10010))
+    if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or len(set(ids)) != len(ids):
+        raise ValueError("runtime_uid, agent_uid and reader_gid must be distinct non-root IDs")
     for field in ("namespace", "auth_secret", "tls_secret", "client_namespace", "cache_salt_secret", "backend_credential_secret"):
         if field not in values:
             continue
@@ -60,8 +81,8 @@ def _validate(values):
     secret_names = [values[field] for field in ("auth_secret", "tls_secret", "cache_salt_secret", "backend_credential_secret") if field in values]
     if len(set(secret_names)) != len(secret_names):
         raise ValueError("auth, TLS and cache salt require separate Secrets")
-    if not isinstance(values["gateway_image"], str) or not IMAGE.fullmatch(values["gateway_image"]):
-        raise ValueError("gateway_image must use an immutable SHA-256 digest")
+    if not pinned_image(values["gateway_image"]):
+        raise ValueError("gateway_image must use a nonzero immutable SHA-256 digest")
     if not _selector(values["node_selector"]) or not _selector(values["client_labels"]):
         raise ValueError("node_selector and client_labels require explicit labels")
     tolerations = values.get("tolerations", [])
@@ -124,12 +145,22 @@ def _validate(values):
     if not isinstance(capacity, dict) or capacity.keys() - CAPACITY_FIELDS:
         raise ValueError("unsupported capacity setting")
     for key, value in capacity.items():
+        if key == "fair_queue_wait_s":
+            if type(value) not in (int, float) or not 0 <= value <= 60:
+                raise ValueError(f"{key} must be between 0 and 60 seconds")
+            continue
+        if key == "fair_queue_max_waiting":
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{key} must be a non-negative integer")
+            continue
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{key} must be a finite positive number")
         if key.startswith("max_") and type(value) is not int:
             raise ValueError(f"{key} must be a positive integer")
         if key == "stream_liveness_interval_s" and value < 0.1:
             raise ValueError("stream_liveness_interval_s must be at least 0.1 seconds")
+    snapshot_poll_settings(capacity)
+    return ports
 
 
 def _resource(kind, version, name, namespace, **fields):
@@ -145,16 +176,23 @@ def _directory(name, path):
 
 
 def render(values):
-    _validate(values)
+    gateway_port, inference_port = _validate(values)
+    runtime_uid = values.get("runtime_uid", 10000)
     namespace = values["namespace"]
     labels = {"app": NAME}
     engine = {"schema_version": "runtime-backend/1.0", **values["engine"]}
-    if engine["kind"] == "vllm":
+    kv_metrics = {
+        "vllm": ("vllm:kv_cache_usage_perc", "https://docs.vllm.ai/en/v0.34.0/usage/metrics/"),
+        "sglang": ("sglang:token_usage",
+                   "https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/observability/metrics_collector.py"),
+    }
+    if engine["kind"] in kv_metrics:
+        metric, reference = kv_metrics[engine["kind"]]
         engine.setdefault("metrics_url", engine["base_url"].rstrip("/") + "/metrics")
         engine["metrics_map"] = {
             "kv_cache_usage": {
-                "metric": "vllm:kv_cache_usage_perc", "type": "gauge", "unit": "ratio",
-                "source_doc": "https://docs.vllm.ai/en/v0.34.0/usage/metrics/", "verified": False,
+                "metric": metric, "type": "gauge", "unit": "ratio",
+                "source_doc": reference, "verified": False,
             },
             **engine.get("metrics_map", {}),
         }
@@ -165,7 +203,8 @@ def render(values):
     options = {
         "backend": engine["kind"], "backend_config_path": CONFIG + "/backend.json",
         "policy_bundle_path": BUNDLES + "/current", "revocations_path": BUNDLES + "/revocations.json",
-        "auth_config_path": AUTH + "/auth.json", "gateway_port": 8080, "inference_port": 9443,
+        "auth_config_path": AUTH + "/auth.json",
+        "gateway_port": gateway_port, "inference_port": inference_port,
         "inference_tls_cert": TLS + "/tls.crt", "inference_tls_key": TLS + "/tls.key",
         "data_dir": JOURNAL, "kube_context": values["kube_context"],
         "target_pod_snapshot": OBSERVATION + "/target-pods.json",
@@ -220,11 +259,11 @@ def render(values):
     config_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     config_name = f"{NAME}-config-{config_hash[:16]}"
     volumes.extend([{"name": "config", "configMap": {"name": config_name}}, {"name": "tmp", "emptyDir": {}}])
-    probe = "import socket; socket.create_connection(('127.0.0.1', 8080), timeout=0.5).close()"
+    probe = f"import socket; socket.create_connection(('127.0.0.1', {options['gateway_port']}), timeout=0.5).close()"
     containers = [{
         "name": "gateway", "image": values["gateway_image"], "imagePullPolicy": "IfNotPresent",
         "args": ["serve", "--config", CONFIG + "/node.toml"],
-        "ports": [{"name": "inference-https", "containerPort": 9443}],
+        "ports": [{"name": "inference-https", "containerPort": options["inference_port"]}],
         "securityContext": {
             "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]},
         },
@@ -239,10 +278,11 @@ def render(values):
     if values.get("resources"):
         containers[0]["resources"] = values["resources"]
     pod = {
+        "terminationGracePeriodSeconds": 35,
         "nodeSelector": values["node_selector"], "automountServiceAccountToken": False, "enableServiceLinks": False,
         "securityContext": {
-            "runAsNonRoot": True, "runAsUser": 10000, "runAsGroup": 10000, "fsGroup": 10000,
-            "supplementalGroups": [10010], "seccompProfile": {"type": "RuntimeDefault"},
+            "runAsNonRoot": True, "runAsUser": runtime_uid, "runAsGroup": runtime_uid, "fsGroup": runtime_uid,
+            "supplementalGroups": [values.get("reader_gid", 10010)], "seccompProfile": {"type": "RuntimeDefault"},
         },
         "containers": containers, "volumes": volumes,
     }
@@ -258,7 +298,7 @@ def render(values):
     return [
         _resource("NetworkPolicy", "networking.k8s.io/v1", NAME + "-customer-inference", namespace,
                   spec={"podSelector": {"matchLabels": labels}, "policyTypes": ["Ingress"],
-                        "ingress": [{"from": [peer], "ports": [{"port": 9443, "protocol": "TCP"}]}]}),
+                        "ingress": [{"from": [peer], "ports": [{"port": options["inference_port"], "protocol": "TCP"}]}]}),
         _resource("ConfigMap", "v1", config_name, namespace, immutable=True, data=data),
         _resource("Deployment", "apps/v1", NAME, namespace,
                   spec={"replicas": 1, "strategy": {"type": "Recreate"}, "selector": {"matchLabels": labels},

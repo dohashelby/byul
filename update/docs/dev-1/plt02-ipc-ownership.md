@@ -1,6 +1,6 @@
-# PLT-02 실제 IPC 소유 공통 입력 (개발 담당, B 의존 반환 6, 2026-11-08)
+# PLT-02 실제 IPC 소유 공통 입력 (2026-11-08)
 
-B 요청(`gpu-b/consolidation-20261106/DEPENDENCY_RETURNS.md` 6번): 기존 pathname/actor UID 연결 관측과 별도로, 실제 serving
+소비 측 요청(`gpu-b/consolidation-20261106/DEPENDENCY_RETURNS.md` 6번): 기존 pathname/actor UID 연결 관측과 별도로, 실제 serving
 프로세스의 listener/accepted socket 소유·상대·roster를 실제 접점·소유 프로세스·namespace·PID/start·FD·커널 inode로 돌려줄 것.
 파일 inode와 socket 커널 inode를 섞지 않을 것.
 
@@ -42,7 +42,7 @@ utility 프로세스를 worker로 부르지 않으며, listener 소유만으로 
   안정 프로세스 없음은 기록 없음, 형식 오류 거부, TCP 등 비unix socket 제외, 전송 프로필 제한.
 - 계약 의존 시험 168개 통과.
 
-## B 연결 방법(제안)
+## 소비 측 연결 방법(제안)
 
-`kubernetes_unix_ipc.collect_kubernetes_unix_ipc`가 기존 actor 연결 시험과 같은 바인딩 사이에서 `engine_ipc_ownership()`을 부르고,
-`record()`·`summarize()` 결과를 별도 관측으로 둔다. 기존 groups·actor 판정·독립 FAIL은 바꾸지 않는다. B 소비자 수정은 B가 한다.
+`kubernetes_unix_ipc.collect_kubernetes_unix_ipc`가 기존 actor 연결 시험과 같은 바인딩 사이에서 `engine_ipc_ownership()`을 호출하고,
+`record()`·`summarize()` 결과를 별도 관측으로 저장한다. 기존 groups·actor 판정·독립 FAIL은 변경하지 않으며, 소비자 측 연동은 별도 모듈에서 처리한다.

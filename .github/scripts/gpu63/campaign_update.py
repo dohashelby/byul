@@ -1059,7 +1059,7 @@ def gateway_backend(state):
     vLLM keeps the values above. A stock-only release row (SGLang, 2026-12-13) gives its engine name as the
     backend kind (the runtime's `vllm`/`sglang` identifiers are the engine identity contract's names), its
     readiness route as the health route and no version route (`version_path` null: SGLang has no `/version`;
-    runtime/deploy/gpu-lab-sglang/backend-config.patch.yaml).
+    runtime/lab/gpu-lab-sglang/backend-config.patch.yaml).
     """
     launch = state["metadata"].get("release_launch")
     if launch is None:

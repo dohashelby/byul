@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 from typing import Any
+from serving_runtime.common.response_evidence import safe_response_evidence
 
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
+from serving_runtime.observation.kv_reuse import kv_reuse_evidence
 from serving_runtime.observation.native_receipts import termination_observation
 from serving_runtime.observation.request_attribution import (
     direct_backend_pod,
@@ -12,6 +14,7 @@ from serving_runtime.observation.request_attribution import (
     project_request_observations,
 )
 from serving_runtime.observation.store import JsonlStore
+from serving_runtime.observation.request_trend import dashboard_summary
 
 
 _FINAL_RESULTS = ("ALLOWED", "DENIED", "INVALID", "ENGINE_REJECTED", "ERROR")
@@ -105,8 +108,17 @@ class QueryService:
             else None
         )
         backend_pod = direct_backend_pod(delivery) if final is not None else None
+        missing_audit_phases = []
+        if final is None:
+            missing_audit_phases.append("final")
+        elif (
+            final.get("stream") is True and final.get("response_started") is True
+            and not any(record.get("phase") == "response_started" for record in records)
+        ):
+            missing_audit_phases.append("response_started")
         return {
             "request_id": request_id,
+            "target_id": source.get("target_id"),
             "data_origin": source.get("data_origin"),
             "recorded_at": source.get("recorded_at"),
             "observation_session_id": source.get("observation_session_id"),
@@ -132,14 +144,17 @@ class QueryService:
             "stream": source.get("stream"),
             "http_start_status": source.get("http_start_status"),
             "final_outcome": source.get("final_outcome"),
+            "unobserved_audit_phases": missing_audit_phases,
             "response_started": source.get("response_started"),
             "backend_cancel": source.get("backend_cancel"),
-            "backend_kind": source.get("backend_kind", "mock"),
+            "backend_kind": source.get("backend_kind"),
             "delivery": {
                 "attempted": delivery.get("attempted") if final is not None else None,
                 "backend_receipt": delivery.get("backend_receipt"),
                 "response": delivery.get("response"),
                 "error_code": delivery.get("error_code"),
+                **({"response_evidence": safe_response_evidence(delivery.get("response_evidence"))}
+                   if final is not None and safe_response_evidence(delivery.get("response_evidence")) else {}),
                 **({"backend_pod": backend_pod} if backend_pod is not None else {}),
                 **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
             },
@@ -190,6 +205,32 @@ class QueryService:
     @staticmethod
     def _matching_records(store, request_id):
         return store.read_matching_request(request_id)
+
+    def dashboard_requests(self):
+        """Only project public fields from the bounded dashboard snapshot."""
+        from .incident_summary import request_view_summary
+
+        def project(row, response):
+            records = [row, response] if response is not None else [row]
+            view = self._request_view(row["request_id"], records)
+            view["current_session"] = (
+                self._current_session_id is not None
+                and view["observation_session_id"] == self._current_session_id
+            )
+            public = request_view_summary(view)
+            # The bounded projection does not attest stream-phase continuity.
+            public.pop("unobserved_audit_phases", None)
+            return public
+
+        data = dashboard_summary(self._gateway_store, _FINAL_RESULTS, project=project)
+        return {"requests": data["trend"], "window": data["window"],
+                "detail_level": "summary", "generated_at": _utc_now()}
+
+    def dashboard_summary(self) -> dict[str, Any]:
+        data = dashboard_summary(self._gateway_store, _FINAL_RESULTS)
+        _, engine_corrupt, _ = self._engine_store.read_recent()
+        data["corrupt_lines"]["engine"] = len(engine_corrupt)
+        return {**data, "generated_at": _utc_now()}
 
     def summary(self) -> dict[str, Any]:
         grouped, gateway_corrupt, gateway_truncated = self._read_gateway_window()
@@ -389,8 +430,16 @@ class QueryService:
         request_id: str,
         live_lookup: Callable[[str], dict[str, Any]],
         current_session_id: str,
+        *, include_kv: bool = False,
     ) -> dict[str, Any]:
         gateway_records, gateway_corrupt, gateway_truncated = self._matching_records(self._gateway_store, request_id)
+        if include_kv and gateway_truncated:
+            from .kv_journal import read_kv_request_records
+
+            retained = read_kv_request_records(self._gateway_store, {request_id})
+            if retained is not None:
+                gateway_records = retained.get(request_id, [])
+                gateway_corrupt, gateway_truncated = [], False
         gateway_records = self._normalize(gateway_records)
         if not gateway_records:
             if gateway_truncated or gateway_corrupt:
@@ -399,9 +448,9 @@ class QueryService:
         engine_records, engine_corrupt, engine_truncated = self._matching_records(self._engine_store, request_id)
         final_state = self._request_view(request_id, gateway_records)
         backend_kind = (
-            final_state.get("backend_kind", "mock")
+            final_state.get("backend_kind")
             if final_state is not None
-            else gateway_records[-1].get("backend_kind", "mock")
+            else gateway_records[-1].get("backend_kind")
         )
         matching_receipts = (
             [
@@ -417,7 +466,13 @@ class QueryService:
         # live "not_found" is evidence only for requests from this session.
         same_session = any(record.get("observation_session_id") == current_session_id for record in gateway_records)
         native = None
-        if backend_kind != "mock":
+        if not backend_kind:
+            # Unlabelled retained requests cannot be attributed to the current
+            # mock process or to external engine receipts by request ID alone.
+            live = {"status": "unknown", "queried_at": None}
+            evidence_state = "unknown"
+            evidence_summary = "요청 기록에 엔진 종류가 없어 수신 여부를 확인할 수 없음"
+        elif backend_kind != "mock":
             matching_receipts, live, evidence_state, evidence_summary, native = self._external_request_evidence(
                 request_id, current_session_id, gateway_records, engine_records, final_state, backend_kind,
             )
@@ -457,6 +512,9 @@ class QueryService:
             "gateway_records": self._public_records(gateway_records),
             "final_state": final_state,
             "engine_receipts": matching_receipts,
+            **(kv_reuse_evidence(self._engine_audit_path, self._gateway_store, gateway_records,
+                                gateway_incomplete=bool(gateway_corrupt or gateway_truncated))
+               if include_kv and backend_kind == "vllm" else {}),
             "engine_live": live,
             **(
                 {

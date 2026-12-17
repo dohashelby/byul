@@ -1,7 +1,7 @@
 import { isStopped } from "./runtime/requestStats";
 import { FilterBar, PageHead, SearchField } from "../components/Misc";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
-import { EvidenceBadge, Stat } from "./runtime/ui/Panels";
+import { EvidenceBadge } from "./runtime/ui/Panels";
 import { ruleText } from "./runtime/ui/eventDisplay";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
@@ -84,9 +84,12 @@ export function BlockedPage() {
   const sectionClass = `${runtimeUi.panel} card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { ...scope, sel: e.event_id })}`;
   return <div className={runtimeUi.surface}><PageHead title="차단 내역" /><Query q={requests}>{() => <Query q={events}>{() => <>
-    <section className={runtimeUi.grid} aria-label="네트워크 차단 집계">
-      <Stat title="정책 차단" info="선택 범위에서 네트워크 정책이 차단한 기록입니다." value={drops.policy} tone="policy" span={12} to={networkLink} />
-      <Stat title="기타 드롭" info="정책 차단으로 분류되지 않은 네트워크 드롭 기록입니다." value={drops.other} span={12} to={networkLink} />
+    <section className={p.networkSummary} aria-label="네트워크 차단 집계">
+      <strong>네트워크</strong>
+      <span>정책 차단 <Link to={networkLink} aria-label="정책 차단 목록 보기">{drops.policy}</Link>건</span>
+      <span>기타 드롭 <Link to={networkLink} aria-label="기타 드롭 목록 보기">{drops.other}</Link>건</span>
+      <button type="button" className={runtimeUi.info} aria-label="드롭 분류 기준"
+        title="Hubble의 POLICY_DENIED만 정책 차단으로 집계합니다. 나머지는 기타 드롭입니다.">ⓘ</button>
     </section>
     <UnknownTargetNotice environment={env} count={unknownTargetCount(events.data?.items, range)} />
     <FilterBar>
@@ -113,10 +116,10 @@ export function BlockedPage() {
       </article>
     </Split>}
     {active === "requests" && <section id="blocked-requests" className={sectionClass} aria-label="엔진에 전달되지 않은 요청">
-      <h2>엔진에 전달되지 않은 요청 <span className={p.blockedCount}>{rows.requests.length}건</span></h2>
+      <h2>요청 내역</h2>
       {rows.requests.length ? <table className={p.blockedTable}><thead><tr><th>시각</th><th>요청 ID</th><th>사유</th><th>자료</th></tr></thead><tbody>
         {rows.requests.slice(pagination.start, pagination.end).map((r) => <tr key={r.request_id}><td><Time iso={r.recorded_at} /></td><td><Link className="mono" to={`/runtime/requests${carry(params, { ...scope, sel: r.request_id })}`}>{r.request_id}</Link></td><td>{r.reason_code ? ruleText(r.reason_code) : "사유 미기록"}</td><td><OriginBadge origin={r.data_origin} detail={r.origin_detail} /></td></tr>)}
-      </tbody></table> : !term && <p className="small muted">선택한 기간·환경에 엔진 미전달 거부·입력 오류·처리 오류 요청이 없습니다.</p>}
+      </tbody></table> : !term && <p className="small muted">엔진에 전달되지 않은 요청이 없습니다.</p>}
       <Pagination state={pagination} />
     </section>}
     {active === "network" && <section id="blocked-network" className={sectionClass} aria-label="네트워크 차단">

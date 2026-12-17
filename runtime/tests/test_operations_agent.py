@@ -10,7 +10,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 from contextlib import nullcontext
 from urllib.error import URLError
 from urllib.request import HTTPSHandler
@@ -457,7 +457,8 @@ class CurrentGatewayTest(unittest.TestCase):
         }
 
     def test_default_ignores_unrelated_fixed_gateway_and_reopens_forward(self):
-        def status(url, token):
+        def status(url, token, *, deadline):
+            self.assertIsInstance(deadline, float)
             if url == "http://127.0.0.1:8080":
                 return {"policy_bundle": {"bundle_id": "other-gateway"}}
             if url.endswith(":19001"):
@@ -479,7 +480,8 @@ class CurrentGatewayTest(unittest.TestCase):
             self.assertEqual(self.agent.current()[0]["bundle_id"], "vllm")
             self.assertEqual(self.agent.current()[0]["bundle_id"], "vllm")
         self.assertEqual(forward.call_count, 3)
-        forward.assert_called_with(self.agent.config.context, self.agent.config.namespace, "/trusted/config", 8080)
+        forward.assert_called_with(self.agent.config.context, self.agent.config.namespace, "/trusted/config", 8080,
+                                   deadline=ANY)
         self.assertNotIn("http://127.0.0.1:8080", [c.args[0] for c in lookup.call_args_list])
 
     def test_explicit_local_url_is_opt_in(self):
@@ -490,7 +492,7 @@ class CurrentGatewayTest(unittest.TestCase):
         ):
             agent.current()
         forward.assert_not_called()
-        lookup.assert_called_once_with("http://127.0.0.1:19099", None)
+        lookup.assert_called_once_with("http://127.0.0.1:19099", None, deadline=ANY)
 
     def test_reason_codes_and_sanitized_report(self):
         with patch(
@@ -852,6 +854,19 @@ class GuardedBundleAgentTest(unittest.TestCase):
 
 
 class PrivilegedApplyTest(unittest.TestCase):
+    def test_custom_target_survives_sudo_environment_reset(self):
+        from serving_runtime.cli import main
+        agent = Agent(Mock(), Config("node", "/fixed", "test", "test", execute=True, sudo_bundle_apply=True,
+                                     deployment_guard="/guard", deployment_token_env_file="/tokens"))
+        process = Mock(returncode=0, stdout='{"state":"succeeded","code":"OK"}')
+        with patch.dict("os.environ", BYUL_GATEWAY_DEPLOYMENT="edge.one", BYUL_GATEWAY_PORT="9001"), \
+                patch("serving_runtime.operations.agent.subprocess.run", return_value=process) as run:
+            agent.execute_bundle(None, "previous", "current")
+        with patch("serving_runtime.operations.bundle_tools.apply_bundle", return_value={}) as apply:
+            main(run.call_args.args[0][6:])
+        self.assertEqual(apply.call_args.args[4], "http://127.0.0.1:9001")
+        self.assertEqual(apply.call_args.kwargs["gateway_deployment"], "edge.one")
+
     def test_privileged_restore_is_reverified_and_output_bounded(self):
         from serving_runtime.operations.agent import RestoreReported
         from serving_runtime.operations.bundle_tools import BundleApplyError

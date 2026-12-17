@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -189,6 +190,9 @@ class PublicStateTests(unittest.TestCase):
             shared = root / "shared"
             shared.mkdir()
             shared.chmod(0o2750)
+            # Darwin can discard setgid on directories at creation. Linux must retain it.
+            initial_mode = stat.S_IMODE(shared.stat().st_mode)
+            self.assertIn(initial_mode, (0o750, 0o2750) if sys.platform == "darwin" else (0o2750,))
             public = shared / "state.json"
             public.write_text('"previous"')
             output = root / "private/state.json"
@@ -220,7 +224,7 @@ class PublicStateTests(unittest.TestCase):
             finally:
                 os.umask(previous_umask)
             self.assertEqual(observed, [True])
-            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o2750)
+            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), initial_mode)
             self.assertEqual(stat.S_IMODE(public.stat().st_mode), 0o640)
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o644)
             self.assertIn("private-host", output.read_text())
@@ -304,7 +308,7 @@ class ExternalEnforcementTests(unittest.TestCase):
             policy_state = load_policy(policy_path)
             policy = policy_state.policy
             intent_path = root / "intent.json"
-            intent_path.write_bytes((ROOT / "deploy/lab/intent.lab.json").read_bytes())
+            intent_path.write_bytes((ROOT / "lab/kind/intent.lab.json").read_bytes())
             bundle = {
                 "policy_ref": {
                     "policy_id": policy.policy_id,
@@ -421,6 +425,9 @@ class LabPublicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             root.chmod(0o2750)
+            # Darwin can discard setgid on directories at creation. Linux must retain it.
+            initial_mode = stat.S_IMODE(root.stat().st_mode)
+            self.assertIn(initial_mode, (0o750, 0o2750) if sys.platform == "darwin" else (0o2750,))
             self.assertEqual(LabReportSource(root).read()["state"], "missing")
             report = {
                 "schema": "serving-runtime-k8s-lab-report/1.0",
@@ -459,7 +466,7 @@ class LabPublicationTests(unittest.TestCase):
             for key in ("run_id", "started_at", "finished_at", "context", "namespace"):
                 self.assertEqual(result["report"][key], report[key])
             self.assertNotIn("private-raw-output", path.read_text())
-            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o2750)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), initial_mode)
             self.assertEqual(path.stat().st_gid, root.stat().st_gid)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
             path.unlink()
@@ -470,7 +477,7 @@ class LabPublicationTests(unittest.TestCase):
             self.assertEqual(LabReportSource(root).read()["report"]["run_id"], "old-run")
 
     def test_aws_gateway_connects_public_sources_on_readonly_mount(self):
-        text = (ROOT / "deploy/gpu-lab/gateway.yaml").read_text()
+        text = (ROOT / "lab/gpu-lab/gateway.yaml").read_text()
         self.assertIn(
             "- --tetragon-state\n            - /srv/serving/observation/tetragon-status/tetragon-state.json", text
         )

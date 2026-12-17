@@ -12,6 +12,7 @@ import pwd
 import re
 import stat
 import subprocess
+import threading
 import time
 from tempfile import TemporaryDirectory
 
@@ -23,39 +24,60 @@ UNIT = Path("/etc/systemd/system/byul-customer-relay.service")
 REQUIRED = {"python", "runtime_root", "kubeconfig", "context", "namespace", "engine_node",
             "management_dir", "audit_dir", "state_dir", "approved_dir",
             "asset_report_dir", "gpu_dir"}
+TIMING = {
+    "interval_s": "--interval", "asset_interval_s": "--asset-interval",
+    "asset_timeout_s": "--asset-timeout", "gpu_interval_s": "--gpu-interval",
+}
+STABLE_AGENT_POD = "byul-node-agent-0"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
 
 
 def settings(path):
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) != REQUIRED:
+    if not isinstance(value, dict) or set(value) - TIMING.keys() - {"agent_pod", "runtime_uid", "reader_gid"} != REQUIRED:
         raise ValueError("relay settings fields differ from template")
+    ids = (value.get("runtime_uid", 10000), value.get("reader_gid", 10010))
+    if any(type(n) is not int or not 0 < n < 2**31 for n in ids) or ids[0] == ids[1]:
+        raise ValueError("relay requires distinct non-root IDs")
     for key, item in value.items():
+        if key in TIMING:
+            if type(item) not in (int, float) or not 0 < item < threading.TIMEOUT_MAX:
+                raise ValueError(f"{key} must be positive and below the platform timeout limit")
+            continue
+        if key in {"runtime_uid", "reader_gid"}:
+            continue
         if not isinstance(item, str) or not SAFE.fullmatch(item):
             raise ValueError(f"unsafe {key}")
         if key.endswith(("_dir", "_root")) or key in ("python", "kubeconfig"):
             if not Path(item).is_absolute() or ".." in Path(item).parts:
                 raise ValueError(f"{key} must be an absolute canonical path")
+    if "agent_pod" in value and value["agent_pod"] != STABLE_AGENT_POD:
+        raise ValueError("agent_pod must be the customer StatefulSet Pod")
     return value
 
 
-def render(cfg):
+def render(cfg, controller_uid=None):
+    uid, reader = cfg.get("runtime_uid", 10000), cfg.get("reader_gid", 10010)
     command = [cfg["python"], "-B", "-m", "tools.node_observation_relay", "run",
                "--context", cfg["context"], "--namespace", cfg["namespace"],
-               "--node", cfg["engine_node"],
+               "--node", cfg["engine_node"], "--expect-uid", str(uid),
                "--management-dir", cfg["management_dir"],
                "--audit-dir", cfg["audit_dir"], "--state-dir", cfg["state_dir"],
-               "--interval", "2",
                "--asset-manifest", cfg["approved_dir"] + "/asset-manifest.json",
                "--asset-report", cfg["asset_report_dir"] + "/asset-report.json",
-               "--asset-interval", "60",
-               "--gpu-state", cfg["gpu_dir"] + "/gpu-state.json",
-               "--gpu-interval", "5"]
+               "--gpu-state", cfg["gpu_dir"] + "/gpu-state.json"]
+    for key, option in TIMING.items():
+        if key in cfg:
+            command.extend([option, str(cfg[key])])
+    if cfg.get("agent_pod") is not None:
+        if not isinstance(controller_uid, str) or not re.fullmatch(r"[a-z0-9-]{1,64}", controller_uid):
+            raise ValueError("stable relay requires the verified StatefulSet UID")
+        command.extend(("--agent-pod", cfg["agent_pod"], "--agent-controller-uid", controller_uid))
     writable = " ".join(cfg[key] for key in ("management_dir", "audit_dir", "state_dir",
                                             "asset_report_dir", "gpu_dir"))
     return (MARK + "[Unit]\nDescription=BYUL customer control-node relay\n"
             "After=network-online.target\nWants=network-online.target\n"
-            "[Service]\nType=simple\nUser=10000\nGroup=10000\nSupplementaryGroups=10010\nUMask=0027\n"
+            f"[Service]\nType=simple\nUser={uid}\nGroup={uid}\nSupplementaryGroups={reader}\nUMask=0027\n"
             f"Environment=KUBECONFIG={cfg['kubeconfig']}\n"
             f"Environment=PYTHONPATH={cfg['runtime_root']}/src\n"
             "Environment=PATH=/usr/local/bin:/usr/bin:/bin\n"
@@ -67,30 +89,44 @@ def render(cfg):
             "NoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")
 
 
-def verify_relay_identity():
+def verify_relay_identity(uid, reader):
     try:
-        user = pwd.getpwuid(10000)
-        groups = grp.getgrgid(10000), grp.getgrgid(10010)
+        user = pwd.getpwuid(uid)
+        groups = grp.getgrgid(uid), grp.getgrgid(reader)
     except KeyError as error:
         raise PermissionError("reserved BYUL relay user or group is missing") from error
     if (
-        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", 10000, "/usr/sbin/nologin")
+        (user.pw_name, user.pw_gid, user.pw_shell) != ("byul-runtime", uid, "/usr/sbin/nologin")
         or tuple(group.gr_name for group in groups) != ("byul-runtime", "byul-observe")
     ):
         raise PermissionError("relay identity conflicts with the reserved BYUL user or group")
 
 
 def provision_credential(cfg):
-    verify_relay_identity()
+    uid = cfg.get("runtime_uid", 10000)
+    verify_relay_identity(uid, cfg.get("reader_gid", 10010))
     path = Path(cfg["kubeconfig"])
     if path.exists() or path.is_symlink():
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != 10000:
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != uid:
             raise PermissionError("relay kubeconfig must be a 0600 regular file owned by the relay UID")
 
     context, namespace = cfg["context"], cfg["namespace"]
     kubectl = ["kubectl", "--context", context, "-n", namespace]
     deadline = time.monotonic() + 30
+    configured_pod = cfg.get("agent_pod")
+    controller_uid = None
+    if configured_pod is not None:
+        if configured_pod != STABLE_AGENT_POD:
+            raise ValueError("unknown stable agent Pod")
+        controller = read_kubernetes(
+            [*kubectl, "get", "statefulset", "byul-node-agent", "-o", "json"], deadline=deadline,
+        )
+        owner = json.loads(controller.stdout)
+        controller_uid = owner["metadata"]["uid"]
+        if (owner["metadata"].get("name") != "byul-node-agent" or owner["spec"].get("replicas") != 1
+                or not re.fullmatch(r"[a-z0-9-]{1,64}", controller_uid)):
+            raise ValueError("expected the approved singleton node-agent controller")
     while True:
         result = read_kubernetes(
             [*kubectl, "get", "pods", "-l", "app=byul-node-agent",
@@ -103,6 +139,14 @@ def provision_credential(cfg):
             and not pod["metadata"].get("deletionTimestamp")
             and any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
         ]
+        if configured_pod is not None:
+            ready = [
+                pod["metadata"]["name"] for pod in json.loads(result.stdout)["items"]
+                if pod["metadata"]["name"] == configured_pod and pod["metadata"]["name"] in ready
+                and any(ref.get("controller") is True and ref.get("kind") == "StatefulSet"
+                        and ref.get("name") == "byul-node-agent" and ref.get("uid") == controller_uid
+                        for ref in pod["metadata"].get("ownerReferences", ()))
+            ]
         if len(ready) == 1:
             break
         remaining = deadline - time.monotonic()
@@ -133,8 +177,9 @@ def provision_credential(cfg):
             )
             if permission.stdout.strip() != expected or permission.returncode != (0 if expected == "yes" else 1):
                 raise PermissionError("relay credential does not match the named Pod authorization")
-        os.chown(args.output, 10000, 10000)
+        os.chown(args.output, uid, uid)
         os.replace(args.output, path)
+    return controller_uid
 
 
 def main():
@@ -150,8 +195,8 @@ def main():
         print(("would write" if args.action == "install" else "would remove") + f" {UNIT}")
         return
     if args.action == "install":
-        provision_credential(cfg)
-        UNIT.write_text(render(cfg))
+        controller_uid = provision_credential(cfg)
+        UNIT.write_text(render(cfg, controller_uid))
         UNIT.chmod(0o644)
         subprocess.run(["systemctl", "daemon-reload"], check=True)
         subprocess.run(["systemctl", "enable", UNIT.name], check=True)

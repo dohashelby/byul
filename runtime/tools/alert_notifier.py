@@ -32,7 +32,7 @@ import stat
 import subprocess
 import sys
 import time
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -531,10 +531,10 @@ def empty_state() -> dict[str, Any]:
     }
 
 
-def unreachable(state: dict[str, Any], reason: str) -> list[dict[str, Any]]:
+def unreachable(state: dict[str, Any], reason: str, threshold: int = GATEWAY_FAILURES_BEFORE_ALERT) -> list[dict[str, Any]]:
     """Count a failed cycle; alert once after consecutive failures (edge triggered)."""
     state["gateway_failures"] = int(state.get("gateway_failures", 0)) + 1
-    if state["gateway_failures"] >= GATEWAY_FAILURES_BEFORE_ALERT and not state.get("gateway_down_alerted"):
+    if state["gateway_failures"] >= threshold and not state.get("gateway_down_alerted"):
         state["gateway_down_alerted"] = True
         return [
             _alert(
@@ -567,6 +567,7 @@ def collect(
     tetragon: bool = True,
     gpu: bool = True,
     health_only: bool = False,
+    failure_threshold: int = GATEWAY_FAILURES_BEFORE_ALERT,
 ) -> list[dict[str, Any]]:
     """Advance state and return new alerts. Gateway failures become one edge-triggered alert."""
     first_run = not state.get("initialized")
@@ -578,7 +579,7 @@ def collect(
             denied = reader.get("/api/requests", {"result": "DENIED", "limit": str(request_limit)})
             obs = {source: reader.get("/api/observations", {"source": source}) for source in ("tetragon", "hubble")}
     except GatewayUnavailable as error:
-        return unreachable(state, str(error))
+        return unreachable(state, str(error), failure_threshold)
     tetragon_state = _optional_health(reader, "/api/tetragon-status") if tetragon else None
     gpu_state = _optional_health(reader, "/api/gpu-status") if gpu else None
     alerts = []
@@ -771,18 +772,69 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- CLI
 
 
+class ManagedChannel(NamedTuple):
+    name: str
+    format: str
+    endpoint: str
+    draining: bool
+    failure_threshold: int
+
+
+def managed_channel(root: Path, state: dict) -> ManagedChannel:
+    """Resolve the preconfigured channel. Never route queued alerts to a new recipient."""
+    info = root.lstat()
+    if not root.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("invalid notification directory")
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate notification field")
+        return dict(pairs)
+
+    def read(name):
+        fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            meta = os.fstat(fd)
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                    or stat.S_IMODE(meta.st_mode) != 0o600 or meta.st_nlink != 1 or meta.st_size > 65536):
+                raise ValueError("invalid notification file")
+            data = json.loads(os.read(fd, 65537), object_pairs_hook=unique)
+            if not isinstance(data, dict):
+                raise ValueError("invalid notification object")
+            return data
+        finally:
+            os.close(fd)
+
+    selection = read("settings.json")
+    selected = selection["channel"]
+    count = selection.get("failure_threshold", GATEWAY_FAILURES_BEFORE_ALERT)
+    if type(count) is not int or not 1 <= count <= 100 or selection.keys() - {"channel", "failure_threshold"}:
+        raise ValueError("invalid notification settings")
+    key = state.get("channel") if state["pending"] else selected
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", key):
+        raise ValueError("invalid or missing channel")
+    entry = read("channels.json")[key]
+    if not isinstance(entry, dict) or entry["format"] not in FORMATS or not isinstance(entry["url"], str):
+        raise ValueError("invalid channel entry")
+    try:
+        url = check_webhook_url(entry["url"])
+    except SystemExit:
+        raise ValueError("invalid channel address") from None
+    return ManagedChannel(key, entry["format"], url, key != selected, count)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--gateway-url", help="Gateway 주소(예: 포트포워드한 http://127.0.0.1:18080)")
     target.add_argument("--context", help="kubectl context(매 주기 Gateway 포트포워드)")
     target.add_argument("--delivery-status", action="store_true", help="전송 상태 파일의 수신 결과를 로컬에서 조회")
-    parser.add_argument("--namespace", default="serving")
+    parser.add_argument("--namespace", default=os.environ.get("BYUL_NAMESPACE", "serving"))
     parser.add_argument("--kubeconfig")
     parser.add_argument("--env-file", type=Path, help="0600 파일: ALERT_WEBHOOK_URL, 선택 RUNTIME_VIEWER_TOKEN")
     parser.add_argument("--state", type=Path, default=Path("/var/lib/serving-runtime/alert-state.json"))
     parser.add_argument("--format", choices=FORMATS, default="slack")
-    parser.add_argument("--label", default="lab", help="메시지 앞 서버 구분 이름(영문·숫자)")
+    parser.add_argument("--label", default=os.environ.get("BYUL_ALERT_LABEL", "gateway"), help="메시지 앞 서버 구분 이름(영문·숫자)")
     parser.add_argument("--send", action="store_true", help="실제 웹훅 전송. 없으면 보낼 내용만 출력")
     parser.add_argument(
         "--health-only", action="store_true", help="가용성·수집 상태·기록 저장소만 조회하고 사건 목록은 읽지 않음"
@@ -803,7 +855,8 @@ def main(argv=None) -> int:
         parser.error("interval must be at least 5 seconds and finite")
     env = read_env_file(args.env_file) if args.env_file else {}
     webhook = None
-    if args.send:
+    directory = os.environ.get("BYUL_NOTIFY_DIR")
+    if args.send and not directory:
         if not env.get("ALERT_WEBHOOK_URL"):
             parser.error("--send requires --env-file with ALERT_WEBHOOK_URL")
         webhook = check_webhook_url(env["ALERT_WEBHOOK_URL"])
@@ -820,6 +873,18 @@ def main(argv=None) -> int:
     while True:
         with state_lock(args.state):
             state = load_state(args.state)
+            threshold = GATEWAY_FAILURES_BEFORE_ALERT
+            if directory:
+                try:
+                    key, args.format, endpoint, draining, threshold = managed_channel(Path(directory), state)
+                except (OSError, KeyError, ValueError, RecursionError):
+                    print("Notification channel unavailable; check local settings", file=sys.stderr)
+                    if not args.watch:
+                        return 1
+                    time.sleep(args.interval)
+                    continue
+                webhook = endpoint if args.send else None
+                state["channel"] = key
             if webhook and state["mode"] == "preview":
                 parser.error("send mode needs a separate state file")
             persist = bool(webhook) or state["mode"] == "preview" or not args.state.exists()
@@ -829,28 +894,37 @@ def main(argv=None) -> int:
                 if transient is None:
                     transient = empty_state()
                 state = transient
+                if directory:
+                    state["channel"] = key
             state["mode"] = "send" if webhook else "preview"
-            if args.gateway_url:
+            if directory:
+                save_state(Path(directory) / "current.json", {
+                    "channel": key, "mode": state["mode"], "checked_at": _now(), "failure_threshold": threshold,
+                })
+            if directory and draining:
+                connection = nullcontext(None)
+            elif args.gateway_url:
                 connection = nullcontext(args.gateway_url)
             else:
+                from serving_runtime.common.kube_context import gateway_port
                 from serving_runtime.operations.bundle_tools import _port_forward
 
-                connection = _port_forward(args.context, args.namespace, args.kubeconfig, 8080)
+                connection = _port_forward(args.context, args.namespace, args.kubeconfig, gateway_port())
             try:
                 with connection as url:
-                    alerts = collect(
+                    alerts = [] if url is None else collect(
                         GatewayReader(url, token),
                         state,
                         tetragon=not args.no_tetragon,
                         gpu=not args.no_gpu,
-                        health_only=args.health_only,
+                        health_only=args.health_only, failure_threshold=threshold,
                     )
             except (
                 OSError,
                 RuntimeError,
                 subprocess.SubprocessError,
             ):  # port-forward could not start (StatusUnavailable is a RuntimeError)
-                alerts = unreachable(state, "PORT_FORWARD_FAILED")
+                alerts = unreachable(state, "PORT_FORWARD_FAILED", threshold)
             queue(state, alerts)
             if persist:
                 save_state(args.state, state)  # Persist cursors and retry queue before network delivery.

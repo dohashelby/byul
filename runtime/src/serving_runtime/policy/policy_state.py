@@ -11,8 +11,8 @@ from serving_runtime.policy.approval import ApprovalResult
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
     PolicyState,
-    _object_without_duplicates,
-    _reject_json_constant,
+    object_without_duplicates,
+    reject_json_constant,
     parse_policy_time,
 )
 from serving_runtime.observation.store import JsonlStore
@@ -70,8 +70,8 @@ def parse_revocations(raw: bytes, path_text: str, *, loaded_at: str | None = Non
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError:
         return _revocation_error(path_text, loaded_at, "MALFORMED_REVOCATIONS", "revocations are not UTF-8", digest)

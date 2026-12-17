@@ -161,7 +161,7 @@ class RelayGapsTests(unittest.TestCase):
             # 2) Non-overlapping window [34, 36] -> closed gap [10, 20] does NOT overlap -> sole allowed
             gw_rows = [
                 {"request_id": req_100, "phase": "started", "recorded_at": _iso(base, 30.0)},
-                {"request_id": req_100, "phase": "final", "recorded_at": _iso(base, 40.0), "upstream_request_id": f"chatcmpl-{req_100}"},
+                {"request_id": req_100, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": _iso(base, 40.0), "upstream_request_id": f"chatcmpl-{req_100}"},
             ]
             res_after = query_stage_latency_window(
                 gw_rows,
@@ -216,7 +216,7 @@ class RelayGapsTests(unittest.TestCase):
             )
             gw_rows = [
                 {"request_id": req_200, "phase": "started", "recorded_at": _iso(base, 45.0)},
-                {"request_id": req_200, "phase": "final", "recorded_at": _iso(base, 55.0), "upstream_request_id": f"chatcmpl-{req_200}"},
+                {"request_id": req_200, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": _iso(base, 55.0), "upstream_request_id": f"chatcmpl-{req_200}"},
             ]
             res = query_stage_latency_window(
                 gw_rows,
@@ -241,7 +241,7 @@ class RelayGapsTests(unittest.TestCase):
                     {
                         "stage": "tokenize",
                         "request_id": f"chatcmpl-{req_a}",
-                        "gateway_request_id": req_a,
+                        "pod_uid": "pod-1", "gateway_request_id": req_a,
                         "pid": 10,
                         "tid": 11,
                         "start_wall": _iso(base, 5.0),
@@ -256,7 +256,7 @@ class RelayGapsTests(unittest.TestCase):
             )
             gw_rows = [
                 {"request_id": req_a, "phase": "started", "recorded_at": _iso(base, 0.0)},
-                {"request_id": req_a, "phase": "final", "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_a}"},
+                {"request_id": req_a, "phase": "final", "delivery": {"backend_pod": {"pod_uid": "pod-1"}}, "recorded_at": _iso(base, 10.0), "upstream_request_id": f"chatcmpl-{req_a}"},
             ]
             res = query_stage_latency_window(
                 gw_rows,

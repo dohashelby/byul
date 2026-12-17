@@ -16,6 +16,20 @@ from tools import evidence_index as ev
 
 
 class EvidenceIndexTests(unittest.TestCase):
+    def test_report_migration_preserves_unique_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ev, "ROOT", Path(tmp)):
+            item = ev.Input("run1", Path(tmp) / "capture.tgz")
+            for folder in ("docs", "validation-reports"):
+                path = Path(tmp) / "runtime" / folder / "AWS_GPU_서버1회차_결과_20261103.md"
+                path.parent.mkdir(parents=True)
+                path.write_text("# AWS GPU dev 서버 1회차 결과 (2026-11-03)")
+                if folder == "docs":
+                    self.assertTrue(ev.document_info(item)[2]["real_report"])
+                    legacy = path
+            self.assertEqual(ev.document_info(item), (None, None, None))
+            legacy.unlink()
+            self.assertTrue(ev.document_info(item)[2]["real_report"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

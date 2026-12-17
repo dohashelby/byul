@@ -26,6 +26,7 @@ from serving_runtime.gateway.management_listener import AccessRecorder
 from serving_runtime.audit_plugin.plugin import AuditSpanWriter
 from serving_runtime.observation.observation_feed import ObservationFeed
 from serving_runtime.target import assets as asset_lib
+from tests.test_collector_token_rotation import bootstrap, mirror, token
 from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 from tools import node_observation_relay as relay_mod
@@ -1214,6 +1215,150 @@ def test_pinned_agent_refuses_unverified_pod_without_discovery(reply):
     assert len(run.commands) == 1 and run.commands[0][0][5:8] == ["get", "pod", "agent-1"]
 
 
+def test_stable_agent_recovers_with_same_name_and_controller_after_pod_uid_changes():
+    def pod(uid, owner="stateful-controller"):
+        reply = json.loads(pinned_agent(name="byul-node-agent-0"))
+        reply["metadata"].update(uid=uid, ownerReferences=[
+            {"kind": "StatefulSet", "name": "byul-node-agent", "uid": owner, "controller": True},
+        ])
+        return (0, json.dumps(reply), "")
+
+    success = (0, answer(), "")
+    run = FakeRun(pod("old"), success, pod("new"),
+                  (1, "", "not ready"),
+                  pod("new"), success, pod("new"),
+                  pod("forged", "unexpected-controller"))
+    fetch = relay_mod.NamedKubectlFetch("byul-node-agent-0", controller_uid="stateful-controller",
+                                       context="ctx", namespace="serving-lab", node=NODE, runner=run)
+    for code in ("AGENT_GENERATION_CHANGED", "AGENT_LOOKUP_FAILED"):
+        with pytest.raises(relay_mod.PullFailure, match=code):
+            fetch(["check"])
+    assert fetch(["check"])["ok"] is True
+    with pytest.raises(relay_mod.PullFailure, match="AGENT_CONTROLLER_MISMATCH"):
+        fetch(["check"])
+    assert all(command[5:8] == ["get", "pod", "byul-node-agent-0"]
+               or command[5:7] == ["exec", "byul-node-agent-0"] for command, _ in run.commands)
+
+
+@pytest.mark.parametrize("rotation", ["none", "retained", "missing"])
+def test_token_refresh_and_agent_replacement_resume_from_saved_offset(origin, dirs, tmp_path, rotation):
+    projected, credential = bootstrap(tmp_path)
+    accepted_token = projected.read_text()
+    pod_uid = "before"
+
+    def run(command, **kwargs):
+        current = json.loads(credential.read_text())["users"][0]["user"]["token"]
+        if current != accepted_token:
+            return subprocess.CompletedProcess(command, 1, "", "Error from server (Unauthorized): expired fixture token")
+        if command[5] == "get":
+            assert command[5:8] == ["get", "pod", "byul-node-agent-0"]
+            if pod_uid is None:
+                return subprocess.CompletedProcess(command, 1, "", "not ready")
+            doc = json.loads(pinned_agent(name="byul-node-agent-0"))
+            doc["metadata"].update(uid=pod_uid, ownerReferences=[
+                {"controller": True, "kind": "StatefulSet", "name": "byul-node-agent", "uid": "same-controller"},
+            ])
+            return subprocess.CompletedProcess(command, 0, json.dumps(doc), "")
+        assert command[5:7] == ["exec", "byul-node-agent-0"]
+        reader_args = command[command.index("/opt/byul/runtime/tools/node_agent_reader.py") + 1:]
+        return subprocess.CompletedProcess(command, 0, json.dumps(origin(reader_args)), "")
+
+    transport = relay_mod.NamedKubectlFetch("byul-node-agent-0", controller_uid="same-controller",
+                                            context="ctx", namespace="test", node=NODE, runner=run)
+    clock = Clock()
+    audit = rotation != "none"
+    if audit:
+        put(origin, "audit.jsonl", [1])
+    relay = make(transport, dirs, clock, audit=audit)
+    origin.record(2)
+    assert relay.run_once()["ok"]
+    old_bytes = out(dirs).read_bytes()
+    accepted_token = token(600)
+    pod_uid = None
+    origin.record(3)
+    clock.advance(2)
+    rejected = relay.run_once()
+    assert rejected["transport_failed"]
+    assert rejected["failures"] == ["AGENT_AUTHENTICATION_REJECTED"]
+    assert out(dirs).read_bytes() == old_bytes
+    gap = relay.state["gaps"][0]
+
+    projected.write_text(accepted_token)
+    changed, _ = mirror.sync(projected, credential)
+    assert changed
+    clock.advance(2)
+    assert relay.run_once()["transport_failed"]
+    assert relay.state["gaps"][0]["gap_id"] == gap["gap_id"]
+    assert out(dirs).read_bytes() == old_bytes
+
+    if audit:
+        put(origin, "audit.jsonl", [2], "ab")
+        for generation in (3, 4):
+            rotate(origin)
+            put(origin, "audit.jsonl", [generation])
+        if rotation == "missing":
+            os.unlink(audit_path(origin, "audit.jsonl.1"))
+        assert copied(dirs) == [1]
+        relay = make(transport, dirs, clock, audit=True)
+    pod_uid = "after"
+    clock.advance(2)
+    assert relay.run_once()["ok"]
+    assert out(dirs).read_bytes() == Path(origin.access).read_bytes()
+    if not audit:
+        assert relay.state["last_gap"]["backfill"] == "resumed_from_saved_offset"
+    else:
+        assert make(transport, dirs, clock, audit=True).run_once()["gaps_open"] == 0
+        assert copied(dirs) == ([1, 2, 4] if rotation == "missing" else [1, 2, 3, 4])
+        events = gap_lines(dirs)
+        opened, closed = [g for g in events if g["stream"] is None]
+        assert opened["gap_id"] == closed["gap_id"] == gap["gap_id"]
+        assert opened["closed_at"] is None and closed["closed_at"] == clock().isoformat()
+        losses = [g["cause"]["error"] for g in events if g["stream"] is not None]
+        assert losses == (["MissingGeneration"] if rotation == "missing" else [])
+    assert relay.state["reconnect_count"] == 1
+
+
+def test_reconnect_keeps_transport_gap_open_while_saved_offset_backlog_remains(origin, dirs, monkeypatch):
+    clock = Clock()
+    relay = make(origin, dirs, clock)
+    origin.record(1)
+    assert relay.run_once()["ok"]
+    origin.down = "AGENT_NOT_FOUND"
+    clock.advance(2)
+    assert relay.run_once()["transport_failed"]
+    gap_id = relay.state["gaps"][0]["gap_id"]
+
+    origin.down = None
+    origin.record(6)
+    # Bound only the management stream's read size; heartbeat reads remain whole.
+    real_fetch = relay.fetch
+    one_line = str(max(map(len, Path(origin.access).read_bytes().splitlines(keepends=True))))
+
+    def bounded_fetch(args):
+        if args[:3] == ["read", *relay_mod.MANAGEMENT_STREAM]:
+            args = [*args[:4], one_line, *args[5:]]
+        return real_fetch(args)
+
+    relay.fetch = bounded_fetch
+    monkeypatch.setattr(relay_mod, "MAX_CHUNKS", 1)
+    clock.advance(2)
+    recovered = relay.run_once()
+    assert recovered["transport_failed"] is False
+    assert out(dirs).read_bytes() != Path(origin.access).read_bytes()
+    assert relay.state["gaps"][0]["gap_id"] == gap_id
+    assert relay.state["reconnect_count"] == 0
+
+    for _ in range(20):
+        if not relay.state["gaps"]:
+            break
+        clock.advance(2)
+        relay.run_once()
+    assert relay.state["gaps"] == []
+    assert relay.state["last_gap"]["gap_id"] == gap_id
+    assert relay.state["reconnect_count"] == 1
+    assert out(dirs).read_bytes() == Path(origin.access).read_bytes()
+
+
 # --- command line ----------------------------------------------------------------------------
 
 def run_main(argv, **kwargs):
@@ -1774,3 +1919,69 @@ def test_the_gap_log_is_readable_by_its_group_whatever_the_umask(origin, dirs):
     finally:
         os.umask(previous)
     assert stat.S_IMODE(os.stat(dirs["audit"] / "relay-gaps.jsonl").st_mode) == 0o640
+
+
+def test_named_agent_recovers_with_same_selection_after_authentication_rejection():
+    rejection = (1, "", "Error from server (Unauthorized): private diagnostic")
+    runner = FakeRun((0, pinned_agent(), ""), rejection,
+                     (0, pinned_agent(), ""), (0, answer(), ""))
+    fetch = relay_mod.NamedKubectlFetch("agent-1", context="fixture", namespace="test", node=NODE, runner=runner)
+    with pytest.raises(relay_mod.PullFailure, match="^AGENT_AUTHENTICATION_REJECTED$"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"] is True
+    assert [command[6] if command[5] == "exec" else command[7] for command, _ in runner.commands] == ["agent-1"] * 4
+
+
+def test_kv_audit_reaches_request_detail_only_in_evidence(origin, dirs, tmp_path):
+    from serving_runtime.observation.query import QueryService
+    from serving_runtime.observation.store import JsonlStore
+
+    gateway = JsonlStore(tmp_path / "gateway.jsonl")
+    service = QueryService(gateway, JsonlStore(tmp_path / "engine.jsonl"), lambda: {},
+                           engine_audit_path=str(dirs["audit"]))
+    at = datetime.now(timezone.utc).isoformat()
+    for account in ("a", "b"):
+        row = {**SCOPE, "observation_session_id": "session", "request_id": account * 32,
+               "backend_kind": "vllm", "recorded_at": at}
+        gateway.append({**row, "phase": "started"})
+        gateway.append({**row, "phase": "final", "decision": {"result": "ALLOWED"},
+                        "auth": {"state": "authenticated", "principal_id": account},
+                        "delivery": {"attempted": True, "backend_pod": {
+                            "source": "direct_pod", "pod_name": "engine", "pod_uid": "pod1",
+                            "node": NODE, "namespace": "serving"}}})
+    event = {"schema_version": "engine-audit-kv/1.0", "record_kind": "kv_prefix_reuse",
+             "request_id": "b" * 32, "wall": at, "pod_uid": "pod1",
+             "hits": [{"source_request_id": "a" * 32, "block_hmac": "d" * 64}]}
+    with AuditSpanWriter(Path(origin.roots["engine_audit"]) / "engine_audit.core.pid1.jsonl") as writer:
+        assert writer.write_event(event)
+    origin.record(1)
+    assert make(origin, dirs, audit=True).run_once()["ok"]
+    assert "kv_prefix_reuse" not in service.detail("b" * 32, lambda _: {}, "session")
+    detail = service.detail("b" * 32, lambda _: {}, "session", include_kv=True)
+    assert detail["kv_prefix_reuse"] == {
+        "same_principal_blocks": 0, "cross_principal_blocks": 1, "source_unknown_blocks": 0,
+    }
+    assert "block_hmac" not in json.dumps(detail)
+    assert "source_request_id" not in json.dumps(detail)
+
+
+def test_rollout_defers_ambiguous_agents_then_skips_terminating_pod():
+    pods = json.loads(pod_list(("old", NODE, "Running", "True"), ("new", NODE, "Running", "True")))
+    both = json.dumps(pods)
+    pods["items"][0]["metadata"]["deletionTimestamp"] = "2026-12-15T00:00:00Z"
+    run = FakeRun((0, both, ""), (0, json.dumps(pods), ""), (0, answer(), ""))
+    fetch = kubectl_fetch(run)
+    with pytest.raises(relay_mod.PullFailure, match="AGENT_LOOKUP_FAILED"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"]
+    assert len(run.commands) == 3 and run.commands[-1][0][6] == "new"
+
+
+def test_partial_utf8_response_invalidates_cached_agent():
+    run = FakeRun((0, pod_list(("old", NODE, "Running", "True")), ""),
+                  UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "invalid"),
+                  (0, pod_list(("new", NODE, "Running", "True")), ""), (0, answer(), ""))
+    fetch = kubectl_fetch(run)
+    with pytest.raises(relay_mod.PullFailure, match="BAD_RESPONSE"):
+        fetch(["check"])
+    assert fetch(["check"])["ok"] and run.commands[-1][0][6] == "new"

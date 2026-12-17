@@ -26,13 +26,13 @@ const STATUS: Record<UpdateRun["status"], { label: string; tone: Tone }> = {
 };
 
 type DraftRef = { id: string; revision: number | null };
-type Form = { mode: "validate" | "update"; policy: DraftRef; environment: DraftRef; candidate: DraftRef };
-const EMPTY: Form = { mode: "validate", policy: { id: "", revision: null }, environment: { id: "", revision: null }, candidate: { id: "", revision: null } };
+type Form = { binding: "baseline" | "candidate"; mode: "validate" | "update"; policy: DraftRef; environment: DraftRef; candidate: DraftRef };
+const EMPTY: Form = { binding: "baseline", mode: "validate", policy: { id: "", revision: null }, environment: { id: "", revision: null }, candidate: { id: "", revision: null } };
 
 function formOf(request: UpdateRun["request"]): Form | null {
   if (!("policy" in request)) return null;
   const environment = request.mode === "update" ? request.baseline : request.environment;
-  return { mode: request.mode ?? "validate", policy: request.policy,
+  return { binding: request.policy_binding ?? "baseline", mode: request.mode ?? "validate", policy: request.policy,
     environment: environment ?? EMPTY.environment, candidate: request.candidate ?? EMPTY.candidate };
 }
 
@@ -40,7 +40,7 @@ function requestOf(form: Form): UpdateRunRequest | null {
   const complete = (value: DraftRef): value is { id: string; revision: number } => !!value.id && value.revision != null;
   if (!complete(form.policy) || !complete(form.environment) || form.mode === "update" && !complete(form.candidate)) return null;
   return { mode: form.mode, policy: form.policy, ...(form.mode === "validate" ? { environment: form.environment }
-    : { baseline: form.environment, candidate: form.candidate as { id: string; revision: number } }) };
+    : { ...(form.binding === "candidate" ? { policy_binding: "candidate" as const } : {}), baseline: form.environment, candidate: form.candidate as { id: string; revision: number } }) };
 }
 
 function Status({ run }: { run: UpdateRun }) {
@@ -162,8 +162,11 @@ export function UpdateExecutionPage() {
   }, [form.policy.id, policies.data]);
   useEffect(() => {
     const ref = policy.data?.document.environment_ref;
-    if (ref) setForm((current) => current.environment.id === ref.id && current.environment.revision === ref.revision ? current
-      : { ...current, environment: { id: ref.id, revision: ref.revision } });
+    if (ref) setForm((current) => {
+      const field = current.mode === "update" && current.binding === "candidate" ? "candidate" : "environment";
+      return current[field].id === ref.id && current[field].revision === ref.revision ? current
+        : { ...current, [field]: { id: ref.id, revision: ref.revision } };
+    });
   }, [policy.data?.meta.doc_id, policy.data?.meta.revision, policy.data?.meta.sha256]);
 
   const busy = (runs.data?.items ?? []).some((item) => ["preparing", "running"].includes(item.status))
@@ -174,8 +177,10 @@ export function UpdateExecutionPage() {
   const selection = requestOf(form);
   const sameInputs = !!restored && !!selection && JSON.stringify(selection) === JSON.stringify(requestOf(restored));
   const expected = policy.data?.document.environment_ref;
-  const bindingMismatch = !!expected && !!environment.data && (expected.id !== environment.data.meta.doc_id
-    || expected.revision !== environment.data.meta.revision || expected.sha256 !== environment.data.meta.sha256);
+  const candidatePolicy = form.mode === "update" && form.binding === "candidate";
+  const bound = candidatePolicy ? candidate.data : environment.data;
+  const bindingMismatch = !!expected && !!bound && (expected.id !== bound.meta.doc_id
+    || expected.revision !== bound.meta.revision || expected.sha256 !== bound.meta.sha256);
   const sameSides = form.mode === "update" && form.environment.id === form.candidate.id && form.environment.revision === form.candidate.revision;
   const canPrepare = allowed && !busy && !!selection && !!policy.data && !!environment.data && (form.mode !== "update" || !!candidate.data) && !bindingMismatch && !sameSides;
   const canRun = allowed && !busy && run?.status === "ready" && sameInputs;
@@ -228,8 +233,24 @@ export function UpdateExecutionPage() {
           <div className={s.modes} role="group" aria-label="검증 방식">
             {([ ["validate", "단일 환경 검증", "관리형 엔진 한 개를 기동해 점검"], ["update", "두 버전 비교", "기준·후보 환경을 각각 점검하고 비교"] ] as const).map(([mode, title, description]) =>
               <button key={mode} type="button" className={s.mode} aria-pressed={form.mode === mode} disabled={!selectable}
-                onClick={() => setForm({ ...form, mode })}><strong>{title}</strong><span>{description}</span></button>)}
+                onClick={() => setForm(mode === "validate" && candidatePolicy ?
+                  { ...form, mode, binding: "baseline", environment: form.candidate, candidate: form.environment } : { ...form, mode })}><strong>{title}</strong><span>{description}</span></button>)}
           </div>
+          {form.mode === "update" && <label>정책 연결 대상 <select aria-label="정책 연결 대상" className="select"
+            disabled={!selectable} value={form.binding} onChange={e => {
+              const binding = e.target.value === "candidate" ? "candidate" : "baseline";
+              setForm(current => {
+                const next = { ...current, binding } as Form;
+                if (expected && !current.candidate.id && binding === "candidate") {
+                  next.candidate = { id: expected.id, revision: expected.revision };
+                  next.environment = EMPTY.environment;
+                }
+                return next;
+              });
+            }}>
+            <option value="baseline">기준 환경 정책</option>
+            <option value="candidate">후보 환경 정책 · 배포 검토</option>
+          </select></label>}
           <div className={s.fields}>
             <DocumentPicker kind="policies" label="검증 정책" value={form.policy} disabled={!selectable}
               onChange={(value) => setForm((current) => ({ ...current, policy: value }))} />
@@ -239,12 +260,12 @@ export function UpdateExecutionPage() {
               onChange={(value) => setForm((current) => ({ ...current, candidate: value }))} />}
           </div>
           {policy.isError && <div className={s.error}>정책 버전을 불러오지 못했습니다. 등록한 버전을 다시 선택하세요.</div>}
-          {environment.isError && <div className={s.error}>환경 버전을 불러오지 못했습니다. 등록한 버전을 다시 선택하세요.</div>}
-          {bindingMismatch && <div className={s.notice} role="alert">이 정책의 기준 환경은 {expected!.id} · 버전 {expected!.revision}입니다. 해당 환경 버전을 선택하세요.</div>}
+          {(environment.isError || (form.mode === "update" && candidate.isError)) && <div className={s.error}>환경 버전을 불러오지 못했습니다. 등록한 버전을 다시 선택하세요.</div>}
+          {bindingMismatch && <div className={s.notice} role="alert">이 정책의 {candidatePolicy ? "후보" : "기준"} 환경은 {expected!.id} · 버전 {expected!.revision}입니다. 해당 환경 버전을 선택하세요.</div>}
           {sameSides && <div className={s.notice} role="alert">기준과 후보는 서로 다른 환경 버전을 선택하세요.</div>}
           {environment.data && <p className="small muted">{environment.data.document.target.engine.name} · {environment.data.document.target.engine.version ?? "버전 미입력"} · 선택한 버전을 고정해 검증합니다.</p>}
           <p className="small muted">정책의 기준 환경을 기본으로 선택합니다. 검증 기준과 실행 설정은 서버에서 자동으로 적용합니다.
-            {form.mode === "update" && " 기준 환경의 정책을 두 환경에 동일하게 적용해 비교합니다."}</p>
+            {form.mode === "update" && (candidatePolicy ? " 후보 환경의 정책을 두 환경에 동일하게 적용해 비교합니다." : " 기준 환경의 정책을 두 환경에 동일하게 적용해 비교합니다.")}</p>
           {(!environments.data?.items.length || !policies.data?.items.length) && !environments.isPending && !policies.isPending &&
             <p className="small"><Link to="/environments">환경 등록</Link> · <Link to="/policies">정책 등록</Link> 후 검증할 수 있습니다.</p>}
           {config.temporary && <p className="small muted">현재 임시 저장 모드입니다. 서버 종료 시 입력과 실행 기록이 삭제됩니다.</p>}

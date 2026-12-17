@@ -60,7 +60,6 @@ export function TetragonPolicyPage() {
       const monitoring = state.monitoring;
       const hasExec = verifications.some((v) => v.verification.expected_effect === "exec_denial");
       return <>
-        <p className="notice">정책 모드는 서버에서 조회한 값입니다. 실제 차단 효과는 아래 시험 결과에서 파일 읽기 거부와 프로세스 종료를 각각 확인합니다.</p>
         <div className="row wrap">
           <Badge tone={current ? "accent" : "caution"}>{current ? "정책 상태 수집 정상" : state.state === "not_configured" ? "정책 상태 미연결" : "현재 정책 상태 미확인"}</Badge>
           <span>환경 {state.context ?? "미확인"} · 마지막 수집 {formatTime(state.generated_at)}</span>
@@ -74,7 +73,7 @@ export function TetragonPolicyPage() {
             <p>마지막 확인 {formatTime(monitoring?.verified_at)} · 기대 정책 {monitoring?.policies_verified ? "확인" : "미확인"} · 수집기 {monitoring?.writer_verified ? "확인" : "미확인"} · 대상 식별 {monitoring?.identities_verified ? "확인" : "미확인"} · 복구 후 새 이벤트 {monitoring?.events_verified ? "확인" : "미확인"}</p>
             {(monitoring?.reasons ?? []).map((reason) => <div key={reason}>{RECOVERY_REASONS[reason] ?? "복구 근거 확인 중"}</div>)}
             {monitoring?.open_gap && <p role="alert">중단·미확인 구간: 이전 정상 확인 {formatTime(monitoring.open_gap.last_verified_at)} · 감지 {formatTime(monitoring.open_gap.opened_at)}</p>}
-            <Technical title="복구 확인 범위">정책·수집기·대상 확인과 새 실제 이벤트를 함께 확인합니다. 중단 구간의 이벤트 완전성은 별도로 확인합니다.</Technical>
+            <Technical title="복구 기준">정책·수집기·대상 확인과 새 실제 이벤트를 함께 확인합니다. 중단 구간의 이벤트 완전성은 별도로 확인합니다.</Technical>
             {(monitoring?.history ?? []).slice().reverse().map((gap, i) => <div className="small" key={`${gap.opened_at}/${i}`}>{formatTime(gap.opened_at)} ~ {formatTime(gap.closed_at)} · 복구 확인 · 구간 이벤트 완전성 미확인</div>)}
           </div>
         </TableCard>
@@ -98,10 +97,10 @@ export function TetragonPolicyPage() {
               <td>{p.state === "enabled" ? "로드됨" : p.state === "disabled" ? "꺼짐" : "로드 상태 확인"}{p.load_error && <Technical title="로드 오류">{p.load_error}</Technical>}</td>
             </tr>)}
           </tbody></table>
-          {!policies.length && <p className={rt.empty}>조회된 정책이 없습니다. 사건이 없다는 뜻이나 차단 해제 확인을 뜻하지 않습니다.</p>}
+          {!policies.length && <p className={rt.empty}>조회된 정책 없음. 사건 발생과 차단 해제 여부는 미확인입니다.</p>}
         </TableCard>
         <TableCard title="서버 기능 사전 점검">
-          <p className={rt.pad}>이 표는 기능 조건 점검입니다. 규칙 로드와 실제 차단 성공 여부는 아래 실측 결과로 확인합니다.</p>
+          <p className={rt.pad}>서버의 지원 조건만 점검합니다. 규칙 로드와 차단 여부는 시험 결과를 확인하세요.</p>
           <table className={rt.statusTable}><thead><tr><th>노드·커널</th><th>점검 시각</th><th>사전 조건 충족 후보</th><th>확인 필요</th><th>권장 후보</th></tr></thead><tbody>
             {capabilities.map((c) => <tr key={c.node ?? "node"}>
               <td>{c.node ?? "미확인"}<div className="small">{c.kernel ?? "커널 미확인"} · AppArmor {c.apparmor === true ? "활성" : c.apparmor === false ? "비활성" : "미확인"}</div></td>
@@ -123,10 +122,10 @@ export function TetragonPolicyPage() {
               <td>{t.rollback_ok === true ? "복귀 확인" : t.rollback_ok === false ? "복귀 미확인" : "해당 없음"}</td>
             </tr>)}
           </tbody></table>
-          {!transitions.length && <p className={rt.empty}>기록된 전환이 없습니다. 현재 모드는 위의 서버 조회 결과로 확인하세요.</p>}
+          {!transitions.length && <p className={rt.empty}>모드 전환 기록이 없습니다.</p>}
         </TableCard>
         <TableCard title="실제 시험 결과·근거">
-          <p className={rt.pad}>시험용 대상과 기록된 시간 구간의 결과입니다. 프로세스 종료 확인만으로 파일 읽기 거부를 확정하지 않습니다.</p>
+          <p className={rt.pad}>시험 대상과 기간별로 파일 읽기 거부와 프로세스 종료를 따로 판정합니다.</p>
           <table className={rt.statusTable}><thead><tr><th>시험·자료</th><th>방식·검증 목표</th><th>파일 읽기 거부</th>{hasExec && <th>실행 거부</th>}<th>프로세스 종료</th><th>재시작·복구</th><th>감시 복귀·근거</th></tr></thead><tbody>
             {verifications.map((v) => <tr key={v.id}>
               <td>{formatTime(v.finished_at)}<div className="small">{v.namespace}</div><OriginBadge origin={v.data_origin === "real" ? "MEASURED" : "EXAMPLE"} detail={v.data_origin === "real" ? "real" : "synthetic"} /></td>
@@ -150,7 +149,7 @@ export function TetragonPolicyPage() {
               </td>
             </tr>)}
           </tbody></table>
-          {!verifications.length && <p className={rt.empty}>연결된 시험 근거가 없습니다. 이벤트만으로 차단 성공을 확정하지 않습니다.</p>}
+          {!verifications.length && <p className={rt.empty}>시험 근거 없음. 차단 여부 미확인.</p>}
         </TableCard>
       </>;
     }}</Query>

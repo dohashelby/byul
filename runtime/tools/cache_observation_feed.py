@@ -4,6 +4,7 @@ import argparse
 import math
 import time
 
+from serving_runtime.common.observation_cli import add_once_mode, add_poll_interval, add_snapshot_reader_gid
 from serving_runtime.observation.cache_observation import CacheObservationProducer, atomic_snapshot
 
 
@@ -11,10 +12,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("settings", "settings-sha256", "kubeconfig", "output"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--reader-gid", type=int, required=True)
+    add_snapshot_reader_gid(parser)
     parser.add_argument("--kubectl", default="/usr/local/bin/kubectl")
-    parser.add_argument("--interval", type=float, default=5)
-    parser.add_argument("--once", action="store_true")
+    add_poll_interval(parser)
+    add_once_mode(parser)
     args = parser.parse_args(argv)
     if not math.isfinite(args.interval) or not 1 <= args.interval <= 300:
         raise ValueError("CACHE_OBSERVER_INTERVAL_INVALID")

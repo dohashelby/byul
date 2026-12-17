@@ -58,7 +58,7 @@ export function isNetworkDrop(event: RuntimeEvent) {
 }
 
 export function isPolicyDenied(event: RuntimeEvent) {
-  return isNetworkDrop(event) && event.observation?.reason === "POLICY_DENIED";
+  return isNetworkDrop(event) && event.observation?.reason?.toUpperCase() === "POLICY_DENIED";
 }
 
 export function networkDropCounts(drops: RuntimeEvent[]) {

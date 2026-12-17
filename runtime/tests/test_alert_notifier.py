@@ -653,3 +653,23 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChannelTests(unittest.TestCase):
+    def test_channel_switch_and_pending_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = {key: {"url": "https://example.invalid/" + key, "format": key}
+                       for key in ("slack", "discord")}
+            notifier.save_state(root / "channels.json", catalog)
+            notifier.save_state(root / "settings.json", {"channel": "slack"})
+            state = notifier.empty_state()
+            self.assertEqual(notifier.managed_channel(root, state)[0], "slack")
+            state.update(channel="slack", pending=[{"id": "pending"}])
+            notifier.save_state(root / "settings.json", {"channel": "discord"})
+            self.assertEqual(notifier.managed_channel(root, state)[0], "slack")
+            state["pending"].clear()
+            self.assertEqual(notifier.managed_channel(root, state)[0], "discord")
+            (root / "channels.json").chmod(0o644)
+            with self.assertRaises(ValueError):
+                notifier.managed_channel(root, state)

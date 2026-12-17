@@ -24,7 +24,14 @@ import time
 from typing import BinaryIO, Callable, Sequence
 from uuid import uuid4
 
-from serving_runtime.config.config import DEFAULT_COLLECTOR_INTERVAL_S, DEFAULT_COLLECTOR_STALE_AFTER_S
+if __package__:
+    from tools.feed_outputs import AppendTargets
+else:
+    from feed_outputs import AppendTargets
+from serving_runtime.config.config import (
+    DEFAULT_COLLECTOR_INTERVAL_S, DEFAULT_COLLECTOR_STALE_AFTER_S, DEFAULT_TARGET_INTERVAL_S,
+    TARGET_QUERY_TIMEOUT_S, validate_target_timing,
+)
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.observation_feed import HEARTBEAT_SCHEMA
 from serving_runtime.target.target import (
@@ -73,6 +80,17 @@ def _target_namespace(value):
     return validate_kubernetes_name(value, "target namespace")
 
 
+def _hubble_port(key: str, default: int) -> int:
+    value = os.environ.get(key, str(default))
+    if not value.isascii() or not value.isdecimal() or len(value) > 5 or not 1 <= int(value) <= 65535:
+        raise ValueError(f"invalid {key}")
+    return int(value)
+
+
+def _hubble_local_port() -> int:
+    return _hubble_port("BYUL_HUBBLE_LOCAL_PORT", 4245)
+
+
 def hubble_command(
     *, namespace: str | None = None, since: str | None = None, include_forwarded: bool = False
 ) -> list[str]:
@@ -83,7 +101,7 @@ def hubble_command(
         "-o",
         "jsonpb",
         "--server",
-        "127.0.0.1:4245",
+        f"127.0.0.1:{_hubble_local_port()}",
         "--namespace",
         _target_namespace(namespace),
     ]
@@ -97,6 +115,13 @@ def hubble_command(
 def hubble_port_forward_command(
     context: str | None = None,
 ) -> list[str]:
+    if "BYUL_HUBBLE_SERVICE" in os.environ or "BYUL_HUBBLE_LOCAL_PORT" in os.environ or "BYUL_HUBBLE_PORT" in os.environ:
+        return [
+            "kubectl", "--context", validate_kube_context(context), "--namespace",
+            os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), "port-forward",
+            "service/" + validate_kubernetes_name(os.environ.get("BYUL_HUBBLE_SERVICE", "hubble-relay"), "Hubble service"),
+            f"{_hubble_local_port()}:{_hubble_port('BYUL_HUBBLE_PORT', 80)}",
+        ]
     return [
         "cilium",
         "hubble",
@@ -107,6 +132,8 @@ def hubble_port_forward_command(
 
 
 def tetragon_command(*, context: str | None = None, since_time: str | None = None) -> list[str]:
+    from serving_runtime.common.kube_context import sensor_daemonset
+
     # A fresh start skips old lines; a restart with an open gap asks for older
     # lines so events during the gap can be recovered (duplicates are dropped
     # by the Gateway's event key).
@@ -116,11 +143,11 @@ def tetragon_command(*, context: str | None = None, since_time: str | None = Non
         "--context",
         validate_kube_context(context),
         "--namespace",
-        "kube-system",
+        os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
         "logs",
         "--follow",
         *window,
-        "daemonset/tetragon",
+        "daemonset/" + sensor_daemonset(),
         "--container",
         "export-stdout",
     ]
@@ -286,7 +313,7 @@ def _wait_for_hubble(
         if returncode is not None:
             raise RuntimeError(f"cilium hubble port-forward exited with status {returncode}")
         try:
-            with socket.create_connection(("127.0.0.1", 4245), timeout=0.25):
+            with socket.create_connection(("127.0.0.1", _hubble_local_port()), timeout=0.25):
                 return
         except OSError:
             time.sleep(0.2)
@@ -329,7 +356,7 @@ def _open_append(path: Path) -> BinaryIO:
     try:
         descriptor = os.open(
             path,
-            os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK,
             0o600,
         )
     except OSError as error:
@@ -337,9 +364,14 @@ def _open_append(path: Path) -> BinaryIO:
             raise OSError(f"refusing symbolic link append target: {path}") from error
         raise
     try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid not in {0, os.geteuid()}:
+            raise OSError("append target must be an owned, singly linked regular file")
         os.fchmod(descriptor, 0o600)
         _share_fd(descriptor)
-        return os.fdopen(descriptor, "ab")
+        opened = os.fdopen(descriptor, "ab")
+        opened.byul_append_path = path.absolute()
+        return opened
     except Exception:
         os.close(descriptor)
         raise
@@ -392,30 +424,6 @@ GAP_SCHEMA = "runtime-observation-feed-gap/1.0"
 BACKOFF_INITIAL_S = 1.0
 BACKOFF_MAX_S = 30.0
 BACKFILL_MARGIN = timedelta(seconds=1)
-# With the Gateway defaults, the worst observed age is bounded by writer
-# interval + kubectl timeout + Gateway poll interval. Keep that sum strictly
-# below the Gateway stale window: 5 + 4 + 5 = 14 < 15 seconds.
-DEFAULT_TARGET_INTERVAL_S = 5.0
-MAX_TARGET_INTERVAL_S = 5.0
-MAX_TARGET_QUERY_TIMEOUT_S = 5.0
-TARGET_QUERY_TIMEOUT_S = 4.0
-
-
-def _validate_target_timing(interval_s: float, timeout_s: float) -> None:
-    if not math.isfinite(interval_s) or interval_s <= 0:
-        raise ValueError("target interval must be a positive finite number")
-    if interval_s > MAX_TARGET_INTERVAL_S:
-        raise ValueError(f"target interval must be at most {MAX_TARGET_INTERVAL_S:g} seconds")
-    if not math.isfinite(timeout_s) or timeout_s <= 0 or timeout_s > MAX_TARGET_QUERY_TIMEOUT_S:
-        raise ValueError(
-            "target query timeout must be a positive finite number no greater "
-            f"than {MAX_TARGET_QUERY_TIMEOUT_S:g} seconds"
-        )
-    worst_case_age_s = interval_s + timeout_s + DEFAULT_COLLECTOR_INTERVAL_S
-    if worst_case_age_s >= DEFAULT_COLLECTOR_STALE_AFTER_S:
-        raise ValueError(
-            "target interval + query timeout + Gateway poll interval must be below the Gateway stale window"
-        )
 
 
 def _target_interval_argument(value: str) -> float:
@@ -424,7 +432,7 @@ def _target_interval_argument(value: str) -> float:
     except ValueError as error:
         raise argparse.ArgumentTypeError("must be a number") from error
     try:
-        _validate_target_timing(interval_s, TARGET_QUERY_TIMEOUT_S)
+        validate_target_timing(interval_s, TARGET_QUERY_TIMEOUT_S)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
     return interval_s
@@ -530,6 +538,7 @@ class _FeedGroup:
         self.heartbeat_path = heartbeat_path
         self.gap_path = gap_path
         self.children = children
+        self.outputs = AppendTargets()
         self.health_check = health_check
         self.supports_backfill = supports_backfill
         # The writer start time stays fixed so backfilled events remain in window.
@@ -724,9 +733,12 @@ class TargetPodSnapshotWriter:
         *,
         interval_s: float,
         timeout_s: float = TARGET_QUERY_TIMEOUT_S,
+        gateway_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S,
+        gateway_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S,
         runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     ) -> None:
-        _validate_target_timing(interval_s, timeout_s)
+        validate_target_timing(interval_s, timeout_s, gateway_interval_s=gateway_interval_s,
+                               gateway_stale_after_s=gateway_stale_after_s)
         self.path = path
         self.selector = selector
         self.interval_s = float(interval_s)
@@ -1124,6 +1136,41 @@ class _Supervisor:
         self.stop_requested = stop_requested
         self.clock = clock
         self.prior_gaps = {group.kind: _unclosed_gaps(group.gap_path, group.kind) for group in groups}
+        for group in groups:
+            if self.prior_gaps[group.kind] == []:
+                self._record_unclosed_generation(group)
+
+    def _record_unclosed_generation(self, group: _FeedGroup) -> None:
+        try:
+            with group.heartbeat_path.open("rb") as source:
+                raw = source.read(64 * 1024 + 1)
+            if len(raw) > 64 * 1024:
+                return
+            prior = json.loads(raw)
+            if (prior.get("kube_context") != self.context
+                    or prior.get("state") not in {"running", "stopped"}
+                    or prior.get("started_at") == group.started_at):
+                return
+            stamp = prior.get("last_healthy_at") or prior["updated_at"]
+            since = datetime.fromisoformat(stamp)
+            if since.tzinfo is None or since > datetime.now(timezone.utc):
+                return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return
+        opened = {
+            "schema": GAP_SCHEMA,
+            "kind": group.kind,
+            "event": "gap_opened",
+            "gap_id": uuid4().hex,
+            "opened_at": since.isoformat(),
+            "last_healthy_at": prior.get("last_healthy_at"),
+            "writer_started_at": prior.get("started_at"),
+            "backfill_since": _rfc3339_seconds(since - BACKFILL_MARGIN),
+            "cause": [{"name": "collector_restart", "error": "PriorWriterGapUnrecorded"}],
+            "attempts": 0,
+        }
+        _append_gap(group.gap_path, opened)
+        self.prior_gaps[group.kind] = [opened]
 
     def _prior_backfill_since(self, group: _FeedGroup, since: str | None) -> str | None:
         pending = self.prior_gaps[group.kind]
@@ -1160,6 +1207,7 @@ class _Supervisor:
                     "event": "gap_closed",
                     "closed_at": group.last_healthy_at.isoformat(),
                     "closed_by": "collector_restart",
+                    "recovered_writer_started_at": group.started_at,
                     "backfill": "requested_unverified" if group.supports_backfill else "not_available",
                 }
             )
@@ -1178,6 +1226,7 @@ class _Supervisor:
             "gap_id": uuid4().hex,
             "opened_at": detected.isoformat(),
             "last_healthy_at": healthy.isoformat() if healthy else None,
+            "writer_started_at": group.started_at,
             "backfill_since": _rfc3339_seconds(since),
             "cause": cause,
             "attempts": 0,
@@ -1203,6 +1252,7 @@ class _Supervisor:
         since = self._prior_backfill_since(group, since)
         started: list[_Child] = []
         try:
+            group.outputs.refresh(group.children, _open_append)
             if since is not None:
                 # Re-check the context before talking to a cluster again.
                 assert_safe_context(self.context)
@@ -1277,7 +1327,7 @@ class _Supervisor:
                                 "pump_error": error_class or "PumpStopped",
                             }
                         )
-                failures = exited + dead_pumps
+                failures = exited + dead_pumps + group.outputs.failures(group.children)
                 if group.health_check is not None:
                     try:
                         failures += group.health_check()
@@ -1303,13 +1353,25 @@ class _Supervisor:
                     continue
                 self._close_gap(group)
 
+    def stop(self, *, final_state: str = "stopped") -> None:
+        for group in self.groups:
+            _stop_children(group)
+            if (group.open_gap is None and not self.prior_gaps[group.kind]
+                    and self.prior_gaps[group.kind] is not None and group.last_healthy_at is not None):
+                self._open_gap(group, [{"name": "collector_stopped", "error": final_state}])
+        self.write(final_state=final_state)
+
     def write(self, *, final_state: str | None = None) -> None:
         for group in self.groups:
             state = final_state or ("running" if group.state == "running" else group.state)
             write_heartbeats(
                 {group.kind: (group.heartbeat_path, group.heartbeat_feed_path, group.started_at, group.processes())},
                 state=state,
-                extra={group.kind: {**group.heartbeat_extra(), "kube_context": self.context}},
+                extra={group.kind: {
+                    **group.heartbeat_extra(), "kube_context": self.context,
+                    "gap_journal_state": "unknown" if self.prior_gaps[group.kind] is None else "readable",
+                    "last_healthy_at": group.last_healthy_at.isoformat() if group.last_healthy_at else None,
+                }},
             )
 
 
@@ -1327,6 +1389,8 @@ def run(
     target_namespace: str | None = None,
     target_container: str = "engine",
     target_interval_s: float = DEFAULT_TARGET_INTERVAL_S,
+    gateway_interval_s: float = DEFAULT_COLLECTOR_INTERVAL_S,
+    gateway_stale_after_s: float = DEFAULT_COLLECTOR_STALE_AFTER_S,
     phase_timeline: bool = False,
     phase_engine: str = "vllm",
 ) -> int:
@@ -1349,6 +1413,7 @@ def run(
             output_dir / "target-pods.json",
             KubernetesSelector(context, target_namespace, target_selector, target_container),
             interval_s=target_interval_s,
+            gateway_interval_s=gateway_interval_s, gateway_stale_after_s=gateway_stale_after_s,
         )
         if phase_timeline:
             phase_writer = EnginePhaseTimelineWriter(
@@ -1465,10 +1530,10 @@ def run(
                 target_thread.join(timeout=TARGET_QUERY_TIMEOUT_S + 1)
             if phase_thread is not None:
                 phase_thread.join(timeout=2 * TARGET_QUERY_TIMEOUT_S + 1)
-            for group in groups:
-                _stop_children(group)
-            supervisor.write(final_state=final_state)
-            _restore_signal_handlers(previous_signal_handlers)
+            try:
+                supervisor.stop(final_state=final_state)
+            finally:
+                _restore_signal_handlers(previous_signal_handlers)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1533,10 +1598,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_TARGET_INTERVAL_S,
         metavar="SECONDS",
         help=(
-            "대상 Pod 조회 간격 (기본: 5, 최대: 5). 조회 제한 4초와 Gateway "
-            "poll 5초를 더한 최악 age를 stale 15초보다 작게 유지"
+            "대상 Pod 조회 간격과 조회 제한, Gateway 수집 주기의 합은 만료 기준보다 작아야 합니다."
         ),
     )
+    parser.add_argument("--gateway-collector-interval", type=float, default=DEFAULT_COLLECTOR_INTERVAL_S)
+    parser.add_argument("--gateway-stale-after", type=float, default=DEFAULT_COLLECTOR_STALE_AFTER_S)
     return parser
 
 
@@ -1556,6 +1622,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_namespace=args.target_namespace,
             target_container=args.target_container,
             target_interval_s=args.target_interval,
+            gateway_interval_s=args.gateway_collector_interval,
+            gateway_stale_after_s=args.gateway_stale_after,
             phase_timeline=args.phase_timeline,
             phase_engine=args.phase_engine,
         )

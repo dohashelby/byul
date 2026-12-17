@@ -58,6 +58,7 @@ platform/api/**
 platform/web/**
 platform/scripts/**
 runtime/src/**
+runtime/lab/**
 runtime/labtools/**
 runtime/pyproject.toml
 runtime/uv.lock

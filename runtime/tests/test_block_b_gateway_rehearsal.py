@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 import test_agent_profile as agent_profile
 from test_multimodal_block_b_inputs import DEPLOY
-from test_multimodal_fields import PNG, data_uri, messages
+from test_multimodal_fields import PNG, complete_images, data_uri, messages
 from test_mvp_auth import AuthHttpBase, CHAT_ROUTE, INFERENCE_TOKEN, READ_API_ROUTE, VIEWER_TOKEN
 from test_mvp_auth import auth_document, chat, policy_document, token_digest
 
@@ -123,7 +123,11 @@ class BlockBHttpTests(AuthHttpBase):
                 self.assertEqual((status, json.loads(body).get("error", {}).get("code")), (expected, reason))
                 self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
         self.assertEqual(self.receipts(), 0)
-        for mime, fixture in (("png", PNG), ("jpeg", jpeg), ("webp", webp)):
+        for mime, fixture in (("jpeg", jpeg), ("webp", webp)):
+            status, _, body = self.post(json.dumps(json.loads(chat()) | image(data_uri(fixture, mime))).encode())
+            self.assertEqual((status, json.loads(body)["error"]["code"]), (400, "IMAGE_CONTAINER_INVALID"))
+        self.assertEqual(self.receipts(), 0)
+        for mime, fixture in complete_images():
             with self.subTest(mime=mime):
                 self.assertEqual(self.post(json.dumps(json.loads(chat()) | image(data_uri(fixture, mime))).encode())[0], 200)
         self.assertEqual(self.receipts(), 3)

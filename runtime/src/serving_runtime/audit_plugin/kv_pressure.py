@@ -5,7 +5,7 @@ from functools import wraps
 from itertools import islice
 import os
 
-from serving_runtime.audit_plugin.kv_prefix import _audit_safely, _request_id
+from serving_runtime.audit_plugin.kv_observation import kv_request_id, record_kv_safely
 
 
 _MAX_RUNNING_SAMPLE = 256
@@ -32,23 +32,23 @@ class KVPressureAudit:
 
         def emit(step):
             for failure in step["failures"]:
-                _audit_safely(self.writer, self.writer.write_event, failure)
+                record_kv_safely(self.writer, self.writer.write_event, failure)
 
         @wraps(schedule)
         def schedule_wrapped(instance, *args, **kwargs):
-            step = _audit_safely(self.writer, begin, instance)
+            step = record_kv_safely(self.writer, begin, instance)
             try:
                 result = schedule(instance, *args, **kwargs)
             finally:
-                _audit_safely(self.writer, end)
+                record_kv_safely(self.writer, end)
             if step is not None:
-                _audit_safely(self.writer, emit, step)
+                record_kv_safely(self.writer, emit, step)
             return result
 
         @wraps(preempt)
         def preempt_wrapped(instance, request, *args, **kwargs):
             result = preempt(instance, request, *args, **kwargs)
-            _audit_safely(self.writer, lambda: self.note_preemption(instance, request))
+            record_kv_safely(self.writer, lambda: self.note_preemption(instance, request))
             return result
 
         scheduler.schedule = schedule_wrapped
@@ -69,7 +69,7 @@ class KVPressureAudit:
         for owner in islice(running, _MAX_RUNNING_SAMPLE):
             if owner is request:
                 continue
-            request_id = _request_id(owner)
+            request_id = kv_request_id(owner)
             if request_id is not None:
                 count = self.count_held(manager.get_blocks(owner.request_id))
                 if count:
@@ -78,7 +78,7 @@ class KVPressureAudit:
         record = {
             "schema_version": "engine-audit-kv/1.0",
             "record_kind": "kv_resource_pressure",
-            "allocation_failed_request_id": _request_id(request),
+            "allocation_failed_request_id": kv_request_id(request),
             "occupancy_candidates": [
                 {"request_id": request_id, "held_blocks": count}
                 for count, request_id in candidates[:3]
@@ -97,6 +97,6 @@ class KVPressureAudit:
         step = self.step
         if step is None or step["scheduler"] is not scheduler or step["active_failure"] is None:
             return
-        request_id = _request_id(request)
+        request_id = kv_request_id(request)
         if request_id is not None:
             step["active_failure"]["preempted_request_ids"].append(request_id)

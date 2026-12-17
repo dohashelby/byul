@@ -12,8 +12,17 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 
 from collector_rbac import read_kubernetes
+# Use the source tree for standalone dry runs, the wheel on installed nodes.
+if __name__ == "__main__":
+    _here = Path(__file__).resolve().parent
+    _src = _here.parents[2] / "src" if _here.name == "customer" and _here.parent.name == "gateway" else _here / "runtime/src"
+    if (_src / "serving_runtime/config/config.py").is_file() and str(_src) not in sys.path:
+        sys.path.insert(0, str(_src))
+
+from serving_runtime.config.config import snapshot_poll_settings
 
 MARK = "# managed-by: byul-customer-collector/1\n"
 UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
@@ -22,7 +31,9 @@ UNITS = ("byul-customer-feed.service", "byul-customer-stream.service",
 FIELDS = {"python", "runtime_root", "kubeconfig", "context", "namespace",
           "engine_selector", "output_dir", "reader_gid", "policies"}
 CLOCK_BINDING = {"gateway_pod", "gateway_session"}
-OPTIONAL_FIELDS = {"engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector"}
+OPTIONAL_FIELDS = {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector",
+                    "required_policies", "engine_kind", "engine_container", "identity_poll_seconds", "gateway_selector",
+                    "tetragon_container", "collector_interval_s", "collector_stale_after_s", "target_snapshot_interval_s"}
 # This installer's output directory is on the host. The Gateway reads it here.
 GATEWAY_OBSERVATION_DIR = "/srv/serving/observation"
 SAFE = re.compile(r"[A-Za-z0-9_./:@=,+-]+\Z")
@@ -37,10 +48,12 @@ def settings(path: Path) -> dict:
     interval = doc.get("identity_poll_seconds", 2)
     if type(interval) is not int or not 1 <= interval <= 10:
         raise ValueError("identity_poll_seconds must be an integer from 1 to 10")
-    if "engine_container" in doc:
-        container = doc["engine_container"]
+    for field in ("engine_container", "tetragon_container"):
+        if field not in doc:
+            continue
+        container = doc[field]
         if not isinstance(container, str) or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", container):
-            raise ValueError("engine_container must be a Kubernetes container name")
+            raise ValueError(f"{field} must be a Kubernetes container name")
     binding = doc.keys() & CLOCK_BINDING
     if "gateway_selector" in doc:
         selector = doc["gateway_selector"]
@@ -55,6 +68,17 @@ def settings(path: Path) -> dict:
             raise ValueError(f"{key} has unsafe characters")
     if type(doc["reader_gid"]) is not int or doc["reader_gid"] <= 0:
         raise ValueError("reader_gid must be a positive integer")
+    # Match the equality selectors accepted by both target and receipt readers.
+    labels = {}
+    for term in doc["engine_selector"].split(","):
+        match = re.fullmatch(
+            r"((?:[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)"
+            r"==?([A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?)", term,
+        )
+        if not match or match[1] in labels:
+            raise ValueError("engine_selector requires unique KEY=VALUE labels")
+        labels[match[1]] = match[2]
+    doc["engine_selector"] = ",".join(f"{key}={value}" for key, value in labels.items())
     if not isinstance(doc["policies"], list) or not doc["policies"] or any(
         not isinstance(item, str) or not SAFE.fullmatch(item) for item in doc["policies"]
     ):
@@ -62,6 +86,26 @@ def settings(path: Path) -> dict:
     for key in ("python", "runtime_root", "kubeconfig", "output_dir"):
         if not Path(doc[key]).is_absolute() or ".." in Path(doc[key]).parts:
             raise ValueError(f"{key} must be an absolute canonical path")
+    if "tetragon_selector" in doc and (
+        not isinstance(doc["tetragon_selector"], str)
+        or not re.fullmatch(r"[a-zA-Z0-9_.=/,-]{1,253}", doc["tetragon_selector"])
+    ):
+        raise ValueError("invalid tetragon_selector")
+    for key in ("sensor_namespace", "hubble_service"):
+        if key in doc and (not isinstance(doc[key], str) or len(doc[key]) > 63
+                           or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", doc[key])):
+            raise ValueError(f"invalid {key}")
+    for key in ("hubble_port", "hubble_local_port"):
+        if key in doc and (type(doc[key]) is not int or not 1 <= doc[key] <= 65535):
+            raise ValueError(f"invalid {key}")
+    required = doc.get("required_policies", [])
+    if not isinstance(required, list) or any(
+        not isinstance(name, str) or not SAFE.fullmatch(name) for name in required
+    ):
+        raise ValueError("required_policies must contain names")
+    if set(required) - set(doc["policies"]):
+        raise ValueError("missing required policy subscriptions")
+    snapshot_poll_settings(doc)
     return doc
 
 
@@ -81,9 +125,12 @@ def render(cfg: dict) -> dict[str, str]:
     py, root, context, ns = (cfg[key] for key in ("python", "runtime_root", "context", "namespace"))
     output, group = cfg["output_dir"], str(cfg["reader_gid"])
     common = [py, "-B", "-m"]
+    interval, poll, stale = snapshot_poll_settings(cfg)
     result = {
         UNITS[0]: unit(common + ["tools.k8s_observation_feed", "--kube-context", context,
                        "--target-namespace", ns, "--target-selector", cfg["engine_selector"],
+                       "--target-container", cfg.get("engine_container", "engine"),
+                       "--target-interval", str(interval), "--gateway-collector-interval", str(poll), "--gateway-stale-after", str(stale),
                        "--output-dir", output, "--reader-group", group, "--phase-timeline",
                        "--phase-engine", cfg.get("engine_kind", "vllm"),
                        "--hubble-only", "--include-forwarded",
@@ -127,6 +174,23 @@ def render(cfg: dict) -> dict[str, str]:
         working_directory=root, kubeconfig=cfg["kubeconfig"], snapshot=snapshot,
         command=" ".join(watch), reader_gid=group, snapshot_directory=snapshot_directory,
     )
+    if cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector", "tetragon_container"}:
+        for name in (UNITS[0], UNITS[1], UNITS[2], UNITS[4]):
+            if name == UNITS[0] and not cfg.keys() & {"sensor_namespace", "hubble_service", "hubble_port", "hubble_local_port", "tetragon_selector"}:
+                continue
+            env = f"Environment=BYUL_SENSOR_NAMESPACE={cfg.get('sensor_namespace', 'kube-system')}\n"
+            if name == UNITS[0]:
+                env += f"Environment=BYUL_HUBBLE_SERVICE={cfg.get('hubble_service', 'hubble-relay')}\n"
+                env += f"Environment=BYUL_HUBBLE_PORT={cfg.get('hubble_port', 80)}\n"
+                if "hubble_local_port" in cfg:
+                    env += f"Environment=BYUL_HUBBLE_LOCAL_PORT={cfg['hubble_local_port']}\n"
+                env += "Environment=KUBECTL_PORT_FORWARD_WEBSOCKETS=false\n"
+            else:
+                env += "Environment=KUBECTL_REMOTE_COMMAND_WEBSOCKETS=false\n"
+                env += f"Environment=BYUL_TETRAGON_CONTAINER={cfg.get('tetragon_container', 'tetragon')}\n"
+                if "tetragon_selector" in cfg:
+                    env += f"Environment=BYUL_TETRAGON_SELECTOR={cfg['tetragon_selector']}\n"
+            result[name] = result[name].replace("ExecStart=", env + "ExecStart=", 1)
     return result
 
 
@@ -135,9 +199,28 @@ def verify_policies(cfg: dict) -> None:
         ["kubectl", "--kubeconfig", cfg["kubeconfig"], "--context", cfg["context"],
          "-n", cfg["namespace"], "get", "tracingpoliciesnamespaced", "-o", "json"],
     )
-    names = {policy["metadata"]["name"] for policy in json.loads(result.stdout)["items"]}
+    items = json.loads(result.stdout)["items"]
+    names = {policy["metadata"]["name"] for policy in items}
     if set(cfg["policies"]) - names:
         raise ValueError("approved tracing policy is absent from the serving namespace")
+
+    # Runtime renders matchLabels. Ignore unrelated workloads in a shared namespace.
+    selector = {}
+    for term in cfg["engine_selector"].split(","):
+        match = re.fullmatch(r"([^=]+)==?([^=]*)", term.strip())
+        if match:
+            selector[match[1].strip()] = match[2].strip()
+    required = set(cfg.get("required_policies", []))
+    for policy in items:
+        metadata = policy["metadata"]
+        if not metadata.get("annotations", {}).get("serving-runtime.local/rule-id"):
+            continue
+        labels = policy.get("spec", {}).get("podSelector", {}).get("matchLabels", {})
+        if not any(key in selector and selector[key] != value for key, value in labels.items()):
+            required.add(metadata["name"])
+    missing = required - set(cfg["policies"])
+    if missing:
+        raise ValueError("missing required policy subscriptions: " + ", ".join(sorted(missing)))
 
 
 def command(*args: str) -> None:

@@ -4,23 +4,23 @@
 #   platform/scripts/run-with-runtime.sh                  # runtime :8080, platform :8700
 #   RUNTIME_DEMO=1 platform/scripts/run-with-runtime.sh   # runtime 시연 요청(mvp-demo)과 저장소의 합성 관측 자료도 넣는다
 #
-# 기존 시험 기록 연결(있을 때 자동):
-#   RUNTIME_DATA_DIR   runtime 기록 폴더. 기본: runtime 기본 위치(~/.local/state/serving-runtime/mvp)가 있으면 그것, 없으면 platform/.runtime-data
-#   RUNTIME_LAB_REPORT kind lab 시험 보고서(파일 또는 폴더). 기본: ~/.local/state/serving-runtime/k8s-lab/reports 가 있으면 그것
-#   RUNTIME_CILIUM=1   Cilium 정책 상태 조회(kind-runtime-lab context 필요)
+# 기존 시험 기록 연결(명시한 경우):
+#   RUNTIME_DATA_DIR   runtime 기록 폴더. 기본: platform/.runtime-data
+#   RUNTIME_LAB_REPORT kind lab 시험 보고서(파일 또는 폴더). 명시한 경우만 연결
+#   RUNTIME_CILIUM=1   Cilium 정책 상태 조회(context 필수)
 #   RUNTIME_VIEWER_TOKEN  runtime 조회 보호를 켰다면 platform이 서버 쪽에서 보낸다
 #   BYUL_ACCOUNTS_FILE    로그인 계정 파일(0600). 없으면 임시 폴더에 admin/admin을 만든다(종료 시 삭제)
 #   BYUL_LOGIN_DISABLED=1 로그인 끄기(개발용, 이전 동작)
 #   EVIDENCE_INDEX_PATHS  오프라인 생성 증거 index 절대 경로(:로 여러 개). 생략하면 예시 증거
 #   RUNTIME_TETRAGON_STATE=1  명시한 context의 Tetragon 상태를 읽기 전용으로 수집
-#   RUNTIME_KUBE_CONTEXT     기본 kind-runtime-lab
+#   RUNTIME_KUBE_CONTEXT     실수집 시 필수
 #   TETRAGON_EVIDENCE_DIR    Tetragon 시험·모드 전환 기록 폴더
 #   RUNTIME_TETRAGON_IDENTITY_SELECTOR  대상 Pod selector(설정하면 식별 자료 수집)
-#   RUNTIME_TETRAGON_NAMESPACE          기본 serving-lab
+#   RUNTIME_TETRAGON_NAMESPACE          대상 수집 시 필수
 #   RUNTIME_TETRAGON_STREAM_POLICIES    gRPC로 수집할 정책 이름, 쉼표 구분
 #   RUNTIME_TETRAGON_BASELINE           사전에 확인한 정책 spec·모드 기대값 파일
 #   RUNTIME_TETRAGON_MONITOR_WINDOW=1   Gateway 실제 관측으로 모니터 창 생성(opt-in)
-#   RUNTIME_TETRAGON_MONITOR_POLICIES   대상 정책, 쉼표 구분(기본 runtime-tg-secret-01)
+#   RUNTIME_TETRAGON_MONITOR_POLICIES   대상 정책, 쉼표 구분(모니터 창 사용 시 필수)
 #   RUNTIME_TETRAGON_MONITOR_REVIEWS    사람이 작성한 이벤트별 검토 JSON(선택)
 #   RUNTIME_TETRAGON_MONITOR_OUTPUT     에이전트 --review-file 출력(기본 data-dir/tetragon-monitor-windows.json)
 #
@@ -32,11 +32,15 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RUNTIME_PORT="${RUNTIME_PORT:-8080}"
 ENGINE_PORT="${ENGINE_PORT:-8088}"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/serving-runtime"
-if [ -z "${RUNTIME_DATA_DIR:-}" ]; then
-  if [ -d "$STATE_HOME/mvp" ]; then RUNTIME_DATA_DIR="$STATE_HOME/mvp"; else RUNTIME_DATA_DIR="$ROOT/platform/.runtime-data"; fi
+RUNTIME_DATA_DIR="${RUNTIME_DATA_DIR:-$ROOT/platform/.runtime-data}"
+if [ -n "${RUNTIME_TETRAGON_IDENTITY_SELECTOR:-}${RUNTIME_TETRAGON_STREAM_POLICIES:-}" ] || [ "${RUNTIME_TETRAGON_MONITOR_WINDOW:-0}" = 1 ]; then
+  : "${RUNTIME_TETRAGON_NAMESPACE:?대상 namespace를 지정하세요}" "${RUNTIME_KUBE_CONTEXT:?context를 지정하세요}"
 fi
-if [ -z "${RUNTIME_LAB_REPORT:-}" ] && [ -d "$STATE_HOME/k8s-lab/reports" ]; then
-  RUNTIME_LAB_REPORT="$STATE_HOME/k8s-lab/reports"
+if [ "${RUNTIME_CILIUM:-0}" = 1 ] || [ "${RUNTIME_TETRAGON_STATE:-0}" = 1 ]; then
+  : "${RUNTIME_KUBE_CONTEXT:?context를 지정하세요}"
+fi
+if [ "${RUNTIME_TETRAGON_MONITOR_WINDOW:-0}" = 1 ]; then
+  : "${RUNTIME_TETRAGON_MONITOR_POLICIES:?감시할 정책을 지정하세요}"
 fi
 export PATH="$HOME/.local/bin:$PATH"
 RT=(uv run -q --no-project --python 3.12 --with-editable . python -m serving_runtime)
@@ -51,9 +55,9 @@ if [ "${RUNTIME_DEMO:-0}" = "1" ] && [ ! -f "$RUNTIME_DATA_DIR/observations.json
   echo "합성 관측 자료 넣기: runtime/tests/fixtures/enforcement"
   (cd "$ROOT/runtime" && \
     "${RT[@]}" enforce ingest --kind hubble --input tests/fixtures/enforcement/hubble_flows.synthetic.jsonl \
-      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent deploy/lab/intent.lab-v1.1.json && \
+      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent lab/kind/intent.lab-v1.1.json && \
     "${RT[@]}" enforce ingest --kind tetragon --input tests/fixtures/enforcement/tetragon_events.synthetic.jsonl \
-      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent deploy/lab/intent.lab-v1.1.json) || true
+      --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab --intent lab/kind/intent.lab-v1.1.json) || true
 fi
 
 if [ "${RUNTIME_DEMO:-0}" = "1" ]; then
@@ -65,7 +69,7 @@ if [ "${RUNTIME_DEMO:-0}" = "1" ]; then
     if (cd "$ROOT/runtime" && "${RT[@]}" enforce ingest --kind tetragon \
       --input tests/fixtures/enforcement/tetragon_override.synthetic.jsonl \
       --origin synthetic --data-dir "$RUNTIME_DATA_DIR" --environment kind-runtime-lab \
-      --intent deploy/lab/intent.lab-v1.1.json); then
+      --intent lab/kind/intent.lab-v1.1.json); then
       touch "$DEMO_OVERRIDE_MARKER"
     fi
   fi
@@ -83,7 +87,7 @@ trap cleanup EXIT INT TERM
 EXTRA=()
 [ -n "${RUNTIME_LAB_REPORT:-}" ] && EXTRA+=(--lab-report "$RUNTIME_LAB_REPORT")
 [ "${RUNTIME_CILIUM:-0}" = "1" ] && EXTRA+=(--cilium-policy-status)
-EXTRA+=(--kube-context "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}")
+[ -n "${RUNTIME_KUBE_CONTEXT:-}" ] && EXTRA+=(--kube-context "${RUNTIME_KUBE_CONTEXT}")
 TETRAGON_FEED_DIR="${RUNTIME_TETRAGON_FEED_DIR:-$STATE_HOME/tetragon-live}"
 if [ -n "${RUNTIME_TETRAGON_IDENTITY_SELECTOR:-}" ]; then
   RUNTIME_TETRAGON_IDENTITIES="${RUNTIME_TETRAGON_IDENTITIES:-$RUNTIME_DATA_DIR/tetragon-identities.json}"
@@ -92,7 +96,7 @@ fi
 if [ -n "${RUNTIME_TETRAGON_STREAM_POLICIES:-}" ]; then
   EXTRA+=(--observation-feed "tetragon=$TETRAGON_FEED_DIR/tetragon.jsonl"
     --observation-heartbeat "tetragon=$TETRAGON_FEED_DIR/tetragon.heartbeat.json"
-    --observation-origin real --observation-environment "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}")
+    --observation-origin real --observation-environment "${RUNTIME_KUBE_CONTEXT}")
 fi
 echo "runtime Gateway: http://127.0.0.1:$RUNTIME_PORT (기록: $RUNTIME_DATA_DIR${RUNTIME_LAB_REPORT:+ · lab 보고서: $RUNTIME_LAB_REPORT})"
 (cd "$ROOT/runtime" && "${RT[@]}" mvp \
@@ -106,7 +110,7 @@ done
 
 if [ -n "${RUNTIME_TETRAGON_IDENTITY_SELECTOR:-}" ]; then
   (cd "$ROOT/runtime" && uv run -q --no-project --python 3.12 --with-editable . python -B -m tools.tetragon_identities \
-    --context "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}" --namespace "${RUNTIME_TETRAGON_NAMESPACE:-serving-lab}" \
+    --context "${RUNTIME_KUBE_CONTEXT}" --namespace "${RUNTIME_TETRAGON_NAMESPACE}" \
     --selector "$RUNTIME_TETRAGON_IDENTITY_SELECTOR" --output "$RUNTIME_TETRAGON_IDENTITIES" --watch) &
   TETRAGON_IDENTITY_PID=$!
 fi
@@ -115,7 +119,7 @@ if [ -n "${RUNTIME_TETRAGON_STREAM_POLICIES:-}" ]; then
   IFS=',' read -r -a STREAM_POLICIES <<< "$RUNTIME_TETRAGON_STREAM_POLICIES"
   for policy in "${STREAM_POLICIES[@]}"; do STREAM_ARGS+=(--policy "$policy"); done
   (cd "$ROOT/runtime" && uv run -q --no-project --python 3.12 --with-editable . python -B -m tools.tetragon_stream \
-    --context "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}" --namespace "${RUNTIME_TETRAGON_NAMESPACE:-serving-lab}" \
+    --context "${RUNTIME_KUBE_CONTEXT}" --namespace "${RUNTIME_TETRAGON_NAMESPACE}" \
     "${STREAM_ARGS[@]}" --output "$TETRAGON_FEED_DIR") &
   TETRAGON_STREAM_PID=$!
 fi
@@ -127,7 +131,7 @@ if [ "${RUNTIME_TETRAGON_STATE:-0}" = "1" ]; then
       --feed-heartbeat "$TETRAGON_FEED_DIR/tetragon.heartbeat.json" --observations "$RUNTIME_DATA_DIR/observations.jsonl")
   fi
   (cd "$ROOT/runtime" && uv run -q --no-project --python 3.12 --with-editable . python -B -m tools.tetragon_status \
-    --context "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}" \
+    --context "${RUNTIME_KUBE_CONTEXT}" \
     --output "$RUNTIME_DATA_DIR/tetragon-state.json" \
     --evidence-dir "${TETRAGON_EVIDENCE_DIR:-$STATE_HOME/tetragon-evidence}" "${RECOVERY_ARGS[@]}" --watch) &
   TETRAGON_PID=$!
@@ -135,11 +139,11 @@ fi
 
 if [ "${RUNTIME_TETRAGON_MONITOR_WINDOW:-0}" = "1" ]; then
   MONITOR_ARGS=()
-  IFS=',' read -r -a MONITOR_POLICIES <<< "${RUNTIME_TETRAGON_MONITOR_POLICIES:-runtime-tg-secret-01}"
+  IFS=',' read -r -a MONITOR_POLICIES <<< "${RUNTIME_TETRAGON_MONITOR_POLICIES}"
   for policy in "${MONITOR_POLICIES[@]}"; do MONITOR_ARGS+=(--policy "$policy"); done
   [ -n "${RUNTIME_TETRAGON_MONITOR_REVIEWS:-}" ] && MONITOR_ARGS+=(--reviews "$RUNTIME_TETRAGON_MONITOR_REVIEWS")
   (cd "$ROOT/runtime" && uv run -q --no-project --python 3.12 --with-editable . python -B -m tools.tetragon_monitor_window \
-    --context "${RUNTIME_KUBE_CONTEXT:-kind-runtime-lab}" --namespace "${RUNTIME_TETRAGON_NAMESPACE:-serving-lab}" \
+    --context "${RUNTIME_KUBE_CONTEXT}" --namespace "${RUNTIME_TETRAGON_NAMESPACE}" \
     "${MONITOR_ARGS[@]}" --status "$RUNTIME_DATA_DIR/tetragon-state.json" \
     --observations "$RUNTIME_DATA_DIR/observations.jsonl" \
     --output "${RUNTIME_TETRAGON_MONITOR_OUTPUT:-$RUNTIME_DATA_DIR/tetragon-monitor-windows.json}" --watch) &

@@ -23,13 +23,11 @@ export function RuntimeEnforcePage() {
   const configured = collector?.state === "ok" && (detail?.object_count ?? 0) > 0;
   const l02 = lab?.report?.cases.find((c) => c.id === "L-02");
   const realDrops = status?.observations.real_hubble_dropped ?? 0;
-  const blocked = l02?.status === "passed" || realDrops > 0;
   const report = lab?.report;
   const pagination = usePagination(sub === "lab" ? report?.cases.length ?? 0 : policies.length);
   return (
     <div className={runtimeUi.surface}>
       <PageHead title={sub === "lab" ? "검증 시험 (Lab)" : "네트워크 정책 (Cilium)"} />
-      <Technical title="정책 확인 범위">정책 설정과 실제 차단 여부는 별도로 확인합니다. 실제 결과는 검증 시험 결과에서 확인합니다.</Technical>
       <Subtabs
         tabs={[
           { to: "/runtime/enforce/cilium", label: "네트워크 정책 (Cilium)", count: problems?.ciliumCount, badge: problems?.cilium, active: sub === "cilium" },
@@ -41,7 +39,7 @@ export function RuntimeEnforcePage() {
         <TableCard
           title={
             <>
-              네트워크 정책 (Cilium){" "}
+              정책 수집{" "}
               <span className="muted small">
                 {collector
                   ? <StateBadge value={collector.state} />
@@ -52,11 +50,8 @@ export function RuntimeEnforcePage() {
           extra={
             <div className={rt.stateBadges}>
               <Badge tone={configured ? "accent" : "error"}>{configured ? `설정됨 (정책 객체 ${detail?.object_count}개)` : "정책 객체 확인 불가"}</Badge>
-              <Badge tone={blocked ? "accent" : "error"}>
-                {blocked
-                  ? `저장된 실제 차단 근거 있음 (${l02?.status === "passed" ? "L-02 통과" : ""}${l02?.status === "passed" && realDrops ? " · " : ""}${realDrops ? `Hubble DROPPED ${realDrops}건` : ""})`
-                  : "차단 근거 미확인"}
-              </Badge>
+              {l02 && <span>Lab L-02 <StateBadge value={l02.status} /></span>}
+              {realDrops > 0 && <span>Hubble 드롭 {realDrops}건 (모든 원인)</span>}
             </div>
           }
         >
@@ -94,12 +89,12 @@ export function RuntimeEnforcePage() {
         <TableCard
           title={
             <>
-              검증 시험 (Lab) 결과{" "}
+              시험 결과{" "}
               <span className="muted small"><StateBadge value={report?.overall ?? lab?.state} /></span>
             </>
           }
           extra={
-            <KeyValue
+            (report || lab?.configured_path) && <KeyValue
               items={
                 report
                   ? [
@@ -107,17 +102,15 @@ export function RuntimeEnforcePage() {
                       ["환경", `${report.context} · ${report.namespace}`],
                       ["시작", formatTime(report.started_at)],
                       ["완료", formatTime(report.finished_at)],
-                      ["전체", <StateBadge value={report.overall} />],
                     ]
                   : [
-                      ["상태", <StateBadge value={lab?.state} />],
                       ...(lab?.configured_path ? [["경로", <Technical><code>{lab.configured_path}</code></Technical>] as [string, React.ReactNode]] : []),
                     ]
               }
             />
           }
         >
-          {report && <Technical title="시험 결과 범위">저장된 회차의 시험 결과입니다. 실행 시각·환경을 확인하세요. 현재 정책의 차단 상태를 보장하지 않습니다.</Technical>}
+          {report && <Technical title="시험 시점">시험 당시의 결과입니다. 현재 차단 여부는 별도로 확인하세요.</Technical>}
           <table className={rt.statusTable}>
             <thead>
               <tr><th>시험</th><th>상태</th><th>요약·증거</th></tr>
@@ -140,7 +133,7 @@ export function RuntimeEnforcePage() {
           {!report && (
             <p className={rt.empty}>
               {lab?.state === "not_configured"
-                ? "lab 보고서가 설정되지 않았습니다. (runtime을 --lab-report 경로로 실행하면 표시됩니다)"
+                ? "Lab 보고서 미설정. Gateway 실행 시 --lab-report로 경로를 지정하세요."
                 : lab?.state === "missing"
                   ? "lab 보고서 파일을 찾지 못했습니다."
                   : `lab 보고서를 읽지 못했습니다: ${lab?.error ?? "알 수 없는 오류"}`}

@@ -139,7 +139,7 @@ class SplitPreflightTests(unittest.TestCase):
         command = ["kubectl", "kustomize"] if shutil.which("kubectl") else ["kustomize", "build"]
         if shutil.which(command[0]) is None:
             self.skipTest("kubectl kustomize / kustomize unavailable")
-        done = subprocess.run([*command, str(ROOT / "deploy/gpu-lab-split")], capture_output=True, text=True, check=True)
+        done = subprocess.run([*command, str(ROOT / "lab/gpu-lab-split")], capture_output=True, text=True, check=True)
         documents = [d for d in yaml.safe_load_all(done.stdout) if d]
         gateway = next(d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "serving-gateway")
         volumes = gateway["spec"]["template"]["spec"]["volumes"]

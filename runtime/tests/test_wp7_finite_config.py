@@ -84,11 +84,17 @@ def test_invalid_toml_is_rejected_even_when_cli_overrides_it(tmp_path, field, op
 
 @pytest.mark.parametrize("field", OPTIONS)
 @pytest.mark.parametrize("value", [0, -1])
-def test_toml_rejects_nonpositive_values_at_load(tmp_path, field, value):
+def test_toml_lower_bound_at_load(tmp_path, field, value):
     path = tmp_path / "node.toml"
     path.write_text(f"{field} = {value}\n")
-    with pytest.raises(ValueError):
-        load_node_defaults(path)
+    if field == "fair_queue_wait_s" and value == 0:
+        assert load_node_defaults(path)[ALIASES[field]] == MVPConfig().fair_queue_wait_s == 0
+        code, run = invoke(["mvp", "--config", str(path)])
+        assert code == 0
+        assert run.call_args.args[0].fair_queue_wait_s == 0
+    else:
+        with pytest.raises(ValueError):
+            load_node_defaults(path)
 
 
 @pytest.mark.parametrize("field", OPTIONS)

@@ -15,6 +15,7 @@ from serving_runtime.enforcement.intent import parse_intent, IntentError
 from serving_runtime.enforcement.tetragon import render_manifests
 from serving_runtime.observation.observation_feed import ObservationFeed
 from tools.tetragon_identities import IdentityCollector, PROC_SCAN
+from tools.tetragon_observation_io import atomic_json
 
 ROOT = Path(__file__).resolve().parents[1]
 AT = datetime(2026, 11, 6, tzinfo=timezone.utc)
@@ -190,14 +191,25 @@ class AttributionTests(unittest.TestCase):
                 ({"binary_aliases": ["/bin/python"]}, "error"),
             ):
                 row.update(change)
-                path.write_text(json.dumps(index))
+                atomic_json(path, index, mode=0o640)
                 self.assertEqual(read_identities(path, context="kind-test", now=AT)["state"], expected)
+
+    def test_group_writable_identity_snapshot_is_rejected(self):
+        _, index = sample()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "identities.json"
+            atomic_json(path, index, mode=0o640)
+            self.assertEqual(read_identities(path, context="kind-test", now=AT)["state"], "ok")
+            path.chmod(0o660)
+            result = read_identities(path, context="kind-test", now=AT)
+            self.assertEqual(result["state"], "error")
+            self.assertEqual(result["records"], [])
 
     def test_stale_and_cross_cluster_sources_and_old_events_are_not_reused(self):
         raw, index = sample()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "identities.json"
-            path.write_text(json.dumps(index))
+            atomic_json(path, index, mode=0o640)
             self.assertEqual(read_identities(path, context="kind-test", now=AT)["state"], "ok")
             self.assertEqual(read_identities(path, context="other", now=AT)["state"], "error")
             self.assertEqual(
@@ -208,7 +220,7 @@ class AttributionTests(unittest.TestCase):
 
     def test_opt_in_renderer_preserves_default_bytes_and_instruments_all_file_rules(self):
         self.assertEqual(KERNEL_DATA[1]["resolve"], "group_leader.start_boottime")
-        document = json.loads((ROOT / "deploy/lab/intent.lab-v1.1.json").read_text())
+        document = json.loads((ROOT / "lab/kind/intent.lab-v1.1.json").read_text())
         before = render_manifests(parse_intent(document))
         document["tetragon_kernel_identity"] = False
         self.assertEqual(before, render_manifests(parse_intent(document)))
@@ -225,7 +237,7 @@ class AttributionTests(unittest.TestCase):
         raw["time"] = index["generated_at"] = at
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "identities.json").write_text(json.dumps(index))
+            atomic_json(root / "identities.json", index, mode=0o640)
             (root / "feed.jsonl").write_text(json.dumps(raw) + "\n")
             feed = ObservationFeed(
                 kind="tetragon",
@@ -254,7 +266,7 @@ class AttributionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             metadata = root / "identities.json"
-            metadata.write_text(json.dumps(index))
+            atomic_json(metadata, index, mode=0o640)
             path = root / "feed.jsonl"
             prefix = b"\n"
             raw = prefix + ("\r\n".join(lines) + "\r\n").encode()
@@ -267,7 +279,7 @@ class AttributionTests(unittest.TestCase):
             self.assertEqual(json.loads(feed.state_path.read_text())["offset"], len(prefix))
             self.assertFalse(feed.store.path.exists())
             index["generated_at"] = at.isoformat()
-            metadata.write_text(json.dumps(index))
+            atomic_json(metadata, index, mode=0o640)
             feed = ObservationFeed(kind="tetragon", path=path, data_dir=root, data_origin="real",
                                    environment="lab", run_id="run", identity_path=metadata,
                                    kube_context="kind-test")
@@ -289,7 +301,7 @@ class AttributionTests(unittest.TestCase):
         index["records"][0]["container_name"] = "sentinel"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "ids").write_text(json.dumps(index))
+            atomic_json(root / "ids", index, mode=0o640)
             (root / "feed").write_text(json.dumps(raw) + "\n")
             feed = ObservationFeed(
                 kind="tetragon",

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import secrets
 from typing import Any
@@ -235,6 +236,10 @@ class ContainerConfigExecutor(HttpCheckExecutor):
         profile = getattr(check, "collection_profile", None)
         if profile == SUPPLY_IMAGE_PROFILE:
             validate_image_approval_policy(values)
+            return
+        timeout = self.cfg.get("request_timeout", 30.0)
+        if type(timeout) not in (int, float) or not 0 < timeout < math.inf:
+            raise ValueError("request_timeout must be a finite positive number of seconds")
 
     def _docker_obj(self):
         if self._docker is None:
@@ -246,6 +251,10 @@ class ContainerConfigExecutor(HttpCheckExecutor):
     def collect(self, ctx: Ctx):
         if getattr(ctx.check, "collection_profile", None) == SUPPLY_IMAGE_PROFILE:
             return collect_running_image_approval(self._docker_obj(), ctx, self.cfg.get("container"))
+        # Keep the historical 30 s control default and record the actual value
+        # in HttpCheckExecutor._finish even when no setting was supplied.
+        if "request_timeout" not in self.cfg:
+            ctx.timeout = 30.0
         completeness_gate = any(obs.key == "permission_scan_complete" for obs in ctx.check.required_observations)
         container = self.cfg.get("container") or ctx.target.get("engine", {}).get("container")
         if type(container) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", container):
@@ -431,7 +440,7 @@ class ContainerConfigExecutor(HttpCheckExecutor):
             def normal_probe():
                 nonlocal functional_attempted
                 functional_attempted = bool(reqs)
-                return ctx.cprobe(ctx.trusted_net, reqs, max(ctx.timeout, 30.0)) if reqs else []
+                return ctx.cprobe(ctx.trusted_net, reqs, ctx.timeout) if reqs else []
             res = bound("normal_control", normal_probe)
             if (type(res) is not list or len(res) != len(reqs) or any(type(r) is not dict for r in res)
                     or [r.get("id") for r in res] != [r["id"] for r in reqs]):

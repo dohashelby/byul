@@ -347,7 +347,7 @@ describe("차단 내역", () => {
     });
     renderAt("/runtime/blocked?section=requests", "/runtime/blocked", <BlockedPage />);
     const requestSection = await screen.findByRole("region", { name: "엔진에 전달되지 않은 요청" });
-    expect(requestSection.textContent).toContain("1건");
+    expect(screen.getByRole("tab", { name: "엔진에 전달되지 않은 요청 1건", selected: true })).toBeTruthy();
     expect(within(requestSection).getByRole("link", { name: "a".repeat(32) }).getAttribute("href")).toContain(`sel=${"a".repeat(32)}`);
     const networkTab = screen.getByRole("tab", { name: "정책 차단 1건 / 기타 드롭 0건" });
     const filesTab = screen.getByRole("tab", { name: "파일 차단 시도 1건" });
@@ -389,7 +389,7 @@ describe("차단 내역", () => {
       "/api/environments": EMPTY_LIST,
     });
     renderAt("/runtime/blocked", "/runtime/blocked", <BlockedPage />);
-    expect(await screen.findByText(/엔진 미전달 거부·입력 오류·처리 오류 요청이 없습니다/)).toBeTruthy();
+    expect(await screen.findByText(/엔진에 전달되지 않은 요청이 없습니다/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "정책 차단 0건 / 기타 드롭 0건" }));
     expect(screen.getByText(/Hubble DROPPED 기록이 없습니다/)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "파일 차단 시도 0건" }));

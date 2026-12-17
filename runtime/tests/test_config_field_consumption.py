@@ -15,10 +15,11 @@ class ConfigFieldConsumptionTests(unittest.TestCase):
     def test_all_fields_are_read_outside_config_or_explicitly_explained(self):
         expected = {field.name for field in fields(MVPConfig)}
         # Gateway initialization is the entry point for request-flow and relay configuration.
-        tree = ast.parse((ROOT / "gateway/app.py").read_text())
+        modules = ("app.py", "gateway_collectors.py", "gateway_status.py")
         read = {
             node.attr
-            for node in ast.walk(tree)
+            for module in modules
+            for node in ast.walk(ast.parse((ROOT / "gateway" / module).read_text()))
             if isinstance(node, ast.Attribute)
             and isinstance(node.ctx, ast.Load)
             and (

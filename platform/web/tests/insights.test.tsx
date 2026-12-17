@@ -44,3 +44,18 @@ it("증거 출처·해시로 좁힌 뒤 키보드로 원본 메타데이터를 �
   fireEvent.click(screen.getByRole("tab",{name:"원본 메타데이터"}));
   expect(screen.getByLabelText("상세").textContent).toContain("index.json");
 });
+
+it("증거 파일 조회 실패와 목록 형식 오류를 구분한다", async () => {
+  mockApi({ "/api/evidence": {
+    items: [], source: SOURCE,
+    invalid: [
+      { index: 1, errors: ["EVIDENCE_UNAVAILABLE"], raw: {} },
+      { index: 2, errors: ["EVIDENCE_SYMLINK"], raw: {} },
+      { index: 3, errors: ["/items/0: missing property"], raw: {} },
+    ],
+  } });
+  renderAt("/evidence", "/evidence", <EvidencePage />);
+  expect(await screen.findByText("파일 확인 실패 2건")).toBeTruthy();
+  expect(screen.getByText("형식 오류 1건")).toBeTruthy();
+  expect(screen.getByText("EVIDENCE_UNAVAILABLE")).toBeTruthy();
+});

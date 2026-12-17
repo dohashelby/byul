@@ -10,6 +10,7 @@ from contextlib import closing
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import signal
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -365,16 +366,23 @@ class SglangRelayPayloadTests(unittest.TestCase):
             observation_session_id="a" * 32,
             backend=SimpleNamespace(base_url="http://127.0.0.1:30000", kind="sglang"),
         )
-        gateway.stop = lambda: None
+        original = signal.getsignal(signal.SIGTERM)
+
+        def start_and_request_stop():
+            handler = signal.getsignal(signal.SIGTERM)
+            self.assertIsNot(handler, original)
+            handler(signal.SIGTERM, None)
+            return gateway
         output = io.StringIO()
         with (
             patch("serving_runtime.gateway.app.GatewayApp") as gateway_class,
-            patch("serving_runtime.gateway.app.threading.Event") as event_class,
+            patch.object(gateway, "stop", create=True) as stop,
             redirect_stdout(output),
         ):
-            gateway_class.return_value.start.return_value = gateway
-            event_class.return_value.wait.return_value = None
+            gateway_class.return_value.start.side_effect = start_and_request_stop
             run(config)
+        stop.assert_called_once_with()
+        self.assertIs(signal.getsignal(signal.SIGTERM), original)
         self.assertIn(
             "External SGLang backend: http://127.0.0.1:30000",
             output.getvalue(),
@@ -619,7 +627,7 @@ class SglangGatewayHttpTests(unittest.TestCase):
 
 class SGLangDeploymentFilesTests(unittest.TestCase):
     def test_engine_launch_uses_source_backed_options(self) -> None:
-        root = Path(__file__).resolve().parents[1] / "deploy" / "gpu-lab-sglang"
+        root = Path(__file__).resolve().parents[1] / "lab" / "gpu-lab-sglang"
         manifest = (root / "engine.yaml").read_text(encoding="utf-8")
         self.assertIn("- --config", manifest)
         self.assertIn('- --context-length\n            - "2112"', manifest)

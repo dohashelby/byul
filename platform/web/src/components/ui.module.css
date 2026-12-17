@@ -649,68 +649,6 @@ button.metric:hover {
   background: var(--accent-soft);
 }
 
-/* ---- 그래프 ---------------------------------------------------------------- */
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.legendSwatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  margin-right: 6px;
-  vertical-align: -1px;
-}
-.tooltip {
-  padding: 8px 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 12px;
-  color: var(--text);
-}
-.tooltip table td {
-  padding: 1px 8px 1px 0;
-}
-.chartCard {
-  padding: clamp(16px, 1.55vw, 22px);
-}
-.chartHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-bottom: 10px;
-}
-.chartBox {
-  position: relative;
-  height: 240px;
-}
-.donutCompact {
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.donutCompact .donutLegend {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  min-width: 0;
-}
-.donutLegendItem {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.donutLegendItem > span:first-child { flex: none; margin-right: 0; }
-
 /* 섹션 머리 (serving-runtime .section-head) */
 .sectionHead {
   display: flex;

@@ -11,6 +11,10 @@ from serving_runtime.common.kube_context import validate_kube_context
 
 DEFAULT_COLLECTOR_INTERVAL_S = 5.0
 DEFAULT_COLLECTOR_STALE_AFTER_S = 15.0
+DEFAULT_TARGET_INTERVAL_S = 5.0
+MAX_TARGET_INTERVAL_S = 5.0
+MAX_TARGET_QUERY_TIMEOUT_S = 5.0
+TARGET_QUERY_TIMEOUT_S = 4.0
 DEFAULT_TARGET_STALE_GRACE_S = 600.0
 DEFAULT_PRODUCTION_AUTH_CONFIG = "/etc/serving/auth/auth.json"
 
@@ -28,6 +32,39 @@ def positive_finite(value):
         return value > 0 and math.isfinite(value)
     except OverflowError:
         return False
+
+
+class SnapshotTimingError(ValueError):
+    """An observation writer and the Gateway cannot meet the freshness window."""
+
+
+def validate_target_timing(
+    interval_s=DEFAULT_TARGET_INTERVAL_S, timeout_s=TARGET_QUERY_TIMEOUT_S, *,
+    gateway_interval_s=DEFAULT_COLLECTOR_INTERVAL_S, gateway_stale_after_s=DEFAULT_COLLECTOR_STALE_AFTER_S,
+):
+    if not positive_finite(interval_s):
+        raise SnapshotTimingError("target interval must be a positive finite number")
+    if interval_s > MAX_TARGET_INTERVAL_S:
+        raise SnapshotTimingError(f"target interval must be at most {MAX_TARGET_INTERVAL_S:g} seconds")
+    if not positive_finite(timeout_s) or timeout_s > MAX_TARGET_QUERY_TIMEOUT_S:
+        raise SnapshotTimingError(
+            f"target query timeout must be a positive finite number no greater than {MAX_TARGET_QUERY_TIMEOUT_S:g} seconds"
+        )
+    if not positive_finite(gateway_interval_s) or not positive_finite(gateway_stale_after_s):
+        raise SnapshotTimingError("Gateway timing must use finite positive seconds")
+    if interval_s + timeout_s + gateway_interval_s >= gateway_stale_after_s:
+        raise SnapshotTimingError(
+            "target interval + query timeout + Gateway poll interval must be below the Gateway stale window"
+        )
+
+
+def snapshot_poll_settings(values):
+    """The customer installer starts the standard target snapshot writer."""
+    poll = values.get("collector_interval_s", DEFAULT_COLLECTOR_INTERVAL_S)
+    stale = values.get("collector_stale_after_s", DEFAULT_COLLECTOR_STALE_AFTER_S)
+    interval = values.get("target_snapshot_interval_s", DEFAULT_TARGET_INTERVAL_S)
+    validate_target_timing(interval, gateway_interval_s=poll, gateway_stale_after_s=stale)
+    return interval, poll, stale
 
 
 @dataclass(frozen=True)
@@ -93,6 +130,7 @@ class MVPConfig:
     target_path: str | None = None
     target_pod_status: bool = False
     target_pod_snapshot: str | None = None
+    target_snapshot_interval_s: float | None = None
     target_pod_route_port: int | None = None
     # None means: use the target registration context; require a value when Kubernetes is used.
     kube_context: str | None = None
@@ -300,6 +338,11 @@ class MVPConfig:
             raise ValueError("target_pod_status must be a boolean")
         if self.target_pod_status and self.target_pod_snapshot is not None:
             raise ValueError("target_pod_status and target_pod_snapshot are mutually exclusive")
+        if self.target_snapshot_interval_s is not None:
+            if self.target_pod_snapshot is None:
+                raise ValueError("target_snapshot_interval_s requires target_pod_snapshot")
+            validate_target_timing(self.target_snapshot_interval_s, gateway_interval_s=self.collector_interval_s,
+                                   gateway_stale_after_s=self.collector_stale_after_s)
         if self.target_pod_route_port is not None:
             port = self.target_pod_route_port
             if type(port) is not int or not 1 <= port <= 65535:

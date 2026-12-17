@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from ..common.kube_context import validate_kube_context
+from ..common.kube_context import cilium_daemonset, sensor_daemonset, validate_kube_context
 from ..common.node_capacity import ready_gpu_counts
 
 
@@ -27,7 +27,7 @@ def add_parser(commands):
     parser.add_argument("--profile", required=True, choices=("E0", "E1", "E2"))
     parser.add_argument("--node-selector", help="배포 대상 노드의 Kubernetes label selector")
     parser.add_argument("--cilium-namespace", default="kube-system")
-    parser.add_argument("--tetragon-namespace", default="kube-system")
+    parser.add_argument("--tetragon-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
     parser.add_argument("--show-node-names", action="store_true", help="상세 점검 결과에 실제 노드 이름 포함")
     parser.add_argument("--json", action="store_true")
     return parser
@@ -187,6 +187,10 @@ def _worker_coverage(base, namespace, daemonset, names, show_names, name, featur
 
 
 def run(args, parser):
+    try:
+        daemons = {"cilium": cilium_daemonset(), "tetragon": sensor_daemonset()}
+    except ValueError as error:
+        parser.error(str(error))
     if os.geteuid() == 0:
         parser.error("검토한 읽기용 kubeconfig를 사용해 일반 사용자 권한으로 실행하세요.")
     try:
@@ -215,7 +219,8 @@ def run(args, parser):
         ("tetragon", args.tetragon_namespace, "tracingpoliciesnamespaced.cilium.io", "Tetragon 엔진 행위 관측"),
     ):
         checks.append(_crd_check(_read(base, ["crd", crd]), component + "_policy_api", feature))
-        daemonset = _read(base, [f"daemonset/{component}", f"--namespace={namespace}"])
+        daemon_name = daemons[component]
+        daemonset = _read(base, [f"daemonset/{daemon_name}", f"--namespace={namespace}"])
         checks.append(_daemonset_check(daemonset, component + "_daemonset", feature))
         coverage, worker_coverage[component] = _worker_coverage(
             base, namespace, daemonset, node_names, args.show_node_names, component + "_worker_coverage", feature

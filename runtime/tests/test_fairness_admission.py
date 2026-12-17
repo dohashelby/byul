@@ -520,8 +520,9 @@ class FairnessGatewayHttpTests(AuthHttpBase):
         status, headers, body = result[0]
         self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "POLICY_REVOKED"))
         self.assertFalse(self.final_record(headers["X-Request-ID"])["delivery"]["attempted"])
-        self.assertEqual(self.gateway._concurrency.fair_status()["counters"].get("client-b", 0), 0)
+        # Response delivery can precede the request worker's refund and slot release.
         self.wait_idle()
+        self.assertEqual(self.gateway._concurrency.fair_status()["counters"].get("client-b", 0), 0)
         self.assertEqual(self.gateway._concurrency.status()["in_flight"], 0)
 
     def test_store_unavailable_refunds_reservation_once_without_double_refund(self) -> None:

@@ -3,7 +3,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from serving_runtime.audit_plugin.kv_prefix import PrefixReuseAudit, _request_id, install_prefix_wrappers
+from serving_runtime.audit_plugin.kv_observation import kv_request_id
+from serving_runtime.audit_plugin.kv_prefix import PrefixReuseAudit, install_prefix_wrappers
 from serving_runtime.gateway.backend import upstream_request_id
 
 
@@ -253,9 +254,9 @@ def test_wheel_core_id_without_external_id_keeps_gateway_request_id():
 def test_core_id_recovers_tagged_gateway_id(prefix):
     gateway_id = "0123456789abcdef" * 2
     req = NS(request_id=core_request_id(gateway_id, prefix))
-    assert _request_id(req) == gateway_id
+    assert kv_request_id(req) == gateway_id
     req.external_req_id = prefix + upstream_request_id("vllm", gateway_id)
-    assert _request_id(req) == gateway_id
+    assert kv_request_id(req) == gateway_id
 
 
 @pytest.mark.parametrize("form", [
@@ -266,7 +267,7 @@ def test_core_id_recovers_tagged_gateway_id(prefix):
     "cmpl-byul-cb-z{id}-deadbeef",
 ])
 def test_non_gateway_request_ids_remain_unknown(form):
-    assert _request_id(NS(request_id=form.format(id="a" * 32))) is None
+    assert kv_request_id(NS(request_id=form.format(id="a" * 32))) is None
 
 
 @pytest.mark.parametrize("replace_then_fail", [False, True])

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import AwareDatetime
 
 from fastapi.responses import Response
 
@@ -30,6 +31,7 @@ from ..viewer_projection import (
 )
 from ..coverage_models import RuntimeCheckCoverage
 from ..sources.checklist_links import coverage
+from ..sources import check_update_evidence as update_checks
 
 from .route_audit import router as route_audit_router
 
@@ -37,11 +39,34 @@ router = APIRouter(prefix="/api/runtime", tags=["runtime"])
 router.include_router(route_audit_router)
 
 
+def _event_batch(state: AppState, exporter: bool, scope=None):
+    """Use the same authorized observation fields for event links and checklist counts."""
+    evidence_events = getattr(state.runtime, "evidence_events", None)
+    scoped_events = getattr(state.runtime, "scoped_events", None) if scope else None
+    try:
+        if scoped_events:
+            batch = scoped_events(scope, evidence=exporter)
+        else:
+            batch = evidence_events() if exporter and evidence_events else state.runtime.events()
+    except (RuntimeUnauthorized, RuntimeNotFound):
+        if scoped_events or not exporter or evidence_events is None:
+            raise
+        exporter = False
+        batch = state.runtime.events()
+    return batch, exporter
+
+
 @router.get("/checks", response_model=RuntimeCheckCoverage)
 def checks(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
-    batch = state.runtime.events()
+    exporter = request is not None and _can_read_runtime_evidence(request, state)
+    # An observation fallback does not change access to route and UPDATE evidence.
+    batch, _ = _event_batch(state, exporter)
+    read_support = getattr(state.runtime, "checklist_evidence", None)
+    support = read_support(include_route_details=exporter) if read_support is not None else []
     valid, _invalid = partition(state.contracts, "runtime-event", batch.candidates)
-    return {**coverage(valid), "truncated": batch.truncated, "source_windows": batch.source_windows,
+    result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support)
+    update_checks.attach(state, result["items"], exporter=exporter)
+    return {**result, "truncated": batch.truncated, "source_windows": batch.source_windows,
             "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}
 
 
@@ -50,17 +75,30 @@ def _sorted_events(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @router.get("/events", response_model=RuntimeEventList)
-def events(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    exporter = _can_read_runtime_evidence(request, state)
-    evidence_events = getattr(state.runtime, "evidence_events", None)
-    try:
-        batch = evidence_events() if exporter and evidence_events else state.runtime.events()
-    except (RuntimeUnauthorized, RuntimeNotFound):
-        if not exporter or evidence_events is None:
-            raise
-        exporter = False
-        batch = state.runtime.events()
+def events(
+    request: Request, state: AppState = Depends(get_state),
+    source: Literal["tetragon", "hubble"] | None = None,
+    start: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    end: Annotated[AwareDatetime | None, Query(alias="to")] = None,
+    event_id: Annotated[str | None, Query(pattern="^feed:[0-9a-f]{64}$")] = None,
+    verdict: Literal["dropped", "forwarded", "policy_denied"] | None = None,
+) -> dict[str, Any]:
+    if request.scope.get("query_string") and any(len(request.query_params.getlist(k)) > 1 for k in request.query_params):
+        raise HTTPException(400, "조회 조건이 중복되었습니다.")
+    if start and end and start > end:
+        raise HTTPException(400, "조회 기간을 확인하세요.")
+    if verdict and source != "hubble":
+        raise HTTPException(400, "통신 판정은 Hubble에만 적용됩니다.")
+    if not source and (start or end or event_id):
+        raise HTTPException(400, "관측 출처를 선택하세요.")
+    scope = {key: val for key, val in (
+        ("source", source), ("from", start and start.isoformat()), ("to", end and end.isoformat()),
+        ("event_id", event_id), ("flow", verdict),
+    ) if val is not None}
+    batch, exporter = _event_batch(state, _can_read_runtime_evidence(request, state), scope)
     valid, invalid = partition(state.contracts, "runtime-event", batch.candidates)
+    if source:
+        valid = [row for row in valid if row["source"] == source]
     return {"items": _sorted_events(valid if exporter else [viewer_event(row) for row in valid]),
             "invalid": invalid if exporter else [viewer_invalid(row) for row in invalid],
             "source": state.source("runtime") if exporter else viewer_source(state.source("runtime")), "truncated": batch.truncated, "source_windows": batch.source_windows}
@@ -68,7 +106,8 @@ def events(request: Request, state: AppState = Depends(get_state)) -> dict[str, 
 
 @router.get("/requests", response_model=RequestList)
 def requests(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    batch = state.runtime.events()
+    read_rows = getattr(state.runtime, "request_rows", None)
+    batch = read_rows() if read_rows else state.runtime.events()
     gateway = [c for c in batch.candidates if not isinstance(c, dict) or c.get("source") in ("gateway", None)]
     valid, invalid = partition(state.contracts, "runtime-event", gateway)
     rows = [request_row(e) for e in _sorted_events(valid) if e["source"] == "gateway"]
@@ -174,6 +213,7 @@ def summary(state: AppState = Depends(get_state), request: Request = None) -> di
     s = state.runtime.summary()
     return {
         "counts": s.counts,
+        "trend": s.trend,
         "total": s.total,
         "corrupt_lines": s.corrupt_lines,
         "generated_at": s.generated_at,
@@ -242,3 +282,48 @@ def gpu_status(state: AppState = Depends(get_state), request: Request = None) ->
     except ValidationError:
         item = GpuSnapshot(state="error", reason="INVALID_SNAPSHOT")
     return {"item": item, "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}
+
+
+@router.get("/checks/{framework_id}/update-evidence")
+def check_update_evidence(
+    framework_id: str, request: Request, response: Response,
+    report_id: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")],
+    revision: Annotated[int, Query(ge=1)],
+    sha256: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    artifact_sha256: Annotated[str | None, Query(pattern=r"^[a-f0-9]{64}$")] = None,
+    state: AppState = Depends(get_state),
+):
+    response.headers["Cache-Control"] = "no-store"
+    if not state.settings.login_enabled or not _can_read_runtime_evidence(request, state):
+        raise HTTPException(403, detail={"code": "EVIDENCE_EXPORT_FORBIDDEN", "message": "증거 조회 권한이 필요합니다"})
+    if any(len(request.query_params.getlist(k)) > 1 for k in request.query_params):
+        raise HTTPException(400, detail={"code": "DUPLICATE_QUERY"})
+    check = next((r for r in update_checks.CHECKS if r["framework_id"] == framework_id), None)
+    if check is None:
+        raise HTTPException(404, detail={"code": "CHECK_NOT_FOUND"})
+    wanted = dict(kind="RPT", id=report_id, revision=revision, sha256=sha256)
+    try:
+        entries, _ = state.update.snapshot()
+        current = update_checks.current(state)
+        selected = update_checks.approved_report(entries, current)
+        update_checks.need(selected.candidate["report_ref"] == wanted, "CURRENT_REPORT_REF_MISMATCH")
+        cache = {}
+        resolved = update_checks.resolve(state, selected, check, current, historical=True, cache=cache)
+        binding_state, reason_codes = "bound", []
+        try:
+            update_checks.resolve(state, selected, check, current, cache=cache)
+        except update_checks.Unbound as error:
+            binding_state, reason_codes = "blocked", [str(error)]
+        update_checks.need(update_checks.identity(update_checks.current(state)) == update_checks.identity(current), "CURRENT_BINDING_CHANGED_DURING_READ")
+        if artifact_sha256 is not None:
+            artifacts = [a for a in resolved["artifacts"] if a.get("sha256") == artifact_sha256]
+            update_checks.need(bool(artifacts), "ARTIFACT_NOT_REFERENCED")
+            raw = update_checks.artifact_bytes(resolved["object_root"], artifacts[0])
+            return Response(raw, media_type="application/octet-stream", headers={
+                "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="' + artifact_sha256 + '.bin"'})
+    except update_checks.Unbound as error:
+        raise HTTPException(409, detail={"code": str(error), "message": "현재 대상과 연결된 원증거를 확인할 수 없습니다"}) from None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, LookupError, update_checks.sqlite3.Error):
+        raise HTTPException(409, detail={"code": "UPDATE_EVIDENCE_INVALID"}) from None
+    return {"binding_state": binding_state, "reason_codes": reason_codes,
+            **{key: resolved[key] for key in ("report_ref", "result_ref", "evidence_ref", "recorded_verdict", "report", "result", "evidence", "artifacts")}}

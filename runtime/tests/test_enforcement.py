@@ -384,7 +384,7 @@ class EnforcementCliTests(unittest.TestCase):
                         "--environment",
                         "kind-runtime-lab",
                         "--intent",
-                        str(ROOT / "deploy/lab/intent.lab-v1.1.json"),
+                        str(ROOT / "lab/kind/intent.lab-v1.1.json"),
                     ]
                 )
             self.assertEqual(status, 0)

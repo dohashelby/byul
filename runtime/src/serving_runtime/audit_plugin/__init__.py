@@ -1,4 +1,4 @@
-"""Prototype vLLM engine audit plugin (span hooks, rotating JSONL, baseline verification)."""
+"""Engine-side audit plugin for vLLM and SGLang (span hooks, rotating JSONL, baseline verification)."""
 
 from serving_runtime.audit_plugin.plugin import (
     AUDIT_SCHEMA_VERSION,

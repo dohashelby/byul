@@ -91,6 +91,10 @@ export function RuntimeTargetPage() {
             <>
               {s.comparisons.baseline.notes.length > 0 && <Technical title="비교 범위">{s.comparisons.baseline.notes.map((n) => <p key={n}>{n}</p>)}</Technical>}
               <TableCard title={<>대상 등록 <span className="muted small">{regLabel[t.registration] ?? "등록 확인 안 됨"}</span></>}>
+                {t.snapshot_timing && <p style={{ paddingInline: 16 }}>
+                  Gateway 적용값 · 대상 수집 주기 {t.snapshot_timing.configured_interval_s}초 · 조회 제한 {t.snapshot_timing.query_timeout_s}초
+                  {" · "}파일 확인 주기 {t.snapshot_timing.poll_interval_s}초 · 수집 지연 기준 {t.snapshot_timing.stale_after_s}초
+                </p>}
                 {t.gateway_hold && (
                   <div style={{ padding: "0 16px 8px" }}>
                     <RuntimeWarning>신규 추론 요청 보류(503)</RuntimeWarning><Technical><p>{t.gateway_hold.reason_code} · {t.gateway_hold.message}</p></Technical>
@@ -108,7 +112,7 @@ export function RuntimeTargetPage() {
                   <CompareRows table={s.comparisons.target} withTime={false} pagination={targetPagination} />
                 </table>
                 <Pagination state={targetPagination} />
-                {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>대상 비교 행이 없습니다.</p>}
+                {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>비교할 대상 정보가 없습니다.</p>}
                 <Technical title="인스턴스 정보">
                   {t.instance_state === "not_configured" ? "Pod 조회 미설정 — 관측 인스턴스를 구분하지 않음"
                     : t.instance_id ? <dl className={rt.instance}>
@@ -137,7 +141,7 @@ export function RuntimeTargetPage() {
                 </table>
                 <Pagination state={baselinePagination} />
                 {s.comparisons.baseline.rows.length === 0 && (
-                  <p className={rt.empty}>{s.comparisons.baseline.state === "not_configured" ? "기준(baseline)이 설정되지 않았습니다." : "기준 비교 행이 없습니다."}</p>
+                  <p className={rt.empty}>{s.comparisons.baseline.state === "not_configured" ? "비교 기준이 없습니다." : "비교할 실행 정보가 없습니다."}</p>
                 )}
               </TableCard>
               <div className="row wrap" style={{ justifyContent: "space-between" }}>

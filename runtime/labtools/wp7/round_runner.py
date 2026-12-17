@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse,json,os,signal,sys,time
 from pathlib import Path
-from common import BASELINE,approval,now,private_json,run,save
+from common import BASELINE,add_operation_authority_args,approval,now,private_json,run,save
 from plan import STEPS,ROUND_MINUTES,describe
 
 def must_stop(rule,error):
@@ -114,8 +114,8 @@ def execute(number,config_path,receipt,evidence,timer_state=None):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--round',type=int,choices=(1,2),required=True)
-    p.add_argument('--execute',action='store_true');p.add_argument('--dry-run',action='store_true')
-    p.add_argument('--approval-file');p.add_argument('--config');p.add_argument('--evidence')
+    add_operation_authority_args(p)
+    p.add_argument('--evidence')
     p.add_argument('--timer-state')
     a=p.parse_args()
     if not a.execute:

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 import ctypes
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import errno
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,18 +20,32 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
+from serving_runtime.common.kube_context import gateway_resource
+from serving_runtime.common.platform_client import NoRedirect
 from serving_runtime.common.checked_file import read_checked_file
+from serving_runtime.operations.bundle_input import (
+    BUNDLE_ID as _ID,
+    SHA256_HEX,
+    BundleInputError as BundleInputError,
+    canonical_json,
+    checked_fields as _fields,
+    gateway_policy_document as _gateway_policy_document,
+    pretty_bundle_json as _bytes,
+    reject_placeholder_values as _check_no_replace,
+    sha256_hex as _sha,
+    validated_platform_policy,
+    validated_server_target,
+)
 from serving_runtime.policy.policy_bundle import VerifiedPolicyBundle, _strict_json, verify_policy_bundle
-from serving_runtime.policy.policy import DEFAULT_CACHE_ISOLATION, load_policy
+from serving_runtime.policy.policy import load_policy
 from serving_runtime.target.target import KubernetesSelector, _parse as _parse_target, load_target
 from serving_runtime.policy.approval import _parse_entries
 from serving_runtime.enforcement.intent import parse_intent
 
-_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_SHA = re.compile(r"^[0-9a-f]{64}$")
-_REPLACE = re.compile(r"\bREPLACE(?:_[A-Z0-9]+)*\b")
+_SHA = SHA256_HEX
+_canonical = canonical_json
 
 
 def _read(path: str | Path) -> dict:
@@ -39,18 +53,6 @@ def _read(path: str | Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"{path}: JSON 객체가 필요합니다")
     return value
-
-
-def _bytes(value: dict) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def _canonical(value: dict) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _rename_new(source: Path, destination: Path) -> None:
@@ -70,134 +72,15 @@ def _rename_new(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), str(destination))
 
 
-def _check_no_replace(value: object, where: str) -> None:
-    if _REPLACE.search(json.dumps(value, ensure_ascii=False)):
-        raise ValueError(f"{where}: REPLACE 자리값이 남았습니다")
-
-
-def _fields(value: object, required: set[str], optional: set[str], where: str) -> dict:
-    if not isinstance(value, dict) or required - value.keys() or value.keys() - required - optional:
-        raise ValueError(f"{where}: 필수/허용 필드가 맞지 않습니다")
-    return value
-
-
-def _gateway_policy_document(policy, gateway, schema, server, approval_ref):
-    doc = {
-        "schema_version": schema,
-        "policy_id": policy["policy_id"],
-        "policy_version": policy["policy_version"],
-        "target_id": policy["target_ref"],
-    }
-    for name in ("allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"):
-        doc[name] = gateway[name]
-    doc.update(
-        {
-            "valid_from": policy["validity"]["valid_from"],
-            "valid_until": policy["validity"]["valid_until"],
-            "approval_ref": approval_ref,
-        }
-    )
-    if "max_context_tokens" in gateway:
-        doc["max_context_tokens"] = gateway["max_context_tokens"]
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"}:
-        for name in ("profile", "max_n", "extra_fields"):
-            if name in gateway:
-                doc[name] = gateway[name]
-        doc["cache_isolation"] = server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION)
-    if schema == "runtime-mvp/1.3" and "field_opening" in gateway:
-        doc["field_opening"] = gateway["field_opening"]
-    return doc
-
-
-class BundleInputError(ValueError):
-    """A fixed, operator-facing bundle validation diagnostic."""
-
-
 def build_bundle(
     policy_path: str, policy_sha256: str, server_values_path: str, intent_path: str, output_parent: str, bundle_id: str
 ):
     if not _ID.fullmatch(bundle_id):
         raise BundleInputError("bundle_id 형식이 잘못되었습니다")
     policy = _read(policy_path)
-    _fields(
-        policy,
-        {
-            "schema_version",
-            "policy_id",
-            "policy_version",
-            "created_at",
-            "data_origin",
-            "status",
-            "target_ref",
-            "environment_ref",
-            "validity",
-            "approval",
-            "verification",
-            "runtime",
-        },
-        {"framework_values", "update_verification"},
-        "플랫폼 정책",
-    )
-    if policy["schema_version"] != "byul-policy/0.1" or policy["status"] != "CONFIRMED":
-        raise BundleInputError("byul-policy/0.1 CONFIRMED 원본만 받을 수 있습니다")
-    if not isinstance(policy["data_origin"], str) or policy["data_origin"] not in {"MEASURED", "DECLARED", "EXAMPLE"}:
-        raise BundleInputError("플랫폼 data_origin이 유효하지 않습니다")
-    _fields(policy["verification"], {"pack", "values", "scope", "exceptions"}, set(), "verification")
-    if (
-        not isinstance(policy_sha256, str)
-        or not _SHA.fullmatch(policy_sha256)
-        or _sha(_canonical(policy)) != policy_sha256
-    ):
-        raise BundleInputError("플랫폼 정책 정규 JSON SHA-256이 입력 해시와 다릅니다")
-    if not isinstance(policy["policy_version"], str) or not 1 <= len(policy["policy_version"]) <= 64:
-        raise BundleInputError("policy_version이 유효하지 않습니다")
-    for key in ("policy_id", "target_ref"):
-        if not isinstance(policy[key], str) or not _ID.fullmatch(policy[key]):
-            raise ValueError(f"{key}가 유효하지 않습니다")
-    approval = _fields(policy["approval"], {"approved_by", "approved_at", "approval_ref"}, set(), "approval")
-    validity = _fields(policy["validity"], {"valid_from", "valid_until"}, set(), "validity")
-    runtime = _fields(policy["runtime"], {"gateway", "enforcement", "exec_exceptions"}, set(), "runtime")
-    gateway = _fields(
-        runtime["gateway"],
-        {"allowed_models", "output_default_tokens", "output_max_tokens", "max_body_bytes"},
-        {"max_context_tokens", "profile", "max_n", "extra_fields", "field_opening"},
-        "runtime.gateway",
-    )
-    if runtime["exec_exceptions"]:
-        raise BundleInputError("runtime.exec_exceptions 비어 있지 않음: 예외 파일 변환은 미지원")
+    approval, validity, runtime, gateway = validated_platform_policy(policy, policy_sha256)
     server = _read(server_values_path)
-    _fields(server, {"schema_version", "gateway_schema_version", "target"}, {"gateway_cache_isolation"}, "서버 값")
-    if server["schema_version"] != "runtime-bundle-server-values/1.0" or server["gateway_schema_version"] not in {
-        "runtime-mvp/1.1",
-        "runtime-mvp/1.2",
-        "runtime-mvp/1.3",
-    }:
-        raise BundleInputError("서버 값 schema_version 또는 gateway_schema_version 미지원")
-    schema = server["gateway_schema_version"]
-    if "field_opening" in gateway and schema != "runtime-mvp/1.3":
-        raise BundleInputError("field_opening은 Gateway 정책 1.3이 필요합니다")
-    if schema == "runtime-mvp/1.1" and set(gateway) & {"profile", "max_n", "extra_fields"}:
-        raise BundleInputError("1.1로 변환할 수 없는 gateway 1.2 필드가 있습니다")
-    if schema == "runtime-mvp/1.1" and "gateway_cache_isolation" in server:
-        raise BundleInputError("gateway_cache_isolation은 1.2 전용입니다")
-    if schema in {"runtime-mvp/1.2", "runtime-mvp/1.3"} and server.get("gateway_cache_isolation", DEFAULT_CACHE_ISOLATION) not in {
-        "off", "per_principal",
-    }:
-        raise BundleInputError("1.2 이상에서 gateway_cache_isolation은 off 또는 per_principal이어야 합니다")
-    target = _fields(
-        server["target"],
-        {"schema_version", "target_id", "engine", "model", "kubernetes"},
-        {"target_ref", "baseline_ref", "launch_settings"},
-        "서버 target",
-    )
-    if target["schema_version"] != "runtime-target/1.0" or target["target_id"] != policy["target_ref"]:
-        raise BundleInputError("서버 target_id가 플랫폼 target_ref와 다릅니다")
-    if not isinstance(target["engine"], dict) or not re.fullmatch(
-        r"sha256:[0-9a-f]{64}", str(target["engine"].get("image_digest"))
-    ):
-        raise BundleInputError("서버 engine.image_digest에 실제 SHA-256이 필요합니다")
-    if not isinstance(target["model"], dict) or target["model"].get("id") not in gateway["allowed_models"]:
-        raise BundleInputError("서버 model.id가 허용 모델과 다르거나 모호합니다")
+    schema, target = validated_server_target(server, gateway, policy["target_ref"])
     intent = _read(intent_path)
     if intent.get("schema") != "runtime-enforcement-intent/1.1":
         raise BundleInputError("intent 원본은 runtime-enforcement-intent/1.1이어야 합니다")
@@ -312,12 +195,22 @@ def _kubectl(context: str, namespace: str, kubeconfig: str | None) -> list[str]:
     return command + ["--context", context, "-n", namespace]
 
 
+def _remaining(deadline: float | None, cap: float) -> float:
+    if deadline is None:
+        return cap
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Gateway verification deadline exceeded")
+    return min(remaining, cap)
+
+
 @contextmanager
 def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_port: int, *,
-                  resource: str = "deployment/serving-gateway"):
+                  resource: str | None = None, deadline: float | None = None):
+    expires = time.monotonic() + _remaining(deadline, 10)
     command = _kubectl(context, namespace, kubeconfig) + [
         "port-forward",
-        resource,
+        resource if resource is not None else gateway_resource(),
         f":{remote_port}",
         "--address",
         "127.0.0.1",
@@ -327,21 +220,23 @@ def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_p
         assert process.stdout is not None
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            deadline = time.monotonic() + 10
             local_port = None
-            while time.monotonic() < deadline:
-                if not selector.select(timeout=min(0.5, max(0, deadline - time.monotonic()))):
+            pending = b""
+            while time.monotonic() < expires:
+                if not selector.select(timeout=min(0.5, max(0, expires - time.monotonic()))):
                     if process.poll() is not None:
                         break
                     continue
-                line = process.stdout.readline()
-                match = re.search(r"Forwarding from 127\.0\.0\.1:([0-9]+) ->", line)
+                # A partial line must not block readiness beyond the deadline.
+                chunk = os.read(process.stdout.fileno(), 4096)
+                pending = pending[-128:] + chunk
+                match = re.search(rb"Forwarding from 127\.0\.0\.1:([0-9]+) ->", pending)
                 if match:
                     local_port = int(match.group(1))
                     break
-                if not line or process.poll() is not None:
+                if not chunk or process.poll() is not None:
                     break
-        if local_port is None:
+        if local_port is None or time.monotonic() >= expires:
             raise StatusUnavailable("새 Gateway port-forward를 열 수 없습니다")
         yield f"http://127.0.0.1:{local_port}"
     finally:
@@ -355,20 +250,17 @@ def _port_forward(context: str, namespace: str, kubeconfig: str | None, remote_p
             process.stdout.close()
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def urlopen(request, *, timeout):
     return build_opener(NoRedirect()).open(request, timeout=timeout)
 
 
-def _status(url: str, token: str | None) -> dict:
+def _status(url: str, token: str | None, *, deadline: float | None = None) -> dict:
     def request(auth: str | None):
         headers = {"Authorization": "Bearer " + auth} if auth else {}
-        with urlopen(Request(url + "/api/status", headers=headers), timeout=5) as response:
-            return json.load(response)
+        with urlopen(Request(url + "/api/status", headers=headers), timeout=_remaining(deadline, 5)) as response:
+            result = json.load(response)
+        _remaining(deadline, 5)
+        return result
 
     try:
         document = request(None)
@@ -405,22 +297,27 @@ def _gateway_status(
 ) -> dict:
     """Read this deployment through a fresh forward; a local URL is opt-in."""
     deadline = time.monotonic() + timeout
+    # Zero retains the existing single attempt with no retry.
+    budget = deadline if timeout > 0 else None
     while True:
         try:
             connection = (
                 nullcontext(status_url)
                 if status_url is not None
-                else _port_forward(context, namespace, kubeconfig, remote_port)
+                else _port_forward(context, namespace, kubeconfig, remote_port, deadline=budget)
             )
             with connection as url:
-                return _status(url, token)
+                result = _status(url, token, deadline=budget)
+            _remaining(budget, timeout)
+            return result
         except (URLError, TimeoutError, OSError, ValueError, StatusUnavailable) as error:
             if time.monotonic() >= deadline:
                 raise StatusUnavailable(type(error).__name__) from None
         time.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
 
-def _normal_canary(url: str, token: str | None, model: str, max_tokens: int) -> dict:
+def _normal_canary(url: str, token: str | None, model: str, max_tokens: int, *,
+                   deadline: float | None = None) -> dict:
     """One bounded ordinary chat request through the deployed Gateway."""
     headers = {"Content-Type": "application/json"}
     if token is not None:
@@ -434,11 +331,13 @@ def _normal_canary(url: str, token: str | None, model: str, max_tokens: int) -> 
         }
     ).encode("utf-8")
     try:
-        with urlopen(Request(url + "/v1/chat/completions", data=raw, headers=headers), timeout=20) as response:
+        with urlopen(Request(url + "/v1/chat/completions", data=raw, headers=headers),
+                     timeout=_remaining(deadline, 20)) as response:
             if response.status != 200:
                 raise StatusMismatch("normal canary returned a non-success status")
             body = response.read(1024 * 1024 + 1)
             request_id = response.headers.get("X-Request-ID")
+            _remaining(deadline, 20)
     except HTTPError as error:
         raise StatusMismatch(f"normal canary rejected (HTTP {error.code})") from error
     if len(body) > 1024 * 1024:
@@ -475,6 +374,7 @@ def _checked_status(
     token: str | None,
     bundle_id: str,
     *,
+    resource: str | None = None,
     timeout: float = 90,
     expected_target_id: str | None = None,
     expected_bundle_sha256: str | None = None,
@@ -483,11 +383,13 @@ def _checked_status(
     canary_max_tokens: int = 8,
 ) -> dict | None:
     deadline = time.monotonic() + timeout
+    budget = deadline if timeout > 0 else None
     last_error = ""
     while True:
         try:
-            with _port_forward(context, namespace, kubeconfig, remote_port) as url:
-                status = _status(url, token)
+            with _port_forward(context, namespace, kubeconfig, remote_port, resource=resource, deadline=budget) as url:
+                status = _status(url, token, deadline=budget)
+                _remaining(budget, timeout)
                 bundle_status = status.get("policy_bundle")
                 policy_status = status.get("policy")
                 if (
@@ -528,15 +430,17 @@ def _checked_status(
                     backend = status.get("backend")
                     if not isinstance(backend, dict) or backend.get("healthy") is not True:
                         raise StatusUnavailable("/api/status 실행 엔진의 정상 상태가 확인되지 않았습니다")
+                result = None
                 if canary_model is not None:
-                    canary = _normal_canary(url, canary_token, canary_model, canary_max_tokens)
-                    return {
+                    canary = _normal_canary(url, canary_token, canary_model, canary_max_tokens, deadline=budget)
+                    result = {
                         "bundle_id": bundle_id,
                         "bundle_sha256": expected_bundle_sha256,
                         "target_id": expected_target_id,
                         "canary": canary,
                     }
-                return None
+            _remaining(budget, timeout)
+            return result
         except (URLError, TimeoutError, OSError, ValueError, StatusUnavailable) as error:
             last_error = str(error) if isinstance(error, StatusUnavailable) else type(error).__name__
         if time.monotonic() >= deadline:
@@ -705,6 +609,7 @@ def deploy_bundle(
     kubeconfig: str | None = None,
     dry_run: bool = False,
     existing: str | None = None,
+    gateway_deployment: str | None = None,
     expected_current: str | None = None,
 ) -> dict:
     """Deploy or switch to a currently authorized bundle and verify serving."""
@@ -712,9 +617,23 @@ def deploy_bundle(
         raise ValueError("배포 검증 파일과 조회·추론 토큰 파일이 필요합니다")
     return apply_bundle(
         bundle_dir, bundle_root, context, namespace, status_url, token_env_file,
-        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing,
+        kubeconfig=kubeconfig, dry_run=dry_run, existing=existing, gateway_deployment=gateway_deployment,
         deployment_guard_path=deployment_guard_path, expected_current=expected_current,
     )
+
+
+@dataclass(frozen=True)
+class _GatewayConnection:
+    context: str
+    namespace: str
+    kubeconfig: str | None
+    port: int
+    resource: str
+
+    def restart_and_wait(self) -> None:
+        rollout = _kubectl(self.context, self.namespace, self.kubeconfig) + ["rollout"]
+        _run(rollout + ["restart", self.resource])
+        _run(rollout + ["status", self.resource, "--timeout=180s"])
 
 
 def apply_bundle(
@@ -728,6 +647,7 @@ def apply_bundle(
     kubeconfig: str | None = None,
     dry_run: bool = False,
     existing: str | None = None,
+    gateway_deployment: str | None = None,
     deployment_guard_path: str | None = None,
     expected_current: str | None = None,
 ) -> dict:
@@ -748,16 +668,17 @@ def apply_bundle(
     if expected_current is not None and not _ID.fullmatch(expected_current):
         raise ValueError("expected current bundle ID 형식이 잘못되었습니다")
     root = Path(bundle_root)
+    connection = _GatewayConnection(context, namespace, kubeconfig, parsed_url.port, gateway_resource(gateway_deployment))
     lock = nullcontext() if dry_run else _deployment_lock(root)
     with lock:
         return _apply_at_root(
-            root, bundle_dir, existing, context, namespace, kubeconfig, parsed_url.port,
+            root, bundle_dir, existing, connection,
             token_env_file, deployment_guard_path, dry_run, expected_current,
         )
 
 
 def _apply_at_root(
-    root, bundle_dir, existing, context, namespace, kubeconfig, port,
+    root, bundle_dir, existing, connection: _GatewayConnection,
     token_env_file, deployment_guard_path, dry_run, expected_current,
 ):
     current = root / "current"
@@ -784,12 +705,12 @@ def _apply_at_root(
 
         scope = _guarded_target_scope(candidate)
         _, selector = scope
-        if (selector.context, selector.namespace) != (context, namespace):
+        if (selector.context, selector.namespace) != (connection.context, connection.namespace):
             raise ValueError("적용 context/namespace가 승인 target과 다릅니다")
         if scope != installed_scope:
             raise ValueError("적용 target_id, Pod selector 또는 container가 현재 Gateway 대상과 다릅니다")
         result = verify_deployment_guard(candidate, deployment_guard_path)
-        result["deployment_scope"] = {"context": context, "namespace": namespace}
+        result["deployment_scope"] = {"context": connection.context, "namespace": connection.namespace}
         return result
 
     guard_result = guarded(source)
@@ -812,12 +733,13 @@ def _apply_at_root(
         target_document = _strict_json(target_file.content, "target")
         policy_document = _strict_json(policy_file.content, "gateway policy")
         return _checked_status(
-            context,
-            namespace,
-            kubeconfig,
-            port,
+            connection.context,
+            connection.namespace,
+            connection.kubeconfig,
+            connection.port,
             token,
             candidate.bundle_id,
+            resource=connection.resource,
             expected_target_id=candidate.target_ref,
             expected_bundle_sha256=candidate.sha256,
             canary_model=target_document["model"]["id"],
@@ -835,13 +757,14 @@ def _apply_at_root(
             raise ValueError("배치된 묶음이 최초 검증 판본과 다릅니다")
         guard_result = guarded(staged)
         applied_link = _switch_link(current, root / "current.next", source.bundle_id, before_link)
-        base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
-        _run(base + ["restart", "deployment/serving-gateway"])
-        _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
+        connection.restart_and_wait()
         if deployment_guard_path is not None:
             final_verification = guarded_status(source)
         else:
-            _checked_status(context, namespace, kubeconfig, port, token, source.bundle_id)
+            _checked_status(
+                connection.context, connection.namespace, connection.kubeconfig, connection.port,
+                token, source.bundle_id, resource=connection.resource,
+            )
             final_verification = None
         if _link_identity(current) != applied_link:
             raise BundleStateChanged("상태 확인 도중 current 링크가 변경되었습니다")
@@ -871,9 +794,7 @@ def _apply_at_root(
                     _check_deployed_permissions(root / previous, gid)
                 previous_guard = guarded(previous_bundle)
                 restored_link = _switch_link(current, root / "current.rollback", previous, applied_link)
-                base = _kubectl(context, namespace, kubeconfig) + ["rollout"]
-                _run(base + ["restart", "deployment/serving-gateway"])
-                _run(base + ["status", "deployment/serving-gateway", "--timeout=180s"])
+                connection.restart_and_wait()
                 rollback_verification = guarded_status(previous_bundle) if deployment_guard_path is not None else None
                 if _link_identity(current) != restored_link:
                     raise BundleStateChanged("원복 확인 도중 current 링크가 변경되었습니다")

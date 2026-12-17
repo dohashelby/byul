@@ -17,7 +17,7 @@ from tools.tetragon_trial import METHODS
 
 def policy(method):
     root = Path(__file__).resolve().parents[1]
-    source = json.loads((root / "deploy/lab/intent.lab-v1.1.json").read_text())
+    source = json.loads((root / "lab/kind/intent.lab-v1.1.json").read_text())
     source.update(
         tetragon_enforce_method=method, tetragon_kernel_identity=True, tetragon_rule_modes={"TG-SECRET-01": "enforce"}
     )

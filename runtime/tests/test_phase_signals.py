@@ -146,7 +146,7 @@ class PhaseSignalExtractionTests(unittest.TestCase):
             b"[2026-11-03 15:57:27] Capture target decode CUDA graph end.\n"
         )
         ready = b"[2026-11-03 15:57:38] The server is fired up and ready to roll!\n"
-        intent = parse_intent(json.loads((ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json").read_text()))
+        intent = parse_intent(json.loads((ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json").read_text()))
         for source, expected_end in (
             (lines + ready, "2026-11-03T15:57:38+00:00"),
             (lines, "2026-11-03T15:57:42+00:00"),

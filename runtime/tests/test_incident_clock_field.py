@@ -1,5 +1,6 @@
 """Replay the previous AWS round without changing its captured inputs."""
 
+from datetime import datetime, timedelta
 import gzip
 import json
 import os
@@ -73,7 +74,22 @@ def test_previous_field_clock_gate_and_incident_agree(tmp_path, capsys):
     assert {row["event_key"]: verdict(row) for row in payload["events"]} == {
         row["event_key"]: verdict(row) for row in live
     }
-    assert verdict(cli) == verdict(archived)
+    legacy_clock = verdict(archived)[2]
+    # c34620b5 adds the recorded clock-progress uncertainty on both ends
+    # of this bridge. The capture's calibration samples are unchanged.
+    expected_clock = dict(legacy_clock, bridge_version=2)
+    # Independent reference for each retained bridge: maximum monotonic
+    # read bracket plus 10 ms uptime resolution and 1 us node precision.
+    bracket_ns = {
+        "d9c8d0eef0be28ad6d83e2d39f66b818570c04c417f81b42e7c8f3d1a3d80d04": 151_339_719,
+        "9adbe579c2384fd5d14f58bb23c5641c6a7aedb6c8561c2d0fbe440dc723089b": 138_010_447,
+        "dcc41aa4666f45596601a36aa3533bd82d3c0ea7c2475425a0d5457e170d15da": 93_210_184,
+    }[legacy_clock["evidence_sha256"]]
+    uncertainty = timedelta(milliseconds=(bracket_ns + 10_001_000 + 999_999) // 1_000_000)
+    for field, offset in (("gateway_earliest_at", -uncertainty), ("gateway_latest_at", uncertainty)):
+        expected_clock[field] = (datetime.fromisoformat(legacy_clock[field]) + offset).isoformat()
+    legacy_verdict = verdict(archived)
+    assert verdict(cli) == (*legacy_verdict[:2], expected_clock, *legacy_verdict[3:])
     assert verdict(cli)[:2] == ("confirmed", "bridged")
     assert verdict(cli)[-1] is None
     assert all(row["request_attribution"]["request"]["attribution_evidence"]["plugin_match"] is None
@@ -85,7 +101,27 @@ def test_field_exec_gateway_and_incident_share_windowed_audit_verdict(tmp_path):
     evidence = os.environ.get("BYUL_CLOCK_EXEC_FIELD")
     if not evidence:
         pytest.skip("set BYUL_CLOCK_EXEC_FIELD to the preserved 17-3 directory")
-    field = Path(evidence)
+    a, c, marker, _ = _replay_exec(tmp_path, Path(evidence))
+    assert a["attribution_evidence"]["tier"] == c["attribution_evidence"]["tier"] == "plugin_matched"
+    assert a["attribution_evidence"]["plugin_match"] == c["attribution_evidence"]["plugin_match"]
+    assert c["attribution_evidence"]["plugin_match"]["request_id"] == marker
+
+
+def test_unconfirmed_field_event_does_not_acquire_a_principal(tmp_path):
+    evidence = os.environ.get("BYUL_UNCONFIRMED_EXEC_FIELD")
+    if not evidence:
+        pytest.skip("set BYUL_UNCONFIRMED_EXEC_FIELD to the first 17-3 capture")
+    api, cli, _, raw = _replay_exec(tmp_path, Path(evidence))
+    assert raw["event_key"] == "1d5ea29dcf8bde6588b6e6f3f0ce360c5a6827f0cd3ea204e76f7f63e0b0350d"
+    assert raw["identity"]["reason"] == "event_outside_identity_window"
+    for result in (api, cli):
+        assert result["reason"] == "actor_identity_unconfirmed"
+        assert result["candidates"] == []
+        assert result["attribution_evidence"]["tier"] == "time_window_only"
+        assert result["attribution_evidence"]["plugin_match"] is None
+
+
+def _replay_exec(tmp_path, field):
     inputs = field / "inputs"
     incident = json.loads((field / "incident.json").read_text())
     expected, = [row for row in incident["events"] if row.get("kind") == "process_exec"
@@ -117,6 +153,4 @@ def test_field_exec_gateway_and_incident_share_windowed_audit_verdict(tmp_path):
     a = api["request_attribution"]["request"]
     c = cli["request_attribution"]["request"]
     assert (a["clock"], a["candidates"]) == (c["clock"], c["candidates"])
-    assert a["attribution_evidence"]["tier"] == c["attribution_evidence"]["tier"] == "plugin_matched"
-    assert a["attribution_evidence"]["plugin_match"] == c["attribution_evidence"]["plugin_match"]
-    assert c["attribution_evidence"]["plugin_match"]["request_id"] == marker
+    return a, c, marker, raw

@@ -103,3 +103,20 @@ def test_rotator_uses_projected_token_and_existing_scoped_service_account():
 def test_installer_template_uses_rotating_credential_path():
     config = json.loads((ROOT / 'collector.example.json').read_text())
     assert config['kubeconfig'] == '/etc/byul/collector-credentials/collector.kubeconfig'
+
+
+def test_relay_rotator_uses_existing_relay_account_and_separate_private_file():
+    raw = subprocess.check_output([
+        sys.executable, str(ROOT / "collector_rbac.py"), "render-rotator",
+        "--namespace", "byul-serving", "--node", "control.example", "--image", "customer/gateway@sha256:" + "a" * 64,
+        "--service-account", "byul-relay", "--name", "byul-relay-token-rotator",
+        "--uid", "10000", "--gid", "10000", "--host-directory", "/etc/byul/relay-credentials",
+    ], text=True)
+    objects = json.loads(raw)["items"]
+    pod = objects[1]["spec"]["template"]["spec"]
+    assert [obj["kind"] for obj in objects] == ["ConfigMap", "Deployment"]
+    assert pod["serviceAccountName"] == "byul-relay"
+    assert pod["securityContext"]["runAsUser"] == 10000
+    host_paths = [volume["hostPath"] for volume in pod["volumes"] if "hostPath" in volume]
+    assert host_paths == [{"path": "/etc/byul/relay-credentials", "type": "Directory"}]
+    assert pod["containers"][0]["command"][-1] == "/credential/collector.kubeconfig"

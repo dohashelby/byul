@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
+from serving_runtime.audit_plugin.kv_observation import install_kv_safely
+
 
 def env_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raw = env.get(name)
@@ -107,15 +109,14 @@ def install_aux_collectors(
     legacy_resource = env_bool(env, "BYUL_AUDIT_RESOURCE_USAGE", True)
     resource_installed = False
     if kv_resource:
-        from serving_runtime.audit_plugin.kv_prefix import _install_safely
 
-        resource_installed = _install_safely(writer, _install_kv_resource, env, writer, pod_uid)
+        resource_installed = install_kv_safely(writer, _install_kv_resource, env, writer, pod_uid)
     if legacy_resource and not resource_installed:
         install_resource_usage_hooks(writer, pod_uid=pod_uid)
     if engine == "vllm" and env_bool(env, "BYUL_AUDIT_KV_PREFIX_REUSE", False):
-        from serving_runtime.audit_plugin.kv_prefix import _install_safely, install_prefix_audit
+        from serving_runtime.audit_plugin.kv_prefix import install_prefix_audit
 
-        _install_safely(writer, install_prefix_audit, env, writer)
+        install_kv_safely(writer, install_prefix_audit, env, writer)
     mem_interval_raw = (env.get("BYUL_AUDIT_MEM_SAMPLE_INTERVAL_S") or "5.0").strip()
     try:
         mem_interval = float(mem_interval_raw)
@@ -125,11 +126,15 @@ def install_aux_collectors(
         sampler = ProcessMemorySampler(writer, interval_s=mem_interval, pod_uid=pod_uid)
         writer.memory_sampler = sampler
         sampler.start()
+    if env_bool(env, "BYUL_AUDIT_SHARED_MEMORY", False):
+        from serving_runtime.audit_plugin.shared_memory import install_shared_memory_observer
+
+        writer.shared_memory_observer = install_shared_memory_observer(writer, pod_uid=pod_uid)
     if env_bool(env, "BYUL_AUDIT_SYS_HOOK", True):
         from serving_runtime.audit_plugin.sys_audit import SysAuditCollector, install_sys_audit_hook
 
         collector = SysAuditCollector(writer, pod_uid=pod_uid)
         install_sys_audit_hook(collector)
         if engine == "vllm":
-            install_uniproc_batch_attribution()
+            install_uniproc_batch_attribution(writer)
     return slot_table

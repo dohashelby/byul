@@ -1,6 +1,6 @@
 # MVP Pack 입력 연결
 
-새 정책은 서버가 `api/src/byul_platform/inputs.py`의 `MVP_PACK`(현재 PACK-BASELINE@36)을 지정한다.
+서버는 새 정책에 [입력 모듈](../api/src/byul_platform/inputs.py)의 `MVP_PACK`을 지정한다. 이 판본에서는 `PACK-BASELINE@41`을 사용한다.
 판본 표기는 이 상수 하나만 기준이며, 화면·오류 문구도 이 값을 읽는다. 판본을 바꾸는 요청은 거부하고,
 과거 정책 ID의 기존 Pack과 저장된 판본·결과는 보존한다. 새 입력을 위한 Pack 선택 UI는 없다.
 정책 저장은 DRAFT이며 실제 Gateway·엔진 설정이나 시험을 실행하지 않는다.
@@ -38,7 +38,7 @@ features 목록에 없거나 판본 행이 없는 경우에는 공통 필드를 
   update 쪽 팩 판본을 올리면 `MVP_PACK`과 `tools/refresh_platform_checklist_links.py --write` 결과를 함께 바꾼다.
 - Pack 로딩에는 기존 update 패키지가 필요하다. `uv run --with ../../update ...`로 실행한다.
   패키지가 없으면 상태를 미확인으로 표시한다. 새 플랫폼 의존성을 추가하지 않았다.
-- 11-08 §6-1의 REQ-13·REQ-17·OBS-05 확정값은 실제 Pack에 존재하는 키만 재사용한다.
+- 이전 기준 검토(11-08 §6-1)의 REQ-13·REQ-17·OBS-05 확정값은 실제 Pack에 존재하는 키만 재사용합니다.
   명시 입력이나 확인 필요 답변은 덮어쓰지 않는다.
 - REQ-03의 세부 작업 범위와 LIF-13은 현재 정본 키로 정확히 표현된 정책 파일이 필요하다.
   `general_allowed_kinds`를 임의로 확대하거나 센서 해시를 기업 정책으로 만들어 넣지 않는다.
@@ -52,8 +52,7 @@ features 목록에 없거나 판본 행이 없는 경우에는 공통 필드를 
 
 API는 Linux CPython 3.12에서 `uv run --with ../../update --with ../../runtime pytest`로 확인한다.
 프론트엔드는 `npm test`, `npm run build`를 사용한다.
-`test_mvp_inputs.py`의 Pack은 `MVP_PACK` 판본으로 임시 폴더에 만든 합성 계약으로,
-정본 Pack·GPU 실측·공식 판정을 의미하지 않는다. 저장된 문서를 기존
+`test_mvp_inputs.py`의 Pack은 `MVP_PACK` 판본으로 임시 폴더에 만든 합성 계약입니다. 이 테스트는 입력 변환 경로 확인용이며 정본 Pack, GPU 실측, 공식 판정을 대신하지 않습니다. 저장된 문서를 기존
 `import_byul_inputs.convert_documents`에 전달해 최종 guard Policy 값까지 확인한다.
 
 ## 입력 화면과 상태 안내

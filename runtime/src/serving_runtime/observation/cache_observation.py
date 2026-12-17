@@ -16,12 +16,14 @@ import sys
 import time
 from uuid import uuid4
 
+from serving_runtime.enforcement import intent_types
+from serving_runtime.target import target
 from serving_runtime.enforcement.cache import check_cache
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.target.asset_binding import check_execution_binding
 from serving_runtime.observation.collectors import CollectionFailure
 from serving_runtime.observation.native_receipts import canonical, read_protected, timestamp
-from serving_runtime.policy.policy import _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import object_without_duplicates, reject_json_constant
 from serving_runtime.target.target import _parse as parse_target, pods_command, instance_id, summarize_pods
 
 SCHEMA = "runtime-cache-observation/1"
@@ -42,7 +44,7 @@ CACHE_ENV = frozenset(
 
 def decode(raw):
     return json.loads(
-        raw.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant
+        raw.decode("utf-8"), object_pairs_hook=object_without_duplicates, parse_constant=reject_json_constant
     )
 
 
@@ -57,9 +59,14 @@ def source_bundle_modules():
         parse_intent,
         parse_target,
         read_protected,
-        _object_without_duplicates,
+        object_without_duplicates,
     )
-    paths = {__name__: Path(__file__)}
+    # Pin both the public target module and the newly separated parsing code.
+    paths = {
+        __name__: Path(__file__),
+        target.__name__: Path(target.__file__),
+        intent_types.__name__: Path(intent_types.__file__),
+    }
     for function in functions:
         paths[function.__module__] = Path(sys.modules[function.__module__].__file__)
     paths["serving_runtime.tools.cache_observation_feed"] = (

@@ -16,7 +16,6 @@ if not RENDERER.is_file():
 SPEC = importlib.util.spec_from_file_location("byul_customer_render", RENDERER)
 customer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(customer)
-IMAGE = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}\Z")
 PATHS = (
     "engine_code", "engine_management", "engine_gpu", "engine_audit", "engine_model",
     "control_management", "control_asset_report", "control_audit", "control_gpu",
@@ -29,13 +28,13 @@ def resource(kind, api, name, namespace, **extra):
             "metadata": {"name": name, "namespace": namespace}, **extra}
 
 
-def render(base: dict, split: dict) -> list[dict]:
+def render(base: dict, split: dict, *, stable_agent: bool = False) -> list[dict]:
     customer._validate(base)
     required = set(PATHS) | {"agent_image", "engine_node_selector", "engine_node_name"}
     if set(split) != required:
         raise ValueError(f"split keys differ: missing={sorted(required-set(split))}, extra={sorted(set(split)-required)}")
-    if not IMAGE.fullmatch(split["agent_image"]):
-        raise ValueError("agent_image must be pinned to a SHA-256 digest")
+    if not customer.pinned_image(split["agent_image"]):
+        raise ValueError("agent_image must be pinned to a nonzero SHA-256 digest")
     if not customer._selector(split["engine_node_selector"]):
         raise ValueError("engine_node_selector must be explicit")
     if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", split["engine_node_name"]):
@@ -90,6 +89,7 @@ def render(base: dict, split: dict) -> list[dict]:
                     ("gpu", "engine_gpu", "/srv/serving/observation/gpu-status"),
                     ("audit", "engine_audit", "/srv/serving/observation/engine-audit"),
                     ("model", "engine_model", "/models")]
+    agent_uid = base.get("agent_uid", 10005)
     agent_spec = {
         "serviceAccountName": "byul-node-agent", "automountServiceAccountToken": False,
         "enableServiceLinks": False, "nodeSelector": split["engine_node_selector"],
@@ -99,8 +99,8 @@ def render(base: dict, split: dict) -> list[dict]:
                  "values": [gateway_node]}
             ]}]}}},
         "tolerations": [{"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}],
-        "securityContext": {"runAsNonRoot": True, "runAsUser": 10005, "runAsGroup": 10005,
-                            "supplementalGroups": [10010],
+        "securityContext": {"runAsNonRoot": True, "runAsUser": agent_uid, "runAsGroup": agent_uid,
+                            "supplementalGroups": [base.get("reader_gid", 10010)],
                             "seccompProfile": {"type": "RuntimeDefault"}},
         "containers": [{"name": "agent", "image": split["agent_image"],
                         "imagePullPolicy": "IfNotPresent",
@@ -118,13 +118,25 @@ def render(base: dict, split: dict) -> list[dict]:
         "volumes": [{"name": name, "hostPath": {"path": split[key], "type": "Directory"}}
                     for name, key, _ in agent_mounts],
     }
+    agent_template = {"metadata": {"labels": labels}, "spec": agent_spec}
+    if stable_agent:
+        # Only the stable agent participates in the governing Service.
+        stable_labels = {**labels, "byul.io/agent-controller": "statefulset"}
+        agent_template["metadata"] = {"labels": stable_labels}
+        resources.append(resource("Service", "v1", "byul-node-agent", ns,
+                                  spec={"clusterIP": "None", "selector": stable_labels,
+                                        "ports": [{"name": "identity", "port": 80}]}))
+        agent = resource("StatefulSet", "apps/v1", "byul-node-agent", ns,
+                         spec={"serviceName": "byul-node-agent", "replicas": 1,
+                               "selector": {"matchLabels": stable_labels}, "template": agent_template})
+    else:
+        agent = resource("DaemonSet", "apps/v1", "byul-node-agent", ns,
+                         spec={"selector": {"matchLabels": labels}, "template": agent_template,
+                               "updateStrategy": {"type": "RollingUpdate"}})
     resources.extend([
         resource("ServiceAccount", "v1", "byul-node-agent", ns,
                  automountServiceAccountToken=False),
-        resource("DaemonSet", "apps/v1", "byul-node-agent", ns,
-                 spec={"selector": {"matchLabels": labels},
-                       "updateStrategy": {"type": "RollingUpdate"},
-                       "template": {"metadata": {"labels": labels}, "spec": agent_spec}}),
+        agent,
         resource("NetworkPolicy", "networking.k8s.io/v1", "byul-node-agent-deny-all", ns,
                  spec={"podSelector": {"matchLabels": labels},
                        "policyTypes": ["Ingress", "Egress"]}),
@@ -140,9 +152,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("customer_values", type=Path)
     parser.add_argument("split_values", type=Path)
+    parser.add_argument("--stable-agent", action="store_true",
+                        help="render one named StatefulSet agent for existing single-Pod authorization")
     args = parser.parse_args()
     for item in render(json.loads(args.customer_values.read_text()),
-                       json.loads(args.split_values.read_text())):
+                       json.loads(args.split_values.read_text()), stable_agent=args.stable_agent):
         print("---")
         print(json.dumps(item, indent=2, ensure_ascii=False))
 

@@ -42,12 +42,71 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.config = self.root / "install.env"
         self.text = (
             "CONTEXT=cluster.test\nNAMESPACE=serving-test\nSERVER_ID=node-test\n"
+            "OBSERVATION_USER=node-observer\n"
             "PLATFORM_URL=https://private-platform.invalid\n"
             f"AGENT_TOKEN_FILE={self.inputs['token']}\n"
             f"VIEWER_ENV_FILE={self.inputs['viewer']}\n"
             f"KUBECONFIG_FILE={self.inputs['kubeconfig']}\n"
         )
         self.write_config(self.text)
+
+    def test_token_input_agrees_with_platform_client_before_install(self):
+        from serving_runtime.common.platform_client import PlatformClient
+
+        path = self.inputs["token"]
+        for raw in (b"key", b"key\n", b"key\r\n"):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                installer.load_config(self.config)
+                PlatformClient("https://platform.invalid", path)
+        for raw in (b"space key", b"key\n\n", b"\x00key", b"key\xff", b"\n"):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaises(installer.InstallError):
+                    installer.load_config(self.config)
+                with self.assertRaises(ValueError):
+                    PlatformClient("https://platform.invalid", path)
+
+    def test_sensor_settings_reach_status_and_agent(self):
+        settings = {"TETRAGON_CONTAINER": "custom-agent", "TETRAGON_DAEMONSET": "custom.ds",
+                    "TETRAGON_SELECTOR": "role=agent,tenant=blue"}
+        self.write_config(self.text + "".join(f"{key}={value}\n" for key, value in settings.items()))
+        units = installer.render(installer.load_config(self.config))
+        for name in ("serving-runtime-tetragon-status.service", "serving-runtime-agent.service"):
+            for key, value in settings.items():
+                self.assertIn(f"Environment=BYUL_{key}={value}\n", units[name].decode())
+        for key in settings:
+            self.write_config(self.text + f"{key}=bad argument\n")
+            with self.assertRaises(installer.InstallError):
+                installer.load_config(self.config)
+
+    def test_monitor_scope_reaches_baseline_and_both_services(self):
+        self.write_config(self.text + "ENGINE_SELECTOR=app=other,tier=blue\nMONITOR_POLICIES=auth.read,exec-safe\n")
+        cfg = installer.load_config(self.config)
+        units = installer.render(cfg)
+        status = units["serving-runtime-tetragon-status.service"].decode()
+        monitor = units["serving-runtime-monitor-window.service"].decode()
+        self.assertIn("--engine-selector app=other,tier=blue --require-policy auth.read --require-policy exec-safe", status)
+        self.assertIn("--policy auth.read --policy exec-safe", monitor)
+        self.assertNotIn("runtime-tg-secret-01", monitor)
+        with patch.object(installer.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=os.getuid())):
+            with self.assertRaises(installer.InstallError):
+                installer.validate_baseline(self.baseline(), cfg)
+        for value in ("MONITOR_POLICIES=x,x", "MONITOR_POLICIES=*",
+                      "MONITOR_POLICIES=a --watch", "ENGINE_SELECTOR=--watch", "ENGINE_SELECTOR=app=a,"):
+            self.write_config(self.text + value + "\n")
+            with self.assertRaises(installer.InstallError):
+                installer.load_config(self.config)
+
+    def test_installer_separates_engine_and_sensor_namespace(self):
+        self.write_config(self.text + "SENSOR_NAMESPACE=custom-sensors\n")
+        cfg = installer.load_config(self.config)
+        units = installer.render(cfg)
+        status = units["serving-runtime-tetragon-status.service"].decode()
+        self.assertIn("Environment=BYUL_ENGINE_NAMESPACE=serving-test", status)
+        self.assertIn("Environment=BYUL_SENSOR_NAMESPACE=custom-sensors", status)
+        self.assertIn("--sensor-namespace custom-sensors", units["serving-runtime-agent.service"].decode())
+        self.assertNotIn("serving-lab", status)
 
     def test_cache_observer_is_opt_in_and_uses_installed_root_paths(self):
         config = installer.load_config(self.config)
@@ -100,21 +159,37 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         with patch.object(installer, "DEST", destination):
             installer.install_code()
         python = destination / ".venv/bin/python"
+        self.assertFalse((destination / "labtools").exists())
+        self.assertFalse((destination / "src/serving_runtime/operations/lab_profile.py").exists())
+        for rel in ("src/serving_runtime/devtools", "src/serving_runtime/cli/demo.py",
+                    "src/serving_runtime/gateway/development.py", "src/serving_runtime/audit_plugin/lab_adapter.py",
+                    "tools/tetragon_trial.py", "tools/tetragon_exec_demo.py", "deploy/gateway/customer/reproduction"):
+            self.assertFalse((destination / rel).exists(), rel)
+        self.assertNotIn("lab_adapter", (destination / "src/serving_runtime/audit_plugin/plugin.py").read_text())
         command = [str(python), "-I", "-B", "-m", "serving_runtime", "agent", "--help"]
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=30, env={"PATH": installer.PATH, "LANG": "C.UTF-8"}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--platform-url", result.stdout)
+        self.assertNotIn("--lab-self-approval", result.stdout)
         metadata = list(destination.glob(".venv/lib/python*/site-packages/serving_runtime-*.dist-info/METADATA"))
         self.assertEqual(len(metadata), 1)
         self.assertIn("Name: serving-runtime\n", metadata[0].read_text())
         for path in (metadata[0].parent, metadata[0], metadata[0].parent.parent / "byul-runtime.pth"):
             self.assertEqual(path.stat().st_uid, 0)
             self.assertEqual(path.stat().st_mode & 0o022, 0)
-        # Reinstall stays idempotent and still never starts a service.
+        # A previous installation copied development modules. Preserve them off the import path.
+        legacy = destination / "src/serving_runtime/devtools"
+        legacy.mkdir()
+        (legacy / "demo.py").write_text("old-version")
         with patch.object(installer, "DEST", destination):
             installer.install_code()
+            installer.install_code()
+        self.assertFalse(legacy.exists())
+        backup, = destination.parent.glob("byul-development-*")
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup / legacy.relative_to(destination) / "demo.py").read_text(), "old-version")
 
     def test_wrapper_dry_run_rejects_shell_config_without_executing_it(self):
         marker = self.root / "executed"
@@ -161,6 +236,68 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     with self.assertRaises(installer.InstallError):
                         installer.load_config(self.config)
 
+    def test_host_installer_keeps_acceptance_tools_out_of_the_product(self):
+        self.assertNotIn("labtools", installer.COPY)
+        self.assertFalse(installer.installable_source(ROOT / "src/serving_runtime/operations/lab_profile.py"))
+        self.assertTrue(installer.installable_source(ROOT / "src/serving_runtime/operations/agent.py"))
+
+    def test_node_install_excludes_development_material(self):
+        for rel in ("tools/tetragon_exec_trial.py", "tools/trial_cli.py", "tools/tetragon_exec_demo.py",
+                    "tools/prepare_tetragon_deployment.py", "tools/tetragon_exec_probe.py",
+                    "deploy/gateway/customer/reproduction/0fc1ae73/assemble_customer.py"):
+            with self.subTest(path=rel):
+                self.assertFalse(installer.installable_source(ROOT / rel))
+        self.assertTrue(installer.installable_source(ROOT / "tools/tetragon_status.py"))
+
+    def test_gateway_uid_controls_monitor_and_owned_paths_independently_of_group(self):
+        self.write_config(self.text + "GATEWAY_UID=24000\nGATEWAY_DATA_GID=24001\n")
+        cfg = installer.load_config(self.config)
+        monitor = installer.render(cfg)["serving-runtime-monitor-window.service"].decode()
+        self.assertIn("--trusted-owner-uid 24000", monitor)
+        with (patch.object(installer, "directory") as directory,
+              patch.object(installer, "run"),
+              patch.object(installer.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=1234))):
+            account = SimpleNamespace(pw_uid=999, pw_gid=999)
+            installer.prepare_engine_folders(cfg, account)
+            installer.prepare_shared_folders(cfg, account)
+        directory.assert_any_call(installer.DATA, 24000, 24001, 0o750)
+        directory.assert_any_call(installer.OBSERVATION / "engine-audit", 24000, 10010, 0o2750)
+        self.write_config(self.text + "GATEWAY_UID=0\n")
+        with self.assertRaises(installer.InstallError):
+            installer.load_config(self.config)
+
+    def test_gateway_target_is_bound_to_sudo_and_agent(self):
+        self.write_config(self.text + "GATEWAY_DEPLOYMENT=edge.one\nGATEWAY_PORT=9001\n")
+        files = installer.render(installer.load_config(self.config))
+        self.assertIn(b"BYUL_GATEWAY_DEPLOYMENT=edge.one\n", files["agent.env"])
+        self.assertIn(b"BYUL_GATEWAY_PORT=9001\n", files["agent.env"])
+        self.assertIn(rb"\:9001 --gateway-deployment edge\.one (", files["sudoers"])
+        self.assertNotIn(b"8080", files["sudoers"])
+
+    def test_render_rejects_missing_or_ambiguous_unit_arguments(self):
+        config = installer.load_config(self.config)
+        source = self.root / "source"
+        shutil.copytree(ROOT / "deploy/agent", source / "deploy/agent")
+        with patch.object(installer, "SOURCE", source):
+            for name, previous, changed in [
+                (installer.AGENT_UNIT, "--dry-run", "--execute"),
+                (installer.AGENT_UNIT, "--context lab-context", "--context lab-context --context other"),
+                (installer.AGENT_UNIT, "--server server-01", ""),
+                (installer.AGENT_UNIT, "SupplementaryGroups=", "#SupplementaryGroups="),
+                ("serving-runtime-monitor-window.service", "--trusted-owner-uid 10000", ""),
+                ("sudoers.example", "--namespace serving ", "--namespace serving-other "),
+            ]:
+                path = source / "deploy/agent" / name
+                original = path.read_text()
+                with self.subTest(name=name, marker=previous):
+                    self.assertIn(previous, original)
+                    path.write_text(original.replace(previous, changed))
+                    try:
+                        with self.assertRaises(installer.InstallError):
+                            installer.render(config)
+                    finally:
+                        path.write_text(original)
+
     def test_render_preserves_sudo_scope_and_safe_agent_defaults(self):
         config = installer.load_config(self.config)
         config.update(GATEWAY_DATA_GID="12000", OBSERVE_GID="12010")
@@ -204,7 +341,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     rendered,
                     template.replace("--context lab-context", "--context " + context.replace(".", r"\.")).replace(
                         "--namespace serving", "--namespace serving-test"
-                    ),
+                    ).replace("8080 ", "8080 --gateway-deployment serving-gateway "),
                 )
                 line = next(line for line in rendered.splitlines() if line.startswith("Cmnd_Alias"))
                 # This template uses the common Python re / POSIX ERE subset.
@@ -213,7 +350,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     command = (
                         "-B -m serving_runtime bundle deploy --bundle-root /srv/serving/bundles "
                         f"--context {context} --namespace serving-test "
-                        "--status-url http://127.0.0.1:8080 "
+                        "--status-url http://127.0.0.1:8080 --gateway-deployment serving-gateway "
                         + bundle
                         + " --kubeconfig /etc/serving-runtime/kubeconfig "
                         "--token-env-file /etc/serving-runtime/deployment-tokens.env "
@@ -223,6 +360,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                     self.assertIsNotNone(re.fullmatch(regex, command))
                     self.assertIsNotNone(re.fullmatch(regex, command + " --dry-run"))
                     for wrong in (
+                        command.replace("serving-gateway", "another-gateway"),
+                        command.replace(":8080", ":9090"),
                         command.replace("bundle deploy", "bundle apply"),
                         command.replace("deployment-guard.json", "other-guard.json"),
                         command.replace("--expected-current current-bundle ", ""),
@@ -349,6 +488,12 @@ class InstallRuntimeNodeTests(unittest.TestCase):
         self.assertIn("수동 설치", output)
         install.assert_not_called()
 
+    def test_preflight_rejects_symlink_parent_of_state(self):
+        alias = self.root / "state-parent"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(installer.InstallError, "심볼릭 링크"):
+            installer.plain_path(alias / "serving-runtime")
+
     def test_complete_dry_run_preflight_has_no_commands_or_writes(self):
         # Exercise the real preflight while supplying a hypothetical prepared host.
         account = SimpleNamespace(pw_uid=999, pw_gid=999)
@@ -358,6 +503,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             patch.object(installer.pwd, "getpwnam", return_value=account),
             patch.object(installer.grp, "getgrgid", return_value=SimpleNamespace(gr_name="runtime-agent")),
             patch.object(installer, "secure_target"),
+            # Use a real directory on the prepared test host. macOS /var is a symlink.
+            patch.object(installer, "STATE", self.root / "state"),
             patch.object(installer, "BASELINE", self.root / "missing-baseline"),
             patch.object(installer, "bpf_plan", return_value=None),
             patch.object(installer.subprocess, "run") as external,
@@ -382,6 +529,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             patch.object(installer.pwd, "getpwnam", return_value=account),
             patch.object(installer.grp, "getgrgid", return_value=SimpleNamespace(gr_name="runtime-agent")),
             patch.object(installer, "secure_target"),
+            # Use a real directory on the prepared test host. macOS /var is a symlink.
+            patch.object(installer, "STATE", self.root / "state"),
             patch.object(installer, "bpf_plan", return_value=None),
             patch.object(Path, "exists", new=denied_baseline),
             patch.object(installer, "install") as install,
@@ -473,6 +622,7 @@ class InstallRuntimeNodeTests(unittest.TestCase):
                 installer.capture_baseline(config, True)
 
     def test_capture_uses_agent_umask_and_accepts_only_verified_candidate(self):
+        self.write_config(self.text + "ENGINE_SELECTOR=app=custom\nMONITOR_POLICIES=test-policy\n")
         config = installer.load_config(self.config)
         baseline = self.root / "new-baseline.json"
         calls = []
@@ -493,6 +643,8 @@ class InstallRuntimeNodeTests(unittest.TestCase):
             installer.capture_baseline(config, True)
         self.assertTrue(baseline.exists())
         self.assertIn("runtime-agent", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--engine-selector") + 1], "app=custom")
+        self.assertEqual(calls[0][calls[0].index("--require-policy") + 1], "test-policy")
         self.assertTrue(any("umask 022" in str(v) for v in calls[0]))
         self.assertEqual(
             calls[0][calls[0].index("--public-output") + 1],

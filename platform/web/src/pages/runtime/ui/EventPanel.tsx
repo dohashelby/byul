@@ -80,7 +80,9 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
                 ["단계", e.phase && (PHASE[e.phase] ?? "확인 안 됨")],
                 ["환경", e.scope.environment && <span data-identifier>{e.scope.environment}</span>],
                 ["정책 버전", e.policy_ref?.policy_version],
-                ["관련 점검", e.related_checks?.join(", ")],
+                ["관련 점검", e.related_checks?.length ? e.related_checks.map((id, i) => (
+                  <Link key={id} to={`/runtime/observe/checks?check=${encodeURIComponent(id)}`}>{i > 0 && " "}{id}</Link>
+                )) : null],
               ] satisfies [string, ReactNode][]).filter(([, value]) => Boolean(value))} />
               <details className={s.technical} data-technical>
                 <summary>기술 정보</summary>
@@ -135,7 +137,6 @@ export function EventPanel({ event: e, all, params, onClose }: { event: RuntimeE
                   ...policyResults.map((r) => ({ to: link("/update/results", { report: r.report_ref.id }), text: `검증 결과 ${r.report_ref.id} (정책 ID·버전 일치)` })),
                 ]}
               />
-              <LinkGroup title="관련 점검" items={(e.related_checks ?? []).map((id) => ({ to: `/runtime/observe/checks?check=${encodeURIComponent(id)}`, text: id }))} />
               <LinkGroup title="원증거" items={e.evidence_refs.map((ref) => ({ to: `/evidence?evidence_id=${encodeURIComponent(ref.evidence_id)}${ref.sha256 ? `&sha256=${encodeURIComponent(ref.sha256)}` : ""}`, text: `${ref.evidence_id}${ref.sha256 ? ` · ${ref.sha256}` : ""}` }))} />
             </div>
           ),

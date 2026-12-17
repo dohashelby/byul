@@ -60,7 +60,7 @@ class TargetPolicySelectionTest(unittest.TestCase):
                                  engine_container=target["kubernetes"]["container"],
                                  gateway_schema_version=server["gateway_schema_version"])
         variant = "gpu-lab" if engine == "vllm" else "gpu-lab-sglang"
-        intent_doc = json.loads((RUNTIME / f"deploy/{variant}/intent.aws-lab.json").read_text()
+        intent_doc = json.loads((RUNTIME / f"lab/{variant}/intent.aws-lab.json").read_text()
                                 .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64).replace("REPLACE_PROFILE", "test"))
         intent_doc["namespace"] = target["kubernetes"]["namespace"]
         self.write(f"{engine}-intent.json", intent_doc)
@@ -136,6 +136,102 @@ class TargetPolicySelectionTest(unittest.TestCase):
                     other = "sglang" if engine == "vllm" else "vllm"
                     with self.assertRaisesRegex(ValueError, "target_id"):
                         self.build(policy_path, policy, other, f"{engine}-{override}-wrong", confirmed=True)
+
+    def test_inherit_limits_from_common_and_source_through_cli(self):
+        self.selection["profiles"]["normal"] = {**GATEWAY_RULES, "allowed_models": ["test-model", "other"],
+                                                "output_max_tokens": 128}
+        self.selection["targets"][0]["limits"] = {}
+        self.selection["targets"][1]["limits"] = {"output_max_tokens": 16, "max_body_bytes": 8192}
+        out = self.root / "inherited"
+        index = self.select(out, False)
+        for i, item in enumerate(index["targets"]):
+            path = out / item["draft_path"]
+            policy = json.loads(path.read_text())
+            rules = policy["runtime"]["gateway"]
+            self.assertEqual(rules["output_max_tokens"], [64, 16][i])
+            self.assertEqual(rules["max_body_bytes"], [32768, 8192][i])
+            self.assertEqual(rules["allowed_models"], ["test-model"])
+            self.assertEqual(item["profile_sha256"], _sha(_canonical(rules)))
+            self.assertIsNone(policy["approval"])
+            bundle = self.build(path, policy, item["engine"], "inherited-" + str(i), True)
+            self.assertEqual(load_gateway(bundle)["output_max_tokens"], [64, 16][i])
+
+    def configure_13(self, fields):
+        self.selection["profiles"]["normal"] = {**GATEWAY_RULES, **fields}
+        for i, target in enumerate(self.selection["targets"]):
+            engine = target["target_ref"].split("-")[0]
+            server_path = self.root / f"{engine}-server.json"
+            server = json.loads(server_path.read_text())
+            self.write(server_path.name, {**server, "gateway_schema_version": "runtime-mvp/1.3"})
+            env_path = self.root / target["environment"]["path"]
+            env = json.loads(env_path.read_text())
+            env["deployment"]["gateway_schema_version"] = "runtime-mvp/1.3"
+            self.write(env_path.name, env)
+            target["environment"]["sha256"] = _sha(_canonical(env))
+            draft_path = self.root / target["draft"]["path"]
+            draft = json.loads(draft_path.read_text())
+            draft["environment_ref"]["sha256"] = target["environment"]["sha256"]
+            draft["runtime"]["gateway"] = {**GATEWAY_RULES, **fields}
+            self.write(draft_path.name, draft)
+            target["draft"]["sha256"] = _sha(_canonical(draft))
+            target["limits"] = {"output_max_tokens": 16} if i else {}
+
+    def test_13_cli_preserves_fields_on_both_engines(self):
+        sample = json.loads((RUNTIME / "examples/demo-20261129/policy.agent.json").read_text())
+        for i, fields in enumerate((
+            {"profile": "agent", "field_opening": sample["field_opening"]},
+            {"field_opening": {"multimodal": {"enabled": True, "max_images": 2}}},
+        )):
+            self.configure_13(fields)
+            out = self.root / f"inherit13-{i}"
+            for j, item in enumerate(self.select(out, False)["targets"]):
+                path = out / item["draft_path"]
+                policy = json.loads(path.read_text())
+                bundle = self.build(path, policy, item["engine"], f"bundle13-{i}-{j}", True)
+                bundle.require_product_gateway_profile()
+                gateway = load_gateway(bundle)
+                self.assertEqual(gateway["schema_version"], "runtime-mvp/1.3")
+                self.assertEqual(gateway["field_opening"], fields["field_opening"])
+                self.assertEqual(gateway["output_max_tokens"], (64, 16)[j])
+
+    def test_13_rejects_relaxed_limits_and_nested_switches(self):
+        self.configure_13({"field_opening": {"multimodal": {"enabled": True, "max_images": 2}}})
+        for key, value in (("output_max_tokens", 128),
+                           ("field_opening", {"multimodal": {"enabled": True, "max_images": 3}})):
+            selection = deepcopy(self.selection)
+            selection["profiles"]["normal"][key] = value
+            for target in selection["targets"]:
+                target.pop("limits")
+            with self.assertRaises(ValueError):
+                prepare_target_policies(self.write("expanded.json", selection), self.root / "expanded")
+            self.assertFalse((self.root / "expanded").exists())
+
+    def test_13_does_not_drop_or_expand_openings(self):
+        for profile in ({"profile": "zeroday-lab"}, {"field_opening": {"multimodal": {"enabled": "yes"}}},
+                        {"field_opening": {"multimodal": {"enabled": True, "max_images": 2}}}):
+            self.configure_13(profile)
+            for inherited in (True, False):
+                selection = deepcopy(self.selection)
+                if not inherited:
+                    for target in selection["targets"]:
+                        target.pop("limits")
+                if profile.get("field_opening", {}).get("multimodal", {}).get("enabled") is True:
+                    selection["profiles"]["normal"].pop("field_opening")
+                with self.assertRaises(ValueError):
+                    prepare_target_policies(self.write("invalid.json", selection), self.root / "bad13")
+                self.assertFalse((self.root / "bad13").exists())
+
+    def test_invalid_second_target_leaves_no_partial_selection(self):
+        for limits in ({"output_max_tokens": 65}, {"max_body_bytes": 32769}, {"max_context_tokens": None},
+                       {"allowed_models": ["other"]}, {"max_n": 2}, {"output_max_tokens": True},
+                       {"output_max_tokens": 4}, {"profile": "agent"}):
+            with self.subTest(limits=limits):
+                self.selection["targets"][1]["limits"] = limits
+                source = self.write("selection-source.json", self.selection)
+                out = self.root / "refused"
+                with self.assertRaises(ValueError):
+                    prepare_target_policies(source, out)
+                self.assertFalse(out.exists())
 
     def test_refuses_swapped_target_or_approval_or_expanded_model_list_without_output(self):
         for issue in ("target", "approval", "intent-scope", "profile", "model", "invalid-rule"):

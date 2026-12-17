@@ -70,7 +70,7 @@ export const AREAS: Area[] = [
           { path: "/runtime/enforce/lab", badge: "lab", label: "검증 시험 (Lab)", requiresLab: true, description: "실제 차단·허용 결과 확인" },
         ],
       },
-      { title: "설정", items: [{ path: "/runtime/settings", label: "설정·인증" }] },
+      { title: "설정", items: [{ path: "/runtime/access", label: "사용자·그룹" }, { path: "/runtime/settings", label: "설정·인증" }] },
       EVIDENCE,
     ],
   },

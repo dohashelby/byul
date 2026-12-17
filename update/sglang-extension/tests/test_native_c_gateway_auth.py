@@ -23,7 +23,11 @@ def fixture(tmp_path,version):
     assets,prepared=prepare_gateway_auth(env=env,policy=pol,session=uuid.uuid4().hex,
         plan_sha256='e'*64,target_sha256='f'*64,attempt_sha256='1'*64,context=context,
         approved_auth_config_sha256=state.sha256,subjects=scope['subjects'],window_ns=scope['window_ns'])
-    directory=Path(prepared['data_directory']);directory.mkdir(parents=True,mode=0o700)
+    directory = Path(prepared['data_directory'])
+    # mkdir(parents=True) uses the process umask for intermediate directories.
+    directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    assert not directory.parent.is_symlink() and directory.parent.stat().st_mode & 0o777 == 0o700
+    directory.mkdir(mode=0o700)
     for name,body in assets.items():(Path('/guard-lifecycle')/name).write_bytes(body)
     return state,base,env,pol,prepared
 

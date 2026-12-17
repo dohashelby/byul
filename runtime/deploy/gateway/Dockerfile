@@ -1,4 +1,4 @@
-# serving-runtime Gateway image for the formal GPU lab (deploy/gpu-lab).
+# serving-runtime Gateway image for the formal GPU lab (lab/gpu-lab).
 #
 # The runtime uses the Python standard library only. Its wheel is built
 # offline. The image build needs the Debian repositories for security updates.
@@ -9,7 +9,7 @@
 #     -t serving-gateway:<version> .
 #
 # Run from runtime/ (the build context is the runtime project root).
-# Unlike deploy/lab/Dockerfile this image carries no test assets or probe files.
+# Unlike lab/kind/Dockerfile this image carries no test assets or probe files.
 ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 FROM ${PYTHON_IMAGE} AS product-source
 COPY src/serving_runtime /shared/serving_runtime

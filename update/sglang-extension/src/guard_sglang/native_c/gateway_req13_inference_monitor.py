@@ -6,7 +6,7 @@ REQ03 scope is synthesized. All Runtime functions remain the originals.
 import hashlib,json,os,re,stat,threading,time,types
 from pathlib import Path
 
-PARENT_SHA256='8ff5459b1b72564a79764f0fbfacfc1101a8fb0b82bfcf4e3e2310b47ed94b9d'
+PARENT_SHA256='93caea75a7ba62f5b81c155bfd347613497afc45fa7b357ba24b39c70043eb5b'
 BASE_SHA256='e537d1d1b19813f171aa30b9344c1dbb49139eed3dea60bfa6dc71744d0d4f39'
 PROFILE='sglang-req13-single-inference/1'
 SCHEMA='guard-sglang-req13-inference-scope/1'

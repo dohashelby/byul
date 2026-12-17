@@ -123,3 +123,15 @@ def test_unrelated_direct_function_calls_or_unidentified_reads_are_not_bound_HTT
     finally:summary=monitor.stop()
     assert summary['calls']==0 and summary['unbound_calls']==2
     assert not any(e=='GATEWAY_AUTH_DECISION' for e,_ in events)
+
+
+@pytest.mark.parametrize("gate", ["_auth_rejection", "_authenticate_request"])
+def test_inherited_gate_override_invalidates_observation(tmp_path, monkeypatch, gate):
+    _, monitor, _, _ = setup(tmp_path)
+    monitor._sources()
+    assert monitor._unchanged()
+    monkeypatch.setattr(RequestFlow, gate, staticmethod(lambda *args: None))
+    assert not monitor._unchanged()
+    _, replaced, _, _ = setup(tmp_path)
+    with pytest.raises(ValueError, match="C_GATEWAY_AUTH_RUNTIME_CODE_CHANGED"):
+        replaced._sources()

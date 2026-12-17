@@ -24,10 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPRECATED_DOCKERFILE = ROOT / "deploy/engine-audit/Dockerfile"
 GATEWAY_DOCKERFILE = ROOT / "deploy/gateway/Dockerfile"
 WHEEL_BUILDER = ROOT / "deploy/gateway/build_wheel.py"
-LAB_INJECT_PATCH = ROOT / "deploy/engine-audit/lab-inject.patch.yaml"
+LAB_INJECT_PATCH = ROOT / "lab/engine-audit/lab-inject.patch.yaml"
 AUDIT_PATCHES = (
-    ROOT / "deploy/gpu-lab/engine-audit.patch.yaml",
-    ROOT / "deploy/gpu-lab-split/engine-audit.patch.yaml",
+    ROOT / "lab/gpu-lab/engine-audit.patch.yaml",
+    ROOT / "lab/gpu-lab-split/engine-audit.patch.yaml",
 )
 
 
@@ -467,9 +467,9 @@ def test_lab_inject_patch_works_with_initcontainer_patch_and_triggers_and_clears
 
 def test_default_kustomizations_never_include_lab_inject_patch() -> None:
     for rel in (
-        "deploy/gpu-lab",
-        "deploy/gpu-lab-split",
-        "deploy/gpu-lab-split-full",
+        "lab/gpu-lab",
+        "lab/gpu-lab-split",
+        "lab/gpu-lab-split-full",
     ):
         kdir = ROOT / rel
         ktext = (kdir / "kustomization.yaml").read_text(encoding="utf-8")

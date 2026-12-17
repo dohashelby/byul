@@ -1,3 +1,4 @@
+import charts from "./charts.module.css";
 import { Search } from "lucide-react";
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -147,14 +148,17 @@ export function Query<T>({ q, children }: { q: UseQueryResult<T>; children: (dat
   return <>{children(q.data as T)}</>;
 }
 
-/** 계약 검증에 실패한 항목. 버리지 않고 따로 보여준다. */
-export function InvalidRows({ items, what }: { items: InvalidItem[] | null | undefined; what: string }) {
+export function InvalidRows({ items, what, fileError = false }: {
+  items: InvalidItem[] | null | undefined;
+  what: string;
+  fileError?: boolean;
+}) {
   if (!items || items.length === 0) return null;
   return (
     <details className="card card-pad">
       <summary>
-        <strong style={{ color: "var(--error)" }}>형식 오류 {items.length}건</strong>
-        <span className="muted"> · 계약 스키마 검증에 실패한 {what}입니다. 원본은 그대로 보존합니다.</span>
+        <strong style={{ color: "var(--error)" }}>{fileError ? "파일 확인 실패" : "형식 오류"} {items.length}건</strong>
+        <span className="muted"> · {fileError ? "파일 위치와 읽기 권한, 링크 여부를 확인하세요." : `계약 스키마 검증에 실패한 ${what}입니다. 원본은 그대로 보존합니다.`}</span>
       </summary>
       <div className="stack" style={{ marginTop: 12 }}>
         {items.map((it) => (
@@ -216,11 +220,11 @@ export function FilterBar({ children }: { children: ReactNode }) {
 
 export function Legend({ items }: { items: { key: string; label: string; color: string; pattern?: boolean }[] }) {
   return (
-    <div className={s.legend}>
+    <div className={charts.legend}>
       {items.map((i) => (
         <span key={i.key}>
           <span
-            className={s.legendSwatch}
+            className={charts.legendSwatch}
             style={{
               background: i.pattern
                 ? `repeating-linear-gradient(45deg, ${i.color} 0 2px, transparent 2px 4px)`

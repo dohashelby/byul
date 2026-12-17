@@ -8,7 +8,7 @@ export const PAGE_SIZE = 25;
 export function usePagination(total: number, param = "page", pageSize = PAGE_SIZE) {
   const [params, setParams] = useSearchParams();
   const filterKey = [...params.entries()]
-    .filter(([key]) => !/^page(?:_|$)/.test(key) && key !== "sel")
+    .filter(([key]) => key !== param && !/^page(?:_|$)/.test(key) && key !== "sel")
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${value}`)
     .join("&");
@@ -29,9 +29,9 @@ export function usePagination(total: number, param = "page", pageSize = PAGE_SIZ
   useEffect(() => {
     if (previousFilter.current !== filterKey) {
       previousFilter.current = filterKey;
-      setPage(1);
+      if (raw !== null) setPage(1);
     }
-  }, [filterKey]);
+  }, [filterKey, raw]);
 
   return { page, pages, from, to, start: from ? from - 1 : 0, end: to, total, setPage };
 }

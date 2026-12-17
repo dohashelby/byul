@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -90,7 +91,29 @@ def _split(resource: str) -> tuple[str, str | None]:
     return base, sub or None
 
 
-def _rules(entries) -> list[dict[str, Any]]:
+def _daemonset(name: str | None) -> str:
+    if name is None:
+        name = os.environ.get("BYUL_TETRAGON_DAEMONSET", "tetragon")
+    return _workload(name)
+
+
+def _workload(name: str) -> str:
+    if len(name) > 253 or not all(
+        re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", part) for part in name.split(".")
+    ):
+        raise ValueError("invalid workload name")
+    return name
+
+
+def _names(resource: str, daemonset: str) -> list[str]:
+    if resource == "daemonsets":
+        return [daemonset]
+    if resource == "deployments":
+        return [_workload(os.environ.get("BYUL_GATEWAY_DEPLOYMENT", RESOURCE_NAMES[resource][0]))]
+    return RESOURCE_NAMES[resource]
+
+
+def _rules(entries, daemonset) -> list[dict[str, Any]]:
     grouped: dict[tuple[str, str], set[str]] = {}
     for verb, resource, group in entries:
         grouped.setdefault((group, resource), set()).add(verb)
@@ -98,13 +121,15 @@ def _rules(entries) -> list[dict[str, Any]]:
     for (group, resource), verbs in sorted(grouped.items()):
         rule = {"apiGroups": [group], "resources": [resource], "verbs": sorted(verbs)}
         if resource in RESOURCE_NAMES:
-            rule["resourceNames"] = RESOURCE_NAMES[resource]
+            rule["resourceNames"] = _names(resource, daemonset)
         rules.append(rule)
     return rules
 
 
-def render(namespace: str, tetragon_namespace: str, account: str = "runtime-agent") -> list[dict[str, Any]]:
+def render(namespace: str, tetragon_namespace: str, account: str = "runtime-agent",
+           *, tetragon_daemonset: str | None = None) -> list[dict[str, Any]]:
     """Return ServiceAccount, Roles, ClusterRole and bindings (kubectl accepts JSON)."""
+    daemonset = _daemonset(tetragon_daemonset)
     for value in (namespace, tetragon_namespace, account):
         if not NAME.fullmatch(value):
             raise ValueError("invalid name")
@@ -135,7 +160,7 @@ def render(namespace: str, tetragon_namespace: str, account: str = "runtime-agen
                 "apiVersion": "rbac.authorization.k8s.io/v1",
                 "kind": "Role",
                 "metadata": meta(ns),
-                "rules": _rules(by_scope[scope]),
+                "rules": _rules(by_scope[scope], daemonset),
             }
         )
         objects.append(
@@ -152,7 +177,7 @@ def render(namespace: str, tetragon_namespace: str, account: str = "runtime-agen
             "apiVersion": "rbac.authorization.k8s.io/v1",
             "kind": "ClusterRole",
             "metadata": meta(),
-            "rules": _rules(by_scope["cluster"]),
+            "rules": _rules(by_scope["cluster"], daemonset),
         }
     )
     objects.append(
@@ -168,12 +193,13 @@ def render(namespace: str, tetragon_namespace: str, account: str = "runtime-agen
 
 
 def _can_i(
-    base: list[str], scope: str, verb: str, resource: str, group: str, namespace: str, tetragon_namespace: str
+    base: list[str], scope: str, verb: str, resource: str, group: str, namespace: str, tetragon_namespace: str,
+    daemonset: str,
 ) -> list[str]:
     base_resource, sub = _split(resource)
     target = f"{base_resource}.{group}" if group else base_resource
     if base_resource in RESOURCE_NAMES and (scope, verb, resource, group) in {r[:4] for r in REQUIRED}:
-        target += "/" + RESOURCE_NAMES[base_resource][0]
+        target += "/" + _names(base_resource, daemonset)[0]
     command = base + ["auth", "can-i", verb, target]
     if sub:  # "pods/log" would mean "the pod named log"; subresources need the flag
         command += ["--subresource", sub]
@@ -191,14 +217,16 @@ def check(
     *,
     kubeconfig: str | None = None,
     as_user: str | None = None,
+    tetragon_daemonset: str | None = None,
     runner: Callable[..., Any] = subprocess.run,
 ) -> dict[str, Any]:
+    daemonset = _daemonset(tetragon_daemonset)
     base = ["kubectl"] + (["--kubeconfig", kubeconfig] if kubeconfig else []) + ["--context", context]
     if as_user:  # an administrator checks the ServiceAccount before handing its kubeconfig to the agent
         base += ["--as", as_user]
 
     def ask(scope, verb, resource, group) -> str:
-        command = _can_i(base, scope, verb, resource, group, namespace, tetragon_namespace)
+        command = _can_i(base, scope, verb, resource, group, namespace, tetragon_namespace, daemonset)
         try:
             result = runner(command, capture_output=True, text=True, timeout=20, check=False)
         except (OSError, subprocess.SubprocessError):
@@ -247,7 +275,9 @@ def main(argv=None) -> int:
     c = commands.add_parser("check", help="kubectl auth can-i로 필요한 권한·과한 권한 점검")
     for p in (r, c):
         p.add_argument("--namespace", required=True)
-        p.add_argument("--tetragon-namespace", default="kube-system")
+        p.add_argument("--tetragon-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
+        p.add_argument("--tetragon-daemonset", type=_daemonset,
+                       default=os.environ.get("BYUL_TETRAGON_DAEMONSET", "tetragon"))
     r.add_argument("--account", default="runtime-agent")
     c.add_argument("--context", required=True)
     c.add_argument("--kubeconfig")
@@ -265,7 +295,8 @@ def main(argv=None) -> int:
                 {
                     "apiVersion": "v1",
                     "kind": "List",
-                    "items": render(args.namespace, args.tetragon_namespace, args.account),
+                    "items": render(args.namespace, args.tetragon_namespace, args.account,
+                                    tetragon_daemonset=args.tetragon_daemonset),
                 },
                 ensure_ascii=False,
                 indent=1,
@@ -273,7 +304,8 @@ def main(argv=None) -> int:
         )
         return 0
     result = check(
-        args.context, args.namespace, args.tetragon_namespace, kubeconfig=args.kubeconfig, as_user=args.as_user
+        args.context, args.namespace, args.tetragon_namespace, kubeconfig=args.kubeconfig, as_user=args.as_user,
+        tetragon_daemonset=args.tetragon_daemonset,
     )
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return EXIT[result["state"]]

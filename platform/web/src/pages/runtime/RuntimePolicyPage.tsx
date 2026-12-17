@@ -1,3 +1,4 @@
+import { KeyValue } from "../../components/DetailPanel";
 import { CopyId, EvidenceBadge } from "./ui/Panels";
 import runtimeUi from "./ui/runtime-ui.module.css";
 import { RuntimeQuery as Query, RuntimeStateView as StateView } from "./ui/RuntimeChrome";
@@ -25,7 +26,7 @@ export function RuntimePolicyPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="적용 정책" />
-      <p className={rt.context}>Gateway의 추론 요청 허용·거부 규칙입니다. Cilium·Tetragon 정책은 통제 적용에서 확인합니다.</p>
+      <p className={rt.context}>추론 요청은 Gateway가 통제합니다. Cilium·Tetragon 정책은 ‘통제 적용’에서 확인하세요.</p>
       <Query q={q}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;
@@ -37,6 +38,8 @@ export function RuntimePolicyPage() {
               EXTERNAL_ENFORCEMENT[pol.external_enforcement] ?? "현재 상태 미확인"],
           ];
           const store = pol.history_store;
+          const flags = pol.feature_switches;
+          const feature = (enabled?: boolean) => enabled == null ? "미확인" : enabled ? "허용" : "금지";
           return (
             <>
               <div className={rt.policyStates}>
@@ -44,6 +47,26 @@ export function RuntimePolicyPage() {
                   <EvidenceBadge key={k} variant={ok ? "healthy" : "error"}>{`${k}: ${v}`}</EvidenceBadge>
                 ))}
               </div>
+              <article className="card card-pad stack">
+                <h3>Gateway 정책 설정</h3>
+                <KeyValue items={[
+                  ["정책", pol.policy_ref?.policy_id ?? "미확인"],
+                  ["판본", pol.policy_ref?.policy_version ?? "미확인"],
+                  ["정책 묶음", pol.bundle_id ?? "미확인"],
+                  ["규격", pol.schema ?? "미확인"],
+                  ["프로필", pol.test_only ? "시험 전용 · 운영 배포 금지" : pol.profile ?? "미확인"],
+                  ["도구 호출", feature(flags?.tools)],
+                  ["구조화 출력", feature(flags?.structured_output)],
+                  ["멀티모달", feature(flags?.multimodal)],
+                  ["기능 조합", !flags || pol.tested_combination == null ? "미확인" :
+                    pol.tested_combination ? "사전 시험 대상에 포함" : "사전 시험 대상 밖"],
+                  ["사용자별 캐시 분리", pol.cache_isolation?.mode === "off" ? "꺼짐" :
+                    pol.cache_isolation?.mode === "per_principal" ? pol.cache_isolation.ready ? "준비됨" : "준비 안 됨" : "미확인"],
+                  ["최대 응답 수 (n)", pol.max_n ?? "미확인"],
+                ]} />
+                <p className="small muted">{!pol.gateway_active && "현재 Gateway 정책이 비활성 상태입니다. "}
+                  기능 조합은 시험 대상 여부만 표시합니다. 배포별 결과는 업데이트 검증에서 확인하세요. 요청에는 사용자 권한과 모델별 제한도 적용됩니다.</p>
+              </article>
               <TableCard title="유효성 항목">
                 <table className={rt.statusTable}>
                   <thead>
@@ -67,7 +90,7 @@ export function RuntimePolicyPage() {
                 </table>
                 <Pagination state={validityPagination} />
               </TableCard>
-              <TableCard title={<>정책 이력 <span className="muted small">{store.state === "ok" ? "저장 정상" : "저장 상태 확인 필요"}</span></>}>
+              <TableCard title={<>정책 이력 <span className="muted small">{!store ? "저장 상태 미제공" : store.state === "ok" ? "저장 정상" : "저장 상태 확인 필요"}</span></>}>
                 <table className={rt.statusTable}>
                   <thead>
                     <tr>
@@ -88,7 +111,7 @@ export function RuntimePolicyPage() {
                         <td>{h.policy_id}</td>
                         <td className={rt.version}>{h.policy_version ?? "—"}</td>
                         <td className="mono" title={h.sha256 ?? undefined}>
-                          {h.sha256 && <CopyId value={h.sha256} />}
+                          {h.sha256 ? <CopyId value={h.sha256} /> : "—"}
                         </td>
                         <td className={rt.version}>{h.previous_version ?? "—"}</td>
                         <td>{h.same_version_content_changed && "같은 버전 내용 변경"}</td>

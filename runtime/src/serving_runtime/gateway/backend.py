@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from serving_runtime.common.checked_file import read_backend_credential
 from serving_runtime.common.request_ids import upstream_request_id as upstream_request_id
 from serving_runtime.gateway.auth import CHAT_ROUTE
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import DuplicateKeyError, object_without_duplicates, reject_json_constant
 
 
 _TOP_LEVEL_FIELDS = frozenset(
@@ -318,8 +318,8 @@ def load_backend_config(
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except (UnicodeDecodeError, DuplicateKeyError, json.JSONDecodeError, ValueError, RecursionError) as error:
         raise ValueError("backend config is not valid strict JSON") from error

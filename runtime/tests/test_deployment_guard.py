@@ -332,6 +332,38 @@ class DeploymentGuardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.verify()
 
+    def test_required_binary_v3_pass_needs_positive_evidence(self):
+        from guard.models.enums import SecurityFailureTag
+
+        self.prepare_bound_audit_fixture()
+        baseline = self.res.model_dump(mode="json")
+        baseline.update(verdict_version="binary-v3", security_verdict_version="binary-v1",
+                        security_impact="MEDIUM", verdicts={"security": "PASS"})
+        for tag in (None, *SecurityFailureTag):
+            with self.subTest(reason=tag):
+                data = dict(baseline, security_reason_tags=[] if tag is None else [tag])
+                self.res = Result.model_validate(data).seal()
+                self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+                self.save()
+                if tag is None:
+                    self.verify()
+                else:
+                    with self.assertRaisesRegex(ValueError, "PASS unavailable"):
+                        self.verify()
+
+    def test_required_result_cannot_hide_a_failed_axis_behind_security_pass(self):
+        self.prepare_bound_audit_fixture()
+        baseline = self.res
+        self.verify()
+        for axis in ("functional", "performance"):
+            with self.subTest(axis=axis):
+                verdicts = baseline.verdicts.model_copy(update={axis: Verdict("FAIL")})
+                self.res = baseline.model_copy(update={"verdicts": verdicts}).seal()
+                self.check["result_ref"] = self.res.ref().model_dump(mode="json")
+                self.save()
+                with self.assertRaisesRegex(ValueError, axis):
+                    self.verify()
+
     def test_fail_unknown_stale_wrong_engine_and_tampered_evidence_rejected(self):
         for verdict in ("FAIL", "UNKNOWN"):
             self.res = self.res.model_copy(

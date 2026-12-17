@@ -1882,6 +1882,11 @@
       "reviewed_at": "2026-12-14T09:03:12+00:00"
     },
     {
+      "manifest_sha256": "3e542541476ee47cc259850626f30abd388fc42a415519ce30e5555d48ca4c81",
+      "reviewed_by": "Codex / Runtime 로컬 통합 fa3b7efa + e7b6cf6a, 기동·전송 기한 및 SUP-03 조회 범위 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T08:28:08+00:00"
+    },
+    {
       "manifest_sha256": "4da57a94af1702ae34d658339fd207840b6aa3ecf99c048f569d4ad1d3d035a3",
       "reviewed_by": "Codex / SUP-13 Kubernetes source review / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-13T11:45:15+09:00"
@@ -1895,6 +1900,21 @@
       "manifest_sha256": "b9ca66f13215e47e2d10fb86dff2527927ef9510f50b78bda600a061ac015c27",
       "reviewed_by": "Codex / #341 SUP-13 adapter support check before policy validation and I/O",
       "reviewed_at": "2026-12-17T18:11:25+09:00"
+    },
+    {
+      "manifest_sha256": "16ae811aef1f5b754d55732cdd86e41fda5c88810c392fc4cc228a2798b2f151",
+      "reviewed_by": "Codex / Runtime 7cc1bca0 + #341 c65c99f9, SUP-13 isolated transport and merged source inventory review",
+      "reviewed_at": "2026-12-17T09:48:50+00:00"
+    },
+    {
+      "manifest_sha256": "a165bc38a6a4ab87c0198cc88fa3b13a6f6007c8cc81a04b94d251fed02bf427",
+      "reviewed_by": "Codex / f57c330d SUP-03 scoped inventory isolation, restore qualified HTTP collector bytes from c65c99f9",
+      "reviewed_at": "2026-12-17T09:55:12+00:00"
+    },
+    {
+      "manifest_sha256": "76802682fb8c153b71a96d84e3db9329714b92096512044dcc2f506da68ad9ab",
+      "reviewed_by": "Codex / SUP-03 shared scoped inventory for both callback transports, retaining original profile selection",
+      "reviewed_at": "2026-12-17T09:56:43+00:00"
     }
   ]
 }

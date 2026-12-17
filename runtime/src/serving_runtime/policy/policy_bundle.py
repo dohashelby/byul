@@ -15,8 +15,8 @@ from typing import Any, Iterable, Iterator
 
 from serving_runtime.policy.policy import (
     DuplicateKeyError,
-    _object_without_duplicates,
-    _reject_json_constant,
+    object_without_duplicates,
+    reject_json_constant,
     parse_policy_bytes,
     require_product_gateway_profile,
 )
@@ -185,8 +185,8 @@ def _strict_json(raw: bytes, file_name: str) -> Any:
     try:
         return json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError as error:
         raise _error(file_name, "UTF-8 JSON이 아닙니다") from error

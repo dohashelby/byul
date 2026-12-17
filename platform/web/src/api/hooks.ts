@@ -41,17 +41,36 @@ export const usePolicyInputPreview = (document: PolicyDoc, enabled = true) => us
 });
 
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => getJson<Meta>("/api/meta"), refetchInterval: 30_000 });
-export const useOverview = (environment?: string | null) => useQuery({ queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
+export const useOverview = (environment?: string | null, enabled = true) => useQuery({ enabled, queryKey: ["overview", environment], queryFn: () => getJson<Overview>(environment ? `/api/overview?environment_id=${enc(environment)}` : "/api/overview") });
 // runtime 화면은 원래 runtime 대시보드처럼 3초마다 갱신한다.
 export const RUNTIME_REFRESH_MS = 3_000;
 const live = { refetchInterval: RUNTIME_REFRESH_MS, refetchIntervalInBackground: false };
 
-export const useRuntimeEvents = (enabled = true) =>
-  useQuery({ queryKey: ["runtime", "events"], queryFn: () => getJson<RuntimeEventList>("/api/runtime/events"), ...live, enabled });
+export type EventScope = {
+  source: "tetragon" | "hubble";
+  from?: string | null;
+  to?: string | null;
+  event_id?: string | null;
+  verdict?: string | null;
+};
+
+export function useRuntimeEvents(enabled = true, scope?: EventScope, refresh: number | false = RUNTIME_REFRESH_MS) {
+  const params = new URLSearchParams();
+  if (scope) {
+    params.set("source", scope.source);
+    if (scope.from) params.set("from", scope.from);
+    if (scope.to) params.set("to", scope.to);
+    if (scope.event_id && /^feed:[a-f0-9]{64}$/.test(scope.event_id)) params.set("event_id", scope.event_id);
+    if (scope.verdict) params.set("verdict", scope.verdict);
+  }
+  const path = "/api/runtime/events" + (scope ? "?" + params.toString() : "");
+  return useQuery({ queryKey: scope ? ["runtime", "events", path] : ["runtime", "events"],
+    queryFn: () => getJson<RuntimeEventList>(path), ...live, refetchInterval: refresh, enabled });
+}
 export const useRuntimeChecks = () =>
   useQuery({ queryKey: ["runtime", "checks"], queryFn: () => getJson<RuntimeCheckCoverage>("/api/runtime/checks"), ...live });
-export const useRequests = () =>
-  useQuery({ queryKey: ["runtime", "requests"], queryFn: () => getJson<RequestList>("/api/runtime/requests"), ...live });
+export const useRequests = (enabled = true) =>
+  useQuery({ enabled, queryKey: ["runtime", "requests"], queryFn: () => getJson<RequestList>("/api/runtime/requests"), ...live });
 export const useLabReport = () =>
   useQuery({ queryKey: ["runtime", "lab-report"], queryFn: () => getJson<LabReportResponse>("/api/runtime/lab-report"), ...live });
 // 고객 Gateway는 항상 not_configured를 반환한다. 보고서가 아직 없거나 읽히지

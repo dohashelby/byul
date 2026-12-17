@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 from serving_runtime.policy.multimodal_opening import MultimodalOpeningPolicy, parse_multimodal_opening
 from serving_runtime.policy.structured_opening import DEFAULT_AGENT_ALLOWED_SCHEMA_KEYWORDS, StructuredOutputPolicy
-from serving_runtime.policy.tool_opening import DEFAULT_AGENT_TOOL_CHOICES, ToolsOpeningPolicy
+from serving_runtime.policy.tool_opening import DEFAULT_AGENT_TOOL_CHOICES, ToolsOpeningPolicy, parse_tool_roles
 
 
 _AGENT_ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -194,7 +194,7 @@ _ITEM_CONSTRAINTS_BY_TYPE = {
 from serving_runtime.common.clock import utc_now as _utc_now
 
 
-def _object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -203,7 +203,7 @@ def _object_without_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _reject_json_constant(value: str) -> None:
+def reject_json_constant(value: str) -> None:
     raise ValueError(f"invalid JSON constant: {value}")
 
 
@@ -358,6 +358,7 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
         "enabled",
         "required_role",
         "allowed_tool_names",
+        "tool_roles",
         "max_tools",
         "max_tool_definition_bytes",
         "max_total_definition_bytes",
@@ -386,6 +387,7 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
         ):
             raise ValueError("field_opening.tools.allowed_tool_names must be a list of unique valid tool names")
         allowed_tool_names = tuple(raw_names)
+    tool_roles = parse_tool_roles(value["tool_roles"], allowed_tool_names) if "tool_roles" in value else ()
     max_tools = value.get("max_tools", defaults.max_tools)
     max_tool_def = value.get("max_tool_definition_bytes", defaults.max_tool_definition_bytes)
     max_total_def = value.get("max_total_definition_bytes", defaults.max_total_definition_bytes)
@@ -421,6 +423,7 @@ def _parse_tools_opening(value: object) -> ToolsOpeningPolicy:
         parallel_tool_calls=parallel_tool_calls,
         tool_call_parser=tool_call_parser,
         tool_call_markers=tool_call_markers,
+        tool_roles=tool_roles,
     )
 
 
@@ -582,8 +585,8 @@ def parse_policy_bytes(raw: bytes, path_text: str, *, loaded_at: str | None = No
         text = raw.decode("utf-8")
         document = json.loads(
             text,
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except UnicodeDecodeError:
         return _error(path_text, loaded_at, "MALFORMED_JSON", "policy is not UTF-8", digest)
@@ -789,3 +792,8 @@ def parse_policy_bytes(raw: bytes, path_text: str, *, loaded_at: str | None = No
     if field_opening is not None:
         object.__setattr__(policy, "field_opening", field_opening)
     return PolicyState(True, policy, path_text, digest, loaded_at, None, None, raw)
+
+
+# Existing policy hook imports remain valid for older consumers.
+_object_without_duplicates = object_without_duplicates
+_reject_json_constant = reject_json_constant

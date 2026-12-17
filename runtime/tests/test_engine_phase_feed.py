@@ -150,7 +150,7 @@ class EnginePhaseFeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "timeline.json"
             document = writer(path, Runner()).collect_once()
-            policy = ExecPolicy(load_intent(ROOT / "deploy/gpu-lab/intent.aws-lab.json"), timeline_path=path)
+            policy = ExecPolicy(load_intent(ROOT / "lab/gpu-lab/intent.aws-lab.json"), timeline_path=path)
             identity = {"state": "confirmed", "context": SELECTOR.context, "pod_uid": "pod-a", "container_id": CURRENT}
             for uid, actor, error in (
                 ("pod-a", identity, None),
@@ -428,7 +428,7 @@ class EnginePhaseFeedTests(unittest.TestCase):
             runner = Runner()
             feed = writer(path, runner)
             document = feed.collect_once()
-            intent = load_intent(ROOT / "deploy/gpu-lab/intent.aws-lab.json")
+            intent = load_intent(ROOT / "lab/gpu-lab/intent.aws-lab.json")
             policy = ExecPolicy(intent, timeline_path=path)
             fresh = policy.classify_exec(
                 binary="/usr/bin/uname",

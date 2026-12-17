@@ -77,6 +77,37 @@
         "last_history"
       ],
       "properties": {
+        "snapshot_timing": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "configured_interval_s",
+            "query_timeout_s",
+            "poll_interval_s",
+            "stale_after_s"
+          ],
+          "properties": {
+            "configured_interval_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "query_timeout_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "poll_interval_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "stale_after_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
         "target_ref": {
           "oneOf": [
             {
@@ -112,6 +143,10 @@
           "type": "string"
         },
         "instance_observed_at": {
+          "$ref": "common.schema.json#/$defs/nullable_timestamp"
+        },
+        "scope_started_at": {
+          "description": "Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier.",
           "$ref": "common.schema.json#/$defs/nullable_timestamp"
         },
         "instance_pod": {
@@ -268,6 +303,20 @@
             "string",
             "null"
           ]
+        },
+        "feature_switches": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["tools", "structured_output", "multimodal"],
+          "properties": {
+            "tools": {"type": "boolean"},
+            "structured_output": {"type": "boolean"},
+            "multimodal": {"type": "boolean"}
+          }
+        },
+        "tested_combination": {
+          "description": "Gateway가 사전 시험한 기능 조합에 포함되는지 표시합니다. 현재 배포의 시험 결과는 별도로 확인합니다.",
+          "type": ["boolean", "null"]
         },
         "test_only": {
           "description": "시험 전용 프로필(zeroday-lab). 승인된 운영 정책이 아니다.",

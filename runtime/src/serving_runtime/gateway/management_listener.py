@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from typing import TextIO
 
-from serving_runtime.gateway.http_handler import LimitedThreadingHTTPServer
+from serving_runtime.gateway.connection_server import LimitedThreadingHTTPServer
 from serving_runtime.gateway.backend import URLTarget, _parse_origin, _read_credential
 from serving_runtime.observation.store import JsonlStore
 

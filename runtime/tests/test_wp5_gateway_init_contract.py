@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from serving_runtime.gateway import app as module
+from serving_runtime.gateway import app as module, gateway_collectors
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.policy.policy import load_policy
@@ -335,16 +335,21 @@ def observe(root, options):
             "ConcurrencyLimiter",
             "RequestFlow",
             "RecordRetention",
+            "CollectorManager",
+        ]:
+            original = getattr(module, name)
+            stack.enter_context(patch.object(module, name, wrapped(name, original)))
+        for name in [
+            "EngineClient",
             "Collector",
             "ObservationFeed",
             "validate_kube_context",
             "CiliumPolicyCollector",
             "KubernetesTargetCollector",
             "TargetPodSnapshotCollector",
-            "CollectorManager",
         ]:
-            original = getattr(module, name)
-            stack.enter_context(patch.object(module, name, wrapped(name, original)))
+            original = getattr(gateway_collectors, name)
+            stack.enter_context(patch.object(gateway_collectors, name, wrapped(name, original)))
         # Patch the defining modules of lazy imports; they remain lazy in the product.
         from serving_runtime.devtools import lab_report
         from serving_runtime.observation import native_receipts, engine_health_events, cache_observation
@@ -438,13 +443,46 @@ def test_wp5_gateway_init_contract(case, tmp_path):
         if name == "load_auth":
             name = "AuthConfigReader"
         if name == "Relay":
-            kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}}
+            kwargs = {**kwargs, "audit_digest_key": {"type": "AuditDigestKey"}, "max_connect_workers": 64}
         if name == "QueryService":
-            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": 300.0}
+            kwargs = {**kwargs, "observation_store": {"type": "JsonlStore"}, "gateway_margin_s": attributes["request_deadline_s"]}
+        if name == "RecordRetention":
+            kwargs = {**kwargs, "settings_path": None}
         if name == "EngineHealthEvents":
             kwargs = {**kwargs, "maintain_time_index": True}
         calls.append([name, args, kwargs])
-    assert observe(tmp_path / "case", CASES[case]) == {**expected, "attributes": attributes, "calls": calls}
+    # OBS-11 dates retained values independently of later polling attempts.
+    # No collector has observed a value during Gateway construction.
+    collectors = [{**item, "last_value_observed_at": None} for item in expected["collectors"]]
+    assert observe(tmp_path / "case", CASES[case]) == {
+        **expected, "attributes": attributes, "calls": calls, "collectors": collectors,
+    }
+
+
+def test_failed_poll_does_not_redate_the_last_observation():
+    from serving_runtime.observation import collectors
+
+    later = "2026-01-02T03:04:15+00:00"
+    readings = iter([{"count": 3}, TimeoutError("collector timed out")])
+
+    def fetch():
+        reading = next(readings)
+        if isinstance(reading, Exception):
+            raise reading
+        return reading
+
+    collector = collectors.Collector("engine_health", fetch)
+    assert collector.snapshot()["last_value_observed_at"] is None
+    with patch.object(collectors, "_utc_now", return_value=AT):
+        collector.collect()
+    with patch.object(collectors, "_utc_now", return_value=later):
+        collector.collect()
+    state = collector.snapshot()
+    assert state["last_attempt_at"] == later
+    assert state["last_error_kind"] == "TimeoutError"
+    assert state["last_value"] == {"count": 3}
+    assert state["last_value_observed_at"] == AT
+    assert state["last_success_at"] == AT
 
 
 def test_the_relay_gap_log_directory_reaches_the_query_and_only_the_management_feed(tmp_path):

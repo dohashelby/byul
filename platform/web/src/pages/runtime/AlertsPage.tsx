@@ -1,3 +1,5 @@
+import { useAuth } from "../../api/auth";
+import { NotificationSettings } from "./NotificationSettings";
 import { Technical, RuntimeOrigin } from "./ui/RuntimeChrome";
 import { EvidenceBadge } from "./ui/Panels";
 import { outcomeBadge } from "./ui/eventDisplay";
@@ -15,11 +17,14 @@ import { formatTime } from "./parts";
 
 
 export function AlertsPage() {
+  const auth = useAuth();
   const events = useRuntimeEvents();
   const groups = groupAlerts(events.data?.items ?? []);
   const pagination = usePagination(groups.length);
   return <div className={runtimeUi.surface}>
     <PageHead title="탐지 알림" />
+    {auth.status === "signed_in" && auth.user.role === "admin" &&
+      <NotificationSettings key={auth.user.id} admin={auth.user.id} />}
     <Query q={events}>{(data) => <>
         <Technical title="알림 집계 범위"><EventWindowNote data={data} />동일 대상·실행 회차·판정·실행 파일 또는 규칙·엔진 실행 단계별 집계입니다. 대상 미확인 사건은 개별 표시합니다.</Technical>
         {groups.length ? groups.slice(pagination.start, pagination.end).map((g) => <details key={g.key} className={runtimeUi.fold}>

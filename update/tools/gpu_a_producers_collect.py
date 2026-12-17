@@ -27,6 +27,7 @@ from guard.collectors.gpu_common_inputs import GpuInputError
 from guard.collectors.gpu_common_input_v4 import event_count
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.engine_http import ENGINE_CALLBACK_PROFILE, KubernetesHTTP
+from guard.runtime.kubernetes_supply_boundary import supply_mount_exclusivity
 
 SCHEMA = 'byul-gpu-a-producers-collect/1'
 # 준비 설정 플래그 → (기록 kind, 생산 함수)
@@ -108,7 +109,7 @@ def collect(*, env_path, target_path, prepared_dir, duration=240, node_view_mode
              'target_sha256': sha256_hex(canonical_json(target)), 'prepared_sha256': sha256_hex(canonical_json(prepared)),
              'session': prepared['session']}
     roots = settings.get('supply_roots') or []
-    mount_before = transport.supply_mount_exclusivity(roots) if roots else None
+    mount_before = supply_mount_exclusivity(transport, roots) if roots else None
     value = transport.engine_attempt_events(prepared['session'], archive=pages_dir)
     processes, truncated = value['processes'], value['truncated']
     page_refs = value.get('page_refs', [])
@@ -157,7 +158,7 @@ def collect(*, env_path, target_path, prepared_dir, duration=240, node_view_mode
     if roots:
         files = producers.supply_open_files(processes)
         hashes = transport.engine_supply_hashes(roots, files)
-        mount_after = transport.supply_mount_exclusivity(roots)
+        mount_after = supply_mount_exclusivity(transport, roots)
         record, result = producers.supply_read_record(processes, hashes, truncated=truncated, mount_before=mount_before,
                                                       mount_after=mount_after, wire_schema='guard-gpu-common-input/4', **scope)
         records['supply-reads'] = {'record': record, 'validation': result, 'mount_before': mount_before, 'mount_after': mount_after}

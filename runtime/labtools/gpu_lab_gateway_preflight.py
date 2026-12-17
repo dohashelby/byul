@@ -17,7 +17,7 @@ import stat
 from serving_runtime.policy.policy_state import load_revocations
 
 
-# Gateway/engine split (deploy/gpu-lab-split): the directories the Gateway and its
+# Gateway/engine split (lab/gpu-lab-split): the directories the Gateway and its
 # record volume use on the control node. There is no model folder and no
 # management-access folder here; both only exist on the engine node. A test renders
 # the overlay and compares this list with it.

@@ -7,17 +7,21 @@ import re
 import sys
 
 
+def _add_asset_root(parser):
+    parser.add_argument("--root", required=True, metavar="DIR")
+
+
 def add_parser(subparsers):
     commands = subparsers
     assets_parser = commands.add_parser("assets", help="모델 파일 승인 목록 도구")
     assets_commands = assets_parser.add_subparsers(dest="assets_command")
     snapshot_parser = assets_commands.add_parser("snapshot", help="현재 파일로 목록 초안 생성(관측값, 승인은 사람이)")
-    snapshot_parser.add_argument("--root", required=True, metavar="DIR")
+    _add_asset_root(snapshot_parser)
     snapshot_parser.add_argument("--out", required=True, metavar="PATH")
     verify_parser = assets_commands.add_parser("verify", help="승인 목록과 실제 모델 마운트 검증")
     verify_parser.add_argument("--manifest", required=True, metavar="PATH")
     verify_parser.add_argument("--manifest-sha256", required=True, metavar="HEX")
-    verify_parser.add_argument("--root", required=True, metavar="DIR")
+    _add_asset_root(verify_parser)
     return assets_parser
 
 

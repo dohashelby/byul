@@ -2,6 +2,8 @@
 
 import sys
 
+from serving_runtime.common.observation_cli import add_runtime_data_dir
+
 
 def add_parser(subparsers):
     commands = subparsers
@@ -10,7 +12,7 @@ def add_parser(subparsers):
     revalidation_export_parser = revalidation_commands.add_parser(
         "export", help="열린 재검증 요청을 새 JSON 파일로 내보내기"
     )
-    revalidation_export_parser.add_argument("--data-dir", required=True, metavar="DIR")
+    add_runtime_data_dir(revalidation_export_parser, required=True, metavar="DIR")
     revalidation_export_parser.add_argument("--out", required=True, metavar="FILE")
     return revalidation_parser
 

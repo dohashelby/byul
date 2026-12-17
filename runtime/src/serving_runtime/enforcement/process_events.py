@@ -7,6 +7,26 @@ from typing import Any
 from serving_runtime.enforcement.attribution import timestamp
 
 
+def matches_engine(event: dict[str, Any], intent: Any) -> bool:
+    process = event.get("process")
+    pod = process.get("pod") if isinstance(process, dict) else None
+    labels = pod.get("pod_labels") if isinstance(pod, dict) else None
+    container = pod.get("container") if isinstance(pod, dict) else None
+    container_name = container.get("name") if isinstance(container, dict) else None
+    return (
+        isinstance(pod, dict)
+        and pod.get("namespace") == intent.namespace
+        and isinstance(labels, dict)
+        and all(labels.get(key) == value for key, value in intent.engine.labels.items())
+        and (
+            intent.engine.container_name is None
+            or not isinstance(container_name, str)
+            or not container_name
+            or container_name == intent.engine.container_name
+        )
+    )
+
+
 class EventError(ValueError):
     """One source event is malformed or unsupported."""
 

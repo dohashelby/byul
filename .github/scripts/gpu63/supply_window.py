@@ -82,7 +82,9 @@ WINDOW_CHECKS = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SU
 BEFORE_MAIN_CHECKS = ("SUP-03", "SUP-04")
 # Window checks produced on the one window GPU Pod of a side (real engine GPU boots), in order.
 GPU_WINDOW_CHECKS = ("LIF-01", "SUP-07")
-# Window checks whose role session is the unmodified native lifecycle sensor over a model copy.
+# Window checks whose role session is the unmodified native lifecycle sensor over a model copy, unless
+# the engine's profile row names another prepared input (`native_window_checks`; 2026-12-17: SGLang
+# SUP-05 has no product native file-read sensor, its probe records the consumption itself).
 NATIVE_WINDOW_CHECKS = frozenset({"SUP-05"})
 ROLES = ("normal", "challenge")
 ROLE_FILES = ("target", "prepared")
@@ -115,13 +117,30 @@ def guard_wait_seconds(checks):
     return SUPPLY_WINDOW_MAX_WAIT_SECONDS if set(checks) & set(GPU_WINDOW_CHECKS) else SUPPLY_WINDOW_DEFAULT_WAIT_SECONDS
 
 
-def role_paths(published, side, check_id):
+def native_window_checks(engine=None):
+    """`NATIVE_WINDOW_CHECKS` whose role session is the native17 sensor for `engine` (data, 2026-12-17).
+
+    An engine whose profile row of the check names another prepared input (`prepared`, e.g.
+    `lifecycle` for SGLang SUP-05: no product native file-read sensor) takes the default lifecycle
+    manifest instead and its probe records the consumption itself. Without an engine (offline callers)
+    or without such a row, every native window check stays native, as before.
+    """
+    if engine is None:
+        return NATIVE_WINDOW_CHECKS
+    rows = engine_profiles()["engines"].get(engine)
+    rows = rows if type(rows) is dict else {}
+    return frozenset(cid for cid in NATIVE_WINDOW_CHECKS
+                     if type(rows.get(cid)) is not dict or rows[cid].get("prepared", "native17") == "native17")
+
+
+def role_paths(published, side, check_id, engine=None):
     """Where the front step publishes one side's role files; the campaign TOML names the same paths.
 
     The prepared manifest is generated in place: guard's `load_prepared` reads every asset the
     manifest names from the manifest's own directory, so each role keeps its own asset folder
     next to nothing else (`<role>/native17/` for SUP-05, `<role>/lifecycle/` for the default
-    lifecycle manifest of the other window checks).
+    lifecycle manifest of the other window checks and of SUP-05 on an engine without the native
+    sensor, `native_window_checks(engine)`).
     """
     folder = Path(published) / f"{side}-supply-window" / check_id
     if check_id in BEFORE_MAIN_CHECKS:
@@ -129,7 +148,7 @@ def role_paths(published, side, check_id):
         name = "role-record.json" if check_id == "SUP-03" else "role-declaration.json"
         return {role: {"target": str(folder / f"{role}-target.json"), "prepared": str(folder / role / name)}
                 for role in ROLES}
-    kind = "native17" if check_id in NATIVE_WINDOW_CHECKS else "lifecycle"
+    kind = "native17" if check_id in native_window_checks(engine) else "lifecycle"
     return {role: {"target": str(folder / f"{role}-target.json"),
                    "prepared": str(folder / role / kind / "manifest.json")} for role in ROLES}
 
@@ -139,13 +158,15 @@ def role_namespace(root_name, side, check_id, role):
     return f"{root_name}-{side}-w{check_id.lower().replace('-', '')}{role[0]}"
 
 
-def side_declarations(published, producers, checks, extras=None):
+def side_declarations(published, producers, checks, extras=None, engine=None):
     """Per-side `[check_config.<CHECK>]` role files and `[run_binding.<CHECK>].record_producer`.
 
     `extras` (`{side: {check: {key: value}}}`) adds the closed settings a before-main check keeps
-    beside its role files (`guard.configuration.SUPPLY_WINDOW_EXTRA_SETTINGS`).
+    beside its role files (`guard.configuration.SUPPLY_WINDOW_EXTRA_SETTINGS`). `engine` (the pair's
+    engine) names the same role paths `prepare` produces (`role_paths`).
     """
-    return {side: {"check_config": {cid: {**role_paths(published, side, cid), **((extras or {}).get(side, {}).get(cid, {}))}
+    return {side: {"check_config": {cid: {**role_paths(published, side, cid, engine),
+                                          **((extras or {}).get(side, {}).get(cid, {}))}
                                     for cid in checks},
                    "run_binding": {cid: {"record_producer": str(producers[side])} for cid in checks}}
             for side in ("baseline", "candidate")}
@@ -319,7 +340,7 @@ def prepare(published, folder, reference, checks, policy_values=None, *, engine)
     return {"checks": list(checks), "engine": engine, "producers": producers, "sources": sources,
             "digest": {side: file_sha256(path) for side, path in producers.items()},
             "policy": {cid: json.loads(json.dumps(values.get(cid, {}))) for cid in checks},
-            "roles": {side: {cid: role_paths(published, side, cid) for cid in checks}
+            "roles": {side: {cid: role_paths(published, side, cid, engine) for cid in checks}
                       for side in ("baseline", "candidate")}}
 
 
@@ -744,7 +765,9 @@ def _role_record_into(out, stock, kubeconfig, run, side, check_id, role, env, wi
     from guard.executors.supply_boot_contract import validate_record
     import supply_lab
     paths = window["roles"][side][check_id][role]
-    if check_id in NATIVE_WINDOW_CHECKS:
+    # The window's engine (`prepare`) decides whether this check's role session is the native sensor.
+    native_session = check_id in native_window_checks(window.get("engine"))
+    if native_session:
         native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, lab["target"],
                                 reference, assets, journals)
     else:
@@ -756,7 +779,7 @@ def _role_record_into(out, stock, kubeconfig, run, side, check_id, role, env, wi
                "environment_ref": lab["target"]["environment_ref"], "target_sha256": lab["sha256"],
                "producer_sha256": window["digest"][side],
                "policy": json.loads(json.dumps(window.get("policy", {}).get(check_id, {})))}
-    if check_id in NATIVE_WINDOW_CHECKS:
+    if native_session:
         request.update(native_session=native["session"], native_manifest_sha256=native["manifest_sha256"])
     started = time.monotonic()
     try:

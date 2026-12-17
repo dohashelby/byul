@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import dynamic_code_cpu, plugin_loading, dynamic_model_entry, plugin_runner
+from . import dynamic_code_cpu, plugin_loading, dynamic_model_entry, plugin_runner, weight_consumption
 
 SCHEMA = "guard-supply-boot-record/1"
 CHECK_PROFILES = {
@@ -118,6 +118,9 @@ def validate_record(packet, *, check_id, role, environment_ref, target_sha256, s
             events = row["side_effects"]
             if type(events) is not list or any(type(event) is not str for event in events):
                 raise ValueError("SUPPLY_BOOT_RECORD_INVALID")
+    if check_id in weight_consumption.CHECKS:
+        # Reported weight-file consumption rows (record path, 2026-12-17); rows without the contract are untouched.
+        weight_consumption.validate_rows(packet["rows"])
     return packet
 
 

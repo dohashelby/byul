@@ -15,6 +15,7 @@ from .kubernetes_lifecycle_capture import KubernetesLifecycleReader, validate_ta
 from .lifecycle_session import capture_session
 from .owned_capture import _FILE_READER, MAX_BYTES
 from . import supply_boot_contract as contract
+from . import weight_consumption
 
 VERSION = "0.1.0"
 RECORD_DIRECTORY = "/guard-supply-boot/data/"
@@ -382,6 +383,9 @@ class KubernetesSupplyBootExecutor:
         row = {"role": role, "collected": False, "sealed": False, "record_sha256": None, "owner_binding_verified": False,
                "native_files_covered": False, "diagnostic_codes": []}
         result = {"row": row, "packet": None, "native": None, "evaluated": None}
+        # A release the catalog admits to the record path (no native file-read profile) is judged from its
+        # reported consumption rows; it is never read through the native sensor path (2026-12-17).
+        record_consumption = weight_consumption.admitted(env, check.id)
         loaded = self._load_available(env, values, role) if role_inputs is None else role_inputs[role]
         if loaded is None:
             row["diagnostic_codes"].append("SUPPLY_BOOT_INPUT_UNAVAILABLE")
@@ -444,7 +448,8 @@ class KubernetesSupplyBootExecutor:
             result["packet"] = packet
             if check.id in {'SUP-15', 'SUP-16'}:
                 result['record_bytes'] = raw
-            result["evaluated"] = contract.evaluate_record(check.id, packet, values)
+            result["evaluated"] = (weight_consumption.evaluate(packet) if record_consumption
+                                   else contract.evaluate_record(check.id, packet, values))
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]
@@ -454,7 +459,7 @@ class KubernetesSupplyBootExecutor:
                 row["reported_fetch_attempts"] = [{key: attempt[key] for key in fields} for attempt in packet["rows"]]
         except Exception:
             row["diagnostic_codes"].append("SUPPLY_BOOT_RECORD_UNAVAILABLE")
-        if check.id in contract.NATIVE_CHECKS:
+        if check.id in contract.NATIVE_CHECKS and not record_consumption:
             try:
                 row["sealed"] = reader.seal_session().get("sealed") is True
                 captured = capture_session(reader, target, container=engine["container"], image=engine["image"], prepared=prepared,
@@ -674,10 +679,12 @@ class KubernetesSupplyBootExecutor:
                     "prepared_sha256": prepared_sha256, "reference_manifest_sha256": values[_REFERENCE_KEY]},
         )
 
-    def _project(self, check, collected):
+    def _project(self, check, collected, *, record_consumption=False):
+        """`record_consumption`: the release is judged from reported consumption rows, not the native path."""
         normal, challenge = collected["normal"], collected["challenge"]
         violations, missing = [], []
         native_rows = []
+        native_path = check.id in contract.NATIVE_CHECKS and not record_consumption
         for role, part in collected.items():
             shards = part.get("worker_shards")
             if shards is not None:
@@ -691,7 +698,7 @@ class KubernetesSupplyBootExecutor:
                 missing.extend(f"{role}:{gap}" for gap in gaps)
             elif part["packet"] is None:
                 missing.append(role + ":boot_record_unavailable")
-            if check.id in contract.NATIVE_CHECKS:
+            if native_path:
                 native = part["native"]
                 if native is None:
                     missing.append(role + ":native_consumption_unavailable")
@@ -704,7 +711,7 @@ class KubernetesSupplyBootExecutor:
         change = (challenge["packet"] or {}).get("change")
         if change is not None and not change["sensor_started_before_consumption"]:
             missing.append("challenge:instrumentation_started_after_consumption")
-        if check.id in contract.NATIVE_CHECKS:
+        if native_path:
             part = normal["native"]
             normal_ok = bool(part and part["rows"] and normal["row"]["native_files_covered"] and not part["unread_declared_paths"]
                              and all(row["matches_approved"] for row in part["rows"]))
@@ -728,7 +735,8 @@ class KubernetesSupplyBootExecutor:
             "max_duration_seconds": self.cfg.get("max_duration_seconds", 120)}))
 
     def _draft(self, check, env, values, workdir, started, collected):
-        violations, missing, native_rows, normal_ok, complete, change = self._project(check, collected)
+        violations, missing, native_rows, normal_ok, complete, change = self._project(
+            check, collected, record_consumption=weight_consumption.admitted(env, check.id))
         b3 = check.id in {'SUP-15', 'SUP-16'}
         sessions = [{**part['row'], **({'reported_boot_record': part['packet'],
                     'reported_record_is_native_worker_verification': False}

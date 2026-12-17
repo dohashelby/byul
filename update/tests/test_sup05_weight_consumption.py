@@ -110,6 +110,9 @@ def test_record_rows_are_closed_and_tied_to_the_reference_shards():
         "two replaced": [good[0], good[1], {**good[2], "replaced": True}],
         "open field": [good[0], {**good[1], "EXAMPLE": 1}, good[2]],
         "reference row field": [{**good[0], "EXAMPLE": 1}, *good[1:]],
+        "reference without files": [{"contract": weight_consumption.REFERENCE_CONTRACT}, *good[1:]],
+        "reference without weight shards": [_reference([{"path": "config.json", "bytes": 1, "sha256": "a" * 64}]),
+                                            *good[1:]],
         "reference file field": [_reference([{**_files()[0], "EXAMPLE": 1}, *_files()[1:]]), *good[1:]],
         "reference duplicate path": [_reference([*_files(), _files()[0]]), *good[1:]],
     }

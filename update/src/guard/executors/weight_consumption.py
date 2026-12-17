@@ -80,9 +80,9 @@ def _split(rows):
 
 
 def _validate_reference(row):
-    files = row["files"]
-    if set(row) != REFERENCE_FIELDS or type(files) is not list or not 0 < len(files) <= 256:
+    if set(row) != REFERENCE_FIELDS or type(row["files"]) is not list or not 0 < len(row["files"]) <= 256:
         raise ValueError("SUPPLY_BOOT_RECORD_INVALID")
+    files = row["files"]
     paths = set()
     for entry in files:
         if (type(entry) is not dict or set(entry) != REFERENCE_FILE_FIELDS or type(entry["path"]) is not str

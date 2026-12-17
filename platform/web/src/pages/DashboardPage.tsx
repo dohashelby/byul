@@ -123,6 +123,11 @@ export function DashboardPage() {
 
   const example = erows.some(isExample) || qrows.some((row) => row.data_origin === "EXAMPLE")
     || events.data?.source?.mode === "example" || overview.data?.status?.source?.mode === "example";
+  const incidents = important.length > 0 && (
+    <div className={`${m.lower} ${layout.incidents}`}>
+      <RecentEvents events={important} eventPath={link("/runtime/events")} onEvent={(id) => view.patch({ sel: id })} />
+    </div>
+  );
   return <MantineRuntime label="현황">
     <RuntimeTitle title="운영 현황" actions={mode.toggle} example={Boolean(example)} view={view} retry={retry}
       updated={Math.max(overview.dataUpdatedAt, events.dataUpdatedAt, requests.dataUpdatedAt, gpu.dataUpdatedAt)}
@@ -132,7 +137,7 @@ export function DashboardPage() {
       <EventFilters view={view} scoped={scopedEvents} />
     </div>
     } />
-      <section className={m.status} aria-label="통제·관측 현황" data-runtime-align="status">
+      <section className={`${m.status} ${layout.protection}`} aria-label="통제·관측 현황" data-runtime-align="status">
         <div>보호 상태 <ProtectionBadge state={control.length ? "error" : attention.length ? "attention" : status?.overall === "ok" ? "healthy" : "unknown"} /></div>
         <div>대상 <Link to={link("/runtime/target")}>{engineText(status)}</Link><span>{healthText(status)}</span></div>
         <div className={m.policy}>정책 <Link title={status?.policy.policy_ref?.policy_version ?? undefined} to={link("/runtime/policy")}>{!status ? "미수집" : !status.policy.loaded ? "미적용" : !status.policy.gateway_active ? "통제 꺼짐" : profile ?? "적용됨"}
@@ -174,7 +179,8 @@ export function DashboardPage() {
         processDetected={process} fileDetected={files} />}
 
       {!mode.enabled && ((requests.isPending && events.isPending) ? <RuntimeState state="loading" /> : <>
-      <RuntimeMetrics metrics={[
+      <div className={layout.pulse}>
+        <RuntimeMetrics metrics={[
           { title: "전체 요청", basis: requestBasis, info: "선택 기간과 대상에 해당하는 조회 결과의 요청 행을 셉니다.", samples: truncated ? [] : requestChart.buckets.map((bucket) => bucket.total), valueLabel: "합계", label: "요청 목록 보기", value: requests.isSuccess && scopeReady ? qrows.length : null,
             detail: requests.isSuccess && scopeReady && `허용 ${count("allowed")} · 오류 ${count("error")}`, to: link("/runtime/requests") },
           { title:"정책 거부",basis:requestBasis,samples:[],valueLabel:"합계",label:"정책 거부 요청 보기",meaning:"denied",
@@ -184,7 +190,9 @@ export function DashboardPage() {
           { title: "탐지", basis: eventBasis, info: "사건 원장의 탐지입니다. 통제 적용 시도는 기타 관측에 포함합니다.", meaning: "detected", samples: limitedEvents ? [] : chart.buckets.map((bucket) => bucket.detected), valueLabel: "합계", label: "탐지 목록 보기", value: events.isSuccess && scopeReady ? detections.length : null,
             detail: events.isSuccess && scopeReady && `프로세스 ${process} · 파일 ${files} · 기타 ${detections.length - process - files}`,
             to: link("/runtime/events", { set: "detected" }) },
-      ]} />
+        ]} />
+      </div>
+      {incidents}
       {zoom && view.params.get("period")==="custom" && <button type="button" className={layout.reset} onClick={()=>{view.patch(zoom); setZoom(undefined)}}>선택 구간 해제</button>}
       <div className={`${m.lower} ${layout.charts}`}>
         <RuntimeSection title="시간대별 요청 추이" to={link("/runtime/requests")} kind="chart">
@@ -197,7 +205,7 @@ export function DashboardPage() {
       <div className={`${m.lower} ${layout.charts}`}>
         {events.isPending ? <RuntimeState state="loading"/> : <RuntimeSection title="결과별 추이" info="사건 로그와 같은 원장과 필터를 사용합니다. 막대 구간을 드래그하면 기간이 바뀝니다."
           to={link("/runtime/events")} kind="chart">
-          <div className={layout.subtitle}>사건 기록 기준 · 출처·분류·결과 필터 적용{limitedEvents && " · 일부 조회"}{chart.untimed>0 && " · 시각 미기록 "+chart.untimed+"건"}</div>
+          <div className={layout.subtitle}>사건 필터 적용{limitedEvents && " · 일부 조회"}{chart.untimed>0 && " · 시각 미기록 "+chart.untimed+"건"}</div>
           {events.isSuccess && scopeReady && erows.length>chart.untimed ? <ResultTrend {...chart} onSelect={limitRange} height={155} /> :
             <p className={layout.note}>{events.isError?"사건 조회 실패":events.isPending?"사건 조회 중":!scopeReady?"대상 확인 필요":limitedEvents?"일부 조회 · 확인된 사건 없음":"해당 시간의 사건 기록이 없습니다."}</p>}
         </RuntimeSection>}
@@ -228,15 +236,13 @@ export function DashboardPage() {
       </RuntimeSection>
       </div>
       </>)}
+      {mode.enabled && incidents}
       <AccountActivityPanel />
       <ServingResourceTrends key={JSON.stringify([view.env, view.selectedTarget])}
         identity={resourceStatus}
         live={scopeReady && (o?.status?.source?.mode === "live" || gpu.data?.source.mode === "live")}
         status={o?.status?.source?.mode === "live" && !kvScopePending ? servingStatus : null}
         gpu={dashboardGpu?.source.mode === "live" ? dashboardGpu.item : undefined} gpuEpoch={gpuEpoch} kvScope={kvScope} />
-      <div className={m.lower}>
-        <RecentEvents events={important} eventPath={link("/runtime/events")} onEvent={(id) => view.patch({ sel: id })} />
-      </div>
       {status && <>
         <Fold title="수집기별 마지막 수집" summary={collectors.length ? `${healthy}/${collectors.length} 정상` : "미수집"}>
           <CollectorGrid status={status} />

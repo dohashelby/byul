@@ -140,6 +140,24 @@ def artifact_bytes(root, artifact):
     return raw
 
 
+def check_current_execution(result, evidence):
+    execution = evidence.get("execution", {})
+    need(evidence.get("data_origin") == "MEASURED" and execution.get("status") == "COMPLETED"
+         and execution.get("operator") is None and not execution.get("cleanup_errors"), "EXECUTION_NOT_AUTOMATED_COMPLETE")
+    need(bool(evidence.get("observations")) and not result.get("missing_observations")
+         and all(o.get("collected") is True for o in evidence["observations"].values()), "OBSERVATION_INCOMPLETE")
+    # Binary-v3 can record PASS even when the check was inconclusive.
+    # Keep the sealed verdict available through historical replay.
+    if result.get("verdicts", {}).get("security") == "PASS":
+        need(result.get("verification_level") == "MEASURED"
+             and not result.get("security_reason_tags") and not result.get("security_failure_tags")
+             and result.get("exception") is None, "SECURITY_PASS_UNPROVEN")
+        control = evidence.get("normal_control")
+        need(isinstance(control, dict) and control.get("attempted") is True
+             and control.get("succeeded") is True, "NORMAL_CONTROL_UNVERIFIED")
+    return execution
+
+
 def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=None, deployment_policy_ref=None):
     cache = {} if cache is None else cache
     vr = entry.candidate
@@ -229,11 +247,7 @@ def resolve(state, entry, check, snapshot, *, now=None, historical=False, cache=
                     evidence={**evidence, "content_sha256": evidence_ref["sha256"]}, artifacts=artifacts, object_root=db.parent)
     if historical:
         return resolved
-    execution = evidence.get("execution", {})
-    need(evidence.get("data_origin") == "MEASURED" and execution.get("status") == "COMPLETED"
-         and execution.get("operator") is None and not execution.get("cleanup_errors"), "EXECUTION_NOT_AUTOMATED_COMPLETE")
-    need(bool(evidence.get("observations")) and not result.get("missing_observations")
-         and all(o.get("collected") is True for o in evidence["observations"].values()), "OBSERVATION_INCOMPLETE")
+    execution = check_current_execution(result, evidence)
     now = now or datetime.now(UTC)
     start, end = stamp(execution.get("started_at")), stamp(execution.get("finished_at"))
     need(start is not None and end is not None and start <= end <= now, "EXECUTION_TIME_INVALID")

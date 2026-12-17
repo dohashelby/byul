@@ -6,6 +6,9 @@ import { Technical } from "./ui/RuntimeChrome";
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : null;
 const bindingReasons = new Map([
+  ["SECURITY_PASS_UNPROVEN", "통과 근거 부족"],
+  ["NORMAL_CONTROL_UNVERIFIED", "정상 대조 시험 미확인"],
+  ["OBSERVATION_INCOMPLETE", "관측 누락"],
   ["REPORT_NOT_OFFICIAL_MEASUREMENT", "예시·비공식 보고서"],
   ["CURRENT_SCOPE_UNAVAILABLE", "대상·세대 미확인"],
   ["CURRENT_VERIFICATION_MISSING", "승인 정책에 검증 정보 없음"],

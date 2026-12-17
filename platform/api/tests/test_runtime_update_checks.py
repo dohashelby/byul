@@ -322,3 +322,36 @@ def test_detail_rechecks_the_same_binding_as_check_list(api, case, reason):
     listed = row(client.get("/api/runtime/checks").json())
     assert listed["reason_codes"] == [reason]
     assert not any(listed["links"].values())
+
+
+@pytest.mark.parametrize("change", [
+    {"security_reason_tags": ["CONDITIONS_UNMET"]},
+    {"security_reason_tags": ["INSUFFICIENT_EVIDENCE"]},
+    {"security_failure_tags": ["CONFIRMED_VIOLATION"]},
+    {"exception": {"reason": "approved exception"}},
+    {"verification_level": "DECLARED"},
+])
+def test_binary_pass_requires_positive_proof_for_current_display(change):
+    result = {"verdicts": {"security": "PASS"}, "verification_level": "MEASURED"}
+    evidence = {
+        "data_origin": "MEASURED", "execution": {"status": "COMPLETED"},
+        "observations": {"route": {"collected": True}},
+        "normal_control": {"attempted": True, "succeeded": True},
+    }
+    assert product.check_current_execution(result, evidence) == evidence["execution"]
+    with pytest.raises(product.Unbound, match="SECURITY_PASS_UNPROVEN"):
+        product.check_current_execution({**result, **change}, evidence)
+
+
+@pytest.mark.parametrize("control", [None, {}, {"attempted": False, "succeeded": True},
+                                     {"attempted": True, "succeeded": False}])
+def test_missing_control_blocks_pass_but_preserves_observed_failure(control):
+    result = {"verdicts": {"security": "PASS"}, "verification_level": "MEASURED"}
+    evidence = {
+        "data_origin": "MEASURED", "execution": {"status": "COMPLETED"},
+        "observations": {"route": {"collected": True}}, "normal_control": control,
+    }
+    with pytest.raises(product.Unbound, match="NORMAL_CONTROL_UNVERIFIED"):
+        product.check_current_execution(result, evidence)
+    failure = {**result, "verdicts": {"security": "FAIL"}, "security_reason_tags": ["CONFIRMED_VIOLATION"]}
+    assert product.check_current_execution(failure, evidence) == evidence["execution"]

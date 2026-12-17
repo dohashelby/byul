@@ -21,7 +21,7 @@ const CAPABILITY_REASONS = {
 function MonitorSettings({ data }: { data: Operations | null }) {
   if (!data) return null;
   if (data.monitor_seconds >= 86400 && !data.lab_self_approval) {
-    return <p className="small muted">플랫폼 최소 감시 기간 {data.monitor_seconds}초 · 자기 승인 비허용 · 에이전트에 더 긴 기간이 설정되면 그 기준을 적용합니다.</p>;
+    return <p className="small muted">플랫폼 최소 감시 기간 {data.monitor_seconds}초 · 본인 요청 승인 불가 · 에이전트의 감시 기간이 더 길면 해당 기간 적용</p>;
   }
   return <div><RuntimeIndicator tone="attention">
     LAB 설정: 모니터 기간 {data.monitor_seconds}초 · 자기 승인 {data.lab_self_approval ? "허용" : "비허용"}
@@ -193,7 +193,7 @@ export function ModeRequests() {
   }
   return <section className="card card-pad stack"><h2>Tetragon 관측 상태</h2>
     <MonitorSettings data={data} />
-    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="역할 미확인(상태 조회 시 확인)" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
+    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="상태 조회 후 역할 표시" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
     {data?.agents.map(agent => <div key={agent.server} className="stack"><strong>{agent.server} · 마지막 조회 {timeLabel(agent.last_poll_at)}</strong>
       {agent.policies.map(row => <div key={row.name} className="notice"><strong>{row.name} · {row.expected.mode}</strong>
         <PolicyChecks row={row} reportedAt={agent.at} />

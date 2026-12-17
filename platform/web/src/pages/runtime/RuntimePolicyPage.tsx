@@ -26,7 +26,7 @@ export function RuntimePolicyPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="적용 정책" />
-      <p className={rt.context}>Gateway의 추론 요청 허용·거부 규칙입니다. Cilium·Tetragon 정책은 통제 적용에서 확인합니다.</p>
+      <p className={rt.context}>추론 요청은 Gateway가 통제합니다. Cilium·Tetragon 정책은 ‘통제 적용’에서 확인하세요.</p>
       <Query q={q}>
         {(res) => {
           if (!res.item) return <StateView kind="invalid" detail={res.invalid?.errors.join(" / ")} />;
@@ -65,7 +65,7 @@ export function RuntimePolicyPage() {
                   ["최대 응답 수 (n)", pol.max_n ?? "미확인"],
                 ]} />
                 <p className="small muted">{!pol.gateway_active && "현재 Gateway 정책이 비활성 상태입니다. "}
-                  기능 조합은 사전 시험 대상 여부를 표시합니다. 이 배포의 검증 결과는 업데이트 검증에서 확인하세요. 실제 요청에는 사용자 권한과 모델별 제한이 함께 적용됩니다.</p>
+                  기능 조합은 시험 대상 여부만 표시합니다. 배포별 결과는 업데이트 검증에서 확인하세요. 요청에는 사용자 권한과 모델별 제한도 적용됩니다.</p>
               </article>
               <TableCard title="유효성 항목">
                 <table className={rt.statusTable}>

@@ -24,19 +24,19 @@ function CheckDetail({ check }: { check: Check }) {
   const { update } = check;
   return <div className={s.detail} id={"scope-" + check.framework_id}>
     <section>
-      <h4>확인 범위와 한계</h4>
+      <h4>점검 내용</h4>
       <p>{check.limitation || "기록 없음"}</p>
       <dl>
         <dt>적용 조건</dt><dd>{check.condition || "미기록"}</dd>
-        <dt>UPDATE 실행기</dt><dd>{update.retired ? "UPDATE 실행기 비활성" : update.executor || "없음"}</dd>
+        <dt>UPDATE 실행기</dt><dd>{update.retired ? "비활성" : update.executor || "없음"}</dd>
       </dl>
     </section>
     <section>
-      <h4>사건 연결 기준</h4>
+      <h4>사건 연결</h4>
       <dl>
-        <dt>수집 출처</dt><dd>{check.sources.join(", ") || "미연결"}</dd>
+        <dt>수집원</dt><dd>{check.sources.join(", ") || "미연결"}</dd>
         <dt>규칙</dt><dd>{check.rules.join(", ") || "없음"}</dd>
-        <dt>개발 항목 ID</dt><dd>{check.devs.join(", ") || "없음"}</dd>
+        <dt>개발 ID</dt><dd>{check.devs.join(", ") || "없음"}</dd>
       </dl>
     </section>
   </div>;

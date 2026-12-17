@@ -112,7 +112,7 @@ export function RuntimeTargetPage() {
                   <CompareRows table={s.comparisons.target} withTime={false} pagination={targetPagination} />
                 </table>
                 <Pagination state={targetPagination} />
-                {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>대상 비교 행이 없습니다.</p>}
+                {s.comparisons.target.rows.length === 0 && <p className={rt.empty}>비교할 대상 정보가 없습니다.</p>}
                 <Technical title="인스턴스 정보">
                   {t.instance_state === "not_configured" ? "Pod 조회 미설정 — 관측 인스턴스를 구분하지 않음"
                     : t.instance_id ? <dl className={rt.instance}>
@@ -141,7 +141,7 @@ export function RuntimeTargetPage() {
                 </table>
                 <Pagination state={baselinePagination} />
                 {s.comparisons.baseline.rows.length === 0 && (
-                  <p className={rt.empty}>{s.comparisons.baseline.state === "not_configured" ? "기준(baseline)이 설정되지 않았습니다." : "기준 비교 행이 없습니다."}</p>
+                  <p className={rt.empty}>{s.comparisons.baseline.state === "not_configured" ? "비교 기준이 없습니다." : "비교할 실행 정보가 없습니다."}</p>
                 )}
               </TableCard>
               <div className="row wrap" style={{ justifyContent: "space-between" }}>

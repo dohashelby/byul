@@ -5,17 +5,17 @@ import { Technical } from "./ui/RuntimeChrome";
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : null;
 const bindingReasons = new Map([
-  ["CURRENT_VERIFICATION_MISSING", "승인 정책에 UPDATE 검증 정보가 없습니다."],
-  ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 판본을 저장소에서 찾지 못했습니다."],
-  ["CURRENT_REPORT_AMBIGUOUS", "승인한 판본과 일치하는 보고서가 여러 개입니다."],
-  ["CURRENT_REPORT_UNVERIFIED_ALLOWED", "이 정책은 UPDATE 검증 없이 승인됐습니다."],
-  ["CURRENT_REPORT_REF_INVALID", "승인 정책의 보고서 참조를 확인할 수 없습니다."],
+  ["CURRENT_VERIFICATION_MISSING", "승인 정책에 검증 정보 없음"],
+  ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 버전 없음"],
+  ["CURRENT_REPORT_AMBIGUOUS", "승인한 버전의 보고서가 여러 개입니다."],
+  ["CURRENT_REPORT_UNVERIFIED_ALLOWED", "검증 없이 승인된 정책"],
+  ["CURRENT_REPORT_REF_INVALID", "승인 정책의 보고서 연결 오류"],
   ["CURRENT_REPORT_CHECK_MISSING", "승인한 보고서에 이 점검 항목이 없습니다."],
   ["CURRENT_BINDING_CHANGED_DURING_READ", "조회 중 승인 상태나 운영 대상이 바뀌었습니다. 다시 조회하세요."],
-  ["RUNTIME_CURRENT_BINDING_UNAVAILABLE", "현재 운영 환경의 승인 정보를 조회할 수 없습니다."],
+  ["RUNTIME_CURRENT_BINDING_UNAVAILABLE", "운영 환경 승인 정보 조회 실패"],
 ]);
 
-const states = { missing: "실행 결과 없음", retired: "UPDATE 실행기 비활성", blocked: "현재 판정 보류", bound: "동일 구성 실행 결과" } as const;
+const states = { missing: "실행 결과 없음", retired: "UPDATE 실행기 비활성", blocked: "판정 보류", bound: "동일 구성 실행 결과" } as const;
 const verdicts = { PASS: "통과", FAIL: "실패", UNKNOWN: "미확인", NOT_APPLICABLE: "해당 없음" } as const;
 
 // Receive the server-owned contract without manufacturing references for older APIs.
@@ -52,8 +52,7 @@ export function RuntimeCheckExecution({ value, frameworkId }: { value: unknown; 
   return <section aria-label={`${frameworkId} UPDATE 실행 결과`}>
     <strong>{states[view.state]}</strong>
     {exporter && view.verdict && <div>기록 판정: {verdicts[view.verdict]}</div>}
-    {reasonText && <div className="small muted">{reasonText}</div>}
-    {!!reasons.length && <Technical title="연결 상태 사유"><ul>{reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></Technical>}
+    {!!reasons.length && <Technical title={reasonText ?? "사유 코드"}><ul>{reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></Technical>}
     {report && <div><Link to={report}>실행 보고서</Link></div>}
     {evidence && <div><a href={evidence}>UPDATE 원증거</a></div>}
     {exporter && !report && !evidence && <div className="muted">조회 가능한 실행 근거 없음</div>}

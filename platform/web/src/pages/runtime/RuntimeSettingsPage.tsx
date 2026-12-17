@@ -66,15 +66,14 @@ export function RuntimeSettingsPage() {
                 <h3>화면</h3>
                 <KeyValue
                   items={[
-                    ["화면 모드", theme === "dark" ? "다크" : theme === "light" ? "라이트" : "운영체제 설정을 따름"],
-                    ["모드 기준", theme ? "직접 선택(이 브라우저에 저장)" : "운영체제 설정을 따름"],
-                    ["자동 갱신", `런타임 상태는 ${RUNTIME_REFRESH_MS / 1000}초마다 조회합니다. 갱신 주기를 선택할 수 있는 목록은 각 화면의 설정을 따릅니다.`],
-                    ["런타임 주소", <span className="mono">{runtimeSource?.mode === "live" ? runtimeSource.detail : runtimeSource?.mode === "example" ? "예시 자료(연결 안 함)" : runtimeSource?.mode === "file" ? "저장 파일" : "미확인"}</span>],
+                    ["화면 모드", theme ? `${theme === "dark" ? "다크" : "라이트"} (이 브라우저에 저장)` : "운영체제 설정 사용"],
+                    ["자동 갱신", `상태 ${RUNTIME_REFRESH_MS / 1000}초마다, 목록은 화면별 설정 사용`],
+                    ["런타임 주소", <span className="mono">{runtimeSource?.mode === "live" ? runtimeSource.detail || "주소 미제공" : runtimeSource?.mode === "example" ? "예시 자료(연결 안 함)" : runtimeSource?.mode === "file" ? "저장 파일" : "미확인"}</span>],
                     ["실행 환경", s.environment ?? "기록 없음"],
                     ["실행 ID", s.run_id ? <CopyValue value={s.run_id} label="실행 ID" /> : "기록 없음"],
                   ]}
                 />
-                <p className="notice">운영 설정에서 수집 주기를 확인하고 센서별 수신 상태는 수집 상태 화면에서 확인하세요.</p>
+                <p className="notice"><Link to="/runtime/observe/collectors">센서별 수집 상태</Link></p>
               </article>
               <article className="card card-pad stack">
                 <h3>인증</h3>

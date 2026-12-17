@@ -44,7 +44,7 @@ export function NotificationSettings({ admin }: { admin: string }) {
         onClick={() => { setEdit(undefined); setSaved(false); setError(""); void query.refetch(); }}>채널 다시 조회</button>
     </div>
     {data && (data.status === "not_configured" || !channels.length ?
-      <p>서버의 BYUL_NOTIFY_DIR에 등록된 채널과 접근 권한을 확인하세요.</p> :
+      <details data-technical><summary>채널 연결 방법</summary>서버의 BYUL_NOTIFY_DIR에 등록된 채널과 접근 권한을 확인하세요.</details> :
       <>
         <form className={s.actions} onSubmit={submit}>
           <label>등록 채널 <select className="select" disabled={busy || query.isFetching || query.isError}

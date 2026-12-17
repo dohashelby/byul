@@ -72,9 +72,10 @@ function Editor({ row, group, data, applied, save, dirty, preview }: {
       </select></label>}
     </div>
     {group && row && <p>구성원 {members.length}명 · {members.map(u => u.principal_id).join(", ") || "없음"}</p>}
-    <p className="small muted">{group ? "그룹 기본값은 개인 설정이 없는 구성원에게 각각 적용됩니다." :
-      "빈 항목은 그룹 기본값을 따릅니다. 요청·토큰 한도는 다섯 항목을 모두 비우면 그룹 설정으로 돌아갑니다."}
-      {" "}여러 값은 쉼표로 구분하세요. 쉼표를 포함한 모델 이름은 ["model,a", "model-b"]처럼 입력하세요.</p>
+    <p className="small muted">{group ? "개인 설정이 없으면 그룹 기본값을 사용합니다." :
+      "빈 항목은 그룹 설정을 따릅니다. 그룹 한도를 쓰려면 요청·토큰 한도 다섯 항목을 모두 비우세요."}
+      {" "}여러 값은 쉼표로 구분하세요.</p>
+    <details data-technical><summary>모델 이름에 쉼표가 있다면</summary><code>["model,a", "model-b"]</code>처럼 입력하세요.</details>
     <div className={s.fields}>
       {(["roles", "allowed_models", "allowed_tools"] as const).map(key => <label key={key}>{fields[key]}
         <input className="input" name={key} defaultValue={key === "allowed_models" ? modelInput(row?.allowed_models) : row?.[key]?.join(", ")} disabled={key === "allowed_tools" && deny} />

@@ -14,7 +14,7 @@ beforeEach(()=>role("evidence_exporter"));afterEach(()=>__setAuthForTest({status
 function show(execution:unknown){mockApi({"/api/runtime/checks":coverage(execution)});renderAt("/runtime/observe/checks","/runtime/observe/checks",<RuntimeCheckScope/>);return screen.findByRole("region",{name:`${id} UPDATE 실행 결과`});}
 describe("UPDATE 실행과 관측의 분리",()=>{
  it("미관측에서도 동일 구성 실행 판정·정확한 보고서·원증거를 별도로 제공한다",async()=>{const region=await show(value);expect(screen.getByText("미관측")).toBeTruthy();expect(within(region).getByText("기록 판정: 통과")).toBeTruthy();expect(within(region).getByRole("link",{name:"실행 보고서"}).getAttribute("href")).toBe(value.links.report);expect(within(region).getByRole("link",{name:"UPDATE 원증거"}).getAttribute("href")).toBe(value.links.evidence);});
- it.each(["STALE","TARGET_MISMATCH","EVIDENCE_REPLACED","REPORT_NOT_FOUND"])("blocked PASS는 현재 통과로 표시하지 않음: %s",async(reason)=>{const region=await show({...value,state:"blocked",reason_codes:[reason]});expect(within(region).getByText("현재 판정 보류")).toBeTruthy();expect(within(region).queryByText(/통과/)).toBeNull();});
+ it.each(["STALE","TARGET_MISMATCH","EVIDENCE_REPLACED","REPORT_NOT_FOUND"])("blocked PASS는 현재 통과로 표시하지 않음: %s",async(reason)=>{const region=await show({...value,state:"blocked",reason_codes:[reason]});expect(within(region).getByText("판정 보류")).toBeTruthy();expect(within(region).queryByText(/통과/)).toBeNull();});
  it("viewer에게 잘못 온 참조·링크·판정도 화면에서 내보내지 않는다",async()=>{role("viewer");const region=await show(value);expect(within(region).queryByRole("link")).toBeNull();expect(within(region).queryByText(/기록 판정:/)).toBeNull();});
  it.each(["missing","retired"])("%s 상태는 가짜 PASS·링크를 만들지 않는다",async(state)=>{const region=await show({...value,state});expect(within(region).queryByText(/통과/)).toBeNull();expect(within(region).queryByRole("link")).toBeNull();});
  it("구 API·잘못된 상태에서 통과를 합성하지 않는다",async()=>{expect(executionView(undefined)).toBeNull();expect(executionView({state:"PASS"})).toBeNull();await show({...value,state:"bound",recorded_verdict:"PASS_BY_OBSERVATION"});expect(screen.queryByText(/기록 판정:/)).toBeNull();});
@@ -72,9 +72,9 @@ describe("보류 원증거와 비통과 판정 보존",()=>{
 });
 
 it.each([
-  ["CURRENT_VERIFICATION_MISSING", "승인 정책에 UPDATE 검증 정보가 없습니다."],
-  ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 판본을 저장소에서 찾지 못했습니다."],
-  ["CURRENT_REPORT_AMBIGUOUS", "승인한 판본과 일치하는 보고서가 여러 개입니다."],
+  ["CURRENT_VERIFICATION_MISSING", "승인 정책에 검증 정보 없음"],
+  ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 버전 없음"],
+  ["CURRENT_REPORT_AMBIGUOUS", "승인한 버전의 보고서가 여러 개입니다."],
 ])("연결 보류 사유를 바로 표시한다 %s", async (reason, text) => {
   const region = await show({ state: "blocked", reason_codes: [reason] });
   expect(within(region).getByText(text)).toBeTruthy();

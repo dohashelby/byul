@@ -12,7 +12,7 @@ describe("선정 점검과 실행 근거",()=>{
  });
  it("비활성 실행기와 증거 표시·API 수집 범위의 사건 링크",async()=>{
   mockApi({"/api/runtime/checks":data});renderAt("/runtime/observe/checks?period=custom&from=2026-12-16T00:00:00Z&to=2026-12-16T01:00:00Z","/runtime/observe/checks",<RuntimeCheckScope/>);
-  const row=(await screen.findByText("CHK-OBS-012")).closest("tr")!;fireEvent.click(within(row).getByRole("button",{name:"지원 범위"}));expect(screen.getByText("UPDATE 실행기 비활성")).toBeTruthy();
+  const row=(await screen.findByText("CHK-OBS-012")).closest("tr")!;fireEvent.click(within(row).getByRole("button",{name:"지원 범위"}));expect(screen.getByText("UPDATE 실행기").nextElementSibling?.textContent).toBe("비활성");
   expect(within(row).getByRole("link",{name:"관련 사건 1건"}).getAttribute("href")).toBe("/runtime/events?period=all&check=OBS-12");expect(within(row).getByRole("link",{name:"synthetic-evidence"}).getAttribute("href")).toContain("sha256="+"b".repeat(64));
  });
  it("선언만 있는 사건을 미관측으로 합치지 않고 연결 보류를 표시한다",async()=>{

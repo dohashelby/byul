@@ -58,7 +58,7 @@ export function RetentionSettings({ admin, report }: { admin: string; report?: R
       <p>삭제 모드 (조회 전용) · {!current ? "확인 전" : current.enforce ? "자동 삭제" : "삭제 대상 집계만 수행"}
         {current && !current.managed && " · Gateway에 보존 설정 파일이 연결되지 않았습니다."}
         {current?.error && " · Gateway가 보존 설정 파일을 읽지 못했습니다."}</p>
-      <p className="small muted">요청·거부 기록, 엔진 수신 기록, 관측 기록에 적용합니다. 자동 삭제 모드에서 기간이나 용량을 줄이면 다음 정리 때 기준을 초과한 오래된 기록이 삭제될 수 있습니다. 증거 보존 대상으로 지정한 기록은 유지합니다.</p>
+      <p className="small muted">요청·거부, 엔진 수신, 관측 기록에 적용합니다. 자동 삭제 모드에서 기간이나 용량을 줄이면 다음 정리 때 오래된 기록이 삭제될 수 있습니다. 보존 지정한 증거는 유지합니다.</p>
       {report && <p>최근 정리 점검 · 저널 {bytes == null ? "용량 미확인" : bytes.toLocaleString("ko-KR") + "바이트"}
         {" · "}당시 정리 대상 {report.removable_lines == null ? "미확인" : report.removable_lines.toLocaleString("ko-KR") + "줄"}
         {report.holds_state === "error" && " · 보존 목록 확인 실패로 삭제 보류"}

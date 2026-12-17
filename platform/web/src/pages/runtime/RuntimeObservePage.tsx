@@ -412,7 +412,7 @@ export function RuntimeObservePage() {
           <Pagination state={pagination} />
           {tetragon.length === 0 && <p className={rt.empty}>프로세스·파일 이벤트 미수집. 수집 상태와 기간을 확인하세요.</p>}
           <p className="notice" style={{ padding: "8px 16px 12px" }}>
-            프로세스·파일 이벤트 (Tetragon)의 Override는 차단 시도 기록입니다. 실제 EPERM 결과는 「검증 시험 (Lab)」의 L-05 결과에서 확인합니다.
+            Override는 차단 시도입니다. 실제 접근 거부(EPERM)는 Lab 시험 L-05에서 확인하세요.
           </p>
         </TableCard>
         }</Query>

@@ -55,7 +55,7 @@ export function MaintenanceSettings({ admin }: { admin: string }) {
       {(busy || query.isFetching || notice) && <strong role="status">{busy ? "작업 중" : query.isFetching ? "조회 중" : notice}</strong>}
     </div>
     {(error || query.isError) && <p role="alert">{error || "유지보수 상태를 조회하지 못했습니다. 서버 설정과 디렉터리 접근 권한을 확인하세요."}</p>}
-    {data && !data.configured && <p>유지보수 디렉터리 미연결 · 서버의 BYUL_MAINTENANCE_DIR 설정을 확인하세요.</p>}
+    {data && !data.configured && <details data-technical><summary>유지보수 폴더 미연결</summary>서버의 BYUL_MAINTENANCE_DIR에 폴더 경로를 지정하세요.</details>}
     {data?.configured && <fieldset disabled={busy || query.isError || query.isFetching || !!error}
       className="stack" style={{ margin: 0, padding: 0, border: 0, minWidth: 0 }}>
       <h4>설치 판본</h4>

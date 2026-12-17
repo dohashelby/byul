@@ -32,7 +32,7 @@ it("연결한 Lab 폴더가 비어 있으면 파일 없음으로 표시한다", 
     configured_path: "/srv/serving/observation/lab-reports" }, source: SOURCE } });
   renderAt("/runtime/enforce/lab", "/runtime/enforce/:sub", <RuntimeEnforcePage />);
   expect(await screen.findByText("lab 보고서 파일을 찾지 못했습니다.")).toBeTruthy();
-  expect(screen.queryByText(/lab 보고서가 설정되지 않았습니다/)).toBeNull();
+  expect(screen.queryByText(/Lab 보고서 미설정/)).toBeNull();
 });
 
 it("과거 Lab 결과의 회차·환경·시작/완료 시각과 현재 상태와의 구분을 표시한다", async () => {
@@ -47,7 +47,7 @@ it("과거 Lab 결과의 회차·환경·시작/완료 시각과 현재 상태�
   expect(screen.getByText("시작")).toBeTruthy();
   expect(screen.getByText("완료")).toBeTruthy();
   expect(screen.getAllByText(/2020/).length).toBe(2);
-  expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
+  expect(screen.getByText(/시험 당시의 결과입니다. 현재 차단 여부는 별도로 확인하세요/)).toBeTruthy();
 });
 
 it.each(["within", "within configured period"])("정책 기간 결과 %s를 한글로 표시한다", async result => {
@@ -83,7 +83,7 @@ it("AWS Lab 사례 ID와 미확인 판정을 해당 회차 환경·시각과 함
   expect(screen.getByText("byul-aws-lab · serving-lab")).toBeTruthy();
   expect(screen.getByText("근거 부족·미확인")).toBeTruthy();
   expect(screen.getAllByText(/2020/).length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
+  expect(screen.getByText(/시험 당시의 결과입니다. 현재 차단 여부는 별도로 확인하세요/)).toBeTruthy();
 });
 
 it.each([[0, "0"], [undefined, "미수집"], [3, "3"]])(
@@ -227,4 +227,16 @@ it.each([
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   expect(await screen.findByText(label)).toBeTruthy();
   expect(screen.getByText("수집 상태", { selector: "th" })).toBeTruthy();
+});
+
+it("Hubble 드롭만으로 정책 차단이나 Lab 통과를 표시하지 않는다", async () => {
+  const status = structuredClone(STATUS);
+  status.observations.real_hubble_dropped = 3;
+  mockApi({
+    "/api/runtime/status": { item: status, source: SOURCE },
+    "/api/runtime/lab-report": { item: { state: "not_configured", report: null }, source: SOURCE },
+  });
+  renderAt("/runtime/enforce/cilium", "/runtime/enforce/:sub", <RuntimeEnforcePage />);
+  expect(await screen.findByText("Hubble 드롭 3건 (모든 원인)")).toBeTruthy();
+  expect(screen.queryByText(/차단 근거 있음|L-02 통과/)).toBeNull();
 });

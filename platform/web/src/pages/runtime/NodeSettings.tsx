@@ -88,7 +88,7 @@ export function NodeSettings({ admin }: { admin: string }) {
         <Link to="/runtime/enforce/tetragon">센서 정책</Link>
         <Link to="/update/results">검증 결과와 배포</Link>
       </div>
-      {!settings || data.status === "not_configured" ? <p>서버의 BYUL_NODE_CONFIG_FILE과 설정 파일을 확인하세요.</p> :
+      {!settings || data.status === "not_configured" ? <details data-technical><summary>설정 파일 연결 방법</summary>서버의 BYUL_NODE_CONFIG_FILE에 설정 파일 경로를 지정하세요.</details> :
         <fieldset disabled={busy || query.isError || query.isFetching} className="stack" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <p className="small muted">저장 후 Gateway를 재시작해야 변경값을 사용할 수 있습니다. 엔진 종류와 서비스 포트 변경은 배포 절차에서 처리합니다.</p>
           <form key={query.dataUpdatedAt} className="stack" onSubmit={submit} onChange={() => { setDirty(true); setNotice(""); }}>

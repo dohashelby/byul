@@ -156,7 +156,7 @@
 }
 .content .refresh button {color:var(--accent);font-weight:600}
 .content .filters label+label {margin-left:5px}
-.content .refresh time {font-size:11px}
+.content .refresh time {font-size:12px}
 .content :is(.refresh,.filters) :is(select,button):hover {border-color:var(--accent)}
 .status,.section,.statCard {
   border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);
@@ -201,7 +201,7 @@
 .statCard .metricTrend[data-result] {position:absolute;top:40px;right:15px;width:42%;height:29px;color:var(--stat)}
 .statCard .spark path:last-child {stroke-width:1.7;stroke-opacity:1}
 .statCard .spark path:first-child {opacity:.11}
-.statCard > a + a {position:absolute;right:12px;top:14px;color:var(--accent);font-size:11px}
+.statCard > a + a {position:absolute;right:12px;top:14px;color:var(--accent);font-size:12px}
 .lower {gap:14px;align-items:stretch;grid-template-columns:minmax(0,2.1fr) minmax(305px,1fr)}
 .lower:empty {display:none}
 .lower > :only-child {grid-column:1/-1}
@@ -265,7 +265,6 @@
 .content .statCard[data-result=detected] .metricTrend {color:var(--meaning-detected)}
 .content .lower .section {gap:10px;box-shadow:none}
 .content .lower .targetCell {overflow-wrap:anywhere;max-width:160px}
-.content h1 {font-size:24px}
 .content h2 {font-size:16px}
 .content .lower .reasons strong {color:var(--ink)}
 .content .lower .reasons a {color:var(--ink);border:0;min-height:40px}
@@ -301,6 +300,6 @@
   .content [data-runtime-align="title"] h1 {font-size:20px}
   .content .filters label+label {margin-left:0}
   .content .filters label {min-width:0}
-  .content .example {font-size:10px}
+  .content .example {font-size:12px}
   .content :global(.sp-mode) button {padding:4px 7px;min-width:69px;min-height:35px}
 }

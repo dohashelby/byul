@@ -11,7 +11,7 @@ from .response_preparation import response_case_inputs
 from .trial_scope import _scope
 
 PROFILE = 'sglang-owned-response-source-cases/1'
-UPSTREAM_SOURCE = {'guard.executors.kubernetes_response_content': 'a0a11a5c21dc7e6998be3028ed24adf9637b4d8243e2943bb4e5d8e5cb384457', 'guard.executors.response_content': '2e2b9e32ae348c95a0aff4c594da618d92f5d36e1b53eb98ef3389be820e7e1d', 'guard.runtime.kubernetes_http': 'f81ab524076e1f940cf5c3669350452f512b497f6bca3e5b9a38d2fde2fad410', 'guard.runtime.kubernetes_routes': '4ee60f0214409fda0b1c9accd956ce1499cdb320f0442e57b1def1cc3b5a28ba', 'guard.executors.content_common': '0f410e2ff6c91d77f411b1529023fc2d50fa1f2b8e502c6c2019fa375bcd2421', 'guard.executors.response_projection': '45a18fb73f6a378ffe67180271caca66c7627e3a9415eee3728cc25878f60c95', 'guard.executors.http_common': 'f155c7a7956fca21ac980bc4b6f42ee5358110a685bd0d9ff2b0d1d878f071c7'}
+UPSTREAM_SOURCE = {'guard.executors.kubernetes_response_content': 'a0a11a5c21dc7e6998be3028ed24adf9637b4d8243e2943bb4e5d8e5cb384457', 'guard.executors.response_content': '2e2b9e32ae348c95a0aff4c594da618d92f5d36e1b53eb98ef3389be820e7e1d', 'guard.runtime.kubernetes_http': 'adc2be3b3fc44337571b528985076ccbe2148a6dadcc86b6d9d09710dc1af0e3', 'guard.runtime.kubernetes_routes': '4ee60f0214409fda0b1c9accd956ce1499cdb320f0442e57b1def1cc3b5a28ba', 'guard.executors.content_common': '0f410e2ff6c91d77f411b1529023fc2d50fa1f2b8e502c6c2019fa375bcd2421', 'guard.executors.response_projection': '45a18fb73f6a378ffe67180271caca66c7627e3a9415eee3728cc25878f60c95', 'guard.executors.http_common': 'f155c7a7956fca21ac980bc4b6f42ee5358110a685bd0d9ff2b0d1d878f071c7'}
 
 
 def upstream_response_executor():

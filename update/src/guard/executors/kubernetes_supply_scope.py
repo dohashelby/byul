@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from guard.collectors import engine_callbacks
 from guard.models import canonical_json, sha256_hex
 from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesHTTP
+from guard.runtime.kubernetes_supply_boundary import supply_mount_exclusivity
 from . import supply_scope_rules as rules
 from . import sensor_overlay_target, supply_window_inputs
 from .node_execution_scope import surface
@@ -100,12 +101,12 @@ def collect_scope(executor, ctx, *, template_sha256, template_path, role_pins):
         from guard.collectors import gpu_input_producers as producers
         from .common_consumption import supply_reads
         from .kubernetes_normal_startup_load import sensor_overlay
-        mount_before = transport.supply_mount_exclusivity(roots)
+        mount_before = supply_mount_exclusivity(transport, roots)
         value = transport.engine_attempt_events(manifest['session'])
         processes, truncated = value['processes'], value['truncated']
         files = producers.supply_open_files(processes)
         hashes = transport.engine_supply_hashes(roots, files) if files else []
-        mount_after = transport.supply_mount_exclusivity(roots)
+        mount_after = supply_mount_exclusivity(transport, roots)
         scope = {'environment_ref': ctx.env.ref().model_dump(mode='json'),
                  'target_sha256': sha256_hex(canonical_json(ctx.target)), 'prepared_sha256': prepared_sha256,
                  'session': manifest['session']}

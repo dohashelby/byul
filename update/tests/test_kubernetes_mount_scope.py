@@ -65,7 +65,8 @@ def test_record_drops_the_attribution_gap_only_when_both_checks_are_exclusive():
 def test_callback_scopes_inventory_and_rejects_partial_lists():
     from types import SimpleNamespace
     import pytest
-    from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
+    from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError
+    from guard.runtime.kubernetes_supply_boundary import supply_mount_exclusivity as check
 
     calls = []
     pod = engine(models={"emptyDir": {}})
@@ -78,7 +79,6 @@ def test_callback_scopes_inventory_and_rejects_partial_lists():
     client = SimpleNamespace(profile=ENGINE_CALLBACK_PROFILE, binding={"engine": {
         "namespace":"lab", "container":"engine", "pod":"worker", "pod_uid":"u-engine"}},
         _verify=lambda: None, _call=call)
-    check = KubernetesHTTP.supply_mount_exclusivity
     assert check(client, ROOTS[:1])[0]["exclusive"] and not calls
     pod = engine(models={"persistentVolumeClaim":{"claimName":"m"}})
     peer = deepcopy(pod)

@@ -1905,6 +1905,16 @@
       "manifest_sha256": "16ae811aef1f5b754d55732cdd86e41fda5c88810c392fc4cc228a2798b2f151",
       "reviewed_by": "Codex / Runtime 7cc1bca0 + #341 c65c99f9, SUP-13 isolated transport and merged source inventory review",
       "reviewed_at": "2026-12-17T09:48:50+00:00"
+    },
+    {
+      "manifest_sha256": "a165bc38a6a4ab87c0198cc88fa3b13a6f6007c8cc81a04b94d251fed02bf427",
+      "reviewed_by": "Codex / f57c330d SUP-03 scoped inventory isolation, restore qualified HTTP collector bytes from c65c99f9",
+      "reviewed_at": "2026-12-17T09:55:12+00:00"
+    },
+    {
+      "manifest_sha256": "76802682fb8c153b71a96d84e3db9329714b92096512044dcc2f506da68ad9ab",
+      "reviewed_by": "Codex / SUP-03 shared scoped inventory for both callback transports, retaining original profile selection",
+      "reviewed_at": "2026-12-17T09:56:43+00:00"
     }
   ]
 }

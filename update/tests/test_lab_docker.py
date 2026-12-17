@@ -59,7 +59,7 @@ def _api_transport_cli(docker, run_id, network, pinned, run_dir, env):
         "--network", network, "--cgroupns=private", "--pull=never",
         "--mount", f"type=bind,src={source},dst=/api/server.py,readonly",
         pinned, "python", "-u", "/api/server.py"], timeout=30)
-    lab._wait(lambda: "lab-stub listening" in docker.logs(name, timeout=5), "owned API transport source")
+    lab._wait(lambda remaining: "lab-stub listening" in docker.logs(name, timeout=min(5, remaining)), "owned API transport source")
     raw = docker.inspect_json(name, timeout=5)
     endpoint = raw["NetworkSettings"]["Networks"][network]
     directory = run_dir / "api-transport"
@@ -199,7 +199,7 @@ def test_lab_topology_end_to_end(tmp_path, topology, expected):
             "--network", target["origins"]["trusted"]["network"], "--cgroupns=private", "--pull=never",
             pinned, "python", "-c", "import socket,time; s=socket.socket(); s.bind(('0.0.0.0',18000)); "
             "s.listen(1); print('RESOURCE_READY',flush=True); time.sleep(300)"], timeout=30)
-        lab._wait(lambda: "RESOURCE_READY" in docker.logs(resource_name, timeout=30), "owned resource fixture")
+        lab._wait(lambda remaining: "RESOURCE_READY" in docker.logs(resource_name, timeout=min(30, remaining)), "owned resource fixture")
         from guard.executors.pressure_resources import capture_resource_sample
         resource_target = {"run_id": run_id, "engine": {"container": resource_name, "image_digest": pinned}}
         _lifecycle_session_inventory(docker, resource_target, pinned)
@@ -225,7 +225,7 @@ def test_lab_topology_end_to_end(tmp_path, topology, expected):
         docker._docker(["run", "-d", "--name", receiver_name, "--label", docker.label,
             "--network", trusted_network, "--cgroupns=private", "--pull=never",
             pinned, *receiver_command], timeout=30)
-        lab._wait(lambda: egress_receiver.READY in docker.logs(receiver_name, timeout=30),
+        lab._wait(lambda remaining: egress_receiver.READY in docker.logs(receiver_name, timeout=min(30, remaining)),
                   "owned egress receiver fixture")
         source_inspect = docker.inspect_json(resource_name, timeout=5)
         receiver_inspect = docker.inspect_json(receiver_name, timeout=5)

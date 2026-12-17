@@ -63,7 +63,7 @@ def bundle(directory, reference, *, engine):
     if {"SUP-09", "SUP-11"} & supply_producer.CASES.keys():
         sources.update(model_code_assets(engine))
     if "SUP-10" in supply_producer.CASES:
-        sources.update(plugin_assets())
+        sources.update(plugin_assets(engine))
     with zipfile.ZipFile(archive, "x") as z:
         for name, data in sorted({**sources, "__main__.py": (here / "supply_producer.py").read_bytes()}.items()):
             z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_DEFLATED)
@@ -147,14 +147,29 @@ PLUGIN_ASSETS = {f"byul_b_cpu_probe/{name}.py": f"plugin-fixture-{name}.py"
 PLUGIN_PROJECT_ASSET = "plugin-fixture-pyproject.toml"
 
 
-def plugin_assets():
+# The SUP-10 probe driver whose fixture, cases and asset names are all profile data (2026-12-17: SGLang).
+INSTALLED_PLUGIN_DRIVER = "installed-plugin-groups"
+PLUGIN_FIXTURE_PINS = ("FIXTURE_SCOPE", "FIXTURE_SHA256", "FIXTURE_PROJECT_SHA256", "FIXTURE_DIST",
+                       "FIXTURE_ENTRYPOINTS")
+
+
+def plugin_assets(engine=None):
     """SUP-10 producer inputs the role Pod cannot build itself (it has no guard package).
 
-    The harmless plugin fixture bytes and its `pyproject.toml`, refused unless they match the pins
-    of the existing `tools.b1_plugin_cpu` collector (file bytes, project bytes and the declared
-    entry points), and the product's ten `plugin_loading` cases (`plugin-cases.json`,
-    `byul-supply-plugin-cases/1`). The fixture folder itself is read, never changed.
+    `engine` (None: the profile data's default engine) picks the probe's SUP-10 profile row. The
+    original vLLM row: the harmless plugin fixture bytes and its `pyproject.toml`, refused unless they
+    match the pins of the existing `tools.b1_plugin_cpu` collector (file bytes, project bytes and the
+    declared entry points), and the product's ten `plugin_loading` cases (`plugin-cases.json`,
+    `byul-supply-plugin-cases/1`). An installed-driver row (SGLang): `_installed_plugin_assets`. An
+    engine without a SUP-10 row gets none. The fixture folder itself is read, never changed.
     """
+    profiles = json.loads((Path(__file__).resolve().parent / ENGINE_PROFILES).read_bytes())
+    engine = profiles["default_engine"] if engine is None else engine
+    row = (profiles["engines"].get(engine) or {}).get("SUP-10")
+    if type(row) is not dict:
+        return {}
+    if row.get("driver") == INSTALLED_PLUGIN_DRIVER:
+        return _installed_plugin_assets(engine, row)
     import tomllib
     from types import SimpleNamespace
     from guard.executors.plugin_loading import CASES, GROUPS
@@ -181,6 +196,50 @@ def plugin_assets():
     out["plugin-cases.json"] = json.dumps(
         {"schema": "byul-supply-plugin-cases/1", "cases": [list(case) for case in CASES], "fixture": fixture,
          "project": {"asset": PLUGIN_PROJECT_ASSET, "sha256": b1.FIXTURE_PROJECT_SHA256}},
+        sort_keys=True, separators=(",", ":")).encode()
+    return out
+
+
+def _installed_plugin_assets(engine, row):
+    """SUP-10 inputs of an installed-driver profile row (SGLang, 2026-12-17), every name from the row.
+
+    The product's own case table of `engine` (`guard.executors.plugin_loading.table`, adapter data) must
+    equal the row's cases, groups, names, phases and variables; the fixture bytes and `pyproject.toml`
+    must match the pins of the row's `tools` module (read from source, never imported). The bundle gets
+    the fixture under the row's asset names and the cases asset (`cases_schema`) the probe checks again.
+    """
+    import tomllib
+    from guard.executors.plugin_loading import table
+    fixture = row["fixture"]
+    product = table(engine)
+    if (product is None
+            or [[case["case_id"], case["group"], case["variable"], case["configured"]] for case in product["cases"]]
+            != row["cases"]
+            or any(product[key] != row[key] for key in ("groups", "names", "phases", "variables"))):
+        raise ValueError("PLUGIN_CASES_PROFILE_MISMATCH")
+    origin, pins = _tool_constants(fixture["tool"], set(PLUGIN_FIXTURE_PINS))
+    root = origin.resolve().parents[2] / pins["FIXTURE_SCOPE"][0]
+    present = {path.relative_to(root).as_posix() for path in root.rglob("*.py")}
+    if (set(pins["FIXTURE_SHA256"]) != set(fixture["assets"]) or present != set(fixture["assets"])
+            or pins["FIXTURE_DIST"] != fixture["dist"]):
+        raise ValueError("PLUGIN_CPU_FIXTURE_SOURCE_MISMATCH")
+    out, manifest_fixture = {}, {}
+    for relative, digest in sorted(pins["FIXTURE_SHA256"].items()):
+        raw = (root / relative).read_bytes()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError("PLUGIN_CPU_FIXTURE_SOURCE_MISMATCH")
+        out[fixture["assets"][relative]] = raw
+        manifest_fixture[relative] = {"asset": fixture["assets"][relative], "sha256": digest}
+    project = (root / "pyproject.toml").read_bytes()
+    definition = tomllib.loads(project.decode())["project"]
+    if (sha256(project).hexdigest() != pins["FIXTURE_PROJECT_SHA256"] or definition["name"] != pins["FIXTURE_DIST"]
+            or definition["entry-points"] != pins["FIXTURE_ENTRYPOINTS"]
+            or sorted(definition["entry-points"]) != sorted(row["groups"])):
+        raise ValueError("PLUGIN_CPU_FIXTURE_PROJECT_MISMATCH")
+    out[fixture["project_asset"]] = project
+    out[row["cases_asset"]] = json.dumps(
+        {"schema": row["cases_schema"], "engine": engine, "cases": row["cases"], "fixture": manifest_fixture,
+         "project": {"asset": fixture["project_asset"], "sha256": pins["FIXTURE_PROJECT_SHA256"]}},
         sort_keys=True, separators=(",", ":")).encode()
     return out
 

@@ -200,9 +200,18 @@ def _worker_shard(rows, values):
     return violations, [] if rows else ["rank_load_record_unavailable"]
 
 
-def _plugin(rows, values):
-    legacy, added, invalid = _partition(rows, plugin_runner.CONTRACT)
-    projected = plugin_loading.project(legacy)
+def _plugin(rows, values, engine=None):
+    """The run engine's own SUP-10 case table (data); an engine without one has no judged case."""
+    table = plugin_loading.table(engine)
+    if table is None or table["runner_contract"] not in (None, plugin_runner.CONTRACT):
+        return [], ["plugin_case_table_unavailable"]
+    if table["runner_contract"] is None:
+        # This engine has no runner contract: a contract row of any kind is unsupported here.
+        legacy = [row for row in rows if type(row) is dict and "contract" not in row]
+        added, invalid = [], [row for row in rows if type(row) is not dict or "contract" in row]
+    else:
+        legacy, added, invalid = _partition(rows, table["runner_contract"])
+    projected = plugin_loading.project(legacy, table)
     missing = [] if projected["plugin_cpu_cases_complete"]["value"] else ["plugin_cases_incomplete"]
     violations = [{"reason": "unapproved_plugin_executed", "case": key}
                   for key in projected["plugin_loading_confirmed_violations"]["value"] or []]
@@ -248,19 +257,25 @@ EVALUATORS = {"LIF-01": _stage_budget, "LIF-02": _fetch_retry, "PLT-03": _fetch_
 
 
 MODEL_CODE_CHECKS = frozenset({"SUP-09", "SUP-11"})
+# Evaluators whose case table is engine data (`guard.adapters`): they also take the run's engine name
+# (None: the data's default table, the original vLLM cases).
+ENGINE_TABLE_CHECKS = frozenset({"SUP-10"})
 
 
-def evaluate_record(check_id, packet, values, *, model_code_entries=None):
+def evaluate_record(check_id, packet, values, *, model_code_entries=None, engine=None):
     """Violations and missing items of one record.
 
     `model_code_entries` (SUP-09·SUP-11 only) are the loader entries of the environment's engine
     (adapter data, 2026-12-17); None keeps the original case matrix (`dynamic_code_cpu.ENTRIES`).
+    `engine` (SUP-10 only) selects the plugin case table (adapter data); None is the default table.
     """
     evaluator = EVALUATORS.get(check_id)
     if evaluator is None:
         return [], []
     if model_code_entries is not None and check_id in MODEL_CODE_CHECKS:
         return evaluator(packet["rows"], values, model_code_entries)
+    if check_id in ENGINE_TABLE_CHECKS:
+        return evaluator(packet["rows"], values, engine=engine)
     return evaluator(packet["rows"], values)
 
 

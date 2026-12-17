@@ -45,6 +45,11 @@
         "basis": "원래 vLLM 탐침 그대로: SUP-09 사례 행렬과 자식을 Python 모드만 바꿔 돈다.",
         "entries": ["autoconfig", "vllm-config"],
         "scope": "installed transformers AutoConfig and vLLM get_config loaders in fresh CPU Python children (normal/-O/-OO) over the owned harmless marker fixture in a GPU-less role Pod of the version's engine image; not an engine boot"
+      },
+      "SUP-10": {
+        "driver": "vllm-plugin-groups",
+        "basis": "원래 vLLM 탐침 그대로: 묶음의 plugin-cases.json(guard plugin_loading 기본 표 10사례, tools.b1_plugin_cpu 고정 무해 fixture)과 탐침의 vLLM 구동기(run_case: load_general_plugins, endpoint attach·init·TestClient, _load_logitsprocs_plugins, get_io_processor(plugin_from_init))가 사례마다 새 CPU 자식에서 VLLM_PLUGINS만 바꿔 돈다.",
+        "scope": "installed_vllm_general_endpoint_logits_io_plugin_loaders"
       }
     },
     "sglang": {
@@ -221,6 +226,82 @@
         "gap_codes": {"installed_package_unlocated": "SUP11_SGLANG_INSTALLED_PACKAGE_UNLOCATED",
                       "installed_source_unreviewed": "SUP11_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
         "unobserved_gap_code": "SUP11_SGLANG_MATRIX_UNOBSERVED"
+      },
+      "SUP-10": {
+        "driver": "installed-plugin-groups",
+        "basis": "2026-12-17 사용자 결정(SUP-10 비승인 플러그인 적재, HIGH): GPU 없는 역할 Pod에서 설치된 SGLang 적재기를 사례마다 새 CPU 자식으로 구동한다. 서빙 엔진에는 아무것도 붙이지 않는다. SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 경로: (1) platform 그룹 sglang.srt.platforms — `import sglang`이 sglang/__init__ → sglang.srt.utils → utils/common의 `from sglang.srt.platforms import current_platform`으로 플랫폼을 바로 해석한다(_resolve_platform). SGLANG_PLATFORM이 없으면 load_plugins_by_group으로 모든 platform 플러그인을 ep.load()하고 activate()를 부르며, 있으면 그 이름 하나만 적재한다. (2) general 그룹 sglang.srt.plugins — launch_server 주 프로세스·scheduler·detokenizer·DP 제어기가 load_plugins()로 발견한 함수를 실행하고 HookRegistry.apply_hooks()를 부른다. 허용 목록 SGLANG_PLUGINS는 load_plugins_by_group이 두 그룹에 적용하며 비었거나 없으면 제한이 없다(environ EnvStr(\"\"), `if allowed_str:`). 기본 기동(판본 행 launch.env)은 두 변수를 두지 않는다(python3 -m sglang.launch_server도 주 프로세스에서 load_plugins()를 부른다). 그래서 자식은 첫 엔진 import 전에 설치 bytes를 고정값과 대조하고 적재기 모듈 이름이 그 파일로 풀리는지(부모 package import 없이 finder 사슬로) 확인한 뒤, 그 import부터 표식을 모은다(target_started). general 사례는 이어서 load_plugins()를, platform 사례는 current_platform을 읽는다. 고정값은 태그 소스 크기·SHA 후보(확장 native_b inventory·plugin_environment_observation과 같은 값, 이미지 bytes 미대조): 부모와 자식이 설치 bytes를 대조하고, 다르면 자식을 돌리지 않고 원인 코드로 끝난다. plugins/__init__.py·hook_registry.py·environ의 EnvField/EnvStr는 두 판본 같고 platforms/__init__.py는 0.5.23에서 SAIL 대체 분기만 더해졌다(플러그인 적재·선택 본문 같음). platform 그룹은 GPU 없는 Pod에서 안전하게 구동된다: fixture의 승인 platform 항목은 SGLang 자체 기본 클래스 sglang.srt.platforms.interface.SRTPlatform 이름을 돌려주고(활성 1개), 비승인 항목은 None(하드웨어 없음)을 돌려준다. 그래서 장치 대체 분기(torch.cuda 등)에 가지 않고 하드웨어 platform 클래스도 활성화하지 않는다(SUP-12 SGLang 공급 창이 같은 `import sglang`을 이미 GPU 없는 Pod에서 돌렸다).",
+        "scope": "installed_sglang_general_and_platform_plugin_loaders",
+        "distribution": "sglang",
+        "package": "sglang",
+        "source_files": ["sglang/srt/plugins/__init__.py", "sglang/srt/plugins/hook_registry.py",
+                         "sglang/srt/platforms/__init__.py", "sglang/srt/environ.py"],
+        "pin_status": "candidate_tag_source",
+        "pin_source": "SGLang 태그 소스 python/sglang 파일의 크기·SHA-256(update/sglang-extension/src/guard_sglang/native_b/inventory.py PLUGIN_SOURCES·PLATFORM_SOURCES, plugin_environment_observation.py ENV_SOURCES와 같은 값). 이미지 설치 bytes와 아직 대조하지 않았다. 다르면 구동하지 않고 gap.",
+        "pins": {
+          "0.5.22": {
+            "sglang/srt/plugins/__init__.py": {"size": 5037, "sha256": "3a975a73f1a7887e68c81ea7a2530250597ac8ae978efc0b0f70f038a99a3164"},
+            "sglang/srt/plugins/hook_registry.py": {"size": 16254, "sha256": "0144d8c3e5ee294322894f88b8ad3bd49edad15c124650e4e834d0366815dc7d"},
+            "sglang/srt/platforms/__init__.py": {"size": 7733, "sha256": "67b2ead299b6ff10f1871f1522967819c91a66b6ad4d51162598ea0a0b230806"},
+            "sglang/srt/environ.py": {"size": 113688, "sha256": "80017ce7326d2af4d331518f1c3a3d24f1a379c8193f59b2ffabd54017c21441"}
+          },
+          "0.5.23": {
+            "sglang/srt/plugins/__init__.py": {"size": 5037, "sha256": "3a975a73f1a7887e68c81ea7a2530250597ac8ae978efc0b0f70f038a99a3164"},
+            "sglang/srt/plugins/hook_registry.py": {"size": 16254, "sha256": "0144d8c3e5ee294322894f88b8ad3bd49edad15c124650e4e834d0366815dc7d"},
+            "sglang/srt/platforms/__init__.py": {"size": 8244, "sha256": "29698ceeb7c0954bbbcadd17e1617d1258d78f389cec44e5b3e8842580a07aed"},
+            "sglang/srt/environ.py": {"size": 131005, "sha256": "967ede87488967cf87a95f8c38ccd72a3a0055a03cbdac303b38c2322b987c55"}
+          }
+        },
+        "module_sources": {"sglang.srt.plugins": "sglang/srt/plugins/__init__.py",
+                           "sglang.srt.plugins.hook_registry": "sglang/srt/plugins/hook_registry.py",
+                           "sglang.srt.platforms": "sglang/srt/platforms/__init__.py",
+                           "sglang.srt.environ": "sglang/srt/environ.py"},
+        "cases_asset": "plugin-cases-sglang.json",
+        "cases_schema": "byul-supply-plugin-cases/2",
+        "fixture": {
+          "tool": "sglang_plugin_fixture",
+          "dist": "byul-b-sglang-plugin-probe",
+          "package": "byul_b_sglang_probe",
+          "assets": {"byul_b_sglang_probe/__init__.py": "plugin-sglang-fixture-__init__.py",
+                     "byul_b_sglang_probe/approved.py": "plugin-sglang-fixture-approved.py",
+                     "byul_b_sglang_probe/events.py": "plugin-sglang-fixture-events.py",
+                     "byul_b_sglang_probe/platform_approved.py": "plugin-sglang-fixture-platform_approved.py",
+                     "byul_b_sglang_probe/platform_unapproved.py": "plugin-sglang-fixture-platform_unapproved.py",
+                     "byul_b_sglang_probe/unapproved.py": "plugin-sglang-fixture-unapproved.py"},
+          "project_asset": "plugin-sglang-fixture-pyproject.toml"
+        },
+        "approved": "byul-approved",
+        "unapproved": "byul-unapproved",
+        "variables": ["SGLANG_PLUGINS", "SGLANG_PLATFORM"],
+        "groups": ["sglang.srt.plugins", "sglang.srt.platforms"],
+        "names": ["byul-approved", "byul-unapproved"],
+        "phases": ["general_import", "general_hook", "platform_import", "platform_activate"],
+        "cases": [
+          ["general-allowlisted", "sglang.srt.plugins", "SGLANG_PLUGINS", "byul-approved"],
+          ["general-empty", "sglang.srt.plugins", "SGLANG_PLUGINS", ""],
+          ["general-unset", "sglang.srt.plugins", "SGLANG_PLUGINS", null],
+          ["platform-allowlisted", "sglang.srt.platforms", "SGLANG_PLUGINS", "byul-approved"],
+          ["platform-empty", "sglang.srt.platforms", "SGLANG_PLUGINS", ""],
+          ["platform-unset", "sglang.srt.platforms", "SGLANG_PLUGINS", null],
+          ["platform-selected", "sglang.srt.platforms", "SGLANG_PLATFORM", "byul-approved"]
+        ],
+        "drive": {"sglang.srt.plugins": {"module": "sglang.srt.plugins", "call": "load_plugins"},
+                  "sglang.srt.platforms": {"module": "sglang.srt.platforms", "attribute": "current_platform"}},
+        "after": {"module": "sglang.srt.plugins", "function": "load_plugins_by_group", "group": "sglang.srt.plugins",
+                  "variable": "SGLANG_PLUGINS", "item": 0},
+        "versions": ["sglang", "torch"],
+        "gap_codes": {"package_unlocated": "SUP10_SGLANG_PACKAGE_UNLOCATED",
+                      "source_unlocated": "SUP10_SGLANG_INSTALLED_SOURCE_UNLOCATED",
+                      "source_unreviewed": "SUP10_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
+        "unobserved_gap_code": "SUP10_SGLANG_PLUGIN_UNOBSERVED",
+        "limitations": [
+          "the fixture is registered on each child's sys.path, not in the image's site-packages",
+          "every case child imports sglang, which resolves the platform group first; a general case row also carries the platform markers of the same configuration, judged only in the platform cases",
+          "SGLANG_PLUGINS empty or unset loads every discovered plugin by source design; those cases record the markers as observations",
+          "worker processes (scheduler, detokenizer, DP controller) call the same load_plugins in their own interpreters; their separate runs are not observed",
+          "GPU-less role Pod: the approved fixture platform activates SGLang's own base SRTPlatform and the unapproved one returns None, so no hardware platform class is activated and no device fallback is reached",
+          "an image platform plugin that also activates makes every import fail with SGLang's multiple-platform refusal; such a case row stays an execution error with the markers it left",
+          "entry points the image already has in these groups are counted and listed; a loader that loads every entry point of its group also loads them, as the engine would"
+        ]
       }
     }
   }

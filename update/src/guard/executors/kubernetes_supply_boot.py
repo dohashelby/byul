@@ -470,7 +470,8 @@ class KubernetesSupplyBootExecutor:
                 row["reported_weight_consumption"] = result["consumption"]
             else:
                 result["evaluated"] = contract.evaluate_record(check.id, packet, values,
-                                                               model_code_entries=_model_code_entries(check.id, env))
+                                                               model_code_entries=_model_code_entries(check.id, env),
+                                                               engine=env.engine.name)
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]

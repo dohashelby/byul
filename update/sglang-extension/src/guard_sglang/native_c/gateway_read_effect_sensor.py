@@ -7,7 +7,15 @@ import hashlib,importlib,inspect,json,re,socket,ssl,sys,threading,time,types,ipa
 from pathlib import Path
 
 APP='serving_runtime.gateway.app'
-APP_SHA='a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555'
+LEGACY_APP_SHA='a62e91442f15e0a577a12f7bbe55dbf9f998ef2f1a6931f1cad59809f5f33555'
+APP_SHA='bf7db8728b540e25c86f55d9273de3e2264cf7500189d90361f443162d9a6abe'
+STATUS_SHA='e1b08d95873304c4ef33da4e46383f130c9eb76e830f8f7171bdbc6f1fd65b88'
+
+
+def expected_app_sha(runtime_source):
+    return APP_SHA if 'serving_runtime.gateway.request_validation' in runtime_source else LEGACY_APP_SHA
+
+
 PATHS={'/api/status':'status','/api/policy':'policy_status','/api/collectors':'collectors_status'}
 
 
@@ -31,7 +39,8 @@ class ReadEffectMonitor:
     def _sources(self):
         from_code=self.gate.functions;http=self.gate.modules['serving_runtime.gateway.http_handler']
         module=importlib.import_module(APP);raw=Path(module.__file__).read_bytes()
-        if sha(raw)!=APP_SHA:raise ValueError('C_READ_EFFECT_APP_SOURCE_CHANGED')
+        self.app_sha = expected_app_sha(self.gate.runtime_source)
+        if sha(raw)!=self.app_sha:raise ValueError('C_READ_EFFECT_APP_SOURCE_CHANGED')
         app=module.GatewayApp;self.App=app;self.Handler=http.Handler;self.Dependencies=http.HandlerDependencies
         # Reuse the already source-verified parent's code finder/digest; never
         # substitute a module or alter its functions/classes.
@@ -44,19 +53,37 @@ class ReadEffectMonitor:
         selected=[('handler',http,from_code['caller_get'],'Handler.do_GET'),
             ('send',http,vars(self.Handler)['_send_json'],'Handler._send_json'),
             ('refusal',http,vars(self.Handler)['_send_read_refusal'],'Handler._send_read_refusal')]
-        selected += [('callback:'+PATHS[p],module,vars(app)[PATHS[p]],'GatewayApp.'+PATHS[p]) for p in self.paths]
+        owner_module, owner_class = module, app
+        if self.app_sha == APP_SHA:
+            for name in ('_send_management', '_authorize_get'):
+                selected.append((name, http, vars(self.Handler)[name], 'Handler.'+name))
+            owner_module = importlib.import_module('serving_runtime.gateway.gateway_status')
+            if sha(Path(owner_module.__file__).read_bytes()) != STATUS_SHA:
+                raise ValueError('C_READ_EFFECT_STATUS_SOURCE_CHANGED')
+            owner_class = owner_module.GatewayStatus
+        for path in self.paths:
+            name = PATHS[path]
+            callback = vars(owner_class)[name]
+            if inspect.getattr_static(app, name) is not callback:
+                raise ValueError('C_READ_EFFECT_FUNCTION_CHANGED')
+            selected.append(('callback:'+name, owner_module, callback, owner_class.__name__+'.'+name))
         for label,owner,fn,qual in selected:
             code=compile(Path(owner.__file__).read_bytes(),owner.__file__,'exec',dont_inherit=True,optimize=sys.flags.optimize)
             expected=child(code,qual)
             if (type(fn) is not types.FunctionType or fn.__globals__ is not vars(owner) or expected is None
                     or self.gate.code_digest(fn.__code__)!=self.gate.code_digest(expected)):
                 raise ValueError('C_READ_EFFECT_FUNCTION_CHANGED')
-            self.functions[label]=fn;self.targets[fn.__code__]=label;self.snapshots.append((owner,qual,fn,fn.__code__))
+            self.functions[label] = fn
+            self.snapshots.append((owner, qual, fn, fn.__code__))
+            if label not in ('_send_management', '_authorize_get'):
+                self.targets[fn.__code__] = label
     def _unchanged(self):
         try:
             for module,qual,fn,code in self.snapshots:
                 cls,name=qual.split('.')
                 if vars(vars(module)[cls])[name] is not fn or fn.__code__ is not code:return False
+                if name in PATHS.values() and inspect.getattr_static(self.App, name) is not fn:
+                    return False
             return self.gate._unchanged()
         except (KeyError,AttributeError,TypeError):return False
     def start(self):
@@ -71,7 +98,7 @@ class ReadEffectMonitor:
             for code in self.targets:m.set_local_events(self.tool,code,m.events.PY_START|m.events.PY_RETURN)
             self.started=True
         except BaseException:self._detach();raise
-        self._send('READ_EFFECT_SOURCE',{'app_sha256':APP_SHA,'code_sha256':{k:self.gate.code_digest(v.__code__) for k,v in self.functions.items()},
+        self._send('READ_EFFECT_SOURCE',{'app_sha256':self.app_sha,'code_sha256':{k:self.gate.code_digest(v.__code__) for k,v in self.functions.items()},
             'paths':list(self.paths),'local_events_only':True,'functions_replaced':False})
         return True
     def _detach(self):
@@ -136,6 +163,15 @@ class ReadEffectMonitor:
                     if phase=='RETURN':self.counts['returns']+=1;del self.active[key]
                     return
                 parent=target.f_back
+                if self.app_sha == APP_SHA:
+                    # Only the exact dispatch helper on the same request may intervene.
+                    helper = '_authorize_get' if label == 'refusal' else '_send_management'
+                    if parent is None or parent.f_code is not self.functions[helper].__code__:
+                        return
+                    dispatch = parent.f_back
+                    if dispatch is None or dispatch.f_locals.get('self') is not parent.f_locals.get('self'):
+                        return
+                    parent = dispatch
                 if parent is None or parent.f_code is not self.functions['handler'].__code__:return
                 owner_key=(threading.get_ident(),id(parent));entry=self.active.get(owner_key)
                 if entry is None:return

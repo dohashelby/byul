@@ -163,6 +163,26 @@ def test_real_background_collector_and_platform_request_endpoint(tmp_path):
     from fastapi.testclient import TestClient
     from byul_platform.main import create_app
     from byul_platform.config import Settings
+    from secrets import token_urlsafe
+    from serving_runtime.gateway.auth import token_digest
+    from byul_platform.accounts import AccountStore
+
+    tokens = {role: token_urlsafe(32) for role in ('inference', 'viewer', 'evidence_exporter')}
+    auth = tmp_path / 'auth.json'
+    auth.write_text(json.dumps({
+        'schema_version': 'runtime-auth/1.0', 'auth_ref': 'native-feed-test',
+        'principals': [{'principal_id': role, 'roles': [role], 'token_sha256': token_digest(token)}
+                       for role, token in tokens.items()],
+        'route_roles': {'GET /api/*': ['viewer'], 'GET /api/requests/*/evidence': ['evidence_exporter'],
+                        'POST /v1/chat/completions': ['inference']},
+    }))
+    auth.chmod(0o600)
+
+    def read_request(request_id, role='evidence_exporter'):
+        path = '/api/requests/' + request_id + ('/evidence' if role == 'evidence_exporter' else '')
+        with urlopen(Request(base + path, headers={'Authorization': 'Bearer ' + tokens[role]}), timeout=3) as reply:
+            return json.load(reply)
+
     paths,output,argv,records,source=files(tmp_path)
     backend=FakeBackend(port=0).start();gateway=None
     try:
@@ -170,10 +190,10 @@ def test_real_background_collector_and_platform_request_endpoint(tmp_path):
         backend_doc=json.loads((ROOT/'runtime/examples/mvp/backend-vllm.example.json').read_text());backend_doc['base_url']=backend.base_url;backend_doc['metrics_url']=backend.base_url+'/metrics';backend_doc['model_map']={'test-model':'fake-vllm-model'}
         backend_path.write_text(json.dumps(backend_doc));policy=ROOT/'runtime/examples/mvp/policy.json'
         pin=hashlib.sha256(Path(cli.__file__).read_bytes()).hexdigest()
-        config=MVPConfig(gateway_port=0,backend='vllm',backend_config_path=str(backend_path),policy_path=str(policy),data_dir=str(tmp_path/'gateway'),collector_interval_s=.05,native_receipt_feed_path=str(output),native_receipt_reader_gid=10010,native_receipt_producer_sha256=pin)
+        config=MVPConfig(gateway_port=0,auth_config_path=str(auth),require_client_auth=True,backend='vllm',backend_config_path=str(backend_path),policy_path=str(policy),data_dir=str(tmp_path/'gateway'),collector_interval_s=.05,native_receipt_feed_path=str(output),native_receipt_reader_gid=10010,native_receipt_producer_sha256=pin)
         gateway=GatewayApp(config,load_policy(policy)).start();base='http://%s:%s'%gateway.address
         # Unavailable native observation does not introduce an inference gate.
-        with urlopen(Request(base+'/v1/chat/completions',data=json.dumps({'model':'test-model','messages':[{'role':'user','content':'EXAMPLE'}],'max_tokens':1}).encode(),headers={'Content-Type':'application/json'}),timeout=3)as reply:
+        with urlopen(Request(base+'/v1/chat/completions',data=json.dumps({'model':'test-model','messages':[{'role':'user','content':'EXAMPLE'}],'max_tokens':1}).encode(),headers={'Authorization':'Bearer '+tokens['inference'],'Content-Type':'application/json'}),timeout=3)as reply:
             assert reply.status==200
             normal_id=reply.headers['X-Request-ID']
         for row in records:row['observation_session_id']=gateway.observation_session_id;gateway._records.store.append(row)
@@ -181,11 +201,21 @@ def test_real_background_collector_and_platform_request_endpoint(tmp_path):
         cli.main(argv)
         deadline=time.monotonic()+3
         while time.monotonic()<deadline:
-            with urlopen(base+'/api/requests/'+RID)as reply:detail=json.load(reply)
+            detail = read_request(RID)
             if detail['engine_receipts']:break
             time.sleep(.05)
         assert len(detail['engine_receipts'])==1 and detail['evidence_state']=='unknown'
-        with TestClient(create_app(Settings(runtime_base_url=base,web_dist=tmp_path/'none',platform_data_dir=tmp_path/'platform')))as platform:
+        summary = read_request(RID, 'viewer')
+        assert summary['detail_level'] == 'summary' and 'engine_receipts' not in summary
+        accounts = tmp_path / 'accounts.json'
+        app = create_app(Settings(
+            runtime_base_url=base, runtime_viewer_token=tokens['viewer'],
+            runtime_evidence_export_token=tokens['evidence_exporter'], protect_evidence_export=True,
+            login_enabled=True, accounts_file=accounts, web_dist=tmp_path/'none', platform_data_dir=tmp_path/'platform',
+        ))
+        password = AccountStore(accounts).create('feed-exporter', 'evidence_exporter')
+        with TestClient(app) as platform:
+            assert platform.post('/api/auth/login', json={'username': 'feed-exporter', 'password': password}).status_code == 200
             response=platform.get('/api/runtime/requests/'+RID)
             assert response.status_code==200
             body=response.json();assert body['detail_invalid']is None
@@ -195,12 +225,12 @@ def test_real_background_collector_and_platform_request_endpoint(tmp_path):
             assert status_response['invalid']is None
             observer=next(c for c in status_response['item']['collectors']if c['source']=='native_receipt_observer')
             assert observer['detail']['capture_state']=='closed'and observer['detail']['capture_fresh']is False
-        with urlopen(base+'/api/requests/'+normal_id)as reply:normal_detail=json.load(reply)
+        normal_detail = read_request(normal_id)
         assert normal_detail['engine_receipts']==[]
         doc=json.loads(output.read_bytes());doc['state']='unavailable';output.write_bytes(canonical(doc))
         deadline=time.monotonic()+2
         while time.monotonic()<deadline:
-            with urlopen(base+'/api/requests/'+RID)as reply:detail=json.load(reply)
+            detail = read_request(RID)
             if detail['engine_live']['evidence_kind']=='source_qualified_native_history':break
             time.sleep(.05)
         assert len(detail['engine_receipts'])==1 and detail['engine_live']['status']=='not_available'

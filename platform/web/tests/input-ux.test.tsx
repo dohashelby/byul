@@ -34,7 +34,7 @@ describe("input UX boundaries", () => {
     renderAt("/environments/new", "/environments/new", <EnvironmentEditorPage />);
     const id = screen.getByLabelText("환경 ID");
     fireEvent.change(id, { target: { value: "잘못된 ID" } });
-    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    fireEvent.click(screen.getByRole("button", { name: "초안 저장" }));
     const summary = screen.getByRole("alert", { name: "입력 내용을 확인해 주세요" });
     expect(within(summary).getAllByRole("button")).toHaveLength(3);
     fireEvent.click(within(summary).getByRole("button", { name: /환경 ID/ }));
@@ -67,7 +67,7 @@ describe("input UX boundaries", () => {
     }));
     renderAt("/environments/prod", "/environments/:id", <EnvironmentEditorPage />);
     const input = await screen.findByDisplayValue("original") as HTMLInputElement;
-    const save = screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" });
+    const save = screen.getByRole("button", { name: "초안 저장" });
     fireEvent.change(input, { target: { value: "edited" } });
     fireEvent.click(save);
     await screen.findByText("저장 실패 · 입력 확인 필요");
@@ -75,7 +75,7 @@ describe("input UX boundaries", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(input, { target: { value: "corrected" } });
     fireEvent.click(save);
-    await screen.findByText("저장된 판본 2");
+    await screen.findByText("저장 완료 · Rev. 2");
     expect(attempts).toEqual(["edited", "corrected"]);
     expect(input.value).toBe("corrected");
   });
@@ -103,7 +103,7 @@ describe("input UX boundaries", () => {
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
     const field = await screen.findByDisplayValue("ux-policy");
     expect(field.closest("fieldset")?.disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "이 판본 승인" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "정책 승인하기" })).toBeNull();
     expect(screen.queryByRole("button", { name: "정책 묶음 내보내기" })).toBeNull();
     expect(calls.some(({ url, method }) => method === "POST" && url.includes("policy-preview"))).toBe(false);
   });
@@ -174,7 +174,7 @@ describe("input UX boundaries", () => {
     expect(document.getElementById("pol-advanced")?.hasAttribute("open")).toBe(true);
     const json = screen.getByLabelText(/점검별 정책 값/);
     fireEvent.change(json, { target: { value: "{" } });
-    const save = screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }) as HTMLButtonElement;
+    const save = screen.getByRole("button", { name: "초안 저장" }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(true));
     fireEvent.click(save);
     expect(calls.some((call) => call.method === "POST" && call.url === "/api/policies")).toBe(false);
@@ -188,7 +188,7 @@ describe("input UX boundaries", () => {
     mockApi(routes());
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
     await screen.findByDisplayValue("ux-policy");
-    expect(await screen.findByText("저장된 판본 1")).toBeTruthy();
+    expect(await screen.findByText("저장 완료 · Rev. 1")).toBeTruthy();
     expect(screen.queryByText("아직 저장하지 않음")).toBeNull();
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
   });
@@ -196,7 +196,7 @@ describe("input UX boundaries", () => {
   it("blocks draft submission when a required policy field is blank", async () => {
     const calls = mockApi(routes());
     renderAt("/policies/new", "/policies/new", <PolicyEditorPage />);
-    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    fireEvent.click(screen.getByRole("button", { name: "초안 저장" }));
     const issues = await screen.findByRole("alert", { name: "입력 내용을 확인해 주세요" });
     expect(calls.some(({ url, method }) => url === "/api/inputs/policy-preview" && method === "POST")).toBe(false);
     expect(issues.textContent).toContain("정책 ID");
@@ -220,14 +220,31 @@ describe("input UX boundaries", () => {
       ? Promise.resolve(new Response(JSON.stringify({ code: "SCHEMA_INVALID", errors: [{ path: "/target_ref", message: "대상을 다시 확인하세요." }] }), { status: 422 })) : fallback(input, init)));
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
     await screen.findByDisplayValue("ux-policy");
-    const target = screen.getByLabelText(/대상 ID \(target_ref\)/) as HTMLInputElement;
+    const target = screen.getByLabelText(/^서비스 ID/) as HTMLInputElement;
     fireEvent.change(target, { target: { value: "edited-target" } });
     expect(screen.getByText("미저장 변경 있음")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    fireEvent.click(screen.getByRole("button", { name: "초안 저장" }));
     await screen.findByText("저장 실패 · 입력 확인 필요");
     expect(target.value).toBe("edited-target");
     fireEvent.click(within(screen.getByRole("alert", { name: "입력 내용을 확인해 주세요" })).getByRole("button"));
     expect(document.activeElement).toBe(target);
+  });
+
+  it("확정 API의 실제 거부 코드에만 초안 유지 안내를 표시한다", async () => {
+    mockApi(routes(policy()));
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/policies/ux-policy/confirm") {
+        expect(JSON.parse(String(init?.body)).allow_unverified_update).toBe(false);
+        return Response.json({ code: "UPDATE_VERIFICATION_FAIL", errors: [] }, {status: 409});
+      }
+      return fallback(input, init);
+    }));
+    renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "정책 승인하기" }));
+    await screen.findByText("승인 거부 · 정책 초안 유지");
+    expect(screen.getByText("HTTP 409 · UPDATE_VERIFICATION_FAIL")).toBeTruthy();
+    expect(screen.queryByText(/Rev\. 2 승인됨/)).toBeNull();
   });
 
   it("keeps the confirmed revision saved after approval metadata changes", async () => {
@@ -249,12 +266,12 @@ describe("input UX boundaries", () => {
       return fallback(input, init);
     }));
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "이 판본 승인" }));
-    await screen.findByText(/판본 2 승인됨/);
-    expect(screen.getByText("저장된 판본 2")).toBeTruthy();
-    expect((screen.getByRole("combobox", { name: "묶음 정책 판본" }) as HTMLSelectElement).value).toBe("2");
+    fireEvent.click(await screen.findByRole("button", { name: "정책 승인하기" }));
+    await screen.findByText(/Rev\. 2 승인됨/);
+    expect(screen.getByText("저장 완료 · Rev. 2")).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "묶음 정책 버전" }) as HTMLSelectElement).value).toBe("2");
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
-    fireEvent.change(screen.getByLabelText(/대상 ID \(target_ref\)/), { target: { value: "changed-after-approving" } });
+    fireEvent.change(screen.getByLabelText(/^서비스 ID/), { target: { value: "changed-after-approving" } });
     expect(screen.getByText("미저장 변경 있음")).toBeTruthy();
   });
 
@@ -266,17 +283,17 @@ describe("input UX boundaries", () => {
       <Route path="new" element={<PolicyEditorPage key="new" />} />
       <Route path=":id" element={<PolicyEditorPage key="saved" />} />
     </Routes>);
-    fireEvent.change(await screen.findByLabelText(/대상 ID \(target_ref\)/), { target: { value: draft.target_ref } });
+    fireEvent.change(await screen.findByLabelText(/^서비스 ID/), { target: { value: draft.target_ref } });
     fireEvent.change(screen.getByLabelText(/정책 ID/), { target: { value: draft.policy_id } });
     fireEvent.change(screen.getByLabelText(/허용 모델/), { target: { value: "demo-model" } });
     fireEvent.change(screen.getByLabelText(/유효 시작/), { target: { value: "2026-11-12T00:00" } });
     fireEvent.change(screen.getByLabelText("승인 범위"), { target: { value: "시험 환경" } });
     fireEvent.click(screen.getByRole("radio", { name: "채택" }));
-    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    fireEvent.click(screen.getByRole("button", { name: "초안 저장" }));
     await waitFor(() => {
       expect(screen.getByText("정책 편집")).toBeTruthy();
       expect(screen.getByText("저장 후 확인할 내용")).toBeTruthy();
-      expect(screen.getByText("저장된 판본 1")).toBeTruthy();
+      expect(screen.getByText("저장 완료 · Rev. 1")).toBeTruthy();
     });
     expect(screen.queryByText("저장 전 확인 필요")).toBeNull();
     expect(screen.queryByRole("alert", { name: "입력 내용을 확인해 주세요" })).toBeNull();
@@ -294,16 +311,16 @@ describe("input UX boundaries", () => {
     }));
     renderAt("/policies/ux-policy", "/policies/:id", <PolicyEditorPage />);
     await screen.findByDisplayValue("ux-policy");
-    fireEvent.change(screen.getByLabelText(/대상 ID \(target_ref\)/), { target: { value: "edited-target" } });
+    fireEvent.change(screen.getByLabelText(/^서비스 ID/), { target: { value: "edited-target" } });
     const unload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "새 판본으로 저장 (DRAFT)" }));
+    fireEvent.click(screen.getByRole("button", { name: "초안 저장" }));
     await waitFor(() => expect(screen.getByRole("group", { name: "정책 입력" }).hasAttribute("disabled")).toBe(true));
     expect(submitted).not.toHaveProperty("approval");
     finish(new Response(JSON.stringify({ saved: { meta: { ...meta, revision: 2 }, document: { ...submitted, approval: null } }, warnings: [] }), { status: 201 }));
-    await screen.findByText("저장된 판본 2");
-    expect((screen.getByLabelText(/대상 ID \(target_ref\)/) as HTMLInputElement).value).toBe("edited-target");
+    await screen.findByText("저장 완료 · Rev. 2");
+    expect((screen.getByLabelText(/^서비스 ID/) as HTMLInputElement).value).toBe("edited-target");
     expect(screen.queryByText("미저장 변경 있음")).toBeNull();
     const savedUnload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(savedUnload);

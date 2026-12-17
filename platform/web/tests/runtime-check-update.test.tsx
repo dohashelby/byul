@@ -41,7 +41,7 @@ describe("실제 보고서 페이지의 정확한 참조 선택",()=>{
   localStorage.setItem("byul.view.update","analysis");const calls=reportApi();
   renderAt("/runtime/observe/checks","*",<Routes><Route path="/runtime/observe/checks" element={<RuntimeCheckScope/>}/><Route path="/update/results" element={<ResultsPage/>}/></Routes>);
   fireEvent.click(await screen.findByRole("link",{name:"실행 보고서"}));
-  await screen.findByText(/격리 검증 결과/);
+  await screen.findByRole("heading", {name:"보안 검증 결과",level:2});
   await waitFor(()=>expect(calls.some(u=>u.pathname===`/api/update/results/${ref.id}`&&u.searchParams.get("revision")==="2"&&u.searchParams.get("sha256")===sha)).toBe(true));
   const selector=screen.getAllByRole("combobox").find(el=>el.querySelector(`option[value*="revision=2"]`)) as HTMLSelectElement;
   expect(selector.value).toBe(`?report=${ref.id}&revision=2&sha256=${sha}`);

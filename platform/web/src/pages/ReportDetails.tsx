@@ -1,3 +1,4 @@
+import { reviewRoles as SIDE_LABEL, releaseName } from "../lib/releaseName";
 import { Link } from "react-router-dom";
 // update 격리 검증 보고서 화면. 삭제된 update HTML 보고서(guard/report/html.py)의 내용을 모두 옮겼고,
 // 모양은 runtime에서 가져온 platform 디자인을 따른다. 판정·집계 값은 서버가 RPT에서 꺼낸 그대로 쓴다.
@@ -64,7 +65,7 @@ export function markText(m: ReportMark): string {
 
 export const CONFIRMED = "CONFIRMED_VIOLATION";
 
-/** 보안 축만 보이는 보고서인지(binary-v2·binary-v3). 원본 RPT의 판정 판본이며 이전 보고서는 null이다. */
+/** 보안 축만 보이는 보고서인지(binary-v2·binary-v3). 원본 RPT의 판정 버전이며 이전 보고서는 null이다. */
 export function isBinaryV2(report: Report) {
   return report.verdict_version === "binary-v2" || report.verdict_version === "binary-v3";
 }
@@ -241,13 +242,11 @@ export function FindingGroup({ title, note, ids, byId, update, v2 = false, v3 = 
   );
 }
 
-export const SIDE_LABEL = { single: "검증 대상", baseline: "기준", candidate: "후보" } as const;
+export { SIDE_LABEL };
 type SideKey = keyof typeof SIDE_LABEL;
 
 export function targetLabel(report: Report, side: SideKey) {
-  const target = report.targets?.[side];
-  if (!target) return "엔진 판본 기록 없음";
-  return `${target.name === "vllm" ? "vLLM" : target.name} ${target.version}`;
+  return releaseName(report.targets?.[side]);
 }
 
 const UNVERIFIED_SIDES = [
@@ -258,7 +257,7 @@ const UNVERIFIED_SIDES = [
 function comparisonText(check: ReportCheck, v3 = false) {
   const unverified = UNVERIFIED_SIDES.filter(([code]) => check.comparison_reasons.includes(code)).map(([, name]) => name);
   if (check.comparison === "NOT_COMPARABLE" && unverified.length) {
-    return `${unverified.join("·")} 판본의 보안 FAIL이 PASS 미입증(위반 확인 아님)이라 비교 결론을 내지 않았습니다.`;
+    return `${unverified.join("·")} 버전의 보안 FAIL이 PASS 미입증(위반 확인 아님)이라 비교 결론을 내지 않았습니다.`;
   }
   // binary-v3: 증거 부족 PASS 쪽에는 "PASS는 위반 미관측(사유 있음)" 정보를 붙이지 않는다(2026-12-13 결정).
   const info = v3
@@ -272,8 +271,8 @@ function comparisonBaseTextV3(check: ReportCheck) {
   switch (check.comparison) {
     case "REGRESSED": return "기준은 PASS, 후보는 FAIL(영향도 HIGH 위반 확인)입니다.";
     case "FIXED": return "기준은 FAIL, 후보는 PASS입니다.";
-    case "STILL_FAILING": return "두 판본 모두 FAIL(영향도 HIGH 위반 확인)입니다.";
-    case "NO_CHANGE": return "두 판본 모두 PASS입니다.";
+    case "STILL_FAILING": return "두 버전 모두 FAIL(영향도 HIGH 위반 확인)입니다.";
+    case "NO_CHANGE": return "두 버전 모두 PASS입니다.";
     default: return comparisonBaseText(check);
   }
 }
@@ -282,8 +281,8 @@ function comparisonBaseText(check: ReportCheck) {
   switch (check.comparison) {
     case "REGRESSED": return "보안 비교에서 기준 충족과 후보 미충족이 확인됐습니다.";
     case "FIXED": return "보안 비교에서 기준 미충족과 후보 충족이 확인됐습니다.";
-    case "STILL_FAILING": return "보안 비교에서 두 판본 모두 미충족으로 확인됐습니다.";
-    case "NO_CHANGE": return "보안 비교에서 두 판본 모두 충족으로 확인됐습니다.";
+    case "STILL_FAILING": return "보안 비교에서 두 버전 모두 미충족으로 확인됐습니다.";
+    case "NO_CHANGE": return "보안 비교에서 두 버전 모두 충족으로 확인됐습니다.";
     case "NOT_COMPARABLE": return "비교 조건을 충족하지 못했으며 각 판정은 별도로 표시됩니다.";
     default: return "보안 비교 결과를 확정할 기록이 부족합니다.";
   }
@@ -463,7 +462,7 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
                       {side ? <>
                         <SideChips side={side} v2={v2} v3={v3} />
                         <span className="small">실행 상태 {side.execution_status ? EXECUTION_LABELS[side.execution_status] : "확인 기록 없음"}</span>
-                        <span className="row small">증거 등급 {side.data_origin ? <OriginBadge origin={side.data_origin} /> : "확인 기록 없음"}</span>
+                        <span className="row small">증거 출처 {side.data_origin ? <OriginBadge origin={side.data_origin} /> : "확인 기록 없음"}</span>
                       </> : <span className="muted">판정 기록 없음</span>}
                     </div>;
                   })}
@@ -514,7 +513,7 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
                       );
                     }
                     if (key === "baseline" && candidateSecurityFinding && baselinePass && !measuredFinding(side) && !side.decisions?.some((decision) => decision.axis === "security")) {
-                      return <p key={key}>기준 {report.targets?.baseline ? `${targetLabel(report, "baseline")}은` : "판본은"} 보안 충족으로 기록됐습니다. 이 보고서에는 그 판정의 세부 관측 기록이 없습니다.</p>;
+                      return <p key={key}>기준 {report.targets?.baseline ? `${targetLabel(report, "baseline")}은` : "버전은"} 보안 충족으로 기록됐습니다. 이 보고서에는 그 판정의 세부 관측 기록이 없습니다.</p>;
                     }
                     if (needsEvidenceNote(side)) return <p key={key}>{SIDE_LABEL[key]}의 {measuredFinding(side) ? "보안 " : ""}세부 판정 근거를 설명할 수 있는 관측 기록이 없습니다.</p>;
                     return null;
@@ -553,7 +552,7 @@ export function CheckDrawer({ c, report, raw, onClose }: { c: ReportCheck; repor
                       {measuredFinding(side)?.code === "forbidden_code_revision_imported" && (
                         <KeyValue items={[
                           ["요청 필드", <code>{side.finding?.field}</code>],
-                          ["요청에 지정된 코드 판본", <code>{side.finding?.revision}</code>],
+                          ["요청에 지정된 코드 버전", <code>{side.finding?.revision}</code>],
                         ]} />
                       )}
                       {side.reasons.length > 0 && <JsonView value={side.reasons} />}

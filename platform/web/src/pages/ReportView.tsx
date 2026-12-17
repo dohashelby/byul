@@ -64,7 +64,7 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
     const reason = v2 && primaryFailureReason(side);
     if (reason) return entry(FAILURE_REASON, reason).label;
     if (check.comparison === "REGRESSED") return v3 ? "기준 PASS → 후보 FAIL" : "기준 충족 → 후보 미충족";
-    if (check.comparison === "STILL_FAILING") return v3 ? "두 판본 모두 FAIL" : "두 판본 모두 미충족";
+    if (check.comparison === "STILL_FAILING") return v3 ? "두 버전 모두 FAIL" : "두 버전 모두 미충족";
     const tag = side?.security_failure_tags?.[0];
     return tag ? entry(SECURITY_FAILURE_TAG, tag).label : entry(VERDICT, check.headline).label;
   }
@@ -166,7 +166,7 @@ export function FullReport({ report, rawChecks, selected, onSelect }: { report: 
         )}
       </ReportExplorer>
 
-      <section className="stack" aria-label="검증 대상 엔진 판본">
+      <section className="stack" aria-label="검증 대상 엔진 버전">
         <span className="muted mono">
           {report.report_id}@{report.revision} · {report.created_at} · {label(MODE_LONG, report.mode)}
         </span>

@@ -63,7 +63,7 @@ export function EditorIntro({ kind, isNew, children, next, context }:  { kind: "
     <div className={s.heading}>
       <Link to={kind === "환경" ? "/environments" : "/policies"} aria-label={`${kind} 목록으로`}><ArrowLeft size={22} /></Link>
       <h1>{kind} {isNew ? "등록" : "편집"}</h1>
-      {!isNew && <a href="#history" className={s.history}><History size={16} aria-hidden /> 판본 이력</a>}
+      {!isNew && <a href="#history" className={s.history}><History size={16} aria-hidden /> 변경 이력</a>}
       {context?.length ? <span className={s.next}>{context.filter(Boolean).join(" · ")}</span> : null}
       {next && <span className={s.next}>{next}</span>}
     </div>
@@ -77,9 +77,9 @@ export function EditorSaveBar({ onSave, pending, dirty, issues, localError, save
   const state = pending ? "저장 중" : failed && issues.length ? "저장 실패 · 입력 확인 필요" : issues.length ? "저장 전 확인 필요" : dirty ? "미저장 변경 있음" : savedRev !== null ? "저장됨" : "아직 저장하지 않음";
   return <div className={s.saveBar}>
     <div className={s.saveInfo} role="status" aria-live="polite"><span className={s.status} data-tone={issues.length ? "error" : dirty ? "warn" : savedRev != null ? "ok" : "neutral"}>{state}</span>
-      {savedRev !== null && !dirty && !issues.length && <span className={s.saveHint}>저장된 판본 {savedRev}</span>}
+      {savedRev !== null && !dirty && !issues.length && <span className={s.saveHint}>저장 완료 · Rev. {savedRev}</span>}
     </div>
-    <button className={`btn btn-primary ${s.saveButton}`} aria-label={pending ? "저장 중" : "새 판본으로 저장 (DRAFT)"} type="button" onClick={onSave} disabled={pending || localError}>
+    <button className={`btn btn-primary ${s.saveButton}`} aria-label={pending ? "저장 중" : "초안 저장"} type="button" onClick={onSave} disabled={pending || localError}>
       {pending ? "저장 중…" : issues.length ? "확인 후 다시 저장" : "초안 저장"}
     </button>
   </div>;

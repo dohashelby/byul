@@ -65,20 +65,20 @@ async function readyForm() {
   return prepare;
 }
 
-describe("Update 등록 판본 검증 실행", () => {
+describe("Update 등록 버전 검증 실행", () => {
   it("검증 그룹에 실행 메뉴와 전용 주소를 등록한다", () => {
     expect(AREAS.find((area) => area.key === "update")?.groups[0].items).toContainEqual({ path: "/update/execute", label: "검증 실행" });
     expect(areaFor("/update/execute", null)).toBe("update");
     expect(titleFor("/update/execute")).toBe("검증 실행");
   });
 
-  it("등록 목록과 정책의 정확한 환경 판본을 선택하고 경로·Pack·TOML 입력은 표시하지 않는다", async () => {
+  it("등록 목록과 정책의 정확한 환경 버전을 선택하고 경로·Pack·TOML 입력은 표시하지 않는다", async () => {
     const calls = api();
     renderAt("/update/execute", "/update/execute", <UpdateExecutionPage />);
     await readyForm();
     expect((screen.getByLabelText("검증 정책") as HTMLSelectElement).value).toBe("policy-one");
     expect((screen.getByLabelText("검증 환경") as HTMLSelectElement).value).toBe("environment-one");
-    expect((screen.getByLabelText("검증 환경 판본") as HTMLSelectElement).value).toBe("1");
+    expect((screen.getByLabelText("검증 환경 버전") as HTMLSelectElement).value).toBe("1");
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     expect(screen.queryByLabelText(/Pack|TOML|파일/)).toBeNull();
     expect(calls.every((call) => call.method === "GET")).toBe(true);
@@ -101,11 +101,11 @@ describe("Update 등록 판본 검증 실행", () => {
     expect(document.querySelector("script")).toBeNull();
   });
 
-  it("두 판본 비교에서는 등록한 환경의 서로 다른 판본과 공통 정책을 보낸다", async () => {
+  it("두 버전 비교에서는 등록한 환경의 서로 다른 버전과 공통 정책을 보낸다", async () => {
     const calls = api();
     renderAt("/update/execute", "/update/execute", <UpdateExecutionPage />);
     await readyForm();
-    fireEvent.click(screen.getByRole("button", { name: /두 판본 비교/ }));
+    fireEvent.click(screen.getByRole("button", { name: /두 버전 비교/ }));
     fireEvent.change(screen.getByLabelText("후보 환경"), { target: { value: "environment-one" } });
     fireEvent.click(await readyForm());
     await waitFor(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
@@ -113,11 +113,11 @@ describe("Update 등록 판본 검증 실행", () => {
       baseline: REQUEST.environment, candidate: { id: "environment-one", revision: 2 } });
   });
 
-  it("후보 정책은 승인된 후보 판본에 연결하고 다른 기준 판본과 함께 전달한다", async () => {
+  it("후보 정책은 승인된 후보 버전에 연결하고 다른 기준 버전과 함께 전달한다", async () => {
     const calls = api();
     renderAt("/update/execute", "/update/execute", <UpdateExecutionPage />);
     await readyForm();
-    fireEvent.click(screen.getByRole("button", { name: /두 판본 비교/ }));
+    fireEvent.click(screen.getByRole("button", { name: /두 버전 비교/ }));
     fireEvent.change(screen.getByLabelText("정책 연결 대상"), { target: { value: "candidate" } });
     fireEvent.change(screen.getByLabelText("기준 환경"), { target: { value: "environment-one" } });
     fireEvent.click(await readyForm());
@@ -127,7 +127,7 @@ describe("Update 등록 판본 검증 실행", () => {
     }));
   });
 
-  it("관제에서 새로 실행한 비교만 정확한 판본과 해시의 보고서로 이어진다", async () => {
+  it("관제에서 새로 실행한 비교만 정확한 버전과 해시의 보고서로 이어진다", async () => {
     api();
     function Result() {
       const location = useLocation();
@@ -138,7 +138,7 @@ describe("Update 등록 판본 검증 실행", () => {
       <Route path="/update/results" element={<Result />} />
     </Routes>);
     await readyForm();
-    fireEvent.click(screen.getByRole("button", { name: /두 판본 비교/ }));
+    fireEvent.click(screen.getByRole("button", { name: /두 버전 비교/ }));
     fireEvent.change(screen.getByLabelText("후보 환경"), { target: { value: "environment-one" } });
     fireEvent.click(await readyForm());
     const start = await screen.findByRole("button", { name: "검증 실행" });
@@ -148,12 +148,12 @@ describe("Update 등록 판본 검증 실행", () => {
       .toBe(`/update/results?report=RPT-fixture&revision=2&sha256=${REPORT_REF.sha256}`);
   });
 
-  it("정책과 환경 판본이 다르면 원인을 표시하고 준비 점검을 허용하지 않는다", async () => {
+  it("정책과 환경 버전이 다르면 원인을 표시하고 준비 점검을 허용하지 않는다", async () => {
     api();
     renderAt("/update/execute", "/update/execute", <UpdateExecutionPage />);
     await readyForm();
-    fireEvent.change(screen.getByLabelText("검증 환경 판본"), { target: { value: "2" } });
-    expect(await screen.findByText(/이 정책의 기준 환경은 environment-one · 판본 1/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("검증 환경 버전"), { target: { value: "2" } });
+    expect(await screen.findByText(/이 정책의 기준 환경은 environment-one · 버전 1/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "준비 점검" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -173,7 +173,7 @@ describe("Update 등록 판본 검증 실행", () => {
     renderAt(`/update/execute?run=${ID}`, "/update/execute", <UpdateExecutionPage />);
     const start = await screen.findByRole("button", { name: "검증 실행" });
     await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("검증 환경 판본"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("검증 환경 버전"), { target: { value: "2" } });
     expect((screen.getByRole("button", { name: "검증 실행" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/입력이 바뀌었습니다. 준비 점검을 다시/)).toBeTruthy();
     expect(calls.every((call) => call.method === "GET")).toBe(true);

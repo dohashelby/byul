@@ -64,7 +64,7 @@ function PolicyPreparation({ catalog, preview, failed, pending, onRetry }: { cat
         {preview ? <details className={p.inlineHelp}><summary>실행에 전달할 기준 보기</summary><pre>{JSON.stringify(preview.document.verification.values, null, 2)}</pre></details> : "입력 형식 확인 후 연결값을 표시합니다."}
       </StateCard>
       <StateCard label="02 · 현재 적용 설정" title="실제 설정 미확인">이 화면에서 실제 적용 설정을 확인하지 않았습니다.</StateCard>
-      <StateCard label="03 · 시험 결과" title="연결된 결과 없음">이 입력에 연결된 시험 결과가 없습니다.</StateCard>
+      <StateCard label="03 · 시험 결과" title="승인 시 대조">엔진 버전과 이미지 다이제스트가 일치하는 최신 검증 결과를 확인합니다.</StateCard>
     </div>
     <PreparationGroup title="입력에서 확인할 내용" note="정책 기준이나 연결할 환경을 확인하세요. 저장 가능한 초안과 실행 준비 상태는 구분됩니다." issues={customer} catalog={catalog} />
     <PreparationGroup title="시스템 준비·수집에서 확보할 내용" note="해시·세션·prepared 등은 시험 준비 과정에서 확보합니다. 고객이 직접 만들어 입력할 항목이 아닙니다." issues={system} catalog={catalog} />
@@ -97,7 +97,7 @@ function reqProgress(req: Requirement, entry: ReqEntry | undefined, others: Reco
   return [d + nums + (decisionComplete(entry) ? 1 : 0) + gateway.filter(Boolean).length, t + shown.length + 1 + gateway.length];
 }
 
-/** 저장할 때마다 정책 판본을 올린다. 끝의 숫자를 올리고, 숫자가 없으면 붙인다. */
+/** 저장할 때마다 정책 버전을 올린다. 끝의 숫자를 올리고, 숫자가 없으면 붙인다. */
 export function nextPolicyVersion(version: string): string {
   const m = /^(.*?)(\d+)$/.exec(version);
   return m ? `${m[1]}${Number(m[2]) + 1}` : `${version}-2`;
@@ -395,7 +395,7 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
       <InputNavigation label="정책 구역 바로가기" done={totals.decided} total={active.length}
         missing={groups.flatMap(g => g.items.filter(x => !x.r.fixed && !x.complete).map(({r}) =>
           ({label: r.id + " " + r.title, path: "req-" + r.id})))}
-        summary={[`${doc.policy_id || "새 정책"} · 버전 ${doc.policy_version}`, doc.environment_ref && `${envId} 판본 ${doc.environment_ref.revision}`].filter(Boolean).join(" / ")}
+        summary={[`${doc.policy_id || "새 정책"} · 버전 ${doc.policy_version}`, doc.environment_ref && `${envId} · Rev. ${doc.environment_ref.revision}`].filter(Boolean).join(" / ")}
         issues={ctx.issues.length}
         onNavigate={(id) => { setFilter("all"); if (id === "pol-advanced") setAdvancedOpen(true); }}
         items={[
@@ -410,11 +410,11 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
         <section id="pol-basic" className="card card-pad stack">
           <h2>기본 정보·유효 기간</h2>
           <div className="small muted">
-            {props.isNew ? "처음 저장하면 판본 1이 생성됩니다." : `현재 판본 ${doc.policy_version} · 저장하면 다음 판본의 초안이 생성됩니다.`} <span className={p.requiredNote}>* 필수</span>
+            {props.isNew ? "첫 저장 시 정책 초안이 생성됩니다." : `정책 버전 ${doc.policy_version} · 변경 사항은 새 초안으로 저장됩니다.`} <span className={p.requiredNote}>* 필수</span>
           </div>
           <div className={p.formGrid}>
             {props.isNew ? <TextField ctx={ctx} path="/policy_id" label="정책 ID" placeholder="예) service-policy" hint="저장 후에는 변경할 수 없어요." required /> : <ReadOnly label="정책 ID" value={doc.policy_id} />}
-            <ReadOnly label="사용 Pack (백엔드 지정)" value={doc.verification.pack.id ? `${doc.verification.pack.id}@${doc.verification.pack.revision}` : catalog?.pack.id ? `${catalog.pack.id}@${catalog.pack.revision}` : catalogQuery.isPending ? "확인 중" : "미확인"} />
+            <ReadOnly label="검증 기준 세트" value={doc.verification.pack.id ? `${doc.verification.pack.id}@${doc.verification.pack.revision}` : catalog?.pack.id ? `${catalog.pack.id}@${catalog.pack.revision}` : catalogQuery.isPending ? "확인 중" : "미확인"} />
             <label className={p.field} data-field-path="/environment_ref">
               기준 환경
               <select
@@ -434,10 +434,10 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
               </select>
               <FieldMessages ctx={ctx} path="/environment_ref" />
             </label>
-            {doc.environment_ref ? <ReadOnly label="대상 ID (기준 환경)" value={doc.target_ref} /> : <TextField ctx={ctx} path="/target_ref" label="대상 ID (target_ref)" required />}
+            {doc.environment_ref ? <ReadOnly label="연결 서비스 ID" value={doc.target_ref} /> : <TextField ctx={ctx} path="/target_ref" label="서비스 ID" required />}
             {doc.environment_ref && (envRevs.data?.items.length ?? 0) > 1 && (
               <label className={p.field}>
-                환경 판본
+                환경 버전
                 <select
                   className="select"
                   value={doc.environment_ref.revision}
@@ -448,7 +448,7 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
                 >
                   {envRevs.data?.items.map((r) => (
                     <option key={r.revision} value={r.revision}>
-                      판본 {r.revision}
+                      Rev. {r.revision}
                     </option>
                   ))}
                 </select>
@@ -470,7 +470,7 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
             <div><strong>{active.length - totals.decided}</strong>보완 필요</div>
             <div><strong>{totals.measure}</strong>측정 후 결정할 수치</div>
           </div>
-          <div className="small muted">{props.isNew ? "직접 설정한 보호 요구" : "저장한 판본과 달라진 보호 요구"} {editedIds.size}개</div>
+          <div className="small muted">{props.isNew ? "직접 설정한 보호 요구" : "저장한 버전과 달라진 보호 요구"} {editedIds.size}개</div>
           <div className={p.policyMatrix}>
             {groups.map(({fn, items, done, total}) => <div key={fn.no}>
               <span>{fn.title} <small>{done}/{total}</small></span>
@@ -482,12 +482,12 @@ export function PolicyForm(props: FormProps<PolicyDoc> & {canPreview?: boolean})
               </button>)}</div>
             </div>)}
           </div>
-          <p className="small muted">번호를 누르면 해당 설정으로 이동합니다. 정책을 승인한 뒤에는 Runtime에서 적용 판본을 확인하세요.</p>
+          <p className="small muted">번호를 누르면 해당 설정으로 이동합니다. 정책을 승인한 뒤에는 Runtime에서 적용 버전을 확인하세요.</p>
         </section>
 
         <section id="pol-approval" data-field-path="/framework_values/approval_terms" className="card card-pad stack">
           <h2>승인 조건</h2>
-          <div className="small muted">승인할 범위와 조건을 입력하세요. 승인자는 저장 후 ‘판본 승인’에서 기록합니다.</div>
+          <div className="small muted">승인할 범위와 조건을 입력하세요. 승인자는 저장 후 ‘정책 승인’에서 기록합니다.</div>
           <div className={p.qGrid}>
             <div className={p.qField}>
               <div className={p.qLabel}>
@@ -665,7 +665,7 @@ function RequirementCard({ diff, req, entry, ctx, isNew, emptyModels, envAnswers
         {!req.fixed && <Progress done={done} total={total} />}
       </summary>
       <div className={p.foldBody}>
-        {!isNew && diff && !req.fixed && <div className="small" style={{color:"var(--accent-ink)"}}>저장 판본과 비교 · {diff}</div>}
+        {!isNew && diff && !req.fixed && <div className="small" style={{color:"var(--accent-ink)"}}>저장 버전과 비교 · {diff}</div>}
         {(req.fixed || req.see || req.gateway) && (
           <details className={p.inlineHelp}><summary>기준·적용 범위 안내</summary><Note>
             {req.fixed && <div>{req.fixed}</div>}
@@ -708,7 +708,7 @@ function RequirementCard({ diff, req, entry, ctx, isNew, emptyModels, envAnswers
               ))}
           </div>
         )}
-        {cur.decision === "keep" && priorRef && <div className={p.priorReference}><strong>유지할 이전 값</strong><span>{priorRef.id} · 저장 판본 {priorRef.revision}</span><details><summary>출처 해시 확인</summary><code>{priorRef.sha256}</code></details></div>}
+        {cur.decision === "keep" && priorRef && <div className={p.priorReference}><strong>유지할 이전 값</strong><span>{priorRef.id} · 저장 버전 {priorRef.revision}</span><details><summary>출처 해시 확인</summary><code>{priorRef.sha256}</code></details></div>}
         {cur.decision === "keep" && !decisionComplete(cur) && <Note>유지할 이전 승인 정책값이 없습니다. 미정으로 남깁니다.</Note>}
         {showDetail(entry) && connectedFields.length > 0 && (
           <div className="stack">

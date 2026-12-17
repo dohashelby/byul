@@ -2042,6 +2042,57 @@
         }
       }
     },
+    "/api/policies/{doc_id}/revisions/{revision}/risk-review": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Read Review",
+        "operationId": "read_review_api_policies__doc_id__revisions__revision__risk_review_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskBoard"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/policies/{doc_id}/revisions/{revision}/bundle": {
       "post": {
         "tags": [
@@ -8679,6 +8730,107 @@
           "status"
         ],
         "title": "RevisionMeta"
+      },
+      "RiskBoard": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "report_revision": {
+            "type": "integer",
+            "title": "Report Revision"
+          },
+          "report_sha256": {
+            "type": "string",
+            "title": "Report Sha256"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/RiskFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "pending_checks": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Pending Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "report_revision",
+          "report_sha256",
+          "findings",
+          "pending_checks"
+        ],
+        "title": "RiskBoard"
+      },
+      "RiskFinding": {
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "title": "Check Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "FAIL",
+              "PASS"
+            ],
+            "title": "Security"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "verification_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Level"
+          },
+          "observations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Observations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check_id",
+          "question",
+          "security",
+          "impact",
+          "verification_level",
+          "observations"
+        ],
+        "title": "RiskFinding"
       },
       "RouteAuditActor": {
         "properties": {

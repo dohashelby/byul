@@ -102,8 +102,8 @@ describe("검증 보고서 화면", () => {
       candidate: { ...side("FAIL"), execution_status: "ABORTED", data_origin: "DECLARED" } };
     renderAt("/update/results", "/update/results", <FullReport report={{ ...report, checks }} rawChecks={null}
       selected="REQ-01" onSelect={() => {}} />);
-    const baseline = screen.getByRole("article", { name: "기준 환경" });
-    const candidate = screen.getByRole("article", { name: "후보 환경" });
+    const baseline = screen.getByRole("article", { name: "비교 기준 환경" });
+    const candidate = screen.getByRole("article", { name: "업데이트 후보 환경" });
     expect(baseline.textContent).toContain("실측 완료 1건");
     expect(candidate.textContent).toContain("실측 완료 0건");
     expect(candidate.textContent).toContain("중단 1");
@@ -113,7 +113,7 @@ describe("검증 보고서 화면", () => {
     mockApi({});
     renderAt("/update/results", "/update/results", <FullReport report={report} rawChecks={{ "REQ-01": { original: "raw-value" } }} selected="REQ-01" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    expect(drawer.getByText("후보의 세부 판정 근거를 설명할 수 있는 관측 기록이 없습니다.")).toBeTruthy();
+    expect(drawer.getByText("업데이트 후보의 세부 판정 근거를 설명할 수 있는 관측 기록이 없습니다.")).toBeTruthy();
     const details = drawer.getByText("상세 근거").closest("details")!;
     expect(details.open).toBe(false);
     fireEvent.click(drawer.getByText("상세 근거"));
@@ -136,11 +136,11 @@ describe("검증 보고서 화면", () => {
     } };
     renderAt("/update/results", "/update/results", <FullReport report={update} rawChecks={null} selected="SUP-08" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    expect(within(drawer.getByText("기준 · vLLM 0.7.0").parentElement!).getByText("보안 충족")).toBeTruthy();
-    expect(within(drawer.getByText("후보 · vLLM 0.30.0").parentElement!).getByText("보안 미충족")).toBeTruthy();
+    expect(within(drawer.getByText("비교 기준 · vLLM 0.7.0").parentElement!).getByText("보안 충족")).toBeTruthy();
+    expect(within(drawer.getByText("업데이트 후보 · vLLM 0.30.0").parentElement!).getByText("보안 미충족")).toBeTruthy();
     const heading = comparison === "REGRESSED"
       ? "기준 판정은 보안 충족, 후보 실측에서 요청에 지정한 코드가 로드됨"
-      : "후보 vLLM 0.30.0 · 요청에 지정한 코드가 실제로 로드됨";
+      : "업데이트 후보 vLLM 0.30.0 · 요청에 지정한 코드가 실제로 로드됨";
     expect(drawer.getByRole("heading", { name: heading })).toBeTruthy();
     if (comparison === "NOT_COMPARABLE") expect(drawer.getByText(/비교 조건을 충족하지 못했으며/)).toBeTruthy();
     const details = drawer.getByText("상세 근거").closest("details")!;
@@ -164,7 +164,7 @@ describe("검증 보고서 화면", () => {
     const audit = { ...report, mode: "audit", checks: [row], targets: { single: { name: "sglang", version: "0.5.1" } } };
     renderAt("/update/results", "/update/results", <FullReport report={audit} rawChecks={null} selected="SUP-03" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    expect(drawer.getByText("검증 대상 · sglang 0.5.1")).toBeTruthy();
+    expect(drawer.getByText("검증 대상 · SGLang 0.5.1")).toBeTruthy();
     expect(drawer.getByText("보안 미확인")).toBeTruthy();
     expect(drawer.getByText(/수집 기록이 빠진 관측은 선택된 템플릿의 해시입니다/)).toBeTruthy();
     expect(drawer.getByText(/템플릿의 실제 소비 확인입니다/)).toBeTruthy();
@@ -260,7 +260,7 @@ describe("검증 보고서 화면", () => {
     expect(within(unknownGroup).queryByText("증거 부족")).toBeNull();
   });
 
-  it("양쪽 미충족의 원인과 위반 확인을 각 판본에서 표시한다", () => {
+  it("양쪽 미충족의 원인과 위반 확인을 각 버전에서 표시한다", () => {
     mockApi({});
     const notRun = check("REQ-01", {
       headline: "FAIL", comparison: "UNKNOWN",
@@ -277,15 +277,15 @@ describe("검증 보고서 화면", () => {
       focus: { regressed: [], fail: ["REQ-01", "REQ-02"], unknown: [] },
     }} rawChecks={null} selected="REQ-01" onSelect={() => {}} />);
 
-    const baseline = within(screen.getByRole("article", { name: "기준 환경" }));
-    const candidate = within(screen.getByRole("article", { name: "후보 환경" }));
+    const baseline = within(screen.getByRole("article", { name: "비교 기준 환경" }));
+    const candidate = within(screen.getByRole("article", { name: "업데이트 후보 환경" }));
     expect(baseline.getByText(/보안 미충족 사유별 집계/).textContent).toContain("미실행 1건");
     expect(baseline.queryByText(/위반 확인/)).toBeNull();
     expect(candidate.getByText(/보안 미충족 사유별 집계/).textContent).toContain("위반 확인 1건");
 
     const drawer = within(screen.getByLabelText("상세"));
-    const baselineCard = within(drawer.getByText("기준 · 엔진 판본 기록 없음").parentElement!);
-    const candidateCard = within(drawer.getByText("후보 · 엔진 판본 기록 없음").parentElement!);
+    const baselineCard = within(drawer.getByText("비교 기준 · 엔진 정보 없음").parentElement!);
+    const candidateCard = within(drawer.getByText("업데이트 후보 · 엔진 정보 없음").parentElement!);
     expect(baselineCard.getByText("보안 미충족")).toBeTruthy();
     expect(baselineCard.getByText("증거 부족")).toBeTruthy();
     expect(baselineCard.getByText("미실행")).toBeTruthy();
@@ -363,7 +363,7 @@ describe("검증 보고서 화면", () => {
     expect(container.textContent).toContain("PASS 미입증 대표 사유 · 증거 부족 1건");
     expect(container.textContent).toContain("기준 충족 → 후보 위반 확인");
     expect(container.textContent).not.toContain("UNKNOWN 미확인");
-    const candidate = screen.getByRole("article", { name: "후보 환경" });
+    const candidate = screen.getByRole("article", { name: "업데이트 후보 환경" });
     expect(candidate.textContent).toContain("위반 확인 2 · PASS 미입증 1");
     expect(candidate.textContent).not.toContain("미확인 0");
     expect(candidate.textContent).toContain("보안 FAIL 사유 태그별 집계");
@@ -373,8 +373,8 @@ describe("검증 보고서 화면", () => {
     mockApi({});
     renderAt("/update/results", "/update/results", <FullReport report={v2Report} rawChecks={null} selected="REQ-03" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    expect(drawer.getByText(/후보 판본의 보안 FAIL이 PASS 미입증\(위반 확인 아님\)이라 비교 결론을 내지 않았습니다/)).toBeTruthy();
-    const candidateCard = within(drawer.getByText("후보 · 엔진 판본 기록 없음").parentElement!);
+    expect(drawer.getByText(/후보 버전의 보안 FAIL이 PASS 미입증\(위반 확인 아님\)이라 비교 결론을 내지 않았습니다/)).toBeTruthy();
+    const candidateCard = within(drawer.getByText("업데이트 후보 · 엔진 정보 없음").parentElement!);
     expect(candidateCard.getByText("PASS 미입증 · 대표 사유 증거 부족")).toBeTruthy();
     expect(candidateCard.getByText("증거 부족")).toBeTruthy();
     expect(candidateCard.getByText("미실행")).toBeTruthy();
@@ -460,12 +460,12 @@ describe("검증 보고서 화면", () => {
     expect(container.textContent).not.toContain("PASS 중 사유 있음");
     expect(screen.queryByText(/사유 있는 PASS · 증거 부족/)).toBeNull();
     // 기준·후보 카드
-    const candidate = within(screen.getByLabelText("후보 판정 분류"));
+    const candidate = within(screen.getByLabelText("업데이트 후보 판정 분류"));
     expect(candidate.getByText("FAIL 1")).toBeTruthy();
     expect(candidate.getByText("영향 낮은 위반 1")).toBeTruthy();
     expect(candidate.getByText("사유 있는 PASS 1")).toBeTruthy();
     expect(candidate.getByText("PASS 3")).toBeTruthy();
-    expect(within(screen.getByLabelText("기준 판정 분류")).getByText("PASS 6")).toBeTruthy();
+    expect(within(screen.getByLabelText("비교 기준 판정 분류")).getByText("PASS 6")).toBeTruthy();
     // 주요 결과: 위험·영향 낮은 위반·사유 있는 PASS(대표 사유별)만, 증거 부족 PASS는 없다
     expect(screen.getByText("위험 1건")).toBeTruthy();
     expect(within(screen.getByText("영향 낮은 위반 1건").closest("section")!).getByText("REQ-02")).toBeTruthy();
@@ -517,26 +517,26 @@ describe("검증 보고서 화면", () => {
     renderAt("/update/results", "/update/results", <FullReport report={v3Report} rawChecks={null} selected="REQ-02" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
     expect(drawer.getAllByText("영향 낮은 위반").length).toBeGreaterThan(0);
-    expect(drawer.getByText("두 판본 모두 PASS입니다. (후보에서 영향도 HIGH 아래 위반 확인(FAIL 아님))")).toBeTruthy();
+    expect(drawer.getByText("두 버전 모두 PASS입니다. (후보에서 영향도 HIGH 아래 위반 확인(FAIL 아님))")).toBeTruthy();
   });
 
   it("binary-v3 상세는 증거 부족 PASS에 '사유 있음' 비교 정보를 붙이지 않는다", () => {
     mockApi({});
     renderAt("/update/results", "/update/results", <FullReport report={v3Report} rawChecks={null} selected="REQ-03" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    expect(drawer.getByText("두 판본 모두 PASS입니다.")).toBeTruthy();
+    expect(drawer.getByText("두 버전 모두 PASS입니다.")).toBeTruthy();
     expect(drawer.queryByText(/위반 미관측\(사유 있음\)/)).toBeNull();
-    expect(within(drawer.getByText("후보 · 엔진 판본 기록 없음").parentElement!).getByText("PASS")).toBeTruthy();
+    expect(within(drawer.getByText("업데이트 후보 · 엔진 정보 없음").parentElement!).getByText("PASS")).toBeTruthy();
   });
 
   it("binary-v3 상세는 사유 있는 PASS에 대표 사유와 실행 상태를 보인다", () => {
     mockApi({});
     renderAt("/update/results", "/update/results", <FullReport report={v3Report} rawChecks={null} selected="REQ-05" onSelect={() => {}} />);
     const drawer = within(screen.getByLabelText("상세"));
-    const candidateCard = within(drawer.getByText("후보 · 엔진 판본 기록 없음").parentElement!);
+    const candidateCard = within(drawer.getByText("업데이트 후보 · 엔진 정보 없음").parentElement!);
     expect(candidateCard.getByText("PASS · 조건 미충족")).toBeTruthy();
     expect(candidateCard.getByText("미실행")).toBeTruthy();
-    expect(drawer.getByText("두 판본 모두 PASS입니다. (후보 PASS는 위반 미관측(사유 있음))")).toBeTruthy();
+    expect(drawer.getByText("두 버전 모두 PASS입니다. (후보 PASS는 위반 미관측(사유 있음))")).toBeTruthy();
   });
 
   it("binary-v3 관제 화면도 증거 부족 PASS에 사유를 붙이지 않는다", () => {

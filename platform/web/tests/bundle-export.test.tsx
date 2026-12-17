@@ -21,7 +21,7 @@ const routes: Record<string, unknown> = {
 it("DRAFT는 내보내기를 막고 사유를 보여준다", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(routes[url]), { status: 200 })));
   renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("DRAFT", 1)]} />);
-  expect(await screen.findByText("정책 판본을 승인하면 묶음을 내보낼 수 있습니다.")).toBeTruthy();
+  expect(await screen.findByText("정책 버전을 승인하면 묶음을 내보낼 수 있습니다.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "정책 묶음 내보내기" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -87,11 +87,11 @@ it("묶음의 정책 참조 판본을 환경 목록 첫 행에 잘못 적용하�
   vi.stubGlobal("fetch", get);
   renderAt("/", "/", <BundleExport canIssue policyId="test-policy" revisions={[meta("CONFIRMED", 2)]} />);
   const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
-  await waitFor(() => expect(value("묶음 환경 판본")).toBe("2"));
+  await waitFor(() => expect(value("묶음 환경 버전")).toBe("2"));
   expect(value("묶음 환경")).toBe("pinned");
   expect(get.mock.calls.map(([url]) => url)).toContain("/api/environments/pinned/revisions/2");
   fireEvent.change(screen.getByLabelText("묶음 환경"), { target: { value: "test-env" } });
-  await waitFor(() => expect(value("묶음 환경 판본")).toBe("1"));
+  await waitFor(() => expect(value("묶음 환경 버전")).toBe("1"));
   expect(get.mock.calls.map(([url]) => url)).not.toContain("/api/environments/test-env/revisions/2");
 });
 
@@ -128,7 +128,7 @@ it("필수 배포 점검은 같은 승인 정책의 보고서를 직접 선택�
   fireEvent.click(submit);
   await waitFor(() => expect(sent).toEqual([expect.objectContaining({ approved_update_report: ref })]));
   expect((await screen.findByRole("alert")).textContent).toContain("운영 세대 변경");
-  fireEvent.change(screen.getByLabelText("묶음 정책 판본"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("묶음 정책 버전"), { target: { value: "1" } });
   expect(submit.disabled).toBe(true);
 });
 

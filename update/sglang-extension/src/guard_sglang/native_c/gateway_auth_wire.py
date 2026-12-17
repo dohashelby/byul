@@ -14,9 +14,12 @@ RUNTIME_MODULE_ORDER = (
 
 def materialize(scope,session,base,monitor_raw,runtime_source):
     # Keep the original bootstrap bytes when sorted JSON is read back.
-    if set(runtime_source) != set(RUNTIME_MODULE_ORDER):
+    order = RUNTIME_MODULE_ORDER
+    if "serving_runtime.gateway.request_validation" in runtime_source:
+        order += ("serving_runtime.gateway.request_validation",)
+    if set(runtime_source) != set(order):
         raise ValueError("C_GATEWAY_AUTH_REVIEWED_SOURCE_COMBINATION_REQUIRED")
-    runtime_source = {name: runtime_source[name] for name in RUNTIME_MODULE_ORDER}
+    runtime_source = {name: runtime_source[name] for name in order}
     directory='/guard-lifecycle/data/'+session
     assets={'gateway-auth-base.py':base,'gateway-auth-monitor.py':monitor_raw,
         'gateway-auth-scope.json':canonical_json(scope),

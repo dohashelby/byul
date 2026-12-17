@@ -25,7 +25,7 @@ export const FACT_HINT: Record<string, string> = {
   remote_acquisition_or_retry: "모델을 원격에서 받거나 취득을 재시도하는가 (묶음 전체)",
   managed_or_external_fallback: "관리형 서비스나 외부 대체 추론을 쓰는가",
   r10_features: "미디어 입력·URL 가져오기·영속 작업 같은 기능을 하나라도 쓰는가 (묶음 전체)",
-  request_code_revision_selection: "요청으로 코드 판본을 고를 수 있는가",
+  request_code_revision_selection: "요청으로 코드 버전을 고를 수 있는가",
 };
 
 export function newEnvironment(): EnvironmentDoc {

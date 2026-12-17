@@ -111,7 +111,7 @@ function withFact(d: EnvironmentDoc, name: string, value: unknown, source = `byu
 /** 조건 카드 하나의 답을 고친다. 그 답으로 정해지는 사실도 함께 바꾼다. */
 function withCondition(d: EnvironmentDoc, key: string, values: Values): EnvironmentDoc {
   const before = profileOf(d)?.conditions[key];
-  // 이전 판본에 저장된 카드 출처는 지우지 않는다(화면에서는 더 묻지 않는다).
+  // 이전 버전에 저장된 카드 출처는 지우지 않는다(화면에서는 더 묻지 않는다).
   const next = { origin: null, source: null, ...before, values };
   const empty = !Object.keys(values).length && next.origin === null && next.source === null;
   let out = withProfile(d, (pr) => ({ ...pr, conditions: putKey(pr.conditions, key, empty ? undefined : next) as Profile["conditions"] }));
@@ -185,7 +185,7 @@ export function environmentProgress(doc: EnvironmentDoc, catalog?: InputCatalog)
   const contract = [
     ["engine", "/target/engine/name", "엔진"], ["engine", "/target/engine/version", "버전"],
     ["engine", "/target/engine/image_digest", "이미지 digest"], ["supply", "/target/model/id", "API 모델명"],
-    ["supply", "/target/model/revision", "모델 판본"], ["placement", "/target/runtime/gpu_count", "GPU 수"],
+    ["supply", "/target/model/revision", "모델 버전"], ["placement", "/target/runtime/gpu_count", "GPU 수"],
     ["placement", "/target/runtime/gpu_model", "GPU 모델"], ["host", "/deployment/kind", "배치 종류"],
   ];
   const others = conditionValues(profile);
@@ -246,19 +246,19 @@ export function EnvironmentForm(props: FormProps<EnvironmentDoc>) {
         <section id="env-basic" className="card card-pad stack">
           <div className={p.editorSectionTitle}>
             <h2>기본 정보</h2>
-            {props.isNew ? <span className="small muted">저장 시 판본 1 생성</span> : <span className={p.progress}>판본 {doc.revision}</span>}
+            {props.isNew ? <span className="small muted">신규 환경</span> : <span className={p.progress}>Rev. {doc.revision}</span>}
           </div>
           <p className="notice">검증할 환경과 대상 엔진을 지정하세요. <span className={p.requiredNote}>* 필수</span></p>
           <div className={p.formGrid}>
             {props.isNew
               ? <TextField ctx={ctx} path="/environment_id" label="환경 ID" placeholder="예) production-seoul" hint="저장 후에는 변경할 수 없어요." required />
               : <ReadOnly label="환경 ID" value={doc.environment_id} />}
-            <TextField ctx={ctx} path="/target/target_ref" label="대상 ID (target_ref)" placeholder="예) inference-01" hint="정책에 연결할 대상의 ID를 입력하세요." required />
+            <TextField ctx={ctx} path="/target/target_ref" label="서비스 ID" placeholder="예) inference-01" hint="정책과 환경을 연결하는 서비스 식별자입니다." required />
             <SelectField ctx={ctx} path="/target/engine/name" label="엔진" options={Object.entries(ENGINE_NAME).map(([value, label]) => ({ value, label }))} required />
             <TextField ctx={ctx} path="/target/engine/version" label="버전" nullable suggestions={catalog?.versions.filter((v) => v.engine === doc.target.engine.name).map((v) => v.version)} placeholder="버전 선택 또는 직접 입력" hint="비워 두면 버전을 미확인으로 저장해요." />
           </div>
           {doc.target.engine.name && <div className="small muted" role="status">
-            {selectedProfile ? `판본 지원 프로파일: ${selectedProfile.profiles.join(", ")}. 등록된 기능 범위만 확인됩니다.` : "판본별 지원 정보 미확인 — 공통 필드를 유지합니다."}
+            {selectedProfile ? `지원 프로필 · ${selectedProfile.profiles.join(", ")}` : "버전별 지원 정보가 없어 공통 항목만 표시합니다."}
             {catalogQuery.isError && " 지원 정보를 불러오지 못했습니다."}
           </div>}
           <FieldMessages ctx={ctx} path="/framework_profile" exact />
@@ -285,9 +285,9 @@ function ContractFields({ cond, ctx, doc }: { cond: string; ctx: FormCtx; doc: E
       return (
         <div className={p.formGrid}>
           <TextField ctx={ctx} path="/target/model/id" label="API 모델명" hint="요청의 model 값과 일치하는 이름" nullable />
-          <TextField ctx={ctx} path="/target/model/revision" label="모델 판본" nullable />
+          <TextField ctx={ctx} path="/target/model/revision" label="모델 버전" nullable />
           {doc.target.model.inventory_sha256 && <ReadOnly label="snapshot 목록 해시" value={doc.target.model.inventory_sha256} />}
-          <TextField ctx={ctx} path="/target/model/tokenizer_revision" label="토크나이저 판본" nullable />
+          <TextField ctx={ctx} path="/target/model/tokenizer_revision" label="토크나이저 버전" nullable />
         </div>
       );
     case "placement":
@@ -361,10 +361,10 @@ function LaunchSettingsFields({ ctx }: { ctx: FormCtx }) {
             onChange={(e) => set(key, e.target.value === "absent" ? undefined : e.target.value === "unknown" ? null : bools.has(key) ? e.target.value === "true" : "")}>
             <option value="absent">미입력 (비교 안 함)</option>
             <option value="unknown">모름 (null)</option>
-            {bools.has(key) ? <><option value="false">꺼짐 (false)</option><option value="true">켜짐 (true)</option></> : <option value="value">승인 판본 입력</option>}
+            {bools.has(key) ? <><option value="false">꺼짐 (false)</option><option value="true">켜짐 (true)</option></> : <option value="value">승인 버전 입력</option>}
           </select>
         </label>
-        {!bools.has(key) && mode === "value" && <input className="input" aria-label={`${key} 승인 판본`} maxLength={128} value={String(value)} onChange={(e) => set(key, e.target.value)} />}
+        {!bools.has(key) && mode === "value" && <input className="input" aria-label={`${key} 승인 버전`} maxLength={128} value={String(value)} onChange={(e) => set(key, e.target.value)} />}
         <FieldMessages ctx={ctx} path={`/deployment/launch_settings/${key}`} />
       </div>;
     })}
@@ -616,7 +616,7 @@ function ConditionCard({ cond, done, total, edit }: { cond: EnvCondition; done: 
     <details id={`env-${cond.key}`} data-editor-card data-field-path={path} className={p.fold} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className={p.foldHead}>
         <span className={p.foldNo}>{cond.no}</span>
-        <span className={p.foldTitle}>{cond.title}<small className={p.foldSummary}>{cond.key === "engine" ? `${doc.target.engine.name || "엔진 미선택"} · ${doc.target.engine.version || "판본 미확인"}` : cond.key === "supply" ? doc.target.model.id || "모델 미입력" : cond.fields.filter((f) => values[f.key] !== undefined && f.key !== "echo_logprobs").slice(0, 2).map((f) => `${f.label}: ${formatAnswer(values[f.key])}`).join(" · ") || "미입력"}</small></span>
+        <span className={p.foldTitle}>{cond.title}<small className={p.foldSummary}>{cond.key === "engine" ? `${doc.target.engine.name || "엔진 미선택"} · ${doc.target.engine.version || "버전 미확인"}` : cond.key === "supply" ? doc.target.model.id || "모델 미입력" : cond.fields.filter((f) => values[f.key] !== undefined && f.key !== "echo_logprobs").slice(0, 2).map((f) => `${f.label}: ${formatAnswer(values[f.key])}`).join(" · ") || "미입력"}</small></span>
         <Progress done={done} total={total} />
       </summary>
       <div className={p.foldBody}>

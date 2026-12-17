@@ -1,5 +1,11 @@
 # Gateway 이미지 취약점 원장
 
+## 2026-12-17 계정 관리 패키지 갱신 및 도구 사용 경로 확인
+
+[Gateway 스캔 원본](https://github.com/dohashelby/byul/actions/runs/49994451451/job/154105635304)에서 추가로 확인한 HIGH 4건 중 두 건은 같은 shadow 소스 패키지에서 나왔다. 최종 이미지에서 `login.defs`와 `passwd`를 갱신하고 두 패키지의 최소 수정 버전을 각각 검사한다.
+
+아래 SQLite와 dpkg 항목은 trixie에서 미해결이다. 최종 이미지에서 `sqlite3` 셸, `dpkg-source` 또는 quilt 처리 모듈이 발견되면 빌드를 중단한다. Python의 SQLite 연결은 별도로 확인한다. 이 검토는 해당 도구가 없는 Gateway 이미지에만 적용하며, 도구를 추가할 경우 사용 경로를 다시 검토한다.
+
 ## 2026-12-11 libc 수정
 
 `CVE-2026-136270`의 Debian trixie 보안 저장소 수정판은 `2.41-12+deb13u6`이다. [Debian 보안 추적기](https://security-tracker.debian.org/tracker/CVE-2026-136270)는 기존 `2.41-12+deb13u5`를 취약, 수정판을 해결로 표시한다. 확인 당시 공식 `python:3.12-slim`의 [이미지 인덱스](https://hub.docker.com/layers/library/python/3.12-slim/images/sha256-e135dd05bcfc574a593c68183a77e58b24bd3753c81262a644603e52a3134a30)는 기존 `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` 그대로였다. 따라서 Gateway 최종 스테이지에서 `libc6`·`libc-bin`을 보안 저장소에서 갱신하고 두 패키지 모두 수정판 이상인지 빌드 중 검사한다. 예외 승인 대상이 아니며 새 이미지의 스캔 통과가 최종 확인이다.
@@ -8,6 +14,9 @@
 
 | CVE | 베이스 OS 바이너리 | 기존 판본 | trixie 수정 판본 | Gateway 사용 경로 |
 | --- | --- | --- | --- | --- |
+| [CVE-2026-150246](https://security-tracker.debian.org/tracker/CVE-2026-150246) | login.defs, passwd | 1:4.17.4-2 | 1:4.17.5-0+deb13u1 | 보안 수정판 설치 후 빌드 단계에서 Gateway 전용 그룹과 계정을 생성한다. |
+| [CVE-2026-119586](https://security-tracker.debian.org/tracker/CVE-2026-119586) | libsqlite3-0 | 3.46.1-7+deb13u2 | 없음 · Debian no-dsa | Python SQLite API를 사용한다. CLI의 .recover 출력을 셸에 다시 입력하는 경로가 없다. |
+| [CVE-2026-91094](https://security-tracker.debian.org/tracker/CVE-2026-91094) | dpkg | 1.22.22 | 없음 · Debian no-dsa | 빌드 중 Debian 바이너리 패키지를 설치한다. Gateway는 quilt 형식의 Debian 소스 패키지를 풀지 않는다. |
 | [CVE-2025-69720](https://security-tracker.debian.org/tracker/CVE-2025-69720) | ncurses-base, ncurses-bin, libncursesw6, libtinfo6 | 6.5+20250216-2 | 없음 | HTTP 서비스와 조회에서 터미널·curses 기능을 호출하지 않는다. |
 | [CVE-2026-107494](https://security-tracker.debian.org/tracker/CVE-2026-107494) | libssl3t64, openssl, openssl-provider-legacy | 3.5.9-1~deb13u1 | 3.5.10-1~deb13u1 | Python ssl로 TLS 수신·HTTPS 전달을 수행한다. 영향을 받는 QUIC은 Gateway의 TCP TLS 경로에서 쓰지 않는다. |
 | [CVE-2026-119373](https://security-tracker.debian.org/tracker/CVE-2026-119373) | libsqlite3-0 | 3.46.1-7+deb13u2 | 없음 | Gateway의 저장·조회는 레코드 저널을 사용한다. FTS5 호출이 없다. |

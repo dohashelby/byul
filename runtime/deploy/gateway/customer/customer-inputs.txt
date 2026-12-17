@@ -39,6 +39,7 @@ platform/api/src/byul_platform/routes/gateway_budget.py
 platform/api/src/byul_platform/routes/measurement.py
 platform/api/src/byul_platform/routes/operations.py
 platform/api/src/byul_platform/routes/overview.py
+platform/api/src/byul_platform/routes/risk_review.py
 platform/api/src/byul_platform/routes/route_audit.py
 platform/api/src/byul_platform/routes/runtime.py
 platform/api/src/byul_platform/routes/runtime_access.py

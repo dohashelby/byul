@@ -25,7 +25,10 @@ FROM ${PYTHON_IMAGE}
 RUN set -eu; \
     apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update; \
     apt-get install -y --no-install-recommends --only-upgrade \
-        libc6 libc-bin libssl3t64 libzstd1 openssl openssl-provider-legacy; \
+        libc6 libc-bin libssl3t64 libzstd1 openssl openssl-provider-legacy login.defs passwd; \
+    for package in login.defs passwd; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.17.5-0+deb13u1'; \
+    done; \
     for package in libc6 libc-bin; do \
         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.41-12+deb13u6'; \
     done; \
@@ -58,6 +61,15 @@ RUN python /tmp/build_wheel.py \
     && rm /tmp/pyproject.toml /tmp/build_wheel.py \
     && groupadd --gid 10000 gateway \
     && useradd --uid 10000 --gid gateway --no-create-home --shell /usr/sbin/nologin gateway
+
+# Debian 13 has no fix for the SQLite shell and quilt source extraction
+# findings. Keep the affected tools out of both build and runtime paths.
+RUN set -eu; \
+    for tool in sqlite3 dpkg-source; do \
+        if command -v "$tool" >/dev/null; then echo "Unexpected tool: $tool" >&2; exit 1; fi; \
+    done; \
+    test ! -e /usr/share/perl5/Dpkg/Source/Package/V3/Quilt.pm; \
+    python -c "import sqlite3; sqlite3.connect(':memory:').close()"
 
 USER 10000:10000
 ENTRYPOINT ["python", "-m", "serving_runtime"]

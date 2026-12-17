@@ -166,14 +166,14 @@ def _generation_transport(monkeypatch, model, fail_side=None):
     original = sandbox._probe_in
     calls = []
 
-    def probe(docker, network, requests, timeout, suffix):
+    def probe(docker, network, requests, timeout, suffix, *, remaining=None):
         if requests[0]["id"] == "generation-readiness":
             calls.append((docker.side, network, deepcopy(requests), timeout))
             assert network.endswith("-engine")
             if docker.side == fail_side:
                 return [{"outcome": "error", "phase": "after_connect", "detail": "EXAMPLE single timeout"}]
             return [completion(model, "EXAMPLE " + docker.side)]
-        return original(docker, network, requests, timeout, suffix)
+        return original(docker, network, requests, timeout, suffix, remaining=remaining)
 
     monkeypatch.setattr(sandbox, "_probe_in", probe)
     return calls

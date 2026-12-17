@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 import yaml
 
@@ -85,3 +86,31 @@ def test_coverage_counts_and_windows_come_from_one_snapshot(example_client):
     result = example_client.get("/api/runtime/checks").json()
     assert len(calls) == 1 and result["source_windows"] == window
     assert next(r for r in result["items"] if r["update"]["id"] == "REQ-04")["declared_events"] == 1
+
+
+def test_selected_security_guide_links_reach_implementation_and_test():
+    guide = REPO_ROOT / "docs/security/README.md"
+    expected = {row["update"]["id"] for row in CHECKS}
+    seen = set()
+    for line in guide.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < 3 or cells[1] not in expected:
+            continue
+        check = cells[1]
+        assert check not in seen, check
+        seen.add(check)
+        links = re.findall(r"\[([^\]]+)\]\(([^)]+\.py)#L(\d+)\)", cells[-2])
+        assert len(links) == 2, check
+        for index, (label, filename, number) in enumerate(links):
+            path = (guide.parent / filename).resolve()
+            assert path.is_relative_to(REPO_ROOT / "runtime"), check
+            lines = path.read_text(encoding="utf-8").splitlines()
+            assert 1 <= int(number) <= len(lines), (check, filename, number)
+            definition = re.match(r"\s*(?:async )?def (\w+)\(", lines[int(number) - 1])
+            assert definition, (check, filename, number)
+            if index == 0:
+                assert definition[1] == label.strip("`").split(".")[-1], check
+            else:
+                assert path.is_relative_to(REPO_ROOT / "runtime/tests"), check
+                assert definition[1].startswith("test_"), check
+    assert seen == expected

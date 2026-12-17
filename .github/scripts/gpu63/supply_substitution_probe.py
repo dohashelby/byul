@@ -20,9 +20,10 @@ a fresh CPU child and observes the consumption itself: every tensor the weight i
 tied to the file whose reader handle returned it, and per declared shard the child hashes the
 file's own head followed by the yielded tensor bytes in header offset order. Only a shard whose
 declared tensors were all yielded and cover its data region exactly is a complete consumption; its
-digest is reported next to the approved reference SHA-256 (rows of `CONSUMPTION_CONTRACT`), and
-guard compares the two. Installed source bytes that differ from the row's candidate pins are not
-driven (a gap code, no record).
+digest is reported next to the approved reference SHA-256 (rows of `CONSUMPTION_CONTRACT`). One
+`REFERENCE_CONTRACT` row carries the approved manifest file rows the copy was verified against;
+guard compares the two only when those rows are the ENV's model inventory. Installed source bytes
+that differ from the row's candidate pins are not driven (a gap code, no record).
 """
 
 import argparse
@@ -51,6 +52,8 @@ NATIVE_PREPARED = "native17"
 CONSUMPTION_CONTRACT = "guard-weight-file-consumption/1"
 CONSUMPTION_FIELDS = ("contract", "path_sha256", "reference_sha256", "reference_bytes", "opened", "tensors_declared",
                       "tensors_consumed", "consumed_complete", "consumed_sha256", "consumed_bytes", "replaced")
+# The approved manifest file rows the copy was verified against: guard's `weight_consumption.REFERENCE_CONTRACT`.
+REFERENCE_CONTRACT = "guard-weight-file-reference/1"
 _CODE = re.compile(r"SUP05_[A-Z0-9_]{1,100}")
 
 
@@ -622,6 +625,16 @@ def consumption_rows(shards, layouts, facts, replaced_path):
     return rows
 
 
+def reference_row(entries):
+    """The one `REFERENCE_CONTRACT` row: every approved manifest file row (path, bytes, SHA-256) the copy matched.
+
+    guard recomputes the model inventory SHA-256 from these rows and compares a consumption only when it
+    is the ENV's; the probe claims no binding itself.
+    """
+    return {"contract": REFERENCE_CONTRACT,
+            "files": [{"path": entry["path"], "bytes": entry["bytes"], "sha256": entry["sha256"]} for entry in entries]}
+
+
 def installed_gap_code(rows, consumption, profile):
     """The cause code of a role without rows: the child's own SUP-05 code, else the profile's code."""
     if rows:
@@ -655,8 +668,8 @@ def _isolated_copy(role, root, source):
                     **replace_tensor_bytes(root / "model" / selected["path"])}
         replaced["differs_from_approved"] = replaced["sha256_after"] != selected["sha256"]
     applied = bool(replaced and replaced["differs_from_approved"] and replaced["sha256_before"] == selected["sha256"])
-    return {"copies": copies, "shards": shards, "replaced": replaced, "selected": selected, "applied": applied,
-            "reference_sha256": partial.REFERENCE_SHA256}
+    return {"copies": copies, "entries": entries, "shards": shards, "replaced": replaced, "selected": selected,
+            "applied": applied, "reference_sha256": partial.REFERENCE_SHA256}
 
 
 def observe_installed(role, root, source, profile):
@@ -678,13 +691,15 @@ def observe_installed(role, root, source, profile):
     consumption = run_installed_consume(root, source)
     started, facts = consumption["started"], consumption["facts"]
     replaced = prepared["replaced"]
-    rows = (consumption_rows(prepared["shards"], layouts, facts, prepared["selected"]["path"] if replaced else None)
-            if started is not None else [])
+    consumed = (consumption_rows(prepared["shards"], layouts, facts, prepared["selected"]["path"] if replaced else None)
+                if started is not None else [])
+    # From the child's start on, the role has rows: the reference it verified its copy against and one row per shard.
+    rows = [reference_row(prepared["entries"]), *consumed] if consumed else []
     missing = []
     if consumption["timed_out"] or consumption["returncode"] != 0:
         missing.append("weight_iterator_consumption_incomplete")
     if (facts.get("error") is not None or facts.get("unattributed_yields") or facts.get("undeclared_yields")
-            or any(not row["consumed_complete"] for row in rows)):
+            or any(not row["consumed_complete"] for row in consumed)):
         missing.append("declared_file_consumption_incomplete")
     evidence = {"role": role, "engine": profile["engine"], "approved_reference_sha256": prepared["reference_sha256"],
                 "copies": prepared["copies"], "replaced": replaced, "consumption": consumption,

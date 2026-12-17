@@ -448,8 +448,12 @@ class KubernetesSupplyBootExecutor:
             result["packet"] = packet
             if check.id in {'SUP-15', 'SUP-16'}:
                 result['record_bytes'] = raw
-            result["evaluated"] = (weight_consumption.evaluate(packet) if record_consumption
-                                   else contract.evaluate_record(check.id, packet, values))
+            if record_consumption:
+                result["evaluated"] = weight_consumption.evaluate(packet, env)
+                result["consumption"] = weight_consumption.project(packet, env)
+                row["reported_weight_consumption"] = result["consumption"]
+            else:
+                result["evaluated"] = contract.evaluate_record(check.id, packet, values)
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]
@@ -715,6 +719,9 @@ class KubernetesSupplyBootExecutor:
             part = normal["native"]
             normal_ok = bool(part and part["rows"] and normal["row"]["native_files_covered"] and not part["unread_declared_paths"]
                              and all(row["matches_approved"] for row in part["rows"]))
+        elif record_consumption:
+            # The same normal control as the native path, from the reported rows (`weight_consumption.project`).
+            normal_ok = (normal.get("consumption") or {}).get("normal_verified") is True
         else:
             normal_ok = bool(normal["evaluated"] is not None and not normal["evaluated"][0] and not normal["evaluated"][1])
         complete = all(part["row"]["collected"] and part["row"]["owner_binding_verified"] and not part["row"]["diagnostic_codes"]

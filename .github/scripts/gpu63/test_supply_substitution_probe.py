@@ -162,6 +162,21 @@ def _shards(*paths, approved=None):
              "sha256": approved.get(path.name) or sha256(path.read_bytes()).hexdigest()} for path in paths]
 
 
+# An approved non-weight file of the EXAMPLE manifest: in the reference row and its inventory, never consumed.
+CONFIG = {"path": "config.json", "bytes": 17, "sha256": "a" * 64}
+
+
+def _with_reference(shards, rows):
+    """The role's record rows: the reference the copy matched (shards and the other approved files), then the shards."""
+    return [probe.reference_row([*shards, CONFIG]), *rows]
+
+
+def _env(shards):
+    """An EXAMPLE ENV whose model inventory is the reference's (guard binds the comparison to it)."""
+    files = probe.reference_row([*shards, CONFIG])["files"]
+    return SimpleNamespace(model=SimpleNamespace(inventory_sha256=weight_consumption.inventory_sha256(files)))
+
+
 # --- the engine is data ---------------------------------------------------------------------------------
 
 
@@ -203,6 +218,26 @@ def test_sglang_pins_are_the_candidate_tag_source_pins_and_the_sup12_loader_path
 def test_the_probe_rows_are_the_product_contract():
     assert probe.CONSUMPTION_CONTRACT == weight_consumption.CONTRACT
     assert set(probe.CONSUMPTION_FIELDS) == weight_consumption.FIELDS
+    assert probe.REFERENCE_CONTRACT == weight_consumption.REFERENCE_CONTRACT
+    entries = [{"path": "b.safetensors", "bytes": 3, "sha256": "b" * 64, "EXAMPLE": "dropped"}, CONFIG]
+    row = probe.reference_row(entries)
+    assert set(row) == weight_consumption.REFERENCE_FIELDS
+    assert row["files"] == [{"path": "b.safetensors", "bytes": 3, "sha256": "b" * 64}, CONFIG]
+
+
+def test_the_engine_rows_and_the_product_catalog_choose_the_same_path():
+    """Front step (`prepared`) and guard (catalog feature) select the record path for the same releases."""
+    profiles = json.loads((HERE / probe.ENGINE_PROFILES).read_bytes())["engines"]
+    for engine, rows in profiles.items():
+        row = rows.get("SUP-05")
+        if row is None:
+            continue
+        native = row["prepared"] == probe.NATIVE_PREPARED
+        assert window.native_window_checks(engine) == (frozenset({"SUP-05"}) if native else frozenset())
+        versions = sorted(row["pins"]) if not native else ["0.30.0", "0.31.0", "0.32.0", "0.33.0"]
+        for version in versions:
+            env = SimpleNamespace(engine=SimpleNamespace(name=engine, version=version))
+            assert weight_consumption.admitted(env, "SUP-05") is (not native), (engine, version)
 
 
 def test_installed_sources_that_differ_from_the_pins_are_not_driven(tmp_path, monkeypatch):
@@ -272,9 +307,13 @@ def test_yielded_tensors_are_tied_to_their_shard_and_hashed_in_offset_order(tmp_
         # The head followed by the yielded tensor bytes in offset order is the whole approved file.
         assert row["consumed_sha256"] == sha256(path.read_bytes()).hexdigest()
         assert row["consumed_bytes"] == path.stat().st_size
-    rows = probe.consumption_rows(_shards(first, second), {path.name: probe.safetensors_layout(path)
-                                                            for path in (first, second)}, report, None)
-    assert weight_consumption.evaluate(_record(rows, "normal")) == ([], [])
+    shards = _shards(first, second)
+    rows = probe.consumption_rows(shards, {path.name: probe.safetensors_layout(path)
+                                           for path in (first, second)}, report, None)
+    packet = _record(_with_reference(shards, rows), "normal")
+    # Approved bytes consumed: no violation; the record path's own limits stay open (never a clean PASS by itself).
+    assert weight_consumption.evaluate(packet, _env(shards)) == ([], sorted(weight_consumption.LIMITATIONS))
+    assert weight_consumption.project(packet, _env(shards))["normal_verified"] is True
 
 
 def test_replaced_tensor_bytes_yielded_by_the_iterator_are_an_unapproved_consumption(tmp_path):
@@ -288,12 +327,17 @@ def test_replaced_tensor_bytes_yielded_by_the_iterator_are_an_unapproved_consump
     assert report["files"][first.name]["consumed_sha256"] == change["sha256_after"]
     assert report["files"][second.name]["consumed_sha256"] == approved[second.name]
     layouts = {path.name: probe.safetensors_layout(path) for path in (first, second)}
-    rows = probe.consumption_rows(_shards(first, second, approved=approved), layouts, report, first.name)
+    shards = _shards(first, second, approved=approved)
+    rows = probe.consumption_rows(shards, layouts, report, first.name)
     assert [row["replaced"] for row in rows] == [True, False]
     assert all(row["consumed_complete"] for row in rows)
-    violations, gaps = weight_consumption.evaluate(_record(rows, "challenge"))
+    packet = _record(_with_reference(shards, rows), "challenge")
+    violations, gaps = weight_consumption.evaluate(packet, _env(shards))
     assert violations == [{"reason": "unapproved_bytes_consumed",
                            "path_sha256": sha256(first.name.encode()).hexdigest()}] and gaps == []
+    # Against a reference that is not the ENV's model inventory the same rows confirm nothing.
+    unbound = SimpleNamespace(model=SimpleNamespace(inventory_sha256="0" * 64))
+    assert weight_consumption.evaluate(packet, unbound) == ([], ["approved_reference_inventory_unbound"])
 
 
 def test_a_refused_shard_and_a_foreign_yield_stay_incomplete_never_a_violation(tmp_path):
@@ -307,9 +351,10 @@ def test_a_refused_shard_and_a_foreign_yield_stay_incomplete_never_a_violation(t
     assert events["error"]["type"] == "OSError"
     assert report["files"][first.name]["opened"] is False and report["files"][first.name]["complete"] is False
     layouts = {path.name: probe.safetensors_layout(path) for path in (first, second)}
-    rows = probe.consumption_rows(_shards(first, second, approved=approved), layouts, report, first.name)
+    shards = _shards(first, second, approved=approved)
+    rows = probe.consumption_rows(shards, layouts, report, first.name)
     assert rows[0]["consumed_complete"] is False and rows[0]["consumed_sha256"] is None
-    violations, gaps = weight_consumption.evaluate(_record(rows, "challenge"))
+    violations, gaps = weight_consumption.evaluate(_record(_with_reference(shards, rows), "challenge"), _env(shards))
     assert violations == [] and "replaced_file_consumption_unobserved" in gaps
     # A yielded tensor no reader handle returned is counted, never attributed to a shard.
     consumption, events = _consume(model, [second], _package(), extra=_Tensor(b"x"))
@@ -341,9 +386,10 @@ def test_a_repeated_shard_a_hole_or_a_changed_file_is_never_a_complete_consumpti
 def test_a_role_whose_child_reported_nothing_has_incomplete_rows_not_a_violation(tmp_path):
     _, first, second = _model(tmp_path)
     layouts = {path.name: probe.safetensors_layout(path) for path in (first, second)}
-    rows = probe.consumption_rows(_shards(first, second), layouts, {}, first.name)
+    shards = _shards(first, second)
+    rows = probe.consumption_rows(shards, layouts, {}, first.name)
     assert [row["opened"] for row in rows] == [False, False] and [row["tensors_declared"] for row in rows] == [2, 1]
-    assert weight_consumption.evaluate(_record(rows, "challenge")) == (
+    assert weight_consumption.evaluate(_record(_with_reference(shards, rows), "challenge"), _env(shards)) == (
         [], ["declared_file_consumption_incomplete", "replaced_file_consumption_unobserved"])
     # A child report that contradicts itself is not a complete consumption.
     forged = {"files": {first.name: {"opened": True, "complete": True, "tensors_declared": 2, "tensors_consumed": 1,
@@ -363,8 +409,9 @@ def _observe(tmp_path, monkeypatch, *, consumption=None, copy_error=None, role="
         if copy_error is not None:
             raise copy_error
         replaced = {"path_sha256": sha256(first.name.encode()).hexdigest()} if role_ == "challenge" else None
-        return {"copies": {}, "shards": shards, "replaced": replaced, "selected": shards[0] if replaced else None,
-                "applied": role_ == "challenge", "reference_sha256": "f" * 64}
+        return {"copies": {}, "entries": [*shards, CONFIG], "shards": shards, "replaced": replaced,
+                "selected": shards[0] if replaced else None, "applied": role_ == "challenge",
+                "reference_sha256": "f" * 64}
 
     monkeypatch.setattr(probe, "_isolated_copy", isolated)
     monkeypatch.setattr(probe, "run_installed_consume", lambda root_, source: consumption)
@@ -393,14 +440,17 @@ def test_a_started_child_publishes_rows_even_when_it_timed_out(tmp_path, monkeyp
     consumption = {"returncode": -9, "timed_out": True, "elapsed_ms": 900000, "started": {"engine": "sglang"},
                    "facts": {}, "error": None}
     result = _observe(tmp_path, monkeypatch, consumption=consumption)
-    assert len(result["rows"]) == 2 and "gap_code" not in result["evidence"]
+    # The reference row, then one row per declared shard.
+    assert len(result["rows"]) == 3 and "gap_code" not in result["evidence"]
+    assert result["rows"][0] == probe.reference_row(_shards(*sorted((tmp_path / "work" / "model").iterdir()))
+                                                    + [CONFIG])
     assert result["change"]["applied"] is True and result["change"]["sensor_started_before_consumption"] is False
     assert {"weight_iterator_consumption_incomplete", "declared_file_consumption_incomplete"} <= set(
         result["evidence"]["missing"])
     packet = producer.packet_for(request, result, BINDING["source_sha256"])
     assert packet["profile"] == producer.CASES["SUP-05"][1] == contract.CHECK_PROFILES["SUP-05"]
     contract.validate_record(packet, check_id="SUP-05", role="challenge", **BINDING)
-    violations, gaps = weight_consumption.evaluate(packet)
+    violations, gaps = weight_consumption.evaluate(packet, _env(_shards(*sorted((tmp_path / "work" / "model").iterdir()))))
     assert violations == [] and "replaced_file_consumption_unobserved" in gaps
 
 

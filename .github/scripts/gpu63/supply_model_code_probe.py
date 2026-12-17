@@ -99,8 +99,12 @@ def engine_profile(here=None, check_id=CHECK_ID):
             or any(type(entry) is not str or not entry for entry in entries)):
         raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
     loaders = row.get("entry_loaders", {})
+    # Every engine entry has a loader driver this probe has; the case's trust value is the only trust
+    # argument a loader receives (a profile's fixed arguments never carry one).
     if (check_id == CHECK_ID and (type(loaders) is not dict or set(loaders) != set(entries) - {TRANSFORMERS_ENTRY}
-                                  or any(type(spec) is not dict or type(spec.get("driver")) is not str
+                                  or any(type(spec) is not dict or spec.get("driver") not in ENTRY_DRIVERS
+                                         or type(spec.get("arguments", {})) is not dict
+                                         or "trust_remote_code" in spec.get("arguments", {})
                                          for spec in loaders.values()))):
         raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
     return {"engine": engine, **row}

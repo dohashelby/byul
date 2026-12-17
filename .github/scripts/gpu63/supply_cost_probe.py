@@ -26,6 +26,7 @@ stage runs, so nothing is driven on it. Nothing is attached to the served engine
 import argparse
 from hashlib import sha256
 import importlib
+import inspect
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -63,7 +64,9 @@ def engine_profile(here=None):
     row = document["engines"][engine][CHECK_ID]
     if (type(row) is not dict or type(row.get("cache_environment")) is not dict
             or any(type(row.get(stage)) is not dict or type(row[stage].get("driver")) is not str
-                   for stage in DRIVEN_STAGES)):
+                   for stage in DRIVEN_STAGES)
+            # A driver this probe does not have is refused before any stage, not inside a stage child.
+            or row["resolve"]["driver"] not in RESOLVERS or row["load"]["driver"] not in LOADERS):
         raise ValueError("LIF01_ENGINE_PROFILE_INVALID")
     return {"engine": engine, **row}
 
@@ -177,9 +180,13 @@ def _resolve_installed(staged, model, profile):
     version, source, digest = installed_source(spec)
     module_name, attribute = spec["function"]
     module = importlib.import_module(module_name)
-    if Path(module.__file__).resolve() != source:
+    function = getattr(module, attribute)
+    # The engine may wrap the function in its own cache (`functools.wraps`): the pinned file is the
+    # unwrapped function's, and the module the import loaded must be that same file.
+    if (Path(module.__file__).resolve() != source
+            or Path(inspect.getfile(inspect.unwrap(function))).resolve() != source):
         raise ValueError("LIF01_IMPORTED_SOURCE_MISMATCH")
-    config = getattr(module, attribute)(str(staged), **spec["arguments"])
+    config = function(str(staged), **spec["arguments"])
     original = json.loads((model / "config.json").read_bytes())
     if not isinstance(original, dict) or not original.get("model_type"):
         raise ValueError("METADATA_CONTENT_MISMATCH")

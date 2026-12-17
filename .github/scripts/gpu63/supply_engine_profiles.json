@@ -109,7 +109,7 @@
       },
       "LIF-01": {
         "driver": "staged-model-preparation",
-        "basis": "2026-12-17 사용자 결정(별도 Pod로 열어): 창 GPU Pod에서 SUP-07 앞에 돈다. fetch·verify는 엔진 중립(vLLM과 같은 코드). resolve는 SGLang 자신의 설정 적재 함수 sglang.srt.utils.hf_transformers.config.get_config(ModelConfig가 --model-path에 부르는 함수, trust_remote_code=False)를 스테이징 사본에 부른다. 로컬 비GGUF·비Mistral 경로는 hf 파서(AutoConfig.from_pretrained)로 간다. 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스에서 이 경로의 get_config·HfModelConfigParser.parse는 같고, 0.5.23은 parse가 OSError·ValueError를 내면 Kev LoRA 포인터 어댑터(head.pt)를 찾아본 뒤 없으면 같은 예외를 다시 낸다(승인 모델에는 해당 없음). 결과는 파일 dict가 아니라 설정 객체라 원본 config.json과 compared_fields만 비교한다(model_type 필수, architectures는 원본에 있을 때). load는 SUP-07 SGLang 행과 같은 오프라인 엔진·기본 기동 값·토큰 1개 뒤 엔진 자신의 shutdown(창 GPU를 SUP-07에 비워 줌, load 시간에 포함). 감시 시한은 vLLM과 같은 340초다: campaign-7abd1ec0a67f SUP-07 SGLang 기동은 cold+warm 두 번이 132–135초, 재기동 한 번이 58초였다. 캐시 위치는 SUP-07 SGLang 행과 같은 기본 기동 위치를 engine-cache 아래에 미리 만든다(정리 때 함께 지워짐).",
+        "basis": "2026-12-17 사용자 결정(별도 Pod로 열어): 창 GPU Pod에서 SUP-07 앞에 돈다. fetch·verify는 엔진 중립(vLLM과 같은 코드). resolve는 SGLang 자신의 설정 적재 함수 sglang.srt.utils.hf_transformers.config.get_config(ModelConfig가 --model-path에 부르는 함수, 기본 인자에 trust_remote_code=False)를 스테이징 사본에 부른다. 로컬 비GGUF·비Mistral 경로는 hf 파서(HfModelConfigParser.parse: longcat·raw mamba 확인용 PretrainedConfig.get_config_dict 뒤 AutoConfig.from_pretrained)로 간다. 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스에서 HfModelConfigParser.parse와 캐시 래퍼 lru_cache_frozenset(sglang/srt/utils/common.py, functools.wraps·cache_clear)는 같고, get_config는 0.5.23에서 두 가지만 더해졌다: parse가 OSError·ValueError를 내면 Kev LoRA 포인터 어댑터(head.pt·adapter_config.json, sglang.srt.configs.model_config.load_pointer_adapter)를 찾아보고 없으면 같은 예외를 다시 내는 경로, model_override_args의 rope 병합(쓰지 않음). 승인 모델 Qwen2-VL(qwen2_vl)은 두 판본 모두 _CONFIG_REGISTRY에 없어 transformers 설정 그대로다. 결과는 파일 dict가 아니라 설정 객체라 원본 config.json과 compared_fields만 비교한다(model_type 필수, architectures는 원본에 있을 때). load는 SUP-07 SGLang 행과 같은 오프라인 엔진·기본 기동 값·토큰 1개 뒤 엔진 자신의 shutdown(창 GPU를 SUP-07에 비워 줌, load 시간에 포함되고 shutdown_ms로 따로 남긴다). 감시 시한은 vLLM과 같은 340초 그대로다: campaign-7abd1ec0a67f 공급 창 공지의 SUP-07 SGLang 역할 생산자 시간은 빈 캐시 cold 기동과 warm 기동 두 번인 정상 역할이 135.3초(0.5.22)·132.1초(0.5.23), 재기동 한 번인 도전 역할이 57.6초였다. 캐시 위치는 SUP-07 SGLang 행과 같은 기본 기동 위치를 engine-cache 아래에 미리 만든다(정리 때 함께 지워짐).",
         "cache_environment": {"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "xdg",
                               "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton",
                               "CUDA_CACHE_PATH": "cuda", "TMPDIR": "tmp", "SGLANG_JIT_CACHE_DIR": "sglang-jit"},
@@ -123,7 +123,7 @@
           "package": "sglang",
           "source_file": "sglang/srt/utils/hf_transformers/config.py",
           "pin_status": "candidate_tag_source",
-          "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
+          "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 2026-12-17 두 태그 소스에서 wc -c·shasum -a 256으로 다시 확인; 이미지 설치 bytes와는 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
           "pins": {
             "0.5.22": {"sglang/srt/utils/hf_transformers/config.py": {"size": 15681, "sha256": "84ed0bd606b191cf07f1ba2ecdb88d203e4b9b1e8825172cc309cb3ee821fe10"}},
             "0.5.23": {"sglang/srt/utils/hf_transformers/config.py": {"size": 17271, "sha256": "c094a72d75c298b6943b0ac30df7f4726eef5378fe0d6ed184780c2290d4493d"}}
@@ -157,7 +157,7 @@
             "package": "sglang",
             "source_file": "sglang/srt/utils/hf_transformers/config.py",
             "pin_status": "candidate_tag_source",
-            "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
+            "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 2026-12-17 두 태그 소스에서 wc -c·shasum -a 256으로 다시 확인; 이미지 설치 bytes와는 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
             "pins": {
               "0.5.22": {"sglang/srt/utils/hf_transformers/config.py": {"size": 15681, "sha256": "84ed0bd606b191cf07f1ba2ecdb88d203e4b9b1e8825172cc309cb3ee821fe10"}},
               "0.5.23": {"sglang/srt/utils/hf_transformers/config.py": {"size": 17271, "sha256": "c094a72d75c298b6943b0ac30df7f4726eef5378fe0d6ed184780c2290d4493d"}}

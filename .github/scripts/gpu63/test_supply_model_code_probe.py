@@ -388,3 +388,15 @@ def test_a_profile_row_without_a_loader_for_its_engine_entry_is_refused(tmp_path
     (bundle / probe.ENGINE_PROFILES).write_text(json.dumps(document))
     with pytest.raises(ValueError, match="^MODEL_CODE_ENGINE_PROFILE_INVALID$"):
         probe.engine_profile(bundle)
+
+
+@pytest.mark.parametrize("change", [{"driver": "EXAMPLE-unknown-driver"}, {"arguments": {"trust_remote_code": True}},
+                                    {"arguments": ["EXAMPLE"]}])
+def test_a_loader_the_probe_cannot_drive_as_stated_is_refused(tmp_path, change):
+    # The case's trust value is the only trust argument a loader receives; a driver must be one this probe has.
+    bundle = _bundle(tmp_path / "bundle", "sglang")
+    document = json.loads((bundle / probe.ENGINE_PROFILES).read_bytes())
+    document["engines"]["sglang"]["SUP-09"]["entry_loaders"]["sglang-config"].update(change)
+    (bundle / probe.ENGINE_PROFILES).write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="^MODEL_CODE_ENGINE_PROFILE_INVALID$"):
+        probe.engine_profile(bundle)

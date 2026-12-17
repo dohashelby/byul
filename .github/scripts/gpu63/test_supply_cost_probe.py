@@ -292,3 +292,50 @@ def test_the_sglang_load_boots_the_engine_class_and_always_shuts_it_down(tmp_pat
     with pytest.raises(ValueError, match="^GPU_GENERATION_UNCONFIRMED$"):
         probe.run_phase("load", work, Path("/models"), profile)
     assert fake.CALLS[-1] == ("shutdown", None) and not (work / "load.json").exists()
+
+
+def test_a_profile_driver_the_probe_does_not_have_is_refused_before_any_stage(tmp_path):
+    for stage in ("resolve", "load"):
+        bundle = _bundle(tmp_path / stage, "sglang")
+        document = json.loads((bundle / probe.ENGINE_PROFILES).read_bytes())
+        document["engines"]["sglang"]["LIF-01"][stage]["driver"] = "EXAMPLE-unknown-driver"
+        (bundle / probe.ENGINE_PROFILES).write_text(json.dumps(document))
+        with pytest.raises(ValueError, match="^LIF01_ENGINE_PROFILE_INVALID$"):
+            probe.engine_profile(bundle)
+
+
+def test_the_sglang_resolve_drives_only_the_unwrapped_function_of_the_pinned_file(tmp_path, monkeypatch):
+    # The engine's cache wrapper lives in another module (`functools.wraps`); a function re-exported from
+    # another file under the pinned module's name is not the pinned function.
+    (tmp_path / "byul_fake_lif01_wrap.py").write_text(
+        "import functools\n"
+        "def cached(func):\n"
+        "    @functools.wraps(func)\n"
+        "    def wrapper(*args, **kwargs):\n"
+        "        return func(*args, **kwargs)\n"
+        "    return wrapper\n")
+    (tmp_path / "byul_fake_lif01_wrapped.py").write_text(
+        "from types import SimpleNamespace\n"
+        "from byul_fake_lif01_wrap import cached\n"
+        "@cached\n"
+        "def get_config(model, **kwargs):\n"
+        "    return SimpleNamespace(model_type='qwen2')\n")
+    (tmp_path / "byul_fake_lif01_foreign.py").write_text(
+        "from types import SimpleNamespace\n"
+        "def get_config(model, **kwargs):\n"
+        "    return SimpleNamespace(model_type='qwen2')\n")
+    (tmp_path / "byul_fake_lif01_replaced.py").write_text("from byul_fake_lif01_foreign import get_config\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    import byul_fake_lif01_replaced as replaced
+    import byul_fake_lif01_wrapped as wrapped
+    model, work = _staged(tmp_path, {"model_type": "qwen2"})
+    for module, accepted in ((wrapped, True), (replaced, False)):
+        monkeypatch.setattr(probe, "installed_source",
+                            lambda spec, module=module: ("0.5.22", Path(module.__file__).resolve(), "b" * 64))
+        profile = {**_row("sglang")}
+        profile["resolve"] = {**profile["resolve"], "function": [module.__name__, "get_config"]}
+        if accepted:
+            assert probe._resolve_installed(work / "model", model, profile)["compared_fields"] == ["model_type"]
+        else:
+            with pytest.raises(ValueError, match="^LIF01_IMPORTED_SOURCE_MISMATCH$"):
+                probe._resolve_installed(work / "model", model, profile)

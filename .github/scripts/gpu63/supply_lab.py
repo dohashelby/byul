@@ -61,7 +61,7 @@ def bundle(directory, reference, *, engine):
     sources[ENGINE_SELECTION] = engine_selection(engine, sources[ENGINE_PROFILES])
     sources["model-reference.json"] = reference.read_bytes()
     if {"SUP-09", "SUP-11"} & supply_producer.CASES.keys():
-        sources.update(model_code_assets())
+        sources.update(model_code_assets(engine))
     if "SUP-10" in supply_producer.CASES:
         sources.update(plugin_assets())
     with zipfile.ZipFile(archive, "x") as z:
@@ -76,15 +76,35 @@ MODEL_CODE_ASSETS = {"builtin/config.json": "model-code-builtin-config.json",
                      "model/configuration_b1_probe.py": "model-code-configuration_b1_probe.py"}
 
 
-def model_code_assets():
+def model_code_entries(engine):
+    """The SUP-09·SUP-11 case entries of `engine`: guard's provider data, equal to the probes' profile rows.
+
+    guard judges the record against its engine's entries (`evidence_contract("supply_model_code_entries")`,
+    2026-12-17), and the probes drive the entries of their own rows (`supply_engine_profiles.json`); a
+    bundle whose two sources differ would never complete the matrix, so it is refused here.
+    """
+    from guard.adapters.engine_provider import get_provider
+    entries = get_provider(engine).evidence_contract("supply_model_code_entries")
+    if entries is None:
+        raise ValueError("MODEL_CODE_ENTRIES_UNAVAILABLE")
+    rows = json.loads((Path(__file__).resolve().parent / ENGINE_PROFILES).read_bytes())["engines"].get(engine, {})
+    if any(cid in rows and rows[cid].get("entries") != list(entries) for cid in ("SUP-09", "SUP-11")):
+        raise ValueError("MODEL_CODE_ENTRIES_MISMATCH")
+    return tuple(entries)
+
+
+def model_code_assets(engine=None):
     """SUP-09 producer inputs the role Pod cannot build itself (it has no guard package).
 
     The harmless marker fixture bytes, refused unless they match the pins of the existing
     `tools.b1_dynamic_code_cpu` collector, and the twelve `dynamic_code_cpu` cases with the
     product's own case identities (`model-code-cases.json`, `byul-supply-model-code-cases/1`).
+    `engine` (the bundle's engine) picks the case entries (`model_code_entries`); without it the
+    original matrix (`dynamic_code_cpu.ENTRIES`) is used.
     """
-    from guard.executors.dynamic_code_cpu import fixtures, identity
+    from guard.executors.dynamic_code_cpu import ENTRIES, fixtures, identity
     from tools import b1_dynamic_code_cpu as b1
+    entries = ENTRIES if engine is None else model_code_entries(engine)
     if set(b1.FIXTURE_SHA256) != set(MODEL_CODE_ASSETS):
         raise ValueError("DYNAMIC_CPU_FIXTURE_MISMATCH")
     out, fixture = {}, {}
@@ -94,7 +114,7 @@ def model_code_assets():
             raise ValueError("DYNAMIC_CPU_FIXTURE_MISMATCH")
         out[MODEL_CODE_ASSETS[relative]] = raw
         fixture[relative] = {"asset": MODEL_CODE_ASSETS[relative], "sha256": digest}
-    cases = [{"case": case, "identity": identity(case)} for case in fixtures()]
+    cases = [{"case": case, "identity": identity(case)} for case in fixtures(entries)]
     out["model-code-cases.json"] = json.dumps({"schema": "byul-supply-model-code-cases/1", "cases": cases,
                                                "fixture": fixture}, sort_keys=True, separators=(",", ":")).encode()
     return out

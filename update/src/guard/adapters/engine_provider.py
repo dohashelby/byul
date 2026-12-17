@@ -152,6 +152,11 @@ class EngineProvider:
         return self.launch_plan(options).limits if self.managed_available else None
 
     def evidence_contract(self, name, *args):
+        if name == "supply_model_code_entries":
+            # SUP-09·SUP-11 window case matrix (2026-12-17): this engine's own config-loader entry (adapter
+            # data, `supply_model_code_entries`); None keeps the original matrix.
+            from .supply_model_code_entries import entries
+            return entries(self.name)
         method = getattr(self.adapter(), name, None)
         found = method(*args) if callable(method) else None
         return self.reviewed_contract_row(name, *args) if found is None else found

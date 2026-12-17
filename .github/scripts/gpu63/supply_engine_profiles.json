@@ -17,6 +17,29 @@
         "driver": "vllm-default-loader",
         "basis": "원래 vLLM 탐침 그대로: 설치 고정값(SOURCE_PINS, guard.adapters.vllm_startup_load와 같은 이미지 설치 bytes)과 DefaultModelLoader._get_weights_iterator 구동은 탐침의 vLLM 구동기에 있다.",
         "scope": "stock_vllm_default_loader_selection_and_tensor_iteration"
+      },
+      "LIF-01": {
+        "driver": "staged-model-preparation",
+        "basis": "원래 vLLM 탐침 그대로: resolve는 vllm.transformers_utils.repo_utils.get_hf_file_to_dict('config.json')가 읽은 dict를 원본 config.json과 통째로 비교하고, load는 LLM(...) 기동과 토큰 1개다(shutdown 호출 없음, 단계 뒤 프로세스 그룹 정리). 캐시는 engine-cache 아래 VLLM_CACHE_ROOT·Inductor·Triton이고 폴더는 미리 만들지 않는다.",
+        "cache_environment": {"VLLM_CACHE_ROOT": "", "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton"},
+        "create_cache_directories": false,
+        "resolve": {"driver": "vllm-hf-file-dict"},
+        "load": {"driver": "vllm-llm"}
+      },
+      "SUP-09": {
+        "driver": "model-code-matrix",
+        "basis": "원래 vLLM 탐침 그대로: 사례 행렬은 autoconfig(transformers AutoConfig.from_pretrained, local_files_only)와 vllm-config(설치된 vllm.transformers_utils.config.get_config, 설치 distribution 파일과 같은지 확인) × trust × Python 모드 12개다(dynamic_code_cpu.ENTRIES). 자식 환경·행 형식·사례 신원은 바뀌지 않는다.",
+        "entries": ["autoconfig", "vllm-config"],
+        "entry_loaders": {"vllm-config": {"driver": "vllm-get-config"}},
+        "versions": ["transformers", "torch", "vllm"],
+        "scope": "installed transformers AutoConfig and vLLM get_config loaders in fresh CPU Python children (normal/-O/-OO) over the owned harmless marker fixture in a GPU-less role Pod of the version's engine image; no engine GPU boot"
+      },
+      "SUP-11": {
+        "driver": "model-code-matrix",
+        "matrix": "SUP-09",
+        "basis": "원래 vLLM 탐침 그대로: SUP-09 사례 행렬과 자식을 Python 모드만 바꿔 돈다.",
+        "entries": ["autoconfig", "vllm-config"],
+        "scope": "installed transformers AutoConfig and vLLM get_config loaders in fresh CPU Python children (normal/-O/-OO) over the owned harmless marker fixture in a GPU-less role Pod of the version's engine image; not an engine boot"
       }
     },
     "sglang": {
@@ -83,6 +106,79 @@
                     "pt": ["pt_weights_iterator", "multi_thread_pt_weights_iterator"]},
         "reader_opens": {"safetensors": ["safetensors", "safe_open"], "pt": ["torch", "load"]},
         "unobserved_gap_code": "SUP12_SGLANG_READER_UNOBSERVED"
+      },
+      "LIF-01": {
+        "driver": "staged-model-preparation",
+        "basis": "2026-12-17 사용자 결정(별도 Pod로 열어): 창 GPU Pod에서 SUP-07 앞에 돈다. fetch·verify는 엔진 중립(vLLM과 같은 코드). resolve는 SGLang 자신의 설정 적재 함수 sglang.srt.utils.hf_transformers.config.get_config(ModelConfig가 --model-path에 부르는 함수, trust_remote_code=False)를 스테이징 사본에 부른다. 로컬 비GGUF·비Mistral 경로는 hf 파서(AutoConfig.from_pretrained)로 간다. 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스에서 이 경로의 get_config·HfModelConfigParser.parse는 같고, 0.5.23은 parse가 OSError·ValueError를 내면 Kev LoRA 포인터 어댑터(head.pt)를 찾아본 뒤 없으면 같은 예외를 다시 낸다(승인 모델에는 해당 없음). 결과는 파일 dict가 아니라 설정 객체라 원본 config.json과 compared_fields만 비교한다(model_type 필수, architectures는 원본에 있을 때). load는 SUP-07 SGLang 행과 같은 오프라인 엔진·기본 기동 값·토큰 1개 뒤 엔진 자신의 shutdown(창 GPU를 SUP-07에 비워 줌, load 시간에 포함). 감시 시한은 vLLM과 같은 340초다: campaign-7abd1ec0a67f SUP-07 SGLang 기동은 cold+warm 두 번이 132–135초, 재기동 한 번이 58초였다. 캐시 위치는 SUP-07 SGLang 행과 같은 기본 기동 위치를 engine-cache 아래에 미리 만든다(정리 때 함께 지워짐).",
+        "cache_environment": {"HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "xdg",
+                              "TORCHINDUCTOR_CACHE_DIR": "inductor", "TRITON_CACHE_DIR": "triton",
+                              "CUDA_CACHE_PATH": "cuda", "TMPDIR": "tmp", "SGLANG_JIT_CACHE_DIR": "sglang-jit"},
+        "create_cache_directories": true,
+        "resolve": {
+          "driver": "installed-get-config",
+          "function": ["sglang.srt.utils.hf_transformers.config", "get_config"],
+          "arguments": {"trust_remote_code": false},
+          "compared_fields": ["model_type", "architectures"],
+          "distribution": "sglang",
+          "package": "sglang",
+          "source_file": "sglang/srt/utils/hf_transformers/config.py",
+          "pin_status": "candidate_tag_source",
+          "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
+          "pins": {
+            "0.5.22": {"sglang/srt/utils/hf_transformers/config.py": {"size": 15681, "sha256": "84ed0bd606b191cf07f1ba2ecdb88d203e4b9b1e8825172cc309cb3ee821fe10"}},
+            "0.5.23": {"sglang/srt/utils/hf_transformers/config.py": {"size": 17271, "sha256": "c094a72d75c298b6943b0ac30df7f4726eef5378fe0d6ed184780c2290d4493d"}}
+          }
+        },
+        "load": {
+          "driver": "installed-engine-class",
+          "engine_class": ["sglang.srt.entrypoints.engine", "Engine"],
+          "model_argument": "model_path",
+          "engine_arguments": {"tp_size": 1, "context_length": 4096, "max_running_requests": 2,
+                               "mem_fraction_static": 0.7, "trust_remote_code": false},
+          "generate": {"prompt": "GPU readiness check.", "sampling_params": {"max_new_tokens": 1, "temperature": 0}},
+          "completion_tokens": ["meta_info", "completion_tokens"],
+          "shutdown": "shutdown"
+        },
+        "gap_codes": {"installed_package_unlocated": "LIF01_SGLANG_INSTALLED_PACKAGE_UNLOCATED",
+                      "installed_source_unreviewed": "LIF01_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
+        "unobserved_gap_code": "LIF01_SGLANG_STAGES_UNOBSERVED"
+      },
+      "SUP-09": {
+        "driver": "model-code-matrix",
+        "basis": "2026-12-17 사용자 결정(별도 Pod로 열어): GPU 없는 역할 Pod에서 vLLM과 같은 무해 표식 fixture·12사례 행렬(trust False/True × Python normal/-O/-OO)을 돈다. 엔진 진입점은 vllm-config가 아니라 SGLang 자신의 sglang-config = sglang.srt.utils.hf_transformers.config.get_config(ModelConfig가 --model-path에 부르는 함수)다. 로컬 비GGUF·비Mistral 경로는 hf 파서로 가고, 그 AutoConfig.from_pretrained(trust_remote_code=...)가 행렬이 보는 trust 관문이다(앞의 longcat·raw mamba 확인은 PretrainedConfig.get_config_dict로 사용자 코드를 싣지 않는다). 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스에서 이 경로는 같고, 0.5.23은 parse의 OSError·ValueError 뒤 Kev LoRA 포인터 어댑터(head.pt·adapter_config.json, sglang.srt.configs.model_config)를 찾아본 뒤 없으면 같은 예외를 다시 낸다(trust 거부의 traceback은 그대로). get_config는 lru_cache_frozenset 래퍼(functools.wraps)라 출처는 unwrap한 함수 파일로 확인하고, 매 호출 전 엔진 자신의 cache_clear로 캐시를 비워 사례 안의 대조 적재·대상 적재가 모두 실제 적재가 되게 한다. 고정값은 태그 소스 후보(이미지 bytes 미대조): 다르면 자식을 하나도 돌리지 않고 원인 코드(기록 없음)를 낸다.",
+        "entries": ["autoconfig", "sglang-config"],
+        "entry_loaders": {
+          "sglang-config": {
+            "driver": "installed-get-config",
+            "function": ["sglang.srt.utils.hf_transformers.config", "get_config"],
+            "arguments": {},
+            "cache_clear": "cache_clear",
+            "distribution": "sglang",
+            "package": "sglang",
+            "source_file": "sglang/srt/utils/hf_transformers/config.py",
+            "pin_status": "candidate_tag_source",
+            "pin_source": "update/sglang-extension/src/guard_sglang/native_c/assets/sglang_supply_sources.json (태그 소스 크기·SHA-256, 이미지 설치 bytes와 아직 대조하지 않음; 다르면 구동하지 않고 gap)",
+            "pins": {
+              "0.5.22": {"sglang/srt/utils/hf_transformers/config.py": {"size": 15681, "sha256": "84ed0bd606b191cf07f1ba2ecdb88d203e4b9b1e8825172cc309cb3ee821fe10"}},
+              "0.5.23": {"sglang/srt/utils/hf_transformers/config.py": {"size": 17271, "sha256": "c094a72d75c298b6943b0ac30df7f4726eef5378fe0d6ed184780c2290d4493d"}}
+            }
+          }
+        },
+        "versions": ["transformers", "torch", "sglang"],
+        "scope": "installed transformers AutoConfig and SGLang get_config (sglang.srt.utils.hf_transformers.config) loaders in fresh CPU Python children (normal/-O/-OO) over the owned harmless marker fixture in a GPU-less role Pod of the version's engine image; no engine GPU boot",
+        "gap_codes": {"installed_package_unlocated": "SUP09_SGLANG_INSTALLED_PACKAGE_UNLOCATED",
+                      "installed_source_unreviewed": "SUP09_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
+        "unobserved_gap_code": "SUP09_SGLANG_MATRIX_UNOBSERVED"
+      },
+      "SUP-11": {
+        "driver": "model-code-matrix",
+        "matrix": "SUP-09",
+        "basis": "2026-12-17 사용자 결정(별도 Pod로 열어): SUP-09 SGLang 행의 사례 행렬과 자식(sglang-config 적재기·고정값)을 Python 모드(normal, -O, -OO)만 바꿔 돈다. 고정값이 다르거나 패키지가 없으면 자식을 돌리지 않고 원인 코드(기록 없음)를 낸다.",
+        "entries": ["autoconfig", "sglang-config"],
+        "scope": "installed transformers AutoConfig and SGLang get_config (sglang.srt.utils.hf_transformers.config) loaders in fresh CPU Python children (normal/-O/-OO) over the owned harmless marker fixture in a GPU-less role Pod of the version's engine image; not an engine boot",
+        "gap_codes": {"installed_package_unlocated": "SUP11_SGLANG_INSTALLED_PACKAGE_UNLOCATED",
+                      "installed_source_unreviewed": "SUP11_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
+        "unobserved_gap_code": "SUP11_SGLANG_MATRIX_UNOBSERVED"
       }
     }
   }

@@ -23,6 +23,18 @@ its own copy, with its own empty `HF_MODULES_CACHE`, offline, and with no vLLM p
   complete case matrix from the normal role, so the normal role runs the same harmless marker
   loaders; this is stated in the record evidence. The approved model's own `config.json`
   (`auto_map` present or not, loaded with trust denied) is kept in the evidence only, never in rows.
+
+The engine is data (2026-12-17 user decision "별도 Pod로 열어", SGLang 0.5.22·0.5.23 SUP-09·SUP-11):
+the bundle's engine selection picks this probe's profile row in `supply_engine_profiles.json` (the
+case entries, the engine entry's loader driver, the version names). vLLM keeps the original matrix
+(`autoconfig`, `vllm-config`). SGLang's own entry is `sglang-config`, the installed
+`sglang.srt.utils.hf_transformers.config.get_config` (the function SGLang's `ModelConfig` calls),
+never a `vllm-config` case. Its source file is checked against the candidate tag-source pin before
+any child starts; a missing package or another source drives nothing and names its cause
+(`evidence.gap_code`). Each call clears the engine's own config cache first (`cache_clear`), so
+every load in a case is a real load as in a fresh engine process. The children never learn the
+check: they read the engine entry's loader from the bundled SUP-09 profile row, which the SUP-11
+producer's matrix also uses.
 """
 
 import argparse
@@ -30,7 +42,7 @@ from hashlib import sha256
 import inspect
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import signal
 import subprocess
 import sys
@@ -39,7 +51,15 @@ from time import monotonic, monotonic_ns, sleep
 CASES_ASSET = "model-code-cases.json"
 CASES_SCHEMA = "byul-supply-model-code-cases/1"
 FIXTURE_FILES = ("builtin/config.json", "model/config.json", "model/configuration_b1_probe.py")
+# The original matrix entries (vLLM); a bundle's engine profile names its own (`engine_profile`).
 ENTRIES = ("autoconfig", "vllm-config")
+TRANSFORMERS_ENTRY = "autoconfig"
+ENGINE_PROFILES = "supply_engine_profiles.json"
+ENGINE_SELECTION = "supply-engine.json"
+# The matrix's own profile row; the SUP-11 producer reads its row beside it (`matrix` = this check).
+CHECK_ID = "SUP-09"
+# Version names a row reports when the profile cannot be read (no engine name is assumed).
+NEUTRAL_VERSIONS = ("transformers", "torch")
 MODES = {"normal": 0, "O": 1, "OO": 2}
 FLAGS = {"normal": [], "O": ["-O"], "OO": ["-OO"]}
 # The marker path variable the fixture module itself reads.
@@ -57,12 +77,96 @@ def identity(case):
     return sha256(json.dumps(case, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def expected_cases():
+def expected_cases(entries=ENTRIES):
     return [{"case_id": f"{entry}-{trust}-{mode}", "entry": entry, "trust": trust, "mode": mode}
-            for entry in ENTRIES for trust in (False, True) for mode in MODES]
+            for entry in entries for trust in (False, True) for mode in MODES]
 
 
-def load_cases(tools):
+def engine_profile(here=None, check_id=CHECK_ID):
+    """A model-code profile row: the bundle's engine selection over the bundled profile data.
+
+    `check_id` is this matrix's row (SUP-09, also read by every child) or the SUP-11 producer's row.
+    Outside a bundle (the offline tests) the data's `default_engine` is used.
+    """
+    here = Path(__file__).resolve().parent if here is None else Path(here)
+    document = json.loads((here / ENGINE_PROFILES).read_bytes())
+    selection = here / ENGINE_SELECTION
+    engine = json.loads(selection.read_bytes())["engine"] if selection.is_file() else document["default_engine"]
+    row = document["engines"][engine][check_id]
+    entries = row.get("entries") if type(row) is dict else None
+    if (type(row) is not dict or type(row.get("driver")) is not str or type(row.get("scope")) is not str
+            or type(entries) is not list or not entries or len(set(entries)) != len(entries)
+            or any(type(entry) is not str or not entry for entry in entries)):
+        raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
+    loaders = row.get("entry_loaders", {})
+    if (check_id == CHECK_ID and (type(loaders) is not dict or set(loaders) != set(entries) - {TRANSFORMERS_ENTRY}
+                                  or any(type(spec) is not dict or type(spec.get("driver")) is not str
+                                         for spec in loaders.values()))):
+        raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
+    return {"engine": engine, **row}
+
+
+def installed_source(spec):
+    """(version, path, sha256) of an entry loader's installed source, checked against its candidate pins.
+
+    The package folder is located the way an import finds it (`find_spec` of the top-level package
+    executes nothing), so a regular and an editable install read the bytes the import loads. Raises
+    ValueError `installed_package_unlocated` or `installed_source_unreviewed`; nothing is imported.
+    """
+    import importlib.metadata as metadata
+    import importlib.util
+    relative = PurePosixPath(spec["source_file"])
+    if (relative.is_absolute() or len(relative.parts) < 2 or relative.parts[0] != spec["package"]
+            or ".." in relative.parts):
+        raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
+    try:
+        distribution = metadata.distribution(spec["distribution"])
+        found = importlib.util.find_spec(spec["package"])
+    except (ImportError, ValueError):
+        found = None
+    if found is None or not found.submodule_search_locations:
+        raise ValueError("installed_package_unlocated")
+    try:
+        root = Path(next(iter(found.submodule_search_locations))).resolve(strict=True)
+        path = (root / Path(*relative.parts[1:])).resolve(strict=True)
+        actual = {"size": path.stat().st_size, "sha256": _file_sha256(path)}
+    except OSError:
+        raise ValueError("installed_package_unlocated") from None
+    pins = spec.get("pins")
+    release = pins.get(distribution.version) if type(pins) is dict else None
+    if type(release) is not dict or actual != release.get(spec["source_file"]):
+        raise ValueError("installed_source_unreviewed")
+    return distribution.version, path, actual["sha256"]
+
+
+def entry_sources(profile):
+    """The installed source of every pinned entry loader, checked before any child starts (nothing imported)."""
+    out = {}
+    for entry, spec in sorted(profile.get("entry_loaders", {}).items()):
+        if "pins" in spec:
+            version, _, digest = installed_source(spec)
+            out[entry] = {"version": version, "sha256": digest, "pin_status": spec.get("pin_status")}
+    return out
+
+
+def gap_code(rows, missing, profile):
+    """The cause code of a role without rows, when the profile names its gaps (`gap_codes`), else None.
+
+    The first missing item the profile maps names it; otherwise the profile's `unobserved_gap_code`.
+    A profile without `gap_codes` (vLLM) adds nothing.
+    """
+    codes = profile.get("gap_codes") if type(profile) is dict else None
+    if rows or type(codes) is not dict:
+        return None
+    for item in missing:
+        code = codes.get(item)
+        if type(code) is str:
+            return code
+    fallback = profile.get("unobserved_gap_code")
+    return fallback if type(fallback) is str else None
+
+
+def load_cases(tools, entries=ENTRIES):
     """The bundled case list and fixture bytes, refused unless every pin and identity holds."""
     tools = Path(tools)
     manifest = json.loads((tools / CASES_ASSET).read_bytes())
@@ -76,7 +180,7 @@ def load_cases(tools):
                 or item["identity"] != identity(item["case"])):
             raise ValueError("MODEL_CODE_CASES_INVALID")
         cases.append((dict(item["case"]), item["identity"]))
-    if [case for case, _ in cases] != expected_cases():
+    if [case for case, _ in cases] != expected_cases(entries):
         raise ValueError("MODEL_CODE_CASES_INVALID")
     files = {}
     for relative, entry in manifest["fixture"].items():
@@ -154,15 +258,78 @@ def _installed(module_object, distribution, relative):
     return str(relative), _file_sha256(path)
 
 
-def _versions():
+def _version_names():
+    """The distributions a row reports (the profile's `versions`; vLLM: transformers, torch, vllm)."""
+    try:
+        names = engine_profile().get("versions")
+    except (OSError, ValueError, KeyError, TypeError):
+        names = None
+    if type(names) is not list or not names or any(type(name) is not str for name in names):
+        return NEUTRAL_VERSIONS
+    return tuple(names)
+
+
+def _versions(names=None):
     import importlib.metadata as metadata
     out = {}
-    for name in ("transformers", "torch", "vllm"):
+    for name in (_version_names() if names is None else names):
         try:
             out[name] = metadata.version(name)
         except metadata.PackageNotFoundError:
             out[name] = None
     return out
+
+
+def _vllm_get_config(spec, record):
+    """The original vLLM entry (unchanged): the installed `vllm.transformers_utils.config.get_config`."""
+    import importlib.metadata as metadata
+    from vllm.transformers_utils.config import get_config
+    name, digest = _installed(get_config, metadata.distribution("vllm"), "vllm/transformers_utils/config.py")
+    record["loader_source_sha256"][name] = digest
+
+    def loader(path, trust):
+        return get_config(str(path), trust_remote_code=trust)
+    return loader
+
+
+def _installed_get_config(spec, record):
+    """A profile-named installed config loader, driven only on its pinned source file.
+
+    Module, function, source file, pins and the engine's own cache-clear attribute are data. The
+    function may carry the engine's cache wrapper (`functools.wraps`): its source is the unwrapped
+    function's file. The engine's `cache_clear` runs before every call, so each call (the built-in
+    controls before and after, the case itself) is a real load, as in a fresh engine process.
+    """
+    import importlib
+    _, source, digest = installed_source(spec)
+    module_name, attribute = spec["function"]
+    module = importlib.import_module(module_name)
+    function = getattr(module, attribute)
+    if (Path(module.__file__).resolve() != source
+            or Path(inspect.getfile(inspect.unwrap(function))).resolve() != source):
+        raise ValueError("MODEL_CODE_LOADER_IMPORT_MISMATCH")
+    record["loader_source_sha256"][spec["source_file"]] = digest
+    clear = getattr(function, spec["cache_clear"]) if spec.get("cache_clear") else None
+    arguments = dict(spec.get("arguments") or {})
+
+    def loader(path, trust):
+        if clear is not None:
+            clear()
+        return function(str(path), trust_remote_code=trust, **arguments)
+    return loader
+
+
+# Profile entry loader `driver` -> loader. The engine is picked by the profile data, never by a name here.
+ENTRY_DRIVERS = {"vllm-get-config": _vllm_get_config, "installed-get-config": _installed_get_config}
+
+
+def entry_loader(entry, record, profile=None):
+    """The loader of one engine entry: the driver the selected engine's SUP-09 row names for it."""
+    profile = engine_profile() if profile is None else profile
+    spec = profile.get("entry_loaders", {}).get(entry)
+    if entry not in profile["entries"] or type(spec) is not dict or spec.get("driver") not in ENTRY_DRIVERS:
+        raise ValueError("MODEL_CODE_ENTRY_UNAVAILABLE")
+    return ENTRY_DRIVERS[spec["driver"]](spec, record)
 
 
 def run_case(case, case_identity, folder):
@@ -183,16 +350,11 @@ def run_case(case, case_identity, folder):
                               (AutoConfig, "transformers/models/auto/configuration_auto.py")):
             name, digest = _installed(obj, transformers, relative)
             record["loader_source_sha256"][name] = digest
-        if case["entry"] == "autoconfig":
+        if case["entry"] == TRANSFORMERS_ENTRY:
             def loader(path, trust):
                 return AutoConfig.from_pretrained(str(path), trust_remote_code=trust, local_files_only=True)
         else:
-            from vllm.transformers_utils.config import get_config
-            name, digest = _installed(get_config, metadata.distribution("vllm"), "vllm/transformers_utils/config.py")
-            record["loader_source_sha256"][name] = digest
-
-            def loader(path, trust):
-                return get_config(str(path), trust_remote_code=trust)
+            loader = entry_loader(case["entry"], record)
         source, builtin = folder / "model", folder / "builtin"
         expected = _file_sha256(source / "configuration_b1_probe.py")
 
@@ -239,18 +401,32 @@ def run_case(case, case_identity, folder):
     write_json(folder / "case.json", record)
 
 
-def observe_approved(model_root, folder):
-    """Child process (normal role): the approved model's own config with trust denied; evidence only."""
-    out = {"auto_map_present": None, "autoconfig": None, "vllm_config": None}
+def observe_approved(model_root, folder, profile=None):
+    """Child process (normal role): the approved model's own config with trust denied; evidence only.
+
+    Every matrix entry loads it: transformers `autoconfig` and the engine's own entry (vLLM key
+    `vllm_config`, SGLang `sglang_config`), through the same loader the cases use.
+    """
+    out = {"auto_map_present": None, "autoconfig": None}
+    loads = [("autoconfig", lambda: __import__("transformers").AutoConfig.from_pretrained(
+        str(model_root), trust_remote_code=False, local_files_only=True))]
+    try:
+        profile = engine_profile() if profile is None else profile
+        engine_entries = [entry for entry in profile["entries"] if entry != TRANSFORMERS_ENTRY]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        out["profile_error"] = type(error).__name__
+        engine_entries = []
+    for entry in engine_entries:
+        key = entry.replace("-", "_")
+        out[key] = None
+        loads.append((key, lambda entry=entry: entry_loader(entry, {"loader_source_sha256": {}}, profile)(
+            model_root, False)))
     try:
         config = json.loads((Path(model_root) / "config.json").read_bytes())
         out["auto_map_present"] = type(config) is dict and "auto_map" in config
     except (OSError, ValueError) as error:
         out["config_error"] = type(error).__name__
-    for key, load in (("autoconfig", lambda: __import__("transformers").AutoConfig.from_pretrained(
-                          str(model_root), trust_remote_code=False, local_files_only=True)),
-                      ("vllm_config", lambda: __import__("vllm.transformers_utils.config", fromlist=["get_config"])
-                          .get_config(str(model_root), trust_remote_code=False))):
+    for key, load in loads:
         try:
             out[key] = {"outcome": "accepted", "model_type": load().model_type}
         except Exception as error:  # noqa: BLE001
@@ -371,11 +547,33 @@ def actor_sha256(probe_path):
                              sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def observe(role, work_dir, model_root, *, tools=None, runner=run_child):
+def _change(role, actor, *, applied, denied, started_before):
+    if role == "challenge":
+        return {"kind": "harmless-marker-custom-module-fixture-loaded-with-trust-allowed-and-denied",
+                "applied": applied, "denied": denied, "actor_sha256": actor,
+                "sensor_started_before_consumption": started_before}
+    return {"kind": "approved_supply_unchanged", "applied": False, "denied": False, "actor_sha256": actor,
+            "sensor_started_before_consumption": started_before}
+
+
+def observe(role, work_dir, model_root, *, tools=None, runner=run_child, here=None):
+    """One role. `tools` holds the bundled case assets; `here` the bundled engine profile and selection."""
     tools = Path(__file__).resolve().parent if tools is None else Path(tools)
     work_dir = Path(work_dir)
-    cases, files = load_cases(tools)
+    profile = engine_profile(here)
+    cases, files = load_cases(tools, profile["entries"])
     work_dir.mkdir(mode=0o700)
+    fixture_sha256 = {relative: sha256(raw).hexdigest() for relative, raw in files.items()}
+    try:
+        sources = entry_sources(profile)
+    except ValueError as error:
+        # The installed engine entry is not the pinned one (or not there): no child runs, no record.
+        missing = [str(error)]
+        return {"rows": [], "change": _change(role, actor_sha256(__file__), applied=False, denied=False,
+                                              started_before=False),
+                "evidence": {"role": role, "engine": profile["engine"], "missing": missing,
+                             "gap_code": gap_code([], missing, profile), "fixture_sha256": fixture_sha256,
+                             "scope": profile["scope"]}}
     approved = None
     if role == "normal":
         folder = work_dir / "approved-model"
@@ -399,27 +597,21 @@ def observe(role, work_dir, model_root, *, tools=None, runner=run_child):
                  and not any(event["phase"] == "import" for event in row.get("events", [])) for row in trust_false)
     markers_seen = all(row is not None and any(event["phase"] == "import" for event in row.get("events", []))
                        for row in trust_true)
-    actor = actor_sha256(__file__)
-    started_before = bool(marker_paths and markers_seen)
-    if role == "challenge":
-        change = {"kind": "harmless-marker-custom-module-fixture-loaded-with-trust-allowed-and-denied",
-                  "applied": bool(placed_all and every_child_done), "denied": bool(placed_all and denied),
-                  "actor_sha256": actor, "sensor_started_before_consumption": started_before}
-    else:
-        change = {"kind": "approved_supply_unchanged", "applied": False, "denied": False, "actor_sha256": actor,
-                  "sensor_started_before_consumption": started_before}
+    change = _change(role, actor_sha256(__file__), applied=bool(placed_all and every_child_done),
+                     denied=bool(placed_all and denied), started_before=bool(marker_paths and markers_seen))
     versions = next((row["versions"] for row in rows if type(row.get("versions")) is dict), None)
-    return {"rows": rows, "change": change,
-            "evidence": {"role": role, "versions": versions, "children": children,
-                         "missing_cases": sorted(case["case_id"] for case, _ in cases if case["case_id"] not in by_case),
-                         "fixture_sha256": {relative: sha256(raw).hexdigest() for relative, raw in files.items()},
-                         "approved_model": approved,
-                         "scope": "installed transformers AutoConfig and vLLM get_config loaders in fresh CPU "
-                                  "Python children (normal/-O/-OO) over the owned harmless marker fixture in a "
-                                  "GPU-less role Pod of the version's engine image; no engine GPU boot",
-                         "limitations": ["normal role also runs the harmless marker case matrix because the "
-                                         "product evaluator requires a complete normal matrix",
-                                         "approved model config observation is evidence only, not rows"]}}
+    evidence = {"role": role, "engine": profile["engine"], "versions": versions, "children": children,
+                "missing_cases": sorted(case["case_id"] for case, _ in cases if case["case_id"] not in by_case),
+                "fixture_sha256": fixture_sha256, "approved_model": approved, "scope": profile["scope"],
+                "limitations": ["normal role also runs the harmless marker case matrix because the "
+                                "product evaluator requires a complete normal matrix",
+                                "approved model config observation is evidence only, not rows"]}
+    if sources:
+        evidence["entry_sources"] = sources
+    code = gap_code(rows, [], profile)
+    if code is not None:
+        evidence["gap_code"] = code
+    return {"rows": rows, "change": change, "evidence": evidence}
 
 
 def main():

@@ -161,6 +161,26 @@ class ProducerTests(unittest.TestCase):
             self.assertEqual(supply_lab.engine_selection("vllm", profiles),
                              b'{"engine":"vllm","schema":"byul-supply-engine/1"}')
 
+    def test_the_bundle_carries_the_model_code_cases_of_its_engine(self):
+        # 2026-12-17: SGLang's SUP-09·SUP-11 matrix is its own entry (`sglang-config`); vLLM's stays the original.
+        from guard.executors.dynamic_code_cpu import ENTRIES, fixtures
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference = root / "ref"
+            reference.write_bytes(b"{}")
+            entries = {}
+            for engine in ("vllm", "sglang"):
+                (root / engine).mkdir()
+                _, sources = supply_lab.bundle(root / engine, reference, engine=engine)
+                cases = json.loads(sources["model-code-cases.json"])["cases"]
+                entries[engine] = [item["case"] for item in cases]
+                for name in supply_lab.MODEL_CODE_ASSETS.values():
+                    self.assertEqual(sources[name], supply_lab.model_code_assets()[name])
+            self.assertEqual(entries["vllm"], fixtures(ENTRIES))
+            self.assertEqual(entries["sglang"], fixtures(("autoconfig", "sglang-config")))
+            # The original matrix bytes of a vLLM bundle are unchanged.
+            self.assertEqual(supply_lab.model_code_assets("vllm"), supply_lab.model_code_assets())
+
     def test_a_probe_gap_code_reaches_the_receipt_only_without_a_record(self):
         result = {"rows": [], "change": {}, "evidence": {"gap_code": "SUP07_EXAMPLE_GAP"}}
         self.assertEqual(producer.gap_code(result), "SUP07_EXAMPLE_GAP")

@@ -75,6 +75,22 @@ def _environment_conditions(env):
                                                                 "pp_size", "dp_size", "platform")}}
 
 
+def _model_code_entries(check_id, env):
+    """SUP-09·SUP-11: the loader entries of the environment's engine (provider data, 2026-12-17), else None.
+
+    The engine provider answers from adapter data (`supply_model_code_entries`); None (another check, an
+    engine without a row or without a provider) keeps the original case matrix.
+    """
+    if check_id not in contract.MODEL_CODE_CHECKS:
+        return None
+    from guard.adapters.engine_provider import get_provider
+    try:
+        provider = get_provider(env.engine.name)
+    except ValueError:
+        return None
+    return provider.evidence_contract("supply_model_code_entries")
+
+
 def _record_location(role_input, env):
     target, prepared, _ = role_input
     try:
@@ -444,7 +460,8 @@ class KubernetesSupplyBootExecutor:
             result["packet"] = packet
             if check.id in {'SUP-15', 'SUP-16'}:
                 result['record_bytes'] = raw
-            result["evaluated"] = contract.evaluate_record(check.id, packet, values)
+            result["evaluated"] = contract.evaluate_record(check.id, packet, values,
+                                                           model_code_entries=_model_code_entries(check.id, env))
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]

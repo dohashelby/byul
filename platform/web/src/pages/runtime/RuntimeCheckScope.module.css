@@ -1,6 +1,26 @@
-.cell {
-  min-width: 160px;
-  max-width: 360px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+.scope {min-width:0; color:var(--text)}
+.scope > div > :global(.row) {flex-wrap:wrap;gap:8px 16px}
+.scope :global(.grow) {gap:10px 16px;font-size:12px;color:var(--muted)}
+.scope h2 {margin:0;font-size:15px;color:var(--text)}
+.scope b {color:var(--text)}
+.scope table {min-width:790px;table-layout:auto}
+.scope table tbody td {vertical-align:top;padding:13px 14px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
+.scope table tbody td:has(.cell) {width:34%;min-width:200px;max-width:none}
+.scope table tbody td:has(.expand) {width:120px}
+.scope table tbody td:not(:has(.cell,.expand,.detail)) {min-width:110px}
+.scope table td ul {margin:0;padding:0;list-style:none}
+.cell {line-height:1.55}
+.meta {display:flex;align-items:baseline;gap:3px 12px;flex-wrap:wrap;margin-bottom:4px;font-size:11px;color:var(--muted)}
+.meta code {font-weight:600;color:var(--text)}
+.expand {display:inline-flex;align-items:center;gap:10px;white-space:nowrap;padding:5px 9px;border-radius:5px;border:1px solid var(--border);font:550 12px/1.4 var(--font-sans);background:var(--surface);color:var(--accent-ink)}
+.expand:hover,.expand[aria-expanded=true] {background:var(--accent-soft);border-color:var(--accent)}
+.expand::after {content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
+.expand[aria-expanded=true]::after {transform:translateY(1px) rotate(225deg)}
+.scope table tbody tr[data-row-detail] > td {max-width:none;padding:0;white-space:normal;background:var(--surface-2)}
+.detail {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 40px;padding:18px 22px;font-size:13px;line-height:1.6}
+.detail h4 {margin:0 0 8px;font-size:13px}
+.detail p {margin:0 0 10px}
+.detail dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0}
+.detail dt {color:var(--muted);font-size:12px}
+.detail dd {margin:0;overflow-wrap:anywhere}
+@media(max-width:1040px){.detail{grid-template-columns:1fr}}

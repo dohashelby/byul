@@ -1,17 +1,18 @@
 // 상단바 환경 선택은 그 환경의 target_ref로 runtime 자료를 거른다(contracts의 연결 키).
 import { useDocList } from "../api/hooks";
-import { useGlobalFilters } from "./url";
+import { useGlobalFilters, useParams } from "./url";
 
 export function useEnvTarget(): { env: string | null; targetRef: string | null } {
   const { env } = useGlobalFilters();
+  const [params] = useParams();
   const list = useDocList("environments");
-  const targetRef = env ? (list.data?.items.find((e) => e.doc_id === env)?.target_ref ?? null) : null;
+  const targetRef = env ? (list.data?.items.find((e) => e.doc_id === env)?.target_ref ?? null) : params.get("target") || null;
   return { env, targetRef };
 }
 
 /** 환경을 골랐는데 target_ref를 아직 모르면 아무것도 맞지 않는 것으로 본다. */
 export function matchesTarget(value: string | null | undefined, env: string | null, targetRef: string | null): boolean {
-  if (!env) return true;
+  if (!env && !targetRef) return true;
   return targetRef != null && value === targetRef;
 }
 

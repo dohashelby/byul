@@ -38,7 +38,8 @@ def _cyclic(length):
     return [FIXTURE[index % len(FIXTURE)] for index in range(length)]
 
 
-def _serve(behavior, requests):
+def _serve(behavior, requests, *, window=128):
+    """`window`: the `/tokenize` `max_model_len` (the launch window on vLLM; SGLang reports its tokenizer limit)."""
     counter = {'completions': 0}
 
     class Handler(BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ def _serve(behavior, requests):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, body))
             if self.path == '/tokenize':
-                document = {'count': len(FIXTURE), 'max_model_len': 128,
+                document = {'count': len(FIXTURE), 'max_model_len': window,
                             'tokens': [True, *FIXTURE[1:]] if behavior == 'tokenizer-invalid' else FIXTURE}
             else:
                 counter['completions'] += 1

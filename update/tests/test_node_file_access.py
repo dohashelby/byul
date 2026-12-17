@@ -118,9 +118,12 @@ def test_new_file_access_path_leaves_registered_native_sdk_identity_unchanged():
     from guard.collectors import native_input_qualification
     # native_input_link.py changed under the 2026-12-04 decision (native_input re-registration);
     # the 5c9e... qualification is history. Re-pinned so later unrelated changes are still caught.
-    assert producer()['source_sha256'] == '8d8451ff8eaaee420bfd861fe27cad577de7690c0778eb6d55f1bc32ce3a4b04'
+    # Re-pinned 2026-12-06: native observer chain stacking and the 0.31.0 profile row changed the bytes.
+    assert producer()['source_sha256'] == '6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
+    # 2026-12-08: requalify-e861976d3e6a (READY) registered this producer on the 0.30.0 image
+    # (tests/test_requalify_e861976d3e6a_registration.py derives the row from its bundle).
     historical_image = 'docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40'
-    assert native_input_qualification.status('vllm', '0.30.0', historical_image)['registered'] is False
+    assert native_input_qualification.status('vllm', '0.30.0', historical_image)['registered'] is True
 
 
 @pytest.mark.parametrize('mode', ['normal', 'owner-replaced', 'node-replaced', 'root-mount-replaced',

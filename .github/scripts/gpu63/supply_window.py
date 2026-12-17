@@ -307,24 +307,45 @@ def _host_dirs(base):
     return scratch, assets, journals, control
 
 
+# The lab node's schedulable CPU (millicores). g6.2xlarge has 8 vCPU, but the kubelet reserves
+# systemReserved 1 CPU + kubeReserved 1 CPU (lab/02-cluster.sh), so the node's allocatable is 6
+# (measured: build-20261203-t1 nodes.yaml `allocatable.cpu: "6"`). The kube-system Pods request
+# 0.86 CPU of it (same build, system-pods.json: apiserver 250m, controller-manager 200m,
+# scheduler 100m, etcd 100m, coredns 2x100m, tetragon-operator 10m). Used only by the tests that
+# check the window Pods fit; the live check (`node_fit`) reads the node itself.
+NODE_ALLOCATABLE_CPU_M = 6000
+SYSTEM_REQUEST_CPU_M = 860
 # All role Pods of a side (two per GPU-less window check, plus the one window GPU Pod) stay up
-# together while guard reads them, on one 8-vCPU / 32-GiB node: `open_side` runs one producer at a
-# time and an idle role Pod only keeps its serve loop, so the requests stay small enough for every
-# window Pod to be scheduled together (5 checks x 2 roles + 1 GPU Pod = 5.5 CPU, 22Gi requested);
-# the limits leave the running producer room.
-ROLE_RESOURCES = {"requests": {"cpu": "500m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
-# The window GPU Pod: one GPU, the same small request as a role Pod (it boots the engine before any
-# GPU-less role Pod exists and idles afterwards), and the lab reference limits for an engine boot.
+# together while guard reads them: `open_side` runs one producer at a time and an idle role Pod
+# only keeps its serve loop, so the requests stay small enough for every window Pod to be
+# scheduled together; the limits leave the running producer room. Pair run 0.32→0.33 (12-06):
+# with 500m each, 0.86 + 0.5 (GPU Pod) + 10 x 0.5 = 6.36 CPU > 6 allocatable, so the side's tenth
+# role Pod could never be scheduled (that run's SUP-12 normal, the ninth, failed before it for a
+# reason its report did not keep). 400m: 0.86 + 0.5 + 10 x 0.4 = 5.36.
+ROLE_RESOURCES = {"requests": {"cpu": "400m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# The before-main role Pods (SUP-03, SUP-04) boot while the version's main engine and the
+# campaign Pods are still up (`run_before` runs after main-ready, without `remove_main`): the
+# main side requests 0.86 (system) + 4 (reference engine profile) + 0.1 (engine-test-probe)
+# + 0.04 (record collector and sink) + 0.12 (gateway and relay) + 0.05 (external probe)
+# = 5.17 CPU of 6, and all four before role Pods stay up until `close_before_side`. Pair run
+# 0.32→0.33 (12-06): with 500m each (and 200m per record Pod) the first before role Pod already
+# needed 6.03 CPU and stayed Pending until `kubectl wait` gave up after 135 s, for both checks.
+# An idle before role Pod waits for its request file; the limits leave the probe its room.
+BEFORE_ROLE_RESOURCES = {"requests": {"cpu": "100m", "memory": "2Gi"}, "limits": {"cpu": "4", "memory": "20Gi"}}
+# What the main side keeps requested while the before window is open (see above), in millicores.
+MAIN_SIDE_REQUEST_CPU_M = 860 + 4000 + 100 + 40 + 120 + 50
+# The window GPU Pod: one GPU, a small request (it boots the engine before any GPU-less role Pod
+# exists and idles afterwards; counted in the side's sum above), and the lab reference limits for an engine boot.
 GPU_RESOURCES = {"requests": {"nvidia.com/gpu": "1", "cpu": "500m", "memory": "2Gi"},
                  "limits": {"nvidia.com/gpu": "1", "cpu": "8", "memory": "24Gi"}}
 
 
-def role_pod(pod):
-    """The supply-lab producer Pod without a GPU and with role-window resources."""
+def role_pod(pod, resources=None):
+    """The supply-lab producer Pod without a GPU and with role-window resources (or `resources`)."""
     container, = pod["spec"]["containers"]
     if "runtimeClassName" in pod["spec"] or any("nvidia.com/gpu" in part for part in container["resources"].values()):
         raise ValueError("SUPPLY_WINDOW_ROLE_POD_GPU_ASSIGNED")
-    container["resources"] = json.loads(json.dumps(ROLE_RESOURCES))
+    container["resources"] = json.loads(json.dumps(ROLE_RESOURCES if resources is None else resources))
     return pod
 
 
@@ -349,26 +370,249 @@ def gpu_base(root, side):
     return Path(root) / "window" / side / "gpu"
 
 
-def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespaces, *, physical_gpu=False):
+def _stage(track, name):
+    """Record the step a role is in (`track["stage"]`), so a failure says where it stopped."""
+    if track is not None:
+        track["stage"] = name
+
+
+# Diagnostic bounds (not evidence): how much of a failed role Pod's state the report keeps.
+FAILURE_TEXT_LIMIT = 240
+FAILURE_EVENTS = 10
+FAILURE_LOG_LINES = 30
+FAILURE_LOG_CHARS = 2000
+
+
+def _short(value):
+    return value[:FAILURE_TEXT_LIMIT] if type(value) is str else None
+
+
+_BINARY_UNITS = {"Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40}
+_DECIMAL_UNITS = {"k": 10 ** 3, "M": 10 ** 6, "G": 10 ** 9, "T": 10 ** 12}
+
+
+def cpu_millis(value):
+    """A Kubernetes CPU quantity ("500m", "4", "0.5"; empty or absent is 0) in millicores, rounded up."""
+    from decimal import Decimal, ROUND_CEILING
+    value = (value or "").strip()
+    if not value:
+        return 0
+    if value.endswith("m"):
+        return int(Decimal(value[:-1]).to_integral_value(rounding=ROUND_CEILING))
+    return int((Decimal(value) * 1000).to_integral_value(rounding=ROUND_CEILING))
+
+
+def memory_bytes(value):
+    """A Kubernetes memory quantity ("2Gi", "128Mi", "26376344Ki", "1G", "1024"; empty is 0) in bytes."""
+    from decimal import Decimal, ROUND_CEILING
+    value = (value or "").strip()
+    if not value:
+        return 0
+    for units in (_BINARY_UNITS, _DECIMAL_UNITS):
+        for suffix, factor in units.items():
+            if value.endswith(suffix):
+                return int((Decimal(value[:-len(suffix)]) * factor).to_integral_value(rounding=ROUND_CEILING))
+    if value.endswith("m"):
+        return int((Decimal(value[:-1]) / 1000).to_integral_value(rounding=ROUND_CEILING))
+    return int(Decimal(value).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _effective(containers, init, overhead):
+    """A Pod's scheduling request: max(sum of containers, largest init container) plus the overhead."""
+    cpu = max(sum(row[0] for row in containers), max((row[0] for row in init), default=0)) + overhead[0]
+    memory = max(sum(row[1] for row in containers), max((row[1] for row in init), default=0)) + overhead[1]
+    return cpu, memory
+
+
+def _requests(rows):
+    out = []
+    for part in rows.split(";"):
+        if part:
+            cpu, _, memory = part.partition(",")
+            out.append((cpu_millis(cpu), memory_bytes(memory)))
+    return out
+
+
+def pod_need(pod):
+    """The scheduling request (millicores, bytes) of a Pod document this front step creates."""
+    def rows(containers):
+        return [(cpu_millis(c.get("resources", {}).get("requests", {}).get("cpu")),
+                 memory_bytes(c.get("resources", {}).get("requests", {}).get("memory"))) for c in containers]
+    overhead = pod["spec"].get("overhead") or {}
+    return _effective(rows(pod["spec"]["containers"]), rows(pod["spec"].get("initContainers", [])),
+                      (cpu_millis(overhead.get("cpu")), memory_bytes(overhead.get("memory"))))
+
+
+# One line per Pod that is not finished: namespace/name, node, deletion time, container requests,
+# init container requests and the Pod overhead (what the scheduler sums for a node).
+POD_REQUESTS_JSONPATH = (
+    r'{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\t"}{.spec.nodeName}{"\t"}'
+    r'{.metadata.deletionTimestamp}{"\t"}'
+    r'{range .spec.containers[*]}{.resources.requests.cpu}{","}{.resources.requests.memory}{";"}{end}{"\t"}'
+    r'{range .spec.initContainers[*]}{.resources.requests.cpu}{","}{.resources.requests.memory}{";"}{end}{"\t"}'
+    r'{.spec.overhead.cpu}{","}{.spec.overhead.memory}{"\n"}{end}')
+NODE_LARGEST_PODS = 12
+
+
+def node_room(stock, kubeconfig, need):
+    """The single lab node's allocatable CPU and memory, what its unfinished Pods request, and `need`.
+
+    Diagnostic snapshot (not evidence), the numbers `kubectl describe node` shows under
+    "Allocated resources", plus the largest requesters and any Pod not yet scheduled.
+    """
+    nodes = stock.read(kubeconfig, "get", "nodes")["items"]
+    out = {"need_cpu_m": need[0], "need_memory_bytes": need[1], "nodes": len(nodes)}
+    if len(nodes) != 1:
+        return out
+    node = nodes[0]
+    name = node["metadata"]["name"]
+    allocatable = node["status"]["allocatable"]
+    raw = stock.kube(kubeconfig, "get", "pods", "-A", "--field-selector=status.phase!=Succeeded,status.phase!=Failed",
+                     "-o", "jsonpath=" + POD_REQUESTS_JSONPATH)
+    cpu = memory = terminating_cpu = terminating_memory = 0
+    largest, unscheduled = [], []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != 6:
+            raise ValueError("SUPPLY_WINDOW_NODE_REQUESTS_UNREADABLE")
+        pod, node_name, deleting, containers, init, overhead = parts
+        o_cpu, _, o_memory = overhead.partition(",")
+        request = _effective(_requests(containers), _requests(init), (cpu_millis(o_cpu), memory_bytes(o_memory)))
+        if not node_name:
+            unscheduled.append(pod)
+            continue
+        if node_name != name:
+            continue
+        cpu += request[0]
+        memory += request[1]
+        if deleting:
+            terminating_cpu += request[0]
+            terminating_memory += request[1]
+        largest.append((request[0], pod))
+    out.update(node=name, allocatable_cpu_m=cpu_millis(allocatable.get("cpu")),
+               allocatable_memory_bytes=memory_bytes(allocatable.get("memory")),
+               requested_cpu_m=cpu, requested_memory_bytes=memory,
+               terminating_cpu_m=terminating_cpu, terminating_memory_bytes=terminating_memory,
+               largest_cpu_m={pod: value for value, pod in sorted(largest, reverse=True)[:NODE_LARGEST_PODS]},
+               unscheduled=sorted(unscheduled)[:FAILURE_EVENTS])
+    return out
+
+
+def node_fit(stock, kubeconfig, pod, track=None):
+    """Before a window role Pod is created: record the node's room and stop at once if it cannot fit.
+
+    The scheduler places a Pod only while the requests of the Pods on the node plus its own stay
+    within the node's allocatable; nothing frees room during a window, so such a Pod would stay
+    Pending until `kubectl wait` gives up (pair run 0.32→0.33: 135 s per before role, both checks).
+    Room still held by terminating Pods is not counted against the new Pod. A snapshot that
+    cannot be read changes nothing (the wait decides as before). Diagnostic only, not evidence.
+    """
+    try:
+        room = node_room(stock, kubeconfig, pod_need(pod))
+    except Exception as error:  # noqa: BLE001 - the snapshot is a diagnostic; the Pod wait still decides
+        room = {"unavailable": stock.diagnostic(error)}
+    if track is not None:
+        track["node"] = room
+    if "requested_cpu_m" in room:
+        if room["requested_cpu_m"] - room["terminating_cpu_m"] + room["need_cpu_m"] > room["allocatable_cpu_m"]:
+            raise ValueError("SUPPLY_WINDOW_NODE_CPU_INSUFFICIENT")
+        if (room["requested_memory_bytes"] - room["terminating_memory_bytes"] + room["need_memory_bytes"]
+                > room["allocatable_memory_bytes"]):
+            raise ValueError("SUPPLY_WINDOW_NODE_MEMORY_INSUFFICIENT")
+    return room
+
+
+def pod_state(stock, kubeconfig, run):
+    """A failed role Pod's phase, conditions, container states, recent events and log tail (diagnostic only)."""
+    out = {}
+    try:
+        live = stock.read(kubeconfig, "-n", run, "get", "pod", "engine")
+        status = live.get("status", {})
+        out["phase"] = status.get("phase")
+        out["conditions"] = [{"type": row.get("type"), "status": row.get("status"), "reason": row.get("reason"),
+                              "message": _short(row.get("message"))} for row in status.get("conditions", [])]
+        containers = []
+        for row in status.get("containerStatuses", []):
+            item = {"name": row.get("name"), "ready": row.get("ready"), "restart_count": row.get("restartCount")}
+            for key in ("state", "lastState"):
+                for kind, detail in (row.get(key) or {}).items():
+                    item[key] = {"kind": kind, "reason": detail.get("reason"), "exit_code": detail.get("exitCode"),
+                                 "message": _short(detail.get("message"))}
+            containers.append(item)
+        out["containers"] = containers
+    except Exception as error:  # noqa: BLE001 - the diagnostic keeps what it could read
+        out["pod_unavailable"] = stock.diagnostic(error)
+    try:
+        rows = stock.read(kubeconfig, "-n", run, "get", "events").get("items", [])
+        rows = sorted(rows, key=lambda row: str(row.get("lastTimestamp") or row.get("eventTime") or ""))
+        out["events"] = [{"type": row.get("type"), "reason": row.get("reason"), "count": row.get("count"),
+                          "object": (row.get("involvedObject") or {}).get("name"), "message": _short(row.get("message"))}
+                         for row in rows[-FAILURE_EVENTS:]]
+    except Exception as error:  # noqa: BLE001
+        out["events_unavailable"] = stock.diagnostic(error)
+    try:
+        raw = stock.kube(kubeconfig, "-n", run, "logs", "pod/engine", "-c", "engine", f"--tail={FAILURE_LOG_LINES}",
+                         limit=64 * 1024)
+        out["log_tail"] = raw.decode("utf-8", "replace")[-FAILURE_LOG_CHARS:]
+    except Exception as error:  # noqa: BLE001
+        out["log_unavailable"] = stock.diagnostic(error)
+    return out
+
+
+def failure_details(stock, kubeconfig, run, error, namespaces, track=None):
+    """Why a window role failed (diagnostic only): its stage, the exception type and last frames, the
+    failed command's facts (exit code, stderr tail) and, once its namespace exists, the Pod state."""
+    import traceback
+    out = {"published": False, "diagnostic": stock.diagnostic(error), "error_type": type(error).__name__,
+           "frames": [{"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
+                      for frame in traceback.extract_tb(error.__traceback__)[-4:]]}
+    if track and track.get("stage"):
+        out["stage"] = track["stage"]
+    if track and track.get("node") is not None:
+        out["node"] = track["node"]
+    if out["diagnostic"] != str(error):
+        out["error_message"] = _short(str(error))
+    facts = getattr(error, "facts", None)
+    if type(facts) is dict:
+        out["process"] = facts
+    role_facts = getattr(error, "role_facts", None)
+    if type(role_facts) is dict and role_facts:
+        out["role_facts"] = role_facts
+    if run in namespaces:
+        out["pod"] = pod_state(stock, kubeconfig, run)
+    return out
+
+
+def _role_pod(stock, kubeconfig, run, image, model_root, dirs, sources, namespaces, *, physical_gpu=False, track=None):
     from base64 import b64encode
     import supply_lab
     from guard.models import canonical_json
     scratch, assets, journals, _ = dirs
+    _stage(track, "namespace")
     namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
         "name": run, "labels": {"byul.lab/owned": "true", stock.LABEL: run, "guard.run": run}}})
     uid = namespace["metadata"]["uid"]
     namespaces[run] = uid
+    _stage(track, "service_account")
     stock.default_service_account(kubeconfig, run, uid, wait=True)
+    _stage(track, "network_policy")
     stock.add_network_policy(kubeconfig, run, "deny-all", stock.DENY_ALL)
     stock.verify_network(kubeconfig, run, serving=False)
+    _stage(track, "configmap")
     cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run},
           "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in sources.items()}}
     stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
     # A role Pod has no GPU (the producer reads on CPU); the window GPU Pod has the released GPU.
     # The main engine Pod is already gone either way.
+    _stage(track, "node_fit")
     shape = gpu_pod if physical_gpu else role_pod
-    stock.create(kubeconfig, shape(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals,
-                                                         physical_gpu=physical_gpu)))
+    pod = shape(supply_lab.engine_pod(run, image, model_root, scratch, assets, journals, physical_gpu=physical_gpu))
+    node_fit(stock, kubeconfig, pod, track)
+    _stage(track, "pod_create")
+    stock.create(kubeconfig, pod)
+    _stage(track, "pod_ready")
     stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
                f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
     return uid
@@ -435,16 +679,26 @@ def _lab_target(stock, kubeconfig, context, run, uid, env, release):
     return {"target": target, "raw": raw, "sha256": sha256(raw).hexdigest(), "binding": binding, "owner": owner}
 
 
-def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch, control,
-                 assets, journals, retained, *, timeout=ROLE_RECEIPT_SECONDS):
+def _role_record(*args, **kwargs):
     """Prepare one role session in a window Pod, run its producer and check the record it published.
 
     Raises with a code when the record is not published or its custody changed; the caller
     decides what an unpublished role means for its check.
     """
+    out = {"published": False}
+    try:
+        return _role_record_into(out, *args, **kwargs)
+    except Exception as error:
+        # Diagnostic only: what the role got to (producer exit, output sizes, seconds) before it failed,
+        # so an unpublished role keeps its producer facts in the window report.
+        error.role_facts = {key: value for key, value in out.items() if key != "published"}
+        raise
+
+
+def _role_record_into(out, stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch,
+                      control, assets, journals, retained, *, timeout=ROLE_RECEIPT_SECONDS):
     from guard.executors.supply_boot_contract import validate_record
     import supply_lab
-    out = {"published": False}
     paths = window["roles"][side][check_id][role]
     if check_id in NATIVE_WINDOW_CHECKS:
         native = _native_assets(stock, Path(paths["prepared"]).parent.parent, check_id, role, env, lab["target"],
@@ -469,7 +723,8 @@ def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, refe
             supply_lab.retain_case_files(scratch, native["session"], f"{check_id}-{role}", retained)
         except (OSError, ValueError) as error:
             out["retain_error"] = stock.diagnostic(error)
-    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")))
+    out.update(probe_exit=receipt.get("probe_exit"), receipt_published=bool(receipt.get("published")),
+               stdout_bytes=receipt.get("stdout_bytes"), stderr_bytes=receipt.get("stderr_bytes"))
     if (receipt.get("pod_uid") != lab["binding"]["pod_uid"] or receipt.get("session") != native["session"]
             or receipt.get("producer_sha256") != window["digest"][side] or receipt.get("role") != role
             or receipt.get("check_id") != check_id):
@@ -486,26 +741,38 @@ def _role_record(stock, kubeconfig, run, side, check_id, role, env, window, refe
 
 
 def open_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, model_root, reference,
-              namespaces, publish):
-    """Boot one GPU-less role Pod, run its producer, check the record and publish the role files."""
+              namespaces, publish, *, track=None):
+    """Boot one GPU-less role Pod, run its producer, check the record and publish the role files.
+
+    `track` (a dict) receives the step reached (`stage`) for the caller's failure diagnostic.
+    """
     import supply_lab
     out = {"published": False}
+    track = {} if track is None else track
     clock = time.monotonic()
     run = role_namespace(root.name, side, check_id, role)
+    track["run"] = run
+    _stage(track, "host_dirs")
     base = role_base(root, side, check_id, role)
     dirs = _host_dirs(base)
     scratch, assets, journals, control = dirs
     folder = base / "export"
     folder.mkdir(mode=0o700)
-    uid = _role_pod(stock, kubeconfig, run, release["image"], model_root, dirs, window["sources"], namespaces)
+    uid = _role_pod(stock, kubeconfig, run, release["image"], model_root, dirs, window["sources"], namespaces,
+                    track=track)
     out["seconds_boot"] = round(time.monotonic() - clock, 3)
+    out["node"] = track.get("node")  # the room the node had for this Pod (diagnostic)
+    _stage(track, "lab_target")
     lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
     out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])
+    _stage(track, "producer")
     out.update(_role_record(stock, kubeconfig, run, side, check_id, role, env, window, reference, lab, scratch,
                             control, assets, journals, folder / "role"))
+    _stage(track, "generation")
     if supply_lab.snapshot(kubeconfig, run, uid) != (lab["binding"], lab["owner"]):
         raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
     # The prepared manifest and its assets were generated in place; only the target is published here.
+    _stage(track, "publish")
     publish(window["roles"][side][check_id][role]["target"], lab["raw"])
     return out
 
@@ -566,7 +833,7 @@ def open_gpu(stock, kubeconfig, context, root, side, env, release, window, check
                         assets, journals, folder / key,
                         timeout=max(1, min(ROLE_RECEIPT_SECONDS, int(budget - (clock() - started)))))
                 except Exception as error:  # noqa: BLE001 - this GPU check is announced unavailable with the code
-                    state["roles"][key] = {"published": False, "diagnostic": stock.diagnostic(error)}
+                    state["roles"][key] = failure_details(stock, kubeconfig, run, error, namespaces)
                     state["unavailable"][check_id] = stock.diagnostic(error)
                     if isinstance(error, TimeoutError):
                         # The producer still runs that role: no further GPU role is requested.
@@ -581,6 +848,7 @@ def open_gpu(stock, kubeconfig, context, root, side, env, release, window, check
                     publish(window["roles"][side][check_id][role]["target"], lab["raw"])
     except Exception as error:  # noqa: BLE001 - every GPU check is announced unavailable with the code
         state["error"] = stock.diagnostic(error)
+        state["failure"] = failure_details(stock, kubeconfig, run, error, namespaces)
         for check_id in checks:
             state["unavailable"].setdefault(check_id, state["error"])
     if set(state["unavailable"]) >= set(checks) and run in namespaces:
@@ -597,8 +865,12 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
     """All window Pods of one side, then the announcement (or an unavailable notice with its code).
 
     The GPU checks go first on the window GPU Pod; a GPU check that cannot be prepared is
-    announced unavailable on its own. A GPU-less role that fails makes the whole side unavailable,
-    as before.
+    announced unavailable on its own. So is a GPU-less check one of whose roles fails: each check
+    has its own role namespaces, Pods and published role files, guard pins each check only on its
+    own role files and aborts only the checks named in `diagnostics.unavailable_checks`, so one
+    check's unpublished role says nothing about another's (pair run 0.32→0.33: one SUP-12 role
+    took LIF-01 and SUP-05/07/09/10/11, all published, down with it). The failed role keeps its
+    stage, exception and Pod state as a diagnostic. Only when no check is left is the side unavailable.
     """
     # The before-main checks (SUP-03, SUP-04) have their own phase and announcement.
     checks = [cid for cid in window["checks"] if cid not in BEFORE_MAIN_CHECKS]
@@ -622,13 +894,21 @@ def open_side(stock, kubeconfig, context, root, side, env, release, window, run_
                 continue
             for role in ROLES:
                 key = f"{check_id}-{role}"
+                track = {}
                 try:
                     state["roles"][key] = open_role(stock, kubeconfig, context, root, side, check_id, role, env,
-                                                    release, window, model_root, reference, namespaces, publish)
+                                                    release, window, model_root, reference, namespaces, publish,
+                                                    track=track)
+                except Exception as error:  # noqa: BLE001 - this check alone is announced unavailable
+                    state["roles"][key] = failure_details(stock, kubeconfig, track.get("run"), error, namespaces, track)
+                    skipped[check_id] = stock.diagnostic(error)
+                    break
                 finally:
                     state["namespaces"] = sorted(set(namespaces) - before)
         if skipped:
             state["unavailable_checks"] = skipped
+        if checks and set(skipped) >= set(checks):
+            raise ValueError(next(iter(skipped.values())))
         write_announcement(run_dir, side, announcement(side, attempt_id, {cid: window["roles"][side][cid] for cid in checks},
                                                        skipped), publish)
         state["announced"] = True
@@ -772,6 +1052,8 @@ def before_step(run_dir, side, *, guard_alive, open_window, close_window, deadli
                 report["roles"] = state.get("roles", {})
                 if state.get("unavailable"):
                     report["unavailable"] = state["unavailable"]
+                if state.get("unavailable_checks"):
+                    report["unavailable_checks"] = state["unavailable_checks"]
     return report
 
 
@@ -786,7 +1068,8 @@ def probe_sources():
 def before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id):
     """The GPU-less role Pod: the role copy at /models (read-only), the probe tools and its own command."""
     import supply_lab
-    pod = role_pod(supply_lab.engine_pod(run, image, copy_dir, scratch, assets, journals, physical_gpu=False))
+    pod = role_pod(supply_lab.engine_pod(run, image, copy_dir, scratch, assets, journals, physical_gpu=False),
+                   BEFORE_ROLE_RESOURCES)
     container, = pod["spec"]["containers"]
     if check_id == "SUP-03":
         container["command"] = ["python3", "-B", "/guard-tools/supply_template_probe.py"]
@@ -795,21 +1078,30 @@ def before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id):
     return pod
 
 
-def _before_pod(stock, kubeconfig, run, image, copy_dir, dirs, check_id, namespaces):
+def _before_pod(stock, kubeconfig, run, image, copy_dir, dirs, check_id, namespaces, *, track=None):
     from base64 import b64encode
     from guard.models import canonical_json
     scratch, assets, journals, _ = dirs
+    _stage(track, "namespace")
     namespace = stock.create(kubeconfig, {"apiVersion": "v1", "kind": "Namespace", "metadata": {
         "name": run, "labels": {"byul.lab/owned": "true", stock.LABEL: run, "guard.run": run}}})
     uid = namespace["metadata"]["uid"]
     namespaces[run] = uid
+    _stage(track, "service_account")
     stock.default_service_account(kubeconfig, run, uid, wait=True)
+    _stage(track, "network_policy")
     stock.add_network_policy(kubeconfig, run, "deny-all", stock.DENY_ALL)
     stock.verify_network(kubeconfig, run, serving=False)
+    _stage(track, "configmap")
     cm = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "supply-producer", "namespace": run},
           "immutable": True, "binaryData": {k: b64encode(v).decode() for k, v in probe_sources().items()}}
     stock.kube(kubeconfig, "create", "-f", "-", "-o", "name", data=canonical_json(cm))
-    stock.create(kubeconfig, before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id))
+    _stage(track, "node_fit")
+    pod = before_role_pod(run, image, copy_dir, scratch, assets, journals, check_id)
+    node_fit(stock, kubeconfig, pod, track)
+    _stage(track, "pod_create")
+    stock.create(kubeconfig, pod)
+    _stage(track, "pod_ready")
     stock.kube(kubeconfig, "-n", run, "wait", "pod/engine", "--for=condition=Ready",
                f"--timeout={POD_READY_SECONDS}s", timeout=POD_READY_SECONDS + 7)
     return uid
@@ -836,13 +1128,19 @@ def choose_removed(normal_record, approved):
 
 
 def open_before_role(stock, kubeconfig, context, root, side, check_id, role, env, release, window, copies,
-                     namespaces, publish, *, request_extra):
-    """One before-main role Pod: boot, lab target, the role file, publish target and prepared."""
+                     namespaces, publish, *, request_extra, track=None):
+    """One before-main role Pod: boot, lab target, the role file, publish target and prepared.
+
+    `track` (a dict) receives the step reached (`stage`) for the caller's failure diagnostic.
+    """
     import secrets
     import supply_lab
     out = {"published": False}
+    track = {} if track is None else track
     clock = time.monotonic()
     run = role_namespace(root.name, side, check_id, role)
+    track["run"] = run
+    _stage(track, "host_dirs")
     base = role_base(root, side, check_id, role)
     dirs = _host_dirs(base)
     scratch = dirs[0]
@@ -855,10 +1153,14 @@ def open_before_role(stock, kubeconfig, context, root, side, check_id, role, env
         for name, data in SUP04_MARKERS.items():
             (site / name).write_bytes(data)
             (site / name).chmod(0o444)
-    uid = _before_pod(stock, kubeconfig, run, release["image"], copies[side][check_id][role], dirs, check_id, namespaces)
+    uid = _before_pod(stock, kubeconfig, run, release["image"], copies[side][check_id][role], dirs, check_id, namespaces,
+                      track=track)
     out["seconds_boot"] = round(time.monotonic() - clock, 3)
+    out["node"] = track.get("node")  # the room the node had for this Pod (diagnostic)
+    _stage(track, "lab_target")
     lab = _lab_target(stock, kubeconfig, context, run, uid, env, release)
     out.update(run=run, pod_uid=lab["binding"]["pod_uid"], owner=lab["owner"], target_sha256=lab["sha256"])
+    _stage(track, "role_file")
     paths = window["roles"][side][check_id][role]
     Path(paths["prepared"]).parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     if check_id == "SUP-03":
@@ -882,6 +1184,7 @@ def open_before_role(stock, kubeconfig, context, root, side, check_id, role, env
         prepared = json.dumps({"schema": "byul-sup04-role/1", "check_id": "SUP-04", "role": role,
                                "target_sha256": lab["sha256"], "producer_sha256": window["digest"][side],
                                "markers": markers}, sort_keys=True, separators=(",", ":")).encode()
+    _stage(track, "generation")
     if supply_lab.snapshot(kubeconfig, run, uid) != (lab["binding"], lab["owner"]):
         raise ValueError("SUPPLY_ENGINE_GENERATION_CHANGED")
     publish(paths["prepared"], prepared)
@@ -921,10 +1224,15 @@ def open_before_side(stock, kubeconfig, context, root, side, env, release, windo
                         else:
                             removed = choose_removed(state["roles"][f"{check_id}-normal"]["record"], normal)
                             extra = {"approved": {k: v for k, v in normal.items() if k != removed}, "removed": removed}
+                    track = {}
                     try:
                         state["roles"][f"{check_id}-{role}"] = open_before_role(
                             stock, kubeconfig, context, root, side, check_id, role, env, release, window, copies,
-                            namespaces, publish, request_extra=extra)
+                            namespaces, publish, request_extra=extra, track=track)
+                    except Exception as error:  # noqa: BLE001 - kept as the role diagnostic, then the check stops
+                        state["roles"][f"{check_id}-{role}"] = failure_details(
+                            stock, kubeconfig, track.get("run"), error, namespaces, track)
+                        raise
                     finally:
                         state["namespaces"] = sorted(set(namespaces) - before)
             except Exception as error:  # noqa: BLE001 - this check is announced unavailable with its code

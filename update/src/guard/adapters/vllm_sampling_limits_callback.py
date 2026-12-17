@@ -13,10 +13,11 @@ Candidate observer, V1 engine path. It wraps `EngineCore.add_request` of the pin
 - the normalized limits the engine received (max_tokens, min_tokens, temperature and
   top_p in thousandths) and whether the entry returned or raised.
 
-The stop decision (`vllm/v1/core/sched/utils.py`) and the min_tokens logits processor
-are not pinned yet (stage-0 collection); they are not wrapped and the consumer marks
-them as unobserved. A request rejected before the engine core leaves no row here: the
-consumer accepts that absence only with a positive control in the same window.
+The stop decision (`vllm/v1/core/sched/utils.py` check_stop) and the min_tokens logits
+processor are pinned as bytes only (`assets/vllm_requal_observer_pins.json`, observer_use
+`not_wrapped`); they are not wrapped and the consumer marks them as unobserved. A
+request rejected before the engine core leaves no row here: the consumer accepts that
+absence only with a positive control in the same window.
 """
 from __future__ import annotations
 

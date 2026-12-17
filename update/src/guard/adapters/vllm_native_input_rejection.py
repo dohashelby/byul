@@ -45,8 +45,13 @@ def project(review,selected):
             facts['diagnostic_codes'].append('NATIVE_REJECTION_CALL_BINDING_UNVERIFIED');continue
         # Verify a complete handler root and its interval, using the same
         # current request/context rather than a different request's success.
+        # The root closes exactly once: RETURN when the handler turns the
+        # rejection into an error response, RAISE when the validation error
+        # leaves the handler for the app's exception handler (0.30.0/0.31.0
+        # `create_completion` renders and generates without catching it).
         root=[r for r in rows if r.get('call_hmac_sha256')==row['root_call_hmac_sha256']]
-        starts=[r for r in root if r['event']=='CALL'];ends=[r for r in root if r['event']=='RETURN']
+        starts=[r for r in root if r['event']=='CALL']
+        ends=[r for r in root if r['event']in('RETURN','RAISE')and r.get('original_invoked')is True]
         if(len(root)!=2 or len(starts)!=1 or len(ends)!=1
                 or any(r['context']!=row['context']or r['request_hmac_sha256']!=row['request_hmac_sha256']for r in root)
                 or not starts[0]['observation_ns']<=row['operation_started_ns']<=row['observation_ns']<=ends[0]['observation_ns']):

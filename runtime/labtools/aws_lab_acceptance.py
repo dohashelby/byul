@@ -35,7 +35,7 @@ from serving_runtime.devtools.lab_report import LabReportSource, AWS_REPORT_SCHE
 from serving_runtime.gateway.backend import is_valid_credential_value
 from serving_runtime.common.kube_context import validate_kube_context
 from serving_runtime.observation.observation_feed import HEARTBEAT_SCHEMA
-from serving_runtime.enforcement.execpolicy import ExecPolicy
+from serving_runtime.enforcement.execpolicy import ExecPolicy, phase_evidence_trust
 
 try:
     from tools.tetragon_mode import switch_mode
@@ -879,7 +879,8 @@ def _report_summary(case: Mapping[str, Any]) -> str:
         return (
             f"절대 경로 /bin/sh 실행 {fact('absolute_exec_ok')}, PATH 탐색 실행 {fact('path_exec_ok')}; "
             f"관측 경로 {_report_probe_value(at('absolute', 'binary'))}, Pod 귀속 {fact('engine_pod_match')}, "
-            f"판정 {_report_probe_value(at('absolute', 'exec_verdict'))}, 시각 {_report_probe_value(at('absolute', 'observed_at'))}, "
+            f"판정 {_report_probe_value(at('absolute', 'exec_verdict'))}, "
+            f"단계 신뢰 {_report_value(at('absolute', 'phase_evidence_trust'), allowed={'trusted', 'unverified', 'unknown'})}, 시각 {_report_probe_value(at('absolute', 'observed_at'))}, "
             f"탐지 시간 {_report_probe_value(at('absolute', 'detection_delay_s'))}초; "
             f"PATH 실행 기록 경로 {_report_probe_value(at('path_lookup', 'binary'))}, 판정 {_report_probe_value(at('path_lookup', 'exec_verdict'))}"
         )
@@ -1861,8 +1862,14 @@ class AWSAcceptance:
             "access": item.get("access"),
             "action_mode": item.get("action_mode"),
             "exec_verdict": item.get("exec_verdict"),
+            "code_load_verdict": item.get("code_load_verdict"),
             "cache_generation": item.get("cache_generation"),
             "phase": item.get("phase"),
+            "phase_evidence_trust": phase_evidence_trust(item)
+            if "phase" in item or item.get("kind") == "process_exec"
+            else "not_applicable",
+            "phase_basis": item.get("phase_basis"),
+            "phase_timeline_fresh": item.get("phase_timeline_fresh"),
             "detection_delay_s": round((observed - start).total_seconds(), 3) if start and observed else None,
         }
 

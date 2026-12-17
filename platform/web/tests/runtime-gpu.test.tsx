@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react";
+import { DashboardPage } from "../src/pages/DashboardPage";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { RuntimeStatus } from "../src/api/types";
 import { gpuChipState } from "../src/lib/gpu";
@@ -52,21 +53,21 @@ describe("GPU 상태 카드", () => {
 describe("현황(대시보드) 화면의 GPU 패널", () => {
   const overview = { status: null, requests: null, latest_verification: null, open_revalidation: 0 };
   it("실제 현황 화면에 GPU 값이 보인다", async () => {
-    const { DashboardPage } = await import("../src/pages/DashboardPage");
     mockApi({ ...routes({ schema_version: "runtime-gpu-status/1.0", state: "ok", fresh: true, collected_at: "2026-11-09T00:00:00Z", reason: null, gpus: [L4] }), "/api/overview": overview });
     renderAt("/runtime/overview", "/runtime/overview", <DashboardPage />);
-    const panel = await screen.findByLabelText("GPU 상태");
+    const panel = await screen.findByLabelText("서빙 상태");
     expect(await screen.findByText("NVIDIA L4")).toBeTruthy();
-    expect(panel.textContent).toContain("수집 정상 · 1개");
+    expect(panel.textContent).toContain("예시");
     expect(panel.textContent).toContain("18120 / 23034 MiB");
   });
 
   it("미연결이면 0이 아니라 연결 안 됨으로 보인다", async () => {
-    const { DashboardPage } = await import("../src/pages/DashboardPage");
     mockApi({ ...routes({ schema_version: "runtime-gpu-status/1.0", state: "not_configured", fresh: false, collected_at: null, reason: null, gpus: [] }), "/api/overview": overview });
     renderAt("/runtime/overview", "/runtime/overview", <DashboardPage />);
-    expect(await screen.findByText(/GPU 수집이 설정되지 않았습니다/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "수집 상태 보기" })).toBeTruthy();
+    const panel = await screen.findByLabelText("서빙 상태");
+    const gpu = await within(panel).findByText("GPU 사용률", { selector: "dt" });
+    expect(gpu.nextElementSibling?.textContent).toBe("미수집");
+    expect(screen.getByRole("link", { name: "수집 설정 보기" })).toBeTruthy();
     expect(screen.queryByText(/--gpu-state/)).toBeNull();
   });
 });

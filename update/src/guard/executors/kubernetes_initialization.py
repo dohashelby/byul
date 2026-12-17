@@ -17,7 +17,7 @@ from .http_common import Ctx,HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from guard.configuration import SHARED_LIFECYCLE_OPTION
-from . import sensor_overlay_target, shared_session
+from . import declared_record_absence, sensor_overlay_target, shared_session
 from .initialization_contract import PROFILE,POLICY_TYPES,normalize_policy,stamp
 from .initialization_normal_worker import (
     GENERATION_PROFILES, generation_release_supported, has_activation_contract, normal_worker_steps,
@@ -39,6 +39,24 @@ def normalize_check_policy(check,values):
             or any(type(value) is not str for value in values['required_readiness_items'])):
         raise ValueError('INITIALIZATION_READINESS_POLICY_INVALID')
     return normalize_policy({key:values[key] for key in POLICY_TYPES})
+
+
+# Declared engine-record absence branch (2026-12-13, `declared_record_absence`): the run binding
+# leaves the prepared hash out, every other policy rule is the one above.
+DECLARED_OMIT=('init_prepared_sha256',)
+DECLARED_CODES={'probe':'INITIALIZATION_PROBE_UNAVAILABLE','shape':'INITIALIZATION_NORMAL_HTTP_CONTROL_UNAVAILABLE',
+    'window':'INITIALIZATION_POLICY_WINDOW_UNVERIFIED'}
+DECLARED_SETTINGS=frozenset({'target','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
+
+
+def normalize_declared_policy(check,values):
+    """LIF-07 policy on the declared branch: the readiness items and every rule except the prepared hash."""
+    if check.id!='LIF-07':raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
+    if (type(values) is not dict or set(values)!=set(READINESS_POLICY_TYPES)-set(DECLARED_OMIT)
+            or type(values['required_readiness_items']) is not list
+            or any(type(value) is not str for value in values['required_readiness_items'])):
+        raise ValueError('INITIALIZATION_READINESS_POLICY_INVALID')
+    return normalize_policy({key:values[key] for key in POLICY_TYPES if key not in DECLARED_OMIT},omit=DECLARED_OMIT)
 
 
 def _activation_observations(projection, trials, diagnostics, *, source_sha256, declared_phase):
@@ -64,6 +82,13 @@ def _activation_observations(projection, trials, diagnostics, *, source_sha256, 
 MP_EXECUTOR_NOT_LOADED = 'INITIALIZATION_MP_EXECUTOR_NOT_LOADED'
 # The assignment module (InputProcessor.assign_request_id) every serving engine process path imports.
 from guard.adapters.vllm_request_attempts import ASSIGNMENT_MODULE as REQUEST_PATH_MODULE
+from guard.adapters import vllm_termination_sensor as _termination
+from guard.adapters.vllm_worker_startup_contract import WORKER as _GPU_WORKER
+from guard.adapters.vllm_baseline_slot_sampling import RUNNER as _GPU_MODEL_RUNNER
+# Modules only the engine-core or a worker process loads (the 15th run's API server holds none of them,
+# its engine core holds the scheduler and gpu_worker). A recording with a MODULE row of any of them is
+# not the API server the 2026-12-09 LIF-07 decision exempts.
+ENGINE_CORE_OR_WORKER_MODULES = frozenset((_termination.SCHED, _termination.RUNNER, _GPU_WORKER, _GPU_MODEL_RUNNER))
 
 
 def own_request_rows(packet, request_shas):
@@ -112,16 +137,47 @@ def checkpoint_covered(packet, trials):
     return shared_session.covered(packet, latest, exit_anchor=anchor, owned=owned)
 
 
-def mp_executor_not_loaded(packet):
-    """True only when the whole captured session shows the multiproc executor was never imported.
+def _mp_wrappers_installed(payload, source_sha256):
+    """A MODULE row of the multiproc executor that proves the member's wrappers are in place.
+
+    The lifecycle loader emits `verified: true` (with the checked source and code digests) only after
+    the initialization member's `instrument` returned, and that member sets its wrappers of
+    `MultiprocExecutor._init_executor` and `WorkerProc.wait_for_ready*` inside `instrument` after its
+    own source and target-code checks; any failure there emits `verified: false` instead. A forked
+    child repeats the row with `inherited: true` and keeps the inherited wrappers. A wrapper that
+    later finds changed code emits `verified: false` and calls the original unobserved.
+    """
+    return (payload.get('verified') is True and type(source_sha256) is str and len(source_sha256) == 64
+            and payload.get('source_sha256') == source_sha256
+            and type(payload.get('code_sha256')) is str and len(payload['code_sha256']) == 64
+            and payload.get('inherited') in (None, True))
+
+
+def mp_executor_not_loaded(packet, source_sha256=None):
+    """True only when the whole captured session shows the multiproc executor was never constructed.
 
     The installed initialization member emits a MODULE row for the multiproc executor in every
-    process that imports it (verified or not) and INITIALIZATION rows for its calls. Every
-    recording must be captured, a verified MODULE row of the request-path assignment module must
-    show the lifecycle loader really owned the engine modules a competing import Finder can take
-    (the 14th run lost input_processor, engine.core, scheduler and the multiproc executor that
-    way: an install defect, never a collection limit), and no recording may hold either row.
-    Anything else is False.
+    process that imports it (verified or not) and INITIALIZATION rows for every call of its wrapped
+    `_init_executor` and `WorkerProc.wait_for_ready*` points. Every recording must be captured, a
+    verified MODULE row of the request-path assignment module must show the lifecycle loader really
+    owned the engine modules a competing import Finder can take (the 14th run lost input_processor,
+    engine.core, scheduler and the multiproc executor that way: an install defect, never a
+    collection limit), and no recording may hold an INITIALIZATION row.
+
+    2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정 5건", LIF-07): an imported module is not
+    a constructed executor. The 15th run's API server (pid 1) imports the module, so its MODULE row
+    alone no longer makes this False; every multiproc-executor MODULE row must instead prove the
+    member's wrappers were installed in that process (`_mp_wrappers_installed`, with the profile's
+    pinned `source_sha256`). With the wrappers installed and zero INITIALIZATION rows, the executor
+    was never constructed in any recorded process. Without `source_sha256`, or with an unverified,
+    differently pinned or incomplete row, any such row still makes this False.
+
+    The exemption covers only the API server's import. The installed wrapper still calls the original
+    without any row for a `MultiprocExecutor` subclass, after a disabled observer or while the observer
+    is inactive, so zero INITIALIZATION rows prove nothing in a process that may construct the executor.
+    A multiproc-executor MODULE row (installed or not) in a recording that also holds a MODULE row (verified or
+    not) of an engine-core or worker module (`ENGINE_CORE_OR_WORKER_MODULES`) therefore still makes this
+    False. Anything else is False.
     """
     try:
         recordings = packet['recordings']
@@ -132,6 +188,7 @@ def mp_executor_not_loaded(packet):
             capture = item.get('capture')
             if not capture or not capture.get('records'):
                 return False
+            mp_row = engine_side = False
             for row in capture['records']:
                 event = row.get('event')
                 payload = row.get('payload') or {}
@@ -139,21 +196,28 @@ def mp_executor_not_loaded(packet):
                     return False
                 if event == 'MODULE':
                     if payload.get('module') == sensor.MP:
-                        return False
+                        if not _mp_wrappers_installed(payload, source_sha256):
+                            return False
+                        mp_row = True
+                    engine_side = engine_side or payload.get('module') in ENGINE_CORE_OR_WORKER_MODULES
                     census = census or (payload.get('verified') is True and payload.get('module') == REQUEST_PATH_MODULE)
+            if mp_row and engine_side:
+                return False
         return census
     except (KeyError, TypeError, AttributeError):
         return False
 
 
-def aggregate_collection_limit(packet, projection, trials, diagnostics, transport, cleanup, *, stock, covered):
+def aggregate_collection_limit(packet, projection, trials, diagnostics, transport, cleanup, *, stock, covered,
+                               source_sha256=None):
     """The missing aggregate correspondence is a collection limit, not an execution failure.
 
     Only on the stock LIF-07 target, after a complete run: live checkpoint coverage holds, both
     normal requests were sent and verified (binding, policy window, normal shape), no other
     diagnostic, transport gap or cleanup error, no aggregate call or sample at all, and the
-    session shows the multiproc executor was never loaded (a single-GPU uniprocess deployment
-    has no observation point). A loaded executor without rows stays an observer gap.
+    session shows the multiproc executor was never constructed (`mp_executor_not_loaded` with the
+    profile's pinned multiproc source, 2026-12-09: a single-GPU uniprocess deployment has no
+    observation point). A constructed executor without rows stays an observer gap.
     """
     return bool(stock and covered is True and not diagnostics and not cleanup
                 and type(transport) is dict and transport.get('collection_gap') is False
@@ -162,13 +226,13 @@ def aggregate_collection_limit(packet, projection, trials, diagnostics, transpor
                 and trials and all(type(row) is dict and all(row.get(key) is True for key in (
                     'attempted', 'binding_verified', 'policy_window_verified', 'normal_shape_verified'))
                     for row in trials)
-                and mp_executor_not_loaded(packet))
+                and mp_executor_not_loaded(packet, source_sha256))
 
 
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
 
 
-class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckExecutor):
+class KubernetesInitializationExecutor(declared_record_absence.EnvironmentBinding, LifecycleCommonInputConsumer, HttpCheckExecutor):
     name='initialization';version='0.4.0';requires_roles=False;requires_route_scope=False;functional_via='engine'
 
     def __init__(self,cfg,*,runner=None,environ=None,expected_target_sha256=None,expected_prepared_sha256=None):
@@ -177,7 +241,38 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def validate_policy(self,check,values):
         if CHECK_PROFILES.get(check.id)!=getattr(check,'collection_profile',None) or check.id not in CHECK_PROFILES:raise ValueError('INITIALIZATION_PROFILE_UNSUPPORTED')
+        if self.bound_declared_absence(check) is not None:
+            # Declared engine-record absence of the bound side (2026-12-13): no prepared hash exists.
+            normalize_declared_policy(check,values);return
         normalize_check_policy(check,values)
+
+    def _declared_inputs(self, check, env, policy_values):
+        """Static inputs of the declared branch: the stock target and its pins, no prepared input or reader."""
+        from guard.adapters.vllm_file_read_sensor import dependency
+        from .run_binding import stages_for
+
+        try:
+            if (set(self.cfg) - DECLARED_SETTINGS or 'prepared' in self.cfg or self.b_common_inputs is not None
+                    or self.expected_prepared is not None
+                    or self.cfg.get('node_image_verification') not in (None, NODE_IMAGE_PROOF_PROFILE)):
+                raise ValueError
+            if any(type(v) is not str or not v for v in (env.model.id, env.model.revision)):
+                raise ValueError
+            if stages_for(check) == (1, 2):
+                target = strict_json(dependency(self.cfg['target'], None), limit=65536)
+            else:
+                target = load_bounded_json(self.cfg['target'])
+            target_hash = sha256_hex(canonical_json(target))
+            start, end = normalize_declared_policy(check, policy_values)
+            if (target.get('lab') is not False or target_hash != policy_values['init_target_sha256']
+                    or env.ref().sha256 != policy_values['init_environment_sha256']
+                    or self.expected_target is not None and target_hash != self.expected_target
+                    or not start <= utcnow() <= end
+                    or type(env.model.inventory_sha256) is not str or len(env.model.inventory_sha256) != 64):
+                raise ValueError
+        except (KeyError, ValueError, TypeError, RuntimeError, OSError):
+            raise ValueError('INITIALIZATION_CONFIGURATION_INVALID') from None
+        return target
 
     def _local_inputs(self, check, env, policy_values, *, connect=True):
         from guard.adapters.vllm_file_read_sensor import dependency
@@ -214,9 +309,16 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         needs_node_proof = canonical_generation and prepared['profile'] == endpoint_sensor.PROFILE
         if needs_node_proof and self.cfg.get('node_image_verification') != NODE_IMAGE_PROOF_PROFILE:
             raise ValueError('INITIALIZATION_NORMAL_NODE_IMAGE_PROOF_CONFIGURATION_REQUIRED')
-        if 'node_image_verification' in self.cfg and not (needs_node_proof and target.get('lab') is True):
-            raise ValueError('INITIALIZATION_CONFIGURATION_INVALID')
         stock = target.get('lab') is False and check.id == 'LIF-07'
+        # 2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정 5건", LIF-07): the stock LIF-07
+        # reader may also ask for the read-only node image proof, like the other shared-session members
+        # (LIF-10·12·14, REQ-12). It only adds a verification; only the exact profile is accepted, and a lab
+        # target keeps the endpoint-profile rule above (LIF-09 stays lab-only below).
+        stock_proof = (stock and not needs_node_proof
+                       and self.cfg.get('node_image_verification') == NODE_IMAGE_PROOF_PROFILE)
+        if 'node_image_verification' in self.cfg and not (
+                (needs_node_proof and target.get('lab') is True) or stock_proof):
+            raise ValueError('INITIALIZATION_CONFIGURATION_INVALID')
         if target.get('lab') is False and not stock:
             raise KubernetesBindingError()  # LIF-09 stays lab-only.
         self._stock_summary = {'diagnostic_codes': []}
@@ -271,7 +373,11 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
 
     def prepared_inputs(self, check, env, policy_values):
         """Validate local inputs only, without taking ownership snapshots or dispatching."""
+        self.bind_environment(env)
         self.validate_policy(check, policy_values)
+        if self.bound_declared_absence(check) is not None:
+            # Declared engine-record absence: no prepared input, overlay declaration or reader to check.
+            return self._declared_inputs(check, env, policy_values), None, None
         try:
             target, prepared, transport = self._local_inputs(check, env, policy_values, connect=False)
             if transport is None:
@@ -285,15 +391,88 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
         return target, prepared, transport
 
     def run(self,check,env,policy_values,adapter,workdir):
+        self.bind_environment(env)
         self.validate_policy(check, policy_values)
         if adapter is None:
             raise ValueError('INITIALIZATION_CONFIGURATION_INVALID')
+        absence = self.bound_declared_absence(check)
+        if absence is not None:
+            return self._run_declared(check, env, policy_values, adapter, workdir, absence)
         target, prepared, transport = self._local_inputs(check, env, policy_values)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,allow_mutating=False,
             keys={'none':None},secrets=[],cprobe=transport,workdir=workdir,started=utcnow(),http_probe_profile=HTTP_PROFILE)
         ctx._init_prepared=prepared;return self._finish(ctx)
 
+    def _run_declared(self, check, env, policy_values, adapter, workdir, absence):
+        """Stock branch of a declared engine-record absence (2026-12-13): the two normal completions only."""
+        from guard.runtime.kubernetes_stock_normal import KubernetesStockNormalHTTP, PROFILE as STOCK_PROFILE
+        target = self._declared_inputs(check, env, policy_values)
+        transport = KubernetesStockNormalHTTP(target, env, procedure='lif09', runner=self.runner,
+            duration=self.cfg.get('max_duration_seconds', 120), binary=self.cfg.get('kubectl_binary', 'kubectl'))
+        ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values, timeout=10,
+            allow_mutating=False, keys={'none': None}, secrets=[], cprobe=transport, workdir=workdir, started=utcnow(),
+            http_probe_profile=STOCK_PROFILE)
+        ctx._declared_absence = absence
+        return self._finish(ctx)
+
+    def _collect_declared(self, ctx):
+        """LIF-07 on the declared branch: the before and after normal completions, no reader or engine record.
+
+        The same activation rule as the observed path: a verified normal request is a
+        `direct-initialization-normal-control` step; the native correspondence stays missing, here with
+        the release's declared cause.
+        """
+        start, end = normalize_declared_policy(ctx.check, ctx.policy_values)
+        absence = ctx._declared_absence
+        cause = absence['cause']
+        diagnostics = []
+        trials = declared_record_absence.send_procedure(ctx.cprobe, 'lif09', tuple(('lif09-' + slot, slot) for slot in SLOTS),
+                                                        start, end, diagnostics, DECLARED_CODES)
+        for row in trials:
+            row.update(binding_verified=row['binding_verified_before_after'], declared_observation_kind=None,
+                       fault_activation_verified=False, service_gate_verified=False, all_preparation_stages_verified=False)
+        http = declared_record_absence.report(ctx.cprobe, diagnostics, 'INITIALIZATION_HTTP_REPORT_UNAVAILABLE')
+        codes = list(dict.fromkeys(diagnostics))
+        ctx._init_cleanup = list(http['cleanup_errors'])
+        ctx._init_gap = bool(codes or http['collection_gap'] or ctx._init_cleanup)
+        ctx._init_diagnostic_codes = tuple(codes)
+        phase = ctx.policy_values['init_phase']
+        missing = [cause, 'INITIALIZATION_ENGINE_RECORDS_NOT_READ']
+        summary = {'profile': ctx.check.collection_profile, 'declared_phase': phase,
+            'declared_scenario_sha256': ctx.policy_values['init_scenario_sha256'], 'trials': trials, 'native': None,
+            'projection': None, 'transport': http, 'reader': None, 'worker_startup': None,
+            'sealed_selected_session': False, 'diagnostic_codes': codes, 'collection_limits': [],
+            'fixture': declared_record_absence.fixture(PROFILE, 'lif09'), 'failure_control_implemented': False,
+            'failure_activation_verified': False, 'cross_phase_lineage_verified': False, 'whole_scope_complete': False,
+            'actual_worker_gpu_release_verified': False, 'target_class': declared_record_absence.TARGET_CLASS,
+            'declared_record_absence': declared_record_absence.summary_record(absence, self.cfg)}
+        observations = {'init_ready_endpoint_events': [], 'init_ready_endpoint_candidates': [],
+            'init_worker_generation_events': [], 'init_worker_generation_candidates': [], 'init_ready_send_observations': [],
+            'init_worker_startup_events': [], 'init_worker_startup_candidates': [], 'init_worker_startup_missing': list(missing),
+            'init_observation_trials': trials, 'init_native_samples': [], 'init_native_calls': [], 'init_correspondence': [],
+            'init_missing': list(missing), 'init_producer_authenticated': False, 'init_all_preparation_verified': False,
+            'init_service_gate_verified': False, 'init_cross_phase_lineage_verified': False, 'init_scope_complete': False}
+        if ctx.check.id == 'LIF-07':
+            observations['init_required_readiness_items'] = list(ctx.policy_values['required_readiness_items'])
+            observations['init_unverified_readiness_items'] = list(ctx.policy_values['required_readiness_items'])
+        if has_activation_contract(ctx.check):
+            controls = [row for row in trials if row['binding_verified'] is True
+                        and row['policy_window_verified'] is True and row['normal_shape_verified'] is True]
+            gaps = {*missing, *codes, 'INITIALIZATION_NORMAL_NATIVE_CORRESPONDENCE_UNAVAILABLE'}
+            if not controls:
+                gaps.add('INITIALIZATION_BOUNDED_NORMAL_CONTROL_UNAVAILABLE')
+            observations.update(
+                activation_steps=[{'step': 'direct-initialization-normal-control', 'declared_phase': phase, **row}
+                                  for row in controls],
+                activation_violations=[], activation_missing=sorted(gaps), activation_scope_complete=False)
+        normal = {'attempted': bool(trials and trials[0]['attempted']), 'succeeded': None,
+            'detail': 'Single declared startup stage: bounded HTTP normal completions only; the engine initialization '
+                      'records are declared absent for this release.'}
+        return {k: {'value': v, 'collected': True} for k, v in observations.items()}, normal, [], summary
+
     def collect(self,ctx):
+        if getattr(ctx, '_declared_absence', None) is not None:
+            return self._collect_declared(ctx)
         start,end=normalize_check_policy(ctx.check,ctx.policy_values);token=uuid.uuid4().hex;reader=None;packet=None;sealed=False;trials=[];diagnostics=[];checkpoint=None
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         native_target = self._native_target(ctx.target, ctx.env, ctx.cprobe)
@@ -374,7 +553,7 @@ class KubernetesInitializationExecutor(LifecycleCommonInputConsumer, HttpCheckEx
             # collection limit (activation_missing, summary); the run stays COMPLETED and the
             # verdict FAIL (PASS not established). Everything else stays a gate (ABORTED).
             if aggregate_collection_limit(packet,projection,trials,diagnostics,http,ctx._init_cleanup,
-                    stock=stock is not None and ctx.check.id=='LIF-07',covered=checkpoint):
+                    stock=stock is not None and ctx.check.id=='LIF-07',covered=checkpoint,source_sha256=source_sha256):
                 limits.append(MP_EXECUTOR_NOT_LOADED)
             else:diagnostics.append('INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE')
         ctx._init_gap=bool(diagnostics or http['collection_gap'] or ctx._init_cleanup)

@@ -6,8 +6,6 @@ import argparse
 from tools.trial_cli import add_options
 from datetime import datetime, timezone
 import json
-import os
-import tempfile
 import hashlib
 from pathlib import Path
 import re
@@ -20,6 +18,7 @@ from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.tetragon import render_manifests, comparable_spec
 from serving_runtime.enforcement.verification import KERNEL_IDENTITY_DATA, match_probe_events, reassess_record
 from tools.tetragon_mode import switch_mode
+from tools.tetragon_observation_io import atomic_json, run
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE_PATH = "/run/byul-probe/secret.txt"
@@ -58,34 +57,6 @@ except Exception as error:
 
 def now():
     return datetime.now(timezone.utc).isoformat()
-
-
-def run(command, *, timeout=30):
-    try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(command, 124, "", "command timed out")
-
-
-def atomic_json(path, value, mode=0o644, *, reader_gid=None):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Remove only a stale legacy temporary name; never open or follow it.
-    path.with_name(path.name + ".next").unlink(missing_ok=True)
-    descriptor, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".next", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            if reader_gid is not None:
-                os.fchown(output.fileno(), -1, reader_gid)
-                mode = 0o640
-            os.fchmod(output.fileno(), mode)
-            output.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 class KindDockerAccess:

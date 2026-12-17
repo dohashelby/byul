@@ -127,7 +127,7 @@ def _snapshot(executor, ctx, target, deadline, *, expected_path=None, kubernetes
             # 2026-12-04 lifecycle middleware); an invalid declaration fails the identity.
             argv = [*launch["argv"], *sensor_overlay(ctx.target)[1]]
             snap = ctx.cprobe.template_snapshot(identity, argv, ctx.target["engine"].get("command"), _READ_TEMPLATE,
-                                                expected_path=expected_path)
+                                                **({"expected_path": expected_path} if expected_path is not None else {}))
             if (type(snap) is not dict or snap.get("sha256") != identity["sha256"]
                     or snap.get("selected_path") != identity["container_path"] or snap.get("readonly") is not True):
                 return None

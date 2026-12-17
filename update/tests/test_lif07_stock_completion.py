@@ -205,7 +205,7 @@ class _Reader:
         return {}
 
 
-def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True):
+def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True, mp_row=None, engine_core_mp_row=None):
     pack = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
     transport = _Transport(shape=shape)
 
@@ -215,6 +215,12 @@ def _run(monkeypatch, *, mp_loaded=False, shape=True, covered=True):
         if mp_loaded:
             packet["recordings"][1]["capture"]["records"].insert(
                 1, {"event": "MODULE", "payload": {"module": sensor.MP, "verified": True}})
+        if mp_row is not None:
+            # 2026-12-09: the module row in the request-holding API server recording (15th run shape).
+            packet["recordings"][0]["capture"]["records"].insert(2, mp_row)
+        if engine_core_mp_row is not None:
+            # 2026-12-09 (narrowed to the API server): the module row in an engine-core-shaped recording.
+            packet["recordings"][1]["capture"]["records"][1:1] = [engine_core_mp_row, *_engine_core_rows()]
         return packet
 
     now = utcnow()
@@ -269,5 +275,127 @@ def test_any_other_gap_stays_aborted(monkeypatch, kwargs, code):
     draft, observations, _, summary = _run(monkeypatch, **kwargs)
     assert draft.status is ExecStatus.ABORTED
     assert code in draft.abort_reason.split("; ")
+    assert "INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE" in draft.abort_reason.split("; ")
+    assert summary["collection_limits"] == []
+
+
+# --- 2026-12-09 user decision (DECISIONS "15차 캠페인 원인별 결정 5건", LIF-07) --------------------
+# An imported multiproc executor module is not a constructed executor. The 15th run (baseline
+# EVD-01M9AAQ044NE2HYJZ1M3HTXX19) had a verified MODULE row of the module in the API server (pid 1) only,
+# zero INITIALIZATION rows, and the engine core (pid 101) without the module. The row values below are
+# EXAMPLE values; only their shape follows that recording.
+
+PINNED_MP = init.source_hashes(CAMPAIGN_031_PROFILE)[sensor.MP]
+
+
+def _installed(**changes):
+    return {"event": "MODULE", "payload": {"module": sensor.MP, "verified": True, "source_sha256": PINNED_MP,
+                                           "code_sha256": "c" * 64, **changes}}
+
+
+def _api_server_imports_mp(row=None):
+    packet = _packet(_owner(), exited())
+    packet["recordings"][0]["capture"]["records"].insert(2, row or _installed())
+    return packet
+
+
+def test_installed_mp_wrappers_without_initialization_rows_mean_no_executor():
+    assert init.mp_executor_not_loaded(_api_server_imports_mp(), PINNED_MP) is True
+    # A forked child repeats the verified row with the inherited wrappers.
+    assert init.mp_executor_not_loaded(_api_server_imports_mp(_installed(inherited=True)), PINNED_MP) is True
+    # Without the profile's pinned source any row keeps the earlier rule (imported = loaded).
+    assert init.mp_executor_not_loaded(_api_server_imports_mp()) is False
+    assert init.mp_executor_not_loaded(_api_server_imports_mp(), None) is False
+
+
+@pytest.mark.parametrize("change", [
+    # Not proven installed: unverified, another source, no code digest, an unknown inherited value.
+    lambda packet: packet["recordings"][0]["capture"]["records"].__setitem__(2, _installed(verified=False)),
+    lambda packet: packet["recordings"][0]["capture"]["records"].__setitem__(2, _installed(source_sha256="d" * 64)),
+    lambda packet: packet["recordings"][0]["capture"]["records"].__setitem__(2, _installed(code_sha256=None)),
+    lambda packet: packet["recordings"][0]["capture"]["records"].__setitem__(2, _installed(inherited=False)),
+    # A wrapper that met changed code: called unobserved.
+    lambda packet: packet["recordings"][0]["capture"]["records"].insert(
+        3, {"event": "MODULE", "payload": {"module": sensor.MP, "verified": False}}),
+    # Any INITIALIZATION row: the executor was constructed (or waited on its workers).
+    lambda packet: packet["recordings"][1]["capture"]["records"].insert(1, {"event": "INITIALIZATION", "payload": {}}),
+    # The request-path census still has to hold.
+    lambda packet: packet["recordings"][0]["capture"]["records"][1]["payload"].update(verified=False),
+    lambda packet: packet["recordings"].append({"capture": None}),
+])
+def test_mp_row_without_installation_evidence_stays_loaded(change):
+    packet = _api_server_imports_mp()
+    change(packet)
+    assert init.mp_executor_not_loaded(packet, PINNED_MP) is False
+
+
+def test_aggregate_limit_takes_the_pinned_source_through():
+    packet = _api_server_imports_mp()
+    assert _limit(packet=packet) is False  # no pinned source given
+    assert init.aggregate_collection_limit(packet, EMPTY, [_trial(OWN), _trial(OTHER)], [], CLEAN, [],
+                                           stock=True, covered=True, source_sha256=PINNED_MP) is True
+    assert init.aggregate_collection_limit(packet, EMPTY, [_trial(OWN), _trial(OTHER)], [], CLEAN, [],
+                                           stock=False, covered=True, source_sha256=PINNED_MP) is False
+
+
+def test_api_server_import_with_installed_wrappers_completes_as_the_recorded_limit(monkeypatch):
+    draft, observations, challenges, summary = _run(monkeypatch, mp_row=_installed())
+    assert draft.status is ExecStatus.COMPLETED and draft.abort_reason is None
+    assert summary["diagnostic_codes"] == [] and summary["collection_limits"] == [init.MP_EXECUTOR_NOT_LOADED]
+    # The verdict input is unchanged: still no complete scope, so FAIL (PASS not established).
+    assert observations["activation_scope_complete"]["value"] is False
+    assert observations["activation_violations"]["value"] == []
+    assert init.MP_EXECUTOR_NOT_LOADED in observations["activation_missing"]["value"]
+
+
+@pytest.mark.parametrize("row", [_installed(verified=False), _installed(source_sha256="d" * 64),
+                                 _installed(code_sha256=None)])
+def test_api_server_import_without_installation_evidence_stays_aborted(monkeypatch, row):
+    draft, _, _, summary = _run(monkeypatch, mp_row=row)
+    assert draft.status is ExecStatus.ABORTED
+    assert "INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE" in draft.abort_reason.split("; ")
+    assert summary["collection_limits"] == []
+
+
+# --- 2026-12-09 decision scope: only the API server's import is exempt ------------------------------
+# The installed wrapper still calls `_init_executor` without any row for a MultiprocExecutor subclass,
+# after a disabled observer or while the observer is inactive. A multiproc-executor MODULE row (even an
+# installed one) in a recording that also holds an engine-core or worker module row (verified or not) (the 15th
+# run's engine core, pid 101: scheduler, gpu_worker, gpu_model_runner) keeps the executor "loaded".
+
+def _engine_core_rows(*modules):
+    return [{"event": "MODULE", "payload": {"module": module, "verified": True}}
+            for module in modules or ("vllm.v1.core.sched.scheduler", "vllm.v1.worker.gpu_worker")]
+
+
+def _engine_core_imports_mp(row=None, modules=()):
+    packet = _packet(_owner(), exited())
+    packet["recordings"][1]["capture"]["records"][1:1] = [row or _installed(), *_engine_core_rows(*modules)]
+    return packet
+
+
+@pytest.mark.parametrize("modules", [(), ("vllm.v1.core.sched.scheduler",), ("vllm.v1.worker.gpu_worker",),
+                                     ("vllm.v1.worker.gpu_model_runner",), ("vllm.v1.worker.gpu.model_runner",)])
+def test_installed_mp_row_in_an_engine_core_or_worker_recording_stays_loaded(modules):
+    assert set(modules) <= init.ENGINE_CORE_OR_WORKER_MODULES
+    assert init.mp_executor_not_loaded(_engine_core_imports_mp(modules=modules), PINNED_MP) is False
+    assert init.mp_executor_not_loaded(_engine_core_imports_mp(_installed(inherited=True), modules), PINNED_MP) is False
+
+
+def test_engine_core_rows_in_another_recording_keep_the_api_server_exemption():
+    # 15th run shape: the API server holds the installed module row, the engine core its own modules.
+    packet = _api_server_imports_mp()
+    packet["recordings"][1]["capture"]["records"][1:1] = _engine_core_rows()
+    assert init.mp_executor_not_loaded(packet, PINNED_MP) is True
+    # An unverified engine-core module row still marks the recording as engine side.
+    packet = _engine_core_imports_mp()
+    for row in packet["recordings"][1]["capture"]["records"][2:4]:
+        row["payload"]["verified"] = False
+    assert init.mp_executor_not_loaded(packet, PINNED_MP) is False
+
+
+def test_engine_core_import_with_installed_wrappers_stays_aborted(monkeypatch):
+    draft, _, _, summary = _run(monkeypatch, engine_core_mp_row=_installed())
+    assert draft.status is ExecStatus.ABORTED
     assert "INITIALIZATION_AGGREGATE_CORRESPONDENCE_UNAVAILABLE" in draft.abort_reason.split("; ")
     assert summary["collection_limits"] == []

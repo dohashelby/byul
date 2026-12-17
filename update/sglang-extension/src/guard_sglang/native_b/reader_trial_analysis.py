@@ -124,14 +124,16 @@ def project_header_trial(envelope,*,config):
         'independent_file_network_code_side_effects_verified':False,'producer_authenticated':False,'whole_scope_complete':False}
 
 
-def header_trial_evidence_inputs(capture,trial_envelope,*,config,environment_ref,target_sha256,capture_attempt_sha256):
+def header_trial_evidence_inputs(capture,trial_envelope,*,config,environment_ref,target_sha256,capture_attempt_sha256,
+        stages_capture=None):
     from .supply_analysis import normal_supply_evidence_inputs,_version,_bound
     if (not trial._hash(capture_attempt_sha256) or capture_attempt_sha256!=config['attempt_sha256']
             or config['environment_ref']!=environment_ref or config['target_sha256']!=target_sha256 or _version(capture)!=config['version']):
         raise ValueError('SGLANG_READER_TRIAL_EVIDENCE_SCOPE_UNVERIFIED')
     if capture['binding_sha256']!=config['binding_sha256']:raise ValueError('SGLANG_READER_TRIAL_EVIDENCE_BINDING_UNVERIFIED')
     candidate=project_header_trial(trial_envelope,config=config)
-    normal=normal_supply_evidence_inputs(capture,environment_ref=environment_ref,target_sha256=target_sha256,check_id='SUP-12')
+    normal=normal_supply_evidence_inputs(capture,environment_ref=environment_ref,target_sha256=target_sha256,check_id='SUP-12',
+        stages_capture=stages_capture)
     correspondences=[]
     for record in _bound(capture,'sup12',environment_ref,target_sha256)['recordings']:
         summary=record['summary']
@@ -152,8 +154,13 @@ def header_trial_evidence_inputs(capture,trial_envelope,*,config,environment_ref
                 'same_process_as_trial_observer':summary['context']==candidate['packet']['context_before'],
                 'same_process_required_or_inferred':False,'actual_content_or_device_effects_verified':False})
     observations=deepcopy(normal['observations'])
-    if observations['supply_boot_sessions']['collected']:
-        observations['supply_boot_sessions']['value'].append({'step':'native-header-controls','candidate':candidate,'normal_reader_implementation_correspondences':correspondences})
+    sessions=observations['supply_boot_sessions'].get('value')
+    if not isinstance(sessions,list):sessions=[]
+    sessions.append({'step':'native-header-controls','candidate':candidate,'normal_reader_implementation_correspondences':correspondences,
+        'trial_record_is_not_normal_model_session':True,'normal_model_loader_consumption_verified':False})
+    # The independently verified header record survives an ineligible normal
+    # model capture; it never becomes a normal model-session fact.
+    observations['supply_boot_sessions']={'value':sessions,'collected':True}
     missing=set(observations['supply_boot_missing']['value'])|set(candidate['collection_gaps'])
     if not candidate['native_header_controls_observed']:missing.add('native_header_normal_and_rejection_controls')
     if not correspondences:missing.add('actual_normal_reader_and_header_trial_approved_native_file_correspondence')

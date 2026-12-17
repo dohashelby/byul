@@ -48,3 +48,25 @@ def example_registered_callback_producers(monkeypatch):
         row = factory()
         monkeypatch.setitem(gpu_common_inputs.SUPPORTED_PRODUCERS,
             (row['name'], row['version']), row['source_sha256'])
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "current_verdict_default: run with the product default verdict version (binary-v3) unpinned")
+
+
+@pytest.fixture(autouse=True)
+def _binary_v2_verdict_default(request, monkeypatch):
+    """Keep the existing suite on the binary-v2 path (DECISIONS 2026-12-09).
+
+    The product default for new judgments became binary-v3 on 2026-12-09. The existing tests assert
+    binary-v2 behaviour through the default and stay as binary-v2 (older version) path tests; binary-v3
+    is covered by tests/test_verdict_binary_v3.py and explicit binary-v3 cases. Tests marked
+    ``current_verdict_default`` run with the real product default.
+    """
+    if request.node.get_closest_marker("current_verdict_default"):
+        yield
+        return
+    from guard.core import judge
+    monkeypatch.setattr(judge, "DEFAULT_VERDICT_MODE", judge.VERDICT_V2)
+    yield

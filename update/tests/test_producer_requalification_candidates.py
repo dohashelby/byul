@@ -18,6 +18,11 @@ from guard.executors import supply_scope_rules as rules
 from tools import producer_requalification as tool
 
 IMAGE_031 = 'docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b'
+IMAGE_030 = 'docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40'
+# Committed 0.31.0 native_input qualification row of requalify-e861976d3e6a (2026-12-08 first registration, 924f9289).
+LIVE_NATIVE_SOURCE_031 = '6e606ecf927ed7fa26f1ae4f499f5d08cae6ff525f569566da6edfb170915759'
+LIVE_NATIVE_EVIDENCE_031 = '331e14a1d42cfabda64e07de8982b5614d130aba31902d05c2b7774f932a2766'
+LIVE_NATIVE_EXPORT_031 = '0316c5f3564725d99704de642ef5f1312883ea2c0b72836ffc2f42b83c791297'
 
 
 def _files(root, names):
@@ -50,6 +55,7 @@ def _native_bundle(tmp_path, **changes):
 
 
 def test_native_input_bundle_yields_a_qualification_candidate_the_unchanged_lookup_admits(tmp_path):
+    live_bytes = qualification.QUALIFICATIONS.read_bytes()
     bundle = _native_bundle(tmp_path)
     row, _ = tool.review(bundle)
     candidate, raw = tool.native_input_candidate(bundle, row)
@@ -61,9 +67,26 @@ def test_native_input_bundle_yields_a_qualification_candidate_the_unchanged_look
     result = tool.validate_native_input_candidate(candidate, raw, tmp_path / 'check')
     assert result['registered'] is True and result['qualified_scope'] == registry.SCOPES['native_input']
     assert result['full_check_scope_qualified'] is False and result['whole69_complete'] is False
-    # The live file is untouched: the current producer is still not qualified there.
+    # The live file is untouched by the candidate review.
+    assert qualification.QUALIFICATIONS.read_bytes() == live_bytes
+    # 2026-12-08 first registration (924f9289): the live file now admits the current producer, but only through
+    # the committed 0.31.0 row (requalify-e861976d3e6a evidence), never through this synthetic candidate.
     live = qualification.status('vllm', '0.31.0', IMAGE_031)
-    assert live['registered'] is False and live['reason'] == 'EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
+    assert live['registered'] is True and live['producer']['source_sha256'] == LIVE_NATIVE_SOURCE_031
+    assert live['evidence_sha256'] == LIVE_NATIVE_EVIDENCE_031 != candidate['evidence_sha256']
+    assert live['verified_export_sha256'] == LIVE_NATIVE_EXPORT_031 != candidate['verified_export_sha256']
+    assert live['producer_authenticated'] is False and live['full_check_scope_qualified'] is False
+    # Without a matching row the unchanged lookup still fails closed: an empty file, and the history rows alone
+    # (older producer sources 5d63dbe3·5c9e6a5c), never admit the current producer.
+    entries = json.loads(live_bytes)['qualifications']
+    for name, kept in (('empty', []), ('history', [e for e in entries if e['producer']['source_sha256'] != LIVE_NATIVE_SOURCE_031])):
+        path = tmp_path / (name + '-qualifications.json')
+        path.write_text(json.dumps({'schema': 'guard-native-input-qualifications/1', 'qualifications': kept}))
+        closed = qualification.status('vllm', '0.31.0', IMAGE_031, path=path)
+        assert closed['registered'] is False and closed['reason'] == 'EXACT_SOURCE_QUALIFICATION_UNAVAILABLE'
+    assert len(entries) == 4 and {e['producer']['source_sha256'] for e in entries} == {
+        '5d63dbe37b54fe7b7a4eba5e310095118ac37ab3b8618f6a69522c8ecb9bca8f',
+        '5c9e6a5c956b8f2ec0873e71941776eb7027b16b4fd185c4606dd2125938b5d6', LIVE_NATIVE_SOURCE_031}
 
 
 def test_native_input_candidate_refuses_a_changed_evidence_or_prepared_manifest(tmp_path):
@@ -141,6 +164,8 @@ def test_consumer_overrides_apply_to_one_call_only():
 
 
 def test_review_file_keeps_candidates_out_of_every_product_path(tmp_path):
+    live_registry = registry.REGISTRY.read_bytes()
+    live_qualifications = qualification.QUALIFICATIONS.read_bytes()
     bundle = _native_bundle(tmp_path / 'n')
     row, _ = tool.review(bundle)
     candidate, raw = tool.native_input_candidate(bundle, row)
@@ -154,7 +179,21 @@ def test_review_file_keeps_candidates_out_of_every_product_path(tmp_path):
                    registry.REGISTRY.parents[2] / 'new-folder' / 'candidate.json'):
         with pytest.raises(tool.QualificationRefused, match='LIVE_REGISTRY'):
             tool.write_candidates([row], target)
-    assert registry.load_registry() == []
+    # Neither live file changed, and no candidate reached them.
+    assert registry.REGISTRY.read_bytes() == live_registry
+    assert qualification.QUALIFICATIONS.read_bytes() == live_qualifications
+    assert not (qualification.ASSETS / candidate['evidence_file']).exists()
+    # 2026-12-08 first registration (924f9289): the live registry holds exactly the eight requalify-e861976d3e6a rows
+    # (two images x four producer keys), all DECLARED and unauthenticated; the synthetic candidate row is not among them.
+    live_rows = registry.load_registry()
+    assert len(live_rows) == 8 and row not in live_rows
+    assert sorted((r['image'], r['producer_key']) for r in live_rows) == sorted(
+        (image, key) for image in (IMAGE_030, IMAGE_031) for key in registry.PRODUCER_KEYS)
+    assert all(r['data_origin'] == 'DECLARED' and r['producer_authenticated'] is False for r in live_rows)
+    assert row['qualification_export_sha256'] not in {r['qualification_export_sha256'] for r in live_rows}
+    empty = tmp_path / 'empty-registry.json'
+    empty.write_text(json.dumps({'schema': registry.SCHEMA, 'rows': []}))
+    assert registry.load_registry(empty) == []
 
 
 def test_cli_review_writes_every_candidate_kind(tmp_path):

@@ -101,6 +101,8 @@ def test_template_exact_count_search_does_not_assume_monotonicity_or_change_poli
     assert cases['boundary']['length_probe']['rendered_tokens'] == 4
     assert cases['rendered-plus-one']['length_probe']['input_tokens'] <= 4
     assert cases['literal-override-0']['policy_allows_override'] is False
+    assert cases['kwargs-override-0']['policy_allows_override'] is False
+    assert cases['kwargs-override-1']['body']['chat_template_kwargs'] == {'guard_literal': 'template kwargs B'}
     assert result['length_probe_is_producer_admission'] is result['requests_sent'] is False
 
 

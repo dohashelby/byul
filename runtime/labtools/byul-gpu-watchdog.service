@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the BYUL GPU block heartbeat
+
+[Service]
+Type=oneshot
+Environment=BYUL_GPU_IDLE_SECONDS=5400
+EnvironmentFile=-/etc/byul/gpu-watchdog.env
+ExecStart=/usr/bin/python3 /opt/byul/runtime/labtools/gpu_watchdog.py --heartbeat /var/lib/byul/watchdog/heartbeat.json shutdown-if-expired --idle-seconds ${BYUL_GPU_IDLE_SECONDS}

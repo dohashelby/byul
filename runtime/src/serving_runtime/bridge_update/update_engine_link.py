@@ -11,9 +11,11 @@ from datetime import datetime
 import hashlib
 import re
 from typing import Any
+from serving_runtime.target.pod_routes import pod_generation_sha256
 from serving_runtime.target.target import _image_digest
 
-from serving_runtime.observation.native_receipts import CONTEXT_KEYS, parse_request_time as _time, select_request
+from serving_runtime.observation.native_receipts import CONTEXT_KEYS, native_scheduler_exit_verified, select_request
+from serving_runtime.observation.native_receipts import parse_request_time as _time
 
 
 CHECKS = frozenset({"REQ-12", "REQ-15", "LIF-03", "LIF-04", "LIF-07", "LIF-08", "LIF-09", "LIF-10"})
@@ -157,7 +159,7 @@ def project_termination(
         raise ValueError("ENGINE_LINK_FINITE_TERMINATION_DEADLINE_REQUIRED")
     if not required_scopes or not set(required_scopes) <= SCOPES:
         raise ValueError("ENGINE_LINK_SUPPORTED_TERMINATION_SCOPES_REQUIRED")
-    request = select_request(records, request_id)
+    request = select_request(records, request_id, include_backend_observation=True)
     context = request["context"]
     profiles = {
         r["capture"]["records"][0]["payload"].get("profile")
@@ -195,7 +197,27 @@ def project_termination(
     engine = binding.get("engine") or {}
     expected_image = _image_digest(target.get("image_digest")) if type(target.get("image_digest")) is str else None
     actual_image = _image_digest(engine.get("image_id")) if type(engine.get("image_id")) is str else None
-    if not (
+    observed = request.get("backend_observation")
+    if observed is not None:
+        pod = observed["pod"]
+        generation = pod_generation_sha256(
+            engine.get("pod_uid"), engine.get("container_id"), actual_image, engine.get("restart_count"),
+        )
+        if generation != observed["generation_sha256"] or any(
+            pod[pod_key] != engine.get(engine_key)
+            for pod_key, engine_key in (
+                ("pod_uid", "pod_uid"), ("pod_name", "pod"), ("node", "node"), ("namespace", "namespace"),
+            )
+        ):
+            gaps.append("RUNTIME_NATIVE_DIRECT_GENERATION_UNBOUND")
+        target, expected_image = engine, actual_image
+        anchor = native.get("anchor") or {}
+        native_rid = anchor.get("native_request_sha256")
+        if native.get("binding_observed") is not True or re.fullmatch("[0-9a-f]{64}", str(native_rid)) is None:
+            gaps.append("RUNTIME_NATIVE_REQUEST_ID_UNBOUND")
+        elif observed.get("response_rid_sha256", native_rid) != native_rid:
+            gaps.append("RUNTIME_NATIVE_RESPONSE_RID_MISMATCH")
+    elif not (
         all(target.get(k) for k in ("pod_uid", "container_id", "instance_id"))
         and type(target.get("restart_count")) is int
         and target["restart_count"] >= 0
@@ -235,6 +257,11 @@ def project_termination(
     bound = bool(modern and not gaps)
     terminated = request["final_outcome"] in {"client_disconnected", "deadline_exceeded", "ENGINE_DEADLINE"}
     complete = bool(bound and terminated and native.get("whole_scope_complete"))
+    scheduler_exit = (
+        bound and terminated and source_data_origin == "MEASURED"
+        and (not checkpoint or native.get("checkpoint_coverage_verified") is True)
+        and native_scheduler_exit_verified(native)
+    )
     return {
         "schema": "byul-runtime-termination/1",
         "request": request,
@@ -260,6 +287,7 @@ def project_termination(
         "gateway_terminated": request["final_outcome"]
         in {"client_disconnected", "deadline_exceeded", "ENGINE_DEADLINE"},
         "native_termination_verified": complete,
+        **({"scheduler_exit_verified": scheduler_exit} if observed is not None else {}),
         "worker_gpu_release_verified": bool(complete and native.get("worker_gpu_release_verified")),
         "actual_engine_execution_verified": False,
         "new_security_verdict": None,

@@ -9,6 +9,9 @@ from .sglang_serving_sources import source_profile
 
 ROOT = Path(__file__).parent
 PRIVACY_SHA256 = '99856447cc643b4597851b6e330d6744e6ca11d3ff0c94493b6df07a8a5b7e4a'
+SESSION_SENSOR_SHA256 = 'ff9388f4512175f4ea51e99605f720015436e19bfb0728f83940345e1556cdd9'
+SESSION_SENSOR_FILE = 'guard_profiler_session_sensor.py'
+SESSION_PROFILE = 'sglang-native-profiler-session-metadata/1'
 
 
 def entry_assets(bootstrap, *, filename="bootstrap.py", namespace="_guard_sglang_profiler_bootstrap"):
@@ -66,7 +69,9 @@ _guard_profiler_start()
     return entries
 
 
-def candidate_assets(version):
+def candidate_assets(version, *, session_identity=False):
+    if type(session_identity) is not bool:
+        raise ValueError('SGLANG_PROFILER_SESSION_MODE_INVALID')
     profile = source_profile(version)
     # Read the unchanged upstream helper, rather than shipping a second copy.
     base = Path(lifecycle_base.__file__).read_bytes()
@@ -83,18 +88,34 @@ def candidate_assets(version):
     assets = {'guard_lifecycle_base.py': base, 'guard_lifecycle_sensor.py': observer,
               'sglang_serving_sources.json': catalog, 'guard_private_args_base.py': privacy,
               'guard_sealed_session.py': sealed_helper}
+    if session_identity:
+        session_sensor = (ROOT.parent / 'native_b/assets/sglang_profiler_session_overlay_v1.py.txt').read_bytes()
+        if sha256_hex(session_sensor) != SESSION_SENSOR_SHA256:
+            raise ValueError('SGLANG_PROFILER_PREPARATION_SOURCE_CHANGED')
+        assets[SESSION_SENSOR_FILE] = session_sensor
     privacy_sources = {name: profile['sources'][name.replace('.', '/') + '.py']['sha256'] for name in (
         'sglang.srt.server_args', 'sglang.srt.entrypoints.engine', 'sglang.launch_server',
         'sglang.srt.entrypoints.http_server')}
     template = (ROOT / 'assets/sglang_profiler_bootstrap_v1.py.txt').read_text(encoding='utf-8')
     bootstrap = template.replace('__GUARD_VERSION__', repr(version)).replace(
         '__GUARD_ASSETS__', repr({name: sha256_hex(raw) for name, raw in assets.items()})).replace(
-        '__GUARD_PRIVACY_SOURCES__', repr(privacy_sources)).encode()
+        '__GUARD_PRIVACY_SOURCES__', repr(privacy_sources))
+    if session_identity:
+        observer_line = ("observer = _private_module(_OBSERVER_NAME, 'guard_lifecycle_sensor.py', "
+                         "raw['guard_lifecycle_sensor.py'])")
+        if bootstrap.count(observer_line) != 1:
+            raise ValueError('SGLANG_PROFILER_PREPARATION_TEMPLATE_INVALID')
+        bootstrap = bootstrap.replace(observer_line,
+            "observer = _private_module(_OBSERVER_NAME, " + repr(SESSION_SENSOR_FILE) +
+            ", raw[" + repr(SESSION_SENSOR_FILE) + "])")
+    bootstrap = bootstrap.encode()
     assets['bootstrap.py'] = bootstrap
     assets.update(entry_assets(bootstrap))
     return assets, {'schema': 'guard-sglang-profiler-candidate-assets/1', 'engine': 'sglang', 'version': version,
-                    'profile': sensor.PROFILE, 'source_commit_claim': profile['source_commit'],
+                    'profile': SESSION_PROFILE if session_identity else sensor.PROFILE,
+                    'source_commit_claim': profile['source_commit'],
                     'source_reference_kind': 'official-git-tag-candidate',
+                    **({'session_identity_requested': True} if session_identity else {}),
                     'assets': {name: {'bytes': len(raw), 'sha256': sha256_hex(raw)} for name, raw in assets.items()},
                     'required_before_execution': ['installed source/image binding', 'private settings/data mount',
                         'readonly bootstrap asset mount and current target binding',
@@ -107,8 +128,8 @@ def candidate_assets(version):
                     'native_producer_registered': False, 'runtime_qualified': False, 'gpu_execution': False}
 
 
-def asset_inventory_profile(version):
-    assets, _ = candidate_assets(version)
+def asset_inventory_profile(version, *, session_identity=False):
+    assets, _ = candidate_assets(version, session_identity=session_identity)
     reader = (ROOT / 'assets/sglang_profiler_asset_inventory_v1.py.txt').read_text(encoding='utf-8').replace(
         '__GUARD_FILES__', repr(tuple(assets))).replace('__GUARD_PRIVATE_FILES__', '()').replace(
         '__GUARD_INVENTORY_SCHEMA__', repr('guard-sglang-profiler-asset-inventory/1'))
@@ -130,12 +151,14 @@ def asset_inventory_profile(version):
             'assess': assess}
 
 
-def candidate_session(version, session=None):
+def candidate_session(version, session=None, *, session_identity=False):
     """Render private settings; does not create the engine's data directory."""
+    if type(session_identity) is not bool:
+        raise ValueError('SGLANG_PROFILER_SESSION_MODE_INVALID')
     session = uuid.uuid4().hex if session is None else session
     if type(session) is not str or re.fullmatch('[0-9a-f]{32}', session) is None:
         raise ValueError('SGLANG_PROFILER_SESSION_INVALID')
-    assets, receipt = candidate_assets(version)
+    assets, receipt = candidate_assets(version, session_identity=session_identity)
     directory = '/guard-lifecycle/data/' + session
     settings = {'schema': 'guard-native-lifecycle-settings/1', 'session': session,
                 'output_dir': directory, 'control_path': directory + '/SEALED'}
@@ -154,7 +177,11 @@ def validate_session(receipt):
     try:
         if type(receipt.get('session')) is not str:
             raise ValueError
-        assets, expected = candidate_session(receipt['version'], receipt['session'])
+        flag = receipt.get('session_identity_requested', False)
+        if type(flag) is not bool:
+            raise ValueError
+        assets, expected = candidate_session(receipt['version'], receipt['session'],
+                                             session_identity=flag)
         if receipt != expected:
             raise ValueError
     except (KeyError, TypeError, ValueError):

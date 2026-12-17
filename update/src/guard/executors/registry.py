@@ -30,6 +30,8 @@ from guard.configuration import (CILIUM_EGRESS_STATUS_OPTION, CILIUM_EGRESS_STAT
                                  NORMAL_FILE_READS_OPTION, NORMAL_FILE_READS_SCOPE_ERROR,
                                  NORMAL_GRAPH_CAPTURE_OPTION, NORMAL_GRAPH_CAPTURE_SCOPE_ERROR,
                                  NORMAL_KERNEL_SHAPE_OPTION, NORMAL_KERNEL_SHAPE_SCOPE_ERROR,
+                                 NORMAL_PREFIX_TIMING_OPTION, NORMAL_PREFIX_TIMING_SCOPE_ERROR,
+                                 NORMAL_STANDALONE_LIMITS_OPTION, NORMAL_STANDALONE_LIMITS_SCOPE_ERROR,
                                  NORMAL_REQUEST_LATENCY_OPTION, NORMAL_REQUEST_LATENCY_SCOPE_ERROR,
                                  NORMAL_SAFETENSORS_READER_OPTION, NORMAL_SAFETENSORS_READER_SCOPE_ERROR,
                                  NORMAL_SERVING_READINESS_OPTION, NORMAL_SERVING_READINESS_SCOPE_ERROR,
@@ -98,6 +100,8 @@ from .kubernetes_normal_config_parser import KubernetesNormalConfigParserExecuto
 from .kubernetes_normal_boot_identity import KubernetesNormalBootIdentityExecutor
 from .kubernetes_normal_graph_capture import KubernetesNormalGraphCaptureExecutor
 from .kubernetes_normal_kernel_shape import KubernetesNormalKernelShapeExecutor
+from .kubernetes_normal_prefix_timing import KubernetesNormalPrefixTimingExecutor
+from .kubernetes_normal_standalone_limits import KubernetesNormalStandaloneLimitsExecutor
 from .kubernetes_normal_safetensors_reader import KubernetesNormalSafetensorsReaderExecutor
 from .kubernetes_normal_startup_load import KubernetesNormalStartupLoadExecutor
 from .structured_tools_cpu import StructuredToolsCPUExecutor, StructuredToolsTarget031CPUExecutor
@@ -106,6 +110,7 @@ from .engine_sensor import EngineSensorExecutor
 from .lab_activation import activated
 from .record_attestation import attested
 from .lifecycle_transition import LifecycleTransitionExecutor
+from .gateway_body_boundary import GatewayBodyBoundaryExecutor
 
 
 def _with_kubernetes_config(cfg, section, constructor, **pins):
@@ -119,6 +124,9 @@ def _with_kubernetes_config(cfg, section, constructor, **pins):
 
 # 키: "<CheckDef.executor>:<구현>" (특정 실행기 전용) 또는 "<구현>" (공용). guard.toml [executors]의 값이 <구현>.
 EXECUTORS: dict[str, Callable[[dict[str, Any]], Executor]] = {
+    "gateway_body_boundary:real": lambda cfg: GatewayBodyBoundaryExecutor(
+        cfg.get("gateway_body_boundary", {}), environ=cfg.get("_runtime_environ")),
+
     "rank_failure:common-input": lambda cfg: _rank_record_input(cfg),
     "engine_sensor:kubernetes": lambda cfg: EngineSensorExecutor(cfg.get("engine_sensor", {}), implementation="kubernetes", expected_target_sha256=cfg.get("_kubernetes_target_sha256")),
     "engine_sensor:source-cpu": lambda cfg: EngineSensorExecutor(cfg.get("engine_sensor", {}), implementation="source-cpu"),
@@ -300,6 +308,17 @@ def build_executor(
                 raise ValueError(NORMAL_GRAPH_CAPTURE_SCOPE_ERROR)
             return KubernetesNormalGraphCaptureExecutor(
                 settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
+        # REQ-17·18 declared engine-record absence entries (2026-12-13); each refuses every other entry option.
+        for option, executor_type, scope_error in (
+                (NORMAL_PREFIX_TIMING_OPTION, KubernetesNormalPrefixTimingExecutor, NORMAL_PREFIX_TIMING_SCOPE_ERROR),
+                (NORMAL_STANDALONE_LIMITS_OPTION, KubernetesNormalStandaloneLimitsExecutor,
+                 NORMAL_STANDALONE_LIMITS_SCOPE_ERROR)):
+            if type(settings) is dict and option in settings:
+                others = {NORMAL_PREFIX_TIMING_OPTION, NORMAL_STANDALONE_LIMITS_OPTION} - {option}
+                if (impl != "kubernetes" or others & settings.keys()
+                        or cfg.get("lab_activation") or cfg.get("record_attestation")):
+                    raise ValueError(scope_error)
+                return executor_type(settings, expected_target_sha256=cfg.get("_kubernetes_target_sha256"))
     if executor == "supply_boot":
         settings = cfg.get(executor)
         if type(settings) is dict:

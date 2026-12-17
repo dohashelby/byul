@@ -1,30 +1,34 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Navigate, RouterProvider, createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router-dom";
-import { RuntimeOperationsPage } from "../pages/RuntimeOperations";
-import { DashboardPage } from "../pages/DashboardPage";
-import { DocListPage, EnvironmentEditorPage, PolicyEditorPage } from "../pages/DocumentsPage";
-import { EventsPage } from "../pages/EventsPage";
-import { EvidencePage } from "../pages/EvidencePage";
+
 import { LandingPage } from "../pages/LandingPage";
-import { RequestsPage } from "../pages/RequestsPage";
-import { BlockedPage } from "../pages/BlockedPage";
-import { ResultsPage } from "../pages/ResultsPage";
-import { UpdateExecutionPage } from "../pages/UpdateExecutionPage";
-import { RevalidationPage } from "../pages/RevalidationPage";
-import { RuntimeEnforcePage } from "../pages/runtime/RuntimeEnforcePage";
-import { TetragonPolicyPage } from "../pages/runtime/TetragonPolicyPage";
-import { RuntimeObservePage } from "../pages/runtime/RuntimeObservePage";
-import { AlertsPage } from "../pages/runtime/AlertsPage";
-import { PhaseTimelinePage } from "../pages/runtime/PhaseTimelinePage";
-import { RuntimePolicyPage } from "../pages/runtime/RuntimePolicyPage";
-import { RuntimeSettingsPage } from "../pages/runtime/RuntimeSettingsPage";
-import { RuntimeTargetPage } from "../pages/runtime/RuntimeTargetPage";
 import { StateView } from "../components/Misc";
-import { useEffect, type ReactNode } from "react";
+import { lazy, useEffect, type ReactNode } from "react";
 import { loadMe, useAuth } from "../api/auth";
 import { AccountPage } from "../pages/AccountPage";
 import { ForcedPasswordPage, LoginPage } from "../pages/LoginPage";
 import { Layout } from "./Layout";
+
+const RuntimeOperationsPage = lazy(() => import("../pages/RuntimeOperations").then((m) => ({ default: m.RuntimeOperationsPage })));
+const EventsPage = lazy(() => import("../pages/EventsPage").then((m) => ({ default: m.EventsPage })));
+const EvidencePage = lazy(() => import("../pages/EvidencePage").then((m) => ({ default: m.EvidencePage })));
+const RequestsPage = lazy(() => import("../pages/RequestsPage").then((m) => ({ default: m.RequestsPage })));
+const BlockedPage = lazy(() => import("../pages/BlockedPage").then((m) => ({ default: m.BlockedPage })));
+const RevalidationPage = lazy(() => import("../pages/RevalidationPage").then((m) => ({ default: m.RevalidationPage })));
+const RuntimeEnforcePage = lazy(() => import("../pages/runtime/RuntimeEnforcePage").then((m) => ({ default: m.RuntimeEnforcePage })));
+const TetragonPolicyPage = lazy(() => import("../pages/runtime/TetragonPolicyPage").then((m) => ({ default: m.TetragonPolicyPage })));
+const RuntimeObservePage = lazy(() => import("../pages/runtime/RuntimeObservePage").then((m) => ({ default: m.RuntimeObservePage })));
+const AlertsPage = lazy(() => import("../pages/runtime/AlertsPage").then((m) => ({ default: m.AlertsPage })));
+const PhaseTimelinePage = lazy(() => import("../pages/runtime/PhaseTimelinePage").then((m) => ({ default: m.PhaseTimelinePage })));
+const RuntimePolicyPage = lazy(() => import("../pages/runtime/RuntimePolicyPage").then((m) => ({ default: m.RuntimePolicyPage })));
+const RuntimeSettingsPage = lazy(() => import("../pages/runtime/RuntimeSettingsPage").then((m) => ({ default: m.RuntimeSettingsPage })));
+const RuntimeTargetPage = lazy(() => import("../pages/runtime/RuntimeTargetPage").then((m) => ({ default: m.RuntimeTargetPage })));
+const DashboardPage = lazy(() => import("../pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const DocListPage = lazy(() => import("../pages/DocumentsPage").then((m) => ({ default: m.DocListPage })));
+const EnvironmentEditorPage = lazy(() => import("../pages/DocumentsPage").then((m) => ({ default: m.EnvironmentEditorPage })));
+const PolicyEditorPage = lazy(() => import("../pages/DocumentsPage").then((m) => ({ default: m.PolicyEditorPage })));
+const ResultsPage = lazy(() => import("../pages/ResultsPage").then((m) => ({ default: m.ResultsPage })));
+const UpdateExecutionPage = lazy(() => import("../pages/UpdateExecutionPage").then((m) => ({ default: m.UpdateExecutionPage })));
 
 export const routes: RouteObject[] = [
   // 첫 화면은 사이드바 없이 따로 띄운다.
@@ -36,7 +40,7 @@ export const routes: RouteObject[] = [
       { path: "environments", element: <DocListPage kind="environments" /> },
       { path: "environments/new", element: <EnvironmentEditorPage key="new" /> },
       { path: "environments/:id", element: <EnvironmentEditorPage /> },
-      { path: "policies", element: <DocListPage kind="policies" /> },
+      { path: "policies", element: <DocListPage key="policies" kind="policies" /> },
       { path: "policies/new", element: <PolicyEditorPage key="new" /> },
       { path: "policies/:id", element: <PolicyEditorPage /> },
       { path: "update/results", element: <ResultsPage /> },
@@ -88,7 +92,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (auth.status === "loading") return <StateView kind="loading" />;
   if (auth.status === "anonymous") return <LoginPage message={auth.message} />;
   if (auth.status === "signed_in" && auth.user.password_change_required) return <ForcedPasswordPage user={auth.user} />;
-  return <>{children}</>;
+  return children;
 }
 
 export function App() {

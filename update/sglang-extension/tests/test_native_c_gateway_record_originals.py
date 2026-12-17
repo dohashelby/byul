@@ -8,6 +8,17 @@ import threading
 import pytest
 from guard.models import canonical_json as wire, sha256_hex as digest
 from tests.builders import ROOT
+# This module reuses the C OBS-11 witness test stack that main does not carry.
+# Skip only when the stack is absent; any other failure stays visible.
+_WITNESS_STACK = (
+    ROOT / 'tests' / 'test_sglang_reuse_c_obs11_witness.py',
+    ROOT / 'tools' / 'sglang_reuse_c_obs11_witness.py',
+    ROOT / 'src' / 'guard' / 'adapters' / 'sglang_audit_auth_obs11_witness.py',
+)
+if not all(path.is_file() for path in _WITNESS_STACK):
+    # Module-level marker: collect normally, skip only this module's tests.
+    # A collection-time pytest.skip would also break the modules that import data().
+    pytestmark = pytest.mark.skip(reason='SGLANG_OBS11_WITNESS_STACK_NOT_IN_MAIN')
 from guard_sglang.native_c import gateway_record_originals as gateway
 from guard_sglang.obs11_notice_contract import scope_digest
 

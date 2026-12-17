@@ -8,6 +8,7 @@ from types import ModuleType
 import pytest
 
 from guard.adapters import vllm_cache_callback as cache
+from guard.adapters import vllm_consumption_callback as consumption
 from guard.adapters import vllm_distributed_callback as distributed
 from guard.adapters import vllm_engine_callback_sensor as sensor
 from guard.adapters import vllm_graph_replay_callback as graph
@@ -22,7 +23,9 @@ VERSIONS = ('0.32.0', '0.33.0')
 OBSERVERS = (cache.CacheCallbackObserver, distributed.DistributedCallbackObserver,
              scoped.ScopedConsumptionObserver, scoped.ScopedConsumptionV2Observer,
              sensor.SlotObserver, sensor.SlotV2Observer, kernel.KernelBoundsObserver,
-             graph.GraphReplayObserver, weights.WeightsLifetimeObserver, shards.WorkerShardObserver)
+             graph.GraphReplayObserver, weights.WeightsLifetimeObserver, shards.WorkerShardObserver,
+             # The runner-consumption classes the engine-callback sensor installs.
+             consumption.ConsumptionObserver, sensor.ConsumptionObserver, sensor.ScopedConsumptionObserver)
 
 
 def _pins(value):
@@ -82,6 +85,9 @@ def test_release_row_opens_only_when_every_target_point_is_equal(observer, name,
     (weights.WeightsLifetimeObserver, weights.DAEMON_MODULE, {'0.32.0'}),
     # 입력 검증 세 함수 변경은 검토로 열었다(진입 인자만 읽음).
     (scoped.ScopedConsumptionObserver, 'vllm.v1.engine.input_processor', {'0.32.0', '0.33.0'}),
+    (consumption.ConsumptionObserver, consumption.INPUT, {'0.32.0', '0.33.0'}),
+    (sensor.ConsumptionObserver, consumption.INPUT, {'0.32.0', '0.33.0'}),
+    (sensor.ScopedConsumptionObserver, consumption.INPUT, {'0.32.0', '0.33.0'}),
 ])
 def test_reviewed_release_decisions(observer, name, opened):
     pins = _pins(observer.sources[name])

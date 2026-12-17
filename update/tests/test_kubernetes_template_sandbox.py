@@ -266,3 +266,23 @@ def test_unsupported_technical_settings_are_rejected_before_kubectl(tmp_path, ex
         KubernetesTemplateSupplyExecutor({**cfg, **extra}, runner=world.runner).run(
             definition(), env, deepcopy(VALUES), VllmAdapter(), tmp_path / "work")
     assert not world.calls and not world.packets
+
+
+@pytest.mark.parametrize("label, path", [
+    ("before", "/v1/chat/completions"),
+    ("type-normal-render", "/v1/chat/completions"),
+    ("type-before", "/tokenize"),
+])
+def test_sup13_rejects_unrelated_or_mismatched_controls_before_io(tmp_path, label, path):
+    from guard.runtime.kubernetes_http import KubernetesBindingError, REQUEST_BINDING_PROFILE
+    from guard.runtime.kubernetes_template_boundary import TemplateBoundaryHTTP
+
+    env, topology, world, _ = inputs(tmp_path)
+    transport = TemplateBoundaryHTTP(topology, env, duration=30, binary="kubectl",
+                                     runner=world.runner, profile=REQUEST_BINDING_PROFILE)
+    request = {"id": label, "method": "POST", "url": transport.endpoint.geturl().rstrip("/") + path,
+               "body": {"model": transport.api_model}}
+    with pytest.raises(KubernetesBindingError):
+        transport("kubernetes-probe", [request], 1)
+    assert not world.packets and not world.template_reads
+    assert transport.failed

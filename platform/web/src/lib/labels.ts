@@ -56,11 +56,19 @@ export const FAILURE_REASON_ORDER = [
 export const FAILURE_REASON: Record<string, Entry> = {
   CONFIRMED_VIOLATION: { label: "위반 확인", tone: "error" },
   INSUFFICIENT_EVIDENCE: { label: "증거 부족", tone: "muted" },
-  NO_PASS_RULE: { label: "판정 기준 부재", tone: "muted" },
+  NO_PASS_RULE: { label: "충족 규칙 없음", tone: "muted" },
   CONDITIONS_UNMET: { label: "조건 미충족", tone: "warn" },
   NOT_RUN: { label: "미실행", tone: "muted" },
   ABORTED: { label: "실행 실패", tone: "muted" },
   UNRECORDED: { label: "사유 기록 없음", tone: "muted" },
+};
+
+// binary-v3 보고서(2026-12-09 결정)의 비교 정보 코드. 비교 결론은 바꾸지 않고 PASS 쪽 사유를 알린다.
+export const COMPARISON_INFO_CODE: Record<string, string> = {
+  BASELINE_PASS_UNVERIFIED: "기준 PASS는 위반 미관측(사유 있음)",
+  CANDIDATE_PASS_UNVERIFIED: "후보 PASS는 위반 미관측(사유 있음)",
+  BASELINE_VIOLATION_BELOW_HIGH: "기준에서 영향도 HIGH 아래 위반 확인(FAIL 아님)",
+  CANDIDATE_VIOLATION_BELOW_HIGH: "후보에서 영향도 HIGH 아래 위반 확인(FAIL 아님)",
 };
 
 export const DATA_ORIGIN: Record<string, Entry> = {
@@ -100,6 +108,8 @@ export const PHASE: Record<string, string> = {
 
 export const COLLECTOR_STATE: Record<string, Entry> = {
   ok: { label: "정상", tone: "accent" },
+  partial: { label: "일부 수집", tone: "warn" },
+  degraded: { label: "관측 저하", tone: "warn" },
   stale: { label: "지연", tone: "warn" },
   error: { label: "오류", tone: "error" },
   disconnected: { label: "미연결", tone: "error" },
@@ -294,6 +304,9 @@ export const APPROVAL_DETAIL: Record<string, string> = {
 
 export const VALIDITY_ITEM: Record<string, string> = { period: "기간", revocation: "철회", approval: "승인 확인" };
 export const VALIDITY_RESULT: Record<string, string> = {
+  within: "유효기간 내", "within configured period": "유효기간 내",
+  unbounded: "기간 제한 없음", policy_unavailable: "정책 확인 불가",
+  "before valid_from": "유효기간 시작 전", "valid_until elapsed": "유효기간 만료",
   not_configured: "미설정", POLICY_APPROVAL_VERIFIED: "확인됨",
   not_revoked: "폐기 목록 확인됨 · 해당 정책 폐기 없음", revoked: "폐기된 정책",
   REVOCATIONS_NOT_FOUND: "폐기 목록 파일 없음", REVOCATIONS_READ_ERROR: "폐기 목록 읽기 오류",
@@ -380,6 +393,7 @@ export const GATEWAY_REASON: Record<string, string> = {
   CONTEXT_LIMIT_EXCEEDED: "입력·출력 토큰 합계 한도 초과 (엔진 미전달)",
   CONTEXT_CHECK_UNAVAILABLE: "입력 토큰 수 확인 불가 (엔진 미전달)",
   CONCURRENCY_LIMIT: "동시 요청 한도 도달 (엔진 미전달)",
+  RATE_LIMIT: "사용자 요청 빈도 한도 도달 (엔진 미전달)",
   STORE_UNAVAILABLE: "요청 로그 저장 불가 (엔진 미전달)",
   REQUEST_BODY_TIMEOUT: "요청 본문 수신 시간 초과 (엔진 미전달)",
   REQUEST_HEADER_TIMEOUT: "요청 헤더 수신 시간 초과 (엔진 미전달)",
@@ -446,7 +460,7 @@ export function stateTone(value: string | null | undefined): Tone {
   if (value == null) return "muted";
   if (["match", "ok", "passed", "verified", "registered"].includes(value)) return "accent";
   if (["drift", "error", "mismatch", "multiple_targets", "container_missing", "failed", "inconsistent", "rejected"].includes(value)) return "error";
-  if (["missing", "stale", "partial"].includes(value)) return "warn";
+  if (["missing", "stale", "partial", "degraded"].includes(value)) return "warn";
   return "muted";
 }
 
@@ -482,5 +496,5 @@ export const SEVERITY_ORDER: Record<AlertSeverity, number> = {
 };
 
 // 표시 문구를 바꿔도 기존 전달 전 거부 배지의 분류를 유지한다.
-export const GATEWAY_PRE_ENGINE_REASONS = new Set<string>(["INVALID_UNICODE", "CODE_SELECTION_FIELD", "INPUT_PROCESSOR_FIELD", "POLICY_UNAVAILABLE", "POLICY_NOT_YET_VALID", "POLICY_EXPIRED", "POLICY_REVOCATION_UNKNOWN", "POLICY_REVOKED", "POLICY_APPROVAL_UNVERIFIED", "POLICY_APPROVAL_REJECTED", "POLICY_APPROVAL_ERROR", "TARGET_UNAVAILABLE", "TARGET_MISMATCH", "TARGET_UNVERIFIED", "AUTH_UNAVAILABLE", "AUTH_REQUIRED", "AUTH_INVALID", "ROLE_NOT_ALLOWED", "PRINCIPAL_MODEL_NOT_ALLOWED", "CACHE_ISOLATION_UNAVAILABLE", "BACKEND_CREDENTIAL_MISSING", "BACKEND_CREDENTIAL_INVALID", "BACKEND_MODEL_UNMAPPED", "UNSUPPORTED_TRANSFER_ENCODING", "INVALID_CONTENT_LENGTH", "BODY_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE", "MALFORMED_JSON", "DUPLICATE_KEY", "INVALID_REQUEST", "UNSUPPORTED_ALIAS", "UNSUPPORTED_FIELD", "INVALID_MODEL", "INVALID_MESSAGES", "INVALID_PROMPT_TYPE", "INVALID_MAX_TOKENS", "INVALID_STREAM", "N_UNSUPPORTED", "INVALID_EXTRA_FIELD", "MODEL_NOT_ALLOWED", "MAX_TOKENS_EXCEEDED", "CONTEXT_LIMIT_EXCEEDED", "CONTEXT_CHECK_UNAVAILABLE", "CONCURRENCY_LIMIT", "STORE_UNAVAILABLE", "REQUEST_BODY_TIMEOUT", "REQUEST_HEADER_TIMEOUT", "CONNECTION_LIMIT"]);
+export const GATEWAY_PRE_ENGINE_REASONS = new Set<string>(["INVALID_UNICODE", "CODE_SELECTION_FIELD", "INPUT_PROCESSOR_FIELD", "POLICY_UNAVAILABLE", "POLICY_NOT_YET_VALID", "POLICY_EXPIRED", "POLICY_REVOCATION_UNKNOWN", "POLICY_REVOKED", "POLICY_APPROVAL_UNVERIFIED", "POLICY_APPROVAL_REJECTED", "POLICY_APPROVAL_ERROR", "TARGET_UNAVAILABLE", "TARGET_MISMATCH", "TARGET_UNVERIFIED", "AUTH_UNAVAILABLE", "AUTH_REQUIRED", "AUTH_INVALID", "ROLE_NOT_ALLOWED", "PRINCIPAL_MODEL_NOT_ALLOWED", "CACHE_ISOLATION_UNAVAILABLE", "BACKEND_CREDENTIAL_MISSING", "BACKEND_CREDENTIAL_INVALID", "BACKEND_MODEL_UNMAPPED", "UNSUPPORTED_TRANSFER_ENCODING", "INVALID_CONTENT_LENGTH", "BODY_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE", "MALFORMED_JSON", "DUPLICATE_KEY", "INVALID_REQUEST", "UNSUPPORTED_ALIAS", "UNSUPPORTED_FIELD", "INVALID_MODEL", "INVALID_MESSAGES", "INVALID_PROMPT_TYPE", "INVALID_MAX_TOKENS", "INVALID_STREAM", "N_UNSUPPORTED", "INVALID_EXTRA_FIELD", "MODEL_NOT_ALLOWED", "MAX_TOKENS_EXCEEDED", "CONTEXT_LIMIT_EXCEEDED", "CONTEXT_CHECK_UNAVAILABLE", "CONCURRENCY_LIMIT", "RATE_LIMIT", "STORE_UNAVAILABLE", "REQUEST_BODY_TIMEOUT", "REQUEST_HEADER_TIMEOUT", "CONNECTION_LIMIT"]);
 export const SEVERITY_LABEL: Record<AlertSeverity, string> = { 높음: "높음", 중간: "중간", 낮음: "낮음", 정보: "참고", 미분류: "미분류" };

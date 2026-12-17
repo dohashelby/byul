@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import actual from "./fixtures/native-termination-actual.json";
 import { screen } from "@testing-library/react";
-import { nativeTermination, NATIVE_SCOPES } from "../src/lib/nativeTermination";
+import { measuredSchedulerTermination, nativeTermination, NATIVE_SCOPES } from "../src/lib/nativeTermination";
 import { NativeTerminationDetail } from "../src/pages/runtime/RequestDrawer";
 import type { RuntimeRequestDetail } from "../src/api/types";
 import { renderAt } from "./helpers";
@@ -101,4 +101,19 @@ describe("engine-bound native scope sets", () => {
     const partial = receipt(); partial.projection.native_projection.scope_status = partial.projection.native_projection.scope_status.filter(row => row.scope !== "engine_core");
     expect(nativeTermination(id, [partial], "vllm")?.verdict).toBe("미확인");
   });
+});
+
+
+it("requires a request-matching measured scheduler scope before showing scheduler termination", () => {
+  const measured = receipt();
+  expect(measuredSchedulerTermination(id, [measured], "vllm")).toBe("확인");
+  const declared = structuredClone(measured);
+  declared.projection.source_data_origin = "DECLARED";
+  expect(measuredSchedulerTermination(id, [declared], "vllm")).toBe("미확인");
+  const missingRequirement = structuredClone(measured);
+  missingRequirement.projection.required_scopes = missingRequirement.projection.required_scopes.filter(
+    scope => scope !== "scheduler_state",
+  );
+  expect(measuredSchedulerTermination(id, [missingRequirement], "vllm")).toBe("미확인");
+  expect(measuredSchedulerTermination("b".repeat(32), [measured], "vllm")).toBe("미확인");
 });

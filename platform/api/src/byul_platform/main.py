@@ -15,9 +15,10 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 
 from .config import Settings
-from .sources.runtime import RuntimeNotFound, RuntimeUnauthorized, RuntimeUnavailable
+from .sources.runtime import RuntimeInvalidResponse, RuntimeNotFound, RuntimeUnauthorized, RuntimeUnavailable
 from .state import build_state
 from .routes import bundle_export, documents, evidence, measurement, operations, overview, runtime, update_execution, verification
+from .routes import risk_review
 from . import auth as auth_module
 from .accounts import AccountStore
 
@@ -35,11 +36,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="byul platform API", version="0.1.0", lifespan=lifespan)
     app.state.byul = state
-    for module in (overview, runtime, verification, update_execution, measurement, documents, bundle_export, operations, evidence):
+    for module in (overview, runtime, verification, update_execution, measurement, documents, risk_review, bundle_export, operations, evidence):
         app.include_router(module.router)
     app.include_router(auth_module.router)
     if settings.login_enabled:
         _enable_login(app, settings, state)
+    else:
+        log.warning("BYUL_LOGIN_DISABLED=1: 로그인으로 보호하는 모든 쓰기가 열립니다. 개발용으로만 사용하세요.")
+
+    @app.exception_handler(RuntimeInvalidResponse)
+    async def _invalid_runtime_response(_req: Request, _exc: RuntimeInvalidResponse) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": {
+            "code": "RUNTIME_RESPONSE_INVALID", "message": "런타임 조회 응답의 형식을 확인하세요.",
+        }})
 
     @app.exception_handler(RuntimeUnavailable)
     async def _unavailable(_req: Request, _exc: RuntimeUnavailable) -> JSONResponse:
@@ -61,6 +70,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         contract_components = state.contracts.openapi_components()
         contract_components["EvidenceItem"] = contract_components["EvidenceIndex"]["properties"]["items"]["items"]
         components.update(contract_components)
+        policy = contract_components["Policy"]
+        draft = {key: value for key, value in policy.items() if key != "allOf"}
+        draft["title"] = "Policy draft input"
+        draft["properties"] = {key: value for key, value in policy["properties"].items() if key != "approval"}
+        draft["required"] = [field for field in policy["required"] if field != "approval"]
+        components["PolicyDraft"] = draft
         schema = _resolve_contract_markers(schema)
         app.openapi_schema = schema
         return schema

@@ -21,7 +21,8 @@ import secrets
 from typing import Any, Iterator
 
 SCHEMA = "byul-platform-accounts/1.0"
-ROLES = ("admin", "approver", "runtime_operator", "viewer")
+EVIDENCE_EXPORTER_ROLE = "evidence_exporter"
+ROLES = ("admin", "approver", "runtime_operator", "viewer", EVIDENCE_EXPORTER_ROLE)
 USERNAME = re.compile(r"^[a-z][a-z0-9_.-]{1,31}$")
 MIN_PASSWORD = 10
 MAX_PASSWORD = 256

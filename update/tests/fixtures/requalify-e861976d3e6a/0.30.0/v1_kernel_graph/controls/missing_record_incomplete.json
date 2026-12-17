@@ -1,0 +1,39 @@
+{
+ "case": "missing_record_incomplete",
+ "codes": [],
+ "evidence": false,
+ "facts": {
+  "added_missing": [
+   "case_graph_replay_unobserved",
+   "case_kernel_calls_unobserved",
+   "graph_capture_boundary_not_crossed",
+   "graph_output_consumption_unobserved",
+   "graph_replay_unobserved",
+   "kernel_calls_unobserved"
+  ],
+  "graph": {
+   "missing": [
+    "case_graph_replay_unobserved",
+    "graph_output_consumption_unobserved",
+    "graph_replay_unobserved"
+   ],
+   "violation": null
+  },
+  "kernel": {
+   "missing": [
+    "case_kernel_calls_unobserved",
+    "graph_capture_boundary_not_crossed",
+    "kernel_calls_unobserved"
+   ],
+   "violation": null
+  },
+  "removed_rows": 394
+ },
+ "kind": "producer_requalification",
+ "measurement": false,
+ "mode": "qualification",
+ "observed_passed": true,
+ "passed": true,
+ "producer_key": "v1_kernel_graph",
+ "schema": "byul-requalify-case/1"
+}

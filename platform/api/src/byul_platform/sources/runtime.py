@@ -57,6 +57,10 @@ class RuntimeUnavailable(RuntimeError):
     """runtime에 연결하지 못했거나 runtime이 오류를 돌려줌."""
 
 
+class RuntimeInvalidResponse(RuntimeUnavailable):
+    """The upstream endpoint responded, but its response could not be used."""
+
+
 class RuntimeUnauthorized(RuntimeError):
     """조회 토큰이 없거나 거부됨."""
 
@@ -159,6 +163,20 @@ def pick_gateway_record(records: list[dict[str, Any]]) -> dict[str, Any] | None:
         return finals[-1]
     started = [r for r in records if isinstance(r, dict) and r.get("phase") == "started"]
     return started[-1] if started else None
+
+
+def record_from_request_summary(view: dict[str, Any]) -> dict[str, Any]:
+    """Translate the viewer-safe Gateway projection to the platform contract."""
+    return {
+        **{key: view.get(key) for key in ("request_id", "recorded_at", "environment", "run_id",
+                                         "observation_session_id", "backend_kind", "data_origin", "stream", "http_start_status",
+                                         "final_outcome", "backend_cancel")},
+        "phase": "started" if view.get("result") == "INCOMPLETE" else "final",
+        "decision": {key: view.get(key) for key in ("result", "reason_code", "rule_id", "http_status", "engine_http_status", "source")},
+        "request": {key: view.get(key) for key in ("model", "max_tokens", "cache_isolation")},
+        "policy": {"profile": view.get("policy_profile")},
+        "delivery": _d(view.get("delivery")),
+    }
 
 
 def gateway_event(record: dict[str, Any]) -> dict[str, Any]:
@@ -265,7 +283,7 @@ def _observation_category(record: dict[str, Any]) -> str:
     if record.get("source") == "hubble":
         return "network"
     kind = str(record.get("kind") or "")
-    return "process" if "exec" in kind else "file"
+    return "process" if kind.startswith("process_") or "exec" in kind else "file"
 
 
 def _phases(record: dict[str, Any]) -> list[str]:
@@ -292,7 +310,8 @@ def observation_detail(record: dict[str, Any]) -> dict[str, Any]:
         "kind": str(record.get("kind") or ""),
         "scope_ref": observation_scope_ref(record),
         "verdict": _str_or_none(record.get("verdict")),
-        "reason": _str_or_none(record.get("reason")) or _str_or_none(record.get("drop_reason")),
+        "reason": (_str_or_none(record.get("reason_code")) if record.get("reason_code") in ("POLICY_DENIED", "OTHER")
+                   else _str_or_none(record.get("reason")) or _str_or_none(record.get("drop_reason"))),
         "direction": _str_or_none(record.get("traffic_direction")),
         "src_namespace": _str_or_none(src.get("namespace")),
         "src_pod": _str_or_none(src.get("pod")) or _str_or_none(record.get("src_pod")),
@@ -411,7 +430,7 @@ def request_row(event: dict[str, Any]) -> dict[str, Any]:
 # --- 상태 → runtime-status -------------------------------------------------------
 
 _APPROVAL_STATES = {"not_configured", "verified", "last_verified", "unverified", "rejected", "error"}
-_COLLECTOR_STATES = {"disconnected", "never", "ok", "partial", "stale", "error"}
+_COLLECTOR_STATES = {"disconnected", "never", "ok", "partial", "stale", "error", "degraded"}
 
 
 def _d(value: Any) -> dict[str, Any]:
@@ -459,6 +478,27 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
     value = item.get("last_value")
     if not isinstance(value, dict):
         return None
+    if source == "engine_audit_health":
+        dropped = value.get("dropped_spans")
+        return {
+            "kind": "engine_audit_health",
+            "dropped_spans": dropped if item.get("state") in {"ok", "degraded"}
+            and type(dropped) is int and dropped >= 0 else None,
+            "active_writers": len(_l(value.get("writers"))),
+            **({"audit_storage_bytes": _int(value.get("audit_storage_bytes"))}
+               if "audit_storage_bytes" in value else {}),
+            **({"rotation_profiles": [
+                {"max_bytes": profile["max_bytes"], "backup_count": profile["backup_count"]}
+                for profile in _l(value.get("rotation_profiles"))
+                if isinstance(profile, dict) and type(profile.get("max_bytes")) is int and profile["max_bytes"] > 0
+                and type(profile.get("backup_count")) is int and profile["backup_count"] >= 0
+            ]} if "rotation_profiles" in value else {}),
+            **{key: value[key] for key in ("kv_prefix_omitted", "kv_resource_omitted", "kv_hook_errors", "kv_hook_install_errors",
+                                             "vllm_hook_errors", "sglang_hook_errors")
+               if item.get("state") in {"ok", "degraded"} and type(value.get(key)) is int and value[key] >= 0},
+            **({k: value[k] for k in ("unapproved_import_count", "import_coverage_complete") if k in value}
+               if item.get("state") in {"ok", "degraded"} else {}),
+        }
     if source == "native_receipt_observer":
         return {"kind":"native_receipt", "capture_state":_str_or_none(value.get("capture_state")),
             "producer_updated_at":_str_or_none(value.get("producer_updated_at")),
@@ -551,6 +591,7 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
             "max_age_days": _num(limits.get("max_age_days")),
             "max_bytes": _int(limits.get("max_bytes")),
             "total_bytes": _int(value.get("total_bytes")),
+            **({"current_bytes": _int(value.get("current_bytes"))} if "current_bytes" in value else {}),
             "over_size_limit": value.get("over_size_limit") is True,
             "removable_lines": sum(_nonneg(_d(f).get("removable_lines")) for f in files.values()),
             "holds_state": _str_or_none(holds.get("state")),
@@ -584,7 +625,20 @@ def _collector_detail(item: dict[str, Any]) -> dict[str, Any] | None:
                 "counter_reset_now": reset.get("detected_this_poll") is True,
                 "last_counter_reset_at": _str_or_none(last_reset.get("detected_at")),
             })
-        return {"kind": "metrics", "fields": fields}
+        detail = {"kind": "metrics", "fields": fields}
+        cache = _d(value.get("kv_cache_usage"))
+        samples = _l(cache.get("samples"))
+        if item.get("state") == "ok" and cache.get("state") == "ok" and cache.get("unit") == "ratio" and samples:
+            declared = cache.get("declared_type")
+            if declared is None:
+                detail["kv_cache_usage_unavailable"] = "type_not_declared"
+            elif declared == "gauge" and len(samples) > 1:
+                detail["kv_cache_usage_unavailable"] = "multiple_samples"
+            elif declared == "gauge":
+                ratio = _num(_d(samples[0]).get("value"))
+                if ratio is not None and 0 <= ratio <= 1:
+                    detail["kv_cache_usage_percent"] = round(100 * ratio, 2)
+        return detail
     if source in {"asset_integrity","cache_integrity"}:
         counts = _d(value.get("counts"))
         return {
@@ -679,6 +733,8 @@ def runtime_status(
     store_state = record_store.get("state")
     return {
         "schema_version": STATUS_SCHEMA,
+        **({"update_verification": _d(status["policy_bundle"])["update_verification"]}
+           if "update_verification" in _d(status.get("policy_bundle")) else {}),
         "generated_at": collectors.get("generated_at") or policy.get("evaluated_at"),
         "observation_session_id": _str_or_none(status.get("observation_session_id")),
         "environment": _str_or_none(status.get("environment")),
@@ -810,6 +866,24 @@ def _scalar(value: Any) -> Any:
     return value if value is None or isinstance(value, (str, int, float, bool)) else json.dumps(value, ensure_ascii=False)
 
 
+def _dependency_changes(value: Any) -> list[str]:
+    changes = []
+    difference = _d(value)
+    for key, label in (("installed_packages", "설치"), ("loaded_packages", "로드")):
+        group = _d(difference.get(key))
+        for operation, mark in (("added", "+"), ("removed", "−"), ("changed", "↔")):
+            for entry in _l(group.get(operation)):
+                if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                    continue
+                version = (f"{entry.get('expected')} → {entry.get('observed')}" if operation == "changed"
+                           else str(entry.get("version") or ""))
+                changes.append(f"{label} {mark} {entry['name']} {version}")
+    for operation, mark in (("added", "+"), ("removed", "−")):
+        changes.extend(f"모듈 {mark} {name}" for name in _l(_d(difference.get("loaded_modules")).get(operation))
+                       if isinstance(name, str))
+    return changes
+
+
 def _comparison_rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
     return [
         {
@@ -820,6 +894,9 @@ def _comparison_rows(rows: Iterable[Any]) -> list[dict[str, Any]]:
             "state": str(row.get("state") or "unknown"),
             "observed_at": _str_or_none(row.get("observed_at")),
             "note": _str_or_none(row.get("note")),
+            **({"dependency_changes": _dependency_changes(row["difference"])}
+               if row.get("field") == "launch_settings.byul_engine_dependency_sha256"
+               and isinstance(row.get("difference"), dict) else {}),
         }
         for row in rows if isinstance(row, dict)
     ]
@@ -896,15 +973,170 @@ def revalidation_request(item: dict[str, Any]) -> dict[str, Any]:
 _EVIDENCE_STATES = {"received", "not_received", "unknown", "gateway_only"}
 
 
+def _backend_pod(delivery: dict[str, Any]) -> dict[str, str] | None:
+    pod = _d(delivery.get("backend_pod"))
+    fields = ("namespace", "pod_name", "pod_uid", "node")
+    if delivery.get("attempted") is not True or pod.get("source") != "direct_pod":
+        return None
+    if not all(isinstance(pod.get(key), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}", pod[key]) for key in fields):
+        return None
+    return {"source": "direct_pod", **{key: pod[key] for key in fields}}
+
+
+def _termination_observation(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    evidence_kind = value.get("evidence_kind")
+    digest = value.get("projection_sha256")
+    verified = (
+        value.get("engine_termination") == "verified"
+        and evidence_kind in ("source_qualified_native_history", "source_qualified_native_checkpoint")
+        and isinstance(digest, str)
+        and _HEX64.fullmatch(digest)
+    )
+    disconnect = value.get("client_disconnect")
+    return {
+        "gateway_outcome": _str_or_none(value.get("gateway_outcome")),
+        "client_disconnect": disconnect if disconnect in ("observed", "not_observed") else "unknown",
+        "engine_termination": "verified" if verified else "unconfirmed",
+        "worker_gpu_release": "verified" if verified and value.get("worker_gpu_release") == "verified" else "unconfirmed",
+        "evidence_kind": evidence_kind if verified else None,
+        "projection_sha256": digest if verified else None,
+    }
+
+
+def _tools_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    choice = raw.get("tool_choice")
+    return {
+        "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
+        "count": _int(raw.get("count")) or 0,
+        "definition_bytes": _int(raw.get("definition_bytes")) or 0,
+        "tool_choice": choice if choice in ("none", "named", "required", "auto", None) else None,
+    }
+
+
+def _structured_output_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    mode = raw.get("mode")
+    if mode not in ("limits", "registered"):
+        return None
+    return {
+        "sha256": _str_or_none(raw.get("sha256")),
+        "bytes": _int(raw.get("bytes")) or 0,
+        "depth": _int(raw.get("depth")) or 0,
+        "properties": _int(raw.get("properties")) or 0,
+        "mode": mode,
+    }
+
+
+def _priority_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    service_class = raw.get("service_class")
+    if service_class not in ("interactive", "standard", "batch"):
+        return None
+    waited = raw.get("waited_ms")
+    return {
+        "value": _int(raw.get("value")) or 0,
+        "service_class": service_class,
+        "class_base": _int(raw.get("class_base")) or 0,
+        "usage_penalty": _int(raw.get("usage_penalty")) or 0,
+        "aging_bonus": _int(raw.get("aging_bonus")) or 0,
+        "waited_ms": float(waited) if isinstance(waited, (int, float)) and not isinstance(waited, bool) and waited >= 0 else 0.0,
+    }
+
+
+_DIGEST_STATUSES = ("hmac_sha256", "key_missing", "key_too_short", "key_invalid")
+
+
+def _tool_messages_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    items: list[dict[str, Any]] = []
+    for item in _l(raw.get("items")):
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {"bytes": _int(item.get("bytes")) or 0}
+        if isinstance(item.get("hmac_sha256"), str) and _HEX64.fullmatch(item["hmac_sha256"]):
+            entry["hmac_sha256"] = item["hmac_sha256"]
+        elif isinstance(item.get("sha256"), str) and _HEX64.fullmatch(item["sha256"]):
+            entry["sha256"] = item["sha256"]
+        items.append(entry)
+    count = _int(raw.get("count"))
+    result: dict[str, Any] = {
+        "count": count if count is not None and count >= 0 else len(items),
+        "items": items,
+    }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    return result
+
+
+def _tool_call_markers_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("detected"), bool):
+        return None
+    return {
+        "detected": raw["detected"],
+        "parser": _str_or_none(raw.get("parser")),
+        "matched_markers": [str(m) for m in _l(raw.get("matched_markers")) if isinstance(m, str)],
+    }
+
+
+def _response_tool_calls_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    result: dict[str, Any] = {
+        "names": [str(n) for n in _l(raw.get("names")) if isinstance(n, str)],
+        "unallowed_names": [str(n) for n in _l(raw.get("unallowed_names")) if isinstance(n, str)],
+        "unallowed_detected": bool(raw.get("unallowed_detected", False)),
+    }
+    if raw.get("digest_status") in _DIGEST_STATUSES:
+        result["digest_status"] = raw["digest_status"]
+    if isinstance(raw.get("truncated"), bool):
+        result["truncated"] = raw["truncated"]
+    if "calls" in raw and isinstance(raw.get("calls"), list):
+        calls: list[dict[str, Any]] = []
+        for item in raw["calls"]:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
+            entry: dict[str, Any] = {
+                "name": item["name"],
+                "arguments_bytes": _int(item.get("arguments_bytes")) or 0,
+            }
+            if isinstance(item.get("arguments_hmac_sha256"), str) and _HEX64.fullmatch(item["arguments_hmac_sha256"]):
+                entry["arguments_hmac_sha256"] = item["arguments_hmac_sha256"]
+            elif isinstance(item.get("arguments_sha256"), str) and _HEX64.fullmatch(item["arguments_sha256"]):
+                entry["arguments_sha256"] = item["arguments_sha256"]
+            calls.append(entry)
+        result["calls"] = calls
+    return result
+
+
 def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
     records = [r for r in _l(detail.get("gateway_records")) if isinstance(r, dict)]
     final = pick_gateway_record(records) or {}
+    if detail.get("detail_level") == "summary" and isinstance(detail.get("final_state"), dict):
+        final = record_from_request_summary(detail["final_state"])
     decision = _d(final.get("decision"))
     request = _d(final.get("request"))
     context = request.get("context")
     auth = _d(final.get("auth"))
     policy = _d(final.get("policy"))
     delivery = _d(final.get("delivery"))
+    backend_pod = _backend_pod(delivery) if final.get("phase") == "final" else None
+    tools_summary = _tools_summary(request.get("tools"))
+    tool_messages_summary = _tool_messages_summary(request.get("tool_messages"))
+    tool_call_markers_summary = _tool_call_markers_summary(request.get("tool_call_markers"))
+    structured_summary = _structured_output_summary(request.get("structured_output"))
+    priority_summary = _priority_summary(request.get("priority"))
+    response_tool_calls = _response_tool_calls_summary(delivery.get("response_tool_calls"))
+    termination = _termination_observation(detail.get("termination_observation"))
+    # Preserve the evidence tier and its candidate set from the runtime.
+    # The API validates the projection and removes it from viewer responses.
+    tetragon_attribution = detail.get("tetragon_attribution")
     receipts = [r for r in _l(detail.get("engine_receipts")) if isinstance(r, dict)]
     live = _d(detail.get("engine_live"))
     corrupt = _d(detail.get("corrupt_lines"))
@@ -941,6 +1173,11 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
                 "input_tokens": _int(context.get("input_tokens")),
                 "limit": _int(context.get("limit")),
             } if isinstance(context, dict) else None,
+            **({"tools": tools_summary} if tools_summary is not None else {}),
+            **({"tool_messages": tool_messages_summary} if tool_messages_summary is not None else {}),
+            **({"tool_call_markers": tool_call_markers_summary} if tool_call_markers_summary is not None else {}),
+            **({"structured_output": structured_summary} if structured_summary is not None else {}),
+            **({"priority": priority_summary} if priority_summary is not None else {}),
         },
         "auth": {
             "state": _str_or_none(auth.get("state")),
@@ -953,7 +1190,11 @@ def request_detail_doc(detail: dict[str, Any]) -> dict[str, Any]:
             "backend_receipt": _str_or_none(delivery.get("backend_receipt")),
             "response": _str_or_none(delivery.get("response")),
             "error_code": _str_or_none(delivery.get("error_code")),
+            **({"backend_pod": backend_pod} if backend_pod is not None else {}),
+            **({"response_tool_calls": response_tool_calls} if response_tool_calls is not None else {}),
         },
+        **({"termination_observation": termination} if termination is not None else {}),
+        **({"tetragon_attribution": tetragon_attribution} if isinstance(tetragon_attribution, dict) else {}),
         "stream": _bool(final.get("stream")),
         "http_start_status": _int(final.get("http_start_status")),
         "final_outcome": _str_or_none(final.get("final_outcome")),
@@ -1186,9 +1427,11 @@ class RuntimeClient:
             event_hooks={"request": [self._guard]},
         )
 
-    @classmethod
-    def _guard(cls, request: httpx.Request) -> None:
-        if request.method not in cls.ALLOWED_METHODS:
+    def _guard(self, request: httpx.Request) -> None:
+        base = self._http.base_url
+        if (request.url.scheme, request.url.host, request.url.port) != (base.scheme, base.host, base.port):
+            raise PermissionError("runtime 조회는 등록한 원본 서버에만 보냅니다")
+        if request.method not in self.ALLOWED_METHODS:
             raise PermissionError(f"runtime에는 GET만 보낸다: {request.method} {request.url.path}")
         if not request.url.path.startswith("/api/"):
             raise PermissionError(f"runtime 조회 API 밖 경로는 부르지 않는다: {request.url.path}")
@@ -1213,7 +1456,7 @@ class RuntimeClient:
                 code=detail.get('code') if isinstance(detail,dict) else payload.get('code') if isinstance(payload,dict) else None
                 if code=='REQUEST_WINDOW_INCOMPLETE':raise RuntimeWindowIncomplete(path)
             except ValueError:pass
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             raise RuntimeUnavailable(f"HTTP {response.status_code}")
         return response
 
@@ -1222,7 +1465,7 @@ class RuntimeClient:
         try:
             return response.json()
         except ValueError:
-            raise RuntimeUnavailable("invalid JSON") from None
+            raise RuntimeInvalidResponse("invalid JSON") from None
 
     def get_bytes(self, path: str) -> bytes:
         return self._response(path).content
@@ -1252,15 +1495,26 @@ class LiveRuntimeSource:
     DETAIL_WORKERS = 8
     FINAL_EVENT_TTL = 60.0
 
-    def __init__(self, client: RuntimeClient, base_url: str, cache_ttl: float = 2.5) -> None:
+    def __init__(
+        self, client: RuntimeClient, base_url: str, cache_ttl: float = 2.5, *,
+        evidence_client: RuntimeClient | None = None, protect_evidence_export: bool = False,
+        target_ref: str | None = None,
+    ) -> None:
         self.client = client
+        self._evidence_client = evidence_client if protect_evidence_export else client
         self.detail = base_url
+        self._target_ref = _local_id(target_ref)
         self._cache = _TTLCache(cache_ttl)
         # 목록 전용 캐시: 상세/증거를 보관하지 않고 현재 목록의 final 사건만 유지한다.
         self._final_events: dict[str, tuple[float, Any]] = {}
         self._final_lock = threading.Lock()
         self._events_lock = threading.Lock()
         self._final_generation = 0
+
+    def _with_connection_target(self, event):
+        if event.get("target_ref") is None and self._target_ref is not None:
+            return {**event, "target_ref": self._target_ref}
+        return event
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         key = path + "?" + json.dumps(params or {}, sort_keys=True)
@@ -1325,7 +1579,11 @@ class LiveRuntimeSource:
                          if isinstance(v, dict) and isinstance(v.get("request_id"), str)
                          and _REQUEST_ID.fullmatch(v["request_id"])))
             inline = listed.get("gateway_records") if isinstance(listed, dict) else None
-            if isinstance(inline, dict):
+            if isinstance(listed, dict) and listed.get("detail_level") == "summary":
+                details = {view["request_id"]: (self._with_connection_target(gateway_event(record_from_request_summary(view))), None)
+                           for view in views[:self.REQUEST_LIMIT]
+                           if isinstance(view, dict) and view.get("request_id") in active_ids}
+            elif isinstance(inline, dict):
                 # New Gateways return records from the very same fresh bounded
                 # list read. Prefer them over cached finals and detail fanout.
                 details = {}
@@ -1367,12 +1625,19 @@ class LiveRuntimeSource:
                             "truncated": cut,
                             **({'total_lower_bound':_int(window.get('total_lower_bound')) or len(views)} if lower else {})}})
 
-    def _observation_events(self) -> EventBatch:
+    def _observation_events(self, *, evidence: bool = False) -> EventBatch:
+        def read(params):
+            if evidence:
+                if self._evidence_client is None:
+                    raise RuntimeUnauthorized("missing evidence client")
+                return self._evidence_client.get("/api/observations/evidence", params)
+            return self._get("/api/observations", params)
+
         out: list[Any] = []
         windows: dict[str, dict[str, Any]] = {}
         for source in ("hubble", "tetragon", "management_listener", "engine_health"):
             try:
-                payload = self._get("/api/observations", {"source": source})
+                payload = read({"source": source})
             except RuntimeNotFound:
                 if source!="engine_health":raise
                 # Older Gateways can lack this new observation source. Its
@@ -1394,7 +1659,7 @@ class LiveRuntimeSource:
                 grouped = capabilities.get("max_rules") == 5 and capabilities.get("per_rule_limit") == 10
                 groups = [rules[i:i + 5] for i in range(0, len(rules), 5)] if grouped else [[r] for r in rules]
                 def fetch_rules(group):
-                    return self._get("/api/observations", {"source": source,
+                    return read({"source": source,
                                      "rule_ids" if grouped else "rule_id": ",".join(group)})
                 if len(groups) == 1:
                     group_payloads = [fetch_rules(groups[0])]
@@ -1432,7 +1697,10 @@ class LiveRuntimeSource:
                 records.sort(key=lambda r: (str(r.get("observed_at", "")), observation_event(r)["event_id"])
                              if isinstance(r, dict) else ("", ""), reverse=True)
             for record in records:
-                out.append(observation_event(record) if isinstance(record, dict) else record)
+                event = observation_event(record) if isinstance(record, dict) else record
+                if isinstance(event, dict) and isinstance(payload, dict) and payload.get("detail_level") == "summary":
+                    event = self._with_connection_target(event)
+                out.append(event)
             total = _int(_d(payload.get("counts")).get("total")) if isinstance(payload, dict) else None
             window=_d(payload.get('window')) if isinstance(payload,dict) else {}
             lower=window.get('counts_lower_bound') is True or window.get('truncated') is True
@@ -1449,21 +1717,45 @@ class LiveRuntimeSource:
                           truncated=gateway.truncated or observations.truncated,
                           source_windows={**gateway.source_windows, **observations.source_windows})
 
+    def evidence_events(self) -> EventBatch:
+        gateway = self._gateway_events()
+        observations = self._observation_events(evidence=True)
+        return EventBatch(gateway.candidates + observations.candidates,
+                          truncated=gateway.truncated or observations.truncated,
+                          source_windows={**gateway.source_windows, **observations.source_windows})
+
+    def evidence_detail(self, request_id: str) -> DetailResult:
+        if self._evidence_client is None:
+            raise RuntimeUnauthorized("missing evidence client")
+        if not _REQUEST_ID.fullmatch(request_id):
+            raise RuntimeNotFound(request_id)
+        detail = self._evidence_client.get(f"/api/requests/{request_id}/evidence")
+        record = pick_gateway_record(detail.get("gateway_records", []))
+        return DetailResult(event=gateway_event(record) if record is not None else None,
+                            detail=request_detail_doc(detail))
+
     def request_detail(self, request_id: str) -> DetailResult:
         if not _REQUEST_ID.fullmatch(request_id):
             raise RuntimeNotFound(request_id)
         detail = self._detail(request_id)
         record = pick_gateway_record(detail.get("gateway_records", []))
+        if detail.get("detail_level") == "summary" and isinstance(detail.get("final_state"), dict):
+            record = record_from_request_summary(detail["final_state"])
+        event = gateway_event(record) if record is not None else None
+        if event is not None and detail.get("detail_level") == "summary":
+            event = self._with_connection_target(event)
         return DetailResult(
-            event=gateway_event(record) if record is not None else None,
+            event=event,
             detail=request_detail_doc(detail) if isinstance(detail, dict) else detail,
         )
 
     def request_evidence(self, request_id: str) -> bytes:
         if not _REQUEST_ID.fullmatch(request_id):
             raise RuntimeNotFound(request_id)
+        if self._evidence_client is None:
+            raise RuntimeUnavailable("request evidence export credential is unavailable")
         try:
-            return self.client.get_bytes(f"/api/requests/{request_id}/evidence")
+            return self._evidence_client.get_bytes(f"/api/requests/{request_id}/evidence")
         except (RuntimeNotFound,RuntimeWindowIncomplete):
             self._invalidate_final_events(request_id)
             raise
@@ -1473,14 +1765,18 @@ class LiveRuntimeSource:
 
     def summary(self) -> Summary:
         data = self._get("/api/summary")
-        raw = data.get("counts", {}) if isinstance(data, dict) else {}
-        counts = {v: int(raw.get(k, 0)) for k, v in SUMMARY_RESULT_TO_OUTCOME.items()}
-        counts["unknown"] = int(data.get("incomplete", 0))
+        if not isinstance(data, dict) or not isinstance(raw := data.get("counts"), dict):
+            raise RuntimeInvalidResponse("invalid request summary")
+        counts = {outcome: raw.get(result, 0) for result, outcome in SUMMARY_RESULT_TO_OUTCOME.items()}
+        counts["unknown"] = data.get("incomplete", 0)
+        total = data.get("total")
+        if any(type(value) is not int or value < 0 for value in (*counts.values(), total)):
+            raise RuntimeInvalidResponse("invalid request summary counts")
         corrupt = data.get("corrupt_lines")
         corrupt_total = sum(v for v in corrupt.values() if isinstance(v, int)) if isinstance(corrupt, dict) else None
         return Summary(
             counts=counts,
-            total=int(data.get("total", sum(counts.values()))),
+            total=total,
             corrupt_lines=corrupt_total,
             generated_at=_str_or_none(data.get("generated_at")),
             counts_lower_bound=_d(data.get("window")).get("counts_lower_bound") is True,
@@ -1499,9 +1795,17 @@ class LiveRuntimeSource:
             target=target,
             summary=self._get("/api/summary"),
             revalidation=self._get("/api/revalidation"),
-            observations=self._get("/api/observations"),
+            observations=self._observation_counts(),
             baseline=self._get("/api/baseline"),
         )
+
+    def _observation_counts(self) -> Any:
+        try:
+            return self._get("/api/observations", {"counts_only": "1"})
+        except RuntimeUnavailable as error:
+            if str(error) != "HTTP 400":
+                raise
+            return self._get("/api/observations")  # older Gateway
 
     def phase_timeline(self) -> dict[str, Any]:
         return self._get("/api/phase-timeline")

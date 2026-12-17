@@ -150,6 +150,219 @@
                         "boolean",
                         "null"
                       ]
+                    },
+                    "enable_lora": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "lora_modules_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "lora_target_modules_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "enable_auto_tool_choice": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "tool_call_parser_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "tool_parser_plugin_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "trust_request_chat_template": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "language_model_only": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "enable_mm_embeds": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "allowed_local_media_path_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "allowed_media_domains_configured": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_allow_runtime_lora_updating": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_media_url_allow_redirects": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "byul_audit_resource_usage": {"type": ["boolean", "null"]},
+                    "byul_audit_lab_inject": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "byul_engine_dependency_sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "byul_engine_dependency_inventory": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["installed_packages", "loaded_packages", "loaded_modules"],
+                      "properties": {
+                        "installed_packages": { "$ref": "#/$defs/dependency_packages" },
+                        "loaded_packages": { "$ref": "#/$defs/dependency_packages" },
+                        "loaded_modules": {
+                          "type": "array",
+                          "maxItems": 1024,
+                          "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,126}$" }
+                        }
+                      }
+                    },
+                    "byul_audit_lab_wheel_sha256": {
+                      "type": ["string", "null"],
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "byul_audit_plugin_sha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "byul_audit_resource_usage": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "vllm_plugins_mode": {
+                      "enum": [
+                        "default",
+                        "disabled",
+                        "allowlisted",
+                        null
+                      ]
+                    },
+                    "vllm_plugins_allowlist": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "maxItems": 64,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                      }
+                    },
+                    "tool_server_mode": {
+                      "enum": [
+                        "disabled",
+                        "demo",
+                        "configured",
+                        null
+                      ]
+                    },
+                    "vllm_max_n_sequences": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "media_url_max_file_size_mb": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "limit_mm_per_prompt": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^(image|video|audio)$": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2147483647
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "count"
+                              ],
+                              "properties": {
+                                "count": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "num_frames": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "width": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                },
+                                "height": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 2147483647
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -193,6 +406,19 @@
   },
   "allOf": [{"if": {"properties": {"schema_version": {"const": "byul-environment/0.1"}}}, "then": {"properties": {"deployment": {"not": {"type": "object", "required": ["launch_settings"]}}}}}],
   "$defs": {
+    "dependency_packages": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "required": ["name", "version"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$"},
+          "version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_!-]{0,126}$"}
+        }
+      }
+    },
     "labels": {
       "type": "object",
       "additionalProperties": { "type": "string" }

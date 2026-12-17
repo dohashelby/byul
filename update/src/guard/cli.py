@@ -22,7 +22,7 @@ from guard.collectors.manual import ManualEvidenceError, build_template, dump_te
 from guard.collectors.policy_template import write_policy_template
 from guard.configuration import validate_requested_config
 from guard.core.execution_recipe import execution_lock, validate_policy_time
-from guard.core.judge import VERDICT_V2, judge_plan, verdict_mode_of
+from guard.core.judge import default_verdict_mode, judge_plan, verdict_mode_of
 from guard.core.report import build_report
 from guard.core.run import recover_pending_locked, run_plan
 from guard.core.select import select as select_plan
@@ -308,17 +308,24 @@ def judge(
     st = _store(store, cfg)
     pl, pk = _plan_and_pack(st, plan, pack, allow_snapshot=True)
     attempt, judgment_time, evds, original = _replay_inputs(st, pl, from_report, attempt, as_of)
-    # A stored original report is replayed with its own verdict version; new judgments use binary-v2.
-    mode = VERDICT_V2 if original is None else verdict_mode_of(original)
+    # A stored original report is replayed with its own verdict version; new judgments use the
+    # current default (binary-v3 since DECISIONS 2026-12-09).
+    mode = default_verdict_mode() if original is None else verdict_mode_of(original)
     results = judge_plan(st, pk, pl, judgment_time or utcnow(), attempt_id=attempt, evidence=evds,
                          verdict_mode=mode)
     counts: dict[str, int] = {}
     for r in results:
         counts[r.verdicts.security.value] = counts.get(r.verdicts.security.value, 0) + 1
-    typer.echo(f"{len(results)} results (security): " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    with_reasons = sum(r.verdicts.security.value == "PASS" and bool(r.security_reason_tags) for r in results)
+    typer.echo(f"{len(results)} results (security): " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+               + (f" (PASS(사유 있음) {with_reasons})" if with_reasons else ""))
     for r in results:
-        if r.judge.name != "none" or r.security_failure_tags:
+        if r.judge.name != "none" or r.security_failure_tags or r.security_reason_tags:
             tags = f" security_failure_tags={','.join(r.security_failure_tags)}" if r.security_failure_tags else ""
+            if r.security_reason_tags:
+                tags += f" security_reason_tags={','.join(r.security_reason_tags)}"
+            if r.security_impact is not None:
+                tags += f" impact={r.security_impact}"
             functional = (f" functional={r.verdicts.functional.value}" if r.verdicts.functional is not None else "")
             typer.echo(f"  {r.check_id} {r.id}@{r.revision} security={r.verdicts.security.value}"
                        f"{functional} level={r.verification_level}{tags}")
@@ -347,9 +354,16 @@ def report(
             for side in (row.single, row.baseline, row.candidate)
             if side is not None and side.result is not None
         ]
-        mode = VERDICT_V2 if original is None else verdict_mode_of(original)
-        rpt = build_report(st, pk, pl, judgment_time, attempt_id=attempt, evidence=evds, judged=judged,
-                           verdict_mode=mode, original_report=original)
+        mode = default_verdict_mode() if original is None else verdict_mode_of(original)
+        try:
+            rpt = build_report(st, pk, pl, judgment_time, attempt_id=attempt, evidence=evds, judged=judged,
+                               verdict_mode=mode, original_report=original)
+        except ValueError as exc:
+            if not str(exc).startswith("RESULT_VERDICT_VERSION_PENDING"):
+                raise
+            # A result of an older verdict version exists for this evidence: re-judge first (DECISIONS 2026-12-09).
+            typer.echo(f"report refused: {exc}; run `guard judge --plan {plan}` first")
+            raise typer.Exit(1)
         st.put(rpt)
     _publish_report(json_out, rpt)
     typer.echo(f"{rpt.id}@{rpt.revision} official={rpt.official} → {json_out}")

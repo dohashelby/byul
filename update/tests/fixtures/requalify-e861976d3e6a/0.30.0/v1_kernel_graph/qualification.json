@@ -1,0 +1,66 @@
+{
+ "engine": "vllm",
+ "files": {
+  "cases.json": "80f8c07d2254eef70617dd993f69a57d23d3d9b329857c3a0f74806af24fec3e",
+  "cases/boundary_both_sides.json": "a5ec2804c657582129fb9ff0bccfa1bbb4bef229481a0ee95aafe2d81cb2a435",
+  "cases/capture_skipped_without_sync.json": "32ee97ad44560cc09332c65322349e20cd228dc1330081133f3dddc7ec9e6ec6",
+  "cases/declared_points_observed.json": "9f3a7091ce53bee3594fe6102f37437fb86de11f7eb076098d7521025bb4be40",
+  "cases/graph_output_consumed.json": "3d51d0861257cdb94be52c904337d592cc9826d37272b375b750b5b107a87585",
+  "cases/graph_replay_observed.json": "b0eddb921eca2f27f2e2398fb319437dc16024f9412be1be7ee2effae592c685",
+  "controls/missing_record_incomplete.json": "f5b7c9bd48d5db59e82de844386c64b6974e439b0a227408e911324ce618734a",
+  "controls/tampered_observer_source_refused.json": "98405f0bd82fbea81999463d07798d600df8d18c1da8524af29cd7ad9a72cdd2",
+  "facts.json": "80fad265483361268e37ed4d22162b5894b3023dbc8ecafcf8c3c51410d47f1c",
+  "outcomes.json": "9ae5ad2bc6e1561a709cfa87b3df40fb44ea0025c5b8179926047bfca7061571",
+  "records.json": "951fa5680b707b6d3d57d022f6d4c644d8ae362d9b8cefa22401cde31b71a87a"
+ },
+ "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+ "independent_basis": [
+  "independent_recomputation"
+ ],
+ "measurement": false,
+ "mode": "qualification",
+ "negative_controls": {
+  "missing_record_incomplete": {
+   "evidence": "controls/missing_record_incomplete.json",
+   "passed": true
+  },
+  "tampered_observer_source_refused": {
+   "evidence": "controls/tampered_observer_source_refused.json",
+   "passed": true
+  }
+ },
+ "positive_cases": {
+  "boundary_both_sides": {
+   "evidence": "cases/boundary_both_sides.json",
+   "passed": true
+  },
+  "capture_skipped_without_sync": {
+   "evidence": "cases/capture_skipped_without_sync.json",
+   "passed": true
+  },
+  "declared_points_observed": {
+   "evidence": "cases/declared_points_observed.json",
+   "passed": true
+  },
+  "graph_output_consumed": {
+   "evidence": "cases/graph_output_consumed.json",
+   "passed": true
+  },
+  "graph_replay_observed": {
+   "evidence": "cases/graph_replay_observed.json",
+   "passed": true
+  }
+ },
+ "producer": {
+  "name": "guard-engine-callback-vllm-v1-kernel-graph",
+  "source_sha256": "97a9688ac5e0fbf9a183442788e7d921b514b8b947b91a3d63ba959eab731286",
+  "version": "1"
+ },
+ "producer_key": "v1_kernel_graph",
+ "schema": "byul-producer-qualification-run/1",
+ "scope": {
+  "cudagraph_mode": "FULL_AND_PIECEWISE",
+  "runner": "v1"
+ },
+ "version": "0.30.0"
+}

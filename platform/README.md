@@ -10,7 +10,7 @@ platform/
 
 ## 실행
 
-저장소 루트에서 같은 커밋의 소스, Python 3.12, `uv`, Node로 준비한다.
+저장소 루트에서 같은 커밋의 소스, Python 3.12, `uv`, Node.js 22.22.2 이상인 22.x로 준비한다. 웹 의존성 잠금 파일에서 이 하한을 적용한다. 24.x를 쓰는 경우 24.15.0 이상을 사용한다.
 
 ```sh
 (cd update && uv sync --frozen)
@@ -57,7 +57,7 @@ runtime 기록은 `platform/.runtime-data`에 쌓인다(git 제외). 조회 보�
 | `BYUL_PLATFORM_PORT` | 포트 | `8700` |
 | `BYUL_ACCOUNTS_FILE` | 로그인 계정 파일(0600). 처음 실행 때 `admin`/`admin`을 만든다 | `PLATFORM_DATA_DIR/accounts/accounts.json`, 그것도 없으면 임시 폴더(종료 시 삭제) |
 | `BYUL_REQUIRE_PASSWORD_CHANGE` | `1`이면 변경이 필요한 계정은 비밀번호를 바꾸기 전에 다른 API를 못 쓴다 | 끔(개발 중) |
-| `BYUL_LOGIN_DISABLED` | `1`이면 로그인을 끈다(이전 동작, 개발용) | 로그인 켬 |
+| `BYUL_LOGIN_DISABLED` | `1`이면 로그인으로 보호하는 모든 쓰기가 열린다. 개발용으로만 사용한다 | 로그인 켬 |
 | `BYUL_SESSION_IDLE_SECONDS` / `BYUL_SESSION_MAX_SECONDS` | 세션 미사용 만료 / 최대 유지 | 7200 / 43200 |
 | `BYUL_COOKIE_SECURE` | `1`이면 세션 쿠키에 Secure를 항상 붙인다(HTTPS 앞단 프록시 뒤) | HTTPS 요청일 때만 |
 
@@ -82,7 +82,7 @@ runtime 기록은 `platform/.runtime-data`에 쌓인다(git 제외). 조회 보�
 runtime의 오프라인 [증거 목록 생성 도구와 운영 절차](../runtime/docs/증거목록_생성과플랫폼연결.md)로 만든 목록을 연결한다. AWS 접속 없이 tgz/폴더의 해시·비밀 검사·계약 검증을 수행한다.
 
 ```sh
-cd /home/bobgy/bobproject/byul/platform/api
+cd "<작업 폴더>/platform/api"
 EVIDENCE_INDEX_PATHS=/tmp/byul-evidence-run12-run13/evidence-index.json uv run byul-platform
 # 여러 목록은 ':'로 연결한다. 기존 개발 스크립트도 같은 환경변수를 받는다.
 ```

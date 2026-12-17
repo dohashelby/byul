@@ -14,6 +14,11 @@ registered yet, so this entry collects only what really runs on the stock target
 The prompts stay inside the valid range, so no challenge step is attempted. API response
 counts do not show which kernel ran, its buffer bounds or initialization: the full scope
 stays False and the violation observation uncollected, so the pack judge withholds PASS.
+
+A release whose engine provider declares REQ-19's engine records absent (2026-12-13, one-boot
+campaign; `engine_record_absence.declared`) runs the same requests; its summary gap and every
+unattempted challenge step carry that declared cause instead of the unregistered-producer gap.
+Without a declaration the output is unchanged.
 """
 from pathlib import Path
 import time
@@ -23,6 +28,7 @@ from guard.models.base import utcnow
 from guard.runtime.bounded import strict_json
 from guard.runtime.comparison import execution_conditions
 from guard.runtime.kubernetes_http import KubernetesBindingError
+from . import engine_record_absence as absence_entry
 from .base import DraftArtifact, EvidenceDraft
 from .content_common import control_state, validate_content_settings
 from .kubernetes_normal_reused_token import _bound_exchange
@@ -120,7 +126,7 @@ class KubernetesNormalKernelShapeExecutor:
         fixture = document.get("tokens") if document else None
         tokenized = (type(fixture) is list and 1 <= len(fixture) <= 256
                      and type(document.get("count")) is int and document["count"] == len(fixture)
-                     and type(document.get("max_model_len")) is int and document["max_model_len"] == model_window
+                     and absence_entry.window_reported(document, model_window, absence_entry.served_window(env))
                      and all(type(value) is int and 0 <= value < 2**31 for value in fixture))
         diagnostics, cases = [], []
         if not tokenized:
@@ -174,12 +180,17 @@ class KubernetesNormalKernelShapeExecutor:
         if observed and any(case["repeat_output_equal"] is False for case in cases):
             diagnostics.append("REQ19_NORMAL_REPEAT_OUTPUT_DIFFERS")
         error = None if observed and not cleanup else INCOMPLETE
+        # Provider data only (2026-12-13): present for a release that declares the engine records absent.
+        absence = absence_entry.declared(env, check.id)
         summary = {"profile": PROFILE, "target_sha256": target_sha, "tokenizer": tokenize,
                    "fixture_count": len(fixture) if tokenized else None,
                    "fixture_tokens_sha256": sha256_hex(canonical_json(fixture)) if tokenized else None,
                    "model_window": model_window, "lengths": list(LENGTHS), "repeats": REPEATS,
                    "cases": cases, "diagnostic_codes": sorted(set(diagnostics)),
-                   "kernel_boundary_observed": False, "gap": PRODUCER_GAP, "missing": MISSING}
+                   "kernel_boundary_observed": False,
+                   "gap": absence["cause"] if absence is not None else PRODUCER_GAP, "missing": MISSING}
+        if absence is not None:
+            summary["engine_record_absence"] = absence
         artifacts = []
         try:
             path = Path(workdir) / "normal_kernel_shape.json"
@@ -214,9 +225,11 @@ class KubernetesNormalKernelShapeExecutor:
                             "succeeded": None,
                             "detail": "Valid-length token-array completions only; API response counts do not show "
                                       "the active kernel, its buffer bounds or a reference-implementation match."},
-            challenges=[{"step": step, "attempted": False} for step in check.challenge_steps],
+            challenges=(absence_entry.unattempted(check, absence) if absence is not None
+                        else [{"step": step, "attempted": False} for step in check.challenge_steps]),
             observations={"engine_sensor_violation": {"value": None, "collected": False},
                           "engine_sensor_full_scope": {"value": False, "collected": True}},
             artifacts=artifacts, comparability=comparability,
-            config={NORMAL_OPTION: True, "target_sha256": target_sha},
+            config={NORMAL_OPTION: True, "target_sha256": target_sha,
+                    **({"engine_record_absence": absence["cause"]} if absence is not None else {})},
             started_at=started, finished_at=utcnow(), abort_reason=error, cleanup_errors=cleanup)

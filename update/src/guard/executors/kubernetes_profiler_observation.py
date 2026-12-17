@@ -3,6 +3,7 @@ import re
 from guard.adapters import vllm_profiler_sensor as sensor,vllm_profiler_metadata as metadata
 from guard.adapters import vllm_release_observation_sensor as release_observation
 from guard.models import canonical_json,sha256_hex
+from .declared_record_absence import EnvironmentBinding
 from .kubernetes_observation_state import KubernetesObservationStateExecutor,normalize_policy as normalize_base,POLICY_TYPES as BASE_POLICY,OBSERVATIONS as BASE_OBSERVATIONS
 
 PROFILE='kubernetes-profiler-state-observation-v1'
@@ -23,7 +24,7 @@ def normalize_policy(values):
     except (KeyError,ValueError,TypeError):raise ValueError('PROFILER_OBSERVATION_POLICY_INVALID') from None
 
 
-class KubernetesProfilerObservationExecutor(KubernetesObservationStateExecutor):
+class KubernetesProfilerObservationExecutor(EnvironmentBinding,KubernetesObservationStateExecutor):
     name='profiler_observation';version='0.1.0';collection_profile=PROFILE
     supported_native_profiles=frozenset({sensor.PROFILE,release_observation.PROFILER_PROFILE});policy_normalizer=staticmethod(normalize_policy)
 
@@ -41,17 +42,28 @@ class KubernetesProfilerObservationExecutor(KubernetesObservationStateExecutor):
             return
         from .kubernetes_profiler_control import PROFILE as CONTROL_PROFILE,KubernetesProfilerControlExecutor
         if check.id=='LIF-14' and getattr(check,'collection_profile',None)==CONTROL_PROFILE:
+            if self.bound_declared_absence(check) is not None:
+                # Declared engine-record absence of the bound side (2026-12-13): no prepared hash exists.
+                from .kubernetes_profiler_control import DECLARED_OMIT,normalize_policy as normalize_control
+                normalize_control(values,omit=DECLARED_OMIT);return
             KubernetesProfilerControlExecutor(self.cfg).validate_policy(check,values)
             return
         return super().validate_policy(check,values)
 
     def run(self,check,env,policy_values,adapter,workdir):
+        if self.implementation=='kubernetes':self.bind_environment(env)
         self.validate_policy(check,policy_values)
         if self.implementation=='source-cpu':
             from .profiler_lifecycle_cpu import ProfilerLifecycleCPUExecutor
             return ProfilerLifecycleCPUExecutor(self.cfg).run(check,env,policy_values,adapter,workdir)
         from .kubernetes_profiler_control import PROFILE as CONTROL_PROFILE,KubernetesProfilerControlExecutor
         if check.id=='LIF-14' and getattr(check,'collection_profile',None)==CONTROL_PROFILE:
+            absence=self.bound_declared_absence(check)
+            if absence is not None:
+                if self.b_common_inputs is not None:raise ValueError('PROFILER_CONTROL_CONFIGURATION_INVALID')
+                from .kubernetes_profiler_control import run_declared
+                return run_declared(self.cfg,check,env,policy_values,adapter,workdir,absence,runner=self.runner,
+                    expected_target_sha256=self.expected_target_sha256)
             return KubernetesProfilerControlExecutor(self.common_input_config(),runner=self.runner,environ=self._environ,
                 expected_target_sha256=self.expected_target_sha256).run(check,env,policy_values,adapter,workdir)
         from guard.collectors.lifecycle import load_prepared

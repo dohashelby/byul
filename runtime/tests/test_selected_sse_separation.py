@@ -32,7 +32,7 @@ def server(mode="normal"):
             elif self.path == "/api/policy":
                 value = {"current": {"sha256": "policy", "target_id": "target", "output_max_tokens": 256}}
             elif self.path.startswith("/api/requests/"):
-                rid = self.path.rsplit("/", 1)[1]
+                rid = self.path.removesuffix("/evidence").rsplit("/", 1)[1]
                 value = {"gateway_records": state["records"].get(rid, [])}
             else:
                 # Existing concurrent_precondition reads these existing APIs.
@@ -150,6 +150,7 @@ def test_original_collector_verdict_on_loopback(mode, expected, monkeypatch):
             "test-model",
             "EXAMPLE_INFERENCE",
             "EXAMPLE_VIEWER",
+            exporter="EXAMPLE_EXPORTER",
             timeout=3,
             chunk_bytes=512 if mode == "terminal" else 128,
         )
@@ -178,7 +179,7 @@ def test_unsupported_zero_interval_never_dispatches(monkeypatch):
 def test_existing_read_count_mode_remains_available_without_semantic_upgrade(monkeypatch):
     monkeypatch.setattr(tool, "concurrent_precondition", lambda *a: (True, {}))
     with server("short") as (url, _):
-        result = tool.run(url, "test-model", "EXAMPLE_INFERENCE", "EXAMPLE_VIEWER", timeout=3, close_mode="reads")
+        result = tool.run(url, "test-model", "EXAMPLE_INFERENCE", "EXAMPLE_VIEWER", exporter="EXAMPLE_EXPORTER", timeout=3, close_mode="reads")
     facts = result["cases"][0]["facts"]
     assert result["cases"][0]["result"] == "unknown"
     assert facts["alpha_read_profile"]["profile"] == "slow-reader-v1"
@@ -189,7 +190,7 @@ def test_existing_read_count_mode_remains_available_without_semantic_upgrade(mon
 def test_semantic_only_valid_json_and_single_choice_marker_witness(mode, monkeypatch):
     monkeypatch.setattr(tool, "concurrent_precondition", lambda *a: (True, {}))
     with server(mode) as (url, _):
-        result = tool.run(url, "test-model", "EXAMPLE_INFERENCE", "EXAMPLE_VIEWER", timeout=3, chunk_bytes=512)
+        result = tool.run(url, "test-model", "EXAMPLE_INFERENCE", "EXAMPLE_VIEWER", exporter="EXAMPLE_EXPORTER", timeout=3, chunk_bytes=512)
     case = result["cases"][0]
     assert case["result"] == "unknown" and case["facts"]["semantic_marker_json_valid"] is False
     assert case["facts"]["semantic_marker_close_observed"] is False

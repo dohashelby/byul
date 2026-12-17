@@ -123,9 +123,12 @@ class SglangReuseAStrictCodeSelectionExecutor:
         review = review_field_trials(plan, originals, expected=self.expected,
                                      verify_capture=self.verify_capture,target_identity=self.target_identity)
         if probe_review is not None:review['runtime_input_preflight']=probe_review
-        if self.path_capture is not None:
-            review['installed_source_path_receipt_sha256']=sha256_hex(canonical_json(vars(path_receipt)))
+        if self.path_capture is not None or getattr(self.collector, 'code_authority', None) is not None:
+            if path_receipt is not None:
+                review['installed_source_path_receipt_sha256']=sha256_hex(canonical_json(vars(path_receipt)))
             review['collection']=self.collector.snapshot()
+            if getattr(self.collector, 'code_authority', None) is not None:
+                review['approved_code_authority']=self.collector.code_authority.snapshot()
             review['strict_scope_closed']=len(review['resolved_fields'])==len(plan.fields)
             review['conditional_allowed_profile']={
                 'current_policy_allows_request_selection':False,'allowed_profile_tested':False,

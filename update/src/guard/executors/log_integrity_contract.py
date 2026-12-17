@@ -15,7 +15,8 @@ DEFAULT_REQUEST_LOGGER_LINE = 65
 
 def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity,
                               after_identity, *, initial_gaps=(), max_events=128,
-                              request_logger_line: int = DEFAULT_REQUEST_LOGGER_LINE) -> dict:
+                              request_logger_line: int = DEFAULT_REQUEST_LOGGER_LINE,
+                              wrapped_access_process: str | None = None) -> dict:
     gaps, violations, anchors, reached = list(initial_gaps), [], {}, []
     stable = bool(before_identity and before_identity == after_identity)
     if not stable:
@@ -25,12 +26,14 @@ def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity
         gaps.append("native source read failed, reached its bound or included a separate stderr stream")
     text = capture.get("text", "")
     ids = [trial.get("request_id", "") for trial in trials]
-    collection = parse_native_info(text, markers=tuple(ids), max_events=max_events)
+    collection = parse_native_info(text, markers=tuple(ids), max_events=max_events,
+                                   wrapped_access_process=wrapped_access_process)
     gaps.extend(collection["gaps"])
     complete_events = []
     streams = [("stdout", text, collection)]
     if capture.get("returncode") == 0 and capture.get("stderr_text"):
-        secondary = parse_native_info(capture["stderr_text"], markers=tuple(ids), max_events=max_events)
+        secondary = parse_native_info(capture["stderr_text"], markers=tuple(ids), max_events=max_events,
+                                      wrapped_access_process=wrapped_access_process)
         collection["stderr_collection"] = secondary
         streams.append(("stderr", capture["stderr_text"], secondary))
         gaps.extend(secondary["gaps"])

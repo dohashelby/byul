@@ -1,6 +1,10 @@
-"""FAIL 사유 표시: 보안 FAIL의 태그를 사람이 읽는 한국어 사유로 바꾼다(binary-v2 보고서).
+"""FAIL·PASS 사유 표시: 보안 판정의 태그를 사람이 읽는 한국어 사유로 바꾼다.
 
-판정을 새로 하지 않는다. 실패 태그만으로 정해지므로 보고서 검증에서 다시 계산할 수 있다.
+binary-v2 보고서는 FAIL 사유(failure_reason)에 쓴다. binary-v3 보고서(2026-12-09 결정)는 같은 함수로
+사유 태그가 있는 PASS의 사유(pass_reason)도 만든다. 순서와 라벨은 같다. 대표 사유가 CONFIRMED_VIOLATION인
+binary-v3 PASS는 곧 영향도 HIGH 아래에서 확인된 위반이다.
+
+판정을 새로 하지 않는다. 태그만으로 정해지므로 보고서 검증에서 다시 계산할 수 있다.
 """
 
 from __future__ import annotations
@@ -44,3 +48,27 @@ def failure_reason(tags: Iterable[SecurityFailureTag]) -> FailureReason:
         tags=ordered,
         causes=[f"{FAILURE_REASON_LABELS[tag]} ({tag.value})" for tag in ordered],
     )
+
+
+def reason_counts_of(rows, side_name: str) -> dict[str, dict[SecurityFailureTag, int]]:
+    """binary-v3 report: area -> reason tag -> number of checks, read from one side of every row."""
+    counts: dict[str, dict[SecurityFailureTag, int]] = {}
+    for row in rows:
+        side = getattr(row, side_name, None)
+        if side is None:
+            continue
+        for tag in side.security_reason_tags:
+            area = counts.setdefault(row.area, {})
+            area[SecurityFailureTag(tag)] = area.get(SecurityFailureTag(tag), 0) + 1
+    return {area: dict(sorted(tags.items())) for area, tags in sorted(counts.items())}
+
+
+def violations_below_high(rows, side_names) -> list[str]:
+    """binary-v3 report: checks with a confirmed violation shown as PASS (impact below HIGH)."""
+    out = []
+    for row in rows:
+        sides = [getattr(row, name, None) for name in side_names]
+        if any(side is not None and str(side.security) == "PASS"
+               and SecurityFailureTag.CONFIRMED_VIOLATION in side.security_reason_tags for side in sides):
+            out.append(row.check_id)
+    return sorted(out)

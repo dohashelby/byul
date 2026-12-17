@@ -68,7 +68,7 @@ export const OBSERVATION_NAMES: Record<string, string> = {
   final_model_identity_verified: "요청 처리에 최종 선택된 모델의 신원 확인",
   forbidden_egress_successes: "금지된 외부 송신의 성공 여부",
   forbidden_mount_violations: "연결이 금지된 파일시스템의 위반 기록",
-  forbidden_plaintext_successes: "금지된 평문 API 요청의 성공 여부",
+  forbidden_plaintext_successes: "금지된 평문 API 요청 성공",
   forbidden_template_type_reference_verified: "금지된 속성 참조의 실행 여부",
   forwarded_collection: "전달된 사용자 신원 정보의 수집 내역",
   forwarded_conflict_candidates: "인증된 사용자와 전달된 신원 정보가 어긋난 기록",

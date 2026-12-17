@@ -51,3 +51,26 @@ def aggregate_v2(
     if any(v == Verdict.PASS for v, _ in items):
         return Verdict.PASS, None, []
     return Verdict.NOT_APPLICABLE, None, []
+
+
+def aggregate_v3(
+    pairs: Iterable[tuple[Verdict, Iterable[SecurityFailureTag]]], inventory_complete: bool,
+) -> tuple[Verdict, str | None, list[SecurityFailureTag]]:
+    """binary-v3 aggregation (2026-12-09): (verdict, failure basis, failure tags). Never returns UNKNOWN.
+
+    Input pairs are (verdict, reason tags). Every binary-v3 FAIL is a confirmed HIGH-impact violation.
+    1. Any FAIL -> FAIL (CONFIRMED_VIOLATION, union of the FAIL tags).
+    2. Otherwise any PASS, sealed UNKNOWN or incomplete inventory -> PASS (the incomplete inventory
+       is shown by ``inventory_complete=false`` and the report limitations).
+    3. Otherwise NOT_APPLICABLE (only from PLAN applicability, never from a judge).
+    """
+    items = [(Verdict(v), list(tags or ())) for v, tags in pairs]
+    fails = [tags for v, tags in items if v == Verdict.FAIL]
+    if fails:
+        tags: set[SecurityFailureTag] = {SecurityFailureTag.CONFIRMED_VIOLATION}
+        for group in fails:
+            tags.update(group)
+        return Verdict.FAIL, "CONFIRMED_VIOLATION", sorted(tags)
+    if not inventory_complete or any(v != Verdict.NOT_APPLICABLE for v, _ in items):
+        return Verdict.PASS, None, []
+    return Verdict.NOT_APPLICABLE, None, []

@@ -33,6 +33,12 @@ export function inRange(iso: string | null | undefined, range: Range): boolean {
   return (range.from == null || t >= range.from) && (range.to == null || t <= range.to);
 }
 
+/** 차트의 [시작, 끝) 구간을 목록의 양끝 포함 조건으로 변환한다. */
+export function sliceRange(range: Range, from: number, to: number) {
+  return { period: "custom", from: new Date(Math.max(range.from ?? from, from)).toISOString(),
+    to: new Date(Math.min(range.to ?? to, to - 1)).toISOString() };
+}
+
 const STEPS = [60_000, 5 * 60_000, 15 * 60_000, HOUR, 3 * HOUR, 6 * HOUR, 24 * HOUR, 7 * 24 * HOUR];
 
 /** 구간 길이에 맞춰 묶는 간격을 고른다(막대 60개 안팎). */
@@ -64,11 +70,14 @@ export function bucketize<T, K extends string>(
     times.push({ t, k: keyOf(it) });
   }
   if (times.length === 0 && range.from == null) return { buckets: [], size: HOUR, untimed };
-  const min = range.from ?? Math.min(...times.map((x) => x.t));
+  const min = range.from ?? times.reduce((value, x) => Math.min(value, x.t), Infinity);
   // 기간을 "전체"로 두면 자료가 있는 구간만 그린다(serving-runtime과 같음). 정한 기간이면 지금까지.
-  const dataMax = times.length ? Math.max(...times.map((x) => x.t)) : Date.now();
+  const dataMax = times.length ? times.reduce((value, x) => Math.max(value, x.t), -Infinity) : Date.now();
   const max = range.to ?? (range.from == null ? dataMax : Math.max(Date.now(), dataMax));
-  const size = fixedSize ?? bucketSize(Math.max(max - min, 60_000));
+  const span = Math.max(max - min, 60_000);
+  // 전체 이력이 500개 구간을 넘더라도 최근 기록을 잘라내지 않는다.
+  const size = fixedSize ?? (span > 498 * 7 * 24 * HOUR
+    ? Math.ceil(span / 498 / (24 * HOUR)) * 24 * HOUR : bucketSize(span));
   const first = Math.floor(min / size) * size;
   const count = Math.min(Math.floor((max - first) / size) + 1, 500);
   const buckets: Bucket<K>[] = [];

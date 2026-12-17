@@ -8,7 +8,7 @@ import hashlib,inspect,ipaddress,json,os,socket,ssl,sys,threading,time,types
 from pathlib import Path
 
 WRAPPER_SHA256='b69e20fef8930cded1d3c5fe88af812d90d5b5a5a51223e28f7fef96ccd269c4'
-MONITOR_SHA256='0ade67cb5ae74b6595e644aff19dcf748113b6ae63475af8b389c37f6ff9cd40'
+MONITOR_SHA256='8ff5459b1b72564a79764f0fbfacfc1101a8fb0b82bfcf4e3e2310b47ed94b9d'
 METHODS={'_BoundIO':('__init__','__getattr__','send_error_decision'),
     '_BoundFlow':('__init__','__getattr__','chat','completions')}
 

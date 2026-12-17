@@ -25,9 +25,10 @@ def test_exported_probe_record_crosses_real_owned_sink_and_closed_decoder(extern
     monkeypatch.setattr(module.os,'environ',{'EXAMPLE_NAME':'EXAMPLE_VALUE_MUST_NOT_LEAK'})
     owner=type('ExampleWorker',(),{});worker=owner();worker.rank=0
     worker.parallel_config=NS(tensor_parallel_size=1,pipeline_parallel_size=1,data_parallel_size=1)
-    module.probe(worker,owner,cfg,collector.BODY_CODES.get(runtime,'0'*64))
+    key=(module.SOURCES['0.30.0'],runtime)
+    module.probe(worker,owner,cfg,collector.BODY_CODES.get(key,'0'*64),key[0])
     raw=(directory/'rank-0.json').read_bytes();row=json.loads(raw)
-    if runtime in collector.BODY_CODES:collector.validate_record(row,prepared,cfg)
+    if key in collector.BODY_CODES:collector.validate_record(row,prepared,cfg)
     else:
         with pytest.raises(ValueError,match='WORKER_SECURITY_RECORD_INVALID'):collector.validate_record(row,prepared,cfg)
     assert row['environment_names']==['EXAMPLE_NAME'] and b'EXAMPLE_VALUE_MUST_NOT_LEAK' not in raw

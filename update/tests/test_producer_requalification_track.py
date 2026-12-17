@@ -1,8 +1,10 @@
 """REQ-08·09·10·19·20 producer re-qualification track (2026-12-04 user decision, third branch).
 
 The stock overlay path opens only behind a reviewed registration of the current producer
-SHA-256 per engine image; the live registry is empty, so every path stays NOT_RUN with an
-explicit cause. The qualification tool writes candidate rows to a review file only.
+SHA-256 per engine image; without such a row every path stays NOT_RUN with an explicit cause
+(proven here against an explicit empty registry). Since the 2026-12-08 first registration
+(924f9289) the live registry holds the eight requalify-e861976d3e6a rows (0.30.0·0.31.0 images).
+The qualification tool writes candidate rows to a review file only.
 """
 from copy import deepcopy
 import hashlib
@@ -57,14 +59,59 @@ def _row(key, image=IMAGE_031, producer=None, **changes):
 # ------------------------------------------------------------------ registry
 
 
-def test_live_registry_is_empty_and_valid():
+REQUALIFY_BUNDLES = Path(__file__).parent / 'fixtures' / 'requalify-e861976d3e6a'
+IMAGE_UNREGISTERED = 'docker.io/vllm/vllm-openai@sha256:' + '0' * 64
+
+
+def _empty_registry(tmp_path, monkeypatch):
+    """An explicit empty registry, injected where `registration` reads it (the default path is bound at def time)."""
+    path = tmp_path / 'empty-registry.json'
+    path.write_text(json.dumps({'schema': registry.SCHEMA, 'rows': []}))
+    load = registry.load_registry
+    monkeypatch.setattr(registry, 'load_registry', lambda path=path: load(path))
     assert registry.load_registry() == []
+    return path
+
+
+def _derived_live_rows():
+    """The rows the unchanged review tool derives from the requalify-e861976d3e6a READY bundles."""
+    rows = []
+    for bundle in sorted(p.parent for p in REQUALIFY_BUNDLES.glob('*/*/' + tool.BUNDLE_FILE)):
+        document = json.loads((bundle / tool.BUNDLE_FILE).read_bytes())
+        rows.append(tool.review(bundle, producers={document['producer_key']: document['producer']})[0])
+    return rows
+
+
+def test_live_registry_holds_exactly_the_reviewed_rows_and_valid(tmp_path, monkeypatch):
+    # 2026-12-08 first registration (924f9289): the live registry is no longer empty; it holds
+    # exactly the eight rows derived from the requalify-e861976d3e6a bundles, still DECLARED.
+    derived = _derived_live_rows()
+    assert registry.load_registry() == derived
     raw = json.loads(registry.REGISTRY.read_bytes())
-    assert raw == {'schema': registry.SCHEMA, 'rows': []}
+    assert raw == {'schema': registry.SCHEMA, 'rows': derived}
+    assert sorted((row['version'], registry.normalize_image(row['image']), row['producer_key']) for row in derived) == \
+        sorted((version, registry.normalize_image(image), key)
+               for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE_031)) for key in registry.PRODUCER_KEYS)
+    assert all(row['data_origin'] == 'DECLARED' and row['producer_authenticated'] is False for row in derived)
+    # The empty registry document is still valid and admits nothing.
+    _empty_registry(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize('check', sorted(registry.CHECK_PRODUCERS))
-def test_every_check_is_unregistered_until_a_reviewed_row_exists(check):
+def test_every_check_is_unregistered_until_a_reviewed_row_exists(tmp_path, monkeypatch, check):
+    # 2026-12-08 first registration (924f9289): on the live registry both reviewed images are registered
+    # for the current producers; any other image stays unregistered.
+    for image in (IMAGE_030, IMAGE_031):
+        live = registry.registration(check, image)
+        assert live['registered'] is True and live['cause'] is None
+        assert [row['producer_key'] for row in live['rows']] == list(registry.CHECK_PRODUCERS[check])
+        assert all(row in _derived_live_rows() and row['producer'] == live['producers'][row['producer_key']]
+                   and registry.normalize_image(row['image']) == registry.normalize_image(image)
+                   for row in live['rows'])
+    other = registry.registration(check, IMAGE_UNREGISTERED)
+    assert other['registered'] is False and other['cause'] == registry.UNREGISTERED
+    # Without a reviewed row (explicit empty registry) the same check fails closed.
+    _empty_registry(tmp_path, monkeypatch)
     result = registry.registration(check, IMAGE_031)
     assert result['registered'] is False and result['cause'] == registry.UNREGISTERED
     assert set(result['producers']) == set(registry.CHECK_PRODUCERS[check])
@@ -160,6 +207,10 @@ def _target_file(tmp_path, **values):
 @pytest.mark.parametrize('check,executor', sorted(gate.REGISTERED_PRODUCER_CHECKS))
 def test_stock_path_stops_unregistered_even_with_a_declared_overlay(tmp_path, monkeypatch, check, executor):
     monkeypatch.setattr(sensor_overlay_target, 'statically_declared', lambda target, parts: True)
+    # 2026-12-08 first registration (924f9289): the live registry now admits IMAGE_031, so the declared
+    # overlay passes this gate; the unregistered stop is proven against an explicit empty registry.
+    assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path)}) is None
+    _empty_registry(tmp_path, monkeypatch)
     expected = f'{gate.LAB_TARGET_REQUIRED}; {gate.PRODUCER_UNREGISTERED}'
     assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path)}) == expected
     # A lab target is not this path.
@@ -189,7 +240,10 @@ def test_registered_path_still_needs_the_declared_part(tmp_path, monkeypatch, ch
     ('REQ-10', 'sampling_validation', 'normal_sampling_only'),
     ('REQ-19', 'engine_sensor', 'normal_kernel_shape_only'),
     ('REQ-20', 'engine_sensor', 'normal_graph_capture_only')])
-def test_normal_only_campaign_entries_are_not_this_path(tmp_path, check, executor, option):
+def test_normal_only_campaign_entries_are_not_this_path(tmp_path, monkeypatch, check, executor, option):
+    # 2026-12-08 first registration (924f9289): the live registry admits IMAGE_031, so the gated
+    # unregistered stop is proven against an explicit empty registry.
+    _empty_registry(tmp_path, monkeypatch)
     assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path), option: True}) is None
     # Without its option the same section stays on the gated stock overlay path.
     assert gate.lab_target_gap(check, executor, {'target': _target_file(tmp_path)}) == (
@@ -260,13 +314,18 @@ def test_stock_capture_evidence_is_declared_at_most(monkeypatch, lab, expected):
         assert seen[0]['producer_registration']['data_origin_ceiling'] == 'DECLARED'
 
 
-def test_stock_runner_capture_names_the_missing_registration():
+def test_stock_runner_capture_names_the_missing_registration(tmp_path, monkeypatch):
     from guard.adapters.vllm_runner_capture import profile
     from guard.executors import req_runner_capture as capture
     ctx = SimpleNamespace(env=SimpleNamespace(engine=SimpleNamespace(name='vllm', version='0.31.0',
                                                                      image_digest=profile('0.31.0').image)),
                           check=SimpleNamespace(id='REQ-10'),
                           target={'lab': False, 'engine': {'image_digest': profile('0.31.0').image}})
+    # 2026-12-08 first registration (924f9289): a registered stock target is still refused here
+    # (lab-only path); the missing-registration cause is proven against an explicit empty registry.
+    with pytest.raises(ValueError, match='^B_REQ_STOCK_RUNNER_CAPTURE_LAB_ONLY$'):
+        capture.Capture(ctx, {'runner_capture': {}})
+    _empty_registry(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match='^B_REQ_STOCK_PRODUCER_UNREGISTERED$'):
         capture.Capture(ctx, {'runner_capture': {}})
 
@@ -329,9 +388,10 @@ def test_engine_callbacks_build_the_candidates_only_when_named():
     assert on.sampling_limits.fingerprint('cmpl-1') == on.consumption.fingerprint('cmpl-1')
 
 
-def test_pins_are_exact_image_rows_and_pending_sources_stay_unreviewed():
+def test_pins_are_exact_image_rows_and_stage0_sources_are_not_wrapped():
     pins = json.loads((Path(limits_callback.__file__).with_name('assets') / 'vllm_requal_observer_pins.json').read_bytes())
-    assert pins['pending']['source_reviewed'] is False
+    # Stage-0 modules are pinned bytes only (tests/test_requal_observer_pins.py recomputes them).
+    assert {m for m, e in pins['modules'].items() if e['observer_use'] == 'wrapped'} == {limits_callback.CORE, v1.RUNNER}
     for module, value in pins['modules'].items():
         assert {row['version'] for row in value['rows']} == {'0.30.0', '0.31.0'}
         assert {row['image'] for row in value['rows']} == {IMAGE_030, IMAGE_031}
@@ -521,17 +581,8 @@ def _prepare(call, plan, terminal, process='w'):
 
 
 def _forward(call, **fields):
-    step = fields.get('step_sequence')
-    rows = [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
-             'phase': 'CALL', 'entry_qualified_before': True,
-             'fields': {'tagged': True, 'pending_output_unconsumed': False, **fields}}]
-    if fields.get('cudagraph_mode') in ('FULL', 'PIECEWISE') and fields.get('gpu_completion') is True:
-        rows.append({'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call,
-                     'phase': 'RETURN', 'entry_qualified_after': True,
-                     'fields': {'tagged': True, 'cudagraph_mode': fields['cudagraph_mode'],
-                                'gpu_completion': True, 'capturing': False, 'step_sequence': step,
-                                'output_object_sha256': 'c' * 64, 'output_sha256': 'd' * 64}})
-    return rows
+    return [{'schema': v1.SCHEMA, 'point': v1.FORWARD, 'process_sha256': 'w', 'call_sha256': call, 'phase': 'CALL',
+             'entry_qualified_before': True, 'fields': {'tagged': True, **fields}}]
 
 
 TAGS = {'a': 'd' * 64, 'b': 'e' * 64}
@@ -588,10 +639,10 @@ def test_v1_kernel_projection_mismatch_capture_and_mrope_are_missing_not_violati
         projection.project_v1_kernel_bounds(CASES_V1, rows, TAGS, declared_mode=None)
 
 
-def test_v1_graph_projection_never_full_scope_without_consumption_and_stale_input_is_a_violation():
+def test_v1_graph_projection_never_full_scope_and_stale_input_is_a_violation():
     result = projection.project_v1_graph_lifetime(CASES_V1, _good_run(), TAGS, declared_mode='FULL_AND_PIECEWISE')
     assert result['full_scope'] is False and 'graph_output_consumption_unobserved' in result['missing']
-    assert result['violation'] is None and result['covered_cases'] == []
+    assert result['violation'] is None and result['covered_cases'] == ['a']
     stale = _good_run() + _forward('f3', cudagraph_mode='FULL', gpu_completion=True, input_refresh=False,
                                    step_sequence=1)
     result = projection.project_v1_graph_lifetime(CASES_V1, stale, TAGS, declared_mode='FULL')
@@ -633,6 +684,7 @@ def test_plan_lists_every_producer_and_mandatory_negative_controls():
 
 
 def test_review_writes_a_valid_candidate_row_to_a_review_file_only(tmp_path):
+    live_before = registry.REGISTRY.read_bytes()
     row, summary = tool.review(_bundle(tmp_path), producers=PRODUCERS)
     assert registry.validate_row(row) is row
     assert row['data_origin'] == 'DECLARED' and row['producer_authenticated'] is False
@@ -643,7 +695,10 @@ def test_review_writes_a_valid_candidate_row_to_a_review_file_only(tmp_path):
     for target in (registry.REGISTRY, registry.REGISTRY.with_name('other.json')):
         with pytest.raises(tool.QualificationRefused, match='LIVE_REGISTRY'):
             tool.write_candidates([row], target)
-    assert registry.load_registry() == []
+    # 2026-12-08 first registration (924f9289): the live registry holds the reviewed rows; the
+    # candidate never reaches it and its bytes are unchanged.
+    assert registry.REGISTRY.read_bytes() == live_before
+    assert registry.load_registry() == _derived_live_rows() and row not in registry.load_registry()
 
 
 @pytest.mark.parametrize('change,code', [

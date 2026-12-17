@@ -15,13 +15,10 @@ def test_example_phase_timeline_is_marked():
     assert "pod_uid" not in parsed.model_dump_json()
 
 
-def test_phase_timeline_route_uses_source_and_generated_payload():
-    from types import SimpleNamespace
-    from byul_platform.routes.runtime import phase_timeline
-
-    runtime = ExampleRuntimeSource(Path("unused"))
-    state = SimpleNamespace(runtime=runtime, source=lambda _kind: {"name": "runtime", "mode": "example", "detail": None})
-    body = phase_timeline(state=state)
+def test_phase_timeline_route_uses_source_and_generated_payload(example_client):
+    response = example_client.get("/api/runtime/phase-timeline")
+    assert response.status_code == 200
+    body = response.json()
     assert body["entries"][0]["phase"] == "loading"
     assert body["source"]["mode"] == "example"
 

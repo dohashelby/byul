@@ -313,6 +313,9 @@ class FakeBackend:
                     # SGLang v0.5.22 has no /version route.
                     self._send_json(200, {"version": owner.version})
                     return
+                if route == "/server_info" and owner.flavor == "sglang":
+                    self._send_json(200, {"version": owner.version})
+                    return
                 if route == "/metrics":
                     if owner.metrics_failure == "disconnect":
                         self._disconnect()

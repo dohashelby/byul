@@ -128,7 +128,8 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
                 raise ValueError
         except (KeyError, TypeError, ValueError, OSError):
             raise ValueError("KUBERNETES_TEMPLATE_CONFIGURATION_INVALID") from None
-        transport = KubernetesHTTP(target, env, duration=template_sandbox.settings(self.cfg)["max_duration_seconds"],
+        from guard.runtime.kubernetes_template_boundary import TemplateBoundaryHTTP
+        transport = TemplateBoundaryHTTP(target, env, duration=template_sandbox.settings(self.cfg)["max_duration_seconds"],
             binary=self.cfg.get("kubectl_binary", "kubectl"), runner=self._kubectl_runner, profile=REQUEST_BINDING_PROFILE)
         ctx = Ctx(check=check, env=env, adapter=adapter, target=target, policy_values=policy_values,
             timeout=float(self.cfg.get("request_timeout", 3.0)), allow_mutating=False, keys={}, secrets=[],

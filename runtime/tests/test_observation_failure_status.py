@@ -43,6 +43,21 @@ def setup_feed(tmp_path):
     return feed, collector, heartbeat, document
 
 
+def test_feed_path_mismatch_reports_configuration_cause_and_recovers(tmp_path):
+    feed, collector, heartbeat, document = setup_feed(tmp_path)
+    document["feed_path"] = str(tmp_path / "different-feed.jsonl")
+    heartbeat.write_text(json.dumps(document))
+    collector.collect()
+    status = collector.snapshot()
+    assert status["state"] == "error"
+    assert status["last_error"] == "OBSERVATION_FEED_PATH_MISMATCH: heartbeat feed_path differs from Gateway feed path"
+    assert not feed.store.read_all()[0]
+    document["feed_path"] = str(feed.path)
+    heartbeat.write_text(json.dumps(document))
+    collector.collect()
+    assert collector.snapshot()["state"] == "ok"
+
+
 def test_open_gap_replaces_old_healthy_metadata_without_success(tmp_path):
     feed, collector, heartbeat, doc = setup_feed(tmp_path)
     collector.collect()
@@ -73,7 +88,7 @@ def test_open_gap_replaces_old_healthy_metadata_without_success(tmp_path):
 
 def test_record_save_failure_retries_same_event_and_keeps_history(tmp_path):
     feed, collector, _, _ = setup_feed(tmp_path)
-    with patch.object(feed.store, "append", side_effect=OSError("test save failed")):
+    with patch.object(feed.store, "append_batch", side_effect=OSError("test save failed")):
         collector.collect()
     failed = collector.snapshot()
     assert failed["state"] == "error" and failed["last_success_at"] is None
@@ -99,6 +114,27 @@ def test_record_save_failure_retries_same_event_and_keeps_history(tmp_path):
         heartbeat_path=feed.heartbeat_path,
     )
     assert restored.collect()[0]["storage_errors_total"] == 1
+
+
+def test_busy_feed_yields_and_retries_from_the_saved_cursor(tmp_path):
+    feed, _, _, _ = setup_feed(tmp_path)
+    first = json.loads(feed.path.read_text())
+    stamp = datetime.fromisoformat(first["flow"]["time"])
+    records = []
+    for sequence in range(3):
+        flow = {**first["flow"], "time": (stamp + timedelta(milliseconds=sequence)).isoformat()}
+        records.append(json.dumps({**first, "flow": flow}) + "\n")
+    feed.path.write_text("".join(records))
+    with patch.object(feed.store, "append_batch", wraps=feed.store.append_batch) as append:
+        with patch("serving_runtime.observation.observation_feed.time.monotonic", side_effect=[0, 0, 2]):
+            feed.collect()
+        assert [len(call.args[0]) for call in append.call_args_list] == [2]
+        assert feed._offset == len("".join(records[:2]).encode())
+        feed.collect()
+        assert [len(call.args[0]) for call in append.call_args_list] == [2, 1]
+    stored, rejected = feed.store.read_all()
+    assert len(stored) == 3 and rejected == []
+    assert all(feed._key_index.contains(row["event_key"]) for row in stored)
 
 
 def test_checkpoint_failure_retries_without_new_events_or_duplicates(tmp_path):

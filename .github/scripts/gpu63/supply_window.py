@@ -35,11 +35,15 @@ then are the role namespaces removed.
   `load_format=auto` in fresh network-denied CPU children (no model copy is read, no engine GPU boot).
   LIF-01, SUP-07, SUP-09, SUP-10, SUP-11 and SUP-12 take the product's default lifecycle manifest
   of the role session as their prepared input.
-- Engine choice is data (2026-12-15 user decision, SGLang 0.5.22→0.5.23 SUP-07·SUP-12): the producer
+- Engine choice is data (user decisions for SGLang 0.5.22→0.5.23: SUP-07·SUP-12 on 2026-12-15; LIF-01,
+  SUP-05·09·10·11 on 2026-12-17; the vLLM descriptions above are the vLLM rows): the producer
   bundle carries the release row's engine (`supply-engine.json`) beside the probes' engine profiles
   (`supply_engine_profiles.json`); a probe with a profile row drives that engine's own boot or loader
   (SUP-07: an owned engine boot on the window GPU Pod; SUP-12: the installed default loader in a GPU-less
-  Pod). A stock-only release row names the checks its window runs (`stock_campaign.supply_window`,
+  Pod; LIF-01: the engine's own config resolve and offline engine boot on the window GPU Pod; SUP-09·SUP-11:
+  the engine's own config loader entry; SUP-10: the engine's plugin groups and case table; SUP-05: the
+  installed default weight iterator, recorded by the probe instead of the vLLM-only native17 file-read sensor
+  where the row says `prepared: lifecycle`). A stock-only release row names the checks its window runs (`stock_campaign.supply_window`,
   `campaign_update.campaign_window_checks`); every vLLM row keeps the full window. Nothing is attached
   to the served engine. The window Pods read the installed version from the row's package location
   (`stock.release_version_program`). A probe may name why it published no record (`gap_code`); that

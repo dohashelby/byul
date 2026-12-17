@@ -206,3 +206,28 @@ class SharedGatewayTests(AuthHttpBase):
         self.assertEqual(record["decision"]["rule_id"], "group_token_budget")
         self.assertFalse(record["delivery"]["attempted"])
         self.assertEqual(self.receipts(), 1)
+
+
+@pytest.mark.parametrize("tokens", [False, True])
+def test_retry_after_tracks_conservative_refill_across_rate_increase(tokens):
+    from serving_runtime.gateway.shared_budget import BudgetStore
+
+    now = 0
+    store = BudgetStore(None, lambda: now)
+    slow = member("a", requests_per_minute=60 if tokens else 1, burst=2 if tokens else 1,
+                  tokens_per_minute=1, token_burst=1)
+    fast = member("b", requests_per_minute=60, burst=6, tokens_per_minute=60, token_burst=6)
+    assert store.change(slow, "reserve") is None
+    if tokens:
+        assert store.change(slow, "tokens", 1) is None
+    assert store.change(slow, "release") is None
+    reason = "group_token_budget" if tokens else "group_rate_limit"
+    now = 1_500_000_000
+    assert store.change(fast, "reserve") == (reason, 59)
+    if tokens:
+        assert store.change(fast, "tokens", 1) == (reason, 59)
+    now = 59_999_999_999
+    assert store.change(fast, "reserve") == (reason, 1)
+    now += 1
+    assert store.change(fast, "reserve") is None
+    assert store.change(fast, "release") is None

@@ -133,17 +133,21 @@ class BudgetStore:
             rpm, tpm = limit.requests_per_minute, limit.tokens_per_minute or 0
             burst, tokens = limit.burst * MINUTE, (limit.token_burst or tpm) * MINUTE
             rate, balance = burst, tokens
+            refill_rpm, refill_tpm = rpm, tpm
             row = db.execute("SELECT ts,requests,tokens,rpm,tpm FROM credits WHERE id=?", (key,)).fetchone()
             if row:
                 elapsed = max(0, now - row[0])
-                rate = min(burst, int(row[1]) + elapsed * min(row[3], rpm))
+                # Refusals roll back the row, so the next retry still uses this conservative rate.
+                refill_rpm = min(row[3], rpm)
+                rate = min(burst, int(row[1]) + elapsed * refill_rpm)
                 if row[4] and tpm:
-                    balance = min(tokens, int(row[2]) + elapsed * min(row[4], tpm))
+                    refill_tpm = min(row[4], tpm)
+                    balance = min(tokens, int(row[2]) + elapsed * refill_tpm)
             if operation == "reserve":
                 if rate < MINUTE:
-                    return scope + "_rate_limit", _retry(MINUTE - rate, rpm)
+                    return scope + "_rate_limit", _retry(MINUTE - rate, refill_rpm)
                 if tpm and balance < MINUTE:
-                    return scope + "_token_budget", _retry(MINUTE - balance, tpm)
+                    return scope + "_token_budget", _retry(MINUTE - balance, refill_tpm)
                 if limit.max_concurrent and self._active(db, key) >= limit.max_concurrent:
                     return scope + "_max_concurrent", 1
                 rate -= MINUTE
@@ -154,7 +158,7 @@ class BudgetStore:
                 # Group reservations must fit before generation. Personal limits retain
                 # the established debt-and-refill semantics for individual requests.
                 if scope == "group" and delta > 0 and delta > balance:
-                    return "group_token_budget", _retry(delta - balance, tpm)
+                    return "group_token_budget", _retry(delta - balance, refill_tpm)
                 balance = min(tokens, balance - delta)
             db.execute("INSERT OR REPLACE INTO credits VALUES(?,?,?,?,?,?)",
                        (key, now, str(rate), str(balance), rpm, tpm))

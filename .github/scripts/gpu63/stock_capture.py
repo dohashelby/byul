@@ -116,7 +116,7 @@ def stock_admission(release):
 
     A row that carries `stock_campaign` (SGLang 0.5.22·0.5.23) runs the campaign on that row's stock launch
     only: no guard sensor, callback session, startup trace or overlay. Its supply window runs only the checks
-    the row names in `supply_window` (2026-12-15 user decision, SGLang SUP-07·SUP-12): their role probes boot
+    the row names in `supply_window` (user decisions 2026-12-15 and 2026-12-17: every SGLang window check): their role probes boot
     or load the engine in separate owned Pods, never in the served one. Every vLLM row has no admission, so the
     vLLM sensor-carrying campaign path is unchanged.
     """

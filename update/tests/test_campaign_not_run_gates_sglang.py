@@ -253,12 +253,15 @@ def test_sglang_campaign_has_no_not_run(tmp_path, monkeypatch, front, sglang_sou
              for (cid, side), reason in sorted(unexpected.items())]
     assert not lines, "SGLang NOT_RUN (check [side] (executor): cause):\n" + "\n".join(lines)
     # The window checks are not dispatched in the main pass; each has an implemented window path and is
-    # not declared engine-record absent on either release (2026-12-15).
+    # not declared engine-record absent on either release (2026-12-15; since 2026-12-17 the rows declare no
+    # supply_boot absence at all, every supply-boot check is in the window).
     from guard.configuration import SUPPLY_WINDOW_SUPPORTED_CHECKS
     assert set(window) <= SUPPLY_WINDOW_SUPPORTED_CHECKS and not set(window) & set(EXPECTED_NOT_RUN)
     provider = get_provider("sglang")
     for version in VERSIONS.values():
-        assert not set(window) & set(provider.engine_record_absence(version, "supply_boot")["checks"])
+        assert provider.engine_record_absence(version, "supply_boot") is None
+        for executor in ("request_termination", "initialization", "profiler_observation", "engine_sensor"):
+            assert not set(window) & set(provider.engine_record_absence(version, executor)["checks"])
 
 
 def test_sglang_release_rows_declare_the_engine_record_absences_the_campaign_relies_on():

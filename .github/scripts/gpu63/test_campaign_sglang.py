@@ -51,8 +51,9 @@ def test_the_sglang_rows_admit_the_stock_only_campaign_and_the_vllm_rows_do_not(
         front.stock_release_pair(stock, {"baseline": versions()["baseline"], "candidate": releases["candidate"]})
 
 
-# The window checks the SGLang rows turn on (2026-12-15 user decision), in the window order.
-SGLANG_WINDOW = ("SUP-07", "SUP-12")
+# The window checks the SGLang rows turn on (2026-12-15 user decision: SUP-07, SUP-12; 2026-12-17: LIF-01,
+# SUP-05, SUP-09, SUP-10, SUP-11), in the window order.
+SGLANG_WINDOW = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
 
 
 def test_the_sglang_rows_turn_on_their_window_checks_only():
@@ -60,10 +61,12 @@ def test_the_sglang_rows_turn_on_their_window_checks_only():
     assert {side: row["supply_window"] for side, row in admissions.items()} == dict.fromkeys(front.SIDES,
                                                                                              list(SGLANG_WINDOW))
     assert front.campaign_window_checks(admissions, "sglang") == SGLANG_WINDOW
-    # Each is an after-main window check with an SGLang probe profile; none is declared engine-record absent.
+    # Each is an after-main window check with an SGLang probe profile; none is declared engine-record absent
+    # (2026-12-17: the supply_boot engine-record declaration is gone, every supply-boot check is in the window).
     assert set(SGLANG_WINDOW) <= front.supply_window.engine_profile_checks("sglang")
     for side, row in admissions.items():
-        assert not set(SGLANG_WINDOW) & set(row["engine_records"]["supply_boot"]["checks"])
+        assert "supply_boot" not in row["engine_records"]
+        assert not set(SGLANG_WINDOW) & {cid for record in row["engine_records"].values() for cid in record["checks"]}
 
 
 def test_the_window_is_per_check_and_release_and_every_vllm_pair_keeps_the_full_window(monkeypatch):

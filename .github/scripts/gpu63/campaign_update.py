@@ -49,7 +49,7 @@ no guard sensor, overlay, `--middleware`, startup trace or engine-callback sessi
 and target name the engine (`sglang`), the lab Gateway runs the `sglang` backend; OBS-11 collection and the
 PLT-07 Cilium pin are the same as on vLLM. guard's executors read the release's declared engine-record
 absences themselves. The supply window is per check and release (2026-12-15 user decision): a stock-only
-pair runs only the checks its rows name in `stock_campaign.supply_window` (SGLang: SUP-07, SUP-12), in owned
+pair runs only the checks its rows name in `stock_campaign.supply_window` (SGLang: all seven, 2026-12-17), in owned
 window Pods whose probes boot or load the engine themselves from the bundled engine profile
 (`campaign_window_checks`, `supply_window`); every vLLM pair keeps the full window.
 
@@ -420,9 +420,9 @@ def campaign_window_checks(admissions, engine):
 
     Without a stock admission (every vLLM release) the pair keeps every implemented window check
     (`SUPPLY_WINDOW_CHECKS`), as before. A stock-only pair runs exactly the checks its release rows name
-    in `stock_campaign.supply_window` (2026-12-15 user decision: SGLang SUP-07·SUP-12): the same list on
-    both sides, after-main checks only (a before-main check needs the main engine's callback session),
-    and only checks whose role probes carry a profile row for the pair's engine
+    in `stock_campaign.supply_window` (user decisions: SGLang SUP-07·SUP-12 on 2026-12-15, the other five
+    on 2026-12-17): the same list on both sides, after-main checks only (a before-main check needs the main
+    engine's callback session), and only checks whose role probes carry a profile row for the pair's engine
     (`supply_window.engine_profile_checks`, data). A row that names none runs no window.
     """
     if not admissions:

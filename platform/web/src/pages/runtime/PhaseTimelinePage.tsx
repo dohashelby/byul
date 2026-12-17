@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { RuntimeOrigin as OriginBadge } from "./ui/RuntimeChrome";
 import { Panel } from "./ui/Panels";
 import { Technical } from "./ui/RuntimeChrome";
@@ -94,6 +95,7 @@ export function PhaseTimelinePage() {
   const events = useRuntimeEvents();
   return <div className={runtimeUi.surface}>
     <PageHead title="엔진 실행 단계" />
+    <RuntimeCheckLinks />
     <Subtabs tabs={[
       { to: "/runtime/observe/checks", label: "점검 범위", active: false },
       { to: "/runtime/observe/collectors", label: "수집 상태", active: false },

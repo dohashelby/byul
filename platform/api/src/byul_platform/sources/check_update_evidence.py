@@ -359,6 +359,12 @@ def projection(check, *, reason=None, resolved=None, exporter=False):
                basis="historical" if reason and resolved else "current" if resolved else None, recorded_verdict=None, reason_codes=[reason] if reason else [], report_ref=None, result_ref=None,
                evidence_ref=None, links={"report": None, "evidence": None})
     if resolved:
+        evidence = resolved["evidence"]
+        execution = evidence.get("execution")
+        if evidence.get("data_origin") == "MEASURED" and isinstance(execution, dict) and execution.get("status") == "COMPLETED":
+            start, end = stamp(execution.get("started_at")), stamp(execution.get("finished_at"))
+            if start and end and start <= end <= datetime.now(UTC):
+                out["finished_at"] = end.isoformat()
         out["recorded_verdict"] = resolved["recorded_verdict"]
         if out["recorded_verdict"] != "PASS":
             out["reason_codes"].append("RECORDED_" + str(out["recorded_verdict"]))
@@ -392,10 +398,10 @@ def exact_report(entries, expected):
     return matches[0]
 
 
-def attach(state, rows, *, exporter=False):
+def attach(state, rows, *, snapshot, exporter=False):
+    """Resolve once per report. checklist_snapshot checks the final binding for all rows."""
     try:
         entries, _ = state.update.snapshot()
-        snapshot = current(state)
         selected = approved_report(entries, snapshot)
     except Unbound as error:
         for row in rows:
@@ -421,14 +427,3 @@ def attach(state, rows, *, exporter=False):
             row["update_execution"] = projection(row, resolved=resolved, exporter=exporter)
         except (Unbound, OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as error:
             row["update_execution"] = projection(row, reason=str(error) if isinstance(error, Unbound) else "UPDATE_EVIDENCE_INVALID", resolved=historical, exporter=exporter)
-
-    if any(row["update_execution"]["state"] == "bound" for row in rows):
-        try:
-            unchanged = identity(current(state)) == identity(snapshot)
-        except (OSError, ValueError, RuntimeError, LookupError):
-            unchanged = False
-        if not unchanged:
-            for row in rows:
-                item = row["update_execution"]
-                if item["state"] == "bound":
-                    item.update(state="blocked", basis="historical", reason_codes=["CURRENT_BINDING_CHANGED_DURING_READ"])

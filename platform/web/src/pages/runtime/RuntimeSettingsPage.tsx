@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { MaintenanceSettings } from "./MaintenanceSettings";
 import { NodeSettings } from "./NodeSettings";
 import { RetentionSettings } from "./RetentionSettings";
@@ -25,6 +26,7 @@ export function RuntimeSettingsPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="설정·인증" />
+      <RuntimeCheckLinks />
       <Scope home status={q.data?.item} updated={q.dataUpdatedAt} />
       <article className="card card-pad stack">
         <h3>운영 설정</h3>

@@ -404,6 +404,10 @@ class CacheIsolationHttpTests(unittest.TestCase):
             status["cache_isolation"],
             {"mode": "per_principal", "ready": True, "unavailable_reason_code": None},
         )
+        sample = status["request_signals"]
+        self.assertIs(sample["cache_applied"], True)
+        self.assertIs(sample["authenticated"], True)
+        self.assertEqual(sample["policy_sha256"], status["policy"]["sha256"])
         self.assertEqual(policy["current"]["cache_isolation"], status["cache_isolation"])
         self.assertEqual(
             requests["requests"][0]["cache_isolation"],

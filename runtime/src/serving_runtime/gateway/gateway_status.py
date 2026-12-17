@@ -394,6 +394,8 @@ class GatewayStatus:
             "policy": {
                 "path": self.policy_state.path,
                 "valid": self.policy_state.ok,
+                "allowed_model_count": len(policy.allowed_models) if policy else None,
+                "max_body_bytes": policy.max_body_bytes if policy else None,
                 "schema_version": policy.schema_version if policy else None,
                 "policy_id": policy.policy_id if policy else None,
                 "policy_version": policy.policy_version if policy else None,
@@ -426,6 +428,8 @@ class GatewayStatus:
             "route_audit": self._route_rejections.status(),
             "policy_history_store": policy_runtime["history_storage"],
             "record_store": record_store,
+            "request_signals": self._records.store.request_signals.status(),
+            "collection_privacy": self._records.store.collection_privacy.status(),
             "concurrency": self._concurrency.status(),
             "connections": {
                 **(

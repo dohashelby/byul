@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mockApi, renderAt, SOURCE } from "./helpers";
 import { RuntimeCheckScope } from "../src/pages/runtime/RuntimeCheckScope";
 import type { RuntimeCheckCoverage } from "../src/api/types";
-const data: RuntimeCheckCoverage = { mapping_version:"runtime-selected-37/1",fixed_sha:"a".repeat(40),pack_revision:38,selected_count:37,excluded_count:40,truncated:true,source:{...SOURCE,mode:"example"},items:[{framework_id:"CHK-OBS-012",question:"원본과 사본 보존",devs:["DEV12"],sources:["retention"],rules:[],condition:"선택한 보존 정책",limitation:"관리 원본과 사본별 확인",observation_state:"observed",observed_events:1,declared_events:0,related_events:1,evidence_refs:[{evidence_id:"synthetic-evidence",sha256:"b".repeat(64)}],update:{id:"OBS-12",revision:5,retired:true,executor:null,sha256:"a".repeat(64)}}]};
+const data: RuntimeCheckCoverage = { mapping_version:"runtime-selected-37/1",fixed_sha:"a".repeat(40),pack_revision:38,selected_count:37,excluded_count:40,truncated:true,source:{...SOURCE,mode:"example"},items:[{operation:{state:"unknown",setting:"미확인",detail:"운영 설정 미수집",source:null,observed_at:null},framework_id:"CHK-OBS-012",question:"원본과 사본 보존",devs:["DEV12"],sources:["retention"],rules:[],condition:"선택한 보존 정책",limitation:"관리 원본과 사본별 확인",observation_state:"observed",observed_events:1,declared_events:0,related_events:1,evidence_refs:[{evidence_id:"synthetic-evidence",sha256:"b".repeat(64)}],update:{id:"OBS-12",revision:5,retired:true,executor:null,sha256:"a".repeat(64)}}]};
 describe("선정 점검과 실행 근거",()=>{
  it("선정 개수·통과 판정 구분과 펼치지 않은 조회 잘림",async()=>{
   mockApi({"/api/runtime/checks":data});renderAt("/runtime/observe/checks","/runtime/observe/checks",<RuntimeCheckScope/>);
@@ -44,4 +44,25 @@ it("점검 2페이지를 유지하고 규칙 검색과 관측 필터를 함께 �
   fireEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
   expect(screen.getByText("CHK-OBS-001")).toBeTruthy();
   expect(screen.queryByText("CHK-OBS-037")).toBeNull();
+});
+
+it("같은 건수의 적용 상태를 전환해도 선택한 행과 기능 링크만 표시한다", async () => {
+  const items: RuntimeCheckCoverage["items"] = [
+    { ...data.items[0], operation: { ...data.items[0].operation, state: "expired", detail: "기록 만료" } },
+    { ...data.items[0], framework_id: "CHK-REQ-015", update: { ...data.items[0].update, id: "REQ-15" },
+      operation: { ...data.items[0].operation, state: "mismatch", detail: "세대 불일치" } },
+  ];
+  mockApi({ "/api/runtime/checks": { ...data, selected_count: 2, items } });
+  renderAt("/runtime/observe/checks", "/runtime/observe/checks", <RuntimeCheckScope />);
+  const states = within(await screen.findByRole("group", { name: "적용 상태" }));
+  fireEvent.click(states.getByRole("button", { name: "자료 만료 1" }));
+  await screen.findByText("2개 중 1개");
+  expect(screen.queryByText("CHK-REQ-015")).toBeNull();
+  fireEvent.click(states.getByRole("button", { name: "대상 불일치 1" }));
+  await screen.findByText("CHK-REQ-015");
+  expect(screen.queryByText("CHK-OBS-012")).toBeNull();
+  expect(screen.getByRole("link", { name: "사용자별 KV 캐시 격리" }).getAttribute("href"))
+    .toBe("/runtime/policy?feature_check=REQ-15");
+  fireEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
+  await screen.findByText("CHK-OBS-012");
 });

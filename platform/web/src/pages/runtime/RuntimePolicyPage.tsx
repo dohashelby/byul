@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./RuntimeCheckLinks";
 import { KeyValue } from "../../components/DetailPanel";
 import { CopyId, EvidenceBadge } from "./ui/Panels";
 import runtimeUi from "./ui/runtime-ui.module.css";
@@ -26,6 +27,7 @@ export function RuntimePolicyPage() {
   return (
     <div className={runtimeUi.surface}>
       <PageHead title="적용 정책" />
+      <RuntimeCheckLinks />
       <p className={rt.context}>추론 요청은 Gateway가 통제합니다. Cilium·Tetragon 정책은 ‘통제 적용’에서 확인하세요.</p>
       <Query q={q}>
         {(res) => {

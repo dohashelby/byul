@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./runtime/RuntimeCheckLinks";
 import { isIssue } from "./runtime/requestStats";
 import { Panel } from "./runtime/ui/Panels";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
@@ -172,6 +173,7 @@ export function RequestsPage() {
           <button className="btn btn-primary" type="submit">ID로 조회</button>
         </form>
       </PageHead>
+      <RuntimeCheckLinks />
       {(lookupError || (linkedId !== null && !selected)) && (
         <p id="request-id-error" className="small notice" role="alert">요청 ID는 32자리 16진수입니다.</p>
       )}

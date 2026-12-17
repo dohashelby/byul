@@ -55,7 +55,10 @@ platform/api/src/byul_platform/sources/check_update_evidence.py
 platform/api/src/byul_platform/sources/checklist_data.py
 platform/api/src/byul_platform/sources/checklist_evidence.py
 platform/api/src/byul_platform/sources/checklist_links.py
+platform/api/src/byul_platform/sources/checklist_network.py
+platform/api/src/byul_platform/sources/checklist_operation.py
 platform/api/src/byul_platform/sources/checklist_scope.py
+platform/api/src/byul_platform/sources/checklist_snapshot.py
 platform/api/src/byul_platform/sources/deployment_report.py
 platform/api/src/byul_platform/sources/evidence.py
 platform/api/src/byul_platform/sources/identity_scope.py
@@ -200,6 +203,7 @@ runtime/src/serving_runtime/observation/audit_health.py
 runtime/src/serving_runtime/observation/audit_time_index.py
 runtime/src/serving_runtime/observation/cache_observation.py
 runtime/src/serving_runtime/observation/cilium_status.py
+runtime/src/serving_runtime/observation/collection_privacy.py
 runtime/src/serving_runtime/observation/collectors.py
 runtime/src/serving_runtime/observation/dependency_baseline.py
 runtime/src/serving_runtime/observation/engine_audit_bundle.py
@@ -227,6 +231,7 @@ runtime/src/serving_runtime/observation/query.py
 runtime/src/serving_runtime/observation/relay_gap_log.py
 runtime/src/serving_runtime/observation/relay_gaps.py
 runtime/src/serving_runtime/observation/request_attribution.py
+runtime/src/serving_runtime/observation/request_signals.py
 runtime/src/serving_runtime/observation/request_trend.py
 runtime/src/serving_runtime/observation/retention.py
 runtime/src/serving_runtime/observation/scoped_journal.py

@@ -133,6 +133,17 @@ def test_viewer_cannot_read_refs_or_evidence(api):
     assert client.post('/api/auth/login',json=dict(username='test-viewer',password=password)).status_code==200
     linked=row(client.get('/api/runtime/checks').json())
     assert linked['report_ref'] is None and linked['result_ref'] is None and linked['evidence_ref'] is None
+    assert linked['finished_at'] is None
+    from byul_platform.sources.runtime import RuntimeUnauthorized
+    state = client.app.state.byul
+    def denied(path):
+        raise RuntimeUnauthorized("private-token-canary")
+    state.runtime.client.get = denied
+    response = client.get('/api/runtime/checks')
+    assert response.status_code == 200 and 'private-token-canary' not in response.text
+    items = response.json()['items']
+    assert len(items) == 37 and all(item['operation']['state'] == 'restricted' for item in items)
+    assert all(item['update_execution']['basis'] is None for item in items)
     assert linked['links']=={'report':None,'evidence':None}
     link,params=url(entry);assert client.get(link,params=params).status_code==403
 

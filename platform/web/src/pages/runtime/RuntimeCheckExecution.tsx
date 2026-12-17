@@ -1,3 +1,4 @@
+import { Time } from "../../components/Value";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../api/auth";
 import { Technical } from "./ui/RuntimeChrome";
@@ -5,6 +6,7 @@ import { Technical } from "./ui/RuntimeChrome";
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : null;
 const bindingReasons = new Map([
+  ["CURRENT_SCOPE_UNAVAILABLE", "현재 대상과 배포 세대 확인 필요"],
   ["CURRENT_VERIFICATION_MISSING", "승인 정책에 검증 정보 없음"],
   ["CURRENT_REPORT_NOT_FOUND", "승인한 보고서 버전 없음"],
   ["CURRENT_REPORT_AMBIGUOUS", "승인한 버전의 보고서가 여러 개입니다."],
@@ -51,10 +53,10 @@ export function RuntimeCheckExecution({ value, frameworkId }: { value: unknown; 
   const reasonText = view.state === "blocked" ? bindingReasons.get(reasons[0]) : undefined;
   return <section aria-label={`${frameworkId} UPDATE 실행 결과`}>
     <strong>{states[view.state]}</strong>
+    {typeof view.row.finished_at === "string" && <div><Time iso={view.row.finished_at} /></div>}
     {exporter && view.verdict && <div>기록 판정: {verdicts[view.verdict]}</div>}
     {!!reasons.length && <Technical title={reasonText ?? "사유 코드"}><ul>{reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></Technical>}
     {report && <div><Link to={report}>실행 보고서</Link></div>}
     {evidence && <div><a href={evidence}>UPDATE 원증거</a></div>}
-    {exporter && !report && !evidence && <div className="muted">조회 가능한 실행 근거 없음</div>}
   </section>;
 }

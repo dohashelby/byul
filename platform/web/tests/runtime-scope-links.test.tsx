@@ -83,10 +83,10 @@ describe("관측 범위와 증거 연결", () => {
   it("선정 점검의 미관측·지원 조건과 원증거 링크를 표시한다", async () => {
     const data: RuntimeCheckCoverage = { mapping_version: "test", fixed_sha: "a".repeat(40), pack_revision: 33,
       selected_count: 37, excluded_count: 40, truncated: true, source: { ...SOURCE, mode: "example" },
-      items: [{ framework_id: "CHK-OBS-012", question: "보존 기한", devs: ["DEV-12"], sources: ["record_retention"], rules: [],
+      items: [{ operation: { state: "unknown", setting: "미확인", detail: "운영 설정 미수집", source: null, observed_at: null }, framework_id: "CHK-OBS-012", question: "보존 기한", devs: ["DEV-12"], sources: ["record_retention"], rules: [],
         condition: "선택 집행", limitation: "관리 JSONL 범위", observation_state: "unobserved", observed_events: 0, declared_events: 0, related_events: 0,
         evidence_refs: [], update: { id: "OBS-12", revision: 4, retired: true, executor: null, sha256: "a".repeat(64) } },
-        { framework_id: "CHK-OBS-001", question: "필수 사건", devs: ["DEV-04"], sources: ["gateway"], rules: [],
+        { operation: { state: "unknown", setting: "미확인", detail: "운영 설정 미수집", source: null, observed_at: null }, framework_id: "CHK-OBS-001", question: "필수 사건", devs: ["DEV-04"], sources: ["gateway"], rules: [],
           condition: "관측 설정", limitation: "생산자 범위", observation_state: "observed", observed_events: 1, declared_events: 0, related_events: 1,
           evidence_refs: [{ evidence_id: "ev1", sha256: "b".repeat(64) }], update: { id: "OBS-01", revision: 4, retired: false, executor: "probe", sha256: "a".repeat(64) } }] };
     mockApi({ "/api/runtime/checks": data });

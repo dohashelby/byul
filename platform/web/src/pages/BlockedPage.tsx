@@ -1,3 +1,4 @@
+import { RuntimeCheckLinks } from "./runtime/RuntimeCheckLinks";
 import { isStopped } from "./runtime/requestStats";
 import { FilterBar, PageHead, SearchField } from "../components/Misc";
 import { RuntimeOrigin as OriginBadge } from "./runtime/ui/RuntimeChrome";
@@ -83,7 +84,8 @@ export function BlockedPage() {
   const networkLink = `/runtime/blocked${carry(params, { ...scope, section: "network" })}`;
   const sectionClass = `${runtimeUi.panel} card-pad ${p.blockedSection}`;
   const eventLink = (e: RuntimeEvent) => `/runtime/events${carry(params, { ...scope, sel: e.event_id })}`;
-  return <div className={runtimeUi.surface}><PageHead title="차단 내역" /><Query q={requests}>{() => <Query q={events}>{() => <>
+  return <div className={runtimeUi.surface}><PageHead title="차단 내역" />
+    <RuntimeCheckLinks /><Query q={requests}>{() => <Query q={events}>{() => <>
     <section className={p.networkSummary} aria-label="네트워크 차단 집계">
       <strong>네트워크</strong>
       <span>정책 차단 <Link to={networkLink} aria-label="정책 차단 목록 보기">{drops.policy}</Link>건</span>

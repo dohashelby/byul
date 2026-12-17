@@ -1,0 +1,42 @@
+{
+  "schema": "guard-sglang-lifecycle-release-rows/1",
+  "profile": "sglang-native-lifecycle-metadata/2",
+  "basis": "2026-12-18 사용자 결정(SGLang도 vLLM만큼 서빙 엔진 안 관측). 판본마다 이미지 digest(commit)와 관측 모듈 소스 SHA-256을 둔다. 0.5.22 행은 /1 관측기의 기존 고정값이며 태그 baa9befa 소스와 같다. 0.5.23 행은 태그 297e54fd 소스에서 만들었고, 관측 함수 단위로 0.5.22와 대조했다(docs/dev-1/sglang-engine-observation.md 3절). sglang.srt.entrypoints.http_server는 감싸지 않고 ASGI 미들웨어를 붙이기 전에 bytes만 확인한다. 두 행 모두 태그 소스 후보이고, 설치 bytes와 맞지 않는 모듈은 감싸지 않고 gap으로 남는다.",
+  "rows": [
+    {
+      "version": "0.5.22",
+      "commit": "5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "pin_status": "candidate_pin",
+      "source_sha256": {
+        "sglang.srt.managers.io_struct": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0",
+        "sglang.srt.runtime_context": "1b4e9cc6d9afa941d7d4619dab1f434a5b83072fe60f165008e68c3740e54aab",
+        "sglang.srt.managers.scheduler": "ab23556739fc4a1a089da5d33f8cb925c14b7c68ae564294b5ed13d96b427c36",
+        "sglang.srt.managers.tokenizer_manager": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+        "sglang.srt.managers.schedule_batch": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96",
+        "sglang.srt.mem_cache.common": "e8d3ff0a8a0357e04e048bd18bd56f109ac59d6e44b205d366d9c617b8effc7d",
+        "sglang.srt.mem_cache.memory_pool": "8251fab74646427510d9dc2a358668816c26c35d928c6817bf31fd6d7c8ed92c",
+        "sglang.srt.managers.scheduler_components.batch_result_processor": "bf45be863809db610712b68679a69ba9f9c011e63753f4f2244e3ca824ab1432",
+        "sglang.srt.entrypoints.http_server": "a89d20bb2fa8a86c511ab4d9d054f74d707423ab220f733ff25e62fcc0e49979"
+      }
+    },
+    {
+      "version": "0.5.23",
+      "commit": "f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "pin_status": "candidate_pin",
+      "source_sha256": {
+        "sglang.srt.managers.io_struct": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57",
+        "sglang.srt.runtime_context": "c36673ec3abb38e7f95c840fd6da8552de3b3f5e4ab5a498c22958e3988b4b1e",
+        "sglang.srt.managers.scheduler": "cb8f6de62ad1e200df34114cbcffec747e16d667eddbc719ccb9052723e8b4e5",
+        "sglang.srt.managers.tokenizer_manager": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+        "sglang.srt.managers.schedule_batch": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7",
+        "sglang.srt.mem_cache.common": "59e2b5ce9902f7633bdcad54bd57e2e98d546b0c97cfc2e9de560c511e13ad81",
+        "sglang.srt.mem_cache.memory_pool": "e077773e25c02be4dc597741e5f987375a221e595bccf92997dea684d5445a26",
+        "sglang.srt.managers.scheduler_components.batch_result_processor": "c446e77cbd2ba7af1c5d6d2b6a0dfd9dc94f2724d862112ff6b2945058c64ad2",
+        "sglang.srt.entrypoints.http_server": "d5d7ae6c5e8f403f9a46617377ab96977d9d4f1f263c0b90fc9fd2769eef061e"
+      },
+      "function_review": "0.5.22 대비 관측 함수 본문: TokenizerManager 4개·Scheduler.process_batch_result·ingest_requests·on_idle·ScheduleBatch.filter_batch·mem_cache.common.release_kv_cache 같음. Scheduler.abort_request는 abort 출력 전송이 send_abort_output으로 묶임, Scheduler.run_batch는 hicache 대기와 D2H 복사 함수 분리. 두 함수 모두 서명·인자·읽는 상태 필드(큐·배치·stream·device_module)는 같다."
+    }
+  ]
+}

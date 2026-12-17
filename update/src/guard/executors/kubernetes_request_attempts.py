@@ -12,6 +12,7 @@ from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from . import declared_record_absence, sensor_overlay_target
 from guard.configuration import SHARED_LIFECYCLE_OPTION
+from guard.adapters.sglang_lifecycle_release_rows import CAMPAIGN_PROFILE as _SGLANG_CAMPAIGN
 
 
 def shared_checkpoint_covered(packet,match_rows):
@@ -105,7 +106,8 @@ def normalize_policy(values):
 class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
     version="0.3.0";check_id="REQ-12";collection_profile=PROFILE;policy_prefix="attempt"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=REQUEST_ATTEMPTS_PROFILE
-    supported_native_profiles=KubernetesRequestTerminationExecutor.supported_native_profiles|{attempt_sensor.PROFILE,output_sensor.PROFILE}
+    # The SGLang stock overlay (/2, 2026-12-18) has no REQ-12 or LIF-12 projection yet: those stay declared absent.
+    supported_native_profiles=(KubernetesRequestTerminationExecutor.supported_native_profiles-{_SGLANG_CAMPAIGN})|{attempt_sensor.PROFILE,output_sensor.PROFILE}
     declared_procedures={PROFILE:"req12"}
 
     def _collect_declared(self,ctx):

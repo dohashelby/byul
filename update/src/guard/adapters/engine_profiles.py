@@ -47,7 +47,8 @@ PROFILES = _catalog()
 # Stable transport names describe a requested evidence feature, not an engine
 # version. The catalog owns that feature's reviewed release availability.
 TRANSPORT_FEATURES = {
-    'kubernetes-owned-sglang-termination-http-v1': 'sglang-native-lifecycle-metadata/1',
+    # The SGLang lifecycle transport serves the /1 observer (0.5.22) and the stock-overlay /2 (0.5.22, 0.5.23).
+    'kubernetes-owned-sglang-termination-http-v1': 'sglang_termination_http',
     'kubernetes-owned-native-route-http-v1': 'native_route',
     'kubernetes-owned-validation-error-http-v1': 'validation_error',
     'kubernetes-owned-model-authorization-http-v1': 'model_authorization',

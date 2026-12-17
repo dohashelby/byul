@@ -8,6 +8,7 @@ from . import vllm_lifecycle_sensor as sensor
 from . import vllm_termination_sensor as termination_sensor
 from . import vllm_fault_sensor as fault_sensor
 from . import sglang_request_termination_sensor as sglang_sensor
+from . import sglang_lifecycle_campaign_sensor as sglang_campaign
 from . import vllm_online_sensor as online
 from . import vllm_attempt_sensor as attempt
 from . import vllm_request_output_sensor as output_sensor
@@ -43,7 +44,7 @@ V6_PROFILE = "vllm-native-lifecycle-metadata/6"
 V6_SCHEMA = "guard-native-lifecycle-events/6"
 V7_PROFILE = "vllm-native-lifecycle-metadata/7"
 V7_SCHEMA = "guard-native-lifecycle-events/7"
-SCHEMAS = {fault_sensor.PROFILE:fault_sensor.SCHEMA,sglang_sensor.PROFILE:sglang_sensor.SCHEMA,termination_sensor.PROFILE:termination_sensor.SCHEMA,endpoint_sensor.PROFILE:endpoint_sensor.SCHEMA,generation_sensor.PROFILE:generation_sensor.SCHEMA,joint_sensor.PROFILE:joint_sensor.SCHEMA,startup_sensor.PROFILE:startup_sensor.SCHEMA,mapping_sensor.PROFILE:mapping_sensor.SCHEMA,read_sensor.PROFILE:read_sensor.SCHEMA,weight_sensor.PROFILE:weight_sensor.SCHEMA,profiler_sensor.PROFILE:profiler_sensor.SCHEMA,init_sensor.PROFILE:init_sensor.SCHEMA,rank_sensor.PROFILE: rank_sensor.SCHEMA, stream_sensor.PROFILE: stream_sensor.SCHEMA, output_sensor.PROFILE: output_sensor.SCHEMA, sensor.PROFILE: sensor.SCHEMA, online.PROFILE: online.SCHEMA, attempt.PROFILE: attempt.SCHEMA, LEGACY_PROFILE: LEGACY_SCHEMA, V2_PROFILE: V2_SCHEMA, V3_PROFILE: V3_SCHEMA, V4_PROFILE: V4_SCHEMA, V5_PROFILE: V5_SCHEMA, V6_PROFILE: V6_SCHEMA, V7_PROFILE: V7_SCHEMA, release_sensor.PROFILE: release_sensor.SCHEMA, init_release.PROFILE: init_release.SCHEMA}
+SCHEMAS = {fault_sensor.PROFILE:fault_sensor.SCHEMA,sglang_sensor.PROFILE:sglang_sensor.SCHEMA,sglang_campaign.PROFILE:sglang_campaign.SCHEMA,termination_sensor.PROFILE:termination_sensor.SCHEMA,endpoint_sensor.PROFILE:endpoint_sensor.SCHEMA,generation_sensor.PROFILE:generation_sensor.SCHEMA,joint_sensor.PROFILE:joint_sensor.SCHEMA,startup_sensor.PROFILE:startup_sensor.SCHEMA,mapping_sensor.PROFILE:mapping_sensor.SCHEMA,read_sensor.PROFILE:read_sensor.SCHEMA,weight_sensor.PROFILE:weight_sensor.SCHEMA,profiler_sensor.PROFILE:profiler_sensor.SCHEMA,init_sensor.PROFILE:init_sensor.SCHEMA,rank_sensor.PROFILE: rank_sensor.SCHEMA, stream_sensor.PROFILE: stream_sensor.SCHEMA, output_sensor.PROFILE: output_sensor.SCHEMA, sensor.PROFILE: sensor.SCHEMA, online.PROFILE: online.SCHEMA, attempt.PROFILE: attempt.SCHEMA, LEGACY_PROFILE: LEGACY_SCHEMA, V2_PROFILE: V2_SCHEMA, V3_PROFILE: V3_SCHEMA, V4_PROFILE: V4_SCHEMA, V5_PROFILE: V5_SCHEMA, V6_PROFILE: V6_SCHEMA, V7_PROFILE: V7_SCHEMA, release_sensor.PROFILE: release_sensor.SCHEMA, init_release.PROFILE: init_release.SCHEMA}
 def _add_profile_schemas(target, rows):
     # Profile identity chooses source bytes, parser rules and engine binding.
     # Reject collisions before any of those dispatchers can select a different
@@ -422,6 +423,9 @@ def public_commit(profile):
     if configured.contains(profile):return configured.row(profile)['commit']
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return release_sensor.COMMIT
     if profile==sglang_sensor.PROFILE:return sglang_sensor.COMMIT
+    # The stock-overlay profile (2026-12-18) takes its image digest from the side's release row
+    # (`sglang_lifecycle_release_rows`); a caller that does not name the release fails closed.
+    if profile==sglang_campaign.PROFILE:raise ValueError("LIFECYCLE_RELEASE_SELECTION_REQUIRED")
     if profile in {release_sensor.PROFILE,init_release.PROFILE}:return release_sensor.COMMIT
     return termination_sensor.COMMIT if profile==termination_sensor.PROFILE else sensor.COMMIT
 
@@ -441,6 +445,7 @@ def asset_supported(profile, raw, *, request_key_sha256=None, model_read_scope_s
     if profile==init_release.PROFILE:return raw==Path(init_release.__file__).read_bytes()
     if profile==fault_sensor.PROFILE:return raw==Path(fault_sensor.__file__).read_bytes()
     if profile==sglang_sensor.PROFILE:return raw==Path(sglang_sensor.__file__).read_bytes()
+    if profile==sglang_campaign.PROFILE:return raw==Path(sglang_campaign.__file__).read_bytes()
     if profile==termination_sensor.PROFILE:return raw==Path(termination_sensor.__file__).read_bytes()
     if profile == endpoint_sensor.PROFILE:return raw == Path(endpoint_sensor.__file__).read_bytes()
     if profile == generation_sensor.PROFILE:return raw == Path(generation_sensor.__file__).read_bytes()
@@ -499,6 +504,7 @@ def source_hashes(profile):
     if profile==init_release.PROFILE:return {**release_sensor.source_rows(sensor.SOURCE_SHA),**init_release.SOURCE_ADDITIONS}
     if profile==fault_sensor.PROFILE:return {**source_hashes(termination_sensor.PROFILE),**fault_sensor.SOURCE_ADDITIONS}
     if profile==sglang_sensor.PROFILE:return dict(sglang_sensor.SOURCE_SHA)
+    if profile==sglang_campaign.PROFILE:raise ValueError("LIFECYCLE_RELEASE_SELECTION_REQUIRED")
     if profile==termination_sensor.PROFILE:return {**sensor.SOURCE_SHA,**termination_sensor.SOURCE_ADDITIONS}
     if profile == endpoint_sensor.PROFILE:return {**source_hashes(generation_sensor.PROFILE),**endpoint_contract.SOURCE_SHA256}
     if profile == generation_sensor.PROFILE:return {**source_hashes(joint_sensor.PROFILE),**generation_contract.SOURCE_SHA256}
@@ -546,6 +552,7 @@ def points(profile):
     if configured.contains(profile):return {module: row['classes'] for module, row in configured.row(profile)['sources'].items()}
     if profile==fault_sensor.PROFILE:return sensor.POINTS
     if profile==sglang_sensor.PROFILE:return sglang_sensor.POINTS
+    if profile==sglang_campaign.PROFILE:return sglang_sensor.POINTS
     if profile==termination_sensor.PROFILE:return sensor.POINTS
     if profile == endpoint_sensor.PROFILE:return sensor.POINTS
     if profile == generation_sensor.PROFILE:return sensor.POINTS
@@ -706,7 +713,7 @@ def point_sources(profile):
     if profile==campaign.CAMPAIGN_030_PROFILE:return point_sources(release_sensor.PROFILE)
     if profile in campaign.PROFILES:return point_sources(termination_sensor.PROFILE)
     if profile in {v[0] for v in release_observation.PROFILES.values()}:return point_sources(release_sensor.PROFILE)
-    if profile==sglang_sensor.PROFILE:
+    if profile in {sglang_sensor.PROFILE,sglang_campaign.PROFILE}:
         from .sglang_request_termination import POINT_MODULE
         return dict(POINT_MODULE)
     result={cls+"."+method:module for module,classes in points(profile).items()

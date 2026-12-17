@@ -70,6 +70,15 @@ class EngineProvider:
         """
         return False
 
+    def lifecycle_overlay(self, version):
+        """The release's stock lifecycle overlay {profile, checks}, or None (2026-12-18).
+
+        None (every vLLM release) keeps the campaign's own composite lifecycle profile for every shared
+        lifecycle member. A dict names the lifecycle profile the front step attaches through the sensor
+        chain alone (no launch change) and the shared members that read its records.
+        """
+        return None
+
     def serving_readiness_path(self, version):
         """HTTP path of the release's declared Kubernetes readiness probe, or None when undeclared.
 
@@ -476,9 +485,15 @@ class SglangProvider(EngineProvider):
         from .vllm import CHAT_TEMPLATE_SHA256, CHAT_TEMPLATE_CONTAINER_PATH
         return {'sha256': CHAT_TEMPLATE_SHA256, 'container_path': CHAT_TEMPLATE_CONTAINER_PATH}
 
+    def lifecycle_overlay(self, version):
+        from .sglang_release_profiles import lifecycle_overlay
+        return lifecycle_overlay(version)
+
     def stock_overlay_free(self, version, executor):
         # The row's stock-campaign admission boots the stock launch only, with no guard sensor or
         # overlay (`stock_campaign.basis`); the front step publishes no overlay key for it.
+        # A row with a `lifecycle_overlay` (2026-12-18) declares its overlay on the target, so the
+        # overlay-free admission applies only to a target that carries no overlay part.
         from .sglang_release_profiles import stock_campaign
         admission = stock_campaign(version)
         return admission is not None and executor in admission['executors']

@@ -39,7 +39,27 @@ def stock_campaign(version):
             or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict
             or not set(admission["engine_records"]) <= set(admission["executors"])):
         raise ValueError("STOCK_CAMPAIGN_ADMISSION_INVALID")
+    overlay = admission.get("lifecycle_overlay")
+    if overlay is not None:
+        declared = {cid for row in admission["engine_records"].values() for cid in (row or {}).get("checks", [])}
+        if (type(overlay) is not dict or set(overlay) != {"profile", "checks"} or type(overlay["profile"]) is not str
+                or type(overlay["checks"]) is not list or not overlay["checks"]
+                or any(type(cid) is not str or len(cid) != 6 for cid in overlay["checks"])
+                or len(set(overlay["checks"])) != len(overlay["checks"]) or declared & set(overlay["checks"])):
+            raise ValueError("STOCK_CAMPAIGN_ADMISSION_INVALID")
     return admission
+
+
+def lifecycle_overlay(version):
+    """The release's stock lifecycle overlay (2026-12-18): {profile, checks} or None.
+
+    The front step attaches this lifecycle profile through the sensor chain only (no launch change)
+    and gives its prepared manifest to the named checks; their engine records are read, not declared
+    absent. A row without it attaches nothing (the 2026-12-13 stock path).
+    """
+    admission = stock_campaign(version)
+    overlay = (admission or {}).get("lifecycle_overlay")
+    return deepcopy(overlay) if overlay is not None else None
 
 
 def http_profile(version, image):

@@ -342,6 +342,20 @@ def engine_record_absence_dispatch(environments, checks):
     return rows
 
 
+def lifecycle_overlay_members(environment):
+    """The shared lifecycle members that read a side's prepared manifest (2026-12-18).
+
+    A release with a stock lifecycle overlay (provider data, SGLang) names its own readers; the other members
+    keep their declared engine-record absence. Every other release (vLLM) gives it to every member.
+    """
+    from guard.adapters.engine_provider import get_provider
+    try:
+        overlay = get_provider(environment.engine.name).lifecycle_overlay(environment.engine.version)
+    except (AttributeError, ValueError):
+        overlay = None
+    return tuple(SHARED_LIFECYCLE_SESSION_ORDER) if overlay is None else tuple(overlay["checks"])
+
+
 def absence_entry_checks(config):
     """Checks whose campaign entry is the declared engine-record absence path (they bind no callback session)."""
     overlays = config.get("check_config") or {}
@@ -775,8 +789,10 @@ def main(argv=None):
         fragments.append((side, {pack.checks[check_id].executor: {"prepared": path}}, check_id))
     for item in args.lifecycle_prepared:
         side, path = _side_path(item)
+        members = lifecycle_overlay_members(dict(zip(SIDES, environments, strict=True)).get(side))
         fragments.extend((side, {pack.checks[cid].executor: {"prepared": path}}, cid)
-                         for cid in SHARED_LIFECYCLE_SESSION_ORDER if cid in config["update"]["allowed_checks"])
+                         for cid in SHARED_LIFECYCLE_SESSION_ORDER
+                         if cid in config["update"]["allowed_checks"] and cid in members)
     merged = merge_fragments(config, pack, fragments)
     scenarios = declare_scenarios(config, pack, environments, args.declare_scenarios) if args.declare_scenarios else {}
     write(config, args.out)

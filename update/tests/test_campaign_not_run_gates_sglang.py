@@ -4,10 +4,12 @@ The same census as `test_campaign_not_run_gates.py` (vLLM 0.30.0 → 0.31.0), on
 step runs with `--pair 0.5.22,0.5.23 --engine sglang`:
 
 - 43 single-L4 checks, SGLang 0.5.22 (baseline) and 0.5.23 (candidate) environments with the pinned images
-  of `adapters/assets/sglang_release_profiles.json`, stock `lab: false` targets WITHOUT any guard sensor
-  overlay (the front step attaches none on a stock-only release: no lifecycle, callback or profiler part);
-- the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (no
-  lifecycle prepared, no callback session), the OBS-11 record session and REQ-13 route target and roles;
+  of `adapters/assets/sglang_release_profiles.json`, stock `lab: false` targets carrying only the release
+  rows' lifecycle overlay (2026-12-18: the sensor chain's lifecycle part, environment and mounts, no argument;
+  no callback or profiler part), declared by the front step's own `attach_sensors` on its own render;
+- the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (the
+  overlay's `/2` lifecycle prepared for LIF-10 only, no callback session), the OBS-11 record session and REQ-13
+  route target and roles;
   the supply window on for exactly the checks the release rows name (`stock_campaign.supply_window`,
   2026-12-15 user decision; `campaign_update.campaign_window_checks`), role files named and the role producer
   present as the front step does; those checks are dispatched inside the per-version window after the front
@@ -35,18 +37,20 @@ import pytest
 
 from guard import application
 from guard.adapters.engine_provider import get_provider
-from guard.adapters.sglang_release_profiles import release_profile
+from guard.adapters.sglang_release_profiles import lifecycle_overlay, release_profile
+from guard.collectors import lifecycle
 from guard.core import run
 from guard.core.execution_recipe import bind_recipe
 from guard.core.select import select
 from guard.configuration import reviewed_normal_executors
-from guard.executors import passive_api_hop, registry
+from guard.executors import execution_scope, passive_api_hop, registry
+from guard.executors.sensor_overlay_target import stock_container_record
 from guard.executors.base import EvidenceDraft
 from guard.executors.kubernetes_passive_egress_policy import CILIUM_AGENT_IMAGE, CILIUM_AGENT_IMAGE_ID
 from guard.models import DataOrigin, Environment, ExecStatus, Mode, Side, canonical_json, load_pack, sha256_hex, utcnow
 from guard.store import Store
 from guard.store.packs import put_pack
-from tests.test_campaign_not_run_gates import RUN_STAND_IN_NOT_RUN, _blocked, front  # noqa: F401 - shared fixture
+from tests.test_campaign_not_run_gates import REPOSITORY, RUN_STAND_IN_NOT_RUN, _blocked, front  # noqa: F401 - shared fixture
 from tests.test_model_preparation_integration import full_inputs
 from tools import campaign_config as campaign
 
@@ -123,19 +127,38 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     # the CI temporary directory (`/home/runner/work/_temp/...`) does not, so the paths are fixed node paths.
     host = Path("/srv/byul-census")
     for side in SIDES:
-        metadata, _, _, _ = stock.render_side(host / "render", f"census-sglang-{side}", releases[side],
-                                              host / "model", approved_template=True, request_logging=True,
-                                              responses_store=True)
+        metadata, deployment, _, _ = stock.render_side(host / "render", f"census-sglang-{side}", releases[side],
+                                                       host / "model", approved_template=True, request_logging=True,
+                                                       responses_store=True)
+        stock_pod = {"spec": deepcopy(deployment["spec"]["template"]["spec"])}
+        # The release rows' lifecycle overlay (2026-12-18), attached exactly as `attach_stock_lifecycle` does.
+        hosts = {name: str(host / side / name) for name in
+                 ("sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces")}
+        front.attach_sensors(deployment, metadata, hosts, {"lifecycle": "0" * 64}, middleware=False)
+        assert metadata["sensor_overlay"]["args"] == [] and deployment["spec"]["template"]["spec"]["containers"][0][
+            "args"] == metadata["launch"]["argv"]
         original = json.loads(paths[side]["target"].read_bytes())
         original["engine"]["command"] = list(metadata["launch"]["command"])
         original["comparison_config"] = {**original.get("comparison_config", {}),
                                          "launch": stock.comparison_launch(metadata)}
+        original["guard_sensor_overlay"] = deepcopy(metadata["sensor_overlay"]["declaration"])
+        original["guard_sensor_mounts"] = {"schema": execution_scope.SENSOR_MOUNTS_SCHEMA,
+                                           "mounts": deepcopy(metadata["sensor_overlay"]["mounts"]),
+                                           "volumes": deepcopy(metadata["sensor_overlay"]["volumes"])}
+        original["guard_stock_container"] = stock_container_record(stock_pod, "engine")
         targets[side] = _stock_target(original)
         target_paths[side] = published / f"{side}-target.json"
     # The candidate target is published only after the baseline dispatch (`after_baseline`).
     target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))
-    # Stock-only states: no lifecycle prepared, no callback session (front step `prepare_stock_side`).
-    states = {side: {} for side in SIDES}
+    # Stock-only states (front step `prepare_stock_side`): the overlay's /2 lifecycle prepared of each release for
+    # the checks the rows name (LIF-10), no callback session.
+    states = {}
+    for side in SIDES:
+        declared = lifecycle_overlay(VERSIONS[side])
+        assets = tmp_path / "front" / side / "lifecycle-prepared"
+        assets.parent.mkdir(parents=True)
+        lifecycle.prepare_assets(assets, REPOSITORY, profile=declared["profile"], release=VERSIONS[side])
+        states[side] = {"lifecycle_prepared": assets / "manifest.json", "lifecycle_checks": list(declared["checks"])}
     # Supply window (2026-12-15): the release rows' checks, planned as the front step plans them; the role
     # producer exists before guard starts and the role files are only named (published inside the window).
     window = [cid for cid in front.campaign_window_checks(front.stock_release_pair(stock, releases), "sglang")

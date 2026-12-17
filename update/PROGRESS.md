@@ -1,3 +1,28 @@
+## 2026-12-18 — SGLang 서빙 엔진 안 관측 1단계: 기동 명령을 바꾸지 않는 lifecycle 오버레이(/2)와 LIF-10(사용자 결정 "sglang이 vllm 만큼의 엔진 내부 관측")
+
+- 한 일:
+  - 결정 기록(DECISIONS 2026-12-18)과 설계 문서 `docs/dev-1/sglang-engine-observation.md`를 썼다. 2026-12-13의 "SGLang 엔진 안 센서 안 함"을 대체한다.
+  - 관측기 `adapters/sglang_lifecycle_campaign_sensor.py`(profile `/2`):
+    - 기존 `/1` 요청 종료 관측기 bytes를 그대로 쓰고, 판본 행 `adapters/assets/sglang_lifecycle_release_rows.json`(0.5.22·0.5.23 이미지 digest·모듈 해시)의 고정값을 넣는다.
+    - ASGI 미들웨어는 `http_server` import hook으로 붙인다(기동 인자 없음).
+    - 기록은 분할(rolling) 모드다.
+  - 0.5.23 행은 태그 소스(GitHub raw)로 관측 함수 11개를 0.5.22와 함수 단위로 대조해 만들었다. 9개는 본문이 같고, `Scheduler.abort_request`·`run_batch` 2개는 내부만 바뀌었다. 확장 패키지의 별도 도출 표와 해시가 같다.
+  - 연결한 곳:
+    - 판본 데이터 `stock_campaign.lifecycle_overlay`(LIF-10)와 provider `lifecycle_overlay`
+    - 엔진 profile 행 `sglang-stock-lifecycle-overlay/1`(전송 기능 `sglang_termination_http`)
+    - lifecycle 준비·재검증(판본 행 결속)
+    - 파서·변환기의 판본별 고정값
+      - 정책의 vLLM 전용 범위 `engine_core`는 `scopes_not_in_engine`으로 미검증 기록
+      - 종료된 보조 프로세스 기록은 `exit_closed` 규칙으로 처리
+    - LIF-10 공유 세션 checkpoint 분기
+    - 앞단 `attach_stock_lifecycle`(lifecycle 부분만, 인자 없음)
+    - SUP-04 오버레이 코드 선언
+  - LIF-12·REQ-12는 변환기가 생길 때까지 원인 코드(`SGLANG_REQUEST_ATTEMPT_PROJECTION_ABSENT`)로 남긴다.
+  - 소스 목록 b10b8409와 검토 기록을 넣었다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI로 확인한다. 새 시험은 `tests/test_sglang_stock_lifecycle_overlay.py`이고, 기존 SGLang 수명·관문·앞단 시험을 오버레이 기준으로 고쳤다.
+- 다음 단계: CI 통과 뒤 GPU 실측으로 설치 bytes 대조·미들웨어 부착·프로세스별 기록·분할 기록을 확인한다. 그 뒤 REQ-12·LIF-12 변환기, LIF-07·14, REQ-17·18 callback, REQ-07·OBS-09로 간다.
+- 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.
+
 ## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")
 
 - 한 일:

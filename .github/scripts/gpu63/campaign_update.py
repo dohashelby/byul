@@ -143,10 +143,12 @@ def sensor_overlay_conditions(states):
     for side, state in states.items():
         # A stock-only release (SGLang, 2026-12-13) carries no overlay: no arguments, no wrapper.
         args = list((state["overlay"] or {}).get("args", []))
-        wrapped = args[:2] == list(LIFECYCLE_MIDDLEWARE_ARGS)
+        wrapped = args[:2] == list(LIFECYCLE_MIDDLEWARE_ARGS) or state.get("asgi_import_hook") is True
+        # A release without a middleware option (SGLang, 2026-12-18) gets the same wrapper from an import hook.
         conditions[side] = {
             "version": state["release"]["version"], "args": args,
-            "request_path_wrapped_by": PROFILER_MIDDLEWARE if wrapped else None,
+            "request_path_wrapped_by": (PROFILER_MIDDLEWARE + " (import hook)" if state.get("asgi_import_hook") is True
+                                        else PROFILER_MIDDLEWARE if wrapped else None),
             "applies_to": ("every HTTP request of this version; timing checks (LIF-03, REQ-17, REQ-18) include "
                            "this wrapper" if wrapped else "no guard ASGI wrapper on this version")}
     return conditions
@@ -412,6 +414,10 @@ def stock_release_pair(stock, releases):
     present = [admission is not None for admission in admissions.values()]
     if any(present) and not all(present):
         raise ValueError("CAMPAIGN_ENGINE_PAIR_MIXED")
+    # The lifecycle overlay (2026-12-18) is the same declaration on both versions or the pair is refused.
+    if all(present) and len({json.dumps(admission.get("lifecycle_overlay"), sort_keys=True)
+                             for admission in admissions.values()}) != 1:
+        raise ValueError("CAMPAIGN_STOCK_LIFECYCLE_MIXED")
     return admissions if all(present) else {}
 
 
@@ -462,10 +468,54 @@ def prepare_stock_side(stock, root, side, release, model_root, *, collection_pro
     record_dirs = record_transport_assets(stock, folder)
     # The PLT-09 lab receivers and the lab Gateway share the namespace; the stock Pod checks leave them out.
     metadata["lab_roles"] = sorted({*RECORD_ROLES.values(), *GATEWAY_ROLES.values()})
-    return {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
-            "probe": probe, "cache": cache, "folder": folder, "overlay": None, "stock_only": True,
-            "record_dirs": record_dirs, "overlay_hosts": {}, "session": None, "chain": None, "callback": None,
-            "native_input": None, "requalify": False, "projection_window": None}
+    state = {"side": side, "run": run, "release": release, "metadata": metadata, "deployment": deployment,
+             "probe": probe, "cache": cache, "folder": folder, "overlay": None, "stock_only": True,
+             "record_dirs": record_dirs, "overlay_hosts": {}, "session": None, "chain": None, "callback": None,
+             "native_input": None, "requalify": False, "projection_window": None}
+    declared = (stock.stock_admission(release) or {}).get("lifecycle_overlay")
+    if declared is not None:
+        state.update(attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared))
+    return state
+
+
+def attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared):
+    """The release row's lifecycle overlay on a stock-only release (2026-12-18 user decision).
+
+    `declared` is the row's `stock_campaign.lifecycle_overlay` ({profile, checks}). The lifecycle part alone
+    joins the sensor chain: no callback, native-input or startup-trace part, and no argument (`attach_sensors`
+    with neither middleware nor profiler), so the launch stays the release's stock argv and the target's
+    `guard_sensor_overlay` names only the environment. The engine has no middleware option: the observer adds
+    its ASGI middleware from an import hook (`asgi_import_hook`). Only `checks` get the prepared manifest; the
+    other lifecycle members keep their declared engine-record absence.
+    """
+    import shutil
+    from guard.collectors import lifecycle
+    assets = folder / "lifecycle-prepared"
+    prepared = lifecycle.prepare_assets(assets, stock.UPDATE.parent, profile=declared["profile"],
+                                        release=release["version"])
+    if lifecycle.load_prepared(assets / "manifest.json") != prepared:
+        raise ValueError("CAMPAIGN_LIFECYCLE_PREPARED_CHANGED")
+    pod_assets = folder / "lifecycle-assets"
+    shutil.copytree(assets, pod_assets)
+    pod_assets.chmod(0o755)
+    (pod_assets / "data").mkdir(mode=0o755)  # Mount point of the writable journal inside the read-only assets.
+    for asset in pod_assets.iterdir():
+        if asset.is_file():
+            os.chown(asset, ENGINE_UID, 0)
+            asset.chmod(0o444)
+    journal = _owned_directory(folder / "lifecycle-data", 0o755)
+    _owned_directory(journal / prepared["session"], 0o700, engine=True)
+    # PART_MOUNTS["lifecycle"] needs the traces mount even without profiler arguments.
+    traces = _owned_directory(folder / "profiler-traces", 0o755)
+    _owned_directory(traces / prepared["session"], 0o700, engine=True)
+    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets})
+    parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
+    hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
+             "lifecycle-data": str(journal), "profiler-traces": str(traces)}
+    overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False, middleware=False)
+    return {"overlay": overlay, "overlay_hosts": hosts, "lifecycle_prepared": assets / "manifest.json",
+            "session": prepared["session"], "chain": chain, "lifecycle_checks": list(declared["checks"]),
+            "asgi_import_hook": True}
 
 
 def prepare_native_input(stock, folder, release):
@@ -1337,7 +1387,9 @@ def overlay_code_declaration(state):
     hosts = state["overlay_hosts"]
     points = {name: SENSOR_MOUNTS[name][0] for name in hosts}
     files = {}
-    for name in (*OVERLAY_CODE_MOUNTS, *(name for name in OPTIONAL_OVERLAY_CODE_MOUNTS if name in hosts)):
+    # A lifecycle-only chain (SGLang, 2026-12-18) mounts no callback sensor: only mounted code paths are scanned.
+    for name in (*(name for name in OVERLAY_CODE_MOUNTS if name in hosts),
+                 *(name for name in OPTIONAL_OVERLAY_CODE_MOUNTS if name in hosts)):
         root, base = Path(hosts[name]), points[name].rstrip("/")
         for path in sorted(root.rglob("*")):
             if path.is_symlink() or not path.is_file():
@@ -1365,9 +1417,10 @@ def target_additions(stock, kubeconfig, state, side, result):
 
     def augment(target, env):
         target = cilium(target, env)
-        # A stock-only release puts no guard file on the engine's code paths: nothing to declare (the schema
-        # has no empty declaration; absent means none).
-        if not state.get("stock_only"):
+        # A version without an overlay puts no guard file on the engine's code paths: nothing to declare (the
+        # schema has no empty declaration; absent means none). A stock-only release with its lifecycle overlay
+        # (2026-12-18) declares the chain files like every overlay-carrying version.
+        if state.get("overlay") is not None:
             try:
                 target = {**target, "guard_overlay_code": overlay_code_declaration(state)}
             except (KeyError, OSError, TypeError, ValueError) as error:
@@ -1429,7 +1482,8 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
     # the target only, and the executors read the release's declared engine-record absence themselves.
     fragments = [(side, {pack.checks[cid].executor: {"prepared": str(states[side]["lifecycle_prepared"])}}, cid)
                  for side in SIDES for cid in SHARED_LIFECYCLE_SESSION_ORDER
-                 if cid in selected and states[side].get("lifecycle_prepared") is not None]
+                 if cid in selected and states[side].get("lifecycle_prepared") is not None
+                 and cid in states[side].get("lifecycle_checks", SHARED_LIFECYCLE_SESSION_ORDER)]
     # One callback session per version; the candidate manifests appear with its target. A check on its
     # declared engine-record absence entry (both releases declare no callback records, 2026-12-13) binds none.
     absence_entries = campaign.absence_entry_checks(config)
@@ -1614,7 +1668,8 @@ def execute(args):
             result["stock_admission"] = {side: {"executors": list(row["executors"]),
                                                 "engine_record_absence": {name: item.get("cause") for name, item
                                                                           in row["engine_records"].items()},
-                                                "supply_window": list(row.get("supply_window", []))}
+                                                "supply_window": list(row.get("supply_window", [])),
+                                                "lifecycle_overlay": row.get("lifecycle_overlay")}
                                          for side, row in admissions.items()}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
@@ -1631,7 +1686,8 @@ def execute(args):
             states = {side: prepare_side(stock, root, side, releases[side], args.model_root,
                                          collection_probe="OBS-11" in checks) for side in SIDES}
         result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
-        if not stock_only:
+        # Every sensor-carrying version, a stock-only one with its lifecycle overlay included (2026-12-18).
+        if any(states[side].get("chain") is not None for side in SIDES):
             stock.save(export, "sensor-chains.json", {side: states[side]["chain"] for side in SIDES})
         if not stock_only and set(STARTUP_TRACE_CHECKS) & set(checks):
             # One trace session per version, bound to the confirmed policy (SUP-05·09·11 approval).

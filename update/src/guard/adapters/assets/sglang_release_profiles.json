@@ -51,7 +51,8 @@
       "usage_report_source": null,
       "stock_campaign": {
         "schema": "guard-stock-campaign-admission/1",
-        "basis": "엔진 안 guard 센서(lifecycle·callback·profiler)는 vLLM 고정값이라 SGLang 기본 이미지에는 붙이지 않는다. 아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기만 실제로 하고, 엔진 기록이 필요한 단계는 미시도와 원인 코드로 남긴다.",
+        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인(lifecycle 부분)만 붙여 `lifecycle_overlay.checks`의 엔진 기록을 읽는다(ASGI 미들웨어는 import hook). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
+        "lifecycle_overlay": {"profile": "sglang-native-lifecycle-metadata/2", "checks": ["LIF-10"]},
         "executors": [
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
@@ -67,8 +68,8 @@
                              "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
                                    "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
-          "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
-                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"}
+          "request_termination": {"cause": "SGLANG_REQUEST_ATTEMPT_PROJECTION_ABSENT", "checks": ["LIF-12", "REQ-12"],
+                                  "next": "SGLang 요청 수명 기록(/2)을 REQ-12·LIF-12 관측 형식으로 바꾸는 변환기(2026-12-18 결정 다음 단계)"}
         }
       }
     },
@@ -120,7 +121,8 @@
       "usage_report_source": null,
       "stock_campaign": {
         "schema": "guard-stock-campaign-admission/1",
-        "basis": "엔진 안 guard 센서(lifecycle·callback·profiler)는 vLLM 고정값이라 SGLang 기본 이미지에는 붙이지 않는다. 아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기만 실제로 하고, 엔진 기록이 필요한 단계는 미시도와 원인 코드로 남긴다.",
+        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인(lifecycle 부분)만 붙여 `lifecycle_overlay.checks`의 엔진 기록을 읽는다(ASGI 미들웨어는 import hook). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
+        "lifecycle_overlay": {"profile": "sglang-native-lifecycle-metadata/2", "checks": ["LIF-10"]},
         "executors": [
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
@@ -136,8 +138,8 @@
                              "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
                                    "next": "기본 대상에는 소유 profiler 범위가 없어 /start_profile을 보내지 않는다"},
-          "request_termination": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-10", "LIF-12", "REQ-12"],
-                                  "next": "SGLang 요청 종료·재시도 관측기(0.5.22 /1 후보는 entrypoint 교체가 필요해 기본 대상에 못 붙인다)"}
+          "request_termination": {"cause": "SGLANG_REQUEST_ATTEMPT_PROJECTION_ABSENT", "checks": ["LIF-12", "REQ-12"],
+                                  "next": "SGLang 요청 수명 기록(/2)을 REQ-12·LIF-12 관측 형식으로 바꾸는 변환기(2026-12-18 결정 다음 단계)"}
         }
       }
     }

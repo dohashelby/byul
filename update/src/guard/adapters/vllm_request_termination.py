@@ -7,6 +7,8 @@ from .vllm_lifecycle_links import assignment, asgi_assignment, fresh_assignment
 from .vllm_lifecycle_release_catalog import CAMPAIGN_PROFILES as _RELEASE_CAMPAIGNS
 # Recordings that carry native23 termination rows (/23, the /38 composite, catalog variants /41·/42).
 _NATIVE23_PROFILES = frozenset({'vllm-native-lifecycle-metadata/23', 'vllm-native-lifecycle-metadata/38', *_RELEASE_CAMPAIGNS})
+# SGLang request-lifecycle profiles (/1 launcher-owned, /2 stock overlay, 2026-12-18).
+_SGLANG_PROFILES = frozenset({'sglang-native-lifecycle-metadata/1', 'sglang-native-lifecycle-metadata/2'})
 
 SCOPES = frozenset({"asgi_transport", "frontend_request", "engine_core", "scheduler_state",
     "worker_batch", "kv_references", "gpu_transfers"})
@@ -22,14 +24,17 @@ def clock(context):
 
 
 def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, request_hmac=None):
-    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')=='sglang-native-lifecycle-metadata/1'for r in packet['recordings']):
+    if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')in _SGLANG_PROFILES for r in packet['recordings']):
         from .sglang_request_termination import project_native as project_sglang
-        projected=project_sglang(packet,request_sha256,max_delay_ms,required_scopes)
+        profile=next(r['capture']['records'][0]['payload']['profile']for r in packet['recordings']if type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')in _SGLANG_PROFILES)
+        projected=project_sglang(packet,request_sha256,max_delay_ms,required_scopes,profile=None if profile=='sglang-native-lifecycle-metadata/1'else profile)
         rows=projected['scope_status']
-        return {**projected,'whole_scope_complete':projected['native_termination_verified'],
+        # A required scope the engine has no point for (2026-12-18) leaves the whole scope incomplete.
+        complete=projected['native_termination_verified']and not projected.get('scopes_not_in_engine')
+        return {**projected,'whole_scope_complete':complete,
             'deadline_conflict_candidates':[],'activation_steps':rows,'activation_violations':[],
             'activation_missing':[r['scope']for r in rows if not r['termination_verified']],
-            'activation_scope_complete':projected['native_termination_verified']}
+            'activation_scope_complete':complete}
     if type(packet)is dict and type(packet.get('recordings'))is list and any(type(r)is dict and type(r.get('capture'))is dict and r['capture'].get('records')and r['capture']['records'][0].get('payload',{}).get('profile')in _NATIVE23_PROFILES for r in packet['recordings']):
         from .vllm_termination_projection import project_native as project23
         return project23(packet,request_sha256,max_delay_ms,required_scopes)

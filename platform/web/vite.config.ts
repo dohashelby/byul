@@ -13,6 +13,11 @@ const auditRows = readFileSync(new URL("../../runtime/docs/ISMS-P_감사_대조�
     return { criterion, evidence, customer, routes };
   });
 
+const criterionIds = new Set(auditRows.map(row => row.criterion.split(" ")[0]));
+if (!auditRows.length || criterionIds.size !== auditRows.length) {
+  throw new Error("ISMS-P 감사 대조표가 비었거나 중복된 항목이 있습니다.");
+}
+
 // 개발 서버(npm run dev)는 /api를 FastAPI(127.0.0.1:8700)로 넘긴다. 운영에서는 FastAPI가 dist를 직접 서빙한다.
 export default defineConfig({
   plugins: [react()],

@@ -29,3 +29,10 @@ def test_export_checks_contents(data):
     with pytest.raises(ValueError):
         preview.validate("update/guard.toml", data)
     preview.validate("update/guard.toml", b"store = '.guard'")
+
+
+def test_preview_includes_audit_table_required_for_web_build():
+    name = "runtime/docs/ISMS-P_감사_대조표.md"
+    preview.validate(name, (preview.ROOT / name).read_bytes())
+    with pytest.raises(ValueError):
+        preview.validate("runtime/docs/internal.md", b"internal")

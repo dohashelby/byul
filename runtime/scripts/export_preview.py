@@ -25,6 +25,7 @@ FILES = (
     "update/examples/env.yaml", "update/examples/policy.yaml",
     "platform/api/pyproject.toml", "platform/api/uv.lock",
     "platform/web/index.html", "platform/web/package.json", "platform/web/package-lock.json",
+    "runtime/docs/ISMS-P_감사_대조표.md",
     "platform/web/vite.config.ts", "platform/web/tsconfig.json",
 )
 DOCS = ("README.md", "update/README.md", "platform/README.md",

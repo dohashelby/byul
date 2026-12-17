@@ -224,9 +224,9 @@ def _partition(rows, contract):
 
 
 def _dynamic(check_id):
-    def evaluate(rows, values):
+    def evaluate(rows, values, entries=dynamic_code_cpu.ENTRIES):
         legacy, added, invalid = _partition(rows, dynamic_model_entry.CONTRACT)
-        projected = dynamic_code_cpu.project(legacy)
+        projected = dynamic_code_cpu.project(legacy, entries)
         key = {"SUP-09": "dynamic_code_confirmed_violations", "SUP-11": "dynamic_mode_confirmed_violations"}[check_id]
         violations = [{"reason": "forbidden_code_imported", "case": case} for case in projected[check_id][key]["value"] or []]
         missing = [] if projected["complete"] else ["dynamic_code_cases_incomplete"]
@@ -244,9 +244,21 @@ EVALUATORS = {"LIF-01": _stage_budget, "LIF-02": _fetch_retry, "PLT-03": _fetch_
               "SUP-10": _plugin, "SUP-09": _dynamic("SUP-09"), "SUP-11": _dynamic("SUP-11")}
 
 
-def evaluate_record(check_id, packet, values):
+MODEL_CODE_CHECKS = frozenset({"SUP-09", "SUP-11"})
+
+
+def evaluate_record(check_id, packet, values, *, model_code_entries=None):
+    """Violations and missing items of one record.
+
+    `model_code_entries` (SUP-09·SUP-11 only) are the loader entries of the environment's engine
+    (adapter data, 2026-12-17); None keeps the original case matrix (`dynamic_code_cpu.ENTRIES`).
+    """
     evaluator = EVALUATORS.get(check_id)
-    return evaluator(packet["rows"], values) if evaluator is not None else ([], [])
+    if evaluator is None:
+        return [], []
+    if model_code_entries is not None and check_id in MODEL_CODE_CHECKS:
+        return evaluator(packet["rows"], values, model_code_entries)
+    return evaluator(packet["rows"], values)
 
 
 def native_consumption(analysis):

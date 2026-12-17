@@ -46,6 +46,8 @@
         "safe_probe_candidates": [],
         "safe_probe_review": "SGLang 관리 경로(/flush_cache·/start_profile 등)는 상태를 바꾸므로 안전 프로브로 쓰지 않는다.",
         "tokenize_max_model_len": "tokenizer_model_max_length",
+        "prompt_token_ids_location": "choice",
+        "prompt_token_ids_review": "chat completion의 return_token_ids 응답은 소비한 prompt token ID를 choice마다 `prompt_token_ids`로 준다(ChatCompletionResponseChoice, serving_chat.py; 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-18 확인). 응답 최상위에는 없다.",
         "tokenize_review": "/tokenize 응답의 max_model_len은 tokenizer.model_max_length다(64비트 정수가 아닐 때만 모델 context_len). --context-length 서빙 창이 아니다(serving_tokenize.py, 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-14 실측 campaign-b5fa15cf8ede)."
       },
       "usage_report_source": null,
@@ -114,6 +116,8 @@
         "safe_probe_candidates": [],
         "safe_probe_review": "SGLang 관리 경로(/flush_cache·/start_profile 등)는 상태를 바꾸므로 안전 프로브로 쓰지 않는다.",
         "tokenize_max_model_len": "tokenizer_model_max_length",
+        "prompt_token_ids_location": "choice",
+        "prompt_token_ids_review": "chat completion의 return_token_ids 응답은 소비한 prompt token ID를 choice마다 `prompt_token_ids`로 준다(ChatCompletionResponseChoice, serving_chat.py; 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-18 확인). 응답 최상위에는 없다.",
         "tokenize_review": "/tokenize 응답의 max_model_len은 tokenizer.model_max_length다(64비트 정수가 아닐 때만 모델 context_len). --context-length 서빙 창이 아니다(serving_tokenize.py, 0.5.22 baa9befa·0.5.23 297e54fd 같음, 2026-12-14 실측 campaign-b5fa15cf8ede)."
       },
       "usage_report_source": null,

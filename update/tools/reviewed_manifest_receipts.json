@@ -1950,6 +1950,11 @@
       "manifest_sha256": "b5b7d53ace9eb04fa1441963c76b5152a6351b63ae279bd3af077a6b577fb62e",
       "reviewed_by": "Claude / 12-18 SGLang REQ-12·LIF-12 변환기·출력 전달 기록(/2) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-17T17:20:13+00:00"
+    },
+    {
+      "manifest_sha256": "b9cffe36d080aa6ae31fd5b8eeaf2c8dd22b99afccbdfe24e8f4f56f2af62bff",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-07 판본 데이터(tokenizer 한도·choice token ID) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T17:48:39+00:00"
     }
   ]
 }

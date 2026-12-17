@@ -22,6 +22,10 @@
     - 늦은 A 출력 수신자는 `/2`가 `_wait_one_response` 출력 흐름에 남기는 `SG_DELIVERY` 행(ID 해시·종료 종류만)으로 본다.
     - REQ-12 실행기는 `/2`면 이 변환기와 분할 기록을 쓰고, 전송은 엔진 중립 request-attempt 전송(엔진 profile 기능 `request_attempts`)이다.
     - 판본 행 `lifecycle_overlay.checks`를 LIF-10·LIF-12·REQ-12로 넓히고 `request_termination` 기록 부재 선언을 지웠다.
+  - REQ-07(엔진 기록이 아니라 HTTP 응답만 쓴다): SGLang은 `/tokenize` `max_model_len`이 tokenizer 한도이고, 소비한 prompt token ID가 choice 안에 있어 측정이 비었다.
+    - REQ-09와 같은 `served_window` 규칙을 적용했다.
+    - 판본 행에 `http.prompt_token_ids_location`(SGLang `choice`)과 provider `prompt_token_ids_location`을 두었다. vLLM은 그대로다.
+  - OBS-09는 SGLang 요청 로그 형식 검토 데이터가 없어 시험 요청을 보내지 않는다. vLLM 정책의 신뢰 필드(level·process·source)가 SGLang 로그에 없어서, 기준을 어떻게 볼지 결정이 필요하다(질문 예정).
   - 소스 목록과 검토 기록을 넣었다(1단계 첫 커밋 b10b8409, 이어서 변환기 포함 목록).
 - 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI로 확인한다. 새 시험은 `tests/test_sglang_stock_lifecycle_overlay.py`이고, 기존 SGLang 수명·관문·앞단 시험을 오버레이 기준으로 고쳤다.
 - 다음 단계: CI 통과 뒤 GPU 실측으로 설치 bytes 대조·미들웨어 부착·프로세스별 기록·분할 기록을 확인한다. 그 뒤 REQ-12·LIF-12 변환기, LIF-07·14, REQ-17·18 callback, REQ-07·OBS-09로 간다.

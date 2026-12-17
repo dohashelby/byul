@@ -16,6 +16,9 @@ CACHE_ENV = {'VLLM_CACHE_ROOT': '/guard-cache/vllm', 'TORCHINDUCTOR_CACHE_DIR': 
 NATIVE_LOG_REPLAY_BASELINE_IMAGE = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
 # Reviewed meanings of a release row's `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`).
 TOKENIZE_WINDOW_MEANINGS = frozenset({'served_context_window', 'tokenizer_model_max_length'})
+# Where a chat completion answer carries the consumed prompt token IDs when `return_token_ids` is set (2026-12-18):
+# the response object (vLLM) or its single choice (SGLang `ChatCompletionResponseChoice.prompt_token_ids`).
+PROMPT_TOKEN_IDS_LOCATIONS = frozenset({'response', 'choice'})
 
 
 class EngineProvider:
@@ -96,6 +99,13 @@ class EngineProvider:
         window only and accepts any positive integer in that field.
         """
         return True
+
+    def prompt_token_ids_location(self, version):
+        """Where the release's chat completion answer carries `prompt_token_ids` (`PROMPT_TOKEN_IDS_LOCATIONS`).
+
+        vLLM: the response object. A release row may name another reviewed place (SGLang: the single choice).
+        """
+        return 'response'
 
     def sandbox_arguments(self, options):
         return {'engine_options': options}
@@ -502,6 +512,16 @@ class SglangProvider(EngineProvider):
         # The release row's readiness probe (`/ready`); `/health` generates a token when idle.
         path = ((self.release_profile(version) or {}).get('launch') or {}).get('readiness_path')
         return path if type(path) is str and path.startswith('/') else None
+
+    def prompt_token_ids_location(self, version):
+        # The row's reviewed place of the consumed prompt token IDs (`http.prompt_token_ids_location`, 2026-12-18);
+        # a row without it keeps the response object, an unknown place is refused.
+        location = ((self.release_profile(version) or {}).get('http') or {}).get('prompt_token_ids_location')
+        if location is None:
+            return 'response'
+        if location not in PROMPT_TOKEN_IDS_LOCATIONS:
+            raise ValueError('RELEASE_PROFILE_PROMPT_TOKEN_IDS_INVALID')
+        return location
 
     def tokenize_reports_served_window(self, version):
         # The row's reviewed meaning of the `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`):

@@ -101,3 +101,93 @@ def test_bounded_index_read_and_malformed_index(tmp_path):
 def test_example_missing_payload_does_not_hide_example_rows():
     index = DEFAULT_CONTRACTS_DIR / "examples/evidence-index.json"
     assert EvidenceSource([index], "example").path_error(str(index), "example.log") is None
+
+
+def test_evidence_verification_uses_registered_snapshot_and_exporter(tmp_path):
+    import hashlib
+    from fastapi.testclient import TestClient
+    from byul_platform.accounts import AccountStore
+    from byul_platform.main import create_app
+
+    index = make_index(tmp_path / "index")
+    target = index.parent / "files/run/log.txt"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"record")
+    doc = json.loads(index.read_text())
+    doc["items"][0].update(bytes=6, sha256=hashlib.sha256(b"record").hexdigest())
+    index.write_text(json.dumps(doc))
+    settings = Settings(platform_data_dir=tmp_path / "data", login_enabled=True, evidence_index_paths=(index,))
+    verify = "/api/evidence/verify"
+    with TestClient(create_app(settings)) as client:
+        accounts = AccountStore(tmp_path / "data/accounts/accounts.json")
+
+        def login(username, role):
+            password = accounts.create(username, role)
+            response = client.post("/api/auth/login", json={"username": username, "password": password})
+            assert response.status_code == 200
+            return {"X-CSRF-Token": response.json()["csrf_token"]}
+
+        headers = login("test-exporter", "evidence_exporter")
+        entry = client.get("/api/evidence").json()["items"][0]
+        body = {"verification_ref": entry["verification_ref"]}
+        assert client.post(verify, json=body).status_code == 403
+        assert client.post(verify, json={**body, "path": str(target)}, headers=headers).status_code == 422
+
+        def check(expected):
+            response = client.post(verify, json=body, headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == expected
+            assert "record" not in response.text and str(target) not in response.text
+
+        check("match")
+        target.write_bytes(b"recoRd")
+        check("mismatch")
+        target.write_bytes(b"record!")
+        check("mismatch")
+        target.unlink()
+        check("unavailable")
+        target.symlink_to(index)
+        check("unavailable")
+        target.unlink()
+        target.write_bytes(b"record")
+        doc["items"][0]["sha256"] = "0" * 64
+        index.write_text(json.dumps(doc))
+        check("unavailable")
+        client.post("/api/auth/logout", headers=headers)
+        viewer = login("test-viewer", "viewer")
+        assert client.post(verify, json=body, headers=viewer).status_code == 403
+
+
+def test_payload_verification_rejects_alias_and_replacement(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    from contextlib import contextmanager
+
+    index = make_index(tmp_path / "index")
+    source = EvidenceSource([index], "file")
+    target = index.parent / "files/run/log.txt"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"abc")
+    item = {"path": "run/log.txt", "bytes": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}
+    assert source.verify_payload(str(index), item) == "match"
+    alias = target.with_name("alias")
+    os.link(target, alias)
+    assert source.verify_payload(str(index), item) == "unavailable"
+    alias.unlink()
+    assert source.verify_payload(str(index), {**item, "bytes": source.MAX_VERIFY_BYTES + 1}) == "too_large"
+    original = source._open_payload
+    calls = 0
+
+    @contextmanager
+    def replace_after_read(path, relative):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            alias.write_bytes(b"abc")
+            alias.replace(target)
+        with original(path, relative) as stream:
+            yield stream
+
+    monkeypatch.setattr(source, "_open_payload", replace_after_read)
+    assert source.verify_payload(str(index), item) == "unavailable"
+    assert calls == 2

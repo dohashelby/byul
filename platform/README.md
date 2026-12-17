@@ -92,6 +92,8 @@ EVIDENCE_INDEX_PATHS=/tmp/byul-evidence-run12-run13/evidence-index.json uv run b
 
 계약 항목 경로는 index 옆 `files/` 기준입니다. 실제 파일 출처는 일반 파일 존재 여부, 경로 경계, 심볼릭 링크를 검사합니다. 목록당 최대 32 MiB이며 목록 조회 시 파일 본문은 읽지 않습니다. 증거를 연결한 뒤에도 다른 출처가 예시 상태면 배너에 해당 출처 이름과 개별 `EXAMPLE` 등급이 유지됩니다.
 
+증거 반출 계정은 증거 상세의 **원본 대조**에서 등록된 파일 하나의 크기와 SHA-256을 확인할 수 있습니다. `POST /api/evidence/verify`는 목록에서 받은 `verification_ref`만 받습니다. 온라인 대조 상한은 64 MiB입니다. 전체 파일과 목록 자체의 무결성은 위 오프라인 절차에서 확인하세요.
+
 ## 데모 자료 (화면 확인용 합성 기록)
 
 ```sh

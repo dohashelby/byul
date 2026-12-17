@@ -790,6 +790,27 @@
         }
       }
     },
+    "/api/runtime/asset-history": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Asset History",
+        "operationId": "asset_history_api_runtime_asset_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runtime/node": {
       "get": {
         "tags": [
@@ -2526,6 +2547,47 @@
         }
       }
     },
+    "/api/evidence/verify": {
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "Verify Evidence",
+        "operationId": "verify_evidence_api_evidence_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceVerification"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/me": {
       "get": {
         "tags": [
@@ -3403,6 +3465,125 @@
         ],
         "title": "ApprovedUpdateReport"
       },
+      "AssetHash": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[^/\\\\][^\\\\]*$",
+            "title": "Name"
+          },
+          "approved": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Approved"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "match",
+              "changed",
+              "missing",
+              "unreadable",
+              "symlink"
+            ],
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "approved",
+          "observed",
+          "state"
+        ],
+        "title": "AssetHash"
+      },
+      "AssetHistory": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "entries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AssetRevision"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entries"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "entries"
+        ],
+        "title": "AssetHistory"
+      },
+      "AssetRevision": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "manifest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Manifest"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Fingerprint"
+          },
+          "intact": {
+            "type": "boolean",
+            "title": "Intact"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/AssetHash"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "at",
+          "manifest",
+          "fingerprint",
+          "intact",
+          "total",
+          "files"
+        ],
+        "title": "AssetRevision"
+      },
       "AuthMe": {
         "properties": {
           "login_enabled": {
@@ -3527,6 +3708,57 @@
           "inventory_complete"
         ],
         "title": "AxisRow"
+      },
+      "BackupSchedule": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "last_success": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "waiting",
+              "running",
+              "failed",
+              "full",
+              "verified"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "minutes",
+          "due",
+          "last_success",
+          "status"
+        ],
+        "title": "BackupSchedule"
       },
       "BundleExportRequest": {
         "properties": {
@@ -3915,6 +4147,17 @@
       },
       "EvidenceEntry": {
         "properties": {
+          "verification_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Ref"
+          },
           "producer": {
             "type": "string",
             "title": "Producer"
@@ -3974,6 +4217,45 @@
           "source"
         ],
         "title": "EvidenceList"
+      },
+      "EvidenceVerification": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "unavailable",
+              "too_large"
+            ],
+            "title": "Status"
+          },
+          "checked_at": {
+            "type": "string",
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checked_at"
+        ],
+        "title": "EvidenceVerification"
+      },
+      "EvidenceVerificationRequest": {
+        "properties": {
+          "verification_ref": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}:(0|[1-9][0-9]{0,7})$",
+            "title": "Verification Ref"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "verification_ref"
+        ],
+        "title": "EvidenceVerificationRequest"
       },
       "Expected": {
         "properties": {
@@ -4621,9 +4903,21 @@
               "rollback",
               "backup",
               "restore",
-              "renew"
+              "renew",
+              "schedule"
             ],
             "title": "Action"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
           },
           "target": {
             "anyOf": [
@@ -4648,6 +4942,16 @@
       },
       "MaintenanceState": {
         "properties": {
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "type": "string",
             "title": "Revision"

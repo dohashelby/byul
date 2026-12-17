@@ -332,6 +332,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/asset-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asset History */
+        get: operations["asset_history_api_runtime_asset_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/node": {
         parameters: {
             query?: never;
@@ -920,6 +937,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evidence/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Evidence */
+        post: operations["verify_evidence_api_evidence_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/me": {
         parameters: {
             query?: never;
@@ -1175,6 +1209,42 @@ export interface components {
             /** Sha256 */
             sha256: string;
         };
+        /** AssetHash */
+        AssetHash: {
+            /** Name */
+            name: string;
+            /** Approved */
+            approved: string;
+            /** Observed */
+            observed: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "match" | "changed" | "missing" | "unreadable" | "symlink";
+        };
+        /** AssetHistory */
+        AssetHistory: {
+            /** State */
+            state: string;
+            /** Entries */
+            entries: components["schemas"]["AssetRevision"][] | null;
+        };
+        /** AssetRevision */
+        AssetRevision: {
+            /** At */
+            at: string;
+            /** Manifest */
+            manifest: string;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Intact */
+            intact: boolean;
+            /** Total */
+            total: number;
+            /** Files */
+            files: components["schemas"]["AssetHash"][];
+        };
         /** AuthMe */
         AuthMe: {
             /** Login Enabled */
@@ -1211,6 +1281,20 @@ export interface components {
             security: string | null;
             /** Inventory Complete */
             inventory_complete: boolean | null;
+        };
+        /** BackupSchedule */
+        BackupSchedule: {
+            /** Minutes */
+            minutes: number;
+            /** Due */
+            due: number | null;
+            /** Last Success */
+            last_success: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disabled" | "waiting" | "running" | "failed" | "full" | "verified";
         };
         /** BundleExportRequest */
         BundleExportRequest: {
@@ -1343,6 +1427,8 @@ export interface components {
         };
         /** EvidenceEntry */
         EvidenceEntry: {
+            /** Verification Ref */
+            verification_ref?: string | null;
             /** Producer */
             producer: string;
             /** Index Created At */
@@ -1358,6 +1444,21 @@ export interface components {
             /** Invalid */
             invalid: components["schemas"]["InvalidItem"][];
             source: components["schemas"]["SourceInfo"];
+        };
+        /** EvidenceVerification */
+        EvidenceVerification: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "match" | "mismatch" | "unavailable" | "too_large";
+            /** Checked At */
+            checked_at: string;
+        };
+        /** EvidenceVerificationRequest */
+        EvidenceVerificationRequest: {
+            /** Verification Ref */
+            verification_ref: string;
         };
         /** Expected */
         Expected: {
@@ -1578,12 +1679,15 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "upgrade" | "rollback" | "backup" | "restore" | "renew";
+            action: "upgrade" | "rollback" | "backup" | "restore" | "renew" | "schedule";
+            /** Minutes */
+            minutes?: number | null;
             /** Target */
             target?: string | null;
         };
         /** MaintenanceState */
         MaintenanceState: {
+            schedule?: components["schemas"]["BackupSchedule"] | null;
             /** Revision */
             revision: string;
             /** Configured */
@@ -5795,6 +5899,26 @@ export interface operations {
             };
         };
     };
+    asset_history_api_runtime_asset_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetHistory"];
+                };
+            };
+        };
+    };
     read_node_api_runtime_node_get: {
         parameters: {
             query?: never;
@@ -7053,6 +7177,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvidenceList"];
+                };
+            };
+        };
+    };
+    verify_evidence_api_evidence_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceVerification"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

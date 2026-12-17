@@ -424,7 +424,17 @@ class VerificationDetail(BaseModel):
 # --- evidence --------------------------------------------------------------
 
 
+class EvidenceVerificationRequest(BaseModel, extra="forbid"):
+    verification_ref: str = Field(pattern=r"^[0-9a-f]{64}:(0|[1-9][0-9]{0,7})$")
+
+
+class EvidenceVerification(BaseModel):
+    status: Literal["match", "mismatch", "unavailable", "too_large"]
+    checked_at: str
+
+
 class EvidenceEntry(BaseModel):
+    verification_ref: str | None = None
     producer: str
     index_created_at: str
     index_path: str | None

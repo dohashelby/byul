@@ -58,8 +58,9 @@ export function change(data: Access, form: FormData, group: boolean, remove: boo
     throw new Error("역할은 영문 소문자로 시작하고 소문자, 숫자, -, _만 사용해 64자 이내로 입력하세요.");
   }
   if (group) {
-    if (!rules.roles) throw new Error("그룹 역할을 입력하세요.");
-    const item = { group_id: id, ...rules, roles: rules.roles, shared_rate_limit: rate("shared_") };
+    const existing = data.groups.find(g => g.group_id === id);
+    if (!rules.roles && existing?.roles.length !== 0) throw new Error("그룹 역할을 입력하세요.");
+    const item = { group_id: id, ...rules, roles: rules.roles ?? [], shared_rate_limit: rate("shared_") };
     body.groups = data.groups.some(g => g.group_id === id)
       ? data.groups.map(g => g.group_id === id ? item : g) : [...data.groups, item];
   } else {

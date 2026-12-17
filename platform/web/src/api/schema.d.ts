@@ -1024,7 +1024,10 @@ export interface components {
         };
         /** AccessGroup */
         AccessGroup: {
-            /** Roles */
+            /**
+             * Roles
+             * @description 기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다.
+             */
             roles: string[];
             /** Allowed Models */
             allowed_models?: string[] | null;

@@ -84,7 +84,7 @@ class AccessValues(Strict):
 
 class AccessGroup(AccessValues):
     group_id: Identifier
-    roles: list[Role] = Field(min_length=1)
+    roles: list[Role] = Field(description="기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다.")
     shared_rate_limit: RateLimit | None = None
 
 
@@ -232,6 +232,9 @@ def prepare(update, document, previous):
     groups = {group.group_id: group for group in update.groups}
     if len(groups) != len(update.groups):
         raise HTTPException(422, "그룹 ID가 중복되었습니다.")
+    without_defaults = {g["group_id"] for g in previous["groups"] if g["roles"] == []}
+    if any(not g.roles and g.group_id not in without_defaults for g in groups.values()):
+        raise HTTPException(422, "그룹 기본 역할을 입력하세요.")
     if any(reserved.intersection(group.roles) for group in groups.values()):
         raise HTTPException(422, "운영 조회 역할은 할당할 수 없습니다.")
     members = []
@@ -285,10 +288,17 @@ def read_metadata(directory, document, raw):
     ref = document.get("auth_ref") or ""
     if not ref.startswith("byul-access-"):
         _, _, users = split(document)
-        return {"groups": [], "retired": [], "users": [
-            {**{k: v for k, v in row.items() if k != "token_sha256"}, "revoked": False}
-            for row in users.values()
-        ]}
+        # The Gateway validates identical shared budgets for members. Its flat
+        # file records personal grants, but no default roles for future members.
+        groups = {}
+        members = []
+        for row in users.values():
+            if group_id := row.get("group_id"):
+                groups.setdefault(group_id, dict(group_id=group_id, roles=[],
+                                                 shared_rate_limit=row.get("shared_rate_limit")))
+            fields = {k: v for k, v in row.items() if k not in {"token_sha256", "shared_rate_limit"}}
+            members.append(dict(**fields, revoked=False))
+        return {"groups": list(groups.values()), "retired": [], "users": members}
     if not re.fullmatch("byul-access-[a-f0-9]{64}", ref):
         raise ValueError
     metadata = json.loads((directory / ref).read_bytes())

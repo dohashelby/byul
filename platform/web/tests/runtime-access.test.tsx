@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { __setAuthForTest } from "../src/api/auth";
+import { change } from "../src/pages/runtime/access";
 import RuntimeAccessPage from "../src/pages/runtime/RuntimeAccessPage";
 import { renderAt } from "./helpers";
 
@@ -141,4 +142,19 @@ it("preserves comma-bearing model IDs when changing an unrelated field", async (
     await screen.findByText("저장 완료 · 반영 중");
     expect(JSON.parse(String(fetch.mock.calls[1][1].body)).groups[0].allowed_models).toEqual(group.allowed_models);
   } finally { group.allowed_models = previous; }
+});
+
+it("기존 파일의 그룹 합산 한도를 편집해도 개인 역할을 그룹 기본값으로 복제하지 않는다", () => {
+  const form = new FormData();
+  form.set("id", "support");
+  form.set("shared_requests_per_minute", "30");
+  form.set("shared_burst", "3");
+  const imported = { ...data, status: "applied" as const, groups: [{ group_id: "support", roles: [] }],
+    users: [{ ...member, roles: ["agent"] }] };
+  const body = change(imported, form, true, false);
+  expect(body.groups[0].roles).toEqual([]);
+  expect(body.groups[0].shared_rate_limit?.burst).toBe(3);
+  expect(body.users[0].roles).toEqual(["agent"]);
+  form.set("id", "new");
+  expect(() => change(imported, form, true, false)).toThrow("그룹 역할");
 });

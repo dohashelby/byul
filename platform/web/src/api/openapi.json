@@ -2799,8 +2799,8 @@
               "pattern": "^[a-z][a-z0-9_-]{0,63}$"
             },
             "type": "array",
-            "minItems": 1,
-            "title": "Roles"
+            "title": "Roles",
+            "description": "기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다."
           },
           "allowed_models": {
             "anyOf": [

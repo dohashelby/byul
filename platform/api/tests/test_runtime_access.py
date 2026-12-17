@@ -254,3 +254,38 @@ def test_preview_uses_gateway_defaults_for_unmanaged_file(auth_file, tmp_path):
         result = client.post(URL + "/preview", headers=headers, json=body).json()
         assert result["changed"] == ["alice"]
         assert result["unchanged"] == 1
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_import_explicit_gateway_group_keeps_individual_roles_and_budget(auth_file, tmp_path, shared):
+    document = json.loads(auth_file.read_text())
+    budget = dict(requests_per_minute=3, burst=1, tokens_per_minute=30)
+    for i, role in enumerate(("inference", "research")):
+        member = dict(principal_id=f"u{i}", roles=[role], group_id="existing",
+                      token_sha256=hashlib.sha256(f"local-only-key-{i}".encode()).hexdigest())
+        if shared:
+            member["shared_rate_limit"] = budget
+        document["principals"].append(member)
+    auth_file.write_text(json.dumps(document))
+    with make(tmp_path, runtime_auth_file=auth_file) as client:
+        headers, _ = session_headers(client, "admin")
+        initial = snapshot(client)
+        assert initial["groups"][0]["group_id"] == "existing"
+        assert initial["groups"][0]["roles"] == []
+        body = update(initial)
+        body["users"][0]["max_output_tokens"] = 12
+        assert client.post(URL + "/preview", headers=headers, json=body).json()["changed"] == ["u0"]
+        saved = client.put(URL, headers=headers, json=body)
+        assert saved.status_code == 200, saved.text
+        current = snapshot(client)
+        assert current["groups"] == initial["groups"]
+        assert current["users"][0]["effective"]["max_output_tokens"] == 12
+        for old, new in zip(document["principals"], json.loads(auth_file.read_text())["principals"], strict=True):
+            for field in ("token_sha256", "group_id", "roles", "shared_rate_limit"):
+                assert new.get(field) == old.get(field)
+        body = update(current)
+        body["users"][0]["roles"] = None
+        assert client.put(URL, headers=headers, json=body).status_code == 422
+        body = update(current)
+        body["groups"].append({"group_id": "new", "roles": []})
+        assert client.put(URL, headers=headers, json=body).status_code == 422

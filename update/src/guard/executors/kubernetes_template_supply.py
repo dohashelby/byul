@@ -86,6 +86,9 @@ class KubernetesTemplateSupplyExecutor(HttpCheckExecutor):
             draft = full.run(check, env, policy_values, adapter, workdir)
             self.version = full.version
             return draft
+        # A shared template executor does not imply the adapter supports SUP-13.
+        if self._template_sandbox(check) and not callable(getattr(adapter, "template_type_boundary_contract", None)):
+            raise ValueError("KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED")
         self.validate_policy(check, policy_values)
         if self._template_sandbox(check):
             return self._run_template_sandbox(check, env, policy_values, adapter, workdir)

@@ -1890,6 +1890,11 @@
       "manifest_sha256": "a150e71d8594deafa9825608d3b10486a2d1c3783a0975d7b51c06245a6fea12",
       "reviewed_by": "Codex / #341 SUP-13 Kubernetes transport isolation and merged source inventory review",
       "reviewed_at": "2026-12-17T18:07:39+09:00"
+    },
+    {
+      "manifest_sha256": "b9ca66f13215e47e2d10fb86dff2527927ef9510f50b78bda600a061ac015c27",
+      "reviewed_by": "Codex / #341 SUP-13 adapter support check before policy validation and I/O",
+      "reviewed_at": "2026-12-17T18:11:25+09:00"
     }
   ]
 }

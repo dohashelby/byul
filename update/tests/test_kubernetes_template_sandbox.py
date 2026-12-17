@@ -286,3 +286,11 @@ def test_sup13_rejects_unrelated_or_mismatched_controls_before_io(tmp_path, labe
         transport("kubernetes-probe", [request], 1)
     assert not world.packets and not world.template_reads
     assert transport.failed
+
+
+def test_sup13_requires_adapter_support_even_with_valid_policy(tmp_path):
+    env, _, world, cfg = inputs(tmp_path)
+    with pytest.raises(ValueError, match="KUBERNETES_TEMPLATE_PROFILE_UNSUPPORTED"):
+        KubernetesTemplateSupplyExecutor(cfg, runner=world.runner).run(
+            definition(), env, deepcopy(VALUES), object(), tmp_path / "work")
+    assert not world.calls and not world.packets

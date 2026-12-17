@@ -150,7 +150,8 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     sides = front.supply_window.merge_sides(
         {side: {"run_binding": {"OBS-11": {"record_session": secrets.token_hex(16)}}} for side in SIDES},
         front.supply_window.side_declarations(published, producers, window,
-                                              extras=front.supply_window.before_extras(states, window)))
+                                              extras=front.supply_window.before_extras(states, window),
+                                              engine="sglang"))
     store_root = tmp_path / "guard-store"
     config, _ = front.campaign_configuration(
         pack, envs, checks, target_paths, states, store_root, tmp_path / "scenarios", sides=sides,

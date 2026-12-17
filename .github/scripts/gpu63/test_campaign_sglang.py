@@ -618,7 +618,7 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
             # The window check drops its normal-only entry for paired role files published inside the window.
             assert check not in cfg["check_config"]
             assert sections["check_config"][check] == front.supply_window.role_paths(
-                root.resolve() / "published", side, check)
+                root.resolve() / "published", side, check, "sglang")
             assert sections["run_binding"][check]["record_producer"] == str(
                 root.resolve() / "supply-window-producer" / side / "producer.pyz")
         for name, section in sections.items():

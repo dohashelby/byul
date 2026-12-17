@@ -86,6 +86,7 @@ function Editor({ row, group, data, applied, save, dirty, preview }: {
     </div>
     <label><input type="checkbox" name="deny" checked={deny} onChange={e => setDeny(e.target.checked)} /> 도구 모두 금지</label>
     <h4>사용자별 한도</h4>
+    <p className="small muted">개인 토큰 잔액이 1개 미만이면 다음 요청부터 거절합니다. 한 요청의 출력은 최대 출력 토큰으로 제한합니다.</p>
     <div className={s.fields}>
       {Object.entries({ max_output_tokens: fields.max_output_tokens, ...rates }).map(([key, label]) =>
         <label key={key}>{label}<input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} name={key}
@@ -93,7 +94,7 @@ function Editor({ row, group, data, applied, save, dirty, preview }: {
     </div>
     {group && <>
       <h4>그룹 합산 한도</h4>
-      <p className="small muted">구성원 전체가 함께 쓰는 한도입니다. 모두 비우면 합산 한도를 해제합니다. 같은 호스트의 여러 Gateway에서 합산하려면 동일한 전용 사용량 디렉터리를 연결하세요.</p>
+      <p className="small muted">그룹 토큰 잔액이 입력과 최대 출력의 합보다 적으면 생성 전에 거절합니다. 모두 비우면 합산 한도를 해제합니다.</p>
       <div className={s.fields}>
         {Object.entries(rates).map(([key, label]) => <label key={key}>그룹 {label}
           <input className="input" type="number" min={1} max={Number.MAX_SAFE_INTEGER} name={"shared_" + key}

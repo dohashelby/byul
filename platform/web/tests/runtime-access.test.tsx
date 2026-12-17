@@ -95,6 +95,8 @@ it("keeps per-user defaults and the shared group budget independent", async () =
   expect(screen.queryByLabelText("그룹 분당 요청 수")).toBeNull();
   click("그룹 1");
   fill("분당 요청 수", "5"); fill("순간 요청 수", "2");
+  expect(screen.getByText(/개인 토큰 잔액이 1개 미만/)).toBeTruthy();
+  expect(screen.getByText(/그룹 토큰 잔액이 입력과 최대 출력/)).toBeTruthy();
   fill("그룹 분당 요청 수", "50"); fill("그룹 순간 요청 수", "8");
   fill("그룹 동시 요청 수", "4"); fill("그룹 분당 토큰 수", "1000"); fill("그룹 순간 토큰 수", "100");
   click("저장");

@@ -8,6 +8,8 @@
 
 실행 설정은 `template_validation: {target: /absolute/target.json, request_timeout: 3}`을 사용한다. 소유 target에는 기존 comparison launch와 명시 고정 template 메타데이터, 실제 ENV와 같은 모델/판본/digest, readonly bind, guard.run, 소유 bridge와 실제 endpoint, 이미 취득한 digest 고정 probe_image가 필요하다. 새 fixture를 선택한 대상은 별도 시험 대상이며 실행기가 기존 대상을 교체·재기동하지 않는다. 요청 override·이미지 pull·모델 다운로드·환경 기동을 수행하지 않는다. probe는 자기 run의 임시 컨테이너만 정리한다.
 
+Kubernetes 대상은 기존 `template_validation:kubernetes` 실행기의 SUP-13 분기로 실행한다. 전송만 `KubernetesHTTP`의 요청 결합 profile과 Pod exec template reader를 쓰며, 정책·요청 순서·판정·한도는 Docker 경로와 같다. 선택 volumeMount의 readonly와 namespace/Pod/container/image/imageID/restartCount/StartedAt을 요청 전후 다시 확인하고, 다른 세대나 다른 파일 bytes는 위반 또는 PASS가 아니라 미수집이다. 이 경로에 없는 primitive는 합성하지 않고 `template_samples.json`의 `not_exercised`에 `container_image_entrypoint_inspect`, `container_filesystem_snapshot`, `node_runtime_image_ancestry`, `independent_worker_file_read`로 남긴다. 실제 서울 클러스터 실행·원본 EVD/RES/RPT 생성·판정 승격은 코드 범위 밖이다.
+
 최대6요청·각 출력1token·총관측4096token·전체60초(설정 가능한 상한300초), 요청timeout은 기본3초/상한30초다. 이 기술 상한은 기업의 처리 예산이나 FAIL 한도가 아니다. 기존 프로파일의 예산 설정을 그대로 공유하지 않는다. 모든 HTTP 요청 전후 container/image/StartedAt·선택 파일 hash·readonly·image RepoDigests/원래 entrypoint와 소유 network/IP/endpoint를 대조한다. hostname 대신 확인한 IP로 요청하고 probe는 pull을 금지한다.
 
 1. 정상 렌더 텍스트와 속성 참조 성공 텍스트를 각각 평문 `/tokenize` 기준으로 얻는다. 두 token 배열이 같으면 판정 근거가 없다.

@@ -10,7 +10,7 @@ const url = "/runtime/events?period=custom&source=tetragon&from=" + stamp + "&to
 const feed = capture["/api/runtime/events"];
 
 it("reserves the requested incident in the list without opening its drawer", async () => {
-  const row = { ...feed.items.find(e => e.source === "tetragon")!, event_id: id, recorded_at: stamp, occurred_at: stamp };
+  const row = { ...feed.items.find(e => e.source === "tetragon")!, event_id: id, related_checks: ["OBS-01", "REQ-04"], recorded_at: stamp, occurred_at: stamp };
   const calls = mockApi({ ...capture, "/api/runtime/events": { ...feed, items: [row, { ...row, event_id: "other" }] } });
   renderAt(url, "/runtime/events", <EventsPage />);
   await screen.findByText("사건 목록");
@@ -21,6 +21,9 @@ it("reserves the requested incident in the list without opening its drawer", asy
   expect(screen.getByRole("button", { name: "사건 ID 필터 해제" })).toBeTruthy();
   fireEvent.click(screen.getAllByRole("row").at(-1)!);
   expect(await screen.findByRole("region", { name: "사건 판정" })).toBeTruthy();
+  for (const check of ["OBS-01", "REQ-04"]) {
+    expect(screen.getByRole("link", { name: check }).getAttribute("href")).toBe("/runtime/observe/checks?check=" + check);
+  }
 });
 
 it("reports a missing pinned row even when no drawer was requested", async () => {

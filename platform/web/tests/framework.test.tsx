@@ -148,7 +148,7 @@ describe("environment form: one question per value", () => {
     };
     renderAt("/", "/", <Harness />);
     expect(screen.queryByRole("radiogroup", { name: /값을 얻은 방법|값의 확인 상태/ })).toBeNull();
-    fireEvent.change(screen.getByLabelText(/^대상 ID/), { target: { value: "svc-a" } });
+    fireEvent.change(screen.getByLabelText(/^서비스 ID/), { target: { value: "svc-a" } });
     expect(doc.data_origin).toBe("DECLARED");
     expect(doc.facts?.gateway).toEqual({ value: true, origin: "DECLARED", source: "byul runtime Gateway 전제" });
     expect(newEnvironment().facts?.gateway).toMatchObject({ value: true });
@@ -317,7 +317,7 @@ describe("approved launch settings", () => {
     fireEvent.change(select, { target: { value: "absent" } });
     expect(doc.deployment?.launch_settings).not.toHaveProperty("trust_remote_code");
     fireEvent.change(screen.getByRole("combobox", { name: "revision 승인 상태" }), { target: { value: "value" } });
-    const revision = screen.getByRole("textbox", { name: "revision 승인 판본" });
+    const revision = screen.getByRole("textbox", { name: "revision 승인 버전" });
     fireEvent.change(revision, { target: { value: "approved" } });
     expect(doc.deployment?.launch_settings?.revision).toBe("approved");
     expect((revision as HTMLInputElement).maxLength).toBe(128);

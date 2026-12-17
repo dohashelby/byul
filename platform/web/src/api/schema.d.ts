@@ -591,6 +591,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policies/{doc_id}/revisions/{revision}/risk-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Review */
+        get: operations["read_review_api_policies__doc_id__revisions__revision__risk_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/policies/{doc_id}/revisions/{revision}/bundle": {
         parameters: {
             query?: never;
@@ -1965,6 +1982,39 @@ export interface components {
             label?: string | null;
             /** Target Ref */
             target_ref?: string | null;
+        };
+        /** RiskBoard */
+        RiskBoard: {
+            /** Report Id */
+            report_id: string;
+            /** Report Revision */
+            report_revision: number;
+            /** Report Sha256 */
+            report_sha256: string;
+            /** Findings */
+            findings: components["schemas"]["RiskFinding"][];
+            /** Pending Checks */
+            pending_checks: {
+                [key: string]: string[];
+            };
+        };
+        /** RiskFinding */
+        RiskFinding: {
+            /** Check Id */
+            check_id: string;
+            /** Question */
+            question: string;
+            /**
+             * Security
+             * @enum {string}
+             */
+            security: "FAIL" | "PASS";
+            /** Impact */
+            impact: string | null;
+            /** Verification Level */
+            verification_level: string | null;
+            /** Observations */
+            observations: string[];
         };
         /** RouteAuditActor */
         RouteAuditActor: {
@@ -5484,6 +5534,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SaveRejected"];
+                };
+            };
+        };
+    };
+    read_review_api_policies__doc_id__revisions__revision__risk_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskBoard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

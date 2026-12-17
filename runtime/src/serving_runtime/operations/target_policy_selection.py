@@ -68,8 +68,40 @@ def _target(environment):
     return parsed, placement
 
 
+def _inherit_limits(common, source, limits):
+    """Intersect numeric ceilings and model scope without opening any field."""
+    numeric = ("output_default_tokens", "output_max_tokens", "max_body_bytes", "max_context_tokens")
+    _fields(limits, set(), set(numeric) | {"allowed_models"}, "대상 상한")
+    result = dict(common)
+    for key in numeric:
+        if key != "max_context_tokens" and (common[key] is None or source[key] is None):
+            raise ValueError(f"{key}: 필수 상한이 없습니다")
+        values = [doc[key] for doc in (common, source) if key in doc and doc[key] is not None]
+        if any(type(value) is not int or value <= 0 for value in values):
+            raise ValueError(f"{key}: 양의 정수 상한이 필요합니다")
+        if key in limits:
+            value = limits[key]
+            if type(value) is not int or value <= 0 or (values and value > min(values)):
+                raise ValueError(f"{key}: 공통 또는 대상 상한을 완화할 수 없습니다")
+            result[key] = value
+        elif values:
+            result[key] = min(values)
+    for doc in (common, source, limits):
+        models = doc.get("allowed_models", [])
+        if not isinstance(models, list) or not all(isinstance(m, str) and m for m in models):
+            raise ValueError("허용 모델 목록 형식이 잘못되었습니다")
+    shared = [m for m in common["allowed_models"] if m in source["allowed_models"]]
+    if not set(limits.get("allowed_models", [])) <= set(shared):
+        raise ValueError("공통 허용 모델을 확대할 수 없습니다")
+    result["allowed_models"] = limits.get("allowed_models", shared)
+    for key in GATEWAY_12_FIELDS:
+        if _canonical(common.get(key)) != _canonical(source.get(key)):
+            raise ValueError(f"{key}: 상속 대상의 프로필과 추가 필드가 일치해야 합니다")
+    return result
+
+
 def _prepare_target(parent, row, profiles, common):
-    _fields(row, {"target_ref", "environment", "draft"}, {"profile"}, "대상 선택")
+    _fields(row, {"target_ref", "environment", "draft"}, {"profile", "limits"}, "대상 선택")
     target_id = _identifier(row["target_ref"], "대상")
     profile = _identifier(row.get("profile", common), "프로필")
     if profile not in profiles:
@@ -109,6 +141,10 @@ def _prepare_target(parent, row, profiles, common):
         if parsed_intent.schema != "runtime-enforcement-intent/1.1" or parsed_intent.namespace != target["kubernetes"].namespace:
             raise ValueError(f"{target_id}: 집행 설정 스키마 또는 대상 네임스페이스가 다릅니다")
     source_gateway = _fields(runtime["gateway"], GATEWAY_FIELDS, GATEWAY_12_FIELDS | {"max_context_tokens"}, "초안 Gateway")
+    if "limits" in row:
+        if "profile" in row:
+            raise ValueError("프로필 교체와 공통 상속을 동시에 지정할 수 없습니다")
+        gateway = _inherit_limits(gateway, source_gateway, row["limits"])
     models, source_models = gateway["allowed_models"], source_gateway["allowed_models"]
     if (
         not isinstance(models, list) or not isinstance(source_models, list)

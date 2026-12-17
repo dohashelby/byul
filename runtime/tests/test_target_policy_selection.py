@@ -137,6 +137,37 @@ class TargetPolicySelectionTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "target_id"):
                         self.build(policy_path, policy, other, f"{engine}-{override}-wrong", confirmed=True)
 
+    def test_inherit_limits_from_common_and_source_through_cli(self):
+        self.selection["profiles"]["normal"] = {**GATEWAY_RULES, "allowed_models": ["test-model", "other"],
+                                                "output_max_tokens": 128}
+        self.selection["targets"][0]["limits"] = {}
+        self.selection["targets"][1]["limits"] = {"output_max_tokens": 16, "max_body_bytes": 8192}
+        out = self.root / "inherited"
+        index = self.select(out, False)
+        for i, item in enumerate(index["targets"]):
+            path = out / item["draft_path"]
+            policy = json.loads(path.read_text())
+            rules = policy["runtime"]["gateway"]
+            self.assertEqual(rules["output_max_tokens"], [64, 16][i])
+            self.assertEqual(rules["max_body_bytes"], [32768, 8192][i])
+            self.assertEqual(rules["allowed_models"], ["test-model"])
+            self.assertEqual(item["profile_sha256"], _sha(_canonical(rules)))
+            self.assertIsNone(policy["approval"])
+            bundle = self.build(path, policy, item["engine"], "inherited-" + str(i), True)
+            self.assertEqual(load_gateway(bundle)["output_max_tokens"], [64, 16][i])
+
+    def test_invalid_second_target_leaves_no_partial_selection(self):
+        for limits in ({"output_max_tokens": 65}, {"max_body_bytes": 32769}, {"max_context_tokens": None},
+                       {"allowed_models": ["other"]}, {"max_n": 2}, {"output_max_tokens": True},
+                       {"output_max_tokens": 4}, {"profile": "agent"}):
+            with self.subTest(limits=limits):
+                self.selection["targets"][1]["limits"] = limits
+                source = self.write("selection-source.json", self.selection)
+                out = self.root / "refused"
+                with self.assertRaises(ValueError):
+                    prepare_target_policies(source, out)
+                self.assertFalse(out.exists())
+
     def test_refuses_swapped_target_or_approval_or_expanded_model_list_without_output(self):
         for issue in ("target", "approval", "intent-scope", "profile", "model", "invalid-rule"):
             with self.subTest(issue=issue):

@@ -60,3 +60,39 @@ def test_record_drops_the_attribution_gap_only_when_both_checks_are_exclusive():
     assert {'GPU_INPUT_PRODUCER_DIAGNOSTIC:SUPPLY_MOUNT_SHARED', 'GPU_INPUT_PRODUCER_DIAGNOSTIC:SUPPLY_NATIVE_READ_PROCESS_UNATTRIBUTED'} <= set(result['gaps'])
     _, result = producers.supply_read_record(processes, hashes, pod=POD, **SCOPE)
     assert 'GPU_INPUT_PRODUCER_DIAGNOSTIC:SUPPLY_MOUNT_EXCLUSIVITY_UNVERIFIED' in result['gaps']
+
+
+def test_callback_scopes_inventory_and_rejects_partial_lists():
+    from types import SimpleNamespace
+    import pytest
+    from guard.runtime.kubernetes_http import ENGINE_CALLBACK_PROFILE, KubernetesBindingError, KubernetesHTTP
+
+    calls = []
+    pod = engine(models={"emptyDir": {}})
+    listed = {"items": [pod]}
+    def call(args, **kwargs):
+        if "pods" in args:
+            calls.append(args)
+            return listed
+        return pod
+    client = SimpleNamespace(profile=ENGINE_CALLBACK_PROFILE, binding={"engine": {
+        "namespace":"lab", "container":"engine", "pod":"worker", "pod_uid":"u-engine"}},
+        _verify=lambda: None, _call=call)
+    check = KubernetesHTTP.supply_mount_exclusivity
+    assert check(client, ROOTS[:1])[0]["exclusive"] and not calls
+    pod = engine(models={"persistentVolumeClaim":{"claimName":"m"}})
+    peer = deepcopy(pod)
+    peer["metadata"]["uid"] = "peer"
+    peer["spec"]["nodeName"] = "n2"
+    listed["items"] = [pod, peer]
+    assert not check(client, ROOTS[:1])[0]["exclusive"]
+    assert len(calls) == 1 and "--namespace=lab" in calls.pop()
+    remote = other("/srv/models")
+    remote["metadata"]["namespace"] = "outside"
+    listed["items"].append(remote)
+    assert not any(x["exclusive"] for x in check(client, ROOTS))
+    assert "--all-namespaces" in calls[0] and "--field-selector=spec.nodeName=n1" in calls[0]
+    assert "--namespace=lab" in calls[1]
+    for listed in ({"items": []}, {"items":[pod], "metadata":{"continue":"next"}}, {"items":[pod,{}]}):
+        with pytest.raises(KubernetesBindingError):
+            check(client, ROOTS[:1])

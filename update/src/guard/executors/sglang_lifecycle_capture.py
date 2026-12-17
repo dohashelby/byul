@@ -5,7 +5,7 @@ from guard.adapters import sglang_request_termination_sensor as sensor,sglang_re
 from guard.adapters import sglang_lifecycle_release_rows as release_rows
 from .owned_capture import strict_json
 
-EVENTS=frozenset({'START','MODULE','END','SG_ASGI','SG_NATIVE','SG_GPU_FENCE','SG_GAP','CHECKPOINT','SEGMENT'})
+EVENTS=frozenset({'START','MODULE','END','SG_ASGI','SG_NATIVE','SG_GPU_FENCE','SG_GAP','SG_DELIVERY','CHECKPOINT','SEGMENT'})
 
 
 def canonical(row):return(json.dumps(row,sort_keys=True,separators=(',',':'),ensure_ascii=True)+'\n').encode()
@@ -50,6 +50,7 @@ def parse_recording(raw,prepared):
             if not marker(row, prepared['session']):raise ValueError('SGLANG_CHECKPOINT_INVALID')
         elif event=='END':
             if set(p)!={'reason'}or p['reason']not in {'SEALED','PROCESS_EXIT','BOUND_REACHED','CONTROL_UNAVAILABLE','SEGMENT_ROLLOVER'}or seq!=len(lines)-1:raise ValueError('SGLANG_RECORDING_END_INVALID')
+        elif event=='SG_DELIVERY' and pin['profile']!=release_rows.CAMPAIGN_PROFILE:raise ValueError('SGLANG_RECORDING_EVENT_UNSUPPORTED')
         else:
             metadata.validate_payload(event,p);events+=1
             if event=='SG_NATIVE'and p['source_verified']is True and p['source_module']not in ready:raise ValueError('SGLANG_RECORDING_SOURCE_UNAVAILABLE')

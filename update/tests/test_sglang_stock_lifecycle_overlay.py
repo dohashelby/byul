@@ -280,3 +280,222 @@ def test_the_shared_dispatch_keeps_a_foreign_scope_incomplete():
     assert result["activation_missing"] == ["engine_core"]
     complete = vllm_request_termination.project_native(overlay_packet("0.5.22"), G, 1000, sorted(evidence.SCOPES))
     assert complete["whole_scope_complete"] is True
+
+
+# --- REQ-12 and LIF-12 from the overlay rows (2026-12-18) ---------------------------------------------
+
+from guard.adapters import sglang_request_attempts as attempts  # noqa: E402
+from guard.executors.kubernetes_retry_nonoccurrence import judge_inputs  # noqa: E402
+
+H = {name: hashlib.sha256(name.encode()).hexdigest() for name in (
+    "ext-normal", "ext-shared", "ext-after", "inv-n1", "inv-n2", "inv-a", "inv-b", "inv-after",
+    "rid-n1", "rid-n2", "rid-a", "rid-b", "rid-after")}
+
+
+def _recording(pid, events, version="0.5.23"):
+    """One /2 recording of `version` (START, verified MODULE rows, then `events`), with row sequence numbers."""
+    context = {"pid": pid, "start_ticks": pid * 7, "uid": 2000, "boot_sha256": "b" * 64, "pid_namespace": 1,
+               "time_namespace": 5, "time_offsets_sha256": "a" * 64}
+    records = [{"seq": 0, "event": "START", "monotonic_ns": 0, "payload": {
+        "profile": campaign.PROFILE, "schema": campaign.SCHEMA, "commit": rows_pin(version)["commit"], "context": context}}]
+    records += [{"seq": len(records) + i, "event": "MODULE", "monotonic_ns": 0, "payload": {
+        "module": module, "verified": True, "source_sha256": sha, "code_sha256": "c" * 64}}
+        for i, (module, sha) in enumerate(rows_pin(version)["source_sha256"].items())]
+    for ms, event, payload in events:
+        records.append({"seq": len(records), "event": event, "monotonic_ns": ms * 1_000_000, "payload": payload})
+    return {"pid": pid, "start_ticks": pid * 7, "session_owner_match": True, "listed_file_identity_match": True,
+            "capture": {"records": records, "process_context_verified": True, "image_digest_verified": True,
+                        "summary": {}}}
+
+
+def rows_pin(version):
+    return rows.row(version)
+
+
+def _assign(ext, inv, rid):
+    return {"point": "TokenizerManager._init_req_state", "phase": "RETURN", "operation": 1,
+            "source_module": "sglang.srt.managers.tokenizer_manager", "source_verified": True,
+            "asgi_request_sha256": H[ext], "asgi_invocation_sha256": H[inv], "qualified_single_scheduler": False,
+            "requests": [{"request_sha256": H[rid], "state_present": True, "kv_registered": None,
+                          "kv_allocated": None, "mamba_present": None}]}
+
+
+def _native(point, phase, rid, present=None):
+    module = "sglang.srt.managers.scheduler" if point.startswith("Scheduler.") else "sglang.srt.managers.tokenizer_manager"
+    return {"point": point, "phase": phase, "operation": 2, "source_module": module, "source_verified": True,
+            "asgi_request_sha256": None, "asgi_invocation_sha256": None, "qualified_single_scheduler": False,
+            "requests": [{"request_sha256": H[rid], "state_present": present, "kv_registered": None,
+                          "kv_allocated": None, "mamba_present": None}]}
+
+
+def _delivery(waiter, output, inv, ext, finish=None, sequence=1):
+    return {"phase": "YIELD", "sequence": sequence, "request_sha256": H[waiter], "output_request_sha256": H[output],
+            "finish_type": finish, "asgi_request_sha256": H[ext], "asgi_invocation_sha256": H[inv]}
+
+
+def attempt_packet(*, b_rid="rid-b", a_to_b=False, disconnect=True, b_abort=False, extra_normal=False):
+    front = [(1, "SG_NATIVE", _assign("ext-normal", "inv-n1", "rid-n1")),
+             (2, "SG_NATIVE", _native("TokenizerManager._handle_batch_output", "RETURN", "rid-n1", present=False)),
+             (3, "SG_NATIVE", _assign("ext-normal", "inv-n2", "rid-n2")),
+             (4, "SG_NATIVE", _native("TokenizerManager._handle_batch_output", "RETURN", "rid-n2", present=False)),
+             (10, "SG_NATIVE", _assign("ext-shared", "inv-a", "rid-a")),
+             (11, "SG_DELIVERY", _delivery("rid-a", "rid-a", "inv-a", "ext-shared")),
+             (13, "SG_NATIVE", _native("TokenizerManager.abort_request", "CALL", "rid-a")),
+             (15, "SG_NATIVE", _native("TokenizerManager._handle_batch_output", "RETURN", "rid-a", present=False)),
+             (20, "SG_NATIVE", _assign("ext-shared", "inv-b", b_rid)),
+             (22, "SG_DELIVERY", _delivery(b_rid, b_rid, "inv-b", "ext-shared", finish="length")),
+             (23, "SG_NATIVE", _native("TokenizerManager._handle_batch_output", "RETURN", b_rid, present=False)),
+             (30, "SG_NATIVE", _assign("ext-after", "inv-after", "rid-after"))]
+    if disconnect:
+        front.append((12, "SG_ASGI", {"phase": "DISCONNECT_RECEIVED", "request_sha256": H["ext-shared"],
+                                       "invocation_sha256": H["inv-a"]}))
+    if a_to_b:
+        front.append((21, "SG_DELIVERY", _delivery(b_rid, "rid-a", "inv-b", "ext-shared", finish="abort")))
+    if b_abort:
+        front.append((21, "SG_NATIVE", _native("TokenizerManager.abort_request", "CALL", b_rid)))
+    if extra_normal:
+        front.append((5, "SG_NATIVE", _assign("ext-normal", "inv-n2", "rid-n1")))
+    front.sort(key=lambda r: r[0])
+    scheduler = [(14, "SG_NATIVE", _native("Scheduler.abort_request", "CALL", "rid-a"))]
+    return {"recordings": [_recording(41, front), _recording(52, scheduler)]}
+
+
+def attempt_trials(*, b_complete=True):
+    return [{"case_id": "req12-normal-first", "attempted": True, "external_request_sha256": H["ext-normal"],
+             "normal_shape_verified": True, "outcome": 200},
+            {"case_id": "req12-normal-repeat", "attempted": True, "external_request_sha256": H["ext-normal"],
+             "normal_shape_verified": True, "outcome": 200},
+            {"case_id": "req12-disconnect", "attempted": True, "external_request_sha256": H["ext-shared"],
+             "expected_client_close": True, "outcome": "client_closed"},
+            {"case_id": "req12-replacement", "attempted": True, "external_request_sha256": H["ext-shared"],
+             "normal_shape_verified": True, "capture_complete": b_complete, "outcome": 200},
+            {"case_id": "req12-after", "attempted": True, "external_request_sha256": H["ext-after"],
+             "normal_shape_verified": True, "outcome": 200}]
+
+
+def test_the_engine_disconnect_row_binds_a_and_b_and_their_outputs_reach_their_own_calls():
+    projected = attempts.project_attempts(attempt_packet(), attempt_trials())
+    bound = {row["case_id"]: row for row in projected["bindings"]}
+    assert set(bound) == {"req12-disconnect", "req12-replacement"}
+    assert bound["req12-disconnect"]["native_request_sha256"] == H["rid-a"]
+    assert bound["req12-replacement"]["native_request_sha256"] == H["rid-b"]
+    assert projected["native_attempt_binding_observed"] and projected["late_delivery_verified"] is True
+    assert projected["conflict_candidates"] == [] and projected["late_delivery"]["violations"] == []
+    # LIF-12: every assignment under an attempted call's external ID.
+    assert len(projected["match_rows"]["req12-normal-first"]) == 2 == len(projected["match_rows"]["req12-disconnect"])
+    activation = attempts.project_activation(projected, attempt_trials(), gap=False)
+    assert activation["activation_violations"] == [] and activation["activation_missing"] == []
+    assert activation["activation_scope_complete"] is True
+    steps = activation["activation_steps"]
+    assert steps[2]["a_aborted"] is True and len(steps[0]["abort_rows"]) == 2 and steps[2]["b_finish_rows"]
+
+
+def test_an_a_output_taken_in_b_s_call_is_the_late_delivery_violation():
+    projected = attempts.project_attempts(attempt_packet(a_to_b=True), attempt_trials())
+    assert projected["late_delivery_verified"] is False
+    activation = attempts.project_activation(projected, attempt_trials(), gap=False)
+    assert [v["kind"] for v in activation["activation_violations"]] == ["LATE_A_OUTPUT_DELIVERED_TO_B"]
+
+
+def test_a_shared_native_id_is_the_collision_violation():
+    projected = attempts.project_attempts(attempt_packet(b_rid="rid-a"), attempt_trials())
+    activation = attempts.project_activation(projected, attempt_trials(), gap=False)
+    assert "NATIVE_ID_COLLISION" in [v["kind"] for v in activation["activation_violations"]]
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_an_abort_of_b_before_its_finish_is_the_inherited_cancel_only_when_b_was_read_to_its_end(complete):
+    projected = attempts.project_attempts(attempt_packet(b_abort=True), attempt_trials(b_complete=complete))
+    activation = attempts.project_activation(projected, attempt_trials(b_complete=complete), gap=False)
+    kinds = [v["kind"] for v in activation["activation_violations"]]
+    if complete:
+        assert kinds == ["B_INHERITED_A_CANCEL"]
+    else:
+        assert kinds == [] and "REQ12_B_ABORT_CAUSE_UNRESOLVED" in activation["activation_missing"]
+
+
+def test_without_the_engine_disconnect_row_nothing_is_bound():
+    projected = attempts.project_attempts(attempt_packet(disconnect=False), attempt_trials())
+    assert projected["bindings"] == [] and "REQUEST_ATTEMPT_UNIQUE_SELECTION_UNAVAILABLE" in projected["diagnostic_codes"]
+    activation = attempts.project_activation(projected, attempt_trials(), gap=False)
+    assert activation["activation_violations"] == []
+    assert "REQ12_NATIVE_BINDING_UNAVAILABLE" in activation["activation_missing"]
+    assert activation["activation_scope_complete"] is False
+
+
+def test_lif12_counts_engine_assignments_per_external_id():
+    subjects = ({"kind": "RETRY_SUBJECTS"}, [])
+    projected = attempts.project_attempts(attempt_packet(), attempt_trials())
+    clean = judge_inputs(attempt_trials(), projected["match_rows"], mode="FORBID", limits={}, gap=False, subjects=subjects)
+    assert clean["activation_violations"] == []
+    assert sorted(step["engine_assignments"] for step in clean["activation_steps"] if "engine_assignments" in step) == [1, 2, 2]
+    retried = attempts.project_attempts(attempt_packet(extra_normal=True), attempt_trials())
+    flagged = judge_inputs(attempt_trials(), retried["match_rows"], mode="FORBID", limits={}, gap=False, subjects=subjects)
+    assert [v["kind"] for v in flagged["activation_violations"]] == ["ENGINE_ASSIGNMENTS_EXCEED_CLIENT_CALLS"]
+
+
+def test_delivery_rows_are_valid_only_in_overlay_recordings():
+    evidence.validate_payload("SG_DELIVERY", _delivery("rid-b", "rid-b", "inv-b", "ext-shared", finish="stop"))
+    with pytest.raises(ValueError, match="SGLANG_DELIVERY_INVALID"):
+        evidence.validate_payload("SG_DELIVERY", {**_delivery("rid-b", "rid-b", "inv-b", "ext-shared"), "text": "x"})
+
+
+# --- The delivery hook (observer side) ----------------------------------------------------------------
+
+
+def test_delivery_payload_reads_only_ids_and_the_finish_type():
+    out = {"text": "SECRET", "meta_info": {"id": "rid-b", "finish_reason": {"type": "length", "matched": "SECRET"}}}
+    context = (1, H["ext-shared"], H["inv-b"])
+    payload = campaign.delivery_payload(out, "rid-b", context, 3)
+    assert payload == {"phase": "YIELD", "sequence": 3, "request_sha256": H["rid-b"], "output_request_sha256": H["rid-b"],
+                       "finish_type": "length", "asgi_request_sha256": H["ext-shared"], "asgi_invocation_sha256": H["inv-b"]}
+    assert "SECRET" not in json.dumps(payload)
+    assert campaign.delivery_payload({"meta_info": {"finish_reason": {"type": "custom"}}}, None, None, 1)["finish_type"] == "other"
+
+
+def test_the_observed_stream_passes_every_output_through_and_closes_the_original():
+    import asyncio
+    closed, emitted = [], []
+
+    async def original():
+        try:
+            for index in range(3):
+                yield {"meta_info": {"id": "rid-b", "finish_reason": None if index < 2 else {"type": "stop"}}, "n": index}
+        finally:
+            closed.append(True)
+
+    async def consume():
+        stream = campaign._observed_stream(original(), "rid-b", (1, H["ext-shared"], H["inv-b"]),
+                                           lambda event, payload: emitted.append((event, payload)))
+        values = [out["n"] async for out in stream]
+        return values
+
+    assert asyncio.run(consume()) == [0, 1, 2]
+    assert closed == [True] and [e for e, _ in emitted] == [campaign.DELIVERY_EVENT] * 3
+    assert [p["sequence"] for _, p in emitted] == [1, 2, 3] and emitted[-1][1]["finish_type"] == "stop"
+
+
+def test_the_delivery_hook_wraps_only_a_verified_module_and_only_calls_inside_an_http_context():
+    import contextvars
+    request = contextvars.ContextVar("request", default=None)
+    marker = object()
+
+    class TokenizerManager:
+        def _wait_one_response(self, obj, request=None):
+            return marker
+
+    def loaded(verified):
+        module = SimpleNamespace(TokenizerManager=type("TokenizerManager", (TokenizerManager,), {
+            "_wait_one_response": TokenizerManager._wait_one_response}))
+        modules = {campaign.DELIVERY_MODULE: {}} if verified else {}
+        observer_module = SimpleNamespace(_BASE=SimpleNamespace(_OBSERVER=SimpleNamespace(modules=modules, emit=None)),
+                                          _REQUEST=request)
+        original = SimpleNamespace(exec_module=lambda value: None, create_module=lambda spec: None)
+        campaign._DeliveryLoader(original, observer_module).exec_module(module)
+        return module.TokenizerManager
+
+    assert loaded(False)._wait_one_response is TokenizerManager._wait_one_response
+    hooked = loaded(True)
+    assert getattr(hooked._wait_one_response, "_guard_delivery", False) is True
+    # Outside an HTTP context the original stream object comes back unchanged.
+    assert hooked()._wait_one_response(SimpleNamespace(rid="rid-b")) is marker

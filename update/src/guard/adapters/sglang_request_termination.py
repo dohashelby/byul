@@ -65,6 +65,15 @@ def validate_payload(event, value):
                 or any(type(value[k]) is not bool for k in ("completed", "timed_out", "qualified_single_scheduler"))
                 or value["completed"] == value["timed_out"]):
             raise ValueError("SGLANG_GPU_FENCE_INVALID")
+    elif event == "SG_DELIVERY":
+        # Stock-overlay profile /2 only (2026-12-18): one output handed to a waiting HTTP call, IDs as hashes.
+        if (set(value) != {"phase", "sequence", "request_sha256", "output_request_sha256", "finish_type",
+                           "asgi_request_sha256", "asgi_invocation_sha256"}
+                or value["phase"] != "YIELD" or type(value["sequence"]) is not int or not 0 < value["sequence"] < 2**31
+                or value["finish_type"] not in {None, "stop", "length", "abort", "other"}
+                or any(value[k] is not None and not hashed(value[k]) for k in (
+                    "request_sha256", "output_request_sha256", "asgi_request_sha256", "asgi_invocation_sha256"))):
+            raise ValueError("SGLANG_DELIVERY_INVALID")
     elif event == "SG_GAP":
         if (not {"code"} <= set(value) <= {"code", "operation"}
                 or value["code"] not in {"STATE_OBSERVATION_UNAVAILABLE", "GPU_FENCE_UNAVAILABLE",

@@ -1,4 +1,4 @@
-## 2026-12-18 — SGLang 서빙 엔진 안 관측 1단계: 기동 명령을 바꾸지 않는 lifecycle 오버레이(/2)와 LIF-10(사용자 결정 "sglang이 vllm 만큼의 엔진 내부 관측")
+## 2026-12-18 — SGLang 서빙 엔진 안 관측 1단계: 기동 명령을 바꾸지 않는 lifecycle 오버레이(/2)와 LIF-10·LIF-12·REQ-12(사용자 결정 "sglang이 vllm 만큼의 엔진 내부 관측")
 
 - 한 일:
   - 결정 기록(DECISIONS 2026-12-18)과 설계 문서 `docs/dev-1/sglang-engine-observation.md`를 썼다. 2026-12-13의 "SGLang 엔진 안 센서 안 함"을 대체한다.
@@ -17,8 +17,12 @@
     - LIF-10 공유 세션 checkpoint 분기
     - 앞단 `attach_stock_lifecycle`(lifecycle 부분만, 인자 없음)
     - SUP-04 오버레이 코드 선언
-  - LIF-12·REQ-12는 변환기가 생길 때까지 원인 코드(`SGLANG_REQUEST_ATTEMPT_PROJECTION_ABSENT`)로 남긴다.
-  - 소스 목록 b10b8409와 검토 기록을 넣었다.
+  - REQ-12·LIF-12 변환기 `adapters/sglang_request_attempts.py`(vLLM과 같은 출력 키):
+    - A·B 결속은 엔진 HTTP 계층의 연결 종료 행으로 한다.
+    - 늦은 A 출력 수신자는 `/2`가 `_wait_one_response` 출력 흐름에 남기는 `SG_DELIVERY` 행(ID 해시·종료 종류만)으로 본다.
+    - REQ-12 실행기는 `/2`면 이 변환기와 분할 기록을 쓰고, 전송은 엔진 중립 request-attempt 전송(엔진 profile 기능 `request_attempts`)이다.
+    - 판본 행 `lifecycle_overlay.checks`를 LIF-10·LIF-12·REQ-12로 넓히고 `request_termination` 기록 부재 선언을 지웠다.
+  - 소스 목록과 검토 기록을 넣었다(1단계 첫 커밋 b10b8409, 이어서 변환기 포함 목록).
 - 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI로 확인한다. 새 시험은 `tests/test_sglang_stock_lifecycle_overlay.py`이고, 기존 SGLang 수명·관문·앞단 시험을 오버레이 기준으로 고쳤다.
 - 다음 단계: CI 통과 뒤 GPU 실측으로 설치 bytes 대조·미들웨어 부착·프로세스별 기록·분할 기록을 확인한다. 그 뒤 REQ-12·LIF-12 변환기, LIF-07·14, REQ-17·18 callback, REQ-07·OBS-09로 간다.
 - 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.

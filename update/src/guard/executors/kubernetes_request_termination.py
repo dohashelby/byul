@@ -357,7 +357,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             start,end=self.policy_normalizer(policy_values)
             if not start<=utcnow()<=end:raise ValueError
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
-        selected_transport=SGLANG_TERMINATION_PROFILE if prepared["profile"] in _SGLANG_PROFILES else self.transport_profile
+        # The SGLang termination transport serves LIF-10 (/1 and the /2 overlay); REQ-12 and LIF-12 on the /2 overlay
+        # keep their own engine-neutral request-attempt transport (2026-12-18).
+        selected_transport=(SGLANG_TERMINATION_PROFILE if prepared["profile"]=="sglang-native-lifecycle-metadata/1"
+            or prepared["profile"]==_SGLANG_CAMPAIGN and self.transport_profile==TERMINATION_PROFILE else self.transport_profile)
         transport=KubernetesHTTP(target,env,duration=self.cfg.get("max_duration_seconds",120),runner=self.runner,
             binary=self.cfg.get("kubectl_binary","kubectl"),profile=selected_transport)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,

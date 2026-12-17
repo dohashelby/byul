@@ -1945,6 +1945,11 @@
       "manifest_sha256": "b10b8409acc8a57eb1002a34e5388a1f647f0255f6929b8303a8d08b20fc65bd",
       "reviewed_by": "Claude / 12-18 SGLang 엔진 안 관측 1단계(/2 오버레이·LIF-10) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-17T17:11:15+00:00"
+    },
+    {
+      "manifest_sha256": "b5b7d53ace9eb04fa1441963c76b5152a6351b63ae279bd3af077a6b577fb62e",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-12·LIF-12 변환기·출력 전달 기록(/2) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T17:20:13+00:00"
     }
   ]
 }

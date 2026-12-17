@@ -3,7 +3,8 @@
 The SGLang rows (`adapters/assets/sglang_release_profiles.json`) carry `stock_campaign`: the front step boots
 the row's stock launch unchanged, with no callback session or startup trace. Since 2026-12-18 the rows'
 `lifecycle_overlay` adds the sensor chain's lifecycle part (environment and mounts only, no argument; the
-observer adds its ASGI middleware from an import hook) and its `/2` prepared manifest goes to LIF-10 only. Its supply
+observer adds its ASGI middleware from an import hook) and its `/2` prepared manifest goes to LIF-10, LIF-12 and
+REQ-12 only. Its supply
 window runs only the checks the rows name (`stock_campaign.supply_window`, 2026-12-15 user decision), in owned
 window Pods whose probes take the SGLang engine profile from the producer bundle.
 The vLLM path keeps its own render and checks; the assertions here pin that the vLLM outputs did not change.
@@ -22,6 +23,8 @@ from guard.adapters.sglang_release_profiles import release_profile as sglang_row
 
 PAIR = ("0.5.22", "0.5.23")
 SGLANG_ADDITIONS = ["--log-requests", "--log-requests-level", "2", "--enable-response-store"]
+# The checks that read the rows' lifecycle overlay (2026-12-18).
+OVERLAY_CHECKS = ("LIF-10", "LIF-12", "REQ-12")
 
 
 def _releases():
@@ -542,8 +545,9 @@ def test_the_sglang_pair_runs_end_to_end_with_only_the_lifecycle_overlay(tmp_pat
         admission = result["stock_admission"][side]
         assert admission["executors"] == sglang_row(version)["stock_campaign"]["executors"]
         assert admission["engine_record_absence"]["engine_sensor"] == "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT"
-        assert admission["engine_record_absence"]["request_termination"] == "SGLANG_REQUEST_ATTEMPT_PROJECTION_ABSENT"
-        assert admission["lifecycle_overlay"] == {"profile": "sglang-native-lifecycle-metadata/2", "checks": ["LIF-10"]}
+        assert "request_termination" not in admission["engine_record_absence"]
+        assert admission["lifecycle_overlay"] == {"profile": "sglang-native-lifecycle-metadata/2",
+                                                  "checks": ["LIF-10", "LIF-12", "REQ-12"]}
         assert admission["supply_window"] == list(SGLANG_WINDOW)
         condition = result["sensor_overlay_conditions"][side]
         assert condition["args"] == [] and condition["request_path_wrapped_by"] == front.PROFILER_MIDDLEWARE + " (import hook)"
@@ -650,13 +654,14 @@ def test_the_sglang_pair_runs_end_to_end_with_only_the_lifecycle_overlay(tmp_pat
                 root.resolve() / "published", side, check, "sglang")
             assert sections["run_binding"][check]["record_producer"] == str(
                 root.resolve() / "supply-window-producer" / side / "producer.pyz")
-        # Only LIF-10 reads a prepared manifest: its version's /2 lifecycle overlay (2026-12-18).
-        assert sections["check_config"]["LIF-10"]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
+        # Only the request-lifecycle checks read a prepared manifest: the version's /2 lifecycle overlay (2026-12-18).
+        for check in OVERLAY_CHECKS:
+            assert sections["check_config"][check]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
         for name, section in sections.items():
             if name in ("check_config", "run_binding"):
                 assert not any("prepared" in (value or {}) or "manifest" in (value or {})
                                for key, value in section.items()
-                               if type(value) is dict and (name, key) != ("check_config", "LIF-10"))
+                               if type(value) is dict and not (name == "check_config" and key in OVERLAY_CHECKS))
             elif type(section) is dict:
                 assert "prepared" not in section and "manifest" not in section
     candidate = seen["candidate_target"]

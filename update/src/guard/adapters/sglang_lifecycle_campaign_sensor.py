@@ -16,7 +16,9 @@ changes SGLang's own behaviour: no argument, logging or repr change.
 from __future__ import annotations
 
 import hashlib
+import functools
 import importlib.metadata
+import inspect
 import json
 import os
 import stat
@@ -31,6 +33,11 @@ ROWS_PATH = "/guard-lifecycle/sglang-lifecycle-release-rows.json"
 ROWS_SHA256 = "1454f790717e617204bc6d64ebebf4c93a03a921cf16962d20fefec3593f8d7f"
 ROWS_SCHEMA = "guard-sglang-lifecycle-release-rows/1"
 ASGI_MODULE = "sglang.srt.entrypoints.http_server"
+# The output hand-off to a waiting HTTP call (REQ-12 late output recipient): `TokenizerManager._wait_one_response`.
+DELIVERY_MODULE = "sglang.srt.managers.tokenizer_manager"
+DELIVERY_EVENT = "SG_DELIVERY"
+FINISH_TYPES = frozenset({"stop", "length", "abort"})
+MAX_SEQUENCE = 2**31 - 1
 DISTRIBUTION = "sglang"
 MAX_ASSET_BYTES = 262144
 _OBSERVER = None
@@ -142,14 +149,96 @@ class _AsgiLoader:
             pass  # The engine starts unchanged; the recording simply has no ASGI rows.
 
 
+def _instance_fields(value):
+    """An instance's own attribute dict, read without running any getter (the /1 observer's rule)."""
+    try:
+        result = object.__getattribute__(value, "__dict__")
+    except (AttributeError, TypeError):
+        return {}
+    return result if type(result) is dict else {}
+
+
+def _hashed_id(value):
+    return hashlib.sha256(value.encode("utf-8", "strict")).hexdigest() if type(value) is str and 0 < len(value) <= 512 else None
+
+
+def delivery_payload(out, waiter, context, sequence):
+    """One output handed to a waiting HTTP call: request IDs as hashes, the finish type only (never content).
+
+    `out` is the dict `_stream_one_response` yields; only `meta_info.id` (the request the output was made for)
+    and `meta_info.finish_reason.type` are read.
+    """
+    meta = out.get("meta_info") if type(out) is dict else None
+    meta = meta if type(meta) is dict else {}
+    finish = meta.get("finish_reason")
+    kind = finish.get("type") if type(finish) is dict else None
+    finish_type = (None if finish is None else kind if type(kind) is str and kind in FINISH_TYPES else "other")
+    return {"phase": "YIELD", "sequence": sequence, "request_sha256": _hashed_id(waiter),
+            "output_request_sha256": _hashed_id(meta.get("id")), "finish_type": finish_type,
+            "asgi_request_sha256": context[1] if context else None,
+            "asgi_invocation_sha256": context[2] if context else None}
+
+
+async def _observed_stream(stream, waiter, context, emit):
+    """The same outputs in the same order; one SG_DELIVERY row per output taken by an HTTP call."""
+    sequence = 0
+    try:
+        async for out in stream:
+            sequence += 1
+            try:
+                emit(DELIVERY_EVENT, delivery_payload(out, waiter, context, min(sequence, MAX_SEQUENCE)))
+            except Exception:
+                pass
+            yield out
+    finally:
+        await stream.aclose()
+
+
+class _DeliveryLoader(_AsgiLoader):
+    """Runs the checked loader, then wraps `TokenizerManager._wait_one_response` of the verified module.
+
+    Only calls made inside an HTTP request the observer's middleware selected (an ASGI context) are
+    wrapped; any other call keeps the original stream object.
+    """
+
+    def exec_module(self, module):
+        self.original.exec_module(module)
+        try:
+            base = self.observer._BASE
+            if base is None or DELIVERY_MODULE not in base._OBSERVER.modules:
+                return
+            cls = vars(module).get("TokenizerManager")
+            original = vars(cls).get("_wait_one_response") if isinstance(cls, type) else None
+            if not inspect.isfunction(original) or getattr(original, "_guard_delivery", False):
+                return
+            observer = self.observer
+
+            @functools.wraps(original)
+            def _wait_one_response(manager, obj, *args, **kwargs):
+                stream = original(manager, obj, *args, **kwargs)
+                try:
+                    context = observer._REQUEST.get()
+                    if context is None or observer._BASE is None:
+                        return stream
+                    waiter = _instance_fields(obj).get("rid")
+                    return _observed_stream(stream, waiter, context, observer._BASE._OBSERVER.emit)
+                except Exception:
+                    return stream
+
+            _wait_one_response._guard_delivery = True
+            setattr(cls, "_wait_one_response", _wait_one_response)
+        except Exception:
+            pass  # The engine keeps its own method; the recording has no delivery rows.
+
+
 class _AsgiFinder:
-    """Wraps only the HTTP server module's spec found by the next finders (the checked one first)."""
+    """Wraps the HTTP server and tokenizer manager specs found by the next finders (the checked one first)."""
 
     def __init__(self, observer):
         self.observer = observer
 
     def find_spec(self, fullname, path=None, target=None):
-        if fullname != ASGI_MODULE:
+        if fullname not in HOOKED_MODULES:
             return None
         for finder in sys.meta_path:
             if finder is self or not hasattr(finder, "find_spec"):
@@ -157,7 +246,7 @@ class _AsgiFinder:
             spec = finder.find_spec(fullname, path, target)
             if spec is not None:
                 if spec.loader is not None:
-                    spec.loader = _AsgiLoader(spec.loader, self.observer)
+                    spec.loader = HOOKED_MODULES[fullname](spec.loader, self.observer)
                 return spec
         return None
 
@@ -181,3 +270,7 @@ def install(path=None):
         return True
     except Exception:
         return False
+
+
+# Module -> post-exec hook loader; both act only on a module the checked loader verified against the row.
+HOOKED_MODULES = {ASGI_MODULE: _AsgiLoader, DELIVERY_MODULE: _DeliveryLoader}

@@ -8,7 +8,7 @@ step runs with `--pair 0.5.22,0.5.23 --engine sglang`:
   rows' lifecycle overlay (2026-12-18: the sensor chain's lifecycle part, environment and mounts, no argument;
   no callback or profiler part), declared by the front step's own `attach_sensors` on its own render;
 - the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (the
-  overlay's `/2` lifecycle prepared for LIF-10 only, no callback session), the OBS-11 record session and REQ-13
+  overlay's `/2` lifecycle prepared for LIF-10, LIF-12 and REQ-12 only, no callback session), the OBS-11 record session and REQ-13
   route target and roles;
   the supply window on for exactly the checks the release rows name (`stock_campaign.supply_window`,
   2026-12-15 user decision; `campaign_update.campaign_window_checks`), role files named and the role producer
@@ -151,7 +151,7 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     # The candidate target is published only after the baseline dispatch (`after_baseline`).
     target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))
     # Stock-only states (front step `prepare_stock_side`): the overlay's /2 lifecycle prepared of each release for
-    # the checks the rows name (LIF-10), no callback session.
+    # the checks the rows name (LIF-10, LIF-12, REQ-12), no callback session.
     states = {}
     for side in SIDES:
         declared = lifecycle_overlay(VERSIONS[side])
@@ -284,16 +284,20 @@ def test_sglang_campaign_has_no_not_run(tmp_path, monkeypatch, front, sglang_sou
     provider = get_provider("sglang")
     for version in VERSIONS.values():
         assert provider.engine_record_absence(version, "supply_boot") is None
-        for executor in ("request_termination", "initialization", "profiler_observation", "engine_sensor"):
+        for executor in ("initialization", "profiler_observation", "engine_sensor"):
             assert not set(window) & set(provider.engine_record_absence(version, executor)["checks"])
+        # The request-lifecycle checks read the rows' lifecycle overlay (2026-12-18): nothing declared absent.
+        assert provider.engine_record_absence(version, "request_termination") is None
 
 
 def test_sglang_release_rows_declare_the_engine_record_absences_the_campaign_relies_on():
     provider = get_provider("sglang")
     for version in VERSIONS.values():
-        for executor in ("request_termination", "initialization", "profiler_observation", "engine_sensor"):
+        for executor in ("initialization", "profiler_observation", "engine_sensor"):
             absence = provider.engine_record_absence(version, executor)
             assert absence is not None and absence["cause"].startswith("SGLANG_")
+        assert provider.engine_record_absence(version, "request_termination") is None
+        assert provider.lifecycle_overlay(version)["checks"] == ["LIF-10", "LIF-12", "REQ-12"]
         assert provider.engine_record_absence(version, "direct_route") is None
     vllm = get_provider("vllm")
     assert all(vllm.engine_record_absence(v, "request_termination") is None for v in ("0.30.0", "0.31.0"))

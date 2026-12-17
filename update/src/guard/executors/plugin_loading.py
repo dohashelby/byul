@@ -1,42 +1,49 @@
-"""SUP-10 finite local plugin loader observations, not a universal plugin policy."""
+"""SUP-10 finite local plugin loader observations, not a universal plugin policy.
+
+The case tables are engine data (`guard.adapters.plugin_loading_tables`, 2026-12-17). The module
+constants below are the data's default table (the original ten vLLM cases, unchanged); a run selects
+its engine's table with `table(engine)`.
+"""
 from __future__ import annotations
 
-GROUPS = ('vllm.general_plugins', 'vllm.endpoint_plugins', 'vllm.logits_processors', 'vllm.io_processor_plugins')
-NAMES = ('byul-approved', 'byul-unapproved', 'byul-task-mismatch')
-PHASES = ('import', 'general_hook', 'endpoint_factory', 'attach_router', 'init_state',
-          'endpoint_handler', 'io_factory', 'io_constructor', 'io_preprocess', 'io_postprocess')
-CASES = (
-    ('general-allowlisted', GROUPS[0], 'byul-approved'),
-    ('general-disabled', GROUPS[0], ''),
-    ('general-unset', GROUPS[0], None),
-    ('endpoint-allowlisted', GROUPS[1], 'byul-approved'),
-    ('endpoint-disabled', GROUPS[1], ''),
-    ('endpoint-unset', GROUPS[1], None),
-    ('endpoint-task-mismatch', GROUPS[1], 'byul-task-mismatch'),
-    ('logits-allowlisted', GROUPS[2], 'byul-approved'),
-    ('io-allowlisted', GROUPS[3], 'byul-approved'),
-    ('io-two-allowed-one-selected', GROUPS[3], 'byul-approved,byul-unapproved'),
-)
+from guard.adapters.plugin_loading_tables import table as _engine_table
+
+_DEFAULT = _engine_table()
+GROUPS = tuple(_DEFAULT['groups'])
+NAMES = tuple(_DEFAULT['names'])
+PHASES = tuple(_DEFAULT['phases'])
+CASES = tuple((case['case_id'], case['group'], case['configured']) for case in _DEFAULT['cases'])
 
 
-def sanitize_events(events):
+def table(engine=None):
+    """The SUP-10 case table of `engine` (None: the default table), or None when the data has none."""
+    return _engine_table(engine)
+
+
+def sanitize_events(events, table=None):
+    names, phases = (NAMES, PHASES) if table is None else (table['names'], table['phases'])
     result = []
     for event in events:
         if (type(event) is not dict or set(event) != {'plugin', 'phase'}
-                or event['plugin'] not in NAMES or event['phase'] not in PHASES):
+                or event['plugin'] not in names or event['phase'] not in phases):
             raise ValueError('invalid plugin fixture event')
         result.append(dict(event))
     return result
 
 
-def project(rows):
+def project(rows, table=None):
     """Keep independent source-filter violations across other collection errors.
 
-    The logits loader has no VLLM_PLUGINS guarantee. Task-mismatch import and
-    factory initialization precede task selection by design in this source.
-    Neither fact is silently turned into an enterprise-policy FAIL.
+    A case is judged only where its group's reference loader promises a filter (`allowed` is not
+    None): a marker of the case's own group outside `allowed`, or any marker in a forbidden phase, is
+    a violation. In the default (vLLM) table the logits loader has no VLLM_PLUGINS guarantee, and
+    task-mismatch import and factory initialization precede task selection by design in this source.
+    An unset allowlist that loads every plugin (and SGLang's empty one) is likewise kept as an
+    observation. None of these facts is silently turned into an enterprise-policy FAIL.
     """
-    specs = {row[0]: row for row in CASES}
+    table = _DEFAULT if table is None else table
+    specs = {case['case_id']: case for case in table['cases']}
+    by_group = table['group_phases']
     phases, violations, errors = {}, [], []
     for row in rows:
         key = row.get('case_id') if isinstance(row, dict) else None
@@ -51,19 +58,20 @@ def project(rows):
         if row.get('event_collection_status', 'completed') != 'completed':
             errors.append(key)
         try:
-            events = sanitize_events(row.get('events', []))
+            events = sanitize_events(row.get('events', []), table)
         except ValueError:
             phases[key] = 'unknown'
             errors.append(key)
             continue
         phases[key] = [event['plugin'] + ':' + event['phase'] for event in events]
-        _, group, configured = specs[key]
-        # Only apply an allowlist where the selected reference loader promises it.
-        guarded = group != GROUPS[2] and (configured is not None or group == GROUPS[1])
-        allowed = set(configured.split(',')) if configured else set()
-        if guarded and any(event['plugin'] not in allowed for event in events):
+        case = specs[key]
+        # Only the case's own group is judged here; another group's markers stay observations.
+        judged = events if by_group is None else [event for event in events
+                                                  if event['phase'] in by_group[case['group']]]
+        allowed = case['allowed']
+        if allowed is not None and any(event['plugin'] not in allowed for event in judged):
             violations.append(key)
-        if key == 'endpoint-task-mismatch' and any(e['phase'] in {'attach_router', 'init_state', 'endpoint_handler'} for e in events):
+        if any(event['phase'] in case['forbidden_phases'] for event in judged):
             violations.append(key)
     return {'plugin_cpu_phases': {'value': phases or None, 'collected': bool(phases)},
             'plugin_loading_confirmed_violations': {'value': sorted(set(violations)), 'collected': bool(rows)},

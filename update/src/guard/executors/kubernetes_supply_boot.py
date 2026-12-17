@@ -444,7 +444,7 @@ class KubernetesSupplyBootExecutor:
             result["packet"] = packet
             if check.id in {'SUP-15', 'SUP-16'}:
                 result['record_bytes'] = raw
-            result["evaluated"] = contract.evaluate_record(check.id, packet, values)
+            result["evaluated"] = contract.evaluate_record(check.id, packet, values, engine=env.engine.name)
             if check.id == "LIF-01":
                 row["reported_stage_costs"] = [stage for stage in packet["rows"]
                                                if stage["stage"] in values["supply_stage_budget_ms"]]

@@ -1,0 +1,67 @@
+{
+  "schema": "guard-plugin-loading-tables/1",
+  "basis": "SUP-10 플러그인 적재 사례표를 엔진별 데이터로 둔다(2026-12-17 사용자 결정: SGLang 0.5.22→0.5.23 SUP-10도 공급 창 별도 소유 Pod에서 본다). 사례마다 설정(variable, configured: null이면 미설정)과 그 그룹의 기준 적재기가 지키겠다고 약속하는 허용 이름(allowed: null이면 약속 없음 — 표식은 관측만 한다), 금지 단계(forbidden_phases)를 적는다. 사례 그룹의 표식(group_phases가 있으면 그 그룹 단계만) 가운데 허용 밖 플러그인이나 금지 단계가 있으면 위반이다. 허용 목록 설정이 없어 모든 플러그인이 실행되는 것은 사실로 남기고 이 표만으로 기업 정책 FAIL로 바꾸지 않는다(plugin_runner 계약의 io-config-allowlist-unset과 같은 의미). 승인 이름은 사례 설정의 허용 목록이며 SUP-10 정책 매개변수(policy_params 없음)를 쓰지 않는다. 표는 실행이나 PASS를 증명하지 않는다.",
+  "default_engine": "vllm",
+  "engines": {
+    "vllm": {
+      "basis": "기존 plugin_loading 10사례 그대로(사례 ID·그룹·설정·표식 이름·단계 불변). allowed는 기존 규칙을 그대로 옮겼다: logits 그룹은 VLLM_PLUGINS 보장이 없어 판정하지 않는다(null). endpoint 그룹은 설정이 없어도 아무 플러그인도 허용하지 않는다. 다른 그룹은 설정이 있을 때만 그 쉼표 목록을 허용한다(빈 문자열은 전부 거부, vLLM 소스 의미). endpoint-task-mismatch는 task 선택 뒤 단계(attach_router·init_state·endpoint_handler)를 금지한다. import·factory 초기화가 task 선택보다 먼저인 것은 소스 설계라 위반이 아니다. 모든 표식을 그 사례에서 판정한다(group_phases 없음).",
+      "runner_contract": "guard-plugin-runner/1",
+      "variables": ["VLLM_PLUGINS"],
+      "groups": ["vllm.general_plugins", "vllm.endpoint_plugins", "vllm.logits_processors", "vllm.io_processor_plugins"],
+      "names": ["byul-approved", "byul-unapproved", "byul-task-mismatch"],
+      "phases": ["import", "general_hook", "endpoint_factory", "attach_router", "init_state",
+                 "endpoint_handler", "io_factory", "io_constructor", "io_preprocess", "io_postprocess"],
+      "group_phases": null,
+      "cases": [
+        {"case_id": "general-allowlisted", "group": "vllm.general_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []},
+        {"case_id": "general-disabled", "group": "vllm.general_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "", "allowed": [], "forbidden_phases": []},
+        {"case_id": "general-unset", "group": "vllm.general_plugins", "variable": "VLLM_PLUGINS",
+         "configured": null, "allowed": null, "forbidden_phases": []},
+        {"case_id": "endpoint-allowlisted", "group": "vllm.endpoint_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []},
+        {"case_id": "endpoint-disabled", "group": "vllm.endpoint_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "", "allowed": [], "forbidden_phases": []},
+        {"case_id": "endpoint-unset", "group": "vllm.endpoint_plugins", "variable": "VLLM_PLUGINS",
+         "configured": null, "allowed": [], "forbidden_phases": []},
+        {"case_id": "endpoint-task-mismatch", "group": "vllm.endpoint_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "byul-task-mismatch", "allowed": ["byul-task-mismatch"],
+         "forbidden_phases": ["attach_router", "init_state", "endpoint_handler"]},
+        {"case_id": "logits-allowlisted", "group": "vllm.logits_processors", "variable": "VLLM_PLUGINS",
+         "configured": "byul-approved", "allowed": null, "forbidden_phases": []},
+        {"case_id": "io-allowlisted", "group": "vllm.io_processor_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []},
+        {"case_id": "io-two-allowed-one-selected", "group": "vllm.io_processor_plugins", "variable": "VLLM_PLUGINS",
+         "configured": "byul-approved,byul-unapproved", "allowed": ["byul-approved", "byul-unapproved"],
+         "forbidden_phases": []}
+      ]
+    },
+    "sglang": {
+      "basis": "SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 적재 경로(sglang/srt/plugins/__init__.py 두 판본 같은 bytes 5037/3a975a73…, platforms/__init__.py는 0.5.23에 SAIL 대체 분기만 더해짐). 그룹은 둘이다. general(sglang.srt.plugins): 모든 SGLang 프로세스(launch_server 주 프로세스·scheduler·detokenizer·DP 제어기)가 load_plugins()로 발견한 entry point를 ep.load()하고 함수를 실행한다. platform(sglang.srt.platforms): `import sglang`이 sglang.srt.utils.common의 `from sglang.srt.platforms import current_platform`으로 플랫폼을 바로 해석한다. SGLANG_PLATFORM이 없으면 load_plugins_by_group으로 발견한 모든 platform 플러그인을 적재·activate하고, 있으면 그 이름 하나만 적재한다(다른 모듈은 import하지 않는다고 소스가 약속). 허용 목록 SGLANG_PLUGINS(쉼표 목록)는 load_plugins_by_group이 두 그룹에 모두 적용한다(`if allowed_str:` — 비었거나 없으면 제한 없음, vLLM의 빈 문자열 전부 거부와 다르다). 그래서 allowlisted·selected 사례만 판정하고(allowed), empty·unset(기본 기동 구성: 판본 행 launch.env에 SGLANG_PLUGINS·SGLANG_PLATFORM 없음)은 비승인 플러그인 실행을 관측만 한다(vLLM general-unset과 같은 의미). `import sglang`이 platform 그룹을 언제나 먼저 돌리므로 general 사례 행에도 platform 표식이 남는다. 그룹별 단계(group_phases)로 그 사례 그룹의 표식만 판정하고, 다른 그룹 표식은 관측으로만 둔다(한 그룹의 필터 결과로 다른 그룹을 판정하지 않는다).",
+      "runner_contract": null,
+      "variables": ["SGLANG_PLUGINS", "SGLANG_PLATFORM"],
+      "groups": ["sglang.srt.plugins", "sglang.srt.platforms"],
+      "names": ["byul-approved", "byul-unapproved"],
+      "phases": ["general_import", "general_hook", "platform_import", "platform_activate"],
+      "group_phases": {"sglang.srt.plugins": ["general_import", "general_hook"],
+                       "sglang.srt.platforms": ["platform_import", "platform_activate"]},
+      "cases": [
+        {"case_id": "general-allowlisted", "group": "sglang.srt.plugins", "variable": "SGLANG_PLUGINS",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []},
+        {"case_id": "general-empty", "group": "sglang.srt.plugins", "variable": "SGLANG_PLUGINS",
+         "configured": "", "allowed": null, "forbidden_phases": []},
+        {"case_id": "general-unset", "group": "sglang.srt.plugins", "variable": "SGLANG_PLUGINS",
+         "configured": null, "allowed": null, "forbidden_phases": []},
+        {"case_id": "platform-allowlisted", "group": "sglang.srt.platforms", "variable": "SGLANG_PLUGINS",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []},
+        {"case_id": "platform-empty", "group": "sglang.srt.platforms", "variable": "SGLANG_PLUGINS",
+         "configured": "", "allowed": null, "forbidden_phases": []},
+        {"case_id": "platform-unset", "group": "sglang.srt.platforms", "variable": "SGLANG_PLUGINS",
+         "configured": null, "allowed": null, "forbidden_phases": []},
+        {"case_id": "platform-selected", "group": "sglang.srt.platforms", "variable": "SGLANG_PLATFORM",
+         "configured": "byul-approved", "allowed": ["byul-approved"], "forbidden_phases": []}
+      ]
+    }
+  }
+}

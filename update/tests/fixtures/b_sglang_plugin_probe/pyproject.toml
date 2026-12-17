@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=78.1.1,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "byul-b-sglang-plugin-probe"
+version = "0.0.1"
+requires-python = ">=3.12,<3.13"
+
+[project.entry-points."sglang.srt.plugins"]
+byul-approved = "byul_b_sglang_probe.approved:general"
+byul-unapproved = "byul_b_sglang_probe.unapproved:general"
+
+[project.entry-points."sglang.srt.platforms"]
+byul-approved = "byul_b_sglang_probe.platform_approved:activate"
+byul-unapproved = "byul_b_sglang_probe.platform_unapproved:activate"

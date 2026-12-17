@@ -8,6 +8,8 @@ contracts/examples/** -text
 /update/CLAUDE.md export-ignore
 /update/PROGRESS.md export-ignore
 /update/docs/WORK_ORDER_*.md export-ignore
+# The source archive needs the authoritative image table read by tools/mvp_versions.py.
+/update/docs/WORK_ORDER_VLLM_MVP.md -export-ignore
 /update/docs/b-work/CONTINUATION.md export-ignore
 
 # Internal engineering notes are not part of source archives.

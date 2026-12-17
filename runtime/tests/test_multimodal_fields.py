@@ -22,8 +22,8 @@ from serving_runtime.target.launch_settings import REVIEWED_IMAGES, comparison_r
 from test_field_switches import load, validate
 
 
-DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
-MA_DEPLOY = DEPLOY / "multimodal"
+RUNTIME = Path(__file__).resolve().parents[1]
+MA_DEPLOY = RUNTIME / "deploy" / "multimodal"
 
 
 PNG = base64.b64decode(
@@ -212,7 +212,7 @@ class MultimodalFieldsTests(unittest.TestCase):
             self.assertEqual(states["launch_settings.limit_mm_per_prompt"], state)
 
     def test_multimodal_egress_is_explicitly_denied_for_engine_pods(self):
-        base = engine_egress(load_intent(DEPLOY / "gpu-lab/intent.aws-lab.json"))
+        base = engine_egress(load_intent(RUNTIME / "lab" / "gpu-lab" / "intent.aws-lab.json"))
         self.assertEqual(base["spec"]["egress"], [{}])
         policy = json.loads((MA_DEPLOY / "engine-egress.json").read_text())
         self.assertEqual(policy["kind"], "CiliumNetworkPolicy")

@@ -24,3 +24,5 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Integration tests reuse the Runtime request and transport fixtures.
+pythonpath = ["tests", "../../runtime/tests"]

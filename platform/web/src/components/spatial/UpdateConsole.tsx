@@ -1,3 +1,4 @@
+import { releaseName as engineName, reviewRoles } from "../../lib/releaseName";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronRight, CircleAlert, X } from "lucide-react";
@@ -20,8 +21,6 @@ const reasons: Record<string, string> = {
   FIXED: "미충족 → 충족",
   STILL_FAILING: "모두 미충족",
 };
-const engineName = (target?: { name?: string | null; version?: string | null } | null) =>
-  target ? (engineLabel(target.name) || "엔진 미확인") + " · " + (target.version || "판본 미확인") : "엔진·판본 미기록";
 
 export function reportRacks(report: ReportView) {
   const update = report.mode === "update";
@@ -261,7 +260,7 @@ export function ReportConsole({
   return (
     <Console close={close} className="sp-report">
       <header className="sp-caption">
-        <b>{update ? "판본 비교" : "단일 환경 검증"}</b>
+        <b>{update ? "버전 비교" : "단일 환경 검증"}</b>
         <span data-tone={report.overall === "FAIL" ? "bad" : report.overall === "PASS" ? "ok" : "off"}>
           종합 {VERDICT[report.overall]?.label ?? report.overall}
         </span>
@@ -276,7 +275,7 @@ export function ReportConsole({
             : `판정 미확인 ${report.focus?.unknown ? report.focus.unknown.length + "건" : "미기록"}`}
           　·　수동 시험 {report.manual_required ? report.manual_required.length + "건" : "미기록"}
         </small>
-        <small>정책 {registered ? registered.policy_id + " · " + registered.policy_version : "판본 미기록"}</small>
+        <small>정책 {registered ? registered.policy_id + " · " + registered.policy_version : "버전 미기록"}</small>
       </header>
       {first && (
         <button className="sp-priority" type="button" onClick={() => void inspect(first.check_id)}>
@@ -332,9 +331,9 @@ export function ReportConsole({
               <h3>{side ? side.title + " · " + side.value : update ? "영역별 변화" : "점검 영역"}</h3>
               {update && (side || area === "validation") && (
                 <div className="sp-version">
-                  <span>기준　{engineName(baseline)}</span>
-                  <span>후보　{engineName(candidate)}</span>
-                  <b>{!baseline || !candidate ? "판본 비교 정보 부족" : different ? "엔진 변경" : "엔진·판본 동일"}</b>
+                  <span>{reviewRoles.baseline}　{engineName(baseline)}</span>
+                  <span>{reviewRoles.candidate}　{engineName(candidate)}</span>
+                  <b>{!baseline || !candidate ? "버전 비교 정보 부족" : different ? "엔진 변경" : "동일한 엔진 버전"}</b>
                 </div>
               )}
               {update && !side && (

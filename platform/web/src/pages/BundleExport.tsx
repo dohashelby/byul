@@ -82,9 +82,9 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
   return <section className="card card-pad stack">
     <h2>{canIssue ? "정책 묶음 내보내기" : "정책 묶음"}</h2>
     <BundleApplyRequest policyId={policyId} revision={policyRevision} environmentId={envId} environmentRevision={envRevision} confirmed={confirmed} />
-    {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 판본을 선택하세요.</span>}
+    {canIssue && <span className="small muted">내보낼 승인 정책과 함께 사용할 환경 버전을 선택하세요.</span>}
     <div className="row wrap">
-      <label className="small">정책 판본 <select className="select" aria-label="묶음 정책 판본" value={policyRevision ?? ""} disabled={pending}
+      <label className="small">정책 버전 <select className="select" aria-label="묶음 정책 버전" value={policyRevision ?? ""} disabled={pending}
         onChange={(e) => {
           setSelectedPolicyRevision(Number(e.target.value));
           setOverride(null);
@@ -101,7 +101,7 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
         }}>
         {(envs.data?.items ?? []).map((r) => <option key={r.doc_id} value={r.doc_id}>{r.doc_id}</option>)}
       </select></label>
-      <label className="small">환경 판본 <select className="select" aria-label="묶음 환경 판본" value={envRevision ?? ""} disabled={pending}
+      <label className="small">환경 버전 <select className="select" aria-label="묶음 환경 버전" value={envRevision ?? ""} disabled={pending}
         onChange={(e) => {
           setOverride({ id: envId, revision: Number(e.target.value) });
           setResult(null);
@@ -117,13 +117,13 @@ export function BundleExport({ policyId, revisions, canIssue }: { policyId: stri
       </div>
       <button type="button" className="btn btn-primary" onClick={generate} disabled={!confirmed || !envId || envRevision == null || pending}>{pending ? "생성 중" : "정책 묶음 내보내기"}</button>
     </div>}
-    {canIssue && !confirmed && <span className="small muted">정책 판본을 승인하면 묶음을 내보낼 수 있습니다.</span>}
+    {canIssue && !confirmed && <span className="small muted">정책 버전을 승인하면 묶음을 내보낼 수 있습니다.</span>}
     {canIssue && errors.length > 0 && <div role="alert" className="small">{errors.map((e, i) => <div key={i}>{e.path}: {e.message}</div>)}</div>}
     {canIssue && result && <div className="stack small" role="status">
       <strong>묶음 다운로드 완료: {result.bundle_id}</strong>
       <div className="row wrap">묶음 목록 SHA-256 <CopyId label="묶음 목록 해시 복사" value={result.bundle_sha256} /></div>
       <div className="row wrap">정책 SHA-256 <CopyId label="정책 해시 복사" value={result.policy_sha256} /></div>
-      <div>서버 값 출처: {result.server_values_source === "human_input" ? `사람 입력 (${result.human_input_paths.join(", ")})` : "환경 판본"}</div>
+      <div>서버 값 출처: {result.server_values_source === "human_input" ? `사람 입력 (${result.human_input_paths.join(", ")})` : "환경 버전"}</div>
       {result.files.map((file) => <div key={file.role} className="row wrap">
         {file.role} SHA-256 <CopyId label={`${file.role} 파일 해시 복사`} value={file.sha256} /> · {file.bytes}바이트
       </div>)}

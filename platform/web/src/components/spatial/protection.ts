@@ -1,3 +1,4 @@
+import { engineLabel } from "../../lib/releaseName";
 import { useEffect, useRef, useState } from "react";
 import type { PolicyDoc, RequestRow, RuntimeEvent, RuntimeStatus } from "../../api/types";
 import type { ReportRef } from "../../lib/reportRef";
@@ -7,8 +8,7 @@ export function observed(status: RuntimeStatus | null | undefined, field: string
   const value = status?.comparisons?.target?.rows.find((r) => r.field === field)?.observed;
   return typeof value === "string" && value.trim() ? value : undefined;
 }
-export const engineLabel = (name?: string | null) =>
-  name === "vllm" ? "vLLM" : name === "sglang" ? "SGLang" : name === "mock" ? "예시 엔진" : name;
+export { engineLabel };
 
 // runtime-status.schema.json references the policy fragment. Some generated clients
 // resolve that fragment to the entire policy. Never infer a binding from the newest report.

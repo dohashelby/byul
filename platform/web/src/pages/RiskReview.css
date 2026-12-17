@@ -1,0 +1,39 @@
+.risk-pending { padding: 12px 16px; background: var(--surface-subtle, transparent); border: 1px solid var(--border); border-radius: 12px; margin: 12px 0; font-size: 14px; }
+.risk-pending summary { cursor: pointer; font-weight: 600; }
+.risk-pending p { margin: 8px 0; overflow-wrap: anywhere; }
+.risk-pending b { margin-right: 8px; }
+dialog.risk-review {
+  width: min(924px, 95vw); max-height: 94dvh; padding: 24px 28px; margin: auto;
+  background: var(--surface, #fff); color: var(--text, #172942); border: 1px solid var(--border);
+  box-shadow: 0 20px 80px #10274b29; border-radius: 18px; overflow: auto; line-height: 1.5;
+}
+.risk-review::backdrop {background: #0b1d3959;}
+.risk-review :is(h2,h3,p,dd,dl) {margin: 0;}
+.risk-review h2 {font-size: 23px; font-weight: 750; letter-spacing: -.04em;}
+.risk-review h3 {font-size: 20px;}
+.risk-review .risk-link {font-size:15px;font-weight:650;color:var(--primary,#2362c1);}
+.risk-review .risk-question {font-size:17px;line-height:1.6;word-break:keep-all;}
+.risk-review .risk-evidence dd {font-weight:650;}
+.risk-review header,.risk-review footer,.risk-counts,.risk-review nav button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.risk-review header span,.risk-review small,.risk-review dt,.risk-review footer p {font-size:13px;color:var(--muted);}
+.risk-counts {background: color-mix(in srgb,#5784cd 8%,transparent); border-radius: 10px; padding: 14px 16px;}
+.risk-counts {margin: 18px 0 20px; flex-wrap: wrap; font-size: 15px;}
+.risk-counts b {color:var(--error);}
+.risk-body {display:grid;grid-template-columns:220px minmax(0,1fr);gap:26px;min-height:398px;}
+.risk-review nav {display:grid;align-content: start;gap:4px;}
+.risk-review nav button {background:none; color:inherit; padding:12px; font-size:14px; border:none;border-radius:9px;cursor:pointer;}
+.risk-review nav button span {font-size:13px;}
+.risk-review [aria-pressed=true]:is(button,.btn),.risk-review nav button:hover {
+  background:color-mix(in srgb,#437df7 12%,transparent); color:var(--primary,#2362c1);
+}
+.risk-review article {min-width:0; overflow-wrap:anywhere;display:grid;gap:10px;align-content:start;}
+.risk-review dl div {display:grid; grid-template-columns:90px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);}
+.risk-review footer {border-top:1px solid var(--border);margin-top:20px;padding-top:16px;flex-wrap:wrap;}
+@media(max-width:720px){
+  dialog.risk-review {padding:16px;}
+  .risk-body {grid-template-columns:1fr;min-height:0;}
+  .risk-review nav {grid-template-columns:1fr 1fr;max-height:150px;overflow:auto;}
+  .risk-review nav button {flex-wrap:wrap;gap:3px;}
+}

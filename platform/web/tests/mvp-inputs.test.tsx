@@ -38,7 +38,7 @@ describe("MVP input preparation", () => {
     expect(await screen.findByRole("radiogroup", { name: "실행 runner" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("버전"), { target: { value: "unregistered" } });
     expect(screen.getByRole("radiogroup", { name: "실행 runner" })).toBeTruthy();
-    expect(screen.getByText(/판본별 지원 정보 미확인/)).toBeTruthy();
+    expect(screen.getByText(/버전별 지원 정보가 없어/)).toBeTruthy();
     expect((current as any).framework_profile.conditions.placement.source).toBe("보존할 자료");
     expect((current as any).framework_profile.profile_status).toBe("observed");
     expect(screen.queryByRole("radiogroup", { name: "환경 역할" })).toBeNull();
@@ -66,7 +66,7 @@ describe("MVP input preparation", () => {
     }
     renderAt("/", "/", <Harness />);
     await waitFor(() => expect(current.verification.pack).toEqual(catalog.pack));
-    const pack = screen.getByLabelText("사용 Pack (백엔드 지정)") as HTMLInputElement;
+    const pack = screen.getByLabelText("검증 기준 세트") as HTMLInputElement;
     expect(pack.readOnly).toBe(true);
     expect(pack.value).toBe("PACK-BASELINE@34");
     expect(screen.getByText("Pack 34 준비 미완료")).toBeTruthy();

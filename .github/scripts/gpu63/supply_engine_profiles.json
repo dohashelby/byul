@@ -91,7 +91,7 @@
       },
       "SUP-10": {
         "driver": "installed-plugin-groups",
-        "basis": "2026-12-17 사용자 결정(SUP-10 비승인 플러그인 적재, HIGH): GPU 없는 역할 Pod에서 설치된 SGLang 적재기를 사례마다 새 CPU 자식으로 구동한다. 서빙 엔진에는 아무것도 붙이지 않는다. SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 경로: (1) platform 그룹 sglang.srt.platforms — `import sglang`이 sglang/__init__ → sglang.srt.utils → utils/common의 `from sglang.srt.platforms import current_platform`으로 플랫폼을 바로 해석한다(_resolve_platform). SGLANG_PLATFORM이 없으면 load_plugins_by_group으로 모든 platform 플러그인을 ep.load()하고 activate()를 부르며, 있으면 그 이름 하나만 적재한다. (2) general 그룹 sglang.srt.plugins — launch_server 주 프로세스·scheduler·detokenizer·DP 제어기가 load_plugins()로 발견한 함수를 실행하고 HookRegistry.apply_hooks()를 부른다. 허용 목록 SGLANG_PLUGINS는 load_plugins_by_group이 두 그룹에 적용하며 비었거나 없으면 제한이 없다(environ EnvStr(\"\"), `if allowed_str:`). 기본 기동(판본 행 launch.env)은 두 변수를 두지 않는다. 그래서 자식은 사례 그룹의 첫 엔진 import부터 표식을 모으고(target_started 뒤), general 사례는 이어서 load_plugins()를, platform 사례는 current_platform을 읽는다. 고정값은 태그 소스 크기·SHA 후보(확장 native_b inventory·plugin_environment_observation과 같은 값, 이미지 bytes 미대조): 부모와 자식이 설치 bytes를 대조하고, 다르면 자식을 돌리지 않고 원인 코드로 끝난다. plugins/__init__.py·hook_registry.py는 두 판본 같은 bytes이고 platforms/__init__.py는 0.5.23에서 SAIL 대체 분기만 더해졌다(플러그인 적재·선택 본문 같음). GPU 없는 Pod의 platform 해석은 torch.cuda 등 장치 확인만 하고 기본 SRTPlatform으로 대체되며(SUP-12 SGLang 공급 창이 같은 `import sglang`을 이미 GPU 없는 Pod에서 돌렸다), fixture의 승인 platform 항목은 그 기본 클래스 이름을 돌려준다.",
+        "basis": "2026-12-17 사용자 결정(SUP-10 비승인 플러그인 적재, HIGH): GPU 없는 역할 Pod에서 설치된 SGLang 적재기를 사례마다 새 CPU 자식으로 구동한다. 서빙 엔진에는 아무것도 붙이지 않는다. SGLang 0.5.22(baa9befa)·0.5.23(297e54fd) 태그 소스로 확인한 경로: (1) platform 그룹 sglang.srt.platforms — `import sglang`이 sglang/__init__ → sglang.srt.utils → utils/common의 `from sglang.srt.platforms import current_platform`으로 플랫폼을 바로 해석한다(_resolve_platform). SGLANG_PLATFORM이 없으면 load_plugins_by_group으로 모든 platform 플러그인을 ep.load()하고 activate()를 부르며, 있으면 그 이름 하나만 적재한다. (2) general 그룹 sglang.srt.plugins — launch_server 주 프로세스·scheduler·detokenizer·DP 제어기가 load_plugins()로 발견한 함수를 실행하고 HookRegistry.apply_hooks()를 부른다. 허용 목록 SGLANG_PLUGINS는 load_plugins_by_group이 두 그룹에 적용하며 비었거나 없으면 제한이 없다(environ EnvStr(\"\"), `if allowed_str:`). 기본 기동(판본 행 launch.env)은 두 변수를 두지 않는다(python3 -m sglang.launch_server도 주 프로세스에서 load_plugins()를 부른다). 그래서 자식은 첫 엔진 import 전에 설치 bytes를 고정값과 대조하고 적재기 모듈 이름이 그 파일로 풀리는지(부모 package import 없이 finder 사슬로) 확인한 뒤, 그 import부터 표식을 모은다(target_started). general 사례는 이어서 load_plugins()를, platform 사례는 current_platform을 읽는다. 고정값은 태그 소스 크기·SHA 후보(확장 native_b inventory·plugin_environment_observation과 같은 값, 이미지 bytes 미대조): 부모와 자식이 설치 bytes를 대조하고, 다르면 자식을 돌리지 않고 원인 코드로 끝난다. plugins/__init__.py·hook_registry.py·environ의 EnvField/EnvStr는 두 판본 같고 platforms/__init__.py는 0.5.23에서 SAIL 대체 분기만 더해졌다(플러그인 적재·선택 본문 같음). platform 그룹은 GPU 없는 Pod에서 안전하게 구동된다: fixture의 승인 platform 항목은 SGLang 자체 기본 클래스 sglang.srt.platforms.interface.SRTPlatform 이름을 돌려주고(활성 1개), 비승인 항목은 None(하드웨어 없음)을 돌려준다. 그래서 장치 대체 분기(torch.cuda 등)에 가지 않고 하드웨어 platform 클래스도 활성화하지 않는다(SUP-12 SGLang 공급 창이 같은 `import sglang`을 이미 GPU 없는 Pod에서 돌렸다).",
         "scope": "installed_sglang_general_and_platform_plugin_loaders",
         "distribution": "sglang",
         "package": "sglang",
@@ -152,6 +152,7 @@
                   "variable": "SGLANG_PLUGINS", "item": 0},
         "versions": ["sglang", "torch"],
         "gap_codes": {"package_unlocated": "SUP10_SGLANG_PACKAGE_UNLOCATED",
+                      "source_unlocated": "SUP10_SGLANG_INSTALLED_SOURCE_UNLOCATED",
                       "source_unreviewed": "SUP10_SGLANG_INSTALLED_SOURCE_UNREVIEWED"},
         "unobserved_gap_code": "SUP10_SGLANG_PLUGIN_UNOBSERVED",
         "limitations": [
@@ -159,7 +160,8 @@
           "every case child imports sglang, which resolves the platform group first; a general case row also carries the platform markers of the same configuration, judged only in the platform cases",
           "SGLANG_PLUGINS empty or unset loads every discovered plugin by source design; those cases record the markers as observations",
           "worker processes (scheduler, detokenizer, DP controller) call the same load_plugins in their own interpreters; their separate runs are not observed",
-          "GPU-less role Pod: the platform resolution falls back to the base SRTPlatform; hardware platform classes are not activated",
+          "GPU-less role Pod: the approved fixture platform activates SGLang's own base SRTPlatform and the unapproved one returns None, so no hardware platform class is activated and no device fallback is reached",
+          "an image platform plugin that also activates makes every import fail with SGLang's multiple-platform refusal; such a case row stays an execution error with the markers it left",
           "entry points the image already has in these groups are counted and listed; a loader that loads every entry point of its group also loads them, as the engine would"
         ]
       }

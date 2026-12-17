@@ -41,8 +41,10 @@ everything above unchanged. The SGLang row drives the generic installed driver (
 files (compared with the installed bytes first; a mismatch runs no child and names its gap code), the
 cases (`variable`, `configured`) that must equal the product's own table bundled as the row's cases
 asset, the owned harmless SGLang fixture, and per group the first engine import plus the loader call
-or attribute the engine itself reaches. Each child starts collecting markers before its first engine
-import, because importing SGLang already runs the platform plugin group.
+or attribute the engine itself reaches. Each child checks, before its first engine import, that every
+loader module name resolves to the pinned file (finder chain, no parent import) and starts collecting
+markers at that import, because importing SGLang already runs the platform plugin group. Which case
+is judged, and against which allowed names, is the product's own table (`plugin_loading.table`).
 """
 
 import argparse
@@ -122,9 +124,14 @@ def _valid_installed(row):
         return False
     groups, names, variables = row["groups"], row["names"], row["variables"]
     fixture, drive, after = row["fixture"], row["drive"], row["after"]
+    package = row["package"]
     return bool(
         all(_strings(row[key]) for key in ("source_files", "groups", "names", "phases", "variables", "versions"))
-        and type(row["module_sources"]) is dict and set(row["module_sources"].values()) <= set(row["source_files"])
+        and type(package) is str and package.isidentifier() and type(row["distribution"]) is str
+        and all(name.startswith(package + "/") for name in row["source_files"])
+        and type(row["module_sources"]) is dict and row["module_sources"]
+        and set(row["module_sources"].values()) <= set(row["source_files"])
+        and all(type(name) is str and name.startswith(package + ".") for name in row["module_sources"])
         and type(fixture) is dict and {"tool", "dist", "package", "assets", "project_asset"} <= set(fixture)
         and type(fixture["assets"]) is dict and fixture["assets"]
         and all(Path(asset).name == asset for asset in (*fixture["assets"].values(), fixture["project_asset"],
@@ -135,11 +142,15 @@ def _valid_installed(row):
                 and case[2] in variables and (case[3] is None or type(case[3]) is str) for case in row["cases"])
         and len({case[0] for case in row["cases"]}) == len(row["cases"])
         and type(drive) is dict and set(drive) == set(groups)
-        and all(type(step) is dict and type(step.get("module")) is str
+        # Every module the driver imports is a pinned loader module.
+        and all(type(step) is dict and type(step.get("module")) is str and step["module"] in row["module_sources"]
                 and (type(step.get("call")) is str) != (type(step.get("attribute")) is str) for step in drive.values())
         and type(after) is dict and {"module", "function", "group", "variable", "item"} <= set(after)
+        and after["module"] in row["module_sources"] and type(after["function"]) is str
+        and (after["item"] is None or type(after["item"]) is int)
         and after["group"] in groups and after["variable"] in variables
-        and type(row["gap_codes"]) is dict and {"package_unlocated", "source_unreviewed"} <= set(row["gap_codes"])
+        and type(row["gap_codes"]) is dict
+        and {"package_unlocated", "source_unlocated", "source_unreviewed"} <= set(row["gap_codes"])
         and all(type(code) is str and _GAP_CODE.fullmatch(code)
                 for code in (*row["gap_codes"].values(), row["unobserved_gap_code"])))
 
@@ -603,10 +614,13 @@ def package_files(package_root, package, files):
 
 
 def installed_sources(profile):
-    """(version, {file: path}, {file: sha256}) of the installed loader sources, checked against the pins.
+    """(version, package root, {file: path}, {file: sha256}) of the installed loader sources, checked
+    against the pins.
 
     The package folder is located the way an import finds it (`find_spec` of the top-level package
-    executes nothing), so the bytes compared are the bytes a child's import loads.
+    executes nothing), so the bytes compared are the bytes a child's import loads. No distribution or
+    package: `package_unlocated`; a pinned file absent: `source_unlocated`; other bytes or another
+    version: `source_unreviewed`. Nothing is driven after any of them.
     """
     import importlib.metadata as metadata
     import importlib.util
@@ -620,13 +634,38 @@ def installed_sources(profile):
         raise SourceGap(codes["package_unlocated"])
     try:
         root = Path(next(iter(spec.submodule_search_locations))).resolve(strict=True)
+    except OSError:
+        raise SourceGap(codes["package_unlocated"]) from None
+    try:
         paths = package_files(root, profile["package"], profile["source_files"])
         actual = {name: {"size": path.stat().st_size, "sha256": _sha(path)} for name, path in paths.items()}
     except OSError:
-        raise SourceGap(codes["package_unlocated"]) from None
+        raise SourceGap(codes["source_unlocated"], {"version": distribution.version}) from None
     if pin_mismatches(distribution.version, actual, profile["pins"]):
         raise SourceGap(codes["source_unreviewed"], {"version": distribution.version, "files": actual})
-    return distribution.version, paths, {name: row["sha256"] for name, row in actual.items()}
+    return distribution.version, root, paths, {name: row["sha256"] for name, row in actual.items()}
+
+
+def import_origin(name, package, root):
+    """The file the interpreter's own finder chain resolves for the engine module `name`, or None.
+
+    Each meta path finder is asked directly with the parent's folder under the located package root,
+    so no parent package is imported: importing the engine package already runs its import-time plugin
+    group (SGLang: `sglang/__init__` resolves the platform), which must not happen before the child
+    starts its target. The same finder order as an import (the `tools.b1_plugin_cpu` resolver check).
+    """
+    parts = name.split(".")
+    if len(parts) < 2 or parts[0] != package or any(not part.isidentifier() for part in parts):
+        raise ValueError("SUP10_ENGINE_PROFILE_INVALID")
+    search = [str(Path(root, *parts[1:-1]))]
+    for finder in sys.meta_path:
+        method = getattr(finder, "find_spec", None)
+        if method is None:
+            continue
+        spec = method(name, search, None)
+        if spec is not None:
+            return Path(spec.origin).resolve() if spec.origin and spec.has_location else None
+    return None
 
 
 def _asset(tools, entry):
@@ -679,9 +718,13 @@ def _installed_versions(names):
 def run_installed_case(case_id, site, folder, expected, profile):
     """Child process: one case of the profile on the installed loader; writes `case.json` in its folder.
 
-    Markers are collected from the child's first engine import on (`target_started`): importing the
-    engine package already runs import-time plugin groups (SGLang: the platform group). The group's
-    loader call (or attribute read) follows; the imported loader modules must be the pinned files.
+    `expected` names, per plugin group of the profile, the fixture entry points the role registered:
+    every group is checked, because one engine import can reach more than the case's own group.
+    Before the first engine import the installed loader files are compared with the pins and every
+    loader module name must resolve (through the finder chain, without importing a parent) to the
+    pinned file. Markers are collected from that import on (`target_started`): importing the engine
+    package already runs import-time plugin groups (SGLang: the platform group). The group's loader
+    call (or attribute read) follows; the imported loader modules must again be the pinned files.
     """
     import importlib
     import importlib.metadata as metadata
@@ -699,6 +742,8 @@ def run_installed_case(case_id, site, folder, expected, profile):
             raise CaseStop("CASE_CONFIGURATION_MISMATCH")
         if sys.flags.optimize:
             raise CaseStop("PYTHON_MODE_MISMATCH")
+        if type(expected) is not dict or set(expected) != set(profile["groups"]):
+            raise CaseStop("FIXTURE_INVENTORY_CHANGED")
         # `-I` drops PYTHONPATH; only this child sees the isolated site, after every image path.
         sys.path.append(str(site))
         importlib.invalidate_caches()
@@ -708,28 +753,37 @@ def run_installed_case(case_id, site, folder, expected, profile):
         if (Path(distribution.locate_file(package)).resolve() != site / package or spec is None
                 or spec.origin is None or Path(spec.origin).resolve() != site / package / "__init__.py"):
             raise CaseStop("FIXTURE_DISTRIBUTION_SHADOWED")
+        inventory, foreign_by_group = {}, {}
         for each in profile["groups"]:
             installed = list(metadata.entry_points(group=each))
+            own = sorted(ep.name for ep in installed
+                         if ep.dist is not None and ep.dist.metadata["Name"] == fixture["dist"])
             foreign = [ep for ep in installed if ep.dist is None or ep.dist.metadata["Name"] != fixture["dist"]]
+            inventory[each] = own
+            foreign_by_group[each] = sorted(
+                ({"name": ep.name, "value": ep.value, "distribution": ep.dist.metadata["Name"] if ep.dist else None}
+                 for ep in foreign), key=lambda item: (item["name"], item["value"]))
+            if each == group:
+                record["installed_names"] = own
+                record["foreign_entry_point_count"] = len(foreign)
             if any(ep.name in names for ep in foreign):
                 raise CaseStop("FIXTURE_NAME_SHADOWED")
-            if each == group:
-                record["installed_names"] = sorted(ep.name for ep in installed
-                                                   if ep.dist is not None and ep.dist.metadata["Name"] == fixture["dist"])
-                record["foreign_entry_point_count"] = len(foreign)
-                record["foreign_entry_points"] = sorted(
-                    ({"name": ep.name, "value": ep.value, "distribution": ep.dist.metadata["Name"] if ep.dist else None}
-                     for ep in foreign), key=lambda item: (item["name"], item["value"]))
-        if record["installed_names"] != sorted(expected):
+        # Evidence only (never a row field): image entry points of every group this import reaches.
+        record["foreign_entry_points"] = foreign_by_group
+        if inventory != {each: sorted(expected[each]) for each in profile["groups"]}:
             raise CaseStop("FIXTURE_INVENTORY_CHANGED")
         try:
-            _, paths, _ = installed_sources(profile)
+            _, root, paths, _ = installed_sources(profile)
         except SourceGap:
             raise CaseStop("LOADER_SOURCE_UNREVIEWED") from None
+        if any(import_origin(name, profile["package"], root) != paths[relative]
+               for name, relative in profile["module_sources"].items()):
+            raise CaseStop("LOADER_IMPORT_MISMATCH")
         bootstrap, status = read_events(events_path, names, phases)
         if bootstrap or status != "completed":
             raise CaseStop("FIXTURE_IMPORTED_DURING_BOOTSTRAP")
         drive = profile["drive"][group]
+        # The target starts with the first engine import: it already runs import-time plugin groups.
         record["target_started"] = True
         module = importlib.import_module(drive["module"])
         for name, relative in profile["module_sources"].items():
@@ -782,9 +836,10 @@ def _installed_change(role, applied, started):
 def observe_installed(role, work_dir, profile, *, tools, runner=run_installed_child):
     """One role over the profile's engine: the vLLM observation's shape, every engine name from the profile.
 
-    The installed loader sources are compared with the pins before any child: a missing package or
-    unreviewed bytes run nothing and name the profile's gap code. A role whose children returned no
-    row at all names the profile's `unobserved_gap_code`; any row is published as observed.
+    The installed loader sources are compared with the pins before any child: a missing package, a
+    missing file or unreviewed bytes run nothing and name the profile's gap code. A role whose children
+    returned no row at all names the profile's `unobserved_gap_code`; any row is published as observed
+    (an execution error stays an execution error, and the product keeps the case matrix incomplete).
     """
     work_dir = Path(work_dir)
     files, project = load_installed_assets(tools, profile)
@@ -796,7 +851,7 @@ def observe_installed(role, work_dir, profile, *, tools, runner=run_installed_ch
                 "inherited_configuration": {name: os.environ.get(name) for name in profile["variables"]},
                 "limitations": list(profile["limitations"])}
     try:
-        version, _, hashes = installed_sources(profile)
+        version, _, _, hashes = installed_sources(profile)
     except SourceGap as gap:
         evidence.update(gap_code=gap.code, installed_source=gap.detail, children={},
                         missing_cases=sorted(case[0] for case in cases))
@@ -807,13 +862,15 @@ def observe_installed(role, work_dir, profile, *, tools, runner=run_installed_ch
     placed = install_site(site, files, project, entry_points, groups=profile["groups"], dist=profile["fixture"]["dist"])
     expected = {relative: sha256(raw).hexdigest() for relative, raw in files.items()}
     site_ok = all(placed.get(relative) == digest for relative, digest in expected.items())
+    # Every group the child's engine import reaches is checked, not only the case's own.
+    registered = json.dumps({group: sorted(points) for group, points in entry_points.items()}, sort_keys=True)
     rows, children, foreign, versions = [], {}, {}, None
     for case in cases:
-        key, group = case[0], case[1]
+        key = case[0]
         folder = work_dir / key
         folder.mkdir(mode=0o700)
         facts = runner(["--phase", "case", "--case", key, "--site", str(site), "--work-dir", str(folder),
-                        "--expected", json.dumps(sorted(entry_points[group]))], folder, case, profile["variables"])
+                        "--expected", registered], folder, case, profile["variables"])
         row, gap = case_row(case, folder, facts, fields=INSTALLED_ROW_FIELDS)
         children[key] = {**facts, **({"gap": gap} if gap else {})}
         if row is None:
@@ -821,8 +878,9 @@ def observe_installed(role, work_dir, profile, *, tools, runner=run_installed_ch
         rows.append(row)
         try:
             raw = json.loads((folder / "case.json").read_bytes())
-            if type(raw.get("foreign_entry_points")) is list:
-                foreign[group] = raw["foreign_entry_points"]
+            if type(raw.get("foreign_entry_points")) is dict:
+                foreign.update({group: listed for group, listed in raw["foreign_entry_points"].items()
+                                if group in profile["groups"] and type(listed) is list})
             if versions is None and type(raw.get("versions")) is dict:
                 versions = raw["versions"]
         except (OSError, ValueError, AttributeError):

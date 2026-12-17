@@ -28,7 +28,18 @@
   - OBS-09는 SGLang 요청 로그 형식 검토 데이터가 없어 시험 요청을 보내지 않는다. vLLM 정책의 신뢰 필드(level·process·source)가 SGLang 로그에 없어서, 기준을 어떻게 볼지 결정이 필요하다(질문 예정).
   - 소스 목록과 검토 기록을 넣었다(1단계 첫 커밋 b10b8409, 이어서 변환기 포함 목록).
 - 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI로 확인한다. 새 시험은 `tests/test_sglang_stock_lifecycle_overlay.py`이고, 기존 SGLang 수명·관문·앞단 시험을 오버레이 기준으로 고쳤다.
-- 다음 단계: CI 통과 뒤 GPU 실측으로 설치 bytes 대조·미들웨어 부착·프로세스별 기록·분할 기록을 확인한다. 그 뒤 REQ-12·LIF-12 변환기, LIF-07·14, REQ-17·18 callback, REQ-07·OBS-09로 간다.
+- 실측 결과(campaign-eb42aacef32e, 커밋 405e84a7, RPT-01MA2P5F6EAQKZ2AJ71A8QMJQ9, official, binary-v3):
+  - 두 판본 43개 COMPLETED, NOT_RUN·ABORTED 0, 실행 실패 0이다.
+  - REQ-12(HIGH)·LIF-12는 두 판본 모두 사유 없는 검증 PASS다(vLLM 0.33과 같은 수준).
+    - REQ-12: A는 엔진 연결 종료 행으로 결속, abort 행 2개(tokenizer·scheduler), B는 같은 외부 ID·다른 네이티브 ID·정상 종료, 늦은 A 출력 0, 수신자 검증.
+    - LIF-12: 외부 ID별 엔진 할당 2·1·2가 클라이언트 호출 수와 같다.
+  - LIF-10은 사유가 vLLM과 같아졌다(미시도 단계 3개에서 1개로).
+    - 검증: tokenizer 상태·KV 해제·batch 제거(연결 종료 뒤 약 24ms).
+    - 미검증: `scheduler_state`·`gpu_transfers`(기본 overlap scheduling), `engine_core`(엔진에 없는 범위), `asgi_transport`(시한 안 앱 반환 미기록).
+  - 다른 점검은 이전 실측(campaign-5cb35855a9ae)과 같다. FAIL은 PLT-08·SUP-05·07·12다.
+  - 노드 약 86분(약 $1.8), 정지·SSH 규칙 삭제 확인.
+  - REQ-07 판본 데이터 수정(7c68766c)은 이 실측 뒤에 들어갔다.
+- 다음 단계: REQ-17·18 callback 관측(prefix 일치·slot 할당·sampling 상태), LIF-07·14, REQ-07 재실측, OBS-09(결정 필요).
 - 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.
 
 ## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")

@@ -162,7 +162,8 @@ class TargetSnapshotTests(unittest.TestCase):
         self.assertNotIn("must-not-survive", encoded)
         stored = json.loads(encoded)
         self.assertEqual(stored["items"][0]["status"]["conditions"], [{"type": "Ready", "status": "True"}])
-        self.assertEqual(stored["items"][0]["status"]["containerStatuses"][0]["state"], {"running": {}})
+        self.assertEqual(stored["items"][0]["status"]["containerStatuses"][0]["state"],
+                         {"running": {"startedAt": "2026-10-26T11:59:00+00:00"}})
         argv, kwargs = runner.calls[0]
         self.assertEqual(argv, pods_command(self.registration.kubernetes))
         self.assertFalse(kwargs["shell"])

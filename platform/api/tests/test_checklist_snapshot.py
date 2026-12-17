@@ -29,7 +29,7 @@ def gateway():
                   dict(fresh, source="engine_info", data_origin="external_backend",
                        last_value={"engine.kind": "vllm", "model.ids": ["sample"]})]
     return {"/api/status": status, "/api/target": deepcopy(target), "/api/policy": dict(current=deepcopy(active)),
-            "/api/collectors": dict(collectors=deepcopy(collectors)), "/api/tetragon-status": {}}
+            "/api/collectors": dict(collectors=deepcopy(collectors)), "/api/tetragon-status": {}, "/api/phase-timeline": {}}
 
 
 @pytest.mark.parametrize("case, expected", [
@@ -85,7 +85,7 @@ def test_checked_snapshot(case, expected):
     sample = snapshots._sample(state, items, False)
     assert sample["state"] == expected
     assert bool(sample["since"]) == (expected == "current")
-    assert len(calls) <= 7 and calls.count("/api/collectors") == 1
+    assert len(calls) <= 8 and calls.count("/api/collectors") == 1
     assert len(items) == 37 and all(row["update_execution"]["state"] != "bound" for row in items)
 
 
@@ -124,8 +124,65 @@ def test_rolling_restart_downgrades_bound_execution(monkeypatch):
     state = SimpleNamespace(runtime=SimpleNamespace(mode="live", client=SimpleNamespace(get=read)))
     rows = deepcopy(CHECKS)
     snapshots.attach(state, rows, exporter=False)
-    assert len(calls) == 7
+    assert len(calls) == 8 and calls.count("/api/phase-timeline") == 1
     for row in rows:
         assert row["operation"]["state"] == "mismatch"
         assert row["update_execution"]["basis"] == "historical"
         assert row["update_execution"]["recorded_verdict"] == "FAIL"
+
+
+def test_phase_access_denial_is_local_to_phase_checks():
+    docs = gateway()
+    calls = []
+
+    def read(path):
+        calls.append(path)
+        if path == "/api/phase-timeline":
+            raise RuntimeUnauthorized()
+        return deepcopy(docs[path])
+
+    state = SimpleNamespace(runtime=SimpleNamespace(mode="live", client=SimpleNamespace(get=read)),
+                            update=SimpleNamespace(snapshot=lambda: ([], {})))
+    rows = deepcopy(CHECKS)
+    snapshots.attach(state, rows, exporter=False)
+    operations = {r["update"]["id"]: r["operation"] for r in rows}
+    assert calls.count("/api/phase-timeline") == 1
+    for key in ("OBS-02", "LIF-09"):
+        assert operations[key]["state"] == "restricted"
+        assert not operations[key]["observed_at"]
+    assert operations["LIF-07"]["state"] == "monitoring"
+
+
+def test_bound_pod_limits_reject_tampering_and_revocation(tmp_path):
+    from byul_platform.store import FileDocumentStore
+    from byul_platform.contracts import canonical_sha256
+
+    store = FileDocumentStore(tmp_path, "policies")
+    now = datetime.now(UTC)
+    limits = {"require_non_root": True}
+    doc = dict(policy_id="local", policy_version="v1", target_ref="engine", status="CONFIRMED",
+               validity=dict(valid_from=(now-timedelta(days=1)).isoformat(),
+                             valid_until=(now+timedelta(days=1)).isoformat()),
+               verification={"values": {"PLT-01": limits}})
+    ref = dict(policy_id="local", policy_version="v1", sha256=canonical_sha256(doc))
+    file = dict(role="gateway_policy", applied=True, sha256="a" * 64)
+    status = dict(policy_bundle={"policy_ref": ref, "files": [file]},
+                  policy=dict(valid=True, approval={"state": "verified"}, loaded=True, gateway_active=True,
+                              sha256=file["sha256"],
+                  policy_id="local", policy_version="v1", target_id="engine"))
+    sample = dict(status=status, target={"registration": {"target_id": "engine"}})
+    store.append("local", 1, doc, status="CONFIRMED", label=None)
+    assert snapshots.pod_limits(store, sample, now) == limits
+    assert snapshots.pod_limits(store, sample, now+timedelta(days=2)) is None
+    sample["target"]["registration"]["target_id"] = "other"
+    assert snapshots.pod_limits(store, sample, now) is None
+    sample["target"]["registration"]["target_id"] = "engine"
+    file["applied"] = False
+    assert snapshots.pod_limits(store, sample, now) is None
+    file["applied"] = True
+    original = ref["sha256"]
+    ref["sha256"] = "0" * 64
+    assert snapshots.pod_limits(store, sample, now) is None
+    ref["sha256"] = original
+    store.append("local", 2, dict(doc, status="REVOKED"), status="REVOKED", label=None)
+    assert snapshots.pod_limits(store, sample, now) is None

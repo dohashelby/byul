@@ -283,6 +283,17 @@ def instance_id(pod_uid: str, container_id: str) -> str:
     return hashlib.sha256(f"{pod_uid}\0{container_id}".encode("utf-8")).hexdigest()[:16]
 
 
+def container_start(value: object) -> str | None:
+    """Keep only a normalized, timezone-aware Kubernetes running.startedAt."""
+    if not isinstance(value, str) or len(value) > 48 or not re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc).isoformat() if parsed.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def summarize_pods(document: object, container: str, engine_kind: str | None = None) -> dict[str, Any]:
     """Reduce a ``kubectl get pods -o json`` document to the observed instance."""
 
@@ -311,8 +322,13 @@ def summarize_pods(document: object, container: str, engine_kind: str | None = N
         container_view = None
         if matched is not None:
             restart_count = matched.get("restartCount")
+            running = matched["state"].get("running") if isinstance(matched.get("state"), dict) else None
+            started = container_start(running.get("startedAt")) if isinstance(running, dict) else None
+            if sum(isinstance(entry, dict) and entry.get("name") == container for entry in statuses) != 1:
+                started = None
             container_view = {
                 "name": container,
+                **({"started_at": started} if started else {}),
                 "image": optional_text(matched.get("image")),
                 "image_digest": extract_image_digest(optional_text(matched.get("imageID"))),
                 "container_id": optional_text(matched.get("containerID")),
@@ -358,6 +374,7 @@ def summarize_pods(document: object, container: str, engine_kind: str | None = N
             "node": pod["node"],
             "container": pod["container"]["name"],
             "container_id": pod["container"]["container_id"],
+            **({"started_at": pod["container"]["started_at"]} if "started_at" in pod["container"] else {}),
             "restart_count": pod["container"]["restart_count"],
             "image": pod["container"]["image"],
             "image_digest": pod["container"]["image_digest"],
@@ -424,7 +441,10 @@ class KubernetesTargetCollector:
             document = json.loads(result.stdout)
         except (json.JSONDecodeError, RecursionError) as error:
             raise ValueError("Pod response is not valid JSON") from error
+        from .pod_security import current
+
         summary = summarize_pods(document, self.selector.container, self.engine_kind)
+        summary["pod_security"] = current(document["items"], summary["instance"])
         summary["context"] = self.context
         summary["namespace"] = self.selector.namespace
         summary["selector"] = dict(self.selector.selector)
@@ -571,7 +591,10 @@ class TargetPodSnapshotCollector:
             raise OSError("target Pod snapshot is stale")
         if self._trusted() and age_s < -TARGET_CLOCK_SKEW_S:
             raise TargetSnapshotInvalidError("Pod snapshot used for a decision is dated in the future")
+        from .pod_security import current
+
         summary = summarize_pods({"items": document["items"]}, self.selector.container, self.engine_kind)
+        summary["pod_security"] = current(document["items"], summary["instance"], reduced=True)
         summary.update(
             {
                 "context": self.selector.context,

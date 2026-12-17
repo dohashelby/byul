@@ -2,6 +2,7 @@
 from datetime import UTC, datetime
 from math import isfinite
 
+from ..contracts import canonical_sha256
 from . import check_update_evidence as update
 from .checklist_scope import stamp
 from .runtime import RuntimeUnauthorized
@@ -118,14 +119,71 @@ def _sample(state, rows, exporter):
         return sample
 
     update.attach(state, rows, exporter=exporter, snapshot=first)
-    return collect(state, first)
+    return collect(state, first, operation_inputs=True)
 
 
 def _empty():
     return dict(status={}, target={}, policy={}, collectors={}, tetragon={}, state="missing", since=None)
 
 
-def collect(state, first):
+def pod_limits(store, sample, now):
+    """Use the exact approved platform policy, never a newer policy's allowances."""
+    status = sample["status"]
+    active = _doc(status.get("policy"))
+    bundle = _doc(status.get("policy_bundle"))
+    ref = _doc(bundle.get("policy_ref"))
+    key = ref.get("policy_id")
+    if (not isinstance(key, str) or not key or active.get("valid") is not True
+            or active.get("gateway_active") is not True or active.get("loaded") is not True
+            or _doc(active.get("approval")).get("state") != "verified"
+            or not ref.get("policy_version")
+            or any(ref.get(k) != active.get(k) for k in ("policy_id", "policy_version"))):
+        return None
+    files = bundle.get("files")
+    if not isinstance(files, list):
+        return None
+    applied = [f for f in files if _doc(f).get("role") == "gateway_policy"]
+    if (len(applied) != 1 or applied[0].get("applied") is not True
+            or not update.SHA.fullmatch(active.get("sha256", ""))
+            or applied[0].get("sha256") != active["sha256"]):
+        return None
+    revisions = store.revisions(key)
+    if not revisions:
+        return None
+    latest = revisions[-1]
+    doc = _doc(latest.document)
+    validity = _doc(doc.get("validity"))
+    start, end = stamp(validity.get("valid_from")), stamp(validity.get("valid_until"))
+    target = _doc(sample["target"].get("registration")).get("target_id")
+    if (not target or doc.get("target_ref") != target or doc.get("status") != "CONFIRMED"
+            or latest.status != "CONFIRMED" or latest.doc_id != key
+            or not start or start > now
+            or (validity.get("valid_until") is not None and (not end or end <= now))
+            or any(doc.get(k) != ref[k] for k in ("policy_id", "policy_version"))
+            or not latest.sha256 == ref.get("sha256") == canonical_sha256(doc)):
+        return None
+    return _doc(_doc(doc.get("verification")).get("values")).get("PLT-01")
+
+
+def _operation_inputs(state, sample):
+    from . import checklist_release
+
+    try:
+        sample["phase"] = _doc(state.runtime.client.get("/api/phase-timeline"))
+    except RuntimeUnauthorized:
+        sample["phase_restricted"] = True
+    except (LookupError, OSError, ValueError, RuntimeError):
+        sample["phase"] = {}
+    if not sample["status"].get("policy_bundle"):
+        return
+    try:
+        sample["pod_policy"] = pod_limits(state.policies, sample, datetime.now(UTC))
+    except (LookupError, OSError, TypeError, ValueError):
+        sample["pod_policy"] = None
+    checklist_release.load(state, sample)
+
+
+def collect(state, first, *, operation_inputs=False):
     """Re-read the same binding after secondary reads, including on evidence drill-down."""
     sample = {**_empty(), **first}
     if not sample["status"].get("policy") or not sample["target"].get("registration"):
@@ -140,6 +198,8 @@ def collect(state, first):
             except (LookupError, OSError, ValueError, RuntimeError):
                 if key != "tetragon":
                     return sample
+        if operation_inputs:
+            _operation_inputs(state, sample)
         latest = update.current(state)
         now = datetime.now(UTC)
         if update.identity(latest) != update.identity(sample) or any(

@@ -3,6 +3,7 @@
 from pydantic import ValidationError
 
 from ..coverage_models import CheckPrivacy
+from . import checklist_phase, checklist_pod, checklist_release
 from .checklist_network import feed_problem, network
 from .checklist_scope import stamp
 
@@ -26,14 +27,12 @@ _COLLECTORS = {
     "SUP-04": ("engine_audit_health", "모듈 감사 · 전체 패키지 목록 제외"),
     "OBS-12": ("record_retention", "기록 보존"),
 }
-# Deployment-only assertions need a scoped execution record. Neither an active
-# policy nor the current Pod's existence proves any of them.
-_SEPARATE = {
-    "LIF-09": ("워커 초기화", "워커별 초기화·실패 로그 필요"),
-    "LIF-15": ("묶음 원복", "원복 시점의 서명·만료 검사 기록 필요"),
-    "PLT-01": ("Pod 권한", "실행 중인 컨테이너의 권한·마운트 확인 필요"),
-    "OBS-02": ("엔진 실행 단계", "준비·종료 시각과 단계 로그 대조 필요"),
-    "SUP-14": ("배포 승인", "전환 시점의 필수 근거 검사 기록 필요"),
+_EVIDENCE = {
+    "LIF-09": ("워커 초기화", "phase_timeline"),
+    "OBS-02": ("엔진 실행 단계", "phase_timeline"),
+    "LIF-15": ("묶음 원복", "operations"),
+    "SUP-14": ("배포 승인", "operations"),
+    "PLT-01": ("Pod 권한", "target_pods"),
 }
 _LIMITS = {
     "REQ-05": ("policy", "allowed_model_count", "허용 모델", "개"),
@@ -117,9 +116,19 @@ def operation(check_id, snapshot):
             return result(_NETWORK[check_id], "unknown", "")
         return network(check_id, snapshot)
 
-    if check_id in _SEPARATE:
-        label, reason = _SEPARATE[check_id]
-        return result(label, "unknown", reason)
+    if check_id in _EVIDENCE:
+        label, source = _EVIDENCE[check_id]
+        if scope != "current":
+            return result(label, "unknown", "")
+        if source == "phase_timeline":
+            if snapshot.get("phase_restricted"):
+                return result(label, "restricted", "단계 기록 조회 권한 필요")
+            state, detail, at = checklist_phase.assess(check_id, snapshot)
+        elif source == "target_pods":
+            state, detail, at = checklist_pod.assess(snapshot)
+        else:
+            state, detail, at = checklist_release.assess(check_id, snapshot)
+        return result(label, state, detail, source if at else None, at)
 
     if check_id == "OBS-03":
         label = "요청 기록 필터"

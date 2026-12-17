@@ -57,6 +57,9 @@ platform/api/src/byul_platform/sources/checklist_evidence.py
 platform/api/src/byul_platform/sources/checklist_links.py
 platform/api/src/byul_platform/sources/checklist_network.py
 platform/api/src/byul_platform/sources/checklist_operation.py
+platform/api/src/byul_platform/sources/checklist_phase.py
+platform/api/src/byul_platform/sources/checklist_pod.py
+platform/api/src/byul_platform/sources/checklist_release.py
 platform/api/src/byul_platform/sources/checklist_scope.py
 platform/api/src/byul_platform/sources/checklist_snapshot.py
 platform/api/src/byul_platform/sources/deployment_report.py
@@ -265,6 +268,7 @@ runtime/src/serving_runtime/target/assets.py
 runtime/src/serving_runtime/target/image_check.py
 runtime/src/serving_runtime/target/launch_settings.py
 runtime/src/serving_runtime/target/pod_routes.py
+runtime/src/serving_runtime/target/pod_security.py
 runtime/src/serving_runtime/target/registration.py
 runtime/src/serving_runtime/target/target.py
 contracts/examples/verification-result.json

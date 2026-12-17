@@ -195,7 +195,7 @@ def parse_timeline(document: Any) -> tuple[PhaseEntry, ...]:
     collector = document.get("collector")
     if collector is not None:
         required_collector = {"state", "pod_uid", "pod_name", "written_at", "last_log_at", "log_delivery_lag_seconds"}
-        optional_collector = {"context", "namespace", "container_id"}
+        optional_collector = {"context", "namespace", "container_id", "container_started_at"}
         if (
             not isinstance(collector, dict)
             or not required_collector <= set(collector)
@@ -216,6 +216,8 @@ def parse_timeline(document: Any) -> tuple[PhaseEntry, ...]:
             if collector.get(key) is not None and (not isinstance(collector[key], str) or not collector[key]):
                 raise IntentError(f"timeline.collector.{key} is invalid")
         _time(collector["written_at"], "timeline.collector.written_at")
+        if "container_started_at" in collector:
+            _time(collector["container_started_at"], "timeline.collector.container_started_at")
         if collector["last_log_at"] is not None:
             _time(collector["last_log_at"], "timeline.collector.last_log_at")
         if collector["pod_uid"] is not None and (not isinstance(collector["pod_uid"], str) or not collector["pod_uid"]):
@@ -251,6 +253,7 @@ def parse_timeline(document: Any) -> tuple[PhaseEntry, ...]:
             "health_probe",
             "skipped_lines",
             "history_incomplete",
+            "startup_failures",
         }
         if (
             not isinstance(extraction, dict)
@@ -297,6 +300,13 @@ def parse_timeline(document: Any) -> tuple[PhaseEntry, ...]:
             values = extraction[name]
             if not isinstance(values, list) or any(not isinstance(value, str) or not value for value in values):
                 raise IntentError(f"timeline.extraction.{name} must be a string array")
+        if "startup_failures" in extraction:
+            failures = extraction["startup_failures"]
+            if (extraction["engine"] != "vllm" or not isinstance(failures, dict)
+                    or not failures or set(failures) - {"worker", "parent"}):
+                raise IntentError("timeline.extraction.startup_failures is invalid")
+            for when in failures.values():
+                _time(when, "timeline.extraction.startup_failures")
         skipped = extraction.get("skipped_lines")
         if skipped is not None and (
             not isinstance(skipped, dict)

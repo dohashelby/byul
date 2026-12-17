@@ -1955,6 +1955,11 @@
       "manifest_sha256": "b9cffe36d080aa6ae31fd5b8eeaf2c8dd22b99afccbdfe24e8f4f56f2af62bff",
       "reviewed_by": "Claude / 12-18 SGLang REQ-07 판본 데이터(tokenizer 한도·choice token ID) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-17T17:48:39+00:00"
+    },
+    {
+      "manifest_sha256": "8c3b4c713cbf722747c63d813af772e44a9305b375281ca8388f53a77880ee1a",
+      "reviewed_by": "Claude / 12-18 REQ-07 실행기 bytes 변경에 맞춘 REQ-13 helper 고정값 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T18:17:28+00:00"
     }
   ]
 }

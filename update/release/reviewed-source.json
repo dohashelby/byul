@@ -154,7 +154,7 @@
   "update/src/guard/adapters/fake.py": "746b2935f2fad0c58163e0edb7923a5cb2ed2ff1bc22ac406edcfeb249c3f637",
   "update/src/guard/adapters/git_diff.py": "cb6a0ba1bde5966ba3406d135b52ec903126e497f44b65de6ec393c8db1cc6af",
   "update/src/guard/adapters/gpu_process_probe.py": "1758f8a635463d146f090c42c2e91ed81898d0c60fae2529e36eafa39dbd5761",
-  "update/src/guard/adapters/kubernetes_response_error.py": "e17c35d688f7bc40d5a2d153be3570716474211afa447e4612ec440781b83645",
+  "update/src/guard/adapters/kubernetes_response_error.py": "a28d6e9f364f01ace2cf946fc464bd1a493977556446772986126cc9a2ef0874",
   "update/src/guard/adapters/model_inventory.py": "3e053cc16dad9c9cd080ba51cefa87a80634ef65e2ec50f764a2c23589e88810",
   "update/src/guard/adapters/observer_runtime.py": "f41cfc4db5298ccf844a6cfe5b60983bb6b4f8dbb2e17f2509ea81fbf982d0ff",
   "update/src/guard/adapters/openai_engine.py": "34e62d590f48ec052c01c385aefda42b6f71ee2c2650ec5b41960ae4a71068b2",

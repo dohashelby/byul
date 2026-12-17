@@ -49,6 +49,8 @@ def live():
         rows.append(dict(source=source, state="ok", last_success_at=AT, stale_after_s=30,
                          last_value=dict(checked_at=AT, intact=True, total=3, mode="enforce", limits=limits,
                                          healthy=True, state="ok")))
+    audit = next(r for r in rows if r["source"] == "engine_audit_health")
+    audit["last_value"].update(dependency_state="match", unapproved_import_count=0, import_coverage_complete=True)
     status["collectors"] = {r["source"]: r["state"] for r in rows}
     return snapshot
 
@@ -91,3 +93,19 @@ def test_lost_writer_and_sampled_alert():
     assert operation("OBS-11", snapshot)["state"] == "issue"
     snapshot["status"]["collection_privacy"].update(sensitive_records=1, filtered_records=1, state="alert")
     assert operation("OBS-03", snapshot)["state"] == "issue"
+
+
+@pytest.mark.parametrize("changes, expected", [
+    ({"dependency_state": "drift"}, "issue"),
+    ({"unapproved_import_count": 1}, "issue"),
+    ({"unapproved_import_count": False}, "unknown"),
+    ({"dependency_state": "unapproved"}, "unknown"),
+    ({"dependency_state": None}, "unknown"),
+    ({"import_coverage_complete": False}, "unknown"),
+    ({"state": "error"}, "issue"),
+])
+def test_module_audit_requires_current_comparison(changes, expected):
+    snapshot = live()
+    row = next(r for r in snapshot["collectors"]["collectors"] if r["source"] == "engine_audit_health")
+    row["last_value"].update(changes)
+    assert operation("SUP-04", snapshot)["state"] == expected

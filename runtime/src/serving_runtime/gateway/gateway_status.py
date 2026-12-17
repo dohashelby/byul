@@ -158,6 +158,7 @@ class GatewayStatus:
             self.config.tetragon_state_path or Path(self.config.data_dir) / "tetragon-state.json",
             context=self._tetragon_context,
             require_context=True,
+            configured=bool(self.config.tetragon_state_path),
         )
 
     def gpu_status(self) -> dict[str, Any]:
@@ -304,6 +305,7 @@ class GatewayStatus:
             )
             if dependency is not None:
                 audit["last_value"] = {**audit["last_value"],
+                                       "dependency_state": dependency["state"],
                                        "unapproved_import_count": dependency["unapproved_import_count"],
                                        "import_coverage_complete": dependency["import_coverage_complete"]}
         return {"collectors": snapshots, "generated_at": _utc_now()}

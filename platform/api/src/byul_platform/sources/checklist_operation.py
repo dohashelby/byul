@@ -205,6 +205,18 @@ def operation(check_id, snapshot):
         elif value:
             if value.get("state") in ("error", "degraded", "unavailable") or value.get("healthy") is False:
                 return result(label, "issue", "엔진 또는 감사 오류", source, at)
+            if source == "engine_audit_health":
+                comparison = value.get("dependency_state")
+                count = value.get("unapproved_import_count")
+                if comparison == "drift":
+                    return result(label, "issue", "승인 의존성과 불일치", source, at)
+                if type(count) is int and count > 0:
+                    return result(label, "issue", f"미승인 모듈 {count}개", source, at)
+                if comparison != "match" or type(count) is not int or count != 0:
+                    return result(label, "unknown", "승인 의존성 대조 미확인", source, at)
+                if value.get("import_coverage_complete") is not True:
+                    return result(label, "unknown", "모듈 수집 범위 불완전", source, at)
+                return result(label, "monitoring", "승인 의존성 일치", source, at)
             return result(label, "monitoring", "상태 수집 중", source, at)
         return result(label, "unknown", "검사 결과 없음")
 

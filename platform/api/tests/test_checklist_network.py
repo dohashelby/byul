@@ -106,3 +106,12 @@ def test_secret_observation_needs_same_generation_and_active_monitor(section, pa
     (target[0] if isinstance(target, list) else target).update(patch)
     result = network("PLT-04", snapshot)
     assert result["state"] not in ("monitoring", "enforced") and "private-" not in str(result)
+
+
+def test_configured_sensor_file_missing_is_not_disabled():
+    snapshot = sample()
+    snapshot["tetragon"] = {"state": "not_configured"}
+    assert network("PLT-04", snapshot)["state"] == "disabled"
+    snapshot["tetragon"] = {"state": "error", "error": "tetragon_state_missing"}
+    result = network("PLT-04", snapshot)
+    assert result["state"] == "issue" and "파일" in result["detail"]

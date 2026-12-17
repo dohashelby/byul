@@ -109,6 +109,8 @@ def _secret(sample, kube, result):
     tg = _doc(sample.get("tetragon"))
     if tg.get("state") == "not_configured":
         return result("disabled", "Tetragon 상태 수집이 설정되지 않았습니다.")
+    if tg.get("error") == "tetragon_state_missing":
+        return result("issue", "지정한 Tetragon 상태 파일 없음")
     if tg.get("state") == "error" or tg.get("error"):
         return result("issue", "Tetragon 상태를 읽지 못했습니다.")
     if tg.get("state") == "stale":

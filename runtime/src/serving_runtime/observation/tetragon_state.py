@@ -19,6 +19,7 @@ def read_tetragon_state(
     now: datetime | None = None,
     stale_after_s: float = 20,
     require_context: bool = False,
+    configured: bool = False,
 ) -> dict[str, Any]:
     result = {
         "schema_version": SCHEMA,
@@ -37,12 +38,16 @@ def read_tetragon_state(
     result["operation_checks"] = []
     try:
         target = Path(path)
-        if not target.exists():
+        try:
+            size = target.stat().st_size
+        except FileNotFoundError:
+            if configured:
+                result.update(state="error", error="tetragon_state_missing")
             return result
         if require_context and context is None:
             result.update(state="error", error="kube_context_missing")
             return result
-        if target.stat().st_size > 2 * 1024 * 1024:
+        if size > 2 * 1024 * 1024:
             raise ValueError("Tetragon state exceeds size limit")
         value = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(value, dict) or value.get("schema_version") != SCHEMA:

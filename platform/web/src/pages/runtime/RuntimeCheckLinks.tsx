@@ -36,7 +36,7 @@ const features = {
   "PLT-07": ["enforce/cilium", "Cilium 송신 정책"],
   "OBS-01": ["requests", "요청별 사건 귀속"],
   "OBS-02": ["observe/phases", "엔진 실행 단계"],
-  "OBS-03": ["observe/collectors", "엔진 수신증과 기록 정제"],
+  "OBS-03": ["observe/collectors", "수집 정보 제한"],
   "OBS-06": ["settings", "증거 조회와 반출 권한"],
   "OBS-09": ["observe/collectors", "관리 경로 접근 기록"],
   "OBS-11": ["observe/collectors", "수집 공백과 손실"],

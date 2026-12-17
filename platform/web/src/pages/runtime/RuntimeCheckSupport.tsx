@@ -11,16 +11,18 @@ export function supportFor(value:unknown, checkId:string) {
 }
 export function RuntimeCheckSupport({value,checkId}:{value:unknown;checkId:string}) {
   const rows=supportFor(value,checkId);
-  if(!rows.length)return <span className="muted">없음</span>;
+  if(!rows.length)return null;
   return <section aria-label={`${checkId} 운영 보조 근거`}>
     <span>보조 근거 {rows.length}건</span>
     <Technical title="보조 근거 상세"><ul>{rows.map((r,index)=><li key={index}>
       <strong>{kinds[String(r.kind)]}</strong> · {sources[String(r.source)] ?? "관측원 확인 필요"} · {states[String(r.state)] ?? "상태 확인 필요"}
       {Object.entries(object(r.metrics) ?? {}).filter(([key,n]) => key in metrics && Number.isSafeInteger(n) && Number(n)>0).map(([key,n]) => <div key={key}>{metrics[key]} {String(n)}건</div>)}
+      {r.kind === "route_rejection" && typeof r.reference === "string" && /^[0-9a-f]{32}$/.test(r.reference) &&
+        <div><Link to={`/runtime/observe/collectors?period=all&feature_check=REQ-02&audit_event=${r.reference}`}>경로 감사 기록</Link></div>}
       {typeof r.observed_at === "string" && <div><Time iso={r.observed_at}/></div>}
       {r.historical === true && <div>과거 자료 포함</div>}
       {r.truncated === true && <div>일부 기록만 조회</div>}
     </li>)}</ul></Technical>
-    <Link to="/runtime/observe/collectors?period=all">수집·관리 접근 상태 보기</Link>
+    <Link to="/runtime/observe/collectors?period=all">수집 상태</Link>
   </section>;
 }

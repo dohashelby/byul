@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from .checklist_data import CHECKS, FIXED_SHA, MAPPING_VERSION, PACK_REVISION
-from .checklist_scope import hubble_links
+from .checklist_scope import hubble_links, stamp
 from .checklist_evidence import gateway_links
 
 _IDS = frozenset(row["framework_id"] for row in CHECKS)
@@ -75,7 +75,30 @@ def evidence_refs(record: dict[str, Any]) -> list[dict[str, str]]:
     return result
 
 
-def coverage(events: list[dict[str, Any]], *, engine_scope=None, supporting_evidence=None) -> dict[str, Any]:
+def _latest_request(events):
+    """Link only the most recent unambiguous, finalized Gateway observation."""
+    requests = []
+    for event in events:
+        if event.get("source") != "gateway":
+            continue
+        record = event["native"]["record"]
+        rid = record.get("request_id")
+        scope = event.get("scope")
+        when = stamp(record.get("recorded_at"))
+        if (record.get("phase") == "final" and when and isinstance(rid, str)
+                and re.fullmatch(r"[a-f0-9]{32}", rid) and isinstance(scope, dict)
+                and scope.get("request_id") == rid and event.get("event_id") == f"req:{rid}"
+                and event.get("recorded_at") == record["recorded_at"]):
+            requests.append((when, rid))
+    if not requests:
+        return None
+    last, rid = max(requests)
+    if sum(time == last or key == rid for time, key in requests) != 1:
+        return None
+    return rid
+
+
+def coverage(events: list[dict[str, Any]], *, engine_scope=None, supporting_evidence=None, include_requests=False) -> dict[str, Any]:
     rows = deepcopy(CHECKS)
     parts=[];issues=[]
     for event in events:
@@ -98,6 +121,8 @@ def coverage(events: list[dict[str, Any]], *, engine_scope=None, supporting_evid
         row["observed_events"]=len(observed)
         row["declared_events"]=len(declared)
         row["related_events"]=sum(ident in inferred|declared for _,inferred,declared in parts)
+        if include_requests:
+            row["latest_request_id"] = _latest_request(observed)
         row["evidence_refs"]=evidence_refs({"evidence_refs":[ref for e in observed for ref in e.get("evidence_refs",[])]})
         row["observation_state"]="observed" if observed else "declared" if declared else "unobserved"
     return {"mapping_version":MAPPING_VERSION,"fixed_sha":FIXED_SHA,"pack_revision":PACK_REVISION,

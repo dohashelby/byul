@@ -67,6 +67,7 @@ class RuntimeCheckLink(BaseModel):
     declared_events: int = 0
     related_events: int = 0
     evidence_refs: list[CheckEvidenceRef]
+    latest_request_id: str | None = None
     observation_state: Literal["observed", "unobserved", "declared"]
 
 

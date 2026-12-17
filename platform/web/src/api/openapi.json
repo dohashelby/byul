@@ -9470,6 +9470,17 @@
             "type": "array",
             "title": "Evidence Refs"
           },
+          "latest_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Request Id"
+          },
           "observation_state": {
             "type": "string",
             "enum": [

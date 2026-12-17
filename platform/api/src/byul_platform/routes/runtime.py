@@ -60,11 +60,12 @@ def _event_batch(state: AppState, exporter: bool, scope=None):
 def checks(state: AppState = Depends(get_state), request: Request = None) -> dict[str, Any]:
     exporter = request is not None and _can_read_runtime_evidence(request, state)
     # An observation fallback does not change access to route and UPDATE evidence.
-    batch, _ = _event_batch(state, exporter)
+    batch, can_read_events = _event_batch(state, exporter)
     read_support = getattr(state.runtime, "checklist_evidence", None)
     support = read_support(include_route_details=exporter) if read_support is not None else []
     valid, _invalid = partition(state.contracts, "runtime-event", batch.candidates)
-    result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support)
+    result = coverage(valid, engine_scope=batch.checklist_engine_scope, supporting_evidence=support,
+                      include_requests=can_read_events)
     checklist_snapshot.attach(state, result["items"], exporter=exporter)
     return {**result, "truncated": batch.truncated, "source_windows": batch.source_windows,
             "source": viewer_source(state.source("runtime")) if request is not None and _summary_view(request, state) else state.source("runtime")}

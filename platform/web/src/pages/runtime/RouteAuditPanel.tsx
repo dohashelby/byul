@@ -1,5 +1,6 @@
 import { useAuth } from "../../api/auth";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { RuntimeQuery as Query } from "./ui/RuntimeChrome";
 import { useQuery } from "@tanstack/react-query";
 import { getJson } from "../../api/client";
@@ -21,10 +22,16 @@ type Audit = {
 export function RouteAuditPanel() {
   const auth = useAuth();
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
+  const [params, setParams] = useSearchParams();
+  const selected = exporter ? params.get("audit_event") : null;
+  const panel = useRef<HTMLElement>(null);
   const [limit, setLimit] = useState("");
   const query = useQuery({ queryKey: ["runtime", "route-audit", exporter, limit],
     queryFn: () => getJson<Audit>("/api/runtime/route-audit" + (limit ? "?limit=" + limit : "")),
     refetchInterval: RUNTIME_REFRESH_MS });
+  useEffect(() => {
+    if (selected !== null && query.isSuccess) panel.current?.scrollIntoView?.({ block: "center" });
+  }, [selected, query.isSuccess]);
   const title = "지원하지 않는 경로의 접근 감사";
   return <Query q={query}>{(result) => {
     const audit = result.item;
@@ -55,25 +62,32 @@ export function RouteAuditPanel() {
       <summary>{title} · 집계만 조회할 수 있습니다.</summary>
       {stats}
     </details>;
-    if (!audit.items.length) {
+    const rows = selected === null ? audit.items : audit.items.filter(item => item.event_id === selected);
+    if (!audit.items.length && selected === null) {
       return <details className={styles.inlineNotice}>
         <summary>{title} · 최근 읽은 범위에 기록이 없습니다.</summary>
         {stats}
       </details>;
     }
-    return <section className={styles.tableSection} aria-labelledby="route-audit-heading">
+    return <section ref={panel} className={styles.tableSection} aria-labelledby="route-audit-heading">
       <h3 id="route-audit-heading">{title}</h3>
+      {selected !== null && <button className="btn btn-small" type="button" onClick={() => {
+        const next = new URLSearchParams(params);
+        next.delete("audit_event");
+        setParams(next, { replace: true });
+      }}>전체 기록</button>}
       {stats}
+      {selected !== null && rows.length !== 1 ? <p role="status">조회 범위에서 일치하는 단일 기록을 찾지 못했습니다.</p> :
       <div className={styles.tableBorder}>
         <table className={rt.statusTable}>
           <thead><tr><th>시각·실행</th><th>경로</th><th>결과</th><th>대상·주체</th></tr></thead>
-          <tbody>{audit.items.map((entry) => <tr key={entry.event_id ?? `${entry.request_id}:${entry.recorded_at}`}>
+          <tbody>{rows.map((entry) => <tr key={entry.event_id ?? `${entry.request_id}:${entry.recorded_at}`}>
             <td>{formatTime(entry.recorded_at)}<br />{entry.scope.environment ?? "환경 미귀속"} · {entry.scope.run_id ?? "실행 미귀속"}</td>
             <td className="mono">{entry.method} {entry.path}</td><td>{entry.response_code} · {entry.reason}</td>
             <td>{entry.scope.target_id ?? "대상 미귀속"}<br />주체 미귀속<br /><span className="mono">{entry.event_id ?? entry.request_id}</span></td>
           </tr>)}</tbody>
         </table>
-      </div>
+      </div>}
     </section>;
   }}</Query>;
 }

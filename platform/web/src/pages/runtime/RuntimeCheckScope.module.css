@@ -9,14 +9,13 @@
 .scope table section details[data-technical] > summary:hover {color:var(--accent-ink)}
 .scope table td ul {margin:0;padding:0;list-style:none}
 .cell {line-height:1.55}
-.meta {display:flex;align-items:baseline;gap:3px 12px;flex-wrap:wrap;margin-bottom:4px;font-size:12px;color:var(--muted)}
-.meta code {font:650 13px/1.5 var(--font-sans);font-variant-numeric:tabular-nums;color:var(--text)}
+.actions code {font:500 12px/1.5 var(--font-sans);font-variant-numeric:tabular-nums;color:var(--muted)}
 .expand {display:inline-flex;align-items:center;gap:7px;white-space:nowrap;padding:3px 5px;border-radius:4px;border:0;font:550 12px/1.4 var(--font-sans);background:transparent;color:var(--accent-ink)}
 .expand:hover,.expand[aria-expanded=true] {background:var(--accent-soft)}
 .expand::after {content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
 .expand[aria-expanded=true]::after {transform:translateY(1px) rotate(225deg)}
 .scope table tbody tr[data-row-detail] > td {max-width:none;padding:0;white-space:normal;background:var(--surface-2)}
-.detail {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 40px;padding:18px 22px;font-size:13px;line-height:1.6}
+.detail {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px 24px;padding:16px 18px;font-size:13px;line-height:1.6}
 .detail h4 {margin:0 0 8px;font-size:13px}
 .detail p {margin:0 0 10px}
 .detail dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0}
@@ -26,7 +25,7 @@
 .filters,.actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .filters {margin:6px 0 12px}
 .filters > label:first-child {flex:1 1 240px;max-width:420px}
-.actions {margin:4px 0 0 -5px;color:var(--muted);font-size:12px}
+.actions {margin:2px 0 0;color:var(--muted);font-size:12px}
 .expand:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 
 .states {display:flex;flex-wrap:wrap;gap:2px 12px;margin:0 0 12px;border-bottom:1px solid var(--border)}
@@ -40,7 +39,11 @@
 .operation strong[data-state=enforced],.operation strong[data-state=monitoring] {color:var(--accent-ink)}
 .operation div,.operation a {width:100%}
 .operation div,.operation time {color:var(--muted)}
-.privacy {grid-column:1/-1}
+.reading,.criteria,.privacy {grid-column:1/-1;min-width:0}
+.reading {display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap}
+.reading h4 {margin:0}
+.criteria summary {cursor:pointer}
+.criteria h4 {margin-top:12px}
 .privacy dd {font-variant-numeric:tabular-nums}
 
 .context {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted)}
@@ -75,3 +78,8 @@
   .scope table tbody td:has(.cell) {width:29%;min-width:245px}
   .scope table tbody td:has(section[aria-label$="UPDATE 실행 결과"]) {width:23%;min-width:165px}
 }
+.scope .feature {font-size:14px;font-weight:600;color:var(--text);text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:3px}
+.scope .feature:hover,.scope .feature:focus-visible {color:var(--accent-ink);text-decoration-color:currentColor}
+.evidence {display:grid;gap:3px;justify-items:start;overflow-wrap:anywhere}
+.operation span {font-size:13px}
+.operation time {flex-basis:100%}

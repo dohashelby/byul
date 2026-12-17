@@ -2985,6 +2985,8 @@ export interface components {
             related_events: number;
             /** Evidence Refs */
             evidence_refs: components["schemas"]["CheckEvidenceRef"][];
+            /** Latest Request Id */
+            latest_request_id?: string | null;
             /**
              * Observation State
              * @enum {string}

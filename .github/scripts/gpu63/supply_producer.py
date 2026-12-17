@@ -101,6 +101,25 @@ def last_observation(path):
     return None
 
 
+def native_case(cid, tools=None):
+    """Whether this case's role session is the native lifecycle sensor (`NATIVE_CASES`).
+
+    The bundle's engine profile row of the check may name another prepared input (2026-12-17: an
+    engine without the product's native file-read sensor, `prepared: lifecycle`); outside a bundle,
+    or without such a row, `NATIVE_CASES` decides as before.
+    """
+    if cid not in NATIVE_CASES:
+        return False
+    tools = TOOLS if tools is None else Path(tools)
+    selection = tools / "supply-engine.json"
+    if not selection.is_file():
+        return True
+    engine = json.loads(selection.read_bytes())["engine"]
+    rows = json.loads((tools / "supply_engine_profiles.json").read_bytes())["engines"].get(engine)
+    row = rows.get(cid) if type(rows) is dict else None
+    return type(row) is not dict or row.get("prepared", "native17") == "native17"
+
+
 def probe_command(request, case_dir):
     cid = request["check_id"]
     reason = RETAINED_ONLY.get((cid, request["role"]))
@@ -110,9 +129,13 @@ def probe_command(request, case_dir):
            "--role", request["role"], "--work-dir", str(case_dir)]
     if cid not in ("LIF-02", "PLT-05", "SUP-11"):
         cmd += ["--model-root", "/models"]
-    if cid == "SUP-05" and "native_session" not in request:
+    native = native_case(cid)
+    if cid == "SUP-05" and native and "native_session" not in request:
         raise ValueError("NATIVE_SESSION_REQUIRED")
-    if cid in NATIVE_CASES and "native_session" in request:
+    if cid in NATIVE_CASES and not native and "native_session" in request:
+        # The engine has no native sensor for this case: a native session would bind nothing.
+        raise ValueError("NATIVE_SESSION_UNEXPECTED")
+    if cid in NATIVE_CASES and native and "native_session" in request:
         if (request["native_session"] != request["session"]
                 or not re.fullmatch("[0-9a-f]{64}", request["native_manifest_sha256"])):
             raise ValueError("NATIVE_SESSION_BINDING_CHANGED")

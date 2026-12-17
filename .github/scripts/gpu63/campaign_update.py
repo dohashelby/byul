@@ -1685,7 +1685,8 @@ def execute(args):
         sides = supply_window.merge_sides(
             {side: {"run_binding": {"OBS-11": {"record_session": session}}} for side, session in obs11.items()},
             supply_window.side_declarations(published, window["producers"], window_checks,
-                                            extras=supply_window.before_extras(states, window_checks))
+                                            extras=supply_window.before_extras(states, window_checks),
+                                            engine=window.get("engine"))
             if window else None)
         config, assembly = campaign_configuration(
             pack, envs, checks, {"baseline": observed["target_path"], "candidate": candidate_target},

@@ -1,3 +1,48 @@
+## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")
+
+- 한 일:
+  - 직전 SGLang 실측(campaign-7abd1ec0a67f)에서 엔진 기록 미시도 14개를 정리했다. 그중 공급 기동 5개(`SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT`)를 SUP-07·12처럼 공급 창에서 보기로 했다(DECISIONS 2026-12-17). 서빙 엔진 안 센서·생산자 등록은 여전히 없다.
+  - 판본 행: `stock_campaign.supply_window`를 창 순서 7개(LIF-01, SUP-07, SUP-05, SUP-09, SUP-10, SUP-11, SUP-12)로 넓히고 `engine_records.supply_boot` 선언을 지웠다. 선언 부재 분기(`supply_source_absence`)는 제품 코드로 남아 EXAMPLE 선언 fixture로 시험한다.
+  - 프로브(`.github/scripts/gpu63`, 엔진별 행은 `supply_engine_profiles.json`):
+    - LIF-01: 창 GPU Pod에서 SUP-07 앞에 돈다. resolve는 SGLang 설치 `get_config`(고정값 대조 뒤, model_type·architectures 비교), load는 SUP-07과 같은 SGLang 오프라인 Engine 기동 값과 토큰 1개, 끝에 shutdown.
+    - SUP-09·SUP-11: 사례 행렬의 엔진 진입점을 adapter 데이터(`adapters/supply_model_code_entries.py`)로 고른다. vLLM `vllm-config`는 그대로, SGLang은 `sglang-config`(설치 `get_config`, 매 호출 전 cache_clear).
+    - SUP-10: plugin 사례표를 엔진 데이터(`adapters/assets/plugin_loading_tables.json`)로 옮겼다. SGLang은 `sglang.srt.plugins`·`sglang.srt.platforms` 7사례, 무해 fixture `byul-b-sglang-plugin-probe`, 태그 소스 고정 4파일. vLLM 표·규칙은 그대로다.
+    - SUP-05: vLLM native17 파일 읽기 센서는 vLLM 전용이라, 행이 `prepared: lifecycle`인 엔진은 프로브가 설치 `DefaultModelLoader._get_weights_iterator`가 내준 텐서 bytes를 shard별로 해시해 기록한다(`executors/weight_consumption.py`). 승인 기준은 기록의 reference 행을 ENV inventory와 대조해 묶는다. native17이 못 보는 부분은 고정 gap으로 남긴다.
+  - 세 갈래를 하위 브랜치(`claude/eimp-sg-cost-code`·`eimp-sg-plugin`·`eimp-sg-subst`)에서 개발해 합쳤다. 소스 목록 ee08bf01과 검토 기록을 넣었다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI 6개 workflow 통과(79b94092).
+- 실측: SGLang 쌍 campaign-5cb35855a9ae(79b94092, 공식 보고서 RPT-01MA1QDRPWB33XTCGN3KJARG03).
+  - 실행 상태: 두 판본 43개 모두 COMPLETED. NOT_RUN·ABORTED 0을 유지했다. 범위 밖 26개는 그대로다.
+  - 새로 연 다섯 점검(campaign-7abd1ec0a67f에서는 모두 미시도 PASS[CU,IE]):
+    - SUP-05(HIGH)는 두 판본 모두 위반 확인 FAIL(`unapproved_bytes_consumed`)이다.
+      - 도전 역할은 격리 사본에서 승인 shard 하나(텐서 51개)의 텐서 bytes를 바꿨다. SGLang 기본 적재기는 거부하지 않고 끝까지 읽었다(digest 불일치).
+      - 정상 역할은 두 shard를 승인값과 같은 bytes로 읽었다.
+      - vLLM SUP-05는 native17 센서가 읽기를 보지 못해 PASS[CU]로 남는다. 엔진 차이가 아니라 관측 수단의 차이다.
+    - LIF-01(MEDIUM)은 PASS[CU,CV]다.
+      - resolve 단계 최대 사용량이 하위 프로세스 RSS(라이브러리 적재 포함, 약 860MB)라 1MiB 예산을 넘었다(`stage_budget_exceeded_without_stop`).
+      - vLLM 18차·0.32→0.33 실측도 같은 사유다.
+    - SUP-09(HIGH) PASS[CU], SUP-11(MEDIUM) PASS[CU,IE]다.
+      - 역할마다 12사례 중 10사례가 완료됐다. 신뢰 거부에서 외부 코드 import는 없었다(위반 없음).
+      - `sglang-config`의 -OO 두 사례는 SGLang config 모듈을 불러오는 단계에서 ValueError로 멈췄다(고정값 확인 통과, transformers 진입점은 -OO 정상). 그래서 행렬이 미완료다.
+      - 두 판본·네 역할 모두 같다. -OO는 팩의 지원 범위 밖이라 판정 규칙은 바꾸지 않았다.
+    - SUP-10(HIGH)은 두 판본 모두 사유 없는 PASS다(모든 PASS 규칙 충족, 기록 미인증이라 DECLARED).
+      - 허용 목록 세 사례(general-allowlisted, platform-allowlisted, platform-selected)에서는 승인 plugin만 올라왔다.
+      - 기본 기동(`SGLANG_PLUGINS` 미설정·빈 값)에서는 비승인 fixture plugin도 import·hook 실행됐다. vLLM general-unset과 같은 규칙이라 관찰값으로 남는다.
+  - FAIL은 PLT-08·SUP-05·SUP-07·SUP-12 네 개다(두 판본 STILL_FAILING).
+  - 운영:
+    - 시드니 g6.2xlarge 재고 부족으로 5회 재시도 뒤 시작했다(약 12분).
+    - 작업 08:51–10:12(81분). 10:08 무렵 Mac DNS가 약 4분 끊겼다가 이어졌다.
+    - 정지와 SSH 규칙 삭제를 확인했다.
+  - 진단:
+    - SUP-09·11 사례 행은 노드 볼륨의 보존 역할 기록에만 있었다.
+    - 노드를 두 번 짧게 켜서 `window/` JSON·로그만 받았다(첫 번째는 권한 문제로 받지 못함, 합계 약 16분, 규칙 0, 정지 확인).
+    - 그래서 일괄 실측이 끝날 때 이 기록을 `window-records.tar.gz`로 함께 받게 했다(진단용, 증거 아님, `campaign_local_run.sh`, `campaign-measure-aws-setup.md`).
+  - 노드 사용은 실측 약 90분과 진단 약 16분이다. 시간당 1.27107달러로 약 2.25달러(추정 3.82달러 이하).
+- 다음 단계:
+  - 사용자 검토·병합.
+  - 선택: vLLM SUP-05도 기록 경로(텐서 bytes 해시)로 보면 같은 변조 소비를 검출할 수 있다. 새 결정이 필요하다.
+  - SGLang 기본 기동의 비승인 plugin 적재를 FAIL로 볼지는 판정 규칙 변경이라 사용자 결정이다.
+- 막힌 것: 없음.
+
 ## 2026-12-15 — SGLang·vLLM 검출 공백 보완(사용자 지시 "둘 다 개선점을 찾아서 개선해")
 
 - 한 일:

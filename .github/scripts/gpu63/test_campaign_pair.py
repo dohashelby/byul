@@ -224,3 +224,16 @@ def test_runner_engine_arguments_are_checked_before_anything_else(tmp_path, argv
                            capture_output=True, text=True, timeout=30,
                            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path)})
     assert reply.returncode == 2 and code in reply.stderr, reply.stderr
+
+
+def test_runner_fetches_the_supply_window_role_records_for_diagnosis_after_the_export():
+    runner = (Path(__file__).parent / "campaign_local_run.sh").read_text()
+    tail = runner.split('receipt "FRONT_STEP_EXIT_$runner_status"', 1)[1]
+    export, window = tail.index('"$out/export.tar.gz"'), tail.index('"$out/window-records.tar.gz"')
+    assert export < window < tail.index('exit "$runner_status"')
+    command = tail[window:].split("\n", 1)[0]
+    # Small JSON and log files only: the role case copies (SUP-05 model copies) and native assets stay out.
+    assert "find window -type f \\( -name '*.json' -o -name '*.log' -o -name '*.tail' -o -name '*.size' \\)" in command
+    assert "-size -20M -not -path '*/case-work/*' -not -path '*/native-assets/*' -print0 | tar --null -czf - -T -" in command
+    assert 'remote_dir "/srv/byul-a/$campaign/window" WINDOW_RECORDS_FETCH_FAILED' in tail
+    assert "receipt WINDOW_RECORDS_RECEIVED" in tail

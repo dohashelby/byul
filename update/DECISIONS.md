@@ -8,6 +8,10 @@
   - 판본 행의 `stock_campaign.supply_window`에 5개를 더하고, 엔진별 구동 데이터는 `.github/scripts/gpu63/supply_engine_profiles.json`과 adapter 자산에만 둔다.
   - 고정값은 태그 소스 후보로 넣고 실측에서 설치 bytes로 확인한다. 맞지 않으면 감싸지 않고 gap으로 남긴다. 관측할 수 없는 분기는 위반을 지어내지 않고 원인 코드로 남긴다.
 - **이번 결정 밖:** 요청 종료·재시도(REQ-12·LIF-10·12)는 서빙 엔진 안 관측기가 필요해 그대로 원인 코드로 남긴다.
+- **결과(2026-12-17, campaign-5cb35855a9ae):** 다섯 점검 모두 두 판본에서 관측됐고 NOT_RUN·ABORTED는 0이다.
+  - SUP-05는 위반 확인 FAIL(`unapproved_bytes_consumed`, 격리 사본의 변조 텐서 bytes를 SGLang 적재기가 거부 없이 소비)이다.
+  - SUP-10은 사유 없는 PASS다. LIF-01은 vLLM과 같은 MEDIUM 위반(resolve RSS가 1MiB 예산 초과)이다.
+  - SUP-09·11은 `sglang-config` -OO 두 사례가 SGLang 모듈 import에서 멈춰 행렬 미완료 PASS다(나머지 10사례 위반 없음). 판정 규칙은 바꾸지 않았다.
 
 ## 2026-12-15 — SGLang·vLLM 검출 공백 보완: SGLang 공급 창(SUP-07·12), vLLM 0.32·0.33 REQ-11, 0.33 LIF-07 규칙
 

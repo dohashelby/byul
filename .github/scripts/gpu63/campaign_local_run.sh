@@ -1145,4 +1145,14 @@ if remote_dir "/srv/byul-a/$campaign/export" EXPORT_FETCH_FAILED; then
         receipt EXPORT_FETCH_FAILED
     fi
 fi
+# The supply window's retained role records (boot records, receipts, probe stdout and stderr, case rows)
+# for diagnosis only, not evidence: the 2026-12-17 SGLang run's per-case rows were on the node alone.
+# Only small JSON and log files; the role case copies and native assets are left out.
+if remote_dir "/srv/byul-a/$campaign/window" WINDOW_RECORDS_FETCH_FAILED; then
+    if fetch "$out/window-records.tar.gz" gzip "sudo -n sh -c \"cd /srv/byul-a/$campaign && find window -type f \( -name '*.json' -o -name '*.log' -o -name '*.tail' -o -name '*.size' \) -size -20M -not -path '*/case-work/*' -not -path '*/native-assets/*' -print0 | tar --null -czf - -T -\""; then
+        receipt WINDOW_RECORDS_RECEIVED
+    else
+        receipt WINDOW_RECORDS_FETCH_FAILED
+    fi
+fi
 exit "$runner_status"

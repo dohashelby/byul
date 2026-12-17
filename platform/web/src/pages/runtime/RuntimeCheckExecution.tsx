@@ -52,11 +52,10 @@ export function RuntimeCheckExecution({ value, frameworkId }: { value: unknown; 
   return <section aria-label={`${frameworkId} UPDATE 실행 결과`}>
     <strong>{states[view.state]}</strong>
     {exporter && view.verdict && <div>기록 판정: {verdicts[view.verdict]}</div>}
-    {reasonText && <p>{reasonText}</p>}
+    {reasonText && <div className="small muted">{reasonText}</div>}
     {!!reasons.length && <Technical title="연결 상태 사유"><ul>{reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></Technical>}
     {report && <div><Link to={report}>실행 보고서</Link></div>}
     {evidence && <div><a href={evidence}>UPDATE 원증거</a></div>}
-    {!exporter && <div className="muted">보고서·원증거는 반출 역할에서 조회</div>}
     {exporter && !report && !evidence && <div className="muted">조회 가능한 실행 근거 없음</div>}
   </section>;
 }

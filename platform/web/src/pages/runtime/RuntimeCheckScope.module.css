@@ -5,8 +5,6 @@
 .scope b {color:var(--text)}
 .scope table {min-width:790px;table-layout:auto}
 .scope table tbody td {vertical-align:top;padding:13px 14px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
-.scope table tbody td:has(.cell) {width:34%;min-width:200px;max-width:none}
-.scope table tbody td:has(.expand) {width:120px}
 .scope table tbody td:not(:has(.cell,.expand,.detail)) {min-width:110px}
 .scope table td ul {margin:0;padding:0;list-style:none}
 .cell {line-height:1.55}
@@ -24,3 +22,10 @@
 .detail dt {color:var(--muted);font-size:12px}
 .detail dd {margin:0;overflow-wrap:anywhere}
 @media(max-width:1040px){.detail{grid-template-columns:1fr}}
+.filters,.actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.filters {margin:6px 0 12px}
+.filters > label:first-child {flex:1 1 240px;max-width:420px}
+.actions {margin-top:6px;color:var(--muted);font-size:12px}
+.scope .actions .expand {border:none;padding:2px 4px 2px 0}
+.scope table tbody td:has(.cell) {width:38%;min-width:245px}
+.scope table tbody td:has(section[aria-label$="UPDATE 실행 결과"]) {width:23%;min-width:165px}

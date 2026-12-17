@@ -11,7 +11,7 @@ export function supportFor(value:unknown, checkId:string) {
 }
 export function RuntimeCheckSupport({value,checkId}:{value:unknown;checkId:string}) {
   const rows=supportFor(value,checkId);
-  if(!rows.length)return <span className="muted">연결된 보조 근거 없음</span>;
+  if(!rows.length)return <span className="muted">없음</span>;
   return <section aria-label={`${checkId} 운영 보조 근거`}>
     <span>보조 근거 {rows.length}건</span>
     <Technical title="보조 근거 상세"><ul>{rows.map((r,index)=><li key={index}>

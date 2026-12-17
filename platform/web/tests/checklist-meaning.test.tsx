@@ -24,3 +24,24 @@ describe("선정 점검과 실행 근거",()=>{
   mockApi({"/api/runtime/checks":value});renderAt("/runtime/observe/checks","/runtime/observe/checks",<RuntimeCheckScope/>);await screen.findByText("관측 2건");expect(screen.getByRole("link",{name:"관련 사건 3건"})).toBeTruthy();expect(screen.queryByRole("link",{name:"관련 사건 4건"})).toBeNull();
  });
 });
+
+it("점검 2페이지를 유지하고 규칙 검색과 관측 필터를 함께 적용한다", async () => {
+  const items = Array.from({ length: 37 }, (_, i) => ({
+    ...data.items[0], framework_id: "CHK-OBS-" + String(i + 1).padStart(3, "0"),
+    rules: i === 36 ? ["audit_gap"] : [],
+    update: { ...data.items[0].update, id: "OBS-" + (i + 1) },
+  }));
+  mockApi({ "/api/runtime/checks": { ...data, items } });
+  renderAt("/runtime/observe/checks", "/runtime/observe/checks", <RuntimeCheckScope />);
+  fireEvent.click(await screen.findByRole("button", { name: "2페이지" }));
+  expect(screen.getByText("CHK-OBS-037")).toBeTruthy();
+  const search = screen.getByRole("searchbox", { name: "점검 검색" });
+  fireEvent.change(search, { target: { value: "AUDIT_gap" } });
+  expect(screen.getByText("CHK-OBS-037")).toBeTruthy();
+  expect(screen.queryByText("CHK-OBS-036")).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: /관측 상태/ }), { target: { value: "declared" } });
+  expect(screen.queryByText("CHK-OBS-037")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
+  expect(screen.getByText("CHK-OBS-001")).toBeTruthy();
+  expect(screen.queryByText("CHK-OBS-037")).toBeNull();
+});

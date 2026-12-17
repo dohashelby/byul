@@ -140,6 +140,7 @@ class HandlerDependencies:
     )
     incident_query: Callable[..., dict[str, Any]] | None = None
     account_activity: Callable[[int], dict[str, Any]] | None = None
+    asset_history_status: Callable[[], dict[str, Any]] | None = None
     authorize_evidence_export: Callable[[str | None], tuple[int, str, str] | None] | None = None
     record_rejected: Callable[[str, str, str, int, str], None] = lambda *_args: None
     route_rejections: Callable[..., dict[str, Any]] = lambda **_kwargs: {
@@ -406,6 +407,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/policy",
             "/api/baseline",
             "/api/collectors",
+            "/api/assets/evidence",
             "/api/revalidation",
             "/api/observations",
             "/api/observations/evidence",
@@ -543,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorize_get(self, path):
         authorize = self.dependencies.authorize_read
-        if path == "/api/usage/evidence" or (
+        if path in {"/api/usage/evidence", "/api/assets/evidence"} or (
             path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/"))
         ):
             authorize = getattr(self.dependencies, "authorize_evidence_export", None)
@@ -603,6 +605,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/baseline":
             self._send_management('baseline', self.dependencies.baseline_status)
+            return
+        if path == "/api/assets/evidence" and self.dependencies.asset_history_status:
+            self._send_management("asset-history", self.dependencies.asset_history_status)
             return
         if path == "/api/collectors":
             self._send_management('collectors', self.dependencies.collectors_status)

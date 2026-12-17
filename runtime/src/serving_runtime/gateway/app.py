@@ -469,6 +469,7 @@ class GatewayApp(GatewayCollectors, GatewayStatus):
             policy_status=self.policy_status,
             baseline_status=self.baseline_status,
             collectors_status=self.collectors_status,
+            asset_history_status=self.asset_history_status,
             revalidation_status=self.revalidation_status,
             queries=self._queries,
             observations=self._observations,

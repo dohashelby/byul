@@ -168,6 +168,20 @@ class QueryHttpTests(unittest.TestCase):
         self.addCleanup(gateway.stop)
         return gateway
 
+    def test_asset_history_needs_export_role(self):
+        self.gateway._approval_history = [{"manifest": "private-marker"}]
+        for path in ["/api/collectors", "/api/status", "/api/summary", "/api/revalidation"]:
+            status, _, raw = self.get(path)
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"private-marker", raw)
+        url = self.url("/api/assets/evidence")
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(Request(url, headers={"Authorization": "Bearer " + VIEWER_TOKEN}), timeout=2)
+        self.assertEqual(refused.exception.code, 403)
+        status, _, raw = self.get("/api/assets/evidence")
+        self.assertEqual(status, 200)
+        self.assertIn(b"private-marker", raw)
+
     def url(self, path: str, gateway: GatewayApp | None = None) -> str:
         host, port = (gateway or self.gateway).address
         return f"http://{host}:{port}{path}"

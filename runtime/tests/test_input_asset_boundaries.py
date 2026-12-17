@@ -109,3 +109,37 @@ def test_real_split_command_args_keeps_reviewed_defaults(engine,command,args):
     result=observe({'command':command,'args':args},engine,image_digest=REVIEWED_IMAGES[engine])
     assert result['settings']['trust_remote_code']=={'state':'observed','value':False}
     assert result['settings']['enable_lora']=={'state':'observed','value':False}
+
+
+def test_asset_history_reapproval_restart_and_storage_failure(tmp_path):
+    model, _ = asset_world(tmp_path)
+    manifest = tmp_path / "approved.json"
+    manifest.write_text(json.dumps(assets.snapshot(model)))
+    pp = tmp_path / "policy.json"
+    policy(pp)
+    config = MVPConfig(data_dir=str(tmp_path / "gateway"), policy_path=str(pp), asset_manifest_path=str(manifest))
+
+    def collect():
+        app = GatewayApp(config, load_policy(pp), ("127.0.0.1", 1))
+        result = app._collect_asset_integrity()[0]
+        assert "approval_history" not in result
+        return dict(result, approval_history=app.asset_history_status()["entries"])
+
+    first, = collect()["approval_history"]
+    assert collect()["approval_history"] == [first]
+    (model / "weights").write_bytes(b"changed")
+    second, previous = collect()["approval_history"]
+    assert first == previous and second["manifest"] == first["manifest"] and not second["intact"]
+    item = next(f for f in second["files"] if f["name"] == "weights")
+    assert item["approved"] != item["observed"]
+    manifest.write_text(json.dumps(assets.snapshot(model)))
+    latest, *past = collect()["approval_history"]
+    assert latest["manifest"] != first["manifest"] and latest["intact"] and past == [second, first]
+    assert str(model) not in json.dumps(latest)
+    history = tmp_path / "gateway/asset-history.json"
+    history.unlink()
+    history.symlink_to(manifest)
+    (model / "weights").unlink()
+    result = collect()
+    assert result["approval_history"] is None and not result["intact"]
+    assert "schema_version" in json.loads(manifest.read_text())

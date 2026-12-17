@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import re
 import stat
+import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -272,17 +274,64 @@ def journals(settings, root, target):
     return target
 
 
+PERIODS = (0, 60, 360, 1440, 10080)
+
+
+def schedule(root):
+    path = root / "backup-schedule.json"
+    if not os.path.lexists(path):
+        return dict(minutes=0, due=None, last_success=None, status="disabled")
+    row = json.loads(private(path, 1024), object_pairs_hook=unique)
+    check(isinstance(row, dict) and set(row) == {"minutes", "due", "last_success", "status"})
+    check(type(row["minutes"]) is int and row["minutes"] in PERIODS)
+    check(row["status"] in ("disabled", "waiting", "running", "failed", "full", "verified"))
+    check((row["minutes"] == 0) == (row["status"] == "disabled") == (row["due"] is None))
+    for key in ("due", "last_success"):
+        check(row[key] is None or type(row[key]) is int and 0 < row[key] < 253402300800)
+    return row
+
+
+def scheduled_backup(settings, root, audit):
+    # Caller holds the same cross-process lock as manual backup, restore and configuration.
+    row = schedule(root)
+    now = int(time.time())
+    if row["due"] is None or now < row["due"]:
+        return
+    path = root / "backup-schedule.json"
+    # Claim before copying. A crashed process leaves the next interval eligible.
+    row.update(due=now + row["minutes"] * 60, status="running")
+    atomic(path, encode(row))
+    try:
+        audit("scheduled_backup_requested", minutes=row["minutes"])
+        source = directory(root / "journal-data", private=False)
+        size = sum(p.lstat().st_size for p in source.iterdir() if p.suffix == ".jsonl")
+        if len(archives(root, "backups")) >= 30 or shutil.disk_usage(root).free < size + 256 * 1024**2:
+            row["status"] = "full"
+        else:
+            key = journals(settings, root, None)
+            row.update(last_success=int(time.time()), status="verified")
+    except Exception:
+        row["status"] = "failed"
+    finally:
+        row["due"] = int(time.time()) + row["minutes"] * 60
+        atomic(path, encode(row))
+    if row["status"] == "verified":
+        audit("scheduled_backup_completed", archive=key)
+    else:
+        audit("scheduled_backup_failed", ok=False, code=row["status"])
+
+
 def snapshot(root):
     pins, current, previous = inventory(root)
     ready, expires, token = credentials(root)
-    result = dict(configured=True, releases=sorted(pins), current=current, previous=previous,
+    result = dict(configured=True, schedule=schedule(root), releases=sorted(pins), current=current, previous=previous,
                   backups=archives(root, "backups"), restores=archives(root, "restores"),
                   credential_ready=ready, credential_expires_at=expires)
     result["revision"] = hashlib.sha256(encode([pins, result, token])).hexdigest()
     return result, pins, token if ready else None
 
 
-def maintain(settings, body=None, audit=None):
+def maintain(settings, body=None, audit=None, *, tick=False):
     root = settings.maintenance_dir
     if not root:
         if body:
@@ -296,13 +345,21 @@ def maintain(settings, body=None, audit=None):
         with os.fdopen(fd, "wb") as handle:
             check(stat.S_ISREG(os.fstat(fd).st_mode))
             fcntl.flock(handle, fcntl.LOCK_EX)
+            if tick:
+                return scheduled_backup(settings, root, audit)
             before, pins, token = snapshot(root)
             if body is None:
                 return before
             if before["revision"] != body.revision:
                 raise HTTPException(409, "유지관리 상태가 변경되었습니다. 새로고침하세요.")
             audit("maintenance_requested")
-            if body.action in {"upgrade", "rollback"}:
+            if body.action == "schedule":
+                minutes = body.minutes
+                row = before["schedule"]
+                row.update(minutes=minutes, due=int(time.time()) + minutes * 60 if minutes else None,
+                           status="waiting" if minutes else "disabled")
+                atomic(root / "backup-schedule.json", encode(row))
+            elif body.action in {"upgrade", "rollback"}:
                 target = body.target if body.action == "upgrade" else before["previous"]
                 switch(root, pins, before["current"], target)
             elif body.action == "renew":

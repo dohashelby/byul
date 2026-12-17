@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 from contextlib import asynccontextmanager
@@ -15,6 +16,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 
 from .config import Settings
+from .maintenance import maintain
 from .sources.runtime import RuntimeInvalidResponse, RuntimeNotFound, RuntimeUnauthorized, RuntimeUnavailable
 from .state import build_state
 from .routes import bundle_export, documents, evidence, measurement, operations, overview, runtime, runtime_access, runtime_activity, runtime_maintenance, runtime_node, runtime_notifications, runtime_retention, update_execution, verification
@@ -30,8 +32,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        state.close()
+        stop = asyncio.Event()
+
+        async def backups():
+            while not stop.is_set():
+                try:
+                    await asyncio.to_thread(maintain, settings, audit=_app.state.auth.audit, tick=True)
+                except Exception:
+                    log.exception("Scheduled journal backup unavailable")
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=30)
+                except TimeoutError:
+                    pass
+
+        worker = asyncio.create_task(backups()) if settings.maintenance_dir and settings.login_enabled else None
+        try:
+            yield
+        finally:
+            stop.set()
+            if worker:
+                await worker
+            state.close()
 
     app = FastAPI(title="byul platform API", version="0.1.0", lifespan=lifespan)
     app.state.byul = state

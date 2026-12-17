@@ -291,6 +291,12 @@ class GatewayStatus:
     def collectors_status(self) -> dict[str, Any]:
         snapshots = self._collectors.snapshots()
         selected = {row["source"]: row for row in snapshots}
+        asset = selected.get("asset_integrity")
+        if asset and isinstance(asset.get("last_value"), dict):
+            # The read role needs comparison counts. File and hash details require export permission.
+            asset["last_value"] = {key: value for key, value in asset["last_value"].items()
+                                   if key not in {"items", "root", "manifest_sha256", "extra_files",
+                                                  "extra_symlinks", "walk_errors", "approval_history"}}
         audit = selected.get("engine_audit_health")
         if audit is not None and isinstance(audit.get("last_value"), dict):
             dependency = dependency_comparison_row(

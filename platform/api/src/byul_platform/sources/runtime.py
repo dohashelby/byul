@@ -653,6 +653,11 @@ class LiveRuntimeSource:
                           source_windows={**gateway.source_windows, **observations.source_windows},
                           checklist_engine_scope=observations.checklist_engine_scope)
 
+    def asset_history(self) -> dict[str, Any]:
+        if self._evidence_client is None:
+            raise RuntimeUnauthorized("missing evidence client")
+        return self._evidence_client.get("/api/assets/evidence")
+
     def evidence_detail(self, request_id: str) -> DetailResult:
         if self._evidence_client is None:
             raise RuntimeUnauthorized("missing evidence client")

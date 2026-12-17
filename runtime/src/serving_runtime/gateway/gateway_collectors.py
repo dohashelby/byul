@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
 from pathlib import Path
+import re
+import stat
 import time
 from typing import Any
 from http.client import HTTPException
 
+from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from serving_runtime.target.assets import (
     check as check_assets,
     load_manifest as load_asset_manifest,
@@ -30,6 +37,43 @@ from serving_runtime.target.target import (
     TrustedPodSnapshotCollector,
 )
 from serving_runtime.observation.audit_health import collect_audit_writer_health
+
+
+def _asset_history(root: Path, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Persist transitions, not every poll. Only the comparison supplies hashes."""
+    path = root / "asset-history.json"
+    limit = 512 * 1024
+    files = []
+    for item in sorted(report["items"], key=lambda entry: entry["path"]):
+        actual = item.get("actual_sha256")
+        files.append(dict(name=item["path"], approved=item["expected_sha256"],
+                          observed=actual if isinstance(actual, str) and re.fullmatch("[a-f0-9]{64}", actual) else None,
+                          state=item["state"]))
+    payload = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    row = dict(manifest=report["manifest_sha256"], intact=report["intact"], total=len(files),
+               fingerprint=hashlib.sha256(payload).hexdigest(), files=files if len(payload) < limit - 1024 else [])
+    root.mkdir(parents=True, exist_ok=True)
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(root / ".asset-history.lock", os.O_CREAT | os.O_WRONLY | flags, 0o600), "wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with os.fdopen(os.open(path, os.O_RDONLY | flags), "rb") as source:
+                info = os.fstat(source.fileno())
+                if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                        and not info.st_mode & 0o077 and info.st_size <= limit):
+                    raise ValueError("unsafe asset history")
+                history = json.loads(source.read(limit + 1))
+        except FileNotFoundError:
+            history = []
+        if not isinstance(history, list) or not all(isinstance(entry, dict) for entry in history):
+            raise ValueError("invalid asset history")
+        if history and history[0] == {**row, "at": history[0].get("at")}:
+            return history
+        history = [dict(row, at=_utc_now()), *history[:19]]
+        while len(data := json.dumps(history, separators=(",", ":")).encode()) > limit:
+            history.pop()
+        write_atomic(path, data, options=AtomicWriteOptions(mkstemp=True, fsync_dir=True))
+        return history
 
 
 class GatewayCollectors:
@@ -381,6 +425,10 @@ class GatewayCollectors:
             return
         self._revalidation.observe_baseline(comparison, **self._revalidation_context())
 
+    def asset_history_status(self):
+        item = self._collectors.get("asset_integrity")
+        return {"state": item["state"] if item else "disabled", "entries": getattr(self, "_approval_history", None)}
+
     def _collect_asset_integrity(self) -> tuple[dict[str, Any], str]:
         started = time.monotonic()
         if not Path(self.config.asset_manifest_path).exists():
@@ -392,10 +440,17 @@ class GatewayCollectors:
             report = read_node_report(
                 self.config.asset_report_path, manifest, max_age_s=self.config.asset_interval_s * 3
             )
-            return self._with_image_check(report), "node_report"
-        result = check_assets(manifest)
-        result["duration_s"] = time.monotonic() - started
-        return self._with_image_check(result), "local_file"
+            origin = "node_report"
+        else:
+            report = check_assets(manifest)
+            report["duration_s"] = time.monotonic() - started
+            origin = "local_file"
+        # A history storage failure must not suppress a mismatch or revalidation.
+        try:
+            self._approval_history = _asset_history(Path(self.config.data_dir), report)
+        except (OSError, ValueError, RecursionError):
+            self._approval_history = None
+        return self._with_image_check(report), origin
 
 
     def _observe_target_pods(self, result: Any, data_origin: str | None) -> None:

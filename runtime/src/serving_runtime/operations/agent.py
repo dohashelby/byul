@@ -380,6 +380,7 @@ class Agent(BundleValidation):
             "evidence_sha256": [],
         }
         executing = False
+        self._release_binding = None
         try:
             before, intent = self.current()
             report["before"] = before
@@ -482,6 +483,9 @@ class Agent(BundleValidation):
             if not any(s["stage"] == stage for s in report["steps"]):
                 report["steps"].append({"stage": stage, "state": "unknown" if executing else "skipped"})
         report["finished_at"] = now()
+        if (op["kind"] in {"bundle.apply", "bundle.switch"} and executing
+                and report["state"] in {"succeeded", "rolled_back"} and self._release_binding):
+            report["release_binding_sha256"] = self._release_binding
         # No subprocess stdout, exception text, addresses, kubeconfig, tokens or names.
         self.client.request(f"/{op['id']}/result", report)
         return report

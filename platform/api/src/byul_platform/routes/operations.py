@@ -102,6 +102,7 @@ class Result(Closed):
     finished_at: datetime | None = None
     before: StateSummary | None = None
     after: StateSummary | None = None
+    release_binding_sha256: Digest | None = None
     steps: list[Step] = Field(default_factory=list, max_length=12)
     evidence_sha256: list[Digest] = Field(default_factory=list, max_length=64)
     dry_run: bool = False
@@ -190,7 +191,7 @@ def _find(records, op_id, who):
 
 def _check_rollout(state, op):
     try:
-        recheck_operation(state, op)
+        return recheck_operation(state, op)
     except Unbound as error:
         deny(str(error))
 
@@ -348,10 +349,14 @@ def download(op_id: str, state: AppState = Depends(get_state), who=Depends(actor
         op = _find(records, op_id, who)
         if op["kind"] != "bundle.apply" or op["state"] != "claimed" or op["claimed_by"] != who["id"]:
             deny("STATE_CONFLICT")
-        _check_rollout(state, op)
+        approval_digest = _check_rollout(state, op)
         archive = (store.root / f"{op['id']}.tar.gz").read_bytes()
         if hashlib.sha256(archive).hexdigest() != op["payload"]["archive_sha256"]:
             deny("ARCHIVE_HASH_MISMATCH")
+        if approval_digest:
+            # Attest the exact approval receipt after rechecking the pre-restart generation.
+            op["release_approval_sha256"] = approval_digest
+            _record(store, op, who, "bundle_verified")
         return Response(archive, media_type="application/gzip")
 
 
@@ -374,6 +379,11 @@ def result(op_id: str, body: Result, state: AppState = Depends(get_state), who=D
                 or (body.state == "rolled_back" and body.code != "ROLLED_BACK")
                 or (body.state == "unknown" and body.code not in {"STATUS_UNKNOWN", "LEASE_EXPIRED"})
                 or (body.dry_run and (body.state not in {"checked", "failed"} or body.code == "OK"))):
+            deny("RESULT_INVALID", 422)
+        if body.release_binding_sha256 is not None and (
+            op["kind"] not in {"bundle.apply", "bundle.switch"} or body.state not in {"succeeded", "rolled_back"}
+            or op["state"] != "running" or body.after is None or body.after.approval != "verified"
+        ):
             deny("RESULT_INVALID", 422)
         op.update(state=body.state, result=body.model_dump(mode="json", exclude={"lease_id"}))
         if body.state == "running":

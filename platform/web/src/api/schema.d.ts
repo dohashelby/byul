@@ -2683,6 +2683,8 @@ export interface components {
             finished_at?: string | null;
             before?: components["schemas"]["StateSummary"] | null;
             after?: components["schemas"]["StateSummary"] | null;
+            /** Release Binding Sha256 */
+            release_binding_sha256?: string | null;
             /** Steps */
             steps?: components["schemas"]["Step"][];
             /** Evidence Sha256 */
